@@ -296,6 +296,36 @@ multi-repository cards. If all scanned cards need new facts because their
 target-ref fingerprints changed, the summary includes
 `recomputeReason=target-refs-changed-for-all-cards`.
 
+## Automatic tag scans (AGT-4951)
+
+On 10 December 2026, Deploy 80 (`c003204c1`) showed 1,128, 5,103 and
+3,460 samples in `AutoTagCreationWorker.ScanOnceAsync` across three 10-second
+CPU captures. About 110 cycles over six hours classified zero items and
+deferred 358 to 361 each time. The start-to-start interval was about 172
+seconds, including a 120-second wait.
+
+The local fixture ran the automatic worker against 3,869 real task folders
+including archive, with 7,318-byte prompts, 111 Dossiers, 843 wiki pages and
+358 unchanged items in backoff. It used a warm task index, a fake clock and
+classifier, and three measured cycles after one warm-up cycle. Allocation
+counts are process-wide .NET allocated bytes. The read counts cover direct
+classification capture reads of prompts, Dossier entries and wiki pages.
+The baseline also rebuilt the wiki cache, which performed additional I/O.
+
+| Unchanged automatic cycle | Wall time, median (range) | Allocated bytes, median | Prompt / Dossier / wiki reads |
+|---|---:|---:|---:|
+| Full capture | 5,488.77 ms (4,061.20–6,805.63) | 1,029,781,400 | 3,869 / 111 / 843 |
+| Inventory and file stamps | 35.59 ms (33.61–35.79) | 7,341,312 | 0 / 0 / 0 |
+
+The median fell to 0.65% of baseline. Both versions deferred all 358 items
+and classified none. The automatic worker uses the wiki inventory published
+by the existing watcher and publication paths. Within a running process it
+uses matching content stamps and classification inputs to reuse a verified
+refusal, with a fresh budget check and a route preview for route-specific
+quarantines. The first cycle after restart verifies persisted failures from
+content as needed. The `auto-tag-cycle` line reports `backoff` and
+`quarantined` alongside the total `deferred`.
+
 ## Test evidence ancestry (AGT-4950)
 
 On 10 December 2026, two ten-second managed CPU samples on Deploy 80

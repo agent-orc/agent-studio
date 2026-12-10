@@ -283,6 +283,12 @@ public sealed class WorkbenchCatalogueService
         return ReadFromSource(projectName, id, source);
     }
 
+    internal static string? ReadTaggingContent(WikiSourceContext source, WorkbenchListItem item)
+    {
+        var path = ContainedPath(source.BaseDir, item.EntryPath);
+        return path == null ? null : ReadHtmlWithinLimit(path);
+    }
+
     internal WorkbenchCatalogue? ListForDecisionDesk(ProjectRecord project, WikiContentSnapshot? published)
     {
         var source = DecisionDeskSource(project, published);

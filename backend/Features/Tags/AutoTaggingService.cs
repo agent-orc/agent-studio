@@ -32,11 +32,20 @@ public sealed record AutoTagReport(string Project, bool Applied, int Eligible, i
     public int Failed { get; init; }
     public string? InventoryError { get; init; }
     public int Deferred { get; init; }
+    internal int Backoff { get; init; }
+    internal int Quarantined { get; init; }
     public int Capped { get; init; }
     public string[] CappedKeys { get; init; } = [];
     public List<string> SkippedConflicts { get; init; } = [];
 }
-internal sealed record AutoTagPendingApply(AutoTagReport Report, List<TagMaintenanceChange> Changes);
+internal sealed record AutoTagPendingApply(AutoTagReport Report, List<TagMaintenanceChange> Changes)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int Backoff { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int Quarantined { get; init; }
+}
 
 public sealed record AutoTagProjectStatus(DateTimeOffset? LastSuccessfulCycle = null,
     string? LastError = null, string? BlockingItem = null);
@@ -67,6 +76,12 @@ public interface IAutoTagClassifier
 {
     AutoTagAttempt Prepare(string project, TagMaintenanceItem item, TagMaintenanceSnapshot snapshot,
         string thinkingLevel, bool recordPrompt = true);
+}
+
+internal interface IAutoTagCandidateContext
+{
+    string? Version(string project, TagMaintenanceSnapshot snapshot);
+    AutoTagRoute? PreviewRoute(string project, TagMaintenanceItem item, AutoTagRoute requested);
 }
 
 public sealed record AutoTagRoute(string Cli, string Model, string? ThinkingLevel = null);
@@ -100,7 +115,7 @@ public enum AutoTagOutcome
 }
 
 public sealed class AutoTagClassifier(CliOneShotRegistry oneShots, RuntimePromptService prompts,
-    AreaRegistryService areas, ProjectSettingsService settings) : IAutoTagClassifier
+    AreaRegistryService areas, ProjectSettingsService settings) : IAutoTagClassifier, IAutoTagCandidateContext
 {
     public const string StepId = PipelineCatalogue.AutoTagStepId;
     public const int MaxPromptCharacters = 16000;
@@ -117,6 +132,44 @@ public sealed class AutoTagClassifier(CliOneShotRegistry oneShots, RuntimePrompt
             throw new InvalidOperationException("Auto-tag step model is incompatible with its CLI.");
         return new(cli, model);
     }
+
+    string? IAutoTagCandidateContext.Version(string project, TagMaintenanceSnapshot snapshot)
+    {
+        var promptVersion = prompts.TryGetEffectiveVersion("auto-tag.md");
+        if (promptVersion == null) return null;
+        AutoTagRoute route;
+        try { route = ResolveRoute(settings.Get(project)); }
+        catch (InvalidOperationException) { return null; }
+
+        return TagMaintenancePolicy.Fingerprint(TagMaintenancePolicy.Encode(new
+        {
+            promptVersion, route,
+            areaIds = snapshot.AreaIds.Order(StringComparer.Ordinal),
+            catalogue = AutoTagCatalogue.Full(areas.EffectiveTags(project), snapshot),
+        }));
+    }
+
+    AutoTagRoute? IAutoTagCandidateContext.PreviewRoute(string project, TagMaintenanceItem item, AutoTagRoute requested)
+    {
+        if (oneShots.Get(requested.Cli) == null) return null;
+        var plan = oneShots.PreviewAdmission(DispatchRequest(project, item, requested, ""));
+        return plan == null ? requested : plan.ShouldLaunch
+            ? new AutoTagRoute(plan.CliType, plan.Model ?? requested.Model, plan.ThinkingLevel)
+            : null;
+    }
+
+    private static CliOneShotRequest DispatchRequest(string project, TagMaintenanceItem item, AutoTagRoute route,
+        string prompt) => new(route.Cli, route.Model, prompt)
+    {
+        ThinkingLevel = route.ThinkingLevel, Timeout = TimeSpan.FromMinutes(2),
+        Project = item.Creation?.Project ?? project,
+        JobId = item.Kind == "card" && item.Creation is null ? item.Id : null,
+        CreationCorrelationId = item.Creation?.CreationId, ActorId = item.Creation?.Actor,
+        WorkspaceId = item.Creation?.Workspace, CardClass = item.Creation?.CardClass,
+        CardMode = item.Creation?.CardMode,
+        Source = StepId, StepId = StepId, TemplateRef = "auto-tag.md", ClaudeMaxOutputTokens = MaxOutputTokens,
+        ExtraArgs = route.Cli == CliTypes.Claude ? ["--max-budget-usd", "0.10"] : [],
+    };
 
     public AutoTagAttempt Prepare(string project, TagMaintenanceItem item, TagMaintenanceSnapshot snapshot,
         string thinkingLevel, bool recordPrompt = true) =>
@@ -166,17 +219,7 @@ public sealed class AutoTagClassifier(CliOneShotRegistry oneShots, RuntimePrompt
                 return new(AutoTagOutcome.PromptLimit);
             if (oneShots.Get(route.Cli) == null)
                 return new(AutoTagOutcome.TransientFailure);
-            var result = await oneShots.DispatchAsync(new(route.Cli, route.Model, prompt)
-            {
-                ThinkingLevel = thinkingLevel, Timeout = TimeSpan.FromMinutes(2),
-                Project = item.Creation?.Project ?? project,
-                JobId = item.Kind == "card" && item.Creation is null ? item.Id : null,
-                CreationCorrelationId = item.Creation?.CreationId, ActorId = item.Creation?.Actor,
-                WorkspaceId = item.Creation?.Workspace, CardClass = item.Creation?.CardClass,
-                CardMode = item.Creation?.CardMode,
-                Source = StepId, StepId = StepId, TemplateRef = "auto-tag.md", ClaudeMaxOutputTokens = MaxOutputTokens,
-                ExtraArgs = route.Cli == CliTypes.Claude ? ["--max-budget-usd", "0.10"] : [],
-            }, ct, effective =>
+            var result = await oneShots.DispatchAsync(DispatchRequest(project, item, route, prompt), ct, effective =>
             {
                 beforeLaunch(new(effective.CliType, effective.Model, effective.ThinkingLevel));
                 if (recordPrompt) record(new(project, StepId, effective.Model));
@@ -208,7 +251,10 @@ public sealed class AutoTagClassifier(CliOneShotRegistry oneShots, RuntimePrompt
 
 internal static class ProposedGlossaryContext
 {
-    public static TagMaintenanceSnapshot Apply(string project, TagMaintenanceSnapshot snapshot)
+    private static readonly ConcurrentDictionary<string, (AutoTagFileStamp Stamp, JsonElement Areas)> Cached =
+        new(StringComparer.Ordinal);
+
+    public static TagMaintenanceSnapshot Apply(string project, TagMaintenanceSnapshot snapshot, bool automatic = false)
     {
         if (!string.Equals(project, "Agent Studio", StringComparison.OrdinalIgnoreCase)) return snapshot;
         string? path = null;
@@ -218,14 +264,21 @@ internal static class ProposedGlossaryContext
             if (File.Exists(candidate)) { path = candidate; break; }
         }
         if (path == null) return snapshot;
-        using var json = JsonDocument.Parse(File.ReadAllText(path));
-        var source = json.RootElement.GetProperty("areas");
+        JsonElement proposed;
+        var stamp = automatic ? AutoTagFileStamp.Read(path) : default;
+        if (automatic && Cached.TryGetValue(path, out var cached) && cached.Stamp == stamp)
+            proposed = cached.Areas;
+        else
+        {
+            using var json = JsonDocument.Parse(File.ReadAllText(path));
+            proposed = json.RootElement.GetProperty("areas").Clone();
+            if (automatic) Cached[path] = (stamp, proposed);
+        }
         var merged = snapshot.Glossaries.ToDictionary(x => x.Key, x => x.Value.ToList());
-        foreach (var area in source.EnumerateObject())
+        foreach (var area in proposed.EnumerateObject())
         {
             if (!merged.TryGetValue(area.Name, out var current) || current.Count != 0) continue;
-            merged[area.Name] = JsonSerializer.Deserialize<List<GlossaryTerm>>(area.Value,
-                TagMaintenancePolicy.Json) ?? [];
+            merged[area.Name] = JsonSerializer.Deserialize<List<GlossaryTerm>>(area.Value, TagMaintenancePolicy.Json) ?? [];
         }
         return snapshot with { Glossaries = merged };
     }
@@ -245,6 +298,7 @@ public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAuto
     private readonly AutoTagReceiptStore _receipts = new(configuration);
     private readonly ConcurrentDictionary<(string Project, bool Apply), Lazy<Task<AutoTagReport>>> _backfills = new();
     private readonly ConcurrentDictionary<string, string> _applyingItems = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, AutomaticScanMemo> _automaticScans = new(StringComparer.OrdinalIgnoreCase);
     public IReadOnlyList<string> Projects() => workspace.Projects();
     public bool Enabled(string project) => settings.Get(project).AutoTag;
     internal async Task<string[]?> ClassifyCreationAsync(string project, TagMaintenanceItem item, CancellationToken ct)
@@ -449,7 +503,7 @@ public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAuto
         SaveReport(project, pending.Report);
         File.Delete(path);
         _applyingItems.TryRemove(project, out _);
-        return pending.Report;
+        return pending.Report with { Backoff = pending.Backoff, Quarantined = pending.Quarantined };
     }
 
     private void RecordConflict(string project, AutoTagPendingApply pending,
@@ -572,15 +626,30 @@ public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAuto
         await gate.WaitAsync(ct);
         try
         {
+            if (!automatic) _automaticScans.TryRemove(project, out _);
             if (apply && HasPendingApply(project)) return CompletePending(project, ct);
-            var snapshot = ProposedGlossaryContext.Apply(project, workspace.CaptureForClassification(project));
+            var cards = automatic ? scanner.ScanAllJobsWithArchive() : null;
+            var snapshot = ProposedGlossaryContext.Apply(project,
+                cards != null && workspace is TagMaintenanceWorkspace diskWorkspace
+                    ? diskWorkspace.CaptureForAutomaticClassification(project, cards)
+                    : workspace.CaptureForClassification(project), automatic);
+            var context = automatic ? classifier as IAutoTagCandidateContext : null;
+            string? version = null;
+            try { version = context?.Version(project, snapshot); }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                logger?.LogDebug(ex, "Auto-tag candidate context unavailable for {Project}", project);
+            }
+            var previous = _automaticScans.GetValueOrDefault(project);
+            var current = version == null ? null : new AutomaticScanMemo(version, new(StringComparer.Ordinal));
+            AutoTagCallState? scanCallState = null;
             var inventoryError = snapshot.Unreadable.FirstOrDefault()?.Error;
             if (inventoryError != null)
                 logger?.LogWarning("auto-tag-inventory-partial project={Project} reason={Reason}", project, inventoryError);
             var projectItems = snapshot.Items.Where(i => i.Project == project).ToList();
             var tracked = automatic ? Observe(project, projectItems, snapshot.Unreadable) : null;
             var prior = Read(project).ToDictionary(x => (x.Kind, x.Id));
-            var nonArchivedCards = scanner.ScanAllJobsWithArchive()
+            var nonArchivedCards = (cards ?? scanner.ScanAllJobsWithArchive())
                 .Where(t => t.ProjectName == project && AutoTaggingPolicy.EligibleCard(t))
                 .Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
             bool Eligible(TagMaintenanceItem item) => item.Kind == "card"
@@ -606,7 +675,8 @@ public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAuto
             var areas = areaRegistry.List(project).Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
             var changes = new List<TagMaintenanceChange>();
             var failed = 0;
-            var deferred = 0;
+            var backoff = 0;
+            var quarantined = 0;
             var capped = 0;
             var cappedKeys = new List<string>();
             var itemLimit = Math.Clamp(configuration.GetValue("AutoTag:BackfillItemLimit", 60), 1, 1000);
@@ -618,12 +688,43 @@ public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAuto
                 cappedKeys.Add(ItemKey(item));
             }
 
+            void Defer(AutoTagDenial reason)
+            {
+                if (reason == AutoTagDenial.Backoff) backoff++;
+                else quarantined++;
+            }
+
+            void RememberAttempt(TagMaintenanceItem item, AutoTagAttempt? attempt, AutoTagRoute? admissionRoute,
+                bool wasCapped = false)
+            {
+                if (current == null || attempt == null || item.AutoTagSource is not { } source) return;
+                current.Candidates[ItemKey(item)] = new(source.Stamp, source.Metadata, item.Title,
+                    attempt.Fingerprint, attempt.RequestedRoute, AutoTagCallPolicy.ContentFingerprint(item),
+                    admissionRoute, CappedText: wasCapped ? item.Text : null);
+            }
+
+            bool RepeatsQuarantine(TagMaintenanceItem item, CandidateMemo memo, AutoTagCallState state)
+            {
+                if (memo is not { AdmissionRoute: { } route, RequestedRoute: { } requested,
+                        Fingerprint: { } fingerprint }
+                    || !AutoTagCallBudget.IsQuarantined(state, project, item, fingerprint, route))
+                    return false;
+                try { return context!.PreviewRoute(project, item, requested) == route; }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    logger?.LogDebug(ex, "Auto-tag route preview unavailable for {Project} {Kind} {Id}",
+                        project, item.Kind, item.Id);
+                    return false;
+                }
+            }
+
             async Task<(TagClassificationPrediction? Prediction, AutoTagRoute? Route)> ClassifyAsync(
                 TagMaintenanceItem item, AutoTagAttempt? attempt, string? escalationReason)
             {
                 AutoTagRoute? route = null;
                 var validation = new AutoTagValidation(AutoTagOutcome.TransientFailure);
                 var admitting = false;
+                AutoTagRoute? admissionRoute = null;
                 try
                 {
                     budget.CheckBackoff(project, item, attempt);
@@ -634,6 +735,7 @@ public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAuto
                             validation = await attempt.RunAsync(effective =>
                             {
                                 admitting = true;
+                                admissionRoute = effective;
                                 budget.Admit(project, item, attempt, effective);
                                 if (!automatic && admittedKeys.Add(ItemKey(item)))
                                     persistAdmissions?.Invoke(admittedKeys.Order(StringComparer.Ordinal).ToArray());
@@ -651,7 +753,8 @@ public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAuto
                 {
                     if (ex.Reason == AutoTagDenial.HourlyCap)
                         Cap(item);
-                    else deferred++;
+                    else Defer(ex.Reason);
+                    RememberAttempt(item, attempt, admissionRoute, wasCapped: ex.Reason == AutoTagDenial.HourlyCap);
                     return (null, null);
                 }
                 if (route == null) ct.ThrowIfCancellationRequested();
@@ -660,6 +763,7 @@ public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAuto
                 if (validation.Outcome != AutoTagOutcome.Accepted)
                 {
                     budget.Failed(project, item, attempt, effectiveRoute, validation);
+                    RememberAttempt(item, attempt, admissionRoute);
                     failed++;
                 }
                 logger?.LogInformation(
@@ -675,13 +779,65 @@ public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAuto
             foreach (var existing in eligible.Where(i => !Untagged(i)))
                 foreach (var area in existing.Tags.Where(areas.Contains))
                     counts[area] = counts.GetValueOrDefault(area) + 1;
-            foreach (var item in candidates)
+            foreach (var candidate in candidates)
             {
                 ct.ThrowIfCancellationRequested();
+                var key = ItemKey(candidate);
+                var priorDigest = prior.GetValueOrDefault((candidate.Kind, candidate.Id))?.InputDigest;
+                CandidateMemo? memo = null;
+                if (current != null && previous?.Version == current.Version
+                    && previous.Candidates.TryGetValue(key, out var cached) && cached.Matches(candidate))
+                {
+                    if (cached.SettledDigest is { } settled && settled == priorDigest)
+                    {
+                        current.Candidates[key] = cached;
+                        continue;
+                    }
+                    if (cached.ContentFingerprint != null)
+                    {
+                        scanCallState ??= budget.ReadForScan();
+                        var reason = budget.BackoffDenial(scanCallState, project, candidate, cached.Fingerprint,
+                            cached.RequestedRoute, () => cached.ContentFingerprint);
+                        if (reason == null && RepeatsQuarantine(candidate, cached, scanCallState))
+                            reason = AutoTagDenial.Quarantined;
+                        if (reason is { } denial)
+                        {
+                            Defer(denial);
+                            current.Candidates[key] = cached;
+                            continue;
+                        }
+                    }
+                    memo = cached;
+                }
+
+                var item = candidate;
+                if (candidate.AutoTagSource is { } source)
+                {
+                    if (memo?.CappedText is { } cappedText)
+                        item = candidate with { Text = cappedText };
+                    else if (source.Read() is { } text)
+                        item = candidate with { Text = text };
+                    else
+                    {
+                        if (inventoryError == null)
+                        {
+                            inventoryError = candidate.Kind == "dossier" ? "Dossier content unavailable."
+                                : $"Wiki content unavailable: {project}/{candidate.Id}.";
+                            logger?.LogWarning("auto-tag-inventory-partial project={Project} reason={Reason}",
+                                project, inventoryError);
+                        }
+                        continue;
+                    }
+                }
                 var normal = TryPrepare(project, item, snapshot, "low", ct);
                 var digest = normal?.Fingerprint;
-                if (digest != null && prior.GetValueOrDefault((item.Kind, item.Id))?.InputDigest == digest)
+                if (digest != null && priorDigest == digest)
+                {
+                    if (current != null && item.AutoTagSource is { } settledSource)
+                        current.Candidates[key] = new(settledSource.Stamp, settledSource.Metadata, item.Title,
+                            SettledDigest: digest);
                     continue;
+                }
 
                 var receipt = digest == null ? null : _receipts.Read(project, item, digest);
                 if (receipt?.Settled != true)
@@ -727,6 +883,9 @@ public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAuto
                     InputDigest = digest,
                     EscalationReason = receipt.EscalationReason,
                 };
+                if (current != null && item.AutoTagSource is { } classifiedSource)
+                    current.Candidates[key] = new(classifiedSource.Stamp, classifiedSource.Metadata, item.Title,
+                        SettledDigest: digest);
                 results.Add(result);
                 if (!accepted) low.Add(result);
                 if (accepted)
@@ -740,17 +899,21 @@ public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAuto
             var report = new AutoTagReport(project, apply, eligible.Count,
                 eligible.Count(i => !Untagged(i)), results.Count, counts, low, golden, results)
             {
-                Failed = failed, Deferred = deferred, Capped = capped,
+                Failed = failed, Deferred = backoff + quarantined, Backoff = backoff, Quarantined = quarantined,
+                Capped = capped,
                 CappedKeys = cappedKeys.ToArray(), InventoryError = inventoryError,
             };
-            if (automatic && changes.Count == 0 && failed == 0 && deferred == 0 && capped == 0)
-                return report;
-            if (apply)
+            if (!automatic || changes.Count > 0 || failed > 0 || report.Deferred > 0 || capped > 0)
             {
-                SavePending(project, new(report, changes));
-                return CompletePending(project, ct);
+                if (apply)
+                {
+                    SavePending(project, new(report, changes) { Backoff = backoff, Quarantined = quarantined });
+                    report = CompletePending(project, ct);
+                }
+                else SaveReport(project, report);
             }
-            SaveReport(project, report);
+            if (current != null) _automaticScans[project] = current;
+            else if (automatic) _automaticScans.TryRemove(project, out _);
             return report;
         }
         finally { gate.Release(); }
@@ -880,6 +1043,8 @@ public sealed class AutoTagCreationWorker(AutoTaggingService service,
         var classified = 0;
         var failed = 0;
         var deferred = 0;
+        var backoff = 0;
+        var quarantined = 0;
         var capped = 0;
         var projectErrors = 0;
         string? firstError = null;
@@ -892,6 +1057,8 @@ public sealed class AutoTagCreationWorker(AutoTaggingService service,
                 classified += report.Classified;
                 failed += report.Failed;
                 deferred += report.Deferred;
+                backoff += report.Backoff;
+                quarantined += report.Quarantined;
                 capped += report.Capped;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
@@ -904,11 +1071,11 @@ public sealed class AutoTagCreationWorker(AutoTaggingService service,
             }
         }
         if (failed > 0 || projectErrors > 0)
-            logger.LogWarning("auto-tag-cycle classified={Classified} failed={Failed} deferred={Deferred} capped={Capped} projectErrors={ProjectErrors} firstError={FirstError}",
-                classified, failed, deferred, capped, projectErrors, firstError);
+            logger.LogWarning("auto-tag-cycle classified={Classified} failed={Failed} deferred={Deferred} backoff={Backoff} quarantined={Quarantined} capped={Capped} projectErrors={ProjectErrors} firstError={FirstError}",
+                classified, failed, deferred, backoff, quarantined, capped, projectErrors, firstError);
         else
-            logger.LogInformation("auto-tag-cycle classified={Classified} failed={Failed} deferred={Deferred} capped={Capped} projectErrors={ProjectErrors}",
-                classified, failed, deferred, capped, projectErrors);
+            logger.LogInformation("auto-tag-cycle classified={Classified} failed={Failed} deferred={Deferred} backoff={Backoff} quarantined={Quarantined} capped={Capped} projectErrors={ProjectErrors}",
+                classified, failed, deferred, backoff, quarantined, capped, projectErrors);
     }
 }
 
