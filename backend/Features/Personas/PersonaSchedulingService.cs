@@ -312,6 +312,7 @@ public sealed partial class PersonaSchedulingService
             }
             foreach (var activation in activations.Where(a => a.State is PersonaStates.Active or PersonaStates.Shadow))
             {
+                if (CardStewardRole.Is(activation)) continue;
                 var instanceTriggers = triggers.GetValueOrDefault(activation.InstanceId ?? activation.PersonaId)
                     ?? triggers.GetValueOrDefault(activation.PersonaId) ?? [];
                 if (FleetOperatorPolicy.Is(activation))

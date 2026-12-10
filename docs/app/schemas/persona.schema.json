@@ -66,7 +66,7 @@
         "enum": [
           "observe", "persona.item.publish", "persona.report.publish", "persona.proposal.draft",
           "persona.decision.request", "persona.proposal.accept", "persona.importance.adjust",
-          "persona.budget.rebalance", "persona.pause", "card.requeue",
+          "persona.budget.rebalance", "persona.pause", "card.requeue", "card.object",
           "dispatch.plan.write", "dispatch.hold", "dispatch.release", "dispatch.dependency.add",
           "dispatch.dependency.remove", "dispatch.exclusive.set", "dispatch.recut.propose",
           "dispatch.recut.apply", "dispatch.shadow.record",

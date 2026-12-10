@@ -1096,6 +1096,14 @@ export class TaskService {
     ).pipe(this.afterMutation(jobId, watchPath));
   }
 
+  disagreeWithCardSteward(jobId: string, reason: string, watchPath?: string) {
+    return this.http.post<{ briefCheck: BriefCheckRecord | null }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/brief-check/disagree`,
+      { reason },
+      this.withWatchPath(watchPath),
+    ).pipe(this.afterMutation(jobId, watchPath));
+  }
+
   /** AGT-4727: exempt a card from the brief check; owner or operator only. */
   skipBriefCheck(jobId: string, reason?: string, watchPath?: string) {
     return this.http.post<{ briefCheck: BriefCheckRecord | null }>(

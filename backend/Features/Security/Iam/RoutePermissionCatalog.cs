@@ -541,7 +541,7 @@ public static class RoutePermissionCatalog
             "older-brief-delivery/decision", "open-in-vscode", "review-evidence/**", "preview-feedback",
             "merge", "merge/**", "content-review",
             // AGT-4727: the handlers also require owner or operator authority.
-            "brief-check/run-anyway", "brief-check/skip");
+            "brief-check/run-anyway", "brief-check/skip", "brief-check/disagree");
         Under("W", IamPermissions.ProjectRunsOperate, "/api/runner/{}",
             "start", "stop", "mode", "orchestrator-log/override");
         Add("W", IamPermissions.ProjectRunsOperate,
