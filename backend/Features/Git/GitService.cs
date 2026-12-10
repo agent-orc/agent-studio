@@ -5942,16 +5942,25 @@ public partial class GitService : IApiBudgetedCache
         if (!ReviewSubjectStore.IsValidResultSha(deliverySha)
             || !ReviewSubjectStore.IsValidResultSha(publishedTip)) return null;
         if (TryIsAncestor(repoRoot, deliverySha, publishedTip) == true) return true;
+        return TryMergeDeliveryTree(repoRoot, deliverySha, publishedTip, () => ReadPublicationTree(repoRoot, publishedTip));
+    }
+
+    private static string? ReadPublicationTree(string root, string tip)
+    {
+        var (tree, _, code) = RunGitArgs(root, "rev-parse", $"{tip}^{{tree}}");
+        return code == 0 ? tree.Trim() : null;
+    }
+
+    private static bool? TryMergeDeliveryTree(string root, string delivery, string tip, Func<string?> readTree)
+    {
         // git cherry omits merge commits, including changes made while resolving
         // conflicts. A clean virtual merge contains the delivery's full tree.
         // It is published only when that merge adds nothing to the published tree.
         var (mergedTree, _, mergeCode) = RunGitArgs(
-            repoRoot, "merge-tree", "--write-tree", publishedTip, deliverySha);
+            root, "merge-tree", "--write-tree", tip, delivery);
         if (mergeCode != 0) return mergeCode == 1 ? false : null;
-        var (publishedTree, _, treeCode) = RunGitArgs(
-            repoRoot, "rev-parse", $"{publishedTip}^{{tree}}");
-        return treeCode == 0
-            ? string.Equals(mergedTree.Trim(), publishedTree.Trim(), StringComparison.Ordinal) : null;
+        return readTree() is { } tree
+            ? string.Equals(mergedTree.Trim(), tree, StringComparison.Ordinal) : null;
     }
 
     internal IntegrationBranchSyncResult FetchIntegrationBranch(

@@ -793,7 +793,7 @@ public sealed partial class BatchGatePilotService
                     ? []
                     : group.Where(item => BatchGatePolicy.LeavesAsIntegrated(item.Subject,
                             resultSha => _git.IsObservedDeliveryPublished(item.RepositoryPath,
-                                resultSha, baseSha)))
+                                resultSha, baseSha, publicationBranch: scope.IntegrationBranch)))
                         .ToArray();
                 if (contained.Length > 0)
                 {

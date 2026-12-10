@@ -208,14 +208,23 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>GeminiCli:Path</code> | <code>"agentapi"</code> | Default | Default | Default | [BuiltInCliBehaviors.cs](../../backend/Features/Cli/Execution/BuiltInCliBehaviors.cs) |
 | <code>Git:StudioCommitIdentity:Email</code> | <code>studio@agent-studio.invalid</code> | Default | Default | Default | [StudioCommitIdentity.cs](../../backend/Features/Git/StudioCommitIdentity.cs), [appsettings.json](../../backend/appsettings.json) |
 | <code>Git:StudioCommitIdentity:Name</code> | <code>Agent Studio</code> | Default | Default | Default | [StudioCommitIdentity.cs](../../backend/Features/Git/StudioCommitIdentity.cs), [appsettings.json](../../backend/appsettings.json) |
+| <code>GIT_ALTERNATE_OBJECT_DIRECTORIES</code> | <code>unset</code> | Default | Default | Default | [GitService.PublicationInputs.cs](../../backend/Features/Git/GitService.PublicationInputs.cs) |
 | <code>GIT_COMMON_DIR</code> | <code>unset</code> | Default | Default | Default | [GitRefFiles.cs](../../backend/Features/Git/GitRefFiles.cs) |
+| <code>GIT_CONFIG</code> | <code>unset</code> | Default | Default | Default | [GitService.PublicationInputs.cs](../../backend/Features/Git/GitService.PublicationInputs.cs) |
 | <code>GIT_CONFIG_COUNT</code> | unset | Default | Default | <code>2</code> | Deployment files above |
-| <code>GIT_CONFIG_GLOBAL</code> | <code>unset</code> | Default | Default | Default | [LocalFirstRunGitSetup.cs](../../backend/Features/Registry/LocalFirstRunGitSetup.cs) |
+| <code>GIT_CONFIG_GLOBAL</code> | <code>unset</code> | Default | Default | Default | [GitConfigSignature.cs](../../backend/Features/Git/GitConfigSignature.cs), [LocalFirstRunGitSetup.cs](../../backend/Features/Registry/LocalFirstRunGitSetup.cs) |
 | <code>GIT_CONFIG_KEY_0</code> | unset | Default | Default | <code>credential.helper</code> | Deployment files above |
 | <code>GIT_CONFIG_KEY_1</code> | unset | Default | Default | <code>core.sshCommand</code> | Deployment files above |
+| <code>GIT_CONFIG_SYSTEM</code> | <code>unset</code> | Default | Default | Default | [GitConfigSignature.cs](../../backend/Features/Git/GitConfigSignature.cs) |
 | <code>GIT_CONFIG_VALUE_0</code> | unset | Default | Default | <code>store --file=/run/git-credentials</code> | Deployment files above |
 | <code>GIT_CONFIG_VALUE_1</code> | unset | Default | Default | <code>ssh -F /data/home/.ssh/config</code> | Deployment files above |
 | <code>GIT_DIR</code> | <code>unset</code> | Default | Default | Default | [GitRefFiles.cs](../../backend/Features/Git/GitRefFiles.cs) |
+| <code>GIT_GRAFT_FILE</code> | <code>unset</code> | Default | Default | Default | [GitService.PublicationInputs.cs](../../backend/Features/Git/GitService.PublicationInputs.cs) |
+| <code>GIT_NAMESPACE</code> | <code>unset</code> | Default | Default | Default | [GitService.PublicationInputs.cs](../../backend/Features/Git/GitService.PublicationInputs.cs) |
+| <code>GIT_NO_REPLACE_OBJECTS</code> | <code>unset</code> | Default | Default | Default | [GitService.PublicationInputs.cs](../../backend/Features/Git/GitService.PublicationInputs.cs) |
+| <code>GIT_OBJECT_DIRECTORY</code> | <code>unset</code> | Default | Default | Default | [GitService.PublicationInputs.cs](../../backend/Features/Git/GitService.PublicationInputs.cs) |
+| <code>GIT_REPLACE_REF_BASE</code> | <code>unset</code> | Default | Default | Default | [GitService.PublicationInputs.cs](../../backend/Features/Git/GitService.PublicationInputs.cs) |
+| <code>GIT_SHALLOW_FILE</code> | <code>unset</code> | Default | Default | Default | [GitService.PublicationInputs.cs](../../backend/Features/Git/GitService.PublicationInputs.cs) |
 | <code>GIT_WORK_TREE</code> | <code>unset</code> | Default | Default | Default | [GitRefFiles.cs](../../backend/Features/Git/GitRefFiles.cs) |
 | <code>GitFacts:MaxRangeReadsPerPass</code> | <code>64</code> | Default | Default | Default | [GitCardFactProducer.cs](../../backend/Features/Git/Facts/GitCardFactProducer.cs) |
 | <code>GitFacts:StorePath</code> | <code>unset</code> | Default | Default | Default | [GitFactStore.cs](../../backend/Features/Git/Facts/GitFactStore.cs) |
