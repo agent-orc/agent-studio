@@ -98,7 +98,9 @@ describe('GoalsViewComponent', () => {
     await fixture.whenStable();
     const card = host.querySelector('[data-testid="goal-AGT-G5"]')!;
     expect(card.querySelector('[data-testid="goal-owner"]')?.textContent).toBe('Quality · AGT');
-    (card.querySelector('button') as HTMLButtonElement).click();
+    const review = [...card.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Review draft');
+    expect(review).toBeDefined();
+    review!.click();
     await fixture.whenStable();
     const select = card.querySelector('select')!;
     select.value = 'rejected';
