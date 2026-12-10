@@ -4508,6 +4508,13 @@
           <td>The Studio move route looked up the storage key while the claim used the visible card key. The completion path then used Backlog as the source lane for <code>CreateReview</code>.</td>
           <td>The Backlog revoke fences the claim and the next heartbeat stops the worker. A late coding completion is abandoned in Backlog with its result ref retained.</td>
         </tr>
+        <tr id="case-agt-4925-frontend-budget-triage">
+          <td>2026-12-09</td>
+          <td><code>AGT-4906</code><br><span class="small">frontend-budget-triage (fix <code>AGT-4925</code>)</span></td>
+          <td>No CLI crashed. The integration build exited 1 when the Angular initial bundle exceeded its error budget by 596 bytes. The card reached the gate-environment failure path without a fix round.</td>
+          <td>Triage found no named build error in the Angular output and used the gate's toolchain fallback.</td>
+          <td>Triage uses the first frontend compiler error as a failing item, including the overshoot for a budget error. The router records <code>build-gate-failed</code> and uses the existing fix-round route.</td>
+        </tr>
       </tbody>
     </table>
 

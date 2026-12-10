@@ -2183,7 +2183,7 @@ makes that call itself before the card may park.
 
 `DeliveryChainReconciler` hands every `build-gate-failed`,
 `gate-environment-failure`, `gate-evidence-undecidable`, and `gate-interrupted` card to `GateFailureRouter`
-(`backend/Features/Pipeline/GateFailureTriage/`). The router reads the newest
+(`backend/Features/Gates/GateFailureTriage/`). The router reads the newest
 `post-steps/pre-develop-build-gate-N.log` (or `pre-main-test-gate-N.log`) and
 the pure `GateFailureTriagePolicy` assigns one class:
 
@@ -2194,6 +2194,12 @@ the pure `GateFailureTriagePolicy` assigns one class:
 | `integration-branch` | AGT-2916 diagnosis `baseline=red` | Opens or joins the cause card for the fingerprint; the card waits on it |
 | `undecidable` | A failed merge record paired with an `Ok` newest gate log, or a failure with no named items and no other class | Replays integration once per delivery SHA with a passed review. If the evidence is still inconclusive, parks with `[gate-undecidable]` and offers Retry integration when the delivery has a passed review. The reason names the failed merge record and the gate log |
 | `undecidable` | No gate log, conflicting markers (an environment marker and failing items), or a flake label without a re-run | Parks with `[gate-undecidable]`, stating the missing evidence |
+
+For frontend builds, triage uses the first Angular error or TypeScript
+compiler diagnostic from the failed command. An Angular bundle budget error
+carries the budget name and overshoot into the card reason and fix-round
+prompt. Warning lines supply no failing item. Known toolchain startup crashes
+and stopped esbuild services keep their existing triage paths.
 
 A merge whose gate ran no check because the repository defines no verify
 commands never reaches this table: it carries `verify-definition-missing`
