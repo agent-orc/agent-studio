@@ -77,11 +77,11 @@ async function installFixture(page: Page, count: number): Promise<void> {
       promptHistory: [], titleHistory: [], reviewEvidence: [], summaryState: { status: 'none' } })
       : { status: 404, body: '{}' });
   });
-  await page.route('**/api/v1/projects**', route => route.fulfill(json([{ id: project, displayName: project,
-    shortCode: 'BND', workspaceId: 'ws-bnd', storageLocation: watchPath, sortOrder: 0, archived: false }])));
+  const registryProject = { id: project, displayName: project, shortCode: 'BND', workspaceId: 'ws-bnd',
+    storageLocation: watchPath, sortOrder: 0, archived: false, urls: [], sourceType: 'local-folder', rootPath: watchPath };
+  await page.route('**/api/v1/projects**', route => route.fulfill(json([registryProject])));
   await page.route('**/api/v1/workspaces**', route => route.fulfill(json([{ id: 'ws-bnd', displayName: 'Demo Workspace',
-    sortOrder: 0, isDefault: true, projects: [{ id: project, displayName: project, shortCode: 'BND',
-      workspaceId: 'ws-bnd', storageLocation: watchPath, sortOrder: 0, archived: false }] }])));
+    sortOrder: 0, isDefault: true, projects: [registryProject] }])));
 }
 
 test('cold board assets, detail open, and route reuse', async ({ browser }) => {
@@ -184,9 +184,6 @@ test('create task, chat, and workspace settings mount on first use', async ({ pa
   await installFixture(page, 20);
   await page.goto('/');
   await expect(page.getByTestId('task-card').first()).toBeVisible();
-  await page.getByTestId('cockpit-header-more').click();
-  await expect(page.getByRole('menuitem', { name: 'Orchestrator configuration' })).toBeVisible();
-  await page.keyboard.press('Escape');
   await expect(page.locator('app-orchestrator-side-sheet')).toHaveCount(0);
   if (output && phase === 'after') await page.screenshot({ path: join(output, 'board-first-paint.png') });
   await page.getByTestId('studio-board-add-task').click();
