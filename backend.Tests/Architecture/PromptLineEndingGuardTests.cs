@@ -51,7 +51,7 @@ public sealed partial class PromptLineEndingGuardTests
             ["backend/Features/Drift/SoftwareArchitectureDriftAnalysisService.cs"] = ["RenderArchitectureModel"],
             ["backend/Features/Drift/SpecTaskDriftAnalysisService.cs"] = ["RenderActiveJobs", "RenderDuplicates"],
             ["backend/Features/Runtime/SkillReadinessService.cs"] = ["BuildFixTaskContent"],
-            ["backend/Features/ExecutionPreparation/ProjectDefinitionProposalService.cs"] = ["Generate", "AppendList"],
+            ["backend/Features/Projects/PipelineDefinition/ProjectDefinitionProposalService.cs"] = ["Generate", "AppendList"],
             ["backend/Features/Analysis/RoadmapAlignmentReviewService.cs"] =
                 ["RenderQueueSummary", "RenderJobsByLane", "RenderDocList", "RenderRecentReports", "RenderStrayFolders"],
             ["backend/Features/Analysis/SteeringDocsSummaryDriftService.cs"] =

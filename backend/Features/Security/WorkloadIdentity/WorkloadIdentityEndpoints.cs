@@ -8,7 +8,7 @@ namespace AgentStudio.Security;
 
 internal static class WorkloadIdentityEndpoints
 {
-    internal const string IssuePath = "/api/runner/workload-identity/token";
+    internal const string IssuePath = ModelProviderAuthentication.IssueRoute;
     internal const string ProbePath = "/api/runner/workload-identity/probe";
 
     // AccessSecurityMiddleware delegates these selected routes to their own
@@ -22,9 +22,7 @@ internal static class WorkloadIdentityEndpoints
     {
         services.AddSingleton(sp => WorkloadIdentityOptions.Read(sp.GetRequiredService<IConfiguration>()));
         services.AddSingleton<IReadOnlyDictionary<string, WorkloadFederationTarget>>(sp =>
-            sp.GetRequiredService<WorkloadIdentityOptions>().Issuer is null
-                ? new Dictionary<string, WorkloadFederationTarget>()
-                : WorkloadFederationTarget.Read(sp.GetRequiredService<IConfiguration>()));
+            WorkloadFederationTarget.Read(sp.GetRequiredService<IConfiguration>()));
         services.AddSingleton(sp =>
         {
             var options = sp.GetRequiredService<WorkloadIdentityOptions>();
@@ -56,6 +54,9 @@ internal static class WorkloadIdentityEndpoints
         var options = app.Services.GetRequiredService<WorkloadIdentityOptions>();
         _ = app.Services.GetRequiredService<IReadOnlyDictionary<string, WorkloadFederationTarget>>();
         app.MapPost(IssuePath, IssueAsync)
+            .RequirePermission(IamPermissions.RunnerService)
+            .WithMetadata(new OwnAccessBoundary());
+        app.MapPost(ModelProviderAuthentication.Route + "/{provider}", ProviderAuthAsync)
             .RequirePermission(IamPermissions.RunnerService)
             .WithMetadata(new OwnAccessBoundary());
         app.MapPost(ProbePath, ProbeAsync)
@@ -98,7 +99,8 @@ internal static class WorkloadIdentityEndpoints
             var rows = targets.Values.Where(target => target.ProjectId(projects) == project.Id)
                 .SelectMany(target => options.Targets[target.Id].Order(StringComparer.Ordinal).Select(audience =>
                 {
-                    var subject = issuer.Subject(WorkloadIdentityBinding.DeployPath(project.Id, target.Environment));
+                    var subject = issuer.Subject(target.FederatesAttempts ? WorkloadIdentityBinding.RunPrefix(project.Id)
+                        : WorkloadIdentityBinding.DeployPath(project.Id, target.Environment));
                     return new
                     {
                         target.Id, kind = target.Details["Kind"], target.Environment, audience, issuer = options.Issuer, subject,
@@ -109,7 +111,7 @@ internal static class WorkloadIdentityEndpoints
                             FederatedDeployCredentials.StoredSecret => "long-lived",
                             _ => null
                         },
-                        probeConfigured = exchange.IsConfigured(target),
+                        probeConfigured = !target.FederatesAttempts && exchange.IsConfigured(target),
                         setup = WorkloadTrustSetup.Render(target, options.Issuer, subject, audience, signer.GetPublicKeys)
                     };
                 })).ToArray();
@@ -129,20 +131,75 @@ internal static class WorkloadIdentityEndpoints
     }
 
     private static async Task<IResult> IssueAsync(HttpContext context, AccessSecurityStore security,
-        WorkloadIdentityIssuer issuer, IConfiguration configuration,
+        WorkloadIdentityIssuer issuer, IConfiguration configuration, ProjectRegistry projects,
         IReadOnlyDictionary<string, WorkloadFederationTarget> targets, CancellationToken ct)
     {
         var (runner, request, refusal) = await ReadRequestAsync(context, security, issuer, configuration, ct);
         if (refusal is not null) return refusal;
-        var required = request!.Target is { } id && targets.TryGetValue(id, out var target)
-            && target.CredentialMode == FederatedDeployCredentials.Federated;
-        var issuance = issuer.Issue(runner!, request, facts => facts.FederationTarget is { } bound
-            ? bound.Id == request.Target && bound.Audience == request.Audience
-            : !required);
+        var target = request!.Target is { } id ? targets.GetValueOrDefault(id) : null;
+        var requiresDeployBinding = target?.CredentialMode == FederatedDeployCredentials.Federated;
+        var issuance = issuer.Issue(runner!, request, facts =>
+            (target is not { FederatesAttempts: true }
+                || IsProviderAttempt(facts) && facts.Project == target.ProjectId(projects))
+            && (facts.FederationTarget is { } bound
+                ? bound.Id == request.Target && bound.Audience == request.Audience
+                : !requiresDeployBinding));
         return issuance.Signature is { } signed
             ? Results.Ok(new { token = signed.Token, issuance.ExpiresAt, signed.KeyId })
             : issuance.RefusalResponse();
     }
+
+    private static async Task<IResult> ProviderAuthAsync(HttpContext context, string provider,
+        AccessSecurityStore security, WorkloadIdentityIssuer issuer, WorkloadIdentityBinding binding,
+        WorkloadIdentityOptions options, ProjectRegistry projects,
+        IReadOnlyDictionary<string, WorkloadFederationTarget> targets, IConfiguration configuration, CancellationToken ct)
+    {
+        var (runner, request, refusal) = await ReadRequestAsync(context, security, issuer, configuration, ct);
+        if (refusal is not null) return refusal;
+        var kind = provider switch
+        {
+            ModelProviderAuthentication.Anthropic => WorkloadFederationKind.Anthropic,
+            ModelProviderAuthentication.OpenAI => WorkloadFederationKind.OpenAI,
+            _ => (WorkloadFederationKind?)null
+        };
+        if (kind is null) return Results.NotFound();
+        var candidates = targets.Values.Where(target => target.FederatesAttempts && target.Kind == kind).ToArray();
+        if (candidates.Length == 0) return Results.Ok(new ModelProviderAuthentication(ModelProviderAuthentication.Default));
+        var (facts, denied) = binding.Bind(runner!, request!.Workload);
+        if (facts is null || denied is not null || !IsProviderAttempt(facts))
+            return Results.Json(new { error = denied ?? "workload-invalid" }, statusCode: StatusCodes.Status403Forbidden);
+        var matching = candidates.Where(target => target.ProjectId(projects) == facts.Project).Take(2).ToArray();
+        if (matching.Length == 0) return Results.Ok(new ModelProviderAuthentication(ModelProviderAuthentication.Default));
+        if (matching is not [var selected] || options.Issuer is null
+            || options.Targets.GetValueOrDefault(selected.Id)?.Count != 1
+            || !TryProviderAuth(selected, options.Targets[selected.Id].Single(), out var authentication))
+            return Results.Json(new { error = "provider-federation-unconfigured" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+        return Results.Ok(authentication);
+    }
+
+    private static bool IsProviderAttempt(WorkloadIdentityFacts facts)
+        => facts.LeaseId is not null && facts.Path.StartsWith("/run/", StringComparison.Ordinal);
+
+    private static bool TryProviderAuth(WorkloadFederationTarget target, string audience,
+        out ModelProviderAuthentication authentication)
+    {
+        var lifetime = target.Get("ProviderTokenLifetimeSeconds") ?? "600";
+        authentication = new(ModelProviderAuthentication.Federated, target.Id, audience,
+            target.Get("IssuerId"), target.Get("OrganizationId"), target.Get("RuleId"),
+            target.Get("ServiceAccountId"), target.Get("WorkspaceId"),
+            int.TryParse(lifetime, out var seconds) ? seconds : 0,
+            target.Get("TokenEndpoint"), target.Get("ApiBaseUrl"));
+        return authentication.LifetimeSeconds is >= 60 and <= 3600 && target.Kind switch
+        {
+            WorkloadFederationKind.Anthropic => authentication.RuleId is not null && authentication.OrganizationId is not null,
+            WorkloadFederationKind.OpenAI => authentication.IssuerId is not null && authentication.ServiceAccountId is not null
+                && HttpsEndpoint(authentication.TokenEndpoint) && HttpsEndpoint(authentication.ApiBaseUrl),
+            _ => false
+        };
+    }
+
+    private static bool HttpsEndpoint(string? value) => Uri.TryCreate(value, UriKind.Absolute, out var uri)
+        && uri.Scheme == Uri.UriSchemeHttps && uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0;
 
     private static async Task<IResult> ProbeAsync(HttpContext context, AccessSecurityStore security,
         WorkloadIdentityIssuer issuer, IConfiguration configuration, WorkloadIdentityOptions options,
@@ -153,7 +210,8 @@ internal static class WorkloadIdentityEndpoints
         if (refusal is not null) return refusal;
         if (options.Issuer is null)
             return issuer.Refuse(runner, "issuer-disabled", StatusCodes.Status503ServiceUnavailable).RefusalResponse();
-        if (request!.Target is null || !targets.TryGetValue(request.Target, out var target) || !exchange.IsConfigured(target))
+        if (request!.Target is null || !targets.TryGetValue(request.Target, out var target)
+            || target.FederatesAttempts || !exchange.IsConfigured(target))
             return issuer.Refuse(runner, "probe-target-unconfigured", StatusCodes.Status400BadRequest).RefusalResponse();
         var project = target.ProjectId(projects);
         var expectedPath = WorkloadIdentityBinding.DeployPath(project, target.Environment);

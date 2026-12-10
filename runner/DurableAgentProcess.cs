@@ -36,7 +36,8 @@ internal sealed record DetachedJobSpec(
     bool CodexWebEnabled = false,
     int StatusCommandIntervalSeconds = 0,
     string? StatusGuardDirectory = null,
-    CodexCaptureRegistration? ModelCallCapture = null);
+    CodexCaptureRegistration? ModelCallCapture = null,
+    FederatedProviderLaunch? ProviderFederation = null);
 
 internal sealed record DetachedMechanicalResume(string Prompt, int TimeoutSeconds);
 
@@ -134,7 +135,8 @@ internal sealed class DurableAgentProcess
         DetachedMechanicalResume? mechanicalResume = null,
         string? statusGuardDirectory = null,
         CodexCaptureRegistration? modelCallCapture = null,
-        AgentStudio.TaskServer.Contracts.PhysicalHostGrant? physicalGrant = null, WorkerCgroup? preparedCgroup = null)
+        AgentStudio.TaskServer.Contracts.PhysicalHostGrant? physicalGrant = null, WorkerCgroup? preparedCgroup = null,
+        FederatedProviderLaunch? providerFederation = null)
     {
         Directory.CreateDirectory(workerDirectory);
         var specPath = Path.Combine(workerDirectory, "spec.json");
@@ -155,6 +157,7 @@ internal sealed class DurableAgentProcess
         {
             StatusGuardDirectory = statusGuardDirectory ?? Path.GetFullPath(Path.Combine(workerDirectory, "status-commands")),
             ModelCallCapture = modelCallCapture,
+            ProviderFederation = providerFederation,
         };
         File.WriteAllText(specPath, JsonSerializer.Serialize(spec, Json));
         // DP-S3: shadow evidence only; the detached worker keeps the process executor.
@@ -183,7 +186,8 @@ internal sealed class DurableAgentProcess
             WorkingDirectory = spec.WorkingDirectory,
         };
         foreach (var argument in launch.Arguments) start.ArgumentList.Add(argument);
-        ApplyWorkerEnvironment(start.Environment, spec.CliType, WorkerAttemptTemp.Ensure(workerDirectory));
+        ApplyWorkerEnvironment(start.Environment, spec.CliType, WorkerAttemptTemp.Ensure(workerDirectory),
+            federated: spec.ProviderFederation is not null);
         if (physicalGrant is not null) cgroup!.VerifyEffective(physicalGrant);
         using var process = Process.Start(start)
             ?? throw new InvalidOperationException("Failed to start the detached runner worker.");
@@ -218,9 +222,9 @@ internal sealed class DurableAgentProcess
     internal static void ApplyWorkerEnvironment(
         IDictionary<string, string?> environment,
         string? cliType,
-        string? tempPath = null)
+        string? tempPath = null, bool federated = false)
     {
-        WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(environment, cliType, unattendedCoding: true);
+        WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(environment, cliType, unattendedCoding: true, federated);
         if (tempPath is not null) environment["TMPDIR"] = tempPath;
     }
 

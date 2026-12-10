@@ -33,7 +33,7 @@ public sealed partial class DispatchStore
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Dispatch repository state is unreadable; status is unknown and probing remains enabled");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Dispatch repository state is unreadable; status is unknown and probing remains enabled");
             return null;
         }
     }

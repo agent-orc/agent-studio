@@ -464,7 +464,7 @@ public sealed class GitHubAppBrokerTests
         Assert.All(_github.TokenRequests, request => Assert.Equal(FakeGitHub.InstallationId, request.InstallationId));
         Assert.All(_github.TokenRequests, request => Assert.Single(request.Repositories));
         Assert.Equal(["contents=read", "metadata=read"], _github.TokenRequests[0].Permissions);
-        Assert.Equal(["contents=write", "metadata=read"], _github.TokenRequests[2].Permissions);
+        Assert.Equal(["contents=write", "metadata=read", "workflows=write"], _github.TokenRequests[2].Permissions);
     }
 
     [Fact]

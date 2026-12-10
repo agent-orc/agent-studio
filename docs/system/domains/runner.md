@@ -1431,7 +1431,7 @@ unreported claim expires with its lease and is queued again.
 - [`backend/Features/Runner/TaskRunnerService.cs`](../../../backend/Features/Runner/TaskRunnerService.cs): project runner ownership and public
   start, stop, continue, and mode surface.
 - `runner/FinalizationRetryPolicy.cs`, `runner/CodingFinalizationReconciler.cs`,
-  and `backend/Shared/Runner/RemoteRunStalenessPolicy.cs`: the pure decisions
+  and `backend/Features/Runner/RemoteRunStalenessPolicy.cs`: the pure decisions
   behind "a delivery the Task Server refused while restarting is retried from
   the persisted slot" and "a run nobody is driving is not shown as running"
   (AGT-2869). The reconciler runs on the ordinary daemon poll loop and re-uses
@@ -1496,7 +1496,7 @@ unreported claim expires with its lease and is queued again.
   stay listed in the hold reason. Stalled and unsatisfiable Ready cards remain
   visible but are excluded from pullable queue counts and runner queue
   positions.
-- `backend/Shared/Runner/FollowUpAdmissionPolicy.cs`: the pure lane / phase /
+- `backend/Features/Runner/FollowUpAdmissionPolicy.cs`: the pure lane / phase /
   execution-location decision that gates whether a user follow-up may spawn a
   local process or has to be queued as a saved intent. See
   [Follow-ups: admission, queueing, preservation](#follow-ups-admission-queueing-preservation).
@@ -1613,7 +1613,7 @@ unreported claim expires with its lease and is queued again.
   both `develop` and `main`. Missing refs, active worktrees, changed tips, and
   origin refresh failures retain the branch. Remote deletes use an exact-tip
   force-with-lease.
-- [`backend/Shared/Runner/AgentOutcomeAnalyzer.cs`](../../../backend/Shared/Runner/AgentOutcomeAnalyzer.cs): terminal sentinel and
+- [`backend/Features/Runner/AgentOutcomeAnalyzer.cs`](../../../backend/Features/Runner/AgentOutcomeAnalyzer.cs): terminal sentinel and
   issue-kind classification.
 - [`backend/Features/Runner/RunOutcomePolicy.cs`](../../../backend/Features/Runner/RunOutcomePolicy.cs): deterministic outcome action
   mapping.
@@ -3379,7 +3379,7 @@ second later destroys the operator's input silently: the response already said
 `started`, the prompt only lives in the chat log, and no run ever reads it
 (three steers lost on 2026-09-07, AGT-2743).
 
-`FollowUpAdmissionPolicy` (`backend/Shared/Runner/FollowUpAdmissionPolicy.cs`)
+`FollowUpAdmissionPolicy` (`backend/Features/Runner/FollowUpAdmissionPolicy.cs`)
 is a pure decision over three facts: the card's lane, its lifecycle phase, and
 the project's execution location resolved through `ProjectExecutionPolicy`
 against this backend's own `RunnerIdentity`.

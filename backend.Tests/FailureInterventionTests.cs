@@ -429,7 +429,7 @@ public sealed class FailureInterventionTests : IDisposable
 
     private (TaskScannerService Scanner, TaskMutationService Mutations, FailureInterventionService Service,
         OrchestratorLog Log, TimelineLog Timeline, PipelineExecutionLog Pipeline) Build(
-        AgentStudio.Persistence.IAtomicJsonFileWriter? fileWriter = null,
+        AgentStudio.Infrastructure.Persistence.IAtomicJsonFileWriter? fileWriter = null,
         bool includeSecondProject = false, TimeProvider? time = null)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

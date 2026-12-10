@@ -47,7 +47,7 @@ internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, Atte
 
         var project = CanonicalProject(run.Project);
         var card = run.Card ?? run.TaskKey;
-        return (new($"/run/{HostCertificateProtocol.PathSegment(project)}/{HostCertificateProtocol.PathSegment(card)}/{HostCertificateProtocol.PathSegment(workload.AttemptId)}",
+        return (new($"{RunPrefix(project)}{HostCertificateProtocol.PathSegment(card)}/{HostCertificateProtocol.PathSegment(workload.AttemptId)}",
             Project: project, Card: card, Run: workload.AttemptId, LeaseId: run.LeaseId), null);
     }
 
@@ -106,6 +106,8 @@ internal sealed class WorkloadIdentityBinding(ISecretWorkloadLeases leases, Atte
 
     internal static string DeployPath(string project, string environment)
         => $"/deploy/{HostCertificateProtocol.PathSegment(project)}/{HostCertificateProtocol.PathSegment(environment)}";
+
+    internal static string RunPrefix(string project) => $"/run/{HostCertificateProtocol.PathSegment(project)}/";
 
     internal static string AppPath(string project, string environment)
         => $"/app/{HostCertificateProtocol.PathSegment(project)}/{HostCertificateProtocol.PathSegment(environment)}/app";

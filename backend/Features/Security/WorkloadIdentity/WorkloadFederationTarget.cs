@@ -47,5 +47,12 @@ internal sealed record WorkloadFederationTarget(string Id, WorkloadFederationKin
         return targets;
     }
 
+    internal bool FederatesAttempts => Get("AttemptAuthMode") == ModelProviderAuthentication.Federated;
+
+    internal bool FederatesCli(string? cliType, string project, ProjectRegistry projects)
+        => FederatesAttempts && ProjectId(projects) == (projects.FindByIdOrDisplayName(project)?.Id ?? project)
+            && (cliType == "claude" && Kind == WorkloadFederationKind.Anthropic
+                || cliType == "codex" && Kind == WorkloadFederationKind.OpenAI);
+
     internal string ProjectId(ProjectRegistry projects) => projects.FindByIdOrDisplayName(Project)?.Id ?? Project;
 }

@@ -21,7 +21,7 @@ public sealed partial class BatchGateStore
         try { return Read<BatchLaneIdleInterval>(path); }
         catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Open lane idle interval unreadable");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Open lane idle interval unreadable");
             return null;
         }
     }
@@ -39,7 +39,7 @@ public sealed partial class BatchGateStore
             try { open.Add(Read<BatchLaneIdleInterval>(path)); }
             catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException)
             {
-                AgentStudio.Diagnostics.SilentCatch.Note(ex, "Open lane idle interval unreadable");
+                AgentStudio.Shared.SilentCatch.Note(ex, "Open lane idle interval unreadable");
             }
         }
         return open;
@@ -99,7 +99,7 @@ public sealed partial class BatchGateStore
             }
             catch (JsonException ex)
             {
-                AgentStudio.Diagnostics.SilentCatch.Note(ex, "Lane idle interval line unreadable");
+                AgentStudio.Shared.SilentCatch.Note(ex, "Lane idle interval line unreadable");
             }
         }
         return intervals;

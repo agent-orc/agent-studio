@@ -42,7 +42,7 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         foreach (var state in TaskStates.All)
             Directory.CreateDirectory(Path.Combine(_watchPath, state));
         // These tests assert admission and persisted state, not power-loss durability.
-        AgentStudio.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
+        AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
         SeedOrchestratorSessions();
     }
 

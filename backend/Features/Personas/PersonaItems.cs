@@ -375,7 +375,7 @@ public sealed class PersonaItemStore
     private string? PathFor(string id)
     {
         if (_root is null) return null;
-        if (!PersonaDescriptorValidator.Slug().IsMatch(id)) throw new ArgumentException("Invalid workspace id.");
+        if (!PersonaSlug.Pattern().IsMatch(id)) throw new ArgumentException("Invalid workspace id.");
         return Path.Combine(_root, id + ".json");
     }
 }

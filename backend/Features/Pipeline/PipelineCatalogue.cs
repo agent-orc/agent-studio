@@ -275,7 +275,7 @@ public static class PipelineCatalogue
     /// and classifies each changed spec as intended / at-risk / drift. Reporting
     /// only - the verdict surfaces in the pipeline list but never triggers a
     /// reissue. Behaviour lives in
-    /// <see cref="AgentStudio.RegressionRadar.RegressionRadarService"/>.
+    /// <see cref="AgentStudio.Drift.RegressionRadarService"/>.
     /// </summary>
     public const string RegressionRadarStepId = "post-regression-radar";
 

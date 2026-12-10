@@ -343,7 +343,7 @@ public sealed record TaskOverviewResource(DecisionContent? Decision,
     AcceptanceAttemptGap? AcceptanceAttemptGap,
     TaskExecutionLocation? ExecutionLocation, PendingIntent? PendingIntent)
 {
-    public AgentStudio.Dispatch.TouchForecastV1? TouchForecast { get; init; }
+    public AgentStudio.Shared.TouchForecastV1? TouchForecast { get; init; }
     public string? WaitingReason { get; init; }
     public TransitiveWaitersStatus? TransitiveWaiters { get; init; }
     /// <summary>AGT-4727: the card's brief check, with its findings.</summary>

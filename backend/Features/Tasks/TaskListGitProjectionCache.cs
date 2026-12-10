@@ -99,7 +99,7 @@ public sealed class TaskListGitProjectionCache
         var integration = new Dictionary<string, TaskIntegrationStatus>(StringComparer.Ordinal);
         var publish = new Dictionary<string, TaskPublishSignal>(StringComparer.Ordinal);
         var testRuns = new Dictionary<string, TaskTestRunEvidence>(StringComparer.Ordinal);
-        var reviewProjection = new Dictionary<string, AgentStudio.Review.ReviewProjectionView>(StringComparer.Ordinal);
+        var reviewProjection = new Dictionary<string, AgentStudio.Shared.ReviewProjectionView>(StringComparer.Ordinal);
         var commits = new Dictionary<string, IReadOnlyList<TaskCommitInfo>>(StringComparer.Ordinal);
         var signatures = new Dictionary<string, string>(StringComparer.Ordinal);
         var subjectVersions = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -406,7 +406,7 @@ public sealed class TaskListGitProjectionCache
         Func<IReadOnlyCollection<TaskInfo>, Dictionary<string, TaskIntegrationStatus>> integrationLookup,
         Func<IReadOnlyCollection<TaskInfo>, Dictionary<string, TaskPublishSignal>> publishLookup,
         Func<IReadOnlyCollection<TaskInfo>, Dictionary<string, TaskTestRunEvidence>> testRunLookup,
-        Func<IReadOnlyCollection<TaskInfo>, Dictionary<string, AgentStudio.Review.ReviewProjectionView>> reviewProjectionLookup,
+        Func<IReadOnlyCollection<TaskInfo>, Dictionary<string, AgentStudio.Shared.ReviewProjectionView>> reviewProjectionLookup,
         ILogger? logger = null)
         => await Task.Run(() => BuildProjectionAsync(
             tasks,
@@ -422,7 +422,7 @@ public sealed class TaskListGitProjectionCache
         Func<IReadOnlyCollection<TaskInfo>, Task<Dictionary<string, TaskIntegrationStatus>>> integrationLookup,
         Func<IReadOnlyCollection<TaskInfo>, Task<Dictionary<string, TaskPublishSignal>>> publishLookup,
         Func<IReadOnlyCollection<TaskInfo>, Task<Dictionary<string, TaskTestRunEvidence>>> testRunLookup,
-        Func<IReadOnlyCollection<TaskInfo>, Task<Dictionary<string, AgentStudio.Review.ReviewProjectionView>>> reviewProjectionLookup,
+        Func<IReadOnlyCollection<TaskInfo>, Task<Dictionary<string, AgentStudio.Shared.ReviewProjectionView>>> reviewProjectionLookup,
         ILogger? logger = null)
     {
         tasks = TaskProjectionCards.Select(tasks);
@@ -514,7 +514,7 @@ public sealed record TaskListGitProjection(
     IReadOnlyDictionary<string, TaskIntegrationStatus> Integration,
     IReadOnlyDictionary<string, TaskPublishSignal> Publish,
     IReadOnlyDictionary<string, TaskTestRunEvidence> TestRuns,
-    IReadOnlyDictionary<string, AgentStudio.Review.ReviewProjectionView> ReviewProjection,
+    IReadOnlyDictionary<string, AgentStudio.Shared.ReviewProjectionView> ReviewProjection,
     IReadOnlyDictionary<string, IReadOnlyList<TaskCommitInfo>>? Commits = null,
     IReadOnlyDictionary<string, string>? Signatures = null,
     IReadOnlyDictionary<string, long>? SubjectVersions = null,
@@ -550,12 +550,12 @@ public sealed record TaskListGitProjection(
         new Dictionary<string, TaskIntegrationStatus>(StringComparer.Ordinal),
         new Dictionary<string, TaskPublishSignal>(StringComparer.Ordinal),
         new Dictionary<string, TaskTestRunEvidence>(StringComparer.Ordinal),
-        new Dictionary<string, AgentStudio.Review.ReviewProjectionView>(StringComparer.Ordinal));
+        new Dictionary<string, AgentStudio.Shared.ReviewProjectionView>(StringComparer.Ordinal));
 }
 
 public sealed record TaskGitFacts(TaskMergeSignal? Merge, TaskIntegrationStatus? Integration,
     TaskPublishSignal? Publish, TaskTestRunEvidence? TestEvidence,
-    AgentStudio.Review.ReviewProjectionView? ReviewProjection,
+    AgentStudio.Shared.ReviewProjectionView? ReviewProjection,
     IReadOnlyList<TaskCommitInfo>? ReconstructedCommits);
 
 public sealed record TaskGitSnapshot(string TaskKey, string ProjectName, string State,

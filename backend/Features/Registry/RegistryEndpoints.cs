@@ -210,7 +210,7 @@ public static class RegistryEndpoints
             WorkspaceManagementService workspaceManagement, TaskScannerService scanner, TaskWatcherService watcher,
             AgentStudio.Runner.TaskRunnerService runners, AgentStudio.Projects.Settings.ProjectSettingsService projectSettings,
             ClientIdentityStore clients, WikiContentCache wikiContentCache,
-            AgentStudio.ExecutionPreparation.ProjectDefinitionProposalService definitionProposals,
+            AgentStudio.Projects.ProjectDefinitionProposalService definitionProposals,
             IProjectRepositoryProvisioner repositoryProvisioner,
             AgentStudio.Runner.BuildProfileValidationService profileValidation,
             TaskMutationService taskMutations, QualityStudioRegistrationReconciler qualityReconciler,

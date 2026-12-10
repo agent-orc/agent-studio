@@ -25,7 +25,7 @@ public sealed class GateShardDispatchTests : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); }
-        catch (IOException exception) { AgentStudio.Diagnostics.SilentCatch.Note(exception, "gate shard dispatch temp dir"); }
+        catch (IOException exception) { AgentStudio.Shared.SilentCatch.Note(exception, "gate shard dispatch temp dir"); }
     }
 
     private static GateShardEvidence Shard(int index, string host, string outcome = GateShardOutcomes.Passed)
