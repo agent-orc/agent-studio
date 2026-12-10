@@ -47,23 +47,70 @@ public sealed class HostQuotaCoordinatorTests
     }
 
     [Fact]
-    public void FiveHealthyHostsProduceOneReadingPerTtl()
+    public void FiveHealthyHostsShareOneProbePerRefresh()
     {
         var coordinator = new HostQuotaCoordinator();
         var hosts = Enumerable.Range(1, 5).Select(i => "host-" + i).ToHashSet();
         var claims = hosts.Select(host => (Host: host, Claim: coordinator.Claim(host,
             new("instance-" + host, "codex", AccountOne), Now, true, hosts))).ToArray();
-        var granted = Assert.Single(claims.Where(item => item.Claim.Granted));
+        var granted = Assert.Single(claims, item => item.Claim.Granted);
         Assert.All(claims.Where(item => !item.Claim.Granted), item => Assert.Null(item.Claim.ProbeId));
         Assert.True(coordinator.Report(granted.Host, new(
             "instance-" + granted.Host, "codex", AccountOne, granted.Claim.ProbeId!,
             Now.AddSeconds(20), null, "Plus", [new("Weekly", 18, null, null)], null),
             Now.AddSeconds(20), true));
         Assert.All(hosts, host => Assert.False(coordinator.Claim(host,
-            new("instance-" + host, "codex", AccountOne), Now.AddMinutes(9), true, hosts).Granted));
+            new("instance-" + host, "codex", AccountOne), Now.AddMinutes(7), true, hosts).Granted));
         Assert.Single(coordinator.Readings());
         Assert.True(coordinator.Claim("host-2", new("instance-host-2", "codex", AccountOne),
             Now.AddMinutes(11), true, hosts).Granted);
+    }
+
+    [Fact]
+    public void RefreshClaimOpensAtExactly450Seconds()
+    {
+        var (coordinator, request, hosts) = SeedReading();
+        var opensAt = Now.AddSeconds(450);
+
+        var early = coordinator.Claim("host-a", request, opensAt.AddSeconds(-1), true, hosts);
+        Assert.False(early.Granted);
+        Assert.Equal("Subscription reading is fresh.", early.Reason);
+        Assert.Equal(opensAt, early.NextAt);
+        Assert.NotNull(early.Reading);
+
+        Assert.True(coordinator.Claim("host-a", request, opensAt, true, hosts).Granted);
+    }
+
+    [Fact]
+    public void AdmissionKeepsTheOldReadingWhileAnEarlyProbeHoldsTheLease()
+    {
+        var (coordinator, request, hosts) = SeedReading();
+        var start = Now.AddSeconds(520);
+        Assert.True(coordinator.Claim("host-a", request, start, true, hosts).Granted);
+
+        var beforeExpiry = Now.AddSeconds(599);
+        var other = coordinator.Claim("host-b", request with { InstanceId = "i-b" }, beforeExpiry, true, hosts);
+        Assert.False(other.Granted);
+        Assert.Equal("Another host is probing this subscription.", other.Reason);
+        Assert.Equal(start.AddSeconds(90), other.NextAt);
+
+        var reading = Assert.Single(coordinator.Readings());
+        Assert.Equal(Now, reading.ObservedAt);
+        Assert.True(HostQuotaCoordinator.IsFreshForAdmission(reading.ObservedAt, reading.Error,
+            beforeExpiry, TimeSpan.FromSeconds(600)));
+        Assert.False(HostQuotaCoordinator.IsFreshForAdmission(reading.ObservedAt, reading.Error,
+            beforeExpiry.AddSeconds(1), TimeSpan.FromSeconds(600)));
+    }
+
+    private static (HostQuotaCoordinator Coordinator, HostQuotaClaimRequest Request, HashSet<string> Hosts) SeedReading()
+    {
+        var coordinator = new HostQuotaCoordinator();
+        var request = new HostQuotaClaimRequest("i-a", "codex", AccountOne);
+        var hosts = new HashSet<string> { "host-a", "host-b" };
+        var initial = coordinator.Claim("host-a", request, Now, true, hosts);
+        Assert.True(coordinator.Report("host-a", new("i-a", "codex", AccountOne, initial.ProbeId!,
+            Now, null, null, [new("Weekly", 18, null, null)], null), Now, true));
+        return (coordinator, request, hosts);
     }
 
     [Fact]

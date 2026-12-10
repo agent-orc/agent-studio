@@ -59,14 +59,24 @@ Deploy the updated Task Server and Studio before updating coding and review
 role images on execution hosts. Both adapters in `agent-host` can claim one quota
 probe lease per provider subscription from the Task Server. It reads Claude
 `/usage` and Codex `/status` under its own service account and reports parsed
-windows only. The Task Server keeps the last reading for 600 seconds. Other
-hosts with a healthy sign-in take over when the lease expires or a probe fails.
+windows only. A successful reading counts as fresh for admission for 600 seconds
+from its observation by default. Other hosts with a healthy sign-in take over
+when the lease expires or a probe fails.
 Gate, post, and integration role images do not need this change.
 
 The authenticated host channel uses `POST /api/v1/runners/{runnerId}/quota/claim`
 with `instanceId`, `provider`, and a SHA-256 `subscriptionKey`. A granted claim
 returns a `probeId` and the Task Server's canonical `subscriptionKey` for
 [quota grouping](../../system/domains/runner.md#native-provider-account-bindings-agt-4401).
+A healthy host can claim a refresh when the reading reaches 450 seconds of age
+with the default TTL. The 150-second lead allows for the 90-second probe lease,
+one 30-second Studio sync interval, and scheduling slack. Before the refresh window
+opens, the claim returns `granted: false`, `reason: "Subscription reading is fresh."`,
+the cached `reading`, and `nextAt` set to the opening time (observation time plus
+TTL minus 150 seconds). The host uses `nextAt` to shorten its usual 30-second
+poll interval for that provider. Hosts that poll on a fixed cadence can use
+the refresh window with the same claim request.
+
 The same runner submits `PUT /api/v1/runners/{runnerId}/quota/report` with that
 `probeId`, the same `instanceId` and `provider`, and the exact
 `subscriptionKey` from the original claim request. Use the original request key
@@ -77,10 +87,9 @@ the reading under the canonical key.
 The report includes the actual `observedAt` and either the parsed quota
 reading (CLI version, plan, window labels, used percentages and reset times)
 or a short error. The route requires the matching runner identity and provider
-capability; read-only keys cannot report. The 90-second probe lease
-prevents concurrent reads, and the 600-second reading TTL prevents a probe per
-host. Studio reads the Task Server's parsed readings through its internal
-`GET /api/v1/quota/readings` sync. No terminal transcript, token or account
+capability; read-only keys cannot report. Each subscription has one active
+probe lease. Studio pulls the Task Server's parsed readings every 30 seconds
+through its internal `GET /api/v1/quota/readings` sync. No terminal transcript, token or account
 secret is part of the wire contract.
 
 An older coding or review host keeps its existing claim and execution behavior.
