@@ -145,6 +145,8 @@ AgentStudio.Drift.DriftPostStepRunner | Singleton | factory -> AgentStudio.Drift
 AgentStudio.Drift.RegressionRadarService | Singleton | AgentStudio.Drift.RegressionRadarService
 AgentStudio.Drift.SoftwareArchitectureDriftAnalysisService | Singleton | AgentStudio.Drift.SoftwareArchitectureDriftAnalysisService
 AgentStudio.Drift.SpecTaskDriftAnalysisService | Singleton | AgentStudio.Drift.SpecTaskDriftAnalysisService
+AgentStudio.FocusGraph.FocusGraphMetrics | Singleton | AgentStudio.FocusGraph.FocusGraphMetrics
+AgentStudio.FocusGraph.FocusGraphReader | Singleton | AgentStudio.FocusGraph.FocusGraphReader
 AgentStudio.Gates.ActiveBatchMemberGuard | Singleton | AgentStudio.Gates.ActiveBatchMemberGuard
 AgentStudio.Gates.ActiveBatchMemberGuard | Singleton | AgentStudio.Gates.ActiveBatchMemberGuard
 AgentStudio.Gates.BatchGateAdvisorService | Singleton | AgentStudio.Gates.BatchGateAdvisorService
@@ -195,6 +197,7 @@ AgentStudio.Git.GitBranchRetentionService | Singleton | AgentStudio.Git.GitBranc
 AgentStudio.Git.GitCardFactReader | Singleton | AgentStudio.Git.GitCardFactReader
 AgentStudio.Git.GitCleanupService | Singleton | AgentStudio.Git.GitCleanupService
 AgentStudio.Git.GitFactStore | Singleton | AgentStudio.Git.GitFactStore
+AgentStudio.Git.GitMaintenanceService | Singleton | AgentStudio.Git.GitMaintenanceService
 AgentStudio.Git.GitOriginStore | Singleton | AgentStudio.Git.GitOriginStore
 AgentStudio.Git.GitReachabilityIndex | Singleton | AgentStudio.Git.GitReachabilityIndex
 AgentStudio.Git.GitRefLockJanitor | Singleton | AgentStudio.Git.GitRefLockJanitor
@@ -1032,6 +1035,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Integration.RuntimeCompatibilityStartupCheck
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Git.GitInventoryRefreshHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Git.GitStateIndexService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Git.GitMaintenanceService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.QualityStudio.QualityStudioRegistrationReconciler
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.QualityStudio.QualityStudioRevokeOutbox
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.QualityStudio.QualityChangeReviewOutbox

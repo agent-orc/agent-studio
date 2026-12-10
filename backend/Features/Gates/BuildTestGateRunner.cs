@@ -2860,13 +2860,16 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         var oomBaseline = hostMemory?.ReadOomKills();
         output.AppendLine($"> {fileName} {string.Join(' ', args)}");
         Process? process;
+        GitProcessSpan? gitSpan = null;
         try
         {
             Directory.CreateDirectory(npmCache);
+            gitSpan = GitProcessBoundary.BeginIfGit(psi);
             process = StartStage(psi);
         }
         catch (Exception ex)
         {
+            gitSpan?.Dispose();
             _logger.LogWarning(ex, "BuildTestGateRunner: Process.Start failed for {FileName}", fileName);
             output.AppendLine(ex.Message);
             return NewProcessEvidence(startedAt, command, fileName, args, workingDirectory, phase) with
@@ -2876,6 +2879,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 Stage = Receipt(GateStageOutcome.LaunchFailed),
             };
         }
+        using var gitProcessScope = gitSpan;
         if (process is null)
         {
             const string error = "Process.Start returned null";
@@ -2989,6 +2993,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
 
             if (!timedOut && !cancelled && process.ExitCode != 0 && oomBaseline is { Length: > 0 })
                 oomKilled |= hostMemory!.OomKillSince(oomBaseline);
+            gitSpan?.Complete(process.ExitCode, timedOut);
             var stdout = await stdoutTask.ConfigureAwait(false);
             var stderr = await stderrTask.ConfigureAwait(false);
             if (!oomKilled && shardHang is null && shardWatch is not null

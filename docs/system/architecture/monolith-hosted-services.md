@@ -167,6 +167,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | DispatchForecastService | always | infra | Authority host; model-free forecasts, dated co-change indexes and delivery accuracy, registered by AddDispatch |
 | DispatchLeaseScheduler | always | decide, operator | AI Operator decider `dispatch-lease` (`DispatchLeasePolicy`); collects project wave, shadow and same-card guard facts, applies fenced lease receipts and publishes recoverable T1 guard notices, registered by AddDispatch |
 | GitStateIndexService | !PD | infra | Authority host |
+| GitMaintenanceService | !PD | infra | Authority host. Checks object counts and runs threshold-based garbage collection for local repositories. |
 | GitBranchRetentionHostedService | !PD | infra | Authority host |
 | CompletedPushWorker | !PD | infra | Authority host |
 | CompletedPushBackstopHostedService | !PD | apply-recover | Authority |
