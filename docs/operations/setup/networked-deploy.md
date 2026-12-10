@@ -894,6 +894,44 @@ accepts the image update. Cloud Run waits for its rollout operation before
 checking health. A provider refusal is shown as a typed deploy failure. Use
 the provider's own audit tools to diagnose its trust rule or permissions.
 
+## Federate model API access for coding attempts
+
+Configure the WI-2 issuer and WI-3 publication first. Upgrade Studio and the
+enrolled Linux coding Runner together. The Runner needs a tmpfs mounted at
+`/dev/shm` and a CLI version that supports its authentication mechanism in
+the table below. This setup uses Studio-managed coding leases. It applies
+to API billing in the provider organisation.
+
+For each project and provider, configure one `WorkloadIdentity:Targets:<target>`
+entry with `Kind` set to `anthropic` or `openai`, the stable Studio project ID
+in `Project`, an `Environment` entry for the trust setup list, and one exact
+`Audiences:0` value. Set `AttemptAuthMode` to `federated`. Set
+`ProviderTokenLifetimeSeconds` to the lifetime configured at the provider.
+Studio uses 600 seconds by default and supports 60 through 3,600 seconds.
+
+In the provider, bind the signing issuer, audience and project subject
+prefix from the project's workload identity trust row. Include the
+trailing slash in the prefix `spiffe://<trust-domain>/run/<project-id>/`
+so a similarly named project cannot match. New cards and attempts add
+their own subject segments below this prefix. Grant the mapped account
+access only to the API project or workspace and models it needs.
+The OpenAI trust block translates the subject prefix into the
+`openai.studio_project_run` attribute. Match the string value `true` for
+that attribute in the service account mapping.
+
+| CLI | Provider settings and exchange |
+|---|---|
+| Claude Code | Set `OrganizationId` and `RuleId`. Set `ServiceAccountId` when you want to require that exact account, and `WorkspaceId` when the rule covers more than one workspace. Claude Code uses native federation in regular headless mode and exchanges the JWT-SVID itself. Set the token lifetime on the federation rule. |
+| Codex | Set `IssuerId` to the OpenAI API identity provider ID and `ServiceAccountId` to the mapped Platform service account. Set `TokenEndpoint` and `ApiBaseUrl` to the HTTPS token exchange URL and Responses API base URL published for the OpenAI Platform. Codex's command-backed model-provider auth invokes the Runner helper and passes the returned bearer credential to the Responses API. Codex's native federation rule applies to managed ChatGPT workspace access. |
+
+Keep the existing host login during rollout. Run a card for each configured
+provider and check the system log for `provider-auth` with
+`mode=federated`, any removed variable names and a successful model
+response. An invalid federation rule or unavailable issuer fails closed.
+To fall back for a future attempt, remove `AttemptAuthMode` from that
+target and restart Studio. Stored keys and subscription
+logins continue to appear as long-lived in the credential inventory.
+
 ## SSH deploy certificates
 
 On Studio, use the existing [host CA and Operations Server setup](./operator-agent.md).
