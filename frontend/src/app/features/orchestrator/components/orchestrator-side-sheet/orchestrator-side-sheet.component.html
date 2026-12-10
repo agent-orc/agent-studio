@@ -151,7 +151,7 @@
               </section>
             }
           }
-          <div #conversationHost class="sheet__conversation" data-testid="orchestrator-conversation">
+          <div #conversationHost class="sheet__conversation" data-testid="orchestrator-conversation" [attr.data-dossier-reference-scope]="effectiveProject()">
             <cac-conversation-view appConversationScrollFocus
               variant="embedded"
               [events]="conversationEvents()"
@@ -202,7 +202,7 @@
                breadcrumb - the sheet header and the automatic chip already
                say where the operator is. -->
           <cac-chat
-            class="sheet__composer"
+            class="sheet__composer" [appGraphMentions]="effectiveProject()" #referenceMentions="graphMentions"
             variant="embedded"
             emptyState=""
             [pending]="sending()"
@@ -213,7 +213,7 @@
             [modelControl]="composerModel.control()"
             (contextAttachmentAddRequested)="requestContextAttachment()"
             (contextAttachmentRemoved)="onContextAttachmentRemoved($event)"
-            (submitMessage)="onSubmit($event)"
+            (submitMessage)="referenceMentions.reset(); onSubmit($event)"
             (modelCommit)="onModelCommit($event)"
             (modelCatalogRequested)="composerModel.requestCatalog()"
             (modelRefreshRequested)="composerModel.requestCatalog(true)">

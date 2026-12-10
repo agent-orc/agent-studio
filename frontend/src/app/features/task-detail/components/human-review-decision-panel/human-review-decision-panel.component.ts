@@ -1,3 +1,4 @@
+import { GraphMentionsDirective } from '../../../focus-graph/references/graph-mention-picker/graph-mention-picker';
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import type { TaskInfo } from '../../../../models/task.model';
 import { TaskState } from '../../../../models/task.model';
@@ -24,7 +25,7 @@ type Pending = 'accept' | 'send-back' | null;
   selector: 'app-human-review-decision-panel',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [PendingButtonDirective, DecisionFocusDirective],
+  imports: [GraphMentionsDirective,PendingButtonDirective, DecisionFocusDirective],
   templateUrl: './human-review-decision-panel.component.html',
   styleUrl: './human-review-decision-panel.component.scss',
 })

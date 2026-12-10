@@ -118,7 +118,7 @@ export class ProjectHubUrlService {
 
     if (target.legacySlug || target.legacySection) {
       const canonicalRoute = target.section === 'workbenches'
-        ? projectDossierRoute(target.project.id, target.workbenchId) + target.query
+        ? projectDossierRoute(target.project.id, target.workbenchId, target.objectFocus) + target.query
         : projectHubRoute(target.project.id, target.section) + target.query;
       this.writeHash(withRouteSegment(window.location.hash, canonicalRoute), 'replace');
     }
@@ -130,7 +130,7 @@ export class ProjectHubUrlService {
     if (target.workbenchId) {
       openRouteTab({
         kind: 'workbench', projectName: target.project.displayName,
-        projectId: target.project.id, workbenchId: target.workbenchId,
+        projectId: target.project.id, workbenchId: target.workbenchId, objectFocus: target.objectFocus,
       });
     } else if (target.section === 'workbenches') {
       this.tabs.open({ kind: 'workbenches', projectName: target.project.displayName });
@@ -184,7 +184,7 @@ export class ProjectHubUrlService {
     if (tab?.kind === 'workbench') {
       const project = this.projects().find(candidate => candidate.displayName === tab.projectName);
       if (!project) return;
-      const route = projectDossierRoute(project.id, tab.workbenchId);
+      const route = projectDossierRoute(project.id, tab.workbenchId, tab.objectFocus);
       this.writeHash(withRouteSegment(window.location.hash, route), 'push');
       return;
     }
@@ -216,9 +216,9 @@ export class ProjectHubUrlService {
   }
 }
 
-function projectDossierRoute(projectId: string, workbenchId: string | null): string {
+function projectDossierRoute(projectId: string, workbenchId: string | null, objectFocus?: string): string {
   const base = `/projects/${encodeURIComponent(projectId.trim().toUpperCase())}/workbenches`;
-  return workbenchId ? `${base}/${encodeURIComponent(workbenchId)}` : base;
+  return workbenchId ? `${base}/${encodeURIComponent(workbenchId)}${objectFocus ? `/items/${encodeURIComponent(objectFocus)}` : ''}` : base;
 }
 
 function wikiTargetFromQuery(query: string): WikiTabTarget {

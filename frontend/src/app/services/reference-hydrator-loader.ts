@@ -16,15 +16,17 @@ export function loadReferenceHydratorsOnFirstDocument(): void {
     if (loading) return;
     loading = true;
     try {
-      const [task, dossier, item] = await Promise.all([
+      const [task, dossier, item, mention] = await Promise.all([
         import('./task-reference-microcard-hydrator.service'),
         import('./dossier-reference-hydrator.service'),
         import('./dossier-item-reference-hydrator.service'),
+        import('./graph-mention-hydrator.service'),
       ]);
       if (destroyRef.destroyed) return;
       injector.get(task.TaskReferenceMicrocardHydratorService).start();
       injector.get(dossier.DossierReferenceHydratorService).start();
       injector.get(item.DossierItemReferenceHydratorService).start();
+      injector.get(mention.GraphMentionHydratorService).start();
       observer.disconnect();
     } catch (error) {
       loading = false;

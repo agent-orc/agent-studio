@@ -570,13 +570,13 @@ public sealed partial class GoalService
             ? "The owner is not also a contributor; every goal has exactly one owner." : null;
     }
 
-    private IReadOnlyList<PersonaActivationV1> GoalPersonas(ProjectRecord? project) =>
+    internal IReadOnlyList<PersonaActivationV1> GoalPersonas(ProjectRecord? project) =>
         project is null || _activations is null ? [] : _activations.Instances(project.WorkspaceId)
             .Where(persona => persona.Place == new PersonaPlace(PersonaPlaces.Project, project.Id)
                 || persona.Place == new PersonaPlace(PersonaPlaces.Workspace, project.WorkspaceId)
                     && PersonaGroundsPolicy.AllowsProject(persona, project.Id, project.DisplayName)).ToArray();
 
-    private static PersonaActivationV1? ResolvePersona(string reference,
+    internal static PersonaActivationV1? ResolvePersona(string reference,
         IReadOnlyList<PersonaActivationV1> personas, ProjectRecord? project) =>
         GoalContracts.IsPersonaHandle(reference)
             ? personas.FirstOrDefault(persona => persona.Handle == reference || persona.PreviousHandles.Contains(reference))

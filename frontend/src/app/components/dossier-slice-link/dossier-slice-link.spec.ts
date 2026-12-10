@@ -47,7 +47,7 @@ describe('DossierSliceLinkComponent', () => {
     });
     const link = fixture.nativeElement.querySelector('a') as HTMLAnchorElement;
 
-    expect(link.textContent?.trim()).toBe('Slice 2 of 3 · Dossier NOTE-W4');
+    expect(link.textContent?.trim()).toBe('Planned card 2 of 3 · Dossier NOTE-W4');
     expect(link.getAttribute('href')).toBe('#/projects/NOTES/workbenches/sliced-flow');
 
     const parentClick = vi.fn();
@@ -59,7 +59,7 @@ describe('DossierSliceLinkComponent', () => {
 
   it('omits the count for a card cut before the slice count was recorded', async () => {
     const { fixture } = await render({ path: 'docs/sliced-flow/index.html', implementationIndex: 0 });
-    expect(fixture.nativeElement.textContent.trim()).toBe('Slice 1 · Dossier NOTE-W4');
+    expect(fixture.nativeElement.textContent.trim()).toBe('Planned card 1 · Dossier NOTE-W4');
   });
 
   it('names the Dossier folder as plain text until the catalogue resolves the path', async () => {
@@ -67,6 +67,6 @@ describe('DossierSliceLinkComponent', () => {
       { path: 'docs/sliced-flow/index.html', implementationIndex: 2, implementationCount: 3 }, []);
 
     expect(fixture.nativeElement.querySelector('a')).toBeNull();
-    expect(fixture.nativeElement.textContent.trim()).toBe('Slice 3 of 3 · Dossier sliced-flow');
+    expect(fixture.nativeElement.textContent.trim()).toBe('Planned card 3 of 3 · Dossier sliced-flow');
   });
 });

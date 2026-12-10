@@ -109,6 +109,7 @@
     }
     @if (!loading() && cards().length === 0) { <p class="team-message">No personas are active in this workspace.</p> }
   } @else if (current(); as person) {
+    <app-related-layout [projects]="relationProjects()" [focus]="'persona:' + (person.activation?.instanceId ?? person.id)">
     @if (person.activation?.roleId === 'fleet-operator') {
       <button type="button" class="team-link" (click)="openOperatorBrief()" data-testid="operator-brief-open">Night decision brief</button>
     }
@@ -152,7 +153,8 @@
         } @empty { <p class="team-message">No matching items.</p> }</div>
       }
       @case ('reports') { <div class="team-list">@for (report of personaReports(); track report.id) {
-        <article class="team-row" [attr.data-testid]="'persona-report-' + report.id"><div>
+        <article class="team-row" [class.report-selected]="reportId() === report.id"
+          [attr.data-testid]="'persona-report-' + report.id"><div>
           <h2>{{ report.template }} · {{ report.publishedAtUtc | date:'medium' }}</h2>
           <app-persona-report-content [report]="report" />
           @if (ratingFor(report.id); as rating) { <p>Owner rating: {{ rating === 'useful' ? 'Useful' : 'Not useful' }}</p> }
@@ -246,6 +248,7 @@
         <app-persona-instructions [personaId]="person.activation?.roleId ?? person.id" /></section> }
       @case ('history') { <div class="team-list">@for (event of person.activation?.history ?? []; track $index) { <div class="team-row"><span>{{ event.at | date:'medium' }}</span><strong>{{ event.action }}</strong><span>{{ event.state }}</span></div> } @empty { <p class="team-message">No history yet.</p> }</div> }
     }
+    </app-related-layout>
   } @else if (!loading()) { <p class="team-message">Persona not found in this workspace.</p> }
 }
 </main>

@@ -1,0 +1,20 @@
+@if (focus().active(); as selected) {
+  <section class="document-summary" data-testid="board-document-summary" aria-label="Highlighted document">
+    <div class="summary-metadata">
+      @if (focus().reference(); as reference) {
+        <app-dossier-reference-chip [reference]="reference" />
+      } @else {
+        <strong>{{ selected.path }}</strong>
+      }
+      @if (metadata(); as info) {
+        @if (info.owner) { <span>Owner <strong>{{ info.owner }}</strong></span> }
+        @for (goal of info.serves; track goal.id) { <span>Goal <strong>{{ goal.title }}</strong></span> }
+      }
+    </div>
+    <div class="summary-counts" role="status">
+      <strong>{{ counts().total }} {{ counts().total === 1 ? 'card' : 'cards' }} here</strong>
+      <span>{{ counts().text }}</span>
+    </div>
+    <button type="button" class="summary-clear" (click)="focus().clear()">Clear highlight</button>
+  </section>
+}

@@ -1,3 +1,4 @@
+import { RelatedLayoutComponent } from '../focus-graph/related-layout/related-layout';
 import { EvidenceRouteFocusService } from '../../services/evidence-route-focus.service';
 import {
   ChangeDetectionStrategy,
@@ -87,7 +88,7 @@ import { HealthIncidentCardComponent } from './components/health-incident-card/h
 @Component({
   selector: 'app-task-detail, app-job-detail',
   standalone: true,
-  imports: [
+  imports: [RelatedLayoutComponent,
     FormsModule,
     GitPaneComponent,
     CommandDeckComponent,

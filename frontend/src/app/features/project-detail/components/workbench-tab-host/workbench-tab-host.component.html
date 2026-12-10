@@ -14,6 +14,7 @@
         <app-workbench-viewer
           [projectName]="project"
           [workbenchId]="id"
+          [objectFocus]="objectFocus()"
           (openWiki)="openWiki.emit($event)"
           (documentResolved)="onDocumentResolved($event)" />
       }

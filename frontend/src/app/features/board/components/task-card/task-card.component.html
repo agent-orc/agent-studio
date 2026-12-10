@@ -9,6 +9,7 @@
      data-token-popover-anchor-card data-testid="task-card"
      [attr.data-project]="job().projectName" [attr.data-running]="isRunning() ? 'true' : null"
      [attr.data-stalled]="stalledState()?.reason ?? null" [attr.data-compact]="compact() ? 'true' : null"
+     [appBoardDocumentCard]="job()"
      tabindex="-1" (contextmenu)="openCardContextMenu($event)"
      (keydown)="onCardKeyDown($event)">
   <div class="task-card__header">

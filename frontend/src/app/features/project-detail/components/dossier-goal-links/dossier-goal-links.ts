@@ -1,13 +1,13 @@
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
-import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
+import { GraphPreviewDirective } from '../../../focus-graph/references/graph-preview/graph-preview';
 import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
 import { goalsRoute } from '../../../persona-team';
 
 interface GoalTitles { projectName: string; titles: ReadonlyMap<string, string> }
 
 /** The goals a Dossier contributes to, as key chips that open the project's Goals page. */
-@Component({ selector: 'app-dossier-goal-links', standalone: true, imports: [AppTooltipDirective],
+@Component({ selector: 'app-dossier-goal-links', standalone: true, imports: [GraphPreviewDirective],
   templateUrl: './dossier-goal-links.html', styleUrl: './dossier-goal-links.scss', changeDetection: ChangeDetectionStrategy.OnPush })
 export class DossierGoalLinksComponent {
   readonly projectName = input.required<string>();
