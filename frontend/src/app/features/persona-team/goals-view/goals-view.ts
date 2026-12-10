@@ -1,0 +1,98 @@
+import { HttpClient } from '@angular/common/http';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { AuthService } from '../../../services/auth.service';
+import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
+import type { RegistryWorkspaceListItem } from '../../../models/task.model';
+import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
+import { GoalCardComponent } from '../goal-card/goal-card';
+import { GoalDocument, GoalList, GoalView, sortGuardrails, sortOutcomes } from './goals.model';
+
+/**
+ * Goals page of one project: Guardrails by rank beside Outcomes.
+ * `projectId` may be a registry id, display name or short code; a project
+ * missing from the workspace list still loads, the server resolves it.
+ */
+@Component({ selector: 'app-goals-view', standalone: true, imports: [GoalCardComponent, LoadingSurfaceComponent, NgTemplateOutlet],
+  templateUrl: './goals-view.html', styleUrl: './goals-view.scss', changeDetection: ChangeDetectionStrategy.OnPush })
+export class GoalsViewComponent {
+  readonly projectId = input.required<string>();
+  readonly workspaces = input<readonly RegistryWorkspaceListItem[]>([]);
+  private readonly http = inject(HttpClient);
+  private readonly auth = inject(AuthService);
+  readonly isOwner = computed(() => this.auth.status()?.user?.role === 'owner');
+  readonly reviewing = signal<string | null>(null);
+  readonly outcome = signal('adopted');
+  readonly saving = signal(false);
+  readonly decisionError = signal('');
+  private readonly tabs = inject(StudioTabStateService);
+  readonly list = signal<GoalList | null>(null);
+  readonly loading = signal(false);
+  readonly error = signal('');
+  readonly project = computed(() => {
+    const id = this.projectId();
+    return this.workspaces().flatMap(workspace => workspace.projects)
+      .find(project => project.id === id || project.displayName === id || project.shortCode === id) ?? null;
+  });
+  readonly projectName = computed(() => this.list()?.projectName ?? this.project()?.displayName ?? this.projectId());
+  readonly guardrails = computed(() => sortGuardrails(this.list()?.items ?? []));
+  readonly outcomes = computed(() => sortOutcomes(this.list()?.items ?? []));
+  readonly invalid = computed(() => this.list()?.invalid ?? []);
+  private request = 0;
+
+  constructor() {
+    effect(() => {
+      const project = this.projectId();
+      untracked(() => { this.reviewing.set(null); this.load(project); });
+    });
+  }
+
+  load(project = this.projectId()): void {
+    const request = ++this.request;
+    this.loading.set(true); this.error.set('');
+    this.http.get<GoalList>(`/api/projects/${encodeURIComponent(project)}/goals`).subscribe({
+      next: list => { if (request !== this.request) return; this.list.set(list); this.loading.set(false); },
+      error: () => {
+        if (request !== this.request) return;
+        this.list.set(null); this.error.set('Goals could not be loaded.'); this.loading.set(false);
+      },
+    });
+  }
+
+  review(key: string | null): void {
+    this.reviewing.set(key);
+    this.outcome.set('adopted');
+    this.decisionError.set('');
+  }
+
+  decide(event: SubmitEvent, goal: GoalView): void {
+    event.preventDefault();
+    if (this.saving() || !this.isOwner() || !(event.target instanceof HTMLFormElement)) return;
+    const project = this.projectId();
+    const fields = Object.fromEntries(new FormData(event.target));
+    const body = { ...fields, expectedRevision: goal.revision,
+      ...(fields['rank'] ? { rank: Number(fields['rank']) } : {}) };
+    this.saving.set(true);
+    this.decisionError.set('');
+    this.http.post<{ goal: GoalView }>(
+      `/api/projects/${encodeURIComponent(project)}/goals/${goal.key}/draft-decision`, body,
+    ).subscribe({
+      next: result => {
+        this.saving.set(false);
+        if (this.projectId() !== project) return;
+        this.list.update(list => list && { ...list, items: list.items.map(item => item.key === goal.key ? result.goal : item) });
+        this.review(null);
+      },
+      error: response => {
+        this.saving.set(false);
+        if (this.projectId() !== project) return;
+        this.decisionError.set(response.error?.error ?? 'The draft decision could not be saved.');
+      },
+    });
+  }
+
+  openDocument(doc: GoalDocument): void {
+    this.tabs.open({ kind: 'workbench', projectName: this.projectName(), projectId: this.project()?.id,
+      workbenchId: doc.id, title: doc.title, key: doc.key ?? undefined });
+  }
+}

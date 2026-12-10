@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using AgentStudio.CliHosting.RuntimeAssets;
 using AgentStudio.Registry;
 using AgentStudio.TaskServer.Contracts;
 
@@ -381,6 +382,26 @@ public sealed class TaskIntegrationStatusService
                     Detail = "The delivery contract expects no repository change.",
                 }
                 : WithServerCheckoutReplay(job, ClassifyRepositories(job, card, reaches), allowRefRefresh);
+            if (classified.Status is not (IntegrationStatuses.Integrated or IntegrationStatuses.NotApplicable)
+                && ReadRuntimeCatalogStatus(job) is { } catalogStatus)
+            {
+                classified = classified with
+                {
+                    Status = IntegrationStatuses.Pending,
+                    Detail = catalogStatus.Reason,
+                    Failure = catalogStatus,
+                };
+            }
+            else if (classified.Status == IntegrationStatuses.MergedLocally
+                && ReadLatestPushStep(job) is { Status: PipelineStepStatus.Failed, Reason: { } reason,
+                    Verdict: RuntimeAssetPublicationResult.IncompatibleStatus
+                        or AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible
+                        or RuntimeAssetPublicationPolicy.EvidenceUnavailable
+                        or RuntimeAssetPublicationPolicy.EvidenceChanged } refused
+                && (ReadLatestMergeStep(job)?.CompletedAt is not { } latest || latest <= refused.CompletedAt))
+            {
+                classified = classified with { Detail = reason };
+            }
             var fingerprint = string.Join("|", card.Groups.Select(group => group.Key)
                 .Append(card.PrimaryKey)
                 .Where(key => key is not null)
@@ -1727,6 +1748,43 @@ public sealed class TaskIntegrationStatusService
             ? resolved.Ref
             : TaskIntegrationBranch.Name(job.Provenance!.Branch, resolved.Ref);
     }
+
+    internal TaskIntegrationFailure? ReadRuntimeCatalogStatus(TaskInfo job)
+    {
+        if (!GateEnvironmentRetryFactsReader.Lanes.Contains(job.State)) return null;
+        var record = _pipelineLog.Read(job.FolderPath);
+        var subject = ReviewSubjectStore.Read(job.FolderPath);
+        var wait = MergeIntoDevelopRunner.ReadRuntimeCatalogWait(record, subject?.ResultSha);
+        var merge = record?.Steps.LastOrDefault(step => step.StepId == PipelineCatalogue.MergeIntoDevelopStepId);
+        var push = record?.Steps.LastOrDefault(step => step.StepId == PipelineCatalogue.MergeIntoDevelopPushStepId);
+        var legacy = merge is { Status: PipelineStepStatus.Failed } && LegacyRuntimeCatalogRefusal(merge)
+            ? merge
+            : push is { Status: PipelineStepStatus.Failed } && LegacyRuntimeCatalogRefusal(push)
+                && (merge?.CompletedAt is not { } latest || latest <= push.CompletedAt
+                    || LegacyRuntimeCatalogRefusal(merge))
+                ? push : null;
+        if ((wait ?? legacy) is not { } evidence) return null;
+        var code = wait?.Verdict ?? RuntimeAssetPublicationPolicy.CatalogWaiting;
+        return new TaskIntegrationFailure
+        {
+            Code = code,
+            Label = wait is null ? "Runtime catalog blocked publication"
+                : code == RuntimeAssetPublicationPolicy.CatalogTimedOut
+                    ? "Runtime catalog wait expired" : "Waiting for the runtime catalog",
+            Reason = (ReferenceEquals(evidence, push) && wait is null ? evidence.VerdictSummary : null)
+                ?? evidence.Reason ?? evidence.VerdictSummary ?? "Runtime compatibility evidence is unavailable.",
+            Stage = evidence.StepId,
+            ReplayAvailable = true,
+        };
+    }
+
+    private static bool LegacyRuntimeCatalogRefusal(PipelineStepExecution step)
+        => MonolithTransitionAdapter.PublicationAwaitsCatalog(step.Verdict)
+            || MonolithTransitionAdapter.PublicationAwaitsCatalog(step.FailureCode)
+            || new[] { RuntimeAssetPublicationPolicy.EvidenceUnavailable, RuntimeAssetPublicationPolicy.EvidenceChanged }
+                .Any(status => step.Reason?.StartsWith($"Publication failed ({status});", StringComparison.Ordinal) == true
+                    || step.Reason?.StartsWith($"Publication refused ({status}).", StringComparison.Ordinal) == true
+                    || step.Reason == $"Push of the integration branch to origin failed ({status}).");
 
     /// <summary>
     /// Reads and classifies the deferred merge-into-develop step outcome from

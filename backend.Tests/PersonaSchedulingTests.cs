@@ -79,7 +79,8 @@ public sealed class PersonaSchedulingTests : IDisposable
                 FleetOperatorPolicy.Is(a) ? FleetOperatorPolicy.DiagnosisTrigger : PersonaSchedulingService.ManualRunTrigger,
                 "fixture:" + a.PersonaId)]);
         var refused = store.Sweep("main", Now, null, all, triggers, _ => Open);
-        Assert.Equal(all.Length, refused.Count);
+        Assert.Equal(all.Length - 1, refused.Count);
+        Assert.DoesNotContain(refused, receipt => receipt.RoleId == CardStewardRole.Id);
         Assert.All(refused, r => Assert.Equal("allowances-exceed-pool", r.Reason));
     }
 

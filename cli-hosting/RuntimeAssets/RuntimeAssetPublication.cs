@@ -11,14 +11,16 @@ namespace AgentStudio.CliHosting.RuntimeAssets;
 
 public sealed record RuntimeAssetPublicationResult(RuntimeAssetPublicationAction Action, string? Detail, string? Receipt)
 {
+    public const string IncompatibleStatus = "runtime-compatibility-incompatible";
+
     public bool ProjectDefinitionIncompatible { get; init; }
     public bool Allowed => Action == RuntimeAssetPublicationAction.Publish;
     public string Status => Action switch
     {
-        RuntimeAssetPublicationAction.EvidenceUnavailable => "runtime-compatibility-unavailable",
+        RuntimeAssetPublicationAction.EvidenceUnavailable => RuntimeAssetPublicationPolicy.EvidenceUnavailable,
         RuntimeAssetPublicationAction.Incompatible => ProjectDefinitionIncompatible
-            ? ProjectDefinitionIssueText.Incompatibility : "runtime-compatibility-incompatible",
-        RuntimeAssetPublicationAction.EvidenceChanged => "runtime-compatibility-changed",
+            ? ProjectDefinitionIssueText.Incompatibility : IncompatibleStatus,
+        RuntimeAssetPublicationAction.EvidenceChanged => RuntimeAssetPublicationPolicy.EvidenceChanged,
         _ => "runtime-compatible",
     };
 }
@@ -114,11 +116,71 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
             ? new(action, null, receipt) : new(action, detail, null);
     }
 
+    public async Task<string?> ReadCatalogRefusalAsync(CancellationToken ct)
+    {
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            await ResolveAsync(budget.Token);
+            return null;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return "Resolving the runtime compatibility catalog timed out.";
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or JsonException or HttpRequestException or InvalidOperationException or ArgumentException)
+        {
+            return ex.Message;
+        }
+    }
+
+    public async Task<(bool Readable, bool[] Resolved)> InspectCatalogAsync(
+        IReadOnlyList<RuntimeReaderIdentity> readers, CancellationToken ct)
+    {
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            var catalog = await ReadCatalogAsync(budget.Token);
+            return (true, readers.Select(reader => HasReleaseIdentity(reader)
+                && Matches(catalog, reader).Take(2).Count() == 1).ToArray());
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return (false, new bool[readers.Count]);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException
+            or JsonException or ArgumentException)
+        {
+            return (false, new bool[readers.Count]);
+        }
+    }
+
     private async Task<Reader[]> ResolveAsync(CancellationToken ct)
     {
         var observed = await observe(ct);
         if (!observed.Readers.Any(reader => reader.Role == RuntimeReaderRoles.Studio))
             throw new InvalidDataException("Active Studio identity is unavailable.");
+        var catalog = await ReadCatalogAsync(ct);
+        var resolved = new List<Reader>();
+        foreach (var reader in observed.Readers.OrderBy(reader => reader.Role, StringComparer.Ordinal)
+                     .ThenBy(reader => reader.Instance, StringComparer.Ordinal))
+        {
+            if (!HasReleaseIdentity(reader))
+                throw new InvalidDataException($"Recorded {reader.Role} release identity for {reader.Instance} is unavailable.");
+            var matches = Matches(catalog, reader).Take(2).ToArray();
+            if (matches.Length != 1)
+                throw new InvalidDataException($"Expected one artifact for {reader.Role} {reader.Release} ({reader.Revision}), reader {reader.Instance}.");
+            resolved.Add(new(reader with { Capabilities = reader.Capabilities.Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal).ToArray() }, matches[0]));
+        }
+        return resolved.ToArray();
+    }
+
+    private async Task<Artifact[]> ReadCatalogAsync(CancellationToken ct)
+    {
         if (artifactRoot is null || !Path.IsPathFullyQualified(artifactRoot))
             throw new InvalidDataException("Set an absolute runtime compatibility artifact directory.");
         await using var catalogFile = File.OpenRead(Path.Combine(artifactRoot, "catalog.json"));
@@ -130,24 +192,17 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
                 || string.IsNullOrWhiteSpace(artifact.Archive) || string.IsNullOrWhiteSpace(artifact.Sha256)
                 || string.IsNullOrWhiteSpace(artifact.EntryPoint)))
             throw new InvalidDataException("Runtime compatibility artifact catalog has a malformed row.");
-        var resolved = new List<Reader>();
-        foreach (var reader in observed.Readers.OrderBy(reader => reader.Role, StringComparer.Ordinal)
-                     .ThenBy(reader => reader.Instance, StringComparer.Ordinal))
-        {
-            if (string.IsNullOrWhiteSpace(reader.Release) || !IsHex(reader.Revision, 7, 64))
-                throw new InvalidDataException($"Recorded {reader.Role} release identity for {reader.Instance} is unavailable.");
-            var matches = catalog.Where(artifact => artifact.Role == reader.Role && artifact.Release == reader.Release
-                && IsHex(artifact.Revision, 40, 64)
-                && artifact.Revision.StartsWith(reader.Revision!, StringComparison.OrdinalIgnoreCase)
-                && (reader.Integrity is null || artifact.Integrity == reader.Integrity)).ToArray();
-            if (matches.Length != 1)
-                throw new InvalidDataException($"Expected one artifact for {reader.Role} {reader.Release} ({reader.Revision}).");
-            var artifact = matches[0];
-            resolved.Add(new(reader with { Capabilities = reader.Capabilities.Distinct(StringComparer.Ordinal)
-                .Order(StringComparer.Ordinal).ToArray() }, artifact));
-        }
-        return resolved.ToArray();
+        return catalog;
     }
+
+    private static bool HasReleaseIdentity(RuntimeReaderIdentity reader)
+        => !string.IsNullOrWhiteSpace(reader.Release) && IsHex(reader.Revision, 7, 64);
+
+    private static IEnumerable<Artifact> Matches(Artifact[] catalog, RuntimeReaderIdentity reader)
+        => catalog.Where(artifact => artifact.Role == reader.Role && artifact.Release == reader.Release
+            && IsHex(artifact.Revision, 40, 64)
+            && artifact.Revision.StartsWith(reader.Revision!, StringComparison.OrdinalIgnoreCase)
+            && (reader.Integrity is null || artifact.Integrity == reader.Integrity));
 
     private async Task<FileStream> OpenArchiveAsync(Artifact artifact, CancellationToken ct)
     {

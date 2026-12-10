@@ -1612,9 +1612,9 @@ pass reaches it. Each handoff decision writes one `integration-handoff-decision`
 log line with the decision, reason, owner, fence, run and branch.
 
 A handoff also ends when its publication ends (AGT-4749). After a green gate the
-runner publishes under the handoff. A push that returns a definite failure,
-such as `runtime-compatibility-unavailable`, `-incompatible` or `-changed`, a
-rejected push or a push error, first records its status as
+runner publishes under the handoff. A definite refusal such as
+`runtime-compatibility-incompatible`, a rejected push or a push error first
+records its status as
 `PublicationFailure` on the journal's handoff. The runner then rolls the
 unpublished merge back to the pre-merge tip under the rollback obligation and
 releases the handoff. The card fails with `integration-push-blocked`, and its
@@ -1627,6 +1627,16 @@ replays. It rolls an unpublished merge back, requeues the delivery with
 `gate-interrupted`, and releases the handoff. This holds at startup and in the
 push backstop's 15-second handoff pass, so a publication that cannot finish
 never holds develop.
+
+A reviewed delivery whose push returns `runtime-compatibility-unavailable`
+or `runtime-compatibility-changed` also releases its handoff after rollback.
+Studio keeps the wait in the pipeline push step with the delivery SHA, first
+refusal time and reason. Recovery can roll back and release a handoff if Studio
+stops after writing that wait. The delivery lane rechecks the catalog and
+replays only once it resolves. At six hours of unresolved evidence the lane
+records the timeout and parks the card in Escalated. See
+[Runtime catalog wait](../../concepts/task-integration-and-merge-workflow.md#runtime-catalog-wait-agt-4940)
+for the retry contract.
 
 A merge that meets another delivery's handoff on its ref is refused with
 `gate-interrupted` and a reason that starts with `Integration handoff hold:` and

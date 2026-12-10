@@ -103,6 +103,32 @@ public sealed class PersonaNotesService(
         }
     }
 
+    internal void AddLesson(PersonaActivationV1 activation, string objection, string source, string reason,
+        string area, DateTime now)
+    {
+        var repository = RequireRepository(activation);
+        lock (Gate(repository))
+        {
+            var key = "notes:disagree:" + objection;
+            var instance = Instance(activation);
+            var (queue, oid) = Load(repository);
+            if (queue.Unlogged.TryGetValue(key, out var saved))
+            {
+                Record(repository, activation, queue, oid, key, now, saved.Entries, []);
+                return;
+            }
+            if (scheduling.HasNoteEvent(repository.WorkspaceId, instance, key)) return;
+            // Validate the current document before accepting another edit into the batch.
+            var document = Current(repository, activation, queue.Pending);
+            var id = NewId();
+            while (document.Notes.ContainsKey(id)) id = NewId();
+            var note = PersonaNotesMarkdown.Normalize(new(id, "lesson", source, Day(now), null, [area], reason))
+                ?? throw new SecurityOperationException(400, "invalid-persona-note", "The disagreement cannot be stored as a lesson.");
+            Record(repository, activation, queue, oid, key, now, [$"added {id}"],
+                [new(instance, Day(now), id, null, note)]);
+        }
+    }
+
     internal void AcceptRun(PersonaActivationV1 activation, string run, DateTime now,
         PersonaGroundsV1 grounds, IReadOnlyList<PersonaNoteChange?> changes)
     {

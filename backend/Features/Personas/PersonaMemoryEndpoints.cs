@@ -17,14 +17,15 @@ internal static class PersonaMemoryEndpoints
     {
         if (projectNotes) MapNotes(group, scope, owner);
         group.MapGet("/{instanceId}/decisions", (string instanceId, HttpContext context,
-            AccessSecurityStore security, PersonaActivationStore activations, PersonaItemStore items) =>
+            AccessSecurityStore security, PersonaActivationStore activations, PersonaItemStore items,
+            PersonaGoalDecisionStore goals) =>
             AccessSecurityEndpoints.Execute(() =>
             {
                 owner(context, security);
                 var team = scope(context);
                 activations.RequireInstance(team, instanceId);
                 return Results.Ok(items.List(team).Where(item => item.InstanceId == instanceId && PersonaDecisionV1.Includes(item))
-                    .Select(PersonaDecisionV1.FromItem)
+                    .Select(PersonaDecisionV1.FromItem).Concat(goals.Read(instanceId))
                     .OrderByDescending(entry => entry.OwnerDecision?.AtUtc ?? entry.CreatedAtUtc)
                     .ThenByDescending(entry => entry.Id, StringComparer.Ordinal).ToArray());
             })).RequirePermission(IamPermissions.WorkspaceAdminister);

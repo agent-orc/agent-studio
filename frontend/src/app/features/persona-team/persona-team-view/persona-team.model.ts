@@ -42,6 +42,7 @@ export interface PersonaItem { id: string; personaId: string; instanceId?: strin
   dossierKey?: string | null; dossierSection?: string | null; draftTitle?: string | null; draftPrompt?: string | null;
   deferredUntilUtc?: string | null; promotedTaskKey?: string | null }
 export interface PersonaReport { id: string; personaId: string; instanceId?: string; publishedAtUtc: string; state: string;
+  goalReports?: { projectId: string; key: string; state: string; trend: string }[];
   template: string; reason: string; openItems: { itemId: string; title: string; importance: number; body?: string | null }[];
   sourcesRead: string[]; sourcesMissing: string[]; tokensUsed: number; sessionsUsed?: number }
 export interface SteeringActivationPreview {

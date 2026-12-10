@@ -285,6 +285,10 @@ public static class MonolithTransitionAdapter
     public static IntegrationResultDecision IntegrationResult(string outcome, int attemptsUsed)
         => IntegrationResultPolicy.Decide(outcome, attemptsUsed);
     public static TimeSpan IntegrationHoldRecheckInterval => IntegrationResultPolicy.HoldRecheckInterval;
+    public static bool PublicationAwaitsCatalog(string? status)
+        => RuntimeAssetPublicationPolicy.AwaitsCatalog(status);
+    public static bool RuntimeCatalogWaitExpired(DateTimeOffset since, DateTimeOffset now)
+        => RuntimeAssetPublicationPolicy.CatalogWaitExpired(since, now);
     public static bool MayIntegrateLineStop(string? lineStop, string cardId, IReadOnlyList<string> repairs)
         => TestQuarantineLifecyclePolicy.MayIntegrateLineStop(lineStop, cardId, repairs);
     public static ReviewBudgetDecision ReviewBudget(ReviewBudgetFacts facts) => ReviewBudgetPolicy.Decide(facts);

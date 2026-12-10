@@ -299,12 +299,14 @@ public sealed class MonolithOrchestrationStoreTests
         Assert.Equal(1, fixture.Applier.Count);
     }
 
-    [Fact]
-    public async Task Recovery_bounds_the_first_enqueue_wait_and_retries_without_duplicating_delivery()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Recovery_bounds_the_first_enqueue_wait_and_retries_without_duplicating_delivery(bool catalogWait)
     {
         using var fixture = new Fixture(_time);
         var logger = new RecoveryLogger();
-        var lane = new HangingIntegrationLane(_time);
+        var lane = new HangingIntegrationLane(_time, catalogWait);
         var setup = new MonolithOrchestrationStore(fixture.DirectoryPath, _time, lane);
         var runs = Enumerable.Range(1, 3).Select(i =>
         {
@@ -389,7 +391,7 @@ public sealed class MonolithOrchestrationStoreTests
         private int _firstDeliveryStarts;
         public int FirstDeliveryStarts => Volatile.Read(ref _firstDeliveryStarts);
 
-        public HangingIntegrationLane(TimeProvider time)
+        public HangingIntegrationLane(TimeProvider time, bool catalogWait)
         {
             _time = time;
             _lane = new RemoteDeliveryIntegrationCoordinator(async request =>
@@ -398,10 +400,17 @@ public sealed class MonolithOrchestrationStoreTests
                 {
                     Interlocked.Increment(ref _firstDeliveryStarts);
                     FirstDeliveryStarted.TrySetResult();
+                    if (catalogWait && !Release.Task.IsCompleted)
+                        return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.RuntimeCatalogWaiting);
                     await Release.Task;
                 }
                 return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Merged);
-            }, NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance);
+            }, NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance,
+                checkCatalogWait: (request, _) => Task.FromResult(
+                    catalogWait && request.JobId == "card-1" && _firstDeliveryStarts > 0 && !Release.Task.IsCompleted
+                        ? MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.RuntimeCatalogWaiting)
+                        : null))
+            { HoldRetryDelay = TimeSpan.FromMilliseconds(20) };
         }
 
         public Task ApplyAsync(MonolithOrchestrationOccurrence item,

@@ -34,6 +34,9 @@ public static class IntegrationResultPolicy
         if (normalized == IntegrationOutcomeKinds.StaleBase && attemptsUsed < maximumAttempts)
             return new(IntegrationResultAction.Requeue, null,
                 $"The integration ref moved during publication; retry {attemptsUsed + 1} of {maximumAttempts} on the new tip.");
+        if (normalized == RuntimeAssetPublicationPolicy.CatalogTimedOut)
+            return new(IntegrationResultAction.Escalate, TaskStates.Escalated,
+                "The runtime compatibility catalog did not resolve within six hours.");
         if (normalized == IntegrationOutcomeKinds.RuntimeCompatibilityHeld)
             return new(IntegrationResultAction.Requeue, null,
                 "Waiting for runtime compatibility evidence for the deployed readers.");

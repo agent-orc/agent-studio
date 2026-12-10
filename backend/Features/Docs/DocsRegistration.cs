@@ -40,6 +40,9 @@ internal static class DocsRegistration
         registrations.AddSingleton<WorkbenchPromotionService>();
         registrations.AddSingleton<WorkbenchReviewService>();
         registrations.AddSingleton<WorkbenchTagService>();
+        // AGT-4768: goal objects in docs/goals/ and the Dossier goals[] link.
+        registrations.AddSingleton<AgentStudio.Goals.GoalService>();
+        registrations.AddSingleton<WorkbenchGoalService>();
         registrations.AddSingleton<WorkbenchLifecycleService>();
         registrations.AddSingleton<DocumentStateService>();
         registrations.AddSingleton<DossierAuthoringService>();

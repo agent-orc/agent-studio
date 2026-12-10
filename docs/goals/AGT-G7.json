@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "key": "AGT-G7",
+  "type": "guardrail",
+  "title": "The UI is consistent",
+  "state": "defined",
+  "owner": "design-lead",
+  "contributors": [
+    "quality-lead"
+  ],
+  "rank": 7,
+  "hardLimit": false,
+  "check": {
+    "what": "Violations of the hard style rules in the frontend",
+    "frequency": "on every delivery"
+  },
+  "threshold": {
+    "value": "No violation of the hard style rules",
+    "status": "proposed"
+  },
+  "consequence": "The delivery goes back for a fix before it is accepted.",
+  "reviewDate": "2027-03-08",
+  "createdAt": "2026-12-08T12:00:00Z",
+  "history": [
+    {
+      "at": "2026-12-08T12:00:00Z",
+      "actor": "AGT-4768",
+      "reason": "Seeded from the Owner decision of 07.12.2026 (Dokumente und Ziele, E3 to E6); the threshold is a proposal for the Owner to confirm.",
+      "from": null,
+      "to": "defined"
+    }
+  ]
+}
