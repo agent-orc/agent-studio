@@ -19,6 +19,15 @@
         <ul>@for (file of invalid(); track file.path) { <li><code>{{ file.path }}</code> {{ file.error }}</li> }</ul>
       </section>
     }
+    @if (focusedGoal(); as goal) {
+      <app-related-layout [project]="projectName()" [focus]="'goal:' + goal.key" [revision]="goal">
+        <app-goal-card [goal]="goal" (openDocument)="openDocument($event)" (showInGraph)="showInGraph($event)">
+          @if (isOwner() && goal.state === 'draft') {
+            <ng-container *ngTemplateOutlet="draftReview; context: { $implicit: goal }" />
+          }
+        </app-goal-card>
+      </app-related-layout>
+    } @else {
     <div class="goals__lanes">
       <section class="goals__lane" aria-labelledby="goals-guardrails" data-testid="goals-lane-guardrails">
         <header class="goals__lane-head">
@@ -26,7 +35,7 @@
           <p>Ordered by rank.</p>
         </header>
         @for (goal of guardrails(); track goal.key) {
-          <app-goal-card [goal]="goal" (openDocument)="openDocument($event)" (showInGraph)="showInGraph($event)">
+          <app-goal-card [goal]="goal" [showOpenGoal]="true" (openGoal)="openGoal($event)" (openDocument)="openDocument($event)" (showInGraph)="showInGraph($event)">
             @if (isOwner() && goal.state === 'draft') {
               <ng-container *ngTemplateOutlet="draftReview; context: { $implicit: goal }" />
             }
@@ -39,7 +48,7 @@
           <p>Ordered by key.</p>
         </header>
         @for (goal of outcomes(); track goal.key) {
-          <app-goal-card [goal]="goal" (openDocument)="openDocument($event)" (showInGraph)="showInGraph($event)">
+          <app-goal-card [goal]="goal" [showOpenGoal]="true" (openGoal)="openGoal($event)" (openDocument)="openDocument($event)" (showInGraph)="showInGraph($event)">
             @if (isOwner() && goal.state === 'draft') {
               <ng-container *ngTemplateOutlet="draftReview; context: { $implicit: goal }" />
             }
@@ -47,6 +56,7 @@
         } @empty { <p class="goals__empty">This project has no Outcomes yet.</p> }
       </section>
     </div>
+    }
   }
 </section>
 

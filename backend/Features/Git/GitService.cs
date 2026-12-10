@@ -5942,16 +5942,25 @@ public partial class GitService : IApiBudgetedCache
         if (!ReviewSubjectStore.IsValidResultSha(deliverySha)
             || !ReviewSubjectStore.IsValidResultSha(publishedTip)) return null;
         if (TryIsAncestor(repoRoot, deliverySha, publishedTip) == true) return true;
+        return TryMergeDeliveryTree(repoRoot, deliverySha, publishedTip, () => ReadPublicationTree(repoRoot, publishedTip));
+    }
+
+    private static string? ReadPublicationTree(string root, string tip)
+    {
+        var (tree, _, code) = RunGitArgs(root, "rev-parse", $"{tip}^{{tree}}");
+        return code == 0 ? tree.Trim() : null;
+    }
+
+    private static bool? TryMergeDeliveryTree(string root, string delivery, string tip, Func<string?> readTree)
+    {
         // git cherry omits merge commits, including changes made while resolving
         // conflicts. A clean virtual merge contains the delivery's full tree.
         // It is published only when that merge adds nothing to the published tree.
         var (mergedTree, _, mergeCode) = RunGitArgs(
-            repoRoot, "merge-tree", "--write-tree", publishedTip, deliverySha);
+            root, "merge-tree", "--write-tree", tip, delivery);
         if (mergeCode != 0) return mergeCode == 1 ? false : null;
-        var (publishedTree, _, treeCode) = RunGitArgs(
-            repoRoot, "rev-parse", $"{publishedTip}^{{tree}}");
-        return treeCode == 0
-            ? string.Equals(mergedTree.Trim(), publishedTree.Trim(), StringComparison.Ordinal) : null;
+        return readTree() is { } tree
+            ? string.Equals(mergedTree.Trim(), tree, StringComparison.Ordinal) : null;
     }
 
     internal IntegrationBranchSyncResult FetchIntegrationBranch(
@@ -8004,9 +8013,13 @@ public partial class GitService : IApiBudgetedCache
     /// pattern is unsafe, the repo is missing, or nothing matches.
     /// </summary>
     public IReadOnlyList<GitRefLine> ListRefs(string repoRoot, string pattern)
+        => ListRefs(repoRoot, [pattern]);
+
+    internal IReadOnlyList<GitRefLine> ListRefs(string repoRoot, params string[] patterns)
     {
         if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return [];
-        if (!IsLikelyRefPattern(pattern)) return [];
+        var validPatterns = patterns.Where(IsLikelyRefPattern).ToArray();
+        if (validPatterns.Length == 0) return [];
 
         const char US = '\x1f';
         var fmt = string.Join(US.ToString(), new[]
@@ -8014,7 +8027,7 @@ public partial class GitService : IApiBudgetedCache
             "%(refname)", "%(refname:short)", "%(objectname)", "%(objectname:short)",
             "%(committerdate:unix)"
         });
-        var (output, _, code) = RunGitArgs(repoRoot, "for-each-ref", $"--format={fmt}", pattern);
+        var (output, _, code) = RunGitArgs(repoRoot, ["for-each-ref", $"--format={fmt}", .. validPatterns]);
         if (code != 0 || string.IsNullOrWhiteSpace(output)) return [];
 
         var list = new List<GitRefLine>();
@@ -8055,8 +8068,7 @@ public partial class GitService : IApiBudgetedCache
         if (!IsLikelyRefPattern(pattern) || !IsLikelyShaOrRef(commit))
             return new HashSet<string>(StringComparer.Ordinal);
 
-        var (output, _, code) = RunGitArgs(
-            repoRoot, "for-each-ref", "--format=%(refname)", "--merged", commit, pattern);
+        var (output, _, code) = ReadMergedRefs(repoRoot, commit, "%(refname)", pattern);
         var names = new HashSet<string>(StringComparer.Ordinal);
         if (code != 0 || string.IsNullOrWhiteSpace(output)) return names;
         foreach (var raw in output.Replace("\r\n", "\n").Split('\n'))
@@ -8066,6 +8078,29 @@ public partial class GitService : IApiBudgetedCache
         }
         return names;
     }
+
+    internal IReadOnlySet<string> ListBranchTipsMergedInto(string repoRoot, string commit)
+    {
+        var tips = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!IsLikelyShaOrRef(commit)) return tips;
+
+        var (output, _, code) = ReadMergedRefs(
+            repoRoot, commit, "%(objectname) %(refname)", "refs/heads", "refs/remotes/origin");
+        if (code != 0) return tips;
+
+        // Membership is by the observed tip, even if a ref with the same name moves.
+        foreach (var line in output.Split('\n'))
+        {
+            var separator = line.IndexOf(' ');
+            if (separator > 0) tips.Add(line[..separator]);
+        }
+
+        return tips;
+    }
+
+    private static (string Out, string Err, int Code) ReadMergedRefs(
+        string repoRoot, string commit, string format, params string[] patterns)
+        => RunGitArgs(repoRoot, ["for-each-ref", $"--merged={commit}", $"--format={format}", .. patterns]);
 
     /// <summary>
     /// Typed <c>git worktree list --porcelain</c> for a repo root, reusing

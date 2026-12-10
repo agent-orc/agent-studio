@@ -70,6 +70,14 @@ public static class GitProcessTelemetry
         return scope;
     }
 
+    /// <summary>Measures part of a request without emitting another request rollup.</summary>
+    internal static IDisposable BeginMeasurement()
+    {
+        var scope = new GitRequestScope("", null, _current.Value, includeNested: true, TimeProvider.System);
+        _current.Value = scope;
+        return scope;
+    }
+
     /// <summary>
     /// Records one completed git spawn against the ambient request scope (a
     /// no-op when nothing is measuring) and warns on a pathologically slow
@@ -277,7 +285,7 @@ public static class GitProcessTelemetry
     private sealed class GitRequestScope : IDisposable
     {
         private readonly string _label;
-        private readonly ILogger _logger;
+        private readonly ILogger? _logger;
         private readonly GitRequestScope? _parent;
         private readonly bool _includeNested;
         private readonly TimeProvider _timeProvider;
@@ -293,7 +301,7 @@ public static class GitProcessTelemetry
 
         public GitRequestScope(
             string label,
-            ILogger logger,
+            ILogger? logger,
             GitRequestScope? parent,
             bool includeNested,
             TimeProvider timeProvider)
@@ -333,6 +341,11 @@ public static class GitProcessTelemetry
         public void Add(string command, long elapsedMs, bool timedOut, string? processFailure)
         {
             AddLocal(command, elapsedMs, timedOut, processFailure);
+            if (_logger is null)
+            {
+                _parent?.Add(command, elapsedMs, timedOut, processFailure);
+                return;
+            }
             for (var ancestor = _parent; ancestor != null; ancestor = ancestor._parent)
             {
                 if (ancestor._includeNested) ancestor.AddLocal(command, elapsedMs, timedOut, processFailure);
@@ -356,6 +369,11 @@ public static class GitProcessTelemetry
         public void AddFileReads(int count)
         {
             AddFileReadsLocal(count);
+            if (_logger is null)
+            {
+                _parent?.AddFileReads(count);
+                return;
+            }
             for (var ancestor = _parent; ancestor != null; ancestor = ancestor._parent)
             {
                 if (ancestor._includeNested) ancestor.AddFileReadsLocal(count);
@@ -372,6 +390,7 @@ public static class GitProcessTelemetry
             _wall.Stop();
             // Restore the outer scope (if any) so nested requests are balanced.
             _current.Value = _parent;
+            if (_logger is null) return;
 
             string breakdown;
             int spawns;

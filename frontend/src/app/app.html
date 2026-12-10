@@ -147,6 +147,7 @@
               } @else {
               <app-active-board-filters [resultCount]="filteredTaskCount()" /><app-tag-filters [projectName]="boardProjectScope()" />
               <app-server-checkout-board-notice [projectScope]="boardProjectScope()" />
+              <ng-container [appBoardDocumentFocus]="dossierBoardTasks()" #documentFocus="boardDocumentFocus">
               @if (groupByDossier()) {
                 <main class="dashboard dashboard--studio dashboard--dossier-board"
                       data-testid="studio-board">
@@ -225,6 +226,8 @@
                 }
               </main>
               }
+              <app-board-document-summary [focus]="documentFocus" [lanes]="laneGroups().flatMap(group => group.lanes).map(lane => lane.state)" />
+              </ng-container>
               }
             }
             @case ('task') {
@@ -334,7 +337,7 @@
               <app-workbench-tab-host
                 mode="viewer"
                 [projectName]="tab.projectName"
-                [workbenchId]="tab.workbenchId"
+                [workbenchId]="tab.workbenchId" [objectFocus]="tab.objectFocus"
                 (openWiki)="onOpenWorkbenchWiki(tab.projectName, $event)" />
               }
             } } }
@@ -638,15 +641,10 @@
               } @placeholder {
                 <app-loading-surface kind="task-detail" label="Loading task details…" />
               }
-<!--
-                Triage outcomes now flow through NotificationService (toast in
-                <app-notification-stack>) so the panel-anchored pill no longer
-                competes with the unified notification surface. See
-                JobSelectionService.showTriageToast which raises the toast.
-              -->
             </main>
           </div>
         } @else {
+          <ng-container [appBoardDocumentFocus]="dossierBoardTasks()" #documentFocus="boardDocumentFocus">
           <main class="dashboard" data-testid="kanban-dashboard"
                 [class.dashboard--has-focus]="focusedContainer() !== null">
             @for (g of laneGroups(); track g.id) {
@@ -695,6 +693,8 @@
                 [projects]="projectNames()" [mutationsBlocked]="updateClient.mutationsBlocked()" (jobClick)="openDetail($event)" />
             }
           </main>
+          <app-board-document-summary [focus]="documentFocus" [lanes]="laneGroups().flatMap(group => group.lanes).map(lane => lane.state)" />
+          </ng-container>
         }
       </div>
 

@@ -1,5 +1,6 @@
 using AgentRunner;
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Xunit;
 
@@ -77,8 +78,11 @@ public sealed class PersonaLeaseRunnerTests
             metered.TokenUsage.CacheReadTokens, metered.TokenUsage.CacheCreationTokens));
     }
 
-    [Fact]
-    public async Task Routed_codex_lease_invokes_codex_and_reports_normalized_usage()
+    // clock-independent: The fake provider emits a fixed history query that the test only checks on the wire.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Routed_codex_lease_invokes_codex_and_reports_normalized_usage(bool readsHistory)
     {
         if (!OperatingSystem.IsLinux()) return;
         var directory = Directory.CreateTempSubdirectory("persona-runner-fixture-");
@@ -89,8 +93,13 @@ public sealed class PersonaLeaseRunnerTests
                 #!/bin/sh
                 if [ "$1" != "exec" ]; then exit 2; fi
                 case "$*" in *--ignore-user-config*default_permissions*shell_tool*) ;; *) exit 3;; esac
-                cat >/dev/null
-                printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{}"}}'
+                prompt=$(cat)
+                case "$prompt" in
+                  *History\ response*) reply='{"items":[]}' ;;
+                  *Read\ my\ series*) reply='{"operation":"history.read","query":{"figure":"Latency","from":"2024-01-01T00:00:00Z","to":"2024-03-01T00:00:00Z","granularity":"week"}}' ;;
+                  *) reply='{}' ;;
+                esac
+                printf '{"type":"item.completed","item":{"type":"agent_message","text":"%s"}}\n' "$(printf '%s' "$reply" | sed 's/"/\\"/g')"
                 printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":3}}'
                 """);
             File.SetUnixFileMode(binary, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -104,14 +113,22 @@ public sealed class PersonaLeaseRunnerTests
                 StateDir = directory.FullName, BaseBranch = "main", ClaudeCliBin = "unused", CodexCliBin = binary,
             };
             await new PersonaLeaseRunner(options, client, _ => { }).RunAsync(new("role-key", Guid.NewGuid().ToString("N"),
-                "workspace", "persona", "role", "Report evidence.", "gpt-6-sol", "low", 10, 6_000, 1_000,
-                Investigation: false, SessionId: null, RepositoryPaths: null, EvidenceOnly: true, CliType: "codex"), CancellationToken.None);
+                "workspace", "persona", "role", readsHistory ? "Read my series." : "Report evidence.", "gpt-6-sol", "low", 10, 6_000, 1_000,
+                Investigation: false, SessionId: null, RepositoryPaths: null, EvidenceOnly: !readsHistory,
+                CliType: "codex", HistorySupported: readsHistory), CancellationToken.None);
 
             var completion = Assert.IsType<PersonaLeaseCompletionWire>(handler.Completion);
             Assert.True(completion.Success, completion.Error);
-            Assert.True(completion.UsageMetered);
-            Assert.Equal((6L, 3L, 4L, 0L), (completion.InputTokens, completion.OutputTokens,
-                completion.CacheReadTokens, completion.CacheWriteTokens));
+            Assert.Equal(readsHistory ? null : true, completion.UsageMetered);
+            Assert.Equal(readsHistory ? (12L, 6L, 8L, 0L) : (6L, 3L, 4L, 0L),
+                (completion.InputTokens, completion.OutputTokens, completion.CacheReadTokens, completion.CacheWriteTokens));
+            if (readsHistory)
+            {
+                Assert.Equal("{\"items\":[]}", completion.Response);
+                Assert.Equal("Latency", handler.History?.Query.Figure);
+                Assert.Equal(completion.ClaimToken, handler.History?.ClaimToken);
+            }
+            else Assert.Null(handler.History);
         }
         finally { directory.Delete(recursive: true); }
     }
@@ -119,9 +136,15 @@ public sealed class PersonaLeaseRunnerTests
     private sealed class CompletionHandler : HttpMessageHandler
     {
         public PersonaLeaseCompletionWire? Completion { get; private set; }
+        public AgentStudio.TaskServer.Contracts.PersonaLeaseHistoryRequest? History { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
+            if (request.RequestUri?.AbsolutePath == "/api/runner/personas/history")
+            {
+                History = await request.Content!.ReadFromJsonAsync<AgentStudio.TaskServer.Contracts.PersonaLeaseHistoryRequest>(ct);
+                return new(HttpStatusCode.OK) { Content = new StringContent("{\"points\":[],\"truncated\":false}") };
+            }
             Assert.Equal("/api/runner/personas/complete", request.RequestUri?.AbsolutePath);
             Completion = JsonSerializer.Deserialize<PersonaLeaseCompletionWire>(
                 await request.Content!.ReadAsStringAsync(ct), new JsonSerializerOptions(JsonSerializerDefaults.Web));

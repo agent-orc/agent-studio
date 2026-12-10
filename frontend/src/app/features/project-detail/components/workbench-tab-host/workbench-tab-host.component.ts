@@ -23,6 +23,7 @@ export class WorkbenchTabHostComponent {
   readonly mode = input.required<'overview' | 'viewer'>();
   readonly projectName = input<string | null>(null);
   readonly projectId = input<string | null>(null);
+  readonly objectFocus = input<string>();
   readonly workbenchId = input<string | null>(null);
   readonly openWorkbench = output<WorkbenchOverviewItem>();
   readonly openWiki = output<{ relPath: string; reuse: 'replace-current' | 'new' }>();
@@ -39,15 +40,10 @@ export class WorkbenchTabHostComponent {
     const workbenchId = this.workbenchId();
     if (!projectName || !workbenchId) return;
     const active = this.tabState.activeTab();
-    const sourceKey = active?.kind === 'workbench'
-      && active.projectName === projectName
-      && active.workbenchId === workbenchId
-      ? studioTabKey(active)
-      : studioTabKey({ kind: 'workbench', projectName, workbenchId });
-    this.tabState.retarget(sourceKey, {
-      kind: 'workbench',
-      projectName,
-      workbenchId,
+    if (active?.kind !== 'workbench' || active.projectName !== projectName
+      || active.workbenchId !== workbenchId || active.objectFocus !== this.objectFocus()) return;
+    this.tabState.retarget(studioTabKey(active), {
+      ...active,
       title: document.workbench.title,
       key: document.workbench.key ?? undefined,
     });

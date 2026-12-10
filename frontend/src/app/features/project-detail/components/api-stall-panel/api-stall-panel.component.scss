@@ -64,3 +64,40 @@
 .api-stalls__table tr[data-alarm='true'] td {
   background: color-mix(in srgb, var(--severity-high) 8%, transparent);
 }
+
+.api-stalls__latency {
+  margin-block: var(--studio-spacing-4);
+  min-width: 0;
+}
+
+.api-stalls__latency h3 {
+  margin: var(--studio-spacing-0) var(--studio-spacing-0) var(--studio-spacing-2);
+}
+
+.api-stalls__latency-warnings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-1) var(--studio-spacing-4);
+}
+
+.api-stalls__latency code {
+  overflow-wrap: anywhere;
+  padding: var(--studio-spacing-0);
+  background: transparent;
+}
+
+.api-stalls__latency-table :is(th, td) {
+  padding-inline-end: var(--studio-spacing-2);
+}
+
+.api-stalls__latency-table :is(th, td):last-child {
+  padding-inline-end: var(--studio-spacing-0);
+}
+
+.api-stalls__latency-table :is(th, td):not(:first-child) {
+  text-align: right;
+}
+
+.api-stalls__latency-table td.api-stalls__num {
+  white-space: nowrap;
+}

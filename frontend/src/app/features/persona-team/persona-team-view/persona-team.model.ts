@@ -29,7 +29,14 @@ export interface PersonaStatsWindow { window: string; activationRevision: number
   calibration: number | null; misses: number; tooFewDecisions: boolean }
 export interface PersonaSheet { experience: number; rank: string; eligibility: string;
   windows: PersonaStatsWindow[]; revisions: PersonaStatsWindow[]; value: PersonaValue | null;
-  nextWake?: { atUtc: string; cause: 'base-rhythm' | 'self-set' | 'alarm' } | null }
+  nextWake?: PersonaWake | null }
+export const personaWakeLabels = { 'base-rhythm': 'Base rhythm', 'self-set': 'Self-set', alarm: 'Alarm' } as const;
+export interface PersonaWake { atUtc: string; cause: keyof typeof personaWakeLabels }
+export type DepartmentStatus = 'good' | 'watch' | 'bad';
+export interface PersonaFigure {
+  name: string; value: number; unit: string; source: string;
+  trend: { direction: 'up' | 'flat' | 'down'; previousValue: number; previousAt: string } | null;
+}
 export interface PersonaValue { weightedAcceptedPer100kTokens: number | null; costPerAcceptedUsd: number | null;
   teamMedianWeightedPer100kTokens: number | null; teamMedianCostPerAcceptedUsd: number | null;
   noisePercent: number | null; noiseNumerator: number; raised: number; useful: number; notUseful: number;
@@ -43,6 +50,7 @@ export interface PersonaItem { id: string; personaId: string; instanceId?: strin
   dossierKey?: string | null; dossierSection?: string | null; draftTitle?: string | null; draftPrompt?: string | null;
   deferredUntilUtc?: string | null; promotedTaskKey?: string | null }
 export interface PersonaReport { id: string; personaId: string; instanceId?: string; publishedAtUtc: string; state: string;
+  status?: DepartmentStatus; statusReason?: string; figures?: PersonaFigure[];
   goalReports?: { projectId: string; key: string; state: string; trend: string }[];
   template: string; reason: string; openItems: { itemId: string; title: string; importance: number; body?: string | null }[];
   sourcesRead: string[]; sourcesMissing: string[]; tokensUsed: number; sessionsUsed?: number }

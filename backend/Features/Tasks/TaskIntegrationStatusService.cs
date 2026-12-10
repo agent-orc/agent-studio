@@ -262,7 +262,7 @@ public sealed partial class TaskIntegrationStatusService
                 .SelectMany(manifest => _batchGates.ListRuns(manifest.BatchId)
                     .Where(run => _batchGates.ReadVerdict(manifest.BatchId, run.BatchRunId) is null))
                 .FirstOrDefault(run => ReviewSubjectStore.IsValidResultSha(run.CandidateSha)
-                    && _git.IsObservedDeliveryPublished(root, tip, run.CandidateSha, exactCommit: true));
+                    && _git.IsObservedCandidateDeliveryPublished(root, tip, run.CandidateSha));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {

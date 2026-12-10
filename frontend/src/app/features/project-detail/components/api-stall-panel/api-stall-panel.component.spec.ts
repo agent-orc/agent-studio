@@ -56,7 +56,8 @@ async function mount() {
   const http = TestBed.inject(HttpTestingController);
   const request = http.expectOne('/api/diagnostics/api-stalls');
   const memoryRequest = http.expectOne('/api/diagnostics/api-memory');
-  return { fixture, request, memoryRequest, host: fixture.nativeElement as HTMLElement };
+  const latencyRequest = http.expectOne('/api/diagnostics/api-latency');
+  return { fixture, request, memoryRequest, latencyRequest, host: fixture.nativeElement as HTMLElement };
 }
 
 describe('ApiStallPanelComponent', () => {
@@ -70,6 +71,44 @@ describe('ApiStallPanelComponent', () => {
     expect(host.querySelector('[data-testid="api-stall-status"]')?.textContent?.trim()).toBe('Responsive');
     expect(host.querySelector('[data-testid="api-stall-recent"]')).toBeNull();
     expect(host.textContent).toContain('No stall since the API started');
+  });
+
+  it('shows the five highest hourly p95 routes and the independent warning states', async () => {
+    const { fixture, request, memoryRequest, latencyRequest, host } = await mount();
+    request.flush(snapshot());
+    memoryRequest.flush(memory());
+    const row = (route: string, p95Ms: number, maxMs: number, count: number) =>
+      ({ method: 'GET', route, p50Ms: 1, p95Ms, maxMs, count });
+    latencyRequest.flush({
+      asOfUtc: '2026-12-10T20:30:00Z',
+      checkedAtUtc: '2026-12-10T20:29:00Z',
+      lastHour: [
+        row('/api/very-busy', 2, 4, 90_000),
+        row('/api/tasks/grouped', 2500, 3250, 12),
+        row('/api/search', 100, 400, 40),
+        row('/api/projects/{projectName}/test-runs', 9000, 17_765, 1),
+        row('/api/usage/cockpit', 315, 568, 8),
+        row('/api/tasks/archive', 800, 950, 10),
+      ],
+      last24Hours: [row('/api/older', 100_000, 110_000, 1)],
+      warnings: [
+        { method: 'GET', route: '/api/tasks/grouped', thresholdMs: 2000, minimumCount: 10, status: 'warning' },
+        { method: 'POST', route: '/api/tasks/{jobId}/move', thresholdMs: 5000, minimumCount: 3, status: 'ok' },
+      ],
+    });
+    fixture.detectChanges();
+
+    const rows = Array.from(host.querySelectorAll('[data-testid="api-latency-routes"] tbody tr'));
+    expect(rows).toHaveLength(5);
+    expect(rows.map(element => element.querySelector('code')?.textContent?.trim())).toEqual([
+      'GET /api/projects/{projectName}/test-runs', 'GET /api/tasks/grouped', 'GET /api/tasks/archive',
+      'GET /api/usage/cockpit', 'GET /api/search',
+    ]);
+    expect(Array.from(rows[0].querySelectorAll('td')).map(cell => cell.textContent?.trim()))
+      .toEqual(['GET /api/projects/{projectName}/test-runs', '9,000', '17,765', '1']);
+    const warnings = Array.from(host.querySelectorAll('[data-testid="api-latency-warning"]'));
+    expect(warnings.map(element => element.getAttribute('data-status'))).toEqual(['warning', 'ok']);
+    expect(warnings[0].textContent).toContain('Board reads slow');
   });
 
   it('shows the alarm with the delay of each recent stall', async () => {

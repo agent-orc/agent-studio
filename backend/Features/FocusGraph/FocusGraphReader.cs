@@ -9,9 +9,10 @@ using AgentStudio.Tasks;
 namespace AgentStudio.FocusGraph;
 
 internal sealed class FocusGraphReader(ProjectDocsService docs, GoalService goals, TaskScannerService scanner,
-    ProjectRegistry projects, PersonaCatalogue personas, AreaRegistryService areas, FocusGraphMetrics metrics)
+    ProjectRegistry projects, PersonaCatalogue personas, AreaRegistryService areas, FocusGraphMetrics metrics,
+    PersonaReportStore reports, TimeProvider clock)
 {
-    internal async Task<GraphNeighbourhood?> ReadAsync(string projectName, FocusGraphQuery query, CancellationToken ct)
+    internal async Task<GraphNeighbourhood?> ReadAsync(string projectName, FocusGraphQuery query, bool includeReports, CancellationToken ct)
     {
         var project = ProjectWikiSourceResolver.ResolveProject(projectName, scanner, projects);
         var watch = scanner.GetWatchPaths().FirstOrDefault(entry => project != null
@@ -27,25 +28,59 @@ internal sealed class FocusGraphReader(ProjectDocsService docs, GoalService goal
         var areaLabels = areas.EffectiveTags(name).Where(tag => tag.Kind == TagKinds.Area)
             .ToDictionary(tag => tag.Id, tag => tag.Label, StringComparer.OrdinalIgnoreCase);
         var ledgers = new Dictionary<TaskInfo, IReadOnlyList<SpawnedTaskRecord>>(ReferenceEqualityComparer.Instance);
+        var published = includeReports && project is not null ? reports.List(project.WorkspaceId).Where(report => report.State == "published").ToArray() : [];
+        var instances = goals.GoalPersonas(project);
+        PersonaActivationV1? ResolvePersona(string reference) =>
+            instances.FirstOrDefault(instance => instance.InstanceId == reference)
+            ?? GoalService.ResolvePersona(reference, instances, project);
         var graph = new FocusGraphProjection(name, documents, goalItems, tasks, personas, areaLabels,
-            task => ledgers.TryGetValue(task, out var ledger) ? ledger : ledgers[task] = SpawnedTaskLedger.Read(task.FolderPath));
+            task => ledgers.TryGetValue(task, out var ledger) ? ledger : ledgers[task] = SpawnedTaskLedger.Read(task.FolderPath),
+            published, project?.Id, clock.GetUtcNow().UtcDateTime, ResolvePersona);
+        if (query.Mentions == true) return SearchMentions(name, graph, query);
         var selection = Select(name, graph, query);
         return selection is null ? null : await metrics.MeasureAsync(project?.Id, graph, selection, query, ct);
+    }
+
+    private static GraphNeighbourhood SearchMentions(string project, FocusGraphProjection graph, FocusGraphQuery query)
+    {
+        var search = query.Q?.Trim() ?? "";
+        var matches = graph.Nodes.Values
+            .Where(node => node.Open != null && (node.Type is "document" or "decision" or "outcome" or "guardrail" or "report"
+                || (node.Type == "card" && node.PlanGroup != null)))
+            .Where(node => node.Title.Contains(search, StringComparison.OrdinalIgnoreCase)
+                || node.Key?.Contains(search, StringComparison.OrdinalIgnoreCase) == true
+                || node.PlannedKey?.Contains(search, StringComparison.OrdinalIgnoreCase) == true)
+            .OrderByDescending(node => search.Length > 0 && (Same(node.Key, search) || Same(node.PlannedKey, search)))
+            .ThenByDescending(node => node.Activity)
+            .ThenBy(node => node.Title, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(node => node.Id, StringComparer.Ordinal)
+            .ToArray();
+        // Keep each kind reachable on the initial browse. Search ranks across all kinds.
+        var candidates = search.Length == 0
+            ? matches.GroupBy(node => node.Type == "document" ? node.Kind : node.Type)
+                .SelectMany(group => group.Take(5).Select((node, index) => (node, index)))
+                .OrderBy(item => item.index).Select(item => item.node)
+            : matches.AsEnumerable();
+        var nodes = candidates.Take(query.NodeBudget).ToArray();
+        return new(project, null, nodes, [], Facets(graph), new("none"),
+            query.NodeBudget, matches.Length > nodes.Length, false);
     }
 
     private static GraphNeighbourhood? Select(string project, FocusGraphProjection graph, FocusGraphQuery query)
     {
         var focus = query.Focus == null
-            ? graph.Nodes.Values.OrderBy(node => node.Type switch { "document" => 0, "outcome" or "guardrail" => 1, _ => 2 })
+            ? graph.Nodes.Values.OrderBy(node => node.Type switch { "document" => 0, "outcome" or "guardrail" => 1, "card" => 2, _ => 3 })
                 .ThenByDescending(node => node.Activity).ThenBy(node => node.Id, StringComparer.Ordinal).FirstOrDefault()
-            : graph.Nodes.GetValueOrDefault(query.Focus);
+            : graph.Find(query.Focus);
         if (focus == null && query.Focus != null) return null;
 
         var scope = new GraphNeighbourhood(project, focus?.Id, [], [], Facets(graph), new(query.SizeBy),
             query.NodeBudget, false, false);
         if (focus == null) return scope;
 
-        var edges = graph.Edges.Select(edge => edge with
+        var relations = (query.Relations ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var edges = graph.Edges.Where(edge => relations.Count == 0 || relations.Contains(edge.Label)).Select(edge => edge with
         {
             From = graph.Nodes[edge.From].Id,
             To = graph.Nodes[edge.To].Id,
@@ -87,6 +122,7 @@ internal sealed class FocusGraphReader(ProjectDocsService docs, GoalService goal
             Nodes = visible, Edges = drawn.OrderBy(edge => edge.From).ThenBy(edge => edge.To).ThenBy(edge => edge.Label).ToArray(),
             BudgetExceeded = matched > query.NodeBudget || matched > visible.Count - omittedCards.Values.Distinct().Count() + omittedCards.Count,
             HasRelations = neighbours.Contains(focus.Id),
+            Lineage = query.Lineage == true ? FocusGraphLineage.Build(graph, focus) : null,
         };
     }
 
@@ -96,7 +132,7 @@ internal sealed class FocusGraphReader(ProjectDocsService docs, GoalService goal
         var remaining = query.NodeBudget - visible.Count;
         if (remaining <= 0) return;
         var cards = candidates.Where(node => node.Type == "card").ToArray();
-        var cardLimit = query.Expand == ring ? 48 : 10 + (ring - 1) * 8;
+        var cardLimit = query.Lineage == true ? query.NodeBudget : query.Expand == ring ? 48 : 10 + (ring - 1) * 8;
         var group = cards.Length > cardLimit || cards.Length > 0 && candidates.Length > remaining;
         var capacity = remaining - (group ? 1 : 0);
         visible.AddRange(candidates.Where(node => node.Type != "card").Take(capacity).Select(node => node with { Ring = ring }));

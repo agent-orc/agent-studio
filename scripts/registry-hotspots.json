@@ -262,6 +262,13 @@
       "bytes": 28642
     },
     {
+      "path": "docs/operations/production-configuration.md",
+      "status": "generated",
+      "strategy": "Regenerate the inventory from source defaults and deployment configuration with node tools/configuration-inventory/generate.mjs --write after merging source changes. Frontend lint checks the generated output with --check.",
+      "lines": 982,
+      "bytes": 216202
+    },
+    {
       "path": "docs/dispatcher-personas/index.html",
       "status": "measured-backlog",
       "strategy": "Assemble feature fragments at publication; keep the standalone page until assembly is introduced.",
@@ -281,13 +288,6 @@
       "strategy": "Registered add/add-only union inside comment bounds.",
       "lines": 1981,
       "bytes": 136051
-    },
-    {
-      "path": "docs/operations/production-configuration.md",
-      "status": "generated",
-      "strategy": "Regenerate from configuration and deployment sources with node tools/configuration-inventory/generate.mjs --write. Frontend lint checks the generated inventory for drift.",
-      "lines": 969,
-      "bytes": 213735
     },
     {
       "path": "docs/operations/setup/linux-runner-host.md",

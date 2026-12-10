@@ -60,6 +60,7 @@ export class DossierReferenceHydratorService extends RenderedReferenceHydrator {
   private hydrateElements(root: HTMLElement, index: DossierIndex, hint: string | null): void {
     for (const element of Array.from(root.querySelectorAll<HTMLElement>('a[href], code'))) {
       if (!element.isConnected || element.closest(`${HOST_TAG}, app-dossier-item-link`)) continue;
+      if (element.getAttribute('href')?.startsWith('#/projects/')) continue;
       if (element.tagName === 'CODE' && (element.closest('pre') || element.closest('a'))) continue;
       const tokens = element.tagName === 'A'
         ? [element.getAttribute('href') ?? '', element.textContent ?? '']

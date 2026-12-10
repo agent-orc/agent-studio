@@ -63,6 +63,11 @@ public static class PersonaEndpoints
                 catch (ArgumentException ex) { return Results.BadRequest(new { error = "invalid-persona-item-decision", message = ex.Message }); }
                 catch (PersonaDecisionConflictException ex) { return Results.Conflict(new { error = ex.Code, message = ex.Message }); }
             })).RequirePermission(IamPermissions.WorkspaceAdminister);
+        personas.MapGet("/departments", (string id, PersonaActivationStore activations, PersonaReportStore reports,
+            PersonaSchedulingService scheduling, WorkspaceSettingsService settings, TimeProvider time) =>
+            AccessSecurityEndpoints.Execute(() => Results.Ok(
+                DepartmentOverview.Read(id, activations, reports, scheduling, settings, time.GetUtcNow().UtcDateTime))))
+            .RequirePermission(IamPermissions.WorkspaceRead);
         personas.MapGet("/reports", (string id, PersonaReportStore reports) => Results.Ok(reports.List(id)))
             .RequirePermission(IamPermissions.WorkspaceRead);
         personas.MapGet("/reports/ratings", (string id, PersonaReportRatingStore ratings) =>
@@ -172,6 +177,22 @@ public static class PersonaEndpoints
                 : null;
             return Results.Ok(lease with { UsageGrant = usageGrant });
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim);
+        app.MapPost(PersonaHistoryOperation.RunnerPath, (HttpContext context, PersonaLeaseHistoryRequest request,
+            PersonaOccurrenceService occurrences, TimeProvider time) =>
+        {
+            if (context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal principal
+                && principal.RunnerId != request.RunnerId) return Results.Unauthorized();
+            var (page, error) = occurrences.ReadHistory(request, time.GetUtcNow().UtcDateTime);
+            return error switch
+            {
+                null => Results.Ok(page),
+                "stale-persona-lease" => Results.Conflict(new { error }),
+                "history-not-granted" => Results.Json(new { error }, statusCode: StatusCodes.Status403Forbidden),
+                "history-source-unavailable" => Results.NotFound(new { error }),
+                _ => Results.BadRequest(new { error }),
+            };
+        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
+
         app.MapPost("/api/runner/personas/complete", async (HttpContext context,
             PersonaLeaseCompletion completion, PersonaOccurrenceService occurrences, CancellationToken ct) =>
         {
@@ -378,6 +399,21 @@ public static class PersonaEndpoints
                 if (installation) Owner(context, security);
                 return Results.Ok(store.RequireInstance(Team(context), instanceId));
             })).RequirePermission(installation ? IamPermissions.WorkspaceAdminister : IamPermissions.WorkspaceRead);
+
+        if (!installation)
+            group.MapGet("/{instanceId}/series", (string instanceId, string? figure, DateTimeOffset? from,
+                DateTimeOffset? to, string? granularity, HttpContext context, PersonaActivationStore store,
+                PersonaReportStore reports, TimeProvider time) => AccessSecurityEndpoints.Execute(() =>
+            {
+                var workspace = Team(context);
+                var instance = store.RequireInstance(workspace, instanceId);
+                var end = (to ?? time.GetUtcNow()).ToUniversalTime();
+                var start = from ?? end.AddTicks(-Math.Min(end.UtcTicks, TimeSpan.FromDays(7).Ticks));
+                var query = new PersonaHistoryQuery(figure, null, start, end, granularity);
+                if (!PersonaHistoryPage.ValidRange(query) || figure is not null && !PersonaHistoryPage.ValidFigure(figure))
+                    return Results.BadRequest(new { error = "history-query-invalid" });
+                return Results.Ok(reports.ReadSeries(workspace, instance.InstanceId ?? instance.PersonaId, query));
+            })).RequirePermission(IamPermissions.WorkspaceRead);
 
         PersonaMemoryEndpoints.Map(group, Team, Owner, projectNotes: !installation);
 
