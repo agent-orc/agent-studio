@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -23,9 +24,130 @@ public sealed class MonolithOrchestrationStoreTests
         var replay = await fixture.Store.CompleteAsync(run.RunId, completion, default);
 
         Assert.Equal("completed", done.Status);
-        Assert.Equal(done, replay);
+        Assert.Equal(done with { StageResults = null }, replay with { StageResults = null });
+        Assert.Equal(Assert.Single(done.StageResults!), Assert.Single(replay.StageResults!));
         Assert.Equal(1, fixture.Applier.Count);
-        Assert.Single(done.StageResults!);
+    }
+
+    [Fact]
+    public void Claim_and_expiry_visit_only_indexed_open_runs_after_restart()
+    {
+        using var fixture = new Fixture(_time);
+        var now = _time.GetUtcNow().UtcDateTime;
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        string Seed(int i, string status, OrchestrationStage stage = OrchestrationStage.ReviewDecision,
+            bool claimable = true, DateTime? expiry = null)
+        {
+            var id = $"orch_{i:D8}";
+            var updated = now.AddTicks(i - 30020);
+            var run = new OrchestrationRunDto(id, "project", $"card-{i}", 1, status, stage,
+                "{}", 0, updated, updated, status == "completed" ? updated : null, []);
+            var lease = expiry is { } expiresAt
+                ? new OrchestrationLeaseDto($"lease-{i}", id, "original", "instance", 7, updated, expiresAt, "active")
+                : null;
+            var item = new MonolithOrchestrationOccurrence(run, $"key-{i}", TaskStates.AutoReview,
+                $"attempt-{i}", 2, 3, lease, lease?.Fence ?? 0, Claimable: claimable);
+            File.WriteAllBytes(Path.Combine(fixture.DirectoryPath, id + ".json"),
+                JsonSerializer.SerializeToUtf8Bytes(item, json));
+            return id;
+        }
+
+        for (var i = 0; i < 30_000; i++) Seed(i, i % 2 == 0 ? "completed" : "failed");
+        var oldest = Seed(30_000, "pending");
+        for (var i = 30_001; i < 30_010; i++) Seed(i, "pending");
+        var expired = Seed(30_010, "leased", expiry: now);
+        for (var i = 30_011; i < 30_015; i++) Seed(i, "leased", expiry: now.AddMinutes(2));
+        for (var i = 30_015; i < 30_018; i++) Seed(i, "applying");
+        var unactivated = Seed(30_018, "pending", claimable: false);
+        var unsupported = Seed(30_019, "pending", OrchestrationStage.Council);
+
+        var store = fixture.Restart();
+        var claim = store.Claim(Claim("engine_one"), out var pendingVisited, out var leasesVisited);
+
+        Assert.Equal(oldest, claim.Run!.RunId);
+        Assert.Equal(1, pendingVisited);
+        Assert.Equal(2, leasesVisited);
+        Assert.Equal("pending", store.Get(expired)!.Status);
+        Assert.Equal("expired", store.GetOccurrence(expired)!.Lease!.Status);
+
+        for (var i = 30_001; i < 30_010; i++)
+            Assert.Equal($"orch_{i:D8}", store.Claim(Claim("engine_one")).Run!.RunId);
+        var reclaimed = store.Claim(Claim("engine_one"));
+        Assert.Equal(expired, reclaimed.Run!.RunId);
+        Assert.Equal(8, reclaimed.Lease!.Fence);
+        Assert.Equal("empty", store.Claim(Claim("engine_one")).Status);
+        Assert.Equal("pending", store.Get(unactivated)!.Status);
+        Assert.Equal("pending", store.Get(unsupported)!.Status);
+    }
+
+    [Fact]
+    public void Claim_orders_by_updated_at_then_run_id_across_supported_stages()
+    {
+        using var fixture = new Fixture(_time);
+        var older = fixture.Create();
+        _time.Advance(TimeSpan.FromSeconds(1));
+        var tied = new[] { OrchestrationStage.Council, OrchestrationStage.ReviewDecision }
+            .Select(stage => fixture.Store.Create("project", "card", stage, "{}", $"key-{stage}",
+                TaskStates.AutoReview, "attempt", 2, 3))
+            .OrderBy(run => run.RunId).ToArray();
+        var request = Claim("engine_one") with
+        {
+            SupportedStages = [tied[1].CurrentStage, tied[0].CurrentStage],
+        };
+
+        Assert.Equal(older.RunId, fixture.Store.Claim(request).Run!.RunId);
+        Assert.Equal(tied[0].RunId, fixture.Store.Claim(request).Run!.RunId);
+        Assert.Equal(tied[1].RunId, fixture.Store.Claim(request).Run!.RunId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Terminal_runs_return_persisted_output_after_restart(bool fail)
+    {
+        using var fixture = new Fixture(_time);
+        if (fail) fixture.Applier.Refusal = "test refusal";
+
+        const string output = """{"activeChoice":{"question":"Continue?"}}""";
+        var run = fixture.Create();
+        var claim = fixture.Store.Claim(Claim("engine_one"));
+        var completion = Complete(claim) with { OutputJson = output };
+        await fixture.Store.CompleteAsync(run.RunId, completion, default);
+        var restarted = fixture.Restart();
+        var terminal = restarted.GetOccurrence(run.RunId)!;
+
+        Assert.Equal(fail ? "failed" : "completed", terminal.Run.Status);
+        Assert.Equal(output, terminal.Completion!.OutputJson);
+        Assert.Equal(!fail, restarted.CanBlockCard(run.RunId, "project", "card", TaskStates.AutoReview));
+        Assert.Empty(Assert.Single(restarted.ListRunMetadata("project", terminal.Run.Status)).PayloadJson);
+        Assert.Equal(run.PayloadJson, restarted.GetByIdempotencyKey("transition_key")!.PayloadJson);
+        if (!fail)
+            Assert.Equal(output, Assert.Single(Assert.Single(restarted.List("project", "completed")).StageResults!).OutputJson);
+        var replay = await restarted.CompleteAsync(run.RunId, completion, default);
+        Assert.Equal(terminal.Run.Status, replay.Status);
+        Assert.Equal(1, fixture.Applier.Calls);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            restarted.CompleteAsync(run.RunId, completion with { OutputJson = "{}" }, default));
+    }
+
+    [Fact]
+    public void A_failed_claim_write_keeps_the_pending_run_claimable()
+    {
+        using var fixture = new Fixture(_time);
+        var run = fixture.Create();
+        var path = Path.Combine(fixture.DirectoryPath, run.RunId + ".json");
+        var backup = path + ".backup";
+        File.Move(path, backup);
+        Directory.CreateDirectory(path);
+
+        Assert.ThrowsAny<IOException>(() => fixture.Store.Claim(Claim("engine_one")));
+        Assert.Equal("pending", fixture.Store.Get(run.RunId)!.Status);
+
+        Directory.Delete(path);
+        File.Move(backup, path);
+        var claim = fixture.Store.Claim(Claim("engine_one"));
+        Assert.Equal(1, claim.Lease!.Fence);
+        Assert.Equal(claim.Lease, fixture.Restart().GetOccurrence(run.RunId)!.Lease);
     }
 
     [Fact]
