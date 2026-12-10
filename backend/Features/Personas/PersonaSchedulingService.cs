@@ -5,7 +5,9 @@ using AgentStudio.Cli;
 
 namespace AgentStudio.Personas;
 
-public sealed record PersonaTrigger(DateTime At, string Type, string Ref, int Floor = 0);
+public sealed record PersonaTrigger(DateTime At, string Type, string Ref, int Floor = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Project = null,
+    [property: JsonIgnore] bool IsObservation = false);
 
 public static class PersonaOccurrenceStates
 {
@@ -24,6 +26,9 @@ public sealed record PersonaOccurrenceReceipt(
     long OutputTokens = 0, long CacheReadTokens = 0, long CacheWriteTokens = 0,
     string? Project = null)
 {
+    public string? WakeCause { get; init; }
+    public DateTime? RequestedWakeAtUtc { get; init; }
+    public IReadOnlyList<PersonaTrigger> UnreadEvents { get; init; } = [];
     public IReadOnlyList<string> TriggerKinds { get; init; } = [];
     public string InstanceId => PersonaActivationStore.InstanceKey(WorkspaceId, PersonaId);
     public long Tokens => WorkspaceQuotaPolicy.ModelTokens(InputTokens, OutputTokens, CacheReadTokens, CacheWriteTokens);
@@ -88,6 +93,8 @@ public sealed partial class PersonaSchedulingService
         IReadOnlyList<PersonaOccurrenceReceipt> Receipts,
         IReadOnlyDictionary<string, PersonaReportPublication>? PendingReports = null)
     {
+        public IReadOnlyDictionary<string, IReadOnlyList<PersonaTrigger>> Unread { get; init; }
+            = new Dictionary<string, IReadOnlyList<PersonaTrigger>>();
         public IReadOnlyDictionary<string, LogChain> Logs { get; init; } = new Dictionary<string, LogChain>();
         public IReadOnlyList<InstallationAssignment> Assignments { get; init; } = [];
         public IReadOnlyList<PendingAssignment> AssignmentDrafts { get; init; } = [];
@@ -285,6 +292,7 @@ public sealed partial class PersonaSchedulingService
         {
             var state = Load(workspaceId);
             var receipts = state.Receipts.ToList();
+            var original = state;
             var changed = new List<PersonaOccurrenceReceipt>();
             for (var n = 0; !retryWaitingOnly && n < receipts.Count; n++)
             {
@@ -324,23 +332,23 @@ public sealed partial class PersonaSchedulingService
                         instanceTriggers, facts, state, receipts, changed, retryWaitingOnly);
                     continue;
                 }
-                var due = (retryWaitingOnly ? [] : Due(activation, now, instanceTriggers, timeZone ?? TimeZoneInfo.Utc))
-                    .Concat(receipts.Where(r => Owns(activation, r)
-                        && r.DescriptorRevision == activation.DescriptorRevision
-                        && r.State == PersonaOccurrenceStates.Waiting && r.WindowEndUtc.AddDays(7) > now
-                        && (!retryWaitingOnly || IsWaitingForSlot(r, now)))
-                        .Select(r => (WindowEnd: r.WindowEndUtc, Refs: r.TriggerRefs)))
-                    .DistinctBy(item => item.WindowEnd)
-                    .OrderBy(item => item.WindowEnd).ToArray();
-                foreach (var (windowEnd, refs) in due)
+                var zone = timeZone ?? TimeZoneInfo.Utc;
+                var history = receipts.Where(r => Owns(activation, r)).ToArray();
+                if (!retryWaitingOnly)
+                    state = StoreUnread(state, activation, instanceTriggers, history, now);
+                var due = (retryWaitingOnly ? [] : Due(workspaceId, activation, now, instanceTriggers, history, zone))
+                    .Concat(WaitingWakes(activation, history, now, retryWaitingOnly))
+                    .DistinctBy(item => item.Key)
+                    .OrderBy(item => item.Cause != AlarmWake).ThenBy(item => item.At).ToArray();
+                foreach (var (windowEnd, cause, refs, key) in due)
                 {
-                    var key = Key(workspaceId, activation.InstanceId ?? activation.PersonaId, windowEnd, activation.DescriptorRevision);
                     var legacyKey = Key(workspaceId, activation.PersonaId, windowEnd, activation.DescriptorRevision);
+                    var existing = receipts.FindIndex(r => r.Key == key || cause != AlarmWake && r.Key == legacyKey);
+                    if (existing >= 0 && receipts[existing].State != PersonaOccurrenceStates.Waiting) continue;
                     var floors = instanceTriggers
                         .Where(t => refs.Contains(t.Ref) && t.Floor >= 70)
                         .GroupBy(t => t.Ref, StringComparer.Ordinal)
                         .ToDictionary(g => g.Key, g => g.Max(t => t.Floor), StringComparer.Ordinal);
-                    var existing = receipts.FindIndex(r => r.Key == key || r.Key == legacyKey);
                     if (existing >= 0)
                     {
                         var joined = receipts[existing].TriggerRefs.Concat(refs)
@@ -353,25 +361,22 @@ public sealed partial class PersonaSchedulingService
                         var updated = joined.SequenceEqual(current.TriggerRefs) && triggerKinds.SequenceEqual(current.TriggerKinds)
                             && mergedFloors.Count == current.FactFloors.Count
                             && mergedFloors.All(pair => current.FactFloors.GetValueOrDefault(pair.Key) == pair.Value)
-                            ? current : current with { TriggerRefs = joined, FactFloors = mergedFloors, TriggerKinds = triggerKinds };
-                        if (current.State == PersonaOccurrenceStates.Waiting)
-                        {
-                            updated = updated with { ActivationRevision = activation.ActivationRevision };
-                            var retryBudget = BudgetLocked(state with { Receipts = receipts }, now, workspaceLimit, activations);
-                            var retryAdmission = Available(facts(activation), receipts, now);
-                            var retryReason = Refusal(activation, retryBudget.Personas.GetValueOrDefault(activation.InstanceId ?? activation.PersonaId),
-                                retryBudget, state.MaxOpenPerWorkspace, receipts, now, retryAdmission);
-                            if (retryReason is null)
-                                updated = updated with { State = PersonaOccurrenceStates.Admitted, Reason = null,
-                                    HostId = retryAdmission.IdleHostIds.First(), CreatedAtUtc = now };
-                            else if (retryWaitingOnly)
-                                continue;
-                            else
-                                updated = updated with { Reason = retryReason,
-                                    LastNoCallAtUtc = now,
-                                    NoCalls = retryReason == current.Reason ? current.NoCalls
-                                        : [.. current.NoCalls, new PersonaNoCallAttempt(now, retryReason)] };
-                        }
+                            ? current : current with { TriggerRefs = joined, FactFloors = mergedFloors, TriggerKinds = triggerKinds, WakeCause = cause };
+                        updated = updated with { ActivationRevision = activation.ActivationRevision };
+                        var retryBudget = BudgetLocked(state with { Receipts = receipts }, now, workspaceLimit, activations);
+                        var retryAdmission = Available(facts(activation), receipts, now);
+                        var retryReason = Refusal(activation, retryBudget.Personas.GetValueOrDefault(activation.InstanceId ?? activation.PersonaId),
+                            retryBudget, state.MaxOpenPerWorkspace, receipts, now, retryAdmission);
+                        if (retryReason is null)
+                            updated = updated with { State = PersonaOccurrenceStates.Admitted, Reason = null,
+                                HostId = retryAdmission.IdleHostIds.First(), CreatedAtUtc = now };
+                        else if (retryWaitingOnly)
+                            continue;
+                        else
+                            updated = updated with { Reason = retryReason,
+                                LastNoCallAtUtc = now,
+                                NoCalls = retryReason == current.Reason ? current.NoCalls
+                                    : [.. current.NoCalls, new PersonaNoCallAttempt(now, retryReason)] };
                         if (updated != current)
                         {
                             receipts[existing] = updated;
@@ -390,6 +395,7 @@ public sealed partial class PersonaSchedulingService
                         windowEnd, now, reason is null ? PersonaOccurrenceStates.Admitted : PersonaOccurrenceStates.Waiting,
                         reason, refs, host)
                     {
+                        WakeCause = cause,
                         NoCalls = reason is null ? [] : [new PersonaNoCallAttempt(now, reason)],
                         LastNoCallAtUtc = reason is null ? null : now,
                         FactFloors = floors,
@@ -404,7 +410,7 @@ public sealed partial class PersonaSchedulingService
                     changed.Add(receipt);
                 }
             }
-            if (changed.Count > 0) Save(workspaceId, state with { Receipts = receipts });
+            if (changed.Count > 0 || state != original) Save(workspaceId, state with { Receipts = receipts });
             return changed;
         }
     }
@@ -538,7 +544,8 @@ public sealed partial class PersonaSchedulingService
     public PersonaOccurrenceReceipt? Claim(string workspaceId, string key, string hostId, DateTime now,
         string groundsDigest, string model, string? project = null, string? cliType = null,
         string? thinkingLevel = null, PersonaRouteEvidence? modelRouting = null,
-        IReadOnlyList<string>? sourceIds = null, string? executionHostId = null)
+        IReadOnlyList<string>? sourceIds = null, string? executionHostId = null,
+        PersonaOccurrenceReceipt? groundsReceipt = null)
     {
         lock (_gate)
         {
@@ -546,7 +553,11 @@ public sealed partial class PersonaSchedulingService
             var current = state.Receipts.FirstOrDefault(r => r.Key == key);
             if (current is null || current.State != PersonaOccurrenceStates.Admitted || current.HostId != hostId
                 || !CanClaimBefore(current, now)) return null;
+            if (groundsReceipt is not null && groundsReceipt.Key != key) return null;
+            var input = groundsReceipt ?? current;
             var claimed = current with { State = PersonaOccurrenceStates.Claimed,
+                UnreadEvents = input.UnreadEvents, TriggerRefs = input.TriggerRefs,
+                TriggerKinds = input.TriggerKinds, FactFloors = input.FactFloors,
                 ClaimToken = Guid.NewGuid().ToString("N"), ClaimedAtUtc = now,
                 ExecutionHostId = executionHostId,
                 GroundsDigest = groundsDigest, Model = model, Project = project ?? current.Project,
@@ -615,7 +626,10 @@ public sealed partial class PersonaSchedulingService
                 Reason = reason, InputTokens = Math.Max(0, input), OutputTokens = Math.Max(0, output),
                 CacheReadTokens = Math.Max(0, cacheRead), CacheWriteTokens = Math.Max(0, cacheWrite),
                 Project = project ?? current.Project, ActualModel = actualModel, FinishedAtUtc = finishedAt,
-                UsageMetered = usageMetered ?? current.UsageMetered };
+                UsageMetered = usageMetered ?? current.UsageMetered,
+                RequestedWakeAtUtc = publication?.Response.NextWakeAt };
+            if (success && current.UnreadEvents.Count > 0)
+                state = MarkRead(state, current);
             // Store the accepted output and charge before projecting it to the item and report stores.
             if (preparePublication is not null)
                 finished = finished with { State = PersonaOccurrenceStates.Claimed, FinishedAtUtc = null,
@@ -743,52 +757,6 @@ public sealed partial class PersonaSchedulingService
     private static IEnumerable<string> TriggerKinds(IReadOnlyList<PersonaTrigger> triggers, IReadOnlyList<string> refs)
         => triggers.Where(trigger => refs.Contains(trigger.Ref)).Select(trigger => trigger.Type)
             .Concat(refs.Where(reference => reference is "cadence" or "investigation"));
-
-    private static IReadOnlyList<(DateTime WindowEnd, IReadOnlyList<string> Refs)> Due(
-        PersonaActivationV1 activation, DateTime now, IReadOnlyList<PersonaTrigger> triggers,
-        TimeZoneInfo timeZone)
-    {
-        var windows = new Dictionary<DateTime, HashSet<string>>();
-        var cadence = activation.Descriptor.Cadence;
-        var period = PersonaDescriptorValidator.ReportPeriod(cadence);
-        var time = TimeSpan.TryParse(cadence.DueAtLocal, out var parsed) ? parsed : TimeSpan.Zero;
-        var localNow = TimeZoneInfo.ConvertTimeFromUtc(now, timeZone);
-        var localActivation = TimeZoneInfo.ConvertTimeFromUtc(activation.ActivatedAt, timeZone);
-        var scheduledLocal = localNow.Date.Add(time);
-        if (scheduledLocal > localNow) scheduledLocal = scheduledLocal.AddDays(-1);
-        var elapsed = (scheduledLocal.Date - localActivation.Date).TotalDays;
-        if (elapsed >= 0 && elapsed % period.TotalDays == 0
-            && (cadence.Days is null || cadence.Days.Contains(scheduledLocal.DayOfWeek.ToString().ToLowerInvariant())))
-        {
-            var scheduledUtc = TimeZoneInfo.ConvertTimeToUtc(scheduledLocal, timeZone);
-            if (scheduledUtc >= activation.ActivatedAt)
-                windows[scheduledUtc] = new HashSet<string>(["cadence"], StringComparer.Ordinal);
-        }
-        if ((activation.Attributes.Thoroughness >= 4 ||
-            (activation.RoleId ?? activation.Descriptor.Id) == "improvement-scout") &&
-            activation.Allowance.InvestigationsPerWeek is > 0 &&
-            cadence.Investigation == "P7D" && elapsed >= 0 && elapsed % 7 == 0)
-        {
-            var investigationUtc = TimeZoneInfo.ConvertTimeToUtc(scheduledLocal, timeZone).AddSeconds(1);
-            if (investigationUtc <= now && investigationUtc >= activation.ActivatedAt)
-                windows[investigationUtc] = new HashSet<string>(["investigation"], StringComparer.Ordinal);
-        }
-        foreach (var trigger in triggers.Where(t => t.At >= activation.ActivatedAt && t.At <= now
-            && (t.Type == ManualRunTrigger || activation.Descriptor.Triggers.Contains(t.Type, StringComparer.Ordinal))))
-        {
-            var hours = trigger.Floor >= 90 ? 1 : 6;
-            var scout = (activation.RoleId ?? activation.Descriptor.Id) == "improvement-scout";
-            var localTrigger = TimeZoneInfo.ConvertTimeFromUtc(trigger.At, timeZone);
-            var scoutLocalEnd = localTrigger.Date.Add(time);
-            if (localTrigger > scoutLocalEnd) scoutLocalEnd = scoutLocalEnd.AddDays(1);
-            var end = trigger.Type == ManualRunTrigger ? trigger.At : scout
-                ? TimeZoneInfo.ConvertTimeToUtc(scoutLocalEnd, timeZone)
-                : trigger.At.Date.AddHours((Math.Floor(trigger.At.TimeOfDay.TotalHours / hours) + 1) * hours);
-            if (!windows.TryGetValue(end, out var refs)) windows[end] = refs = new(StringComparer.Ordinal);
-            refs.Add(trigger.Ref);
-        }
-        return windows.OrderBy(w => w.Key).Select(w => (w.Key, (IReadOnlyList<string>)w.Value.Order(StringComparer.Ordinal).ToArray())).ToArray();
-    }
 
     public static string Key(string workspaceId, string personaId, DateTime windowEnd, string revision)
         => string.Join("|", workspaceId, personaId, windowEnd.ToString("O"), revision);

@@ -825,6 +825,32 @@ test('Ask opens the in-app chat for the persona', async ({ page }) => {
   await expect(page.getByTestId('orch-side-sheet')).toBeVisible();
 });
 
+test('persona page shows the next wake and its cause', async ({ page }) => {
+  mkdirSync(resultDir, { recursive: true });
+  await setup(page);
+  const atUtc = '2026-12-10T12:00:00Z';
+  let cause = 'base-rhythm';
+  await page.route('**/api/workspaces/*/personas/*/sheet', route =>
+    route.fulfill({ json: { nextWake: { atUtc, cause } } }));
+  for (const [value, label] of [['base-rhythm', 'Base rhythm'], ['self-set', 'Self-set'], ['alarm', 'Alarm']]) {
+    cause = value;
+    if (value !== 'base-rhythm') await page.getByRole('button', { name: '← Team', exact: true }).click();
+    await openPersona(page);
+    const wake = page.getByTestId('persona-next-wake');
+    await expect(wake).toContainText(label);
+    await expect(wake.locator('time')).toHaveAttribute('datetime', atUtc);
+    if (value === 'alarm') {
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const theme of ['light', 'dark'] as const) {
+          await setTheme(page, theme);
+          await page.getByTestId('persona-page').screenshot({ path: join(resultDir, `persona-next-wake-${theme}-${width}.png`) });
+        }
+      }
+    }
+  }
+});
+
 test('character sheet shows distinct time-window and revision statistics in both themes', async ({ page }) => {
   mkdirSync(resultDir, { recursive: true });
   await page.setViewportSize({ width: 1280, height: 900 });

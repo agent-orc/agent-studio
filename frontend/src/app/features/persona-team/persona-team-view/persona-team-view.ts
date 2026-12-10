@@ -82,6 +82,7 @@ export class PersonaTeamViewComponent {
   readonly reportRatings = signal<PersonaReportRating[]>([]);
   readonly budget = signal<PersonaBudget | null>(null);
   readonly sheet = signal<PersonaSheet | null>(null);
+  readonly wakeLabels = { 'base-rhythm': 'Base rhythm', 'self-set': 'Self-set', alarm: 'Alarm' };
   readonly editedAttributes = signal<PersonaAttributes | null>(null);
   readonly memoryEndpoint = computed(() => {
     const id = this.current()?.activation?.instanceId;
@@ -158,7 +159,7 @@ export class PersonaTeamViewComponent {
         onCleanup(() => request?.unsubscribe());
       }
     });
-    effect(() => { const id = this.personaId(); const workspace = this.workspaceId();
+    effect(() => { const id = this.personaId(); const workspace = this.workspaceId(); this.sheet.set(null);
       if (id && workspace && !this.installationRole() && id !== 'magazine' && id !== 'line-guardian' && !id.startsWith('dispatch:') && !id.startsWith('goals:')) this.loadSheet(workspace, id); });
     effect(() => { const active = this.current()?.activation;
       this.editedAttributes.set(active ? structuredClone(active.attributes) : null); });
@@ -245,8 +246,11 @@ export class PersonaTeamViewComponent {
   }
 
   loadSheet(workspace: string, persona: string): void {
+    const apply = (sheet: PersonaSheet | null): void => {
+      if (this.workspaceId() === workspace && this.personaId() === persona) this.sheet.set(sheet);
+    };
     this.http.get<PersonaSheet>(`/api/workspaces/${encodeURIComponent(workspace)}/personas/${encodeURIComponent(persona)}/sheet`)
-      .subscribe({ next: sheet => this.sheet.set(sheet), error: () => this.sheet.set(null) });
+      .subscribe({ next: apply, error: () => apply(null) });
   }
   ratingFor(reportId: string): string | null {
     return this.reportRatings().find(row => row.reportId === reportId)?.rating ?? null;

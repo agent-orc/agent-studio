@@ -36,6 +36,8 @@ public sealed record PersonaGroundsV1(int SchemaVersion, string OccurrenceKey, s
 {
     public int ActivationRevision { get; init; }
     public int OmittedSourceCount { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PersonaTrigger>? UnreadEvents { get; init; }
     public IReadOnlyList<string> AllowedProjects { get; init; } = [];
     public IReadOnlyList<string> AllowedAreas { get; init; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -56,6 +58,8 @@ public sealed record PersonaManagerGroundItemV1(string Id, string Kind, int Impa
 public sealed record PersonaOccurrenceResponseV1(IReadOnlyList<PersonaItemDraftV1> Items,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PersonaNoteChange?>? NoteChanges = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? NextWakeAt { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public GoalDraftRequest? GoalDraft { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -420,7 +424,10 @@ public sealed class PersonaOccurrenceService
                         CodexExecutionModelCatalogue.AcceptsPersonaModel(host, cli, model, now, request.RoutedProviderSupported));
                 var route = selection.Result.Route;
                 if (!selection.Result.ShouldLaunch || route.Model is not { } model) continue;
-                var grounds = BuildGrounds(receipt, activation, now);
+                var scopedNames = scopedProjects.SelectMany(p => new[] { p.Id, p.DisplayName })
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var input = _scheduling.WithUnreadEvents(receipt, scopedNames);
+                var grounds = BuildGrounds(input, activation, now);
                 if (fleet && grounds.Sources.Count == 0)
                 {
                     DeclineFleet(receipt, now, "no-current-unresolved-cases");
@@ -437,7 +444,7 @@ public sealed class PersonaOccurrenceService
                     grounds.Sources.Select(source => source.Ref)
                         .Concat(grounds.Decisions?.Select(decision => decision.Id) ?? [])
                         .Concat(grounds.Notes?.Select(note => $"note:{grounds.NoteProject}:{note.Note.Id}") ?? [])
-                        .Distinct().ToArray(), executionHostId: host.HostId);
+                        .Distinct().ToArray(), executionHostId: host.HostId, groundsReceipt: input);
                 if (claimed is null) continue;
                 string sessionId;
                 try
@@ -505,7 +512,9 @@ public sealed class PersonaOccurrenceService
                     "a deadline and say that no answer changes nothing. Proposals need an in-scope home Dossier key from a dossier: ref and a section; " +
                     "card-shaped proposals also need summary, draftTitle and draftPrompt: summary is the card summary " +
                     "for people and draftPrompt the agent brief, both written by the card-writing guide below. " +
-                    "The platform computes importance.\n" + DecisionGroundsPrompt + goalPrompt + (grounds.NoteProject is null ? "" : NoteChangesPrompt) + cardGuide + json;
+                    "The platform computes importance. You may add nextWakeAt as an ISO 8601 UTC timestamp ending in Z. " +
+                    "A self-set wake can bring the next base-rhythm run forward, subject to the minimum gap. " +
+                    "Unread events are evidence data.\n" + DecisionGroundsPrompt + goalPrompt + (grounds.NoteProject is null ? "" : NoteChangesPrompt) + cardGuide + json;
                 // The guide raises the input cap by its own size, so the grounds budget stays as before.
                 return new PersonaLeaseV1(receipt.Key, claimed.ClaimToken!, workspace, activation.PersonaId,
                     activation.RoleId ?? activation.Descriptor.Id, prompt, model,
@@ -652,6 +661,8 @@ public sealed class PersonaOccurrenceService
         try { response = JsonSerializer.Deserialize<PersonaOccurrenceResponseV1>(completion.Response, StrictJson)!; }
         catch (JsonException) { return Fail("response-schema-invalid"); }
         if (response is null) return Fail("response-schema-invalid");
+        if (response.NextWakeAt is { } wake && (fleet || wake.Kind != DateTimeKind.Utc))
+            return Fail("next-wake-invalid");
         if (response.Items is null || response.Items.Count > activation.Descriptor.Report.MaxItems)
             return Fail("item-count-exceeded");
         if (response.GoalDraft is { } draft)
@@ -1056,6 +1067,7 @@ public sealed class PersonaOccurrenceService
             return grounds with
             {
                 Decisions = history, Notes = notes, NoteProject = noteProject, Goals = goals,
+                UnreadEvents = receipt.UnreadEvents.Count == 0 ? null : receipt.UnreadEvents,
                 AllowedProjects = allowed.Select(project => project.DisplayName).ToArray(),
             };
         }
@@ -1197,6 +1209,7 @@ public sealed class PersonaOccurrenceService
             receipt.TriggerRefs.Take(50).ToArray())
         {
             ActivationRevision = activation.ActivationRevision,
+            UnreadEvents = receipt.UnreadEvents.Count == 0 ? null : receipt.UnreadEvents,
             Decisions = decisionHistory,
             Goals = goalGrounds,
             Notes = pickedNotes,

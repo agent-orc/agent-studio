@@ -87,7 +87,7 @@ public static class PersonaEndpoints
         personas.MapGet("/{personaId}/sheet", (string id, string personaId,
             PersonaActivationStore activations, PersonaItemStore items,
             PersonaSchedulingService scheduling, PersonaReportStore reports, TaskScannerService scanner,
-            PersonaReportRatingStore ratings, ITokenPricing pricing) =>
+            PersonaReportRatingStore ratings, ITokenPricing pricing, WorkspaceSettingsService settings, TimeProvider time) =>
             AccessSecurityEndpoints.Execute(() =>
             {
                 var team = activations.Instances(id);
@@ -96,11 +96,16 @@ public static class PersonaEndpoints
                 var allItems = items.List(id);
                 var receipts = scheduling.Receipts(id);
                 var cards = scanner.GetResidentIdentityFacts();
-                var now = DateTime.UtcNow;
+                var now = time.GetUtcNow().UtcDateTime;
                 var projectName = activations.ProjectName(activation);
                 return Results.Ok(PersonaStatsProjection.Build(activation, allItems, receipts, reports.List(id),
-                    now, cards, pricing, projectName) with { Value = PersonaValueProjection.Build(id, activation,
-                        team, allItems, receipts, ratings.List(id), cards, now, pricing: pricing, projectName: projectName) });
+                    now, cards, pricing, projectName) with
+                {
+                    Value = PersonaValueProjection.Build(id, activation, team, allItems, receipts,
+                        ratings.List(id), cards, now, pricing: pricing, projectName: projectName),
+                    NextWake = PersonaSchedulingService.NextWake(id, activation, receipts, now,
+                        PersonaSchedulingService.WorkspaceZone(settings, id)),
+                });
             })).RequirePermission(IamPermissions.WorkspaceRead);
 
         personas.MapGet("/issues", (string id, WeeklyIssueService issues) =>

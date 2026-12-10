@@ -152,7 +152,7 @@ public sealed class PersonaOccurrenceTests : IDisposable
         var receipt = Assert.Single(scheduling.Sweep("main", Now, null, [activation],
             new Dictionary<string, IReadOnlyList<PersonaTrigger>>
             {
-                [activation.PersonaId] = [new PersonaTrigger(Now, "deploy.completed", "event:one")],
+                [activation.PersonaId] = [new PersonaTrigger(Now, PersonaSchedulingService.ManualRunTrigger, "event:one")],
             }, _ => new PersonaAdmissionFacts("ok", true, ["runner-a"], true)));
         var claim = scheduling.Claim("main", receipt.Key, "runner-a", Now, "sha256:grounds", "model")!;
         var failed = scheduling.Finish("main", receipt.Key, "runner-a", claim.ClaimToken!,

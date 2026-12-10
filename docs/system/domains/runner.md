@@ -362,6 +362,19 @@ previously admitted occurrences, as older runners do. New claim receipts
 record the physical `executionHostId`. For older claims, the server resolves
 the recorded runner ID against the host registry.
 
+[Owner decisions E22 and E23](../../persona-team/index.html#wake-contract)
+set the standard workspace lease wake contract. The Watcher records matching
+descriptor `triggers` in the persona's inbox in the scheduling ledger.
+Claim grounds include the oldest 50 in-scope unread events when present, as
+`unreadEvents` entries with `at`, `type`, `ref`, `floor` and an optional
+`project`. A successful completion consumes the events sent in that claim.
+The acceptance write also records an optional `nextWakeAt` from the completion
+response JSON. Use an ISO 8601 UTC timestamp ending in `Z`. The completion
+handler refuses a non-UTC value with `next-wake-invalid` or malformed JSON
+with `response-schema-invalid`. The scheduler clamps the request to completion plus `cadence.minGap` and
+uses the clamped time when it precedes the next base-rhythm time. An event in `alarms` makes its occurrence due on observation.
+All three causes use the same runner admission and weekly allowance checks.
+
 Weekly investigation leases require thoroughness 4 or 5, one in-scope local
 repository checkout and a 15-minute cap. The runner clones into a fresh
 read-only directory, disables MCP and removes runner and deploy credential
