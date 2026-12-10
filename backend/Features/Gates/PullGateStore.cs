@@ -451,8 +451,9 @@ public sealed class PullGateStore
                 || response.BundleSha256 != job.BundleSha256
                 || response.Result.ExpectedSha is null)
                 throw new InvalidDataException("Gate result does not match the claimed bundle.");
+            var completed = response with { Result = response.Result with { Executor = $"pull:{hostId}/{runId}" } };
             File.WriteAllText(Path.Combine(Folder(runId), "response.json"),
-                JsonSerializer.Serialize(response, Json));
+                JsonSerializer.Serialize(completed, Json));
             Save(job with { State = "completed", Lease = null, Progress = "completed" });
             _hosts[hostId] = _hosts[hostId] with { LastHeartbeat = Now, CurrentRun = null };
         }

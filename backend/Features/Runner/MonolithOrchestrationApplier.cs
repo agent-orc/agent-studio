@@ -265,28 +265,32 @@ public sealed class MonolithOrchestrationApplier(
                 project.IntegrationStrategy, PipelineTypes.Resolve(task),
                 subject?.CompletedAtUtc ?? new DateTimeOffset(review.TerminalAt ?? occurrence.Run.CreatedAt),
                 review.AttemptId, review.Subject.ExpectedResultSha);
-            var journal = RemoteDeliverySettlementStore.Read(task.FolderPath);
-            if (journal?.ReviewAttemptId != review.AttemptId)
-            {
-                deliverySettlement = RemoteDeliverySettlementStore.TryWrite(task.FolderPath, journal,
-                    new RemoteDeliverySettlementRecord
-                    {
-                        TaskKey = review.TaskKey,
-                        ReviewAttemptId = review.AttemptId,
-                        JournalRequired = true,
-                        Outcome = review.Outcome?.ToString() ?? "Pass",
-                        ShouldIntegrate = true,
-                        BuildTestGate = "Passed",
-                        GateReason = decision.Reason,
-                        IntegrationBranch = request.IntegrationBranch,
-                        IntegrationStrategy = request.IntegrationStrategy,
-                        PipelineType = request.PipelineType,
-                        DeliveredAtUtc = request.DeliveredAtUtc,
-                        Stage = RemoteDeliverySettlementStage.IntegrationPending,
-                        RecordedAtUtc = DateTimeOffset.UtcNow,
-                    });
-            }
-            else deliverySettlement = journal;
+            var recorded = RemoteDeliverySettlementStore.Read(task.FolderPath);
+            var current = RemoteDeliverySettlementStore.MatchesAttempt(recorded, review.AttemptId) ? recorded : null;
+            var journal = RemoteReviewSettlementPolicy.ReadAcceptedEntry(task.FolderPath, review);
+            var measurement = journal is null ? null : MonolithTransitionAdapter.RemoteDeliveryIntegration(
+                V1ReviewPlaneEndpoints.HasSettledResultEnvelope(authority.GetRun(review.SourceRunAttemptId)),
+                review.Outcome?.ToString(), review.Subject.Plan, journal.Report.Verdicts);
+            var prepared = current
+                ?? RemoteReviewSettlementPolicy.AcceptedDelivery(journal, review)
+                ?? new RemoteDeliverySettlementRecord
+                {
+                    TaskKey = review.TaskKey,
+                    ReviewAttemptId = review.AttemptId,
+                    JournalRequired = true,
+                    Outcome = review.Outcome?.ToString() ?? "Pass",
+                    BuildTestGate = measurement?.BuildTestGate.ToString() ?? "Passed",
+                    GateReason = decision.Reason,
+                    IntegrationBranch = request.IntegrationBranch,
+                    IntegrationStrategy = request.IntegrationStrategy,
+                    PipelineType = request.PipelineType,
+                    DeliveredAtUtc = request.DeliveredAtUtc,
+                    Stage = RemoteDeliverySettlementStage.IntegrationPending,
+                    RecordedAtUtc = DateTimeOffset.UtcNow,
+                };
+            // A prepared journal entry is not the revisioned sidecar used by integration.
+            deliverySettlement = current is { ShouldIntegrate: true } ? current
+                : RemoteDeliverySettlementStore.TryWrite(task.FolderPath, recorded, prepared with { ShouldIntegrate = true });
             var settlement = deliverySettlement;
             if (!RemoteDeliverySettlementStore.MatchesAttempt(settlement, review.AttemptId))
                 throw new OrchestrationApplicationRefusedException("The delivery settlement changed during engine application.");
@@ -305,6 +309,9 @@ public sealed class MonolithOrchestrationApplier(
             }
             else if (settlement?.Stage < RemoteDeliverySettlementStage.IntegrationSettled)
             {
+                if (journal is not null && measurement is not null)
+                    V1ReviewPlaneEndpoints.WriteReviewVerification(task, review, journal.Report,
+                        measurement.BuildTestGate, journal.ReceivedAtUtc);
                 // A retry the stranding watchdog reopened must not get the
                 // failed result of the same delivery back from the replay cache.
                 request = AutoReviewDeliveryResumeService.BuildIntegrationRequest(task, settlement, review,

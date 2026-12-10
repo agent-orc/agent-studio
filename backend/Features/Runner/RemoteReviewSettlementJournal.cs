@@ -650,6 +650,19 @@ public static class RemoteReviewSettlementPolicy
            && string.Equals(entry.Report.Workspace.ActualHead,
                review.TestedResultSha, StringComparison.OrdinalIgnoreCase);
 
+    internal static RemoteReviewSettlementEntry? ReadAcceptedEntry(string folder, ReviewAttemptDto review)
+        => RemoteReviewSettlementJournal.Read(folder, review.AttemptId) is
+               { Status: RemoteReviewSettlementReadStatus.Ready, Entry: { } entry }
+           && MatchesAcceptedReview(entry, review)
+            ? entry : null;
+
+    internal static RemoteDeliverySettlementRecord? AcceptedDelivery(RemoteReviewSettlementEntry? entry,
+        ReviewAttemptDto review)
+        => entry?.Delivery is { } delivery
+           && delivery.ReviewAttemptId == review.AttemptId && delivery.TaskKey == review.TaskKey
+           && delivery.Outcome == review.Outcome?.ToString()
+            ? delivery : null;
+
     /// <summary>
     /// A documentation-only pass whose build and test aspect the batch gate
     /// owns. It carries no delivery record: the batch publishes the member and
