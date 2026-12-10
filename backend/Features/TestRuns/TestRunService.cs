@@ -10,6 +10,9 @@ public sealed class TestRunService
     private readonly TaskScannerService _scanner;
     private readonly GitService _git;
     private readonly GenerationSingleFlightCache<Dictionary<string, TaskTestRunEvidence>> _evidenceCache = new();
+    private readonly TestRunAncestryCache _ancestry = new();
+
+    internal long AncestryComputations => _ancestry.Computations;
 
     public TestRunService(TestRunStore store, ProjectRegistry projects, TaskScannerService scanner, GitService git)
     {
@@ -160,7 +163,7 @@ public sealed class TestRunService
                     result[job.TaskKey] = Match(
                         job,
                         [],
-                        new Dictionary<string, Dictionary<string, int>>(StringComparer.OrdinalIgnoreCase),
+                        TestRunDistances.Empty,
                         new Dictionary<string, IReadOnlyList<GitIntegrationMerge>>(StringComparer.OrdinalIgnoreCase),
                         taskScoped[job.TaskKey].Sources);
                 }
@@ -180,20 +183,12 @@ public sealed class TestRunService
                 refFingerprint.RequiresShortFallback ? ShortFallbackTtl : CacheTtl,
                 () =>
                 {
-                    var refs = runs.Select(run => run.Commit)
-                        .Concat(groupedJobs.Select(BoardMergeStatusService.AnchorFor).OfType<string>())
-                        .Concat(taskScoped.Values.SelectMany(snapshot => snapshot.Sources).Select(source => source.Commit))
-                        .Where(reference => !string.IsNullOrWhiteSpace(reference))
-                        .Distinct(StringComparer.OrdinalIgnoreCase)
-                        .ToArray();
-                    var graph = _git.GetCommitParentGraph(repo, refs);
-                    var distances = refs.ToDictionary(
-                        reference => reference,
-                        reference => AncestorDistances(graph, reference),
-                        StringComparer.OrdinalIgnoreCase);
-                    var integrationMerges = _git.GetIntegrationMergesByKey(
-                        repo,
-                        runs.Select(run => run.Commit).ToArray());
+                    var runCommits = runs.Select(run => run.Commit).ToArray();
+                    var distances = _ancestry.Read(repo, runCommits,
+                        taskScoped.Values.SelectMany(snapshot => snapshot.Sources).Select(source => source.Commit),
+                        runs.Count == 0 ? [] : groupedJobs.Select(BoardMergeStatusService.AnchorFor).OfType<string>(),
+                        _git.GetCommitParentGraph);
+                    var integrationMerges = _git.GetIntegrationMergesByKey(repo, runCommits);
                     var value = groupedJobs.ToDictionary(
                         job => job.TaskKey,
                         job => Match(job, runs, distances, integrationMerges, taskScoped[job.TaskKey].Sources),
@@ -233,7 +228,7 @@ public sealed class TestRunService
     private static TaskTestRunEvidence Match(
         TaskInfo job,
         IReadOnlyList<TestRunRecord> runs,
-        IReadOnlyDictionary<string, Dictionary<string, int>> distances,
+        TestRunDistances distances,
         IReadOnlyDictionary<string, IReadOnlyList<GitIntegrationMerge>> integrationMerges,
         IReadOnlyList<TaskTestEvidenceSource> taskScopedSources)
     {
@@ -246,7 +241,7 @@ public sealed class TestRunService
                 .Where(merge => merge.CommittedAtUtc > anchorCommittedAt.Value)
                 .Select(merge => merge.Sha)
                 .ToArray();
-        var scopedMatches = MatchTaskScoped(anchor, taskScopedSources, distances, integratedAnchors);
+        var scopedMatches = MatchTaskScoped(anchor, taskScopedSources, distances.ToAncestors, integratedAnchors);
 
         var candidates = new List<(TestRunRecord Run, string Quality, string Direction, int Distance, bool Contains)>();
         foreach (var run in runs)
@@ -256,15 +251,15 @@ public sealed class TestRunService
                 candidates.Add((run, "perfect", "exact", 0, true));
                 continue;
             }
-            if (distances.GetValueOrDefault(run.Commit)?.TryGetValue(anchor, out var afterDistance) == true)
+            var runDistances = distances.ToAncestors.GetValueOrDefault(run.Commit);
+            if (runDistances?.TryGetValue(anchor, out var afterDistance) == true)
             {
                 candidates.Add((run, "contains-diff", "after", afterDistance, true));
                 continue;
             }
             var integrationDistance = integratedAnchors
                 .Select(merge =>
-                    distances.GetValueOrDefault(run.Commit) is { } runDistances
-                    && runDistances.TryGetValue(merge, out var distance)
+                    runDistances?.TryGetValue(merge, out var distance) == true
                         ? (int?)distance
                         : null)
                 .Where(distance => distance is not null)
@@ -274,7 +269,7 @@ public sealed class TestRunService
                 candidates.Add((run, "contains-diff", "after", integrationDistance.Value, true));
                 continue;
             }
-            if (distances.GetValueOrDefault(anchor)?.TryGetValue(run.Commit, out var beforeDistance) == true)
+            if (distances.ToRuns.GetValueOrDefault(anchor)?.TryGetValue(run.Commit, out var beforeDistance) == true)
                 candidates.Add((run, "does-not-contain-diff", "before", beforeDistance, false));
         }
         var selected = candidates
@@ -394,32 +389,11 @@ public sealed class TestRunService
     {
         if (graph is null || string.IsNullOrWhiteSpace(to)) return (null, "unknown");
         if (string.Equals(from, to, StringComparison.OrdinalIgnoreCase)) return (0, "exact");
-        var fromHead = AncestorDistances(graph, to);
+        var fromHead = TestRunAncestryCache.Distances(graph, to);
         if (fromHead.TryGetValue(from, out var ahead)) return (ahead, "head-ahead");
-        var fromRun = AncestorDistances(graph, from);
+        var fromRun = TestRunAncestryCache.Distances(graph, from);
         if (fromRun.TryGetValue(to, out var behind)) return (behind, "head-behind");
         return (null, "diverged");
-    }
-
-    private static Dictionary<string, int> AncestorDistances(
-        IReadOnlyDictionary<string, IReadOnlyList<string>> graph,
-        string tip)
-    {
-        var distances = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { [tip] = 0 };
-        var queue = new Queue<string>();
-        queue.Enqueue(tip);
-        while (queue.TryDequeue(out var current))
-        {
-            if (!graph.TryGetValue(current, out var parents)) continue;
-            foreach (var parent in parents)
-            {
-                var distance = distances[current] + 1;
-                if (distances.TryGetValue(parent, out var existing) && existing <= distance) continue;
-                distances[parent] = distance;
-                queue.Enqueue(parent);
-            }
-        }
-        return distances;
     }
 
     private static string Signature(
