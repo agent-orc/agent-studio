@@ -66,6 +66,13 @@
       "bytes": 119854
     },
     {
+      "path": "backend.Tests/PersonaOccurrenceTests.cs",
+      "status": "split-by-feature",
+      "strategy": "Keep report coverage, publication replay, and allowance stubs in PersonaOccurrenceTests.Reports.cs. Put future report scenarios in that partial and share the occurrence fixture.",
+      "lines": 365,
+      "bytes": 21096
+    },
+    {
       "path": "backend/Features/Dispatch/DispatchRegistration.cs",
       "status": "measured-backlog",
       "strategy": "Extract ordered registration partials per dispatch feature.",

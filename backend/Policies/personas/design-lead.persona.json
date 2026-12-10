@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "design-lead",
-  "revision": "2026.12.4",
+  "revision": "2026.12.5",
   "places": ["workspace", "project"],
   "title": "Design lead",
   "aspect": "design",
@@ -64,7 +64,7 @@
     "minutesPerSession": 15
   },
   "report": {
-    "template": "design-v1",
+    "template": "department-v1",
     "maxItems": 6,
     "maxWords": 350
   },

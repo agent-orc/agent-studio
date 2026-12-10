@@ -2401,7 +2401,9 @@ records the Owner's decisions for PT-14.
   and returns the instance URL in `Location`. Defaults are the short Agent
   role title and place label, joined by ` · `, and an `@role-place` handle.
   Automatic handles get a numeric suffix on collision. A role that disallows
-  the kind returns `400 persona-place-not-allowed`. A full place returns
+  the kind returns `400 persona-place-not-allowed`. Production and Review
+  accept only a project place. Cost, Quality, Reliability, Security, Design,
+  Documentation and Product also accept project places. A full place returns
   `409 persona-place-limit`. Inactive Personas retain their slot and retired
   Personas free it. `PUT {collection}/{instanceId}/identity` changes the name
   or handle for the Owner, returns the updated instance, and rejects an
@@ -2440,13 +2442,19 @@ records the Owner's decisions for PT-14.
   manager operations belong to managers only. `places` accepts a non-empty
   set of `installation`, `workspace` and `project`, defaulting to
   `["workspace"]`. `maxPerPlace` is a positive integer and defaults to 1.
-- **Catalogue.** The 19 starter Agent role descriptors live in
+- **Catalogue.** The starter Agent role descriptors live in
   `backend/Policies/personas/<id>.persona.json` and are embedded in the
   backend (`PersonaCatalogue`). `revisions.lock.json` beside them records the
   digest of every published revision; `PersonaCatalogueTests` validates every
   file against the schema and fails when a file changed without a new
   revision. The operations warden and the cost controller carry
   `startsActive: true`; activation still needs the Owner.
+- **Department reports.** `GET /api/workspaces/{id}/personas/reports` serves
+  workspace readers, including the Owner and the Team overview. The overview
+  associates the latest report with each Persona using `instanceId`.
+  Completed [department reports](runner.md#department-reports-and-history-reads)
+  include `status`, `statusReason` and `figures` with platform-computed trends.
+  Readers can pass the same `instanceId` to the figure series route below.
 - **Digest.** `PersonaDescriptorDigest`: `sha256:` over the descriptor as
   compact JSON with keys sorted ordinally. Formatting never changes it.
 - **Activation store.** `PersonaActivationStore` keeps activations and forks

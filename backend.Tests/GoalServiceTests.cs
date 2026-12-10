@@ -397,7 +397,12 @@ public sealed class GoalServiceTests : IDisposable
         var grounds = new PersonaGroundsV1(1, receipt.Key, activation.PersonaId, activation.RoleId!,
             project.WorkspaceId, activation.DescriptorRevision, activation.DescriptorDigest, [], []);
         reports.SaveCompleted(project.WorkspaceId, receipt, activation, grounds, [], [], Now.AddDays(1).UtcDateTime,
-            [new(project.Id, key, "defined", "steady")]);
+            [new(project.Id, key, "defined", "steady")], new PersonaOccurrenceResponseV1([])
+            {
+                Status = "good", StatusReason = "The guardrail is steady.",
+                Figures = [new("Open bugs", 0, "cards", "fixture"), new("New bugs", 0, "cards", "fixture"),
+                    new("Gate regressions", 0, "regressions", "fixture")],
+            });
 
         clock.Advance(TimeSpan.FromDays(7));
         Assert.False(goals.Get("Project", unreported)!.Stale);

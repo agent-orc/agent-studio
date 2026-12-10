@@ -184,7 +184,7 @@ public sealed partial class PersonaEndpointsTests : IDisposable
             var draft = new PersonaItemDraftV1(PersonaItemKinds.Finding, title, finding, projectName,
                 [new PersonaEvidenceV1(source, true)], 5, 5, .7, "workspace-quota-recovered");
             completion = new PersonaLeaseCompletion(runner.Runner.Id, workspaceId, lease.Key, lease.ClaimToken,
-                true, JsonSerializer.Serialize(new PersonaOccurrenceResponseV1([draft]) { NextWakeAt = due.AddMinutes(10) }, json),
+                true, JsonSerializer.Serialize(CostResponse([draft], source) with { NextWakeAt = due.AddMinutes(10) }, json),
                 100, 30, lease.Model, CacheReadTokens: 15, CacheWriteTokens: 5, UsageMetered: true);
             _clock.Advance(TimeSpan.FromMinutes(1));
             var now = _clock.GetUtcNow().UtcDateTime;
@@ -461,7 +461,7 @@ public sealed partial class PersonaEndpointsTests : IDisposable
         _clock.Advance(TimeSpan.FromSeconds(30));
         var completion = new PersonaLeaseCompletion(runnerId, workspace, cost.Key,
             first.GetProperty("claimToken").GetString()!, true,
-            JsonSerializer.Serialize(new PersonaOccurrenceResponseV1([]), new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+            JsonSerializer.Serialize(CostResponse([], "quota:workspace"), new JsonSerializerOptions(JsonSerializerDefaults.Web)),
             100, 25, CodexCliRelease.Gpt62Sol);
         var occurrences = services.GetRequiredService<PersonaOccurrenceService>();
         Assert.Equal((true, null), await occurrences.CompleteAsync(completion, _clock.GetUtcNow().UtcDateTime, default));
@@ -469,6 +469,14 @@ public sealed partial class PersonaEndpointsTests : IDisposable
         Assert.Equal(manual.Key, second.GetProperty("key").GetString());
         Assert.Equal(TaskStates.Ready, scanner.FindJob("alpha-card", project.StorageLocation)!.State);
     }
+
+    private static PersonaOccurrenceResponseV1 CostResponse(IReadOnlyList<PersonaItemDraftV1> items, string source) =>
+        new(items)
+        {
+            Status = "good", StatusReason = "The quota allows more work.",
+            Figures = [new("Model tokens", 80_000, "tokens", source), new("Weekly limit", 1_000_000, "tokens", source),
+                new("Remaining tokens", 920_000, "tokens", source)],
+        };
 
     [Fact]
     public async Task Ten_deferred_attempts_update_one_unavailable_item_and_publish_it_once()

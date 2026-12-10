@@ -53,6 +53,10 @@ public sealed record PersonaGroundsV1(int SchemaVersion, string OccurrenceKey, s
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ReportTemplate { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PersonaFigureDraft>? MeasuredFigures { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DepartmentWatchReason { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? HistoryFrom { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? HistoryTo { get; init; }
@@ -261,6 +265,7 @@ public sealed partial class PersonaOccurrenceService
     private readonly PersonaNotesService? _notes;
     private readonly PersonaGoals? _goals;
     private readonly PersonaHistory? _history;
+    private readonly DepartmentSources _departments;
     private readonly HashSet<string> _wardenDays = new(StringComparer.Ordinal);
     private readonly string? _root;
 
@@ -273,7 +278,7 @@ public sealed partial class PersonaOccurrenceService
         AccessSecurityStore security, StudioBackupService backups, SecurityPostureService posture,
         OpsPostureSnapshotStore opsSnapshots, WeeklyIssueStore issues, WorkspaceQuotaService quota,
         IConfiguration configuration, IModelSelectionService selection,
-        IHttpClientFactory httpClients, V1ReviewExecutorRegistry executionHosts,
+        IHttpClientFactory httpClients, V1ReviewExecutorRegistry executionHosts, DepartmentSources departments,
         FleetDiagnosisGrounds? fleetGrounds = null, CardWritingGuide? cardGuide = null, PersonaNotesService? notes = null,
         PersonaGoals? goals = null, PersonaHistory? history = null)
     {
@@ -294,6 +299,7 @@ public sealed partial class PersonaOccurrenceService
         _notes = notes;
         _goals = goals;
         _history = history;
+        _departments = departments;
     }
 
     /// <summary>Daily model-free warden pass. It also runs when admission declines the model call.</summary>
@@ -686,6 +692,7 @@ public sealed partial class PersonaOccurrenceService
         try { response = JsonSerializer.Deserialize<PersonaOccurrenceResponseV1>(completion.Response, StrictJson)!; }
         catch (JsonException) { return Fail("response-schema-invalid"); }
         if (response is null) return Fail("response-schema-invalid");
+        response = DepartmentReport.WithMeasurements(response, grounds);
         if (response.NextWakeAt is { } wake && (fleet || wake.Kind != DateTimeKind.Utc))
             return Fail("next-wake-invalid");
         if (response.Items is null || response.Items.Count > activation.Descriptor.Report.MaxItems)
@@ -1103,6 +1110,9 @@ public sealed partial class PersonaOccurrenceService
         var windowEnd = new DateTimeOffset(receipt.WindowEndUtc);
         var windowStart = windowEnd - System.Xml.XmlConvert.ToTimeSpan(activation.Descriptor.Cadence.Window);
         var sources = new List<PersonaGroundsSourceV1>();
+        var measurements = department ? _departments.Read(activation, allowed, windowStart, windowEnd) : null;
+        if (measurements is not null)
+            sources.Add(measurements.Source);
         if (historyAllowed)
             sources.AddRange(_history!.Sources(activation, allowed, windowStart, windowEnd));
         foreach (var fact in receipt.FactFloors)
@@ -1251,6 +1261,8 @@ public sealed partial class PersonaOccurrenceService
             AllowedProjects = allowed.Select(p => p.DisplayName).ToArray(),
             AllowedAreas = activation.Scope.Areas,
             ReportTemplate = department ? DepartmentReport.Template : null,
+            MeasuredFigures = measurements?.Figures,
+            DepartmentWatchReason = measurements?.WatchReason,
             HistoryFrom = historyAllowed ? windowStart : null,
             HistoryTo = historyAllowed ? windowEnd : null,
             HistoryFigures = historyAllowed ? _reports.LatestFigureNames(receipt.WorkspaceId, receipt.InstanceId) : null,

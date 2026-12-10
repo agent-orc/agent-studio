@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "reliability-engineer",
-  "revision": "2026.12.5",
+  "revision": "2026.12.6",
   "places": ["workspace", "project"],
   "title": "Reliability engineer",
   "aspect": "reliability",
@@ -65,7 +65,7 @@
     "minutesPerSession": 5
   },
   "report": {
-    "template": "reliability-v1",
+    "template": "department-v1",
     "maxItems": 8,
     "maxWords": 400
   },

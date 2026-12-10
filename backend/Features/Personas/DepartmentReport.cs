@@ -10,7 +10,7 @@ internal static partial class DepartmentReport
 {
     internal const string Template = "department-v1";
 
-    // These topic roles can be placed in a project. Their workspace and installation reports retain their own templates.
+    // Older project activations still carry their role's previous descriptor revision.
     internal static bool AppliesTo(PersonaActivationV1 activation) =>
         activation.Descriptor.Report.Template == Template ||
         activation.Place is { Kind: PersonaPlaces.Project } && activation.Descriptor.Report.Template is
@@ -19,8 +19,18 @@ internal static partial class DepartmentReport
     internal const string Prompt = """
         For department-v1 also supply top-level "status" (good, watch or bad), "statusReason" (one sentence),
         and "figures" (3 to 5 entries, each with a distinct stable name, numeric value, unit and source reference).
-        Use measured values from your sources. The platform supplies weekly trends.
+        Use measured values from your sources. When grounds include measuredFigures, the platform publishes
+        those figures and computes weekly trends. When departmentWatchReason is present, report watch with that reason.
         """;
+
+    internal static PersonaOccurrenceResponseV1 WithMeasurements(PersonaOccurrenceResponseV1 response, PersonaGroundsV1 grounds)
+    {
+        if (grounds.MeasuredFigures is { } figures)
+            response = response with { Figures = figures };
+        if (grounds.DepartmentWatchReason is { } reason)
+            response = response with { Status = "watch", StatusReason = reason };
+        return response;
+    }
 
     internal static string? Validate(PersonaOccurrenceResponseV1 response)
     {

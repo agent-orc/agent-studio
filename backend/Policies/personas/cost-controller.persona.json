@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "cost-controller",
-  "revision": "2026.12.4",
-  "places": ["installation", "workspace"],
+  "revision": "2026.12.5",
+  "places": ["installation", "workspace", "project"],
   "title": "Cost controller",
   "aspect": "cost",
   "kind": "persona",
@@ -57,7 +57,7 @@
     "minutesPerSession": 5
   },
   "report": {
-    "template": "cost-v1",
+    "template": "department-v1",
     "maxItems": 6,
     "maxWords": 300
   },
