@@ -1632,7 +1632,7 @@ public static partial class LeaseEndpoints
                             // clock cannot make a stale proof live indefinitely.
                             CheckedAt = DateTime.UtcNow,
                             FirstFailedAt = succeeded ? null : previousPreflight is { Status: "failed" }
-                                && string.Equals(previousPreflight.Detail, detail, StringComparison.Ordinal)
+                                && previousPreflight.RegistrationFingerprint == registrationFingerprint
                                 ? previousPreflight.FirstFailedAt ?? previousPreflight.CheckedAt
                                 : DateTime.UtcNow,
                             CredentialGeneration = req.RepositoryCredentialGeneration,

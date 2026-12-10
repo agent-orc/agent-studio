@@ -9,6 +9,47 @@ public sealed class GitPushProbeTests : IDisposable
         Path.GetTempPath(),
         "agent-runner-git-push-probe-" + Guid.NewGuid().ToString("N"));
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Failed_preflight_keeps_the_GitHub_reason_in_either_git_output_stream(bool porcelain)
+    {
+        const string reason = "Unable to determine if workflow can be created or updated due to timeout; `workflows` scope may be required";
+        const string error = "error: failed to push some refs to 'https://github.com/o/r.git'";
+        const string header = "To https://github.com/o/r.git";
+        var result = porcelain
+            ? new ProcessResult(1, $"{header}\n!\trunner/x:runner/x\t[remote rejected] ({reason})\nDone", error)
+            : new ProcessResult(1, "", $"{header}\n ! [remote rejected] runner/x -> runner/x ({reason}) \n{error}");
+
+        var preflight = GitWorkspace.Failed("write probe", result, "origin", "origin");
+
+        Assert.False(preflight.Succeeded);
+        Assert.StartsWith("write probe failed (1): ! [remote rejected]", preflight.Detail);
+        Assert.Contains(reason, preflight.Detail);
+        Assert.EndsWith(error, preflight.Detail);
+        Assert.DoesNotContain(header, preflight.Detail);
+    }
+
+    [Fact]
+    public void Oversize_push_evidence_keeps_the_first_rejection_and_final_error()
+    {
+        var tooLong = "remote: " + new string('x', 580);
+        var rejection = "! [rejected] runner/x -> runner/x (fetch first)";
+        var stderr = $"{tooLong}\nremote: first\n{rejection}\nremote: second\n"
+            + "! [remote rejected] runner/y -> runner/y (hook declined)\n"
+            + "error: intermediate\nerror: final";
+        var formatted = GitPushProbe.FormatFailure("push-dry-run", new ProcessResult(1, "", stderr));
+
+        Assert.Equal($"push-dry-run failed (1): remote: first {rejection} remote: second "
+            + "! [remote rejected] runner/y -> runner/y (hook declined) error: final", formatted);
+
+        var truncated = GitPushProbe.FormatFailure("write probe",
+            new ProcessResult(1, "", rejection + new string('x', 700) + "\nerror: final"));
+        Assert.Equal(600, truncated.Length);
+        Assert.StartsWith("write probe failed (1): " + rejection, truncated);
+        Assert.EndsWith("… error: final", truncated);
+    }
+
     [Fact]
     public void Product_push_success_does_not_mask_private_workspace_failure()
     {

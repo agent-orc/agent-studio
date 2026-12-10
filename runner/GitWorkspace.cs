@@ -913,10 +913,9 @@ public sealed partial class GitWorkspace
         }
     }
 
-    private static ProjectDeliveryPreflightResult Failed(
+    internal static ProjectDeliveryPreflightResult Failed(
         string stage, ProcessResult result, string fetchUrl, string pushUrl) =>
-        new(false, fetchUrl, pushUrl,
-            $"{stage} failed ({result.ExitCode}): {OneLine(string.IsNullOrWhiteSpace(result.StdErr) ? result.StdOut : result.StdErr)}");
+        new(false, fetchUrl, pushUrl, GitPushProbe.FormatFailure(stage, result));
 
     private static bool SameRemote(string actual, string expected) =>
         string.Equals(actual.Trim().TrimEnd('/'), expected.Trim().TrimEnd('/'), StringComparison.Ordinal);
@@ -2153,7 +2152,7 @@ public sealed partial class GitWorkspace
     [GeneratedRegex(@"(?i)\b(https?://)[^\s/@'""<>]+@", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
     private static partial Regex HttpRemoteUserInfo();
 
-    private static string RedactGitOutput(string output)
+    internal static string RedactGitOutput(string output)
         => CredentialRedactor.Redact(HttpRemoteUserInfo().Replace(output, "$1[REDACTED]@"));
 
     private async Task<string?> FetchRemoteBranchHeadAsync(string branch, CancellationToken ct)
