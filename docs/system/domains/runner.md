@@ -853,6 +853,11 @@ An advertised `unavailable` verdict refuses the claim. An advertised `unknown`
 verdict, missing model entry, or stale verdict waits for the two-minute startup
 grace, then refuses the claim as `host-capability-missing`, without a quota reset
 date. A blank model uses the CLI default.
+A remote coding claim that has model acceptance but lacks current quota
+evidence and has no permitted equivalent leaves the card in Ready with
+`quota-evidence-missing` and the selector's recovery reason. No quota wait
+marker is written. The next claim rechecks quota evidence, and a successful
+claim clears the recorded refusal.
 A refused model stays held until the same runner instance advertises it as not
 ready and then advertises a ready verdict with a larger runner-local probe
 sequence. Runner and server clock order never clears the hold. A refused

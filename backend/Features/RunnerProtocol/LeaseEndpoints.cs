@@ -1362,6 +1362,13 @@ public static partial class LeaseEndpoints
                                 var modelDecision = capabilityRegistry.ModelAdmission(
                                     req.RunnerId.Trim(), req.CapabilityInstanceId,
                                     quotaPlan.CliType, quotaPlan.Model);
+                                if (selection.MissingQuotaEvidence && !unauthorizedOnHost
+                                    && modelDecision is AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted
+                                        or AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Legacy)
+                                {
+                                    RecordRejection(task, RemoteDispatchRejection.QuotaEvidenceMissingCode, quotaPlan.Reason);
+                                    continue;
+                                }
                                 var key = CapabilityProtocol.ModelAcceptance(
                                     quotaPlan.CliType, quotaPlan.Model!);
                                 var reason = AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmissionPolicy.Refusal(
