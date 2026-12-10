@@ -85,7 +85,7 @@ public sealed class BatchGatePilotSuiteRefusalTests : BatchGatePilotServiceTests
     private static void LookAhead(WebApplicationFactory<Program> factory)
     {
         EnableBatchGate(factory, closeSize: 2);
-        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(
                 Enabled: true, Planner: "look-ahead", MinimumSize: 2, MaximumSize: 4,
                 DeadlineMinutes: 20, LookAheadMinutes: 0));

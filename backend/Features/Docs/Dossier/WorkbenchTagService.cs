@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using AgentStudio.Areas;
-using AgentStudio.Persistence;
+using AgentStudio.Tags;
+using AgentStudio.Infrastructure.Persistence;
 
-namespace AgentStudio.Docs.Dossier;
+namespace AgentStudio.Docs;
 
 /// <summary>Body of <c>PUT /api/projects/{project}/workbenches/{id}/tags</c>: replace-all.</summary>
 public sealed record SetWorkbenchTagsRequest

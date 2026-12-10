@@ -99,7 +99,7 @@ public sealed class OperatorDeployFactSource(WorkspaceQuotaService quota, Projec
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
                                           or System.Text.Json.JsonException or InvalidOperationException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(exception, "OperatorDeployFactSource: deploy state unreadable");
+            AgentStudio.Shared.SilentCatch.Note(exception, "OperatorDeployFactSource: deploy state unreadable");
             return new Dictionary<string, AgentStudio.Deploy.DeployJobLabel>();
         }
     }

@@ -131,8 +131,8 @@ public sealed class AutoReviewDeliveryResumeService
         var completed = 0;
         var failed = 0;
         var stackedProjects = cards.GroupBy(card => card.ProjectName, StringComparer.OrdinalIgnoreCase)
-            .Select(group => (Cards: group, Queue: _settings.Get(group.Key).StackedIntegrationQueue))
-            .Where(item => item.Queue is { Enabled: true })
+            .Select(group => (Cards: group, Queue: _settings.Get(group.Key).StackedIntegrationQueue ?? new StackedIntegrationQueueSettings()))
+            .Where(item => item.Queue.AllowsLookAhead)
             .ToDictionary(item => item.Cards.Key, StringComparer.OrdinalIgnoreCase);
         var resumedProjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var card in cards)
@@ -146,7 +146,7 @@ public sealed class AutoReviewDeliveryResumeService
             if (!resumedProjects.Add(card.ProjectName)) continue;
             var ordered = project.Cards.OrderBy(candidate =>
                 RemoteDeliverySettlementStore.Read(candidate.FolderPath)?.DeliveredAtUtc ?? DateTimeOffset.MaxValue);
-            foreach (var batch in ordered.Chunk(Math.Clamp(project.Queue!.Width, 1, StackedIntegrationQueueSettings.MaxWidth)))
+            foreach (var batch in ordered.Chunk(2))
             {
                 var outcomes = await Task.WhenAll(batch.Select(ResumeCardAsync)).ConfigureAwait(false);
                 foreach (var outcome in outcomes) Count(outcome);

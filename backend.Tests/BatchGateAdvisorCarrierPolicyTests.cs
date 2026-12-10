@@ -69,7 +69,7 @@ public sealed class BatchGateAdvisorCarrierPolicyTests
 
     private static JsonElement Response(BatchGateAdvisorOptions advisor, IConfiguration configuration)
         => JsonSerializer.SerializeToElement(
-            AgentStudio.Projects.Settings.ProjectSettingsEndpoints.BatchGateSettingsResponse(
+            AgentStudio.Projects.ProjectSettingsEndpoints.BatchGateSettingsResponse(
                 new BatchGateFormationOptions(Advisor: advisor), configuration),
             new JsonSerializerOptions(JsonSerializerDefaults.Web));
 

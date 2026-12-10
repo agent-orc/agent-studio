@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -1083,8 +1083,8 @@ public sealed class DecisionCardApplyTests : IDisposable
             scanner, mutations,
             new AgentStudio.Git.ManagedRepositoryMutationService(
                 new GitService(NullLogger<GitService>.Instance, scanner, config, prompts)),
-            new AgentStudio.Docs.Dossier.WorkbenchChangeNotifier(
-                NullLogger<AgentStudio.Docs.Dossier.WorkbenchChangeNotifier>.Instance),
+            new AgentStudio.Docs.WorkbenchChangeNotifier(
+                NullLogger<AgentStudio.Docs.WorkbenchChangeNotifier>.Instance),
             NullLogger<AgentStudio.Concept.ConceptPromotionService>.Instance);
         var apply = new DecisionApplyService(scanner, mutations, transitions, promotion,
             NullLogger<DecisionApplyService>.Instance);

@@ -45,7 +45,7 @@ public sealed class AccessSecurityMiddleware
     private readonly TimelineLog? _timeline;
     private readonly TimeProvider _clock;
     private readonly AgentStudio.ProjectPreview.ProjectUrlPreviewAccess _previewAccess;
-    private readonly AgentStudio.Projects.Environments.ProjectEnvironmentService? _environments;
+    private readonly AgentStudio.Projects.ProjectEnvironmentService? _environments;
     private readonly ILogger<AccessSecurityMiddleware>? _logger;
 
     public AccessSecurityMiddleware(
@@ -58,7 +58,7 @@ public sealed class AccessSecurityMiddleware
         TimelineLog? timeline = null,
         TimeProvider? clock = null,
         AgentStudio.ProjectPreview.ProjectUrlPreviewAccess? previewAccess = null,
-        AgentStudio.Projects.Environments.ProjectEnvironmentService? environments = null,
+        AgentStudio.Projects.ProjectEnvironmentService? environments = null,
         ILogger<AccessSecurityMiddleware>? logger = null,
         TaskIndexCache? taskIndex = null)
     {
@@ -254,7 +254,15 @@ public sealed class AccessSecurityMiddleware
         var human = _store.AuthenticateSession(sessionToken);
         var bearer = presentedBearer;
         if (await HandleTaskServerModelRoutingAsync(context, path)) return;
-        var runner = _store.AuthenticateRunner(bearer, IsRunnerRenewal(context.Request.Method, path));
+        var certificateAuthority = StudioHostIdentity.PresentedAuthority(context);
+        var runner = certificateAuthority is null
+            ? _store.AuthenticateRunner(bearer, IsRunnerRenewal(context.Request.Method, path))
+            : StudioHostIdentity.Authenticate(context, _store, certificateAuthority);
+        if (certificateAuthority is not null && runner is null)
+        {
+            await Reject(context, 401, "runner-authentication-required", "A valid host certificate is required.");
+            return;
+        }
         var serviceAccount = human is null && runner is null ? _store.AuthenticateServiceAccount(bearer, recordOperatorUse: false) : null;
         if (HttpMethods.IsGet(context.Request.Method)
             && path.StartsWith("/api/quota/admission/", StringComparison.OrdinalIgnoreCase))
@@ -353,7 +361,7 @@ public sealed class AccessSecurityMiddleware
             while (await timer.WaitForNextTickAsync(stop))
                 if (_store.AuthenticateOperatorSession(bearer, recordUse: false) is null) { context.Abort(); return; }
         }
-        catch (OperationCanceledException error) when (stop.IsCancellationRequested) { AgentStudio.Diagnostics.SilentCatch.Note(error, "Operator stream completed"); }
+        catch (OperationCanceledException error) when (stop.IsCancellationRequested) { AgentStudio.Shared.SilentCatch.Note(error, "Operator stream completed"); }
     }
 
     private async Task<bool> HandleTaskServerModelRoutingAsync(HttpContext context, string path)
@@ -567,7 +575,8 @@ public sealed class AccessSecurityMiddleware
         }
 
         if (runner is not null && (IsRunnerSelfRead(context.Request.Method, path, runner.RunnerId)
-            || IsRunnerRenewal(context.Request.Method, path)))
+            || IsRunnerRenewal(context.Request.Method, path)
+            || HttpMethods.IsPost(context.Request.Method) && path == HostCertificateProtocol.Path))
         {
             await _next(context);
             return;

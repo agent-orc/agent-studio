@@ -1,4 +1,4 @@
-namespace AgentStudio.Projects.CycleTime;
+namespace AgentStudio.Projects;
 
 /// <summary>Historical waits-on evaluation for ready-lane portions of one episode.</summary>
 public static class DependencyFlowEvidence

@@ -31,7 +31,7 @@ public sealed class BatchGatePilotFormationTests : BatchGatePilotServiceTests
     public BatchGatePilotFormationTests()
     {
         // Transition failures reopen real files; none simulates kernel or power loss.
-        AgentStudio.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
+        AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
     }
 
     [Fact]
@@ -40,7 +40,7 @@ public sealed class BatchGatePilotFormationTests : BatchGatePilotServiceTests
         using var factory = BuildFactory();
         _ = factory.CreateClient();
         EnableBatchGate(factory, closeSize: 2);
-        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(
                 Enabled: true, Planner: "look-ahead", MinimumSize: 2,
                 MaximumSize: 2, DeadlineMinutes: 20));
@@ -78,7 +78,7 @@ public sealed class BatchGatePilotFormationTests : BatchGatePilotServiceTests
         using var factory = BuildFactory(configuration: configuration);
         _ = factory.CreateClient();
         EnableBatchGate(factory, closeSize: 2);
-        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(
                 Enabled: true, Planner: "look-ahead", MinimumSize: 2,
                 MaximumSize: 2, DeadlineMinutes: 20));
@@ -431,7 +431,7 @@ public sealed class BatchGatePilotFormationTests : BatchGatePilotServiceTests
         _gate.Fallback = _ => throw new InvalidOperationException("A deferred member ran a per-task gate.");
         var pilot = factory.Services.GetRequiredService<BatchGatePilotService>();
         var store = factory.Services.GetRequiredService<BatchGateStore>();
-        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>();
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
         settings.SetBatchGate(ProjectName, settings.Get(ProjectName).BatchGate with { MinimumSize = 1 });
         var manifest = ClosePendingBatch(factory);
 

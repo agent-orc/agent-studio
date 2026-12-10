@@ -25,7 +25,7 @@ public static class ArtifactIngestionEndpoints
         app.MapGet("/api/runner/artifacts/limits", (
             string taskKey,
             ITaskScanner scanner,
-            AgentStudio.Projects.Settings.ProjectSettingsService settings,
+            AgentStudio.Projects.ProjectSettingsService settings,
             ArtifactRequestLimits requestLimits) =>
         {
             var task = ResolveTask(scanner, taskKey);
@@ -84,7 +84,7 @@ public static class ArtifactIngestionEndpoints
             AttemptAuthorityService authority,
             WorkspaceArtifactCommitService artifactCommits,
             RemoteResultFinalizationService finalization,
-            AgentStudio.Projects.Settings.ProjectSettingsService settings,
+            AgentStudio.Projects.ProjectSettingsService settings,
             ArtifactRequestLimits requestLimits,
             ArtifactUploadAfterSettlementSensor settlementRejections,
             ILoggerFactory loggerFactory) =>

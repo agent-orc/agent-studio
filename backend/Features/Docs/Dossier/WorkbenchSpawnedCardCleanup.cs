@@ -2,7 +2,7 @@ using AgentStudio.Registry;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
 
-namespace AgentStudio.Docs.Dossier;
+namespace AgentStudio.Docs;
 
 public enum SpawnedCardRemoval
 {

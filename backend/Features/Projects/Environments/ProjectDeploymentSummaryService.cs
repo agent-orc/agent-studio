@@ -3,7 +3,7 @@ using System.Text.Json;
 using AgentStudio.Publishing;
 using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Projects.Environments;
+namespace AgentStudio.Projects;
 
 public sealed record ProjectDeploymentCommit(
     string Sha,

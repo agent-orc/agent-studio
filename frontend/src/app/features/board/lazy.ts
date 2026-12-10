@@ -5,3 +5,4 @@ export { FiltersDropdownComponent } from './components/filters-dropdown/filters-
 export { ProjectTabsComponent } from './components/project-tabs/project-tabs.component';
 export { DossierGroupBoardComponent } from './components/dossier-group-board/dossier-group-board.component';
 export { KanbanFilterSidesheetComponent } from './components/kanban-filter-sidesheet/kanban-filter-sidesheet.component';
+export { DeliverySectionComponent } from './components/delivery-section/delivery-section';

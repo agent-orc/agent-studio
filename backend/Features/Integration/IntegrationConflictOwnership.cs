@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using AgentStudio.OrchestrationDecisions;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Runner;
 
 namespace AgentStudio.Integration;
@@ -132,7 +132,7 @@ public sealed partial class IntegrationConflictOwnership(TaskScannerService scan
         try { return Original(card) is { } original && original.Id != card.Id ? original : null; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Integration repair source read");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Integration repair source read");
             return null;
         }
     }
@@ -245,7 +245,7 @@ public sealed partial class IntegrationConflictOwnership(TaskScannerService scan
         try { return PrepareConflict(card, subject, branch, report, git); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Integration conflict admission preparation");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Integration conflict admission preparation");
             return "The integration conflict could not be prepared. Retry the continuation.";
         }
     }
@@ -357,7 +357,7 @@ public sealed partial class IntegrationConflictOwnership(TaskScannerService scan
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Linked integration conflict admission read");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Linked integration conflict admission read");
             return "The linked integration conflict record could not be read. Retry the claim.";
         }
     }
@@ -409,7 +409,7 @@ public sealed partial class IntegrationConflictOwnership(TaskScannerService scan
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Linked integration resolution read for continue");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Linked integration resolution read for continue");
             return null;
         }
     }
@@ -431,7 +431,7 @@ public sealed partial class IntegrationConflictOwnership(TaskScannerService scan
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Linked integration conflict claim read");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Linked integration conflict claim read");
             return Refused("The linked integration conflict record could not be read. Retry the claim.");
         }
         if (entry is not { } linked) return acquire();
@@ -529,7 +529,7 @@ public sealed partial class IntegrationConflictOwnership(TaskScannerService scan
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Linked integration resolution persistence");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Linked integration resolution persistence");
             return false;
         }
     }
@@ -559,7 +559,7 @@ public sealed partial class IntegrationConflictOwnership(TaskScannerService scan
         try { return ForDelivery(card, branch)?.Publication; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Linked integration publication projection");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Linked integration publication projection");
             return null;
         }
     }
@@ -628,7 +628,7 @@ public sealed partial class IntegrationConflictOwnership(TaskScannerService scan
             try { Update(path, updated, current => current); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {
-                AgentStudio.Diagnostics.SilentCatch.Note(ex, "Published conflict release audit will retry on admission");
+                AgentStudio.Shared.SilentCatch.Note(ex, "Published conflict release audit will retry on admission");
             }
         }
         return saved;

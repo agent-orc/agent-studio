@@ -1,4 +1,4 @@
-namespace AgentStudio.Docs.Dossier;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// In-process boundary between durable Workbench mutations and live transports.

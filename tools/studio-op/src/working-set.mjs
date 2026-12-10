@@ -43,7 +43,6 @@ async function mapLimit(items, limit, act) {
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
   return results;
 }
-// snap read 31 s against the live Studio one request after another (AGT-4734).
 const READ_PARALLELISM = 6;
 
 async function board(ctx) {
@@ -224,25 +223,69 @@ async function top(ctx, keys, project, force = false) {
   }
   return result({ items, positions }, positions.map(item => `${item.key} ${item.position} in Ready of ${item.project}`).join('\n'));
 }
+function snapshotReadPool() {
+  const waiting = [];
+  let active = 0;
+  let firstFailure;
+  return async read => {
+    if (active === READ_PARALLELISM) await new Promise(resolve => waiting.push(resolve));
+    else active++;
+    try {
+      if (firstFailure) throw firstFailure.error;
+      return await read();
+    } catch (error) {
+      // Let in-flight reads settle and prevent queued reads from starting after a failure.
+      firstFailure ??= { error };
+      throw error;
+    } finally {
+      // A waiting read inherits this slot.
+      const resume = waiting.shift();
+      if (resume) resume();
+      else active--;
+    }
+  };
+}
+
+function timeSnapshotRequests(ctx) {
+  // request() and its retries call send() on the scoped client.
+  const client = Object.create(ctx.client);
+  client.send = async (method, path, options) => {
+    const start = performance.now();
+    try {
+      return await ctx.client.send(method, path, options);
+    } finally {
+      ctx.output.note(`snap timing ${method} ${path} ${(performance.now() - start).toFixed(0)} ms`);
+    }
+  };
+  return { ...ctx, client };
+}
+
 async function snapshot(ctx) {
-  const [cards, triage, paths, archive] = await Promise.all([
-    board(ctx), ctx.client.request('GET', '/api/operator/batch-triage'), ctx.client.request('GET', '/api/watch-paths'),
-    ctx.client.request('GET', '/api/tasks/archive', { query: { limit: 1 } }),
+  const read = snapshotReadPool();
+  const cardsRead = read(() => board(ctx));
+  const triageRead = read(() => ctx.client.request('GET', '/api/operator/batch-triage'));
+  const pathsRead = read(() => ctx.client.request('GET', '/api/watch-paths'));
+  const archiveRead = read(() => ctx.client.request('GET', '/api/tasks/archive', { query: { limit: 1 } }));
+
+  // Start each group when its list arrives. Both groups share the same request limit.
+  const gatesRead = pathsRead.then(paths => Promise.all(paths.map(project => read(async () => {
+    const state = await ctx.client.request('GET', `/api/projects/${enc(project.name)}/batch-gate/state`);
+    return { project: project.name, slots: state.gateSlots ?? null, pending: state.pending ?? [] };
+  }))));
+  // Board park summaries truncate reasons. Read the full reason before taking its first line.
+  const escalatedRead = cardsRead.then(cards => Promise.all(cards.filter(card => card.state === lanes.escalated)
+    .map(item => read(async () => {
+      const card = await readCard(ctx, keyOf(item), item.projectName);
+      return { key: keyOf(card), date: card.parkedBlocker?.parkedAt ?? card.enteredLaneAt ?? null,
+        reason: firstLine(card.parkedBlocker?.reason ?? card.reviewProjection?.decisionRequired?.reason) };
+    }))));
+
+  const [cards, triage, archive, gates, escalated] = await Promise.all([
+    cardsRead, triageRead, archiveRead, gatesRead, escalatedRead,
   ]);
   const counts = Object.fromEntries(Object.values(lanes).map(lane => [lane, cards.filter(card => card.state === lane).length]));
   counts[lanes.archive] = archive.total;
   const progress = cards.filter(card => card.state === lanes.progress).map(summary);
-  // Gate states and the full escalation details are independent reads: a bounded number run at once.
-  const gates = await mapLimit(paths, READ_PARALLELISM, async project => {
-    const state = await ctx.client.request('GET', `/api/projects/${enc(project.name)}/batch-gate/state`);
-    return { project: project.name, slots: state.gateSlots ?? null, pending: state.pending ?? [] };
-  });
-  // Board park summaries truncate reasons; use the full detail contract.
-  const escalated = await mapLimit(cards.filter(card => card.state === lanes.escalated), READ_PARALLELISM, async item => {
-    const card = await readCard(ctx, keyOf(item), item.projectName);
-    return { key: keyOf(card), date: card.parkedBlocker?.parkedAt ?? card.enteredLaneAt ?? null,
-      reason: firstLine(card.parkedBlocker?.reason ?? card.reviewProjection?.decisionRequired?.reason) };
-  });
   const acceptedReview = cards.filter(card => card.state === lanes.humanReview && card.orchestratorVerdict === 'accept').map(summary);
   return { counts, progress, escalated, acceptedReview, gates,
     batches: (triage.projects ?? []).flatMap(project => (project.flights ?? []).map(flight => ({ project: project.project, ...flight }))) };
@@ -691,15 +734,15 @@ export async function watchBoard(ctx, options) {
 
 export function workingSetCommands(existing) {
   return {
-    snap: command('Lane counts, Progress, escalations, accept verdicts, gates and open batches.', async ctx => {
-      const data = await snapshot(ctx);
+    snap: command('Lane counts, Progress, escalations, accept verdicts, gates and open batches. Use --timing for request durations.', async (ctx, args, options) => {
+      const data = await snapshot(options.timing ? timeSnapshotRequests(ctx) : ctx);
       return result(data, [Object.entries(data.counts).map(([lane, count]) => `${lane}=${count}`).join(' '),
         ...data.progress.map(card => `running ${card.key} ${card.cli ?? '-'}`),
         ...data.escalated.map(card => `escalated ${card.key} ${card.date ?? '-'} ${card.reason || '-'}`),
         ...data.acceptedReview.map(card => `accept ${card.key}`),
         ...data.gates.map(gate => `gate ${gate.project} slots=${textOf(gate.slots)} pending=${gate.pending.length}`),
         ...data.batches.map(flight => `batch ${flight.project} ${flight.batchId} ${flight.phase}`)].join('\n'));
-    }),
+    }, { timing: 'boolean' }),
     card: command('card KEY...: lane, route, parked reason, review, integration and brief check.', async (ctx, keys, options) => {
       const cards = [];
       for (const key of needKeys(keys)) cards.push(summary(await readCard(ctx, key, options.project)));

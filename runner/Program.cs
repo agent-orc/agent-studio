@@ -20,6 +20,12 @@ if (args is ["--version"])
     return 0;
 }
 
+if (args is ["provider-access-token", var providerSocket])
+{
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+    return await ProviderFederationHost.RunHelperAsync(providerSocket, Console.Out, deadline.Token);
+}
+
 // The help argument makes an older binary exit safely if a unit is rolled
 // back before its stop hook is removed.
 if (args is ["model-probe-cleanup", "--help"])
@@ -411,7 +417,7 @@ try
             Timeout = TimeSpan.FromSeconds(options.ServerRequestTimeoutSeconds),
         };
         studio.DefaultRequestHeaders.TryAddWithoutValidation("X-Principal-Consumer-Id", options.RunnerId);
-        if (!string.IsNullOrWhiteSpace(options.AuthToken) && string.IsNullOrWhiteSpace(options.AuthTokenFile))
+        if (options.HostCertificateFile is null && !string.IsNullOrWhiteSpace(options.AuthToken) && string.IsNullOrWhiteSpace(options.AuthTokenFile))
             studio.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", options.AuthToken);
         await AgentRunner.RunTargets.RunTargetDaemon.Create(runTarget, studio, Log).RunAsync(shutdown.Token);
         Log("run-target daemon stopped");
@@ -620,6 +626,8 @@ static void PrintUsage()
           --claude-cli <bin>      Claude card binary           (RUNNER_CLAUDE_CLI_BIN)
           --codex-cli <bin>       Codex card/chat binary       (RUNNER_CODEX_CLI_BIN)
           --auth-token-file <p>   Protected credential file  (RUNNER_AUTH_TOKEN_FILE)
+          --host-certificate-file <p>
+                                  Private host identity PEM (RUNNER_HOST_CERTIFICATE_FILE)
           --tls-certificate-sha256 <hex>
                                   Private-CA/rehearsal certificate pin
                                                             (RUNNER_TLS_CERTIFICATE_SHA256)

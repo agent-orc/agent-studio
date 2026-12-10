@@ -3199,7 +3199,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
     /// deliberately specific: a broad heuristic here would
     /// repeat the AGT-2110 mistake of misclassifying genuine product failures.
     /// </summary>
-    private static bool IsGenuineToolchainStartupCrash(string evidence)
+    internal static bool IsGenuineToolchainStartupCrash(string evidence)
         => evidence.Contains("testCaseInsensitiveFS", StringComparison.OrdinalIgnoreCase)
            || evidence.Contains("vite/dist/node/chunks/config.js", StringComparison.OrdinalIgnoreCase)
            || MissingRelativeModuleFromNodeModules.IsMatch(evidence)

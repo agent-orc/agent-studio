@@ -798,7 +798,7 @@ public sealed partial class PersonaSchedulingService
     private string? PathFor(string workspaceId)
     {
         if (_root is null) return null;
-        if (!PersonaDescriptorValidator.Slug().IsMatch(workspaceId))
+        if (!PersonaSlug.Pattern().IsMatch(workspaceId))
             throw new ArgumentException("Invalid workspace id.");
         return Path.Combine(_root, workspaceId + ".json");
     }

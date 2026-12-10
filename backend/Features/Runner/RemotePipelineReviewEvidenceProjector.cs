@@ -1,5 +1,4 @@
 using System.Text;
-using AgentStudio.GeneratedFiles;
 using AgentStudio.Pipeline;
 using AgentStudio.Tasks;
 using AgentStudio.QualityStudio;
@@ -22,7 +21,7 @@ public sealed class RemotePipelineReviewEvidenceProjector
     private readonly PipelineExecutionLog _pipeline;
     private readonly TimelineLog _timeline;
     private readonly FileGenerationIndex _files;
-    private readonly AgentStudio.Projects.Settings.ProjectSettingsService _settings;
+    private readonly AgentStudio.Projects.ProjectSettingsService _settings;
     private readonly TaskMutationService? _mutations;
     private readonly QualityChangeReviewOutbox? _qualityOutbox;
 
@@ -30,7 +29,7 @@ public sealed class RemotePipelineReviewEvidenceProjector
         PipelineExecutionLog pipeline,
         TimelineLog timeline,
         FileGenerationIndex files,
-        AgentStudio.Projects.Settings.ProjectSettingsService settings,
+        AgentStudio.Projects.ProjectSettingsService settings,
         TaskMutationService? mutations = null,
         QualityChangeReviewOutbox? qualityOutbox = null)
     {
@@ -323,8 +322,8 @@ public sealed class RemotePipelineReviewEvidenceProjector
             Verdict = AspectVerdictParsing.StatusToken(status),
             ReviewFindings = AspectStepStatus(command) == PipelineStepStatus.Failed ? null : status switch
             {
-                AspectStatus.Block => new AgentStudio.Review.ReviewFindingCounts(Blocker: 1),
-                AspectStatus.Concerns => new AgentStudio.Review.ReviewFindingCounts(Major: 1),
+                AspectStatus.Block => new AgentStudio.Shared.ReviewFindingCounts(Blocker: 1),
+                AspectStatus.Concerns => new AgentStudio.Shared.ReviewFindingCounts(Major: 1),
                 _ => null,
             },
             ReviewCli = CliFromExecutable(command.FileName),
@@ -483,7 +482,7 @@ public sealed class RemotePipelineReviewEvidenceProjector
             Verdict = passed ? "pass" : "block",
             ReviewFindings = !passed && citedProductFailure
                 && string.Equals(report.Outcome, "ProductFailure", StringComparison.OrdinalIgnoreCase)
-                ? new AgentStudio.Review.ReviewFindingCounts(Blocker: 1)
+                ? new AgentStudio.Shared.ReviewFindingCounts(Blocker: 1)
                 : null,
             EvidenceRef = evidenceFile,
             ExecutionLocation = "remote",

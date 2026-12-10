@@ -9,7 +9,7 @@ namespace AgentStudio.Tests;
 /// <summary>
 /// Locks the round-trip between the JSON schemas under
 /// <c>docs/app/schemas/</c> and the C# records that flow through
-/// <c>AgentStudio.State</c>: every required field listed in the
+/// <c>AgentStudio.Infrastructure.State</c>: every required field listed in the
 /// schema appears as a serialised property on a fresh canonical example, and
 /// every documented enum value parses back into its C# enum without loss.
 /// </summary>

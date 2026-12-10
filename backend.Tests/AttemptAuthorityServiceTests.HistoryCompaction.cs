@@ -183,7 +183,7 @@ public sealed partial class AttemptAuthorityServiceTests
     public void Startup_migration_shrinks_representative_young_terminal_snapshot()
     {
         // Atomic writes remain; this test measures snapshot/journal shape, not power-loss durability.
-        AgentStudio.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
+        AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
         const int runCount = 273;
         const int reviewCount = 11_700;
         const int retentionCount = 2_000;

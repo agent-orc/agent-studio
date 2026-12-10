@@ -1,4 +1,4 @@
-namespace AgentStudio.Docs.Dossier;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// Whether a Dossier can create its implementation cards (AGT-3875). Only a

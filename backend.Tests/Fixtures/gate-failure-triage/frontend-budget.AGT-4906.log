@@ -1,0 +1,9 @@
+verdict=Fail exit=1 durationMs=35000 failureKind=Environment
+expectedSha=n/a testedSha=n/a
+reason=`bash scripts/npm-frontend.sh run build` exit 1; diagnosis=unclassified-first-occurrence; baseline=green; clean-repeat=red
+--- last-300-lines ---
+> bash scripts/npm-frontend.sh run build
+[stderr] ▲ [WARNING] bundle initial exceeded maximum budget. Budget 2.06 MB was not met by 56.60 kB with a total of 2.12 MB.
+[stderr] ▲ [WARNING] src/app/features/studio-shell/studio-shell.component.scss exceeded maximum budget. Budget 40.00 kB was not met by 5.53 kB with a total of 45.53 kB.
+[stderr] ▲ [WARNING] Module 'qrcode' used by 'src/app/services/totp-provisioning.ts' is not ESM
+[stderr] ✘ [ERROR] bundle initial exceeded maximum budget. Budget 2.12 MB was not met by 596 bytes with a total of 2.12 MB.

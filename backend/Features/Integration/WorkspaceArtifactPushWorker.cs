@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Collections.Concurrent;
 using AgentStudio.Git;
-using AgentStudio.State;
+using AgentStudio.Infrastructure.State;
 using AgentStudio.Supervisor;
 
 namespace AgentStudio.Integration;

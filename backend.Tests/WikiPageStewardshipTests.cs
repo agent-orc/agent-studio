@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-using AgentStudio.Areas;
+using AgentStudio.Tags;
 using AgentStudio.Personas;
 
 using Microsoft.Extensions.Configuration;

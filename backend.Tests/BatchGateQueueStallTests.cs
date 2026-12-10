@@ -24,7 +24,7 @@ public sealed class BatchGateQueueStallTests : BatchGatePilotServiceTests
         using var factory = BuildFactory();
         _ = factory.CreateClient();
         EnableBatchGate(factory, closeSize: 4);
-        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>();
+        var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
         settings.SetBatchGate(ProjectName, settings.Get(ProjectName).BatchGate with
         {
             Planner = "look-ahead", GateTimeoutMinutes = 60,
@@ -77,7 +77,7 @@ public sealed class BatchGateQueueStallTests : BatchGatePilotServiceTests
         var first = SeedMember(factory, "DOC-QUEUE-A", "docs/queue-a.md");
         var second = SeedMember(factory, "DOC-QUEUE-B", "docs/queue-b.md");
         // Disabled, every queued member takes its own per-task gate on the tick.
-        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(Enabled: false));
         _gate.Fallback = request =>
         {
@@ -165,7 +165,7 @@ public sealed class BatchGateQueueStallTests : BatchGatePilotServiceTests
         _ = factory.CreateClient();
         EnableBatchGate(factory, closeSize: 4);
         var member = SeedMember(factory, "DOC-STALE-" + Guid.NewGuid().ToString("N")[..6], "docs/stale.md");
-        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(Enabled: false));
         var store = factory.Services.GetRequiredService<BatchGateStore>();
         _gate.Fallback = request =>
@@ -332,7 +332,7 @@ public sealed class BatchGateQueueStallTests : BatchGatePilotServiceTests
         _ = factory.CreateClient();
         EnableBatchGate(factory, closeSize: 4);
         var member = SeedMember(factory, "DOC-RUN-OVERRUN", "docs/run-overrun.md");
-        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(Enabled: false));
         _gate.Fallback = request => QueueOverrun() with
         {
@@ -404,7 +404,7 @@ public sealed class BatchGateQueueStallTests : BatchGatePilotServiceTests
         Assert.Equal(stalled.ReviewAttemptId, Ownership(stalled.Key)?.ReviewAttemptId);
 
         // The released member takes its gate from the queue like any other.
-        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(Enabled: false));
         _gate.Fallback = gate => Green(gate.ExpectedSha);
         var pilot = factory.Services.GetRequiredService<BatchGatePilotService>();
@@ -426,7 +426,7 @@ public sealed class BatchGateQueueStallTests : BatchGatePilotServiceTests
         _ = factory.CreateClient();
         EnableBatchGate(factory, closeSize: 4);
         var member = SeedMember(factory, "DOC-QUEUE-CAP", "docs/queue-cap.md");
-        factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+        factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
             .SetBatchGate(ProjectName, new BatchGateFormationOptions(Enabled: false));
         _gate.Fallback = request =>
         {

@@ -20,7 +20,7 @@ public sealed class ConceptPromotionService
     private readonly AgentStudio.Tasks.TaskScannerService _scanner;
     private readonly AgentStudio.Tasks.TaskMutationService _mutations;
     private readonly ManagedRepositoryMutationService _repositoryMutations;
-    private readonly AgentStudio.Docs.Dossier.WorkbenchChangeNotifier _workbenchChanges;
+    private readonly AgentStudio.Docs.WorkbenchChangeNotifier _workbenchChanges;
     private readonly ILogger<ConceptPromotionService> _logger;
     private readonly PipelineExecutionLog? _pipelineLog;
     private readonly AgentStudio.Clients.ClientIdentityStore? _clients;
@@ -32,7 +32,7 @@ public sealed class ConceptPromotionService
         AgentStudio.Tasks.TaskScannerService scanner,
         AgentStudio.Tasks.TaskMutationService mutations,
         ManagedRepositoryMutationService repositoryMutations,
-        AgentStudio.Docs.Dossier.WorkbenchChangeNotifier workbenchChanges,
+        AgentStudio.Docs.WorkbenchChangeNotifier workbenchChanges,
         ILogger<ConceptPromotionService> logger,
         PipelineExecutionLog? pipelineLog = null,
         AgentStudio.Clients.ClientIdentityStore? clients = null,
@@ -305,7 +305,7 @@ public sealed class ConceptPromotionService
                 history = [];
                 descriptor["lifecycleHistory"] = history;
             }
-            history.Add(AgentStudio.Docs.Dossier.DecisionRecordService.HistoryEntry(
+            history.Add(AgentStudio.Docs.DecisionRecordService.HistoryEntry(
                 "decided", actor, now, "Concept accepted and implementation slices created."));
         }
         else

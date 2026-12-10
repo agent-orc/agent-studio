@@ -1,4 +1,4 @@
-namespace AgentStudio.Projects.RunTargets;
+namespace AgentStudio.Projects;
 
 // Wire contract between Studio and a run-target host (IP-1). The host polls
 // GET desired-state and POSTs observed-state and deploy-job reports; Studio
@@ -13,7 +13,8 @@ public sealed record RunTargetHosting(
     string Edge,
     string HealthPath,
     IReadOnlyDictionary<string, string> Variables,
-    RunTargetResources Resources);
+    RunTargetResources Resources,
+    bool RuntimeIdentity = false);
 
 /// <summary>Operator confirmation of a pending removal; without a host it applies to every host it is pending on.</summary>
 public sealed record RunTargetRemovalConfirmRequest(string? HostId);

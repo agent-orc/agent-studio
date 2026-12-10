@@ -272,7 +272,7 @@ public static class ResultsInventory
             files = Directory
                 .EnumerateFiles(resultsDir, "*", SearchOption.AllDirectories)
                 // Requeue history is audit evidence, not an active deliverable.
-                .Where(path => !AgentStudio.Tasks.TaskPaths.IsResultsHistoryPath(resultsDir, path))
+                .Where(path => !AgentStudio.Shared.TaskPaths.IsResultsHistoryPath(resultsDir, path))
                 .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
@@ -344,7 +344,7 @@ public static class ResultsInventory
             var resultsDir = Path.Combine(jobFolderPath, "results");
             return Directory.Exists(resultsDir)
                 && Directory.EnumerateFiles(resultsDir, "*", SearchOption.AllDirectories)
-                    .Any(path => !AgentStudio.Tasks.TaskPaths.IsResultsHistoryPath(resultsDir, path));
+                    .Any(path => !AgentStudio.Shared.TaskPaths.IsResultsHistoryPath(resultsDir, path));
         }
         catch
         {

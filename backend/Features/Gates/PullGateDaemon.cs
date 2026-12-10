@@ -279,7 +279,7 @@ public static class PullGateDaemon
         }
         catch (IOException exception)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(exception, "Gate source commit unavailable during cache inspection");
+            AgentStudio.Shared.SilentCatch.Note(exception, "Gate source commit unavailable during cache inspection");
             if (File.Exists(RemoteGateWorker.SourceProofPath(cache, sha))
                 || File.Exists(Path.Combine(cache, "refs", "heads", "gate-cache", sha)))
                 return await CacheReportsDamageAsync(cache, cwd, ct)
@@ -293,7 +293,7 @@ public static class PullGateDaemon
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(exception, "Gate source cache failed exact verification");
+            AgentStudio.Shared.SilentCatch.Note(exception, "Gate source cache failed exact verification");
             return await CacheReportsDamageAsync(cache, cwd, ct)
                 ? GateSourceCacheState.Corrupt : GateSourceCacheState.Unverified;
         }
@@ -314,7 +314,7 @@ public static class PullGateDaemon
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(exception, "Gate source cache base unavailable");
+            AgentStudio.Shared.SilentCatch.Note(exception, "Gate source cache base unavailable");
             if (await CacheReportsDamageAsync(cache, cwd, ct))
                 DiscardCache(cache);
             return null;

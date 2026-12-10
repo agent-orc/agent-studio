@@ -625,7 +625,7 @@ public sealed class RemoteRunnerDaemon
             new AgentRunner.SourceFacts.SourceFactsProducer(
                 _client, $"{_options.RunnerId}:{_client.RunnerInstanceId}", _log),
             _log).PollAsync(auxiliaryStop.Token);
-        var quotaPoll = !string.IsNullOrWhiteSpace(_options.AuthToken)
+        var quotaPoll = _options.HasServiceCredential
             ? new HostQuotaPoller(_client, _options, _log).PollAsync(auxiliaryStop.Token)
             : Task.CompletedTask;
         HostRoleDrainControl.Request? completedDrain = null;

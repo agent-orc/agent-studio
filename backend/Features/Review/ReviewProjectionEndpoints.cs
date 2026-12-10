@@ -18,7 +18,7 @@ public sealed class ReviewProjectionService
     internal const int TimelineMemoCapacity = 4096;
 
     private readonly AgentStudio.Tasks.TimelineLog _timeline;
-    private readonly AgentStudio.Projects.Settings.ProjectSettingsService? _settings;
+    private readonly AgentStudio.Projects.ProjectSettingsService? _settings;
     private readonly ConcurrentDictionary<string, ParsedTimeline> _timelines = new(
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CachedProjection> _projections = new(
@@ -36,7 +36,7 @@ public sealed class ReviewProjectionService
 
     public ReviewProjectionService(
         AgentStudio.Tasks.TimelineLog timeline,
-        AgentStudio.Projects.Settings.ProjectSettingsService? settings = null)
+        AgentStudio.Projects.ProjectSettingsService? settings = null)
     {
         _timeline = timeline;
         _settings = settings;
@@ -62,7 +62,7 @@ public sealed class ReviewProjectionService
 
     private IReadOnlyList<TimelineEvent> ReadTimeline(string folder)
     {
-        var file = new FileInfo(AgentStudio.Tasks.TaskPaths.TimelineLog(folder));
+        var file = new FileInfo(AgentStudio.Shared.TaskPaths.TimelineLog(folder));
         if (!file.Exists) return [];
         // Stat before reading: a write in between leaves a newer file than the
         // remembered stamp, so the next read parses it again.

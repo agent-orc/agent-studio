@@ -208,9 +208,9 @@ public static class RegistryEndpoints
 
         app.MapPost("/api/projects", async (RegistryCreateProjectRequest body, ProjectRegistry projects, WorkspaceRegistry workspaces,
             WorkspaceManagementService workspaceManagement, TaskScannerService scanner, TaskWatcherService watcher,
-            AgentStudio.Runner.TaskRunnerService runners, AgentStudio.Projects.Settings.ProjectSettingsService projectSettings,
+            AgentStudio.Runner.TaskRunnerService runners, AgentStudio.Projects.ProjectSettingsService projectSettings,
             ClientIdentityStore clients, WikiContentCache wikiContentCache,
-            AgentStudio.ExecutionPreparation.ProjectDefinitionProposalService definitionProposals,
+            AgentStudio.Projects.ProjectDefinitionProposalService definitionProposals,
             IProjectRepositoryProvisioner repositoryProvisioner,
             AgentStudio.Runner.BuildProfileValidationService profileValidation,
             TaskMutationService taskMutations, QualityStudioRegistrationReconciler qualityReconciler,
@@ -504,7 +504,7 @@ public static class RegistryEndpoints
 
         app.MapPut(@"/api/projects/{projId:regex(^PROJ-\d{{3,}}$)}", (string projId, UpdateProjectRequest body,
             ProjectRegistry projects, WorkspaceRegistry workspaces,
-            AgentStudio.Projects.Settings.ProjectSettingsService projectSettings,
+            AgentStudio.Projects.ProjectSettingsService projectSettings,
             ClientIdentityStore clients, WikiContentCache wikiContentCache, QualityStudioRegistrationReconciler qualityReconciler,
             ILoggerFactory loggerFactory,
             IConfiguration configuration, HttpContext context) =>
@@ -606,7 +606,7 @@ public static class RegistryEndpoints
         });
 
         app.MapGet("/api/projects/{projectName}/quality-studio", (
-            string projectName, ProjectRegistry projects, AgentStudio.Projects.Settings.ProjectSettingsService settings,
+            string projectName, ProjectRegistry projects, AgentStudio.Projects.ProjectSettingsService settings,
             QualityStudioRegistrationService registration) =>
         {
             var project = projects.FindByIdOrDisplayName(projectName);
@@ -823,7 +823,7 @@ public static class RegistryEndpoints
         // the project's top-level checkout.
         app.MapGet(@"/api/projects/{projId:regex(^PROJ-\d{{3,}}$)}/urls/{urlId}/context",
             (string projId, string urlId, ProjectRegistry projects, GitService git,
-                AgentStudio.Projects.Settings.ProjectSettingsService settings) =>
+                AgentStudio.Projects.ProjectSettingsService settings) =>
         {
             var record = projects.FindById(projId);
             if (record == null) return Results.NotFound(new { error = $"Unknown projectId '{projId}'" });

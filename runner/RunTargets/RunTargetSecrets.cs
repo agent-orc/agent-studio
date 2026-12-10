@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner.RunTargets;
 
@@ -38,6 +41,61 @@ public interface IRunTargetCredentialSource
     /// <returns>The value, or null when Studio does not issue it to this host.</returns>
     /// <exception cref="HttpRequestException">Studio cannot be reached.</exception>
     Task<string?> ReadAsync(string project, string environmentId, string reference, CancellationToken ct);
+}
+
+public interface IRunTargetIdentitySource
+{
+    Task<string?> IssueAsync(string project, string environment, string artifact, CancellationToken ct);
+}
+
+internal sealed class RunTargetAppIdentity(IRunTargetIdentitySource? source, RunTargetSecretFiles files,
+    TimeProvider clock, Action<string> log)
+{
+    internal async Task<bool> EnsureAsync(RunTargetAppState app, RunTargetSlot slot, CancellationToken ct)
+    {
+        var usable = false;
+        try
+        {
+            if (!files.IsMemoryBacked()) return false;
+            if (files.ReadIdentity(slot.ComposeProject) is { } current && Lifetime(current) is { } existing)
+            {
+                var now = clock.GetUtcNow();
+                usable = existing.Issued <= now && now < existing.Expires;
+                if (usable && now < existing.Issued + (existing.Expires - existing.Issued) / 2) return true;
+            }
+
+            var token = source is null ? null : await source.IssueAsync(app.Project, app.EnvironmentId, slot.Artifact, ct);
+            if (token is not null && Lifetime(token) is { } next && next.Issued <= clock.GetUtcNow()
+                && clock.GetUtcNow() < next.Expires)
+            {
+                files.WriteIdentity(slot.ComposeProject, token);
+                return true;
+            }
+        }
+        catch (Exception exception) when (!ct.IsCancellationRequested && exception is IOException or
+            UnauthorizedAccessException or HttpRequestException or OperationCanceledException or CryptographicException or JsonException)
+        {
+            log($"run-target: {app.Project}/{app.EnvironmentId} identity refresh could not complete");
+            return usable;
+        }
+
+        log($"run-target: {app.Project}/{app.EnvironmentId} identity refresh was refused or unavailable");
+        return usable;
+    }
+
+    private static (DateTimeOffset Issued, DateTimeOffset Expires)? Lifetime(string token)
+    {
+        try
+        {
+            using var claims = HostedAppIdentityProtocol.ReadClaims(token);
+            return HostedAppIdentityProtocol.ReadLifetime(claims.RootElement);
+        }
+        catch (Exception exception) when (exception is FormatException or ArgumentException or
+            InvalidOperationException or KeyNotFoundException or JsonException)
+        {
+            return null;
+        }
+    }
 }
 
 /// <summary>
@@ -151,22 +209,58 @@ public sealed class RunTargetSecretFiles(string root, Func<string, bool> isMemor
 
     public bool IsMemoryBacked() => isMemoryBacked(Root);
 
+    public static string IdentityDirectory(string secretDirectory) => Path.Combine(secretDirectory, "identity");
+
+    public string? ReadIdentity(string composeProject)
+    {
+        var path = Path.Combine(IdentityDirectory(Directory(composeProject)), RunTargetNames.IdentityFile);
+        return File.Exists(path) ? File.ReadAllText(path) : null;
+    }
+
+    public void WriteIdentity(string composeProject, string token)
+    {
+        CreatePrivateDirectory(Root);
+        var revision = Directory(composeProject);
+        CreatePrivateDirectory(revision);
+        var identity = IdentityDirectory(revision);
+        if (OperatingSystem.IsWindows()) System.IO.Directory.CreateDirectory(identity);
+        else
+        {
+            const UnixFileMode mode = PrivateDirectory | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+            System.IO.Directory.CreateDirectory(identity, mode);
+            File.SetUnixFileMode(identity, mode);
+        }
+        // A directory bind presents the new inode to the app after the rename.
+        // The temporary file lives outside that bind, on the same tmpfs.
+        WriteFile(revision, Path.Combine(identity, RunTargetNames.IdentityFile), token);
+    }
+
     public void Write(string composeProject, RunTargetResolvedSecrets resolved)
     {
         CreatePrivateDirectory(Root);
         var directory = Directory(composeProject);
         CreatePrivateDirectory(directory);
         foreach (var (secretRef, value) in resolved.Values)
+            WriteFile(directory, Path.Combine(directory, secretRef), value);
+    }
+
+    private static void WriteFile(string stagingDirectory, string path, string value)
+    {
+        var temporary = Path.Combine(stagingDirectory, Guid.NewGuid().ToString("N") + ".tmp");
+        try
         {
-            var path = Path.Combine(directory, secretRef);
-            var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
             if (!OperatingSystem.IsWindows()) options.UnixCreateMode = MountedFile;
             using (var stream = new FileStream(temporary, options))
             {
                 stream.Write(new UTF8Encoding(false).GetBytes(value));
             }
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temporary, MountedFile);
             File.Move(temporary, path, true);
+        }
+        finally
+        {
+            File.Delete(temporary);
         }
     }
 

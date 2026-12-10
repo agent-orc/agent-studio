@@ -176,7 +176,7 @@ public partial class GitService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "GitService: rerere cache unreadable for the queued conflict precheck");
+            AgentStudio.Shared.SilentCatch.Note(ex, "GitService: rerere cache unreadable for the queued conflict precheck");
             return null;
         }
 
@@ -198,7 +198,7 @@ public partial class GitService
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                AgentStudio.Diagnostics.SilentCatch.Note(ex, "GitService: rerere resolution unreadable for the queued conflict precheck");
+                AgentStudio.Shared.SilentCatch.Note(ex, "GitService: rerere resolution unreadable for the queued conflict precheck");
                 return null;
             }
         }
@@ -224,7 +224,7 @@ public partial class GitService
             catch (JsonException ex)
             {
                 // The lane ignores an unreadable rule as well; it registers nothing.
-                AgentStudio.Diagnostics.SilentCatch.Note(ex, "GitService: unreadable append-only registration for the queued conflict precheck");
+                AgentStudio.Shared.SilentCatch.Note(ex, "GitService: unreadable append-only registration for the queued conflict precheck");
             }
         }
         return paths;

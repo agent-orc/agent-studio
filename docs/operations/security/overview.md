@@ -2438,9 +2438,9 @@ refusal texts and source text, and the batch read regression;
 ### Workload identity issuer (WI-2)
 
 An enrolled Studio Runner requests a JWT-SVID with
-`POST /api/runner/workload-identity/token`, a Runner bearer in
-`Authorization`, and a JSON body containing `target`, `audience` and
-`workload`. Studio matches the exact audience against the named target's
+`POST /api/runner/workload-identity/token` and a JSON body containing
+`target`, `audience` and `workload`. It authenticates with its Runner bearer
+or its [host X.509-SVID](#host-identity-with-mutual-tls-wi-7). Studio matches the exact audience against the named target's
 allowlist. The workload object takes one of these forms:
 
 | `kind` | Required workload fields | Authority and SPIFFE subject |
@@ -2490,6 +2490,102 @@ The next signing key becomes available in the JWKS at least 24 hours before
 activation. Studio retains the old public key through the latest expiry
 recorded before rotation. See the [issuer setup](../setup/networked-deploy.md#workload-identity-issuer).
 
+### Workload identity publication and trust setup (WI-3)
+
+The public Studio edge forwards anonymous GET and HEAD requests for
+`<issuer-path>/.well-known/openid-configuration` and `<issuer-path>/jwks.json`.
+These two reads bypass the interactive session check. Origin-pull TLS and the
+edge's other admission controls still apply. Discovery returns `issuer`,
+`jwks_uri`, `subject_types_supported: ["public"]`,
+`id_token_signing_alg_values_supported: ["RS256"]`, and
+`response_types_supported: ["id_token"]`. The JWKS returns `keys` with
+`kid`, `kty: "RSA"`, `alg: "RS256"`, `use: "sig"`, `n`, and `e`.
+Both serve `Cache-Control: no-store`, and HEAD has no response body.
+Studio refuses cleartext in the networked profile with 426 `https-required`.
+Configure the matching edge path, or map a writable publication directory
+to the operator's HTTPS host when Studio is private. Studio writes the JWKS before discovery and
+replaces each file atomically. Publication is retried at startup, at the
+five-minute rotation sweep and during signing and JWKS reads. With static
+publication, the next key cannot sign until 24 hours after successful export
+to the configured destination. Keep the two URLs reachable throughout
+rotation. A failed export fails signing and JWKS reads with
+`issuer-unavailable` until the directory is writable again.
+
+`GET /api/projects/{projectName}/workload-identity/targets` requires
+`project.settings.write`. It returns an array with one row per configured
+target audience for the project. Each row has `id`, `kind`, `environment`,
+`issuer`, `subject`, `audience`, `probeConfigured` and `setup`
+(an array of `{ label, text }`). `id` and `audience` are the exact inputs
+for the probe. `project-not-found` returns 404. A disabled issuer or a project
+with only pre-WI-3 audience allowlists returns an empty list. Project Settings
+uses the setup blocks as copyable provider configuration. Targets configured
+for inline JWKS have an additional public key export. Studio records a
+pending Owner feed notice when it stages each new signing key, and retries
+delivery after failures. The notice asks the Owner to upload the current
+JWKS before that key starts signing.
+
+`POST /api/runner/workload-identity/probe` accepts the WI-2 issuance body and
+Runner bearer. For this stage the workload must be a live claimed deploy job
+whose project and environment match the configured target. Production jobs
+require recorded approval. Studio returns the WI-2 refusal codes for failed
+issuance and also returns 400 `probe-target-unconfigured` for missing
+exchange settings or 403 `target-workload-mismatch` for the wrong subject.
+The networked profile requires TLS for both new operations. Their
+responses carry `Cache-Control: no-store`.
+
+After issuance, the probe submits the JWT directly to the configured target
+and returns HTTP 200 with `{ accepted, reason, targetStatus }`.
+`targetStatus` carries the target HTTP status, or `null` if no status was available. `reason` is
+`accepted`, an allowlisted provider error code, `target-http-<status>`,
+`target-redirect`, `invalid-target-response`, `target-timeout`, or
+`target-unreachable`. Provider descriptions and unknown reason strings are
+discarded because they can echo credentials. Kubernetes verifies the
+authenticated username via SelfSubjectReview. The assertion and any
+returned credential remain in memory during the request. Studio never returns
+or stores either credential from the probe. The issuance decision is audited
+through the existing WI-2 authority. Deploy and run adapters select their
+own credentials independently of the probe. See the [publication and provider setup guide](../setup/networked-deploy.md#publish-workload-identity-metadata-and-configure-target-trust).
+
+### Federated deploy credentials (WI-4)
+
+Studio selects a federated target by the stable project ID and declared
+environment. The deploy claim freezes the target ID, exact deploy audience,
+and public provider settings for that job. Its `credentialMode` is
+`federated` and `credentialLifetime` is `short-lived`. A runner advertises
+`federatedDeployCapability: "federated-deploy-v1"` when claiming. Older runners
+leave federated jobs queued. Reclaims keep the original binding and replace
+the lease token. The default `stored-secret` mode is `long-lived`. Stored
+targets use their established deploy and inventory paths, including holder,
+expiry, rotation plan and warnings as described in WI-1.
+
+After verifying release provenance, the deploy runner sends the claimed job
+ID and lease token to the WI-2 issuance endpoint. Studio matches the exact
+target and audience against the claim, returning 403
+`target-workload-mismatch` on a mismatched binding. The same endpoint keeps
+the live host and project checks and returns 403
+`production-approval-required` before signing for an unapproved production
+job. Project Settings displays the credential mode and lifetime returned by
+the WI-3 target list.
+
+The runner sends the signed Studio assertion only to the selected exchange
+or Kubernetes API. AWS requests a one-hour role session and uses a signed
+EKS authentication request. Google Cloud exchanges the file-backed external
+account assertion and impersonates the configured service account for up
+to one hour. Azure uses the assertion with the configured Entra application
+and AKS scope. The runner rejects provider-reported cloud credential
+lifetimes above one hour. Self-managed Kubernetes receives the Studio JWT
+directly. Target calls use HTTPS and reject redirects. The runner keeps the
+JWT in its private temporary directory and closes and deletes it on exit.
+Exchanged credentials are held only in memory and sent to the endpoints
+that need them.
+
+A target authentication rejection reports `federation-token-refused`.
+Runner reports retain only allowlisted issuance and federation outcome codes.
+Provider bodies and credentials stay out of logs, audit records, job
+reports, and result files. A failed exchange never triggers stored-secret
+authentication. See the [claim and report contract](../../system/contracts/deploy-host-api.md#federated-deploy-claims)
+and [federated target setup](../setup/networked-deploy.md#federated-deploy-targets).
+
 ### SSH deploy certificates (WI-5)
 
 An SSH target can use `certificate` or `stored-key` in the installation's
@@ -2523,3 +2619,158 @@ metadata in `deploy-ssh-host-certificate-issue`. The audits omit certificate
 bytes and credentials. Studio withholds the response when audit persistence
 fails. See the [deploy host API contract](../../system/contracts/deploy-host-api.md#ssh-certificate-issuance)
 and [SSH target setup](../setup/networked-deploy.md#ssh-deploy-certificates).
+
+### Model API workload identity (WI-6)
+
+Studio-managed remote coding claims include `runSpec.federatedProviderAuth: true`
+when the resolved provider has a project target configured with
+`AttemptAuthMode: federated`. An omitted flag retains the host API-key or
+subscription login path. Federated claims require an enrolled Runner and a
+fresh `provider-federation:api` capability advertisement. This configuration is
+for API-billed organisations. The host can keep its existing credentials
+for other projects during migration.
+
+`POST /api/runner/workload-identity/provider/{provider}` accepts a Runner
+bearer and `{ workload: { kind, taskKey, attemptId, leaseId } }`. Supply
+`anthropic` or `openai` as the provider. Studio selects the target from the
+live attempt's project. The no-store response contains `mode: default`
+when the project has no federated target for that provider. A federated
+response contains `mode: federated`, `target`, `audience`,
+`lifetimeSeconds` and the configured public provider IDs or HTTPS endpoint
+metadata. A malformed, ambiguous or disabled federation configuration
+returns 503 `provider-federation-unconfigured`. A mismatched or ended lease
+returns the WI-2 lease refusal with HTTP 403. The Runner uses the returned
+`target` and `audience` with that same workload on the existing WI-2
+`/api/runner/workload-identity/token` route. Federated targets require a live
+attempt from the configured project. Every successful issue has a fresh
+`jti` and a ten-minute lifetime. The existing deploy probe remains available
+for targets used in the deploy flow.
+
+The Linux Runner uses a private attempt directory on verified tmpfs for
+the CLI home and identity delivery. It supplies Claude Code's native
+federation with a fresh assertion on each token-file read and gives its
+credential cache a read-only directory. Codex calls a
+Runner helper over an attempt-local socket. The Runner requests and stages
+a fresh assertion before exchanging it, then deletes the assertion file
+and returns the provider credential directly to the helper. Anthropic
+uses the RFC 7523 JWT bearer grant. OpenAI Platform requires the RFC 8693
+exchange grant. Studio never returns a provider access token. The daemon
+ends issuance on lease loss, and provider access already issued expires at
+the provider. The default provider lifetime is ten minutes and the
+supported maximum is one hour. The provider must enforce its configured
+lifetime. The OpenAI helper refuses tokens reporting a longer lifetime.
+
+The Runner logs the attempt's mode, CLI and names of removed inherited
+credential variables. Federated attempts use an empty CLI home and bypass
+host credential links and copied settings. The default login inventory
+and host credential probes retain their existing purpose. See the
+[provider setup guide](../setup/networked-deploy.md#federate-model-api-access-for-coding-attempts).
+
+### Host identity with mutual TLS (WI-7)
+
+Networked Studio and authenticated standalone Task Server installations can
+issue an X.509-SVID to an enrolled runner or gate host. The host generates a
+P-256 key pair. It sends a PKCS#10 certificate signing request containing
+the public key and a signature that proves possession. The private key
+stays in an owner-only file on the host.
+
+**Issuance and renewal.** Send `POST /api/v1/runner/host-certificate` over
+HTTPS with `Content-Type: application/json` and `signingRequest` containing
+a signed P-256 CSR in PEM. Standalone Task Server also requires its usual
+`X-Task-Protocol-Version` header. Authenticate the first request with the
+host's current bearer. Renew using mutual TLS with the current unexpired
+certificate. The 200 response has `Cache-Control: no-store` and a single
+`certificate` field containing the public leaf certificate in PEM. Use
+that leaf with the locally generated key on subsequent TLS connections.
+The issuer derives host ID, scopes and projects from the enrolled
+principal and assigns one URI SAN, `spiffe://<td>/host/<host-id>`, with a
+lifetime of 24 hours. The runner requests a fresh certificate and key from half-life on
+its next server call. The issued leaf and key are replaced together, and
+new requests use a new connection pool. A failed renewal keeps the current
+certificate until expiry and retries from the next eligible request after
+one minute.
+
+**Binding and refusals.** Studio uses its enrolled runner ID. Task Server
+uses the host ID established by enrolment or the first SM-9 registration.
+Each server matches the signed URI SAN to the live binding of the enrolled
+principal and enforces the same scopes, role and project rules as for
+bearer calls. Authentication checks the certificate's validity and the
+principal on every protected request, including requests on an open TLS
+connection. Revoking the Studio runner or its issuing credential chain,
+retiring the Studio runner, or revoking the Task Server principal ends
+certificate access and renewal immediately. Host-ID mismatches are refused
+by the same SM-9 checks. A failed TLS validation can end the connection
+before HTTP. An invalid or revoked certificate on an established connection
+receives 401. Issuance over HTTP receives 426. An invalid CSR receives 400
+`host-certificate-invalid-request`. Task Server requires at least one of
+the enrolled role's run, review, event-write or repository-write scopes.
+It returns 403 `insufficient-scope` if that scope check fails,
+`host-certificate-runner-required` for another principal kind, and
+`host-certificate-unbound` for a runner without a bound host.
+A disabled or unavailable
+authority returns 503 `host-certificate-disabled` or
+`host-certificate-unavailable`. Issuance is recorded before the public
+certificate is returned. Audit entries carry the subject, serial and
+expiry as metadata.
+
+**Trust and migration.** Enable a native HTTPS listener and set
+`HostCertificates:AuthorityFile` to an owner-only path outside the server's
+application data. The issuing key is separate from the server TLS key and
+JWT signing key. Studio follows the WI-2 trust domain. Task Server uses
+the configured `WorkloadIdentity:PublicHostName` or its installation ID.
+Each issuer trusts its own host certificates. HTTP proxies can continue
+to serve bearer clients. Mutual TLS clients connect directly to the
+issuer's TLS listener or through a TCP passthrough. Bearer credentials
+continue to work for enrolled hosts during migration. The Owner's
+`GET /api/auth/runners` in Studio or the management principal listing
+`GET /api/v1/management/principals` in Task Server includes the last
+accepted `authenticationMode` per runner (`bearer`, `certificate`, or null
+before an observation). See the [host setup and recovery procedure](../setup/networked-task-server.md#host-identity-with-mutual-tls-wi-7).
+
+### Hosted app runtime identity (WI-8)
+
+WI-D7 A keeps deploy-time delivery as the default. An edge container can
+opt in with `runtimeIdentity: true` in its approved hosting snapshot. Its
+desired state carries that flag and an empty `secretRefs` list, and its
+deploy lease grants no app secret values. The one app service in a project
+environment has subject `spiffe://<td>/app/<project-id>/<environment>/app`.
+The managed database host path remains restricted to generated database
+credentials for provisioning PostgreSQL.
+
+**Host issuance.** The enrolled run-target host sends
+`POST /api/runner/workload-identity/app` over HTTPS with its Runner bearer
+or enrolled host X.509-SVID and JSON `{project, environment, artifact, publicKey}`. The artifact is the
+exact deployed digest and `publicKey` is a base64-encoded RSA-2048
+SubjectPublicKeyInfo generated for this request. Studio checks the deploy
+scope, project binding, host placement and the opted-in, claimed or deployed
+snapshot. A retained previous revision can obtain an identity during a
+local crash rollback. A different host, an inactive placement or no eligible
+snapshot gives `403 app-deployment-denied`. Missing or invalid Runner credentials give
+`401 runner-authentication-required`. An invalid recipient key gives
+`400 app-recipient-invalid`. The app identity issuer is disabled in public demo.
+
+The success response is a JSON envelope with base64 fields `wrappedKey`,
+`nonce`, `ciphertext` and `tag`. The host decrypts the ephemeral key with
+RSA-OAEP-SHA256 and the JWT-SVID with AES-256-GCM using a 12-byte nonce and
+16-byte tag. The issuance audit stores the subject, audience, job, expiry,
+signing key ID and outcome. The response and audit omit the bearer value.
+WI-D5 A supplies a 24-hour lifetime. The host refreshes from the midpoint
+and keeps its last valid file if Studio is unavailable. The app receives the
+path through `IDENTITY_TOKEN_FILE` in a read-only directory mount on tmpfs
+or ramfs. Confirmed stop or removal deletes the token file. An already issued
+token can remain valid until expiry at a federated provider.
+
+**App resolution.** The app sends HTTPS
+`POST /api/workload-identity/app/secrets/resolve` with its JWT-SVID as the
+bearer and JSON `{name}`. Studio verifies the signing key, issuer, exact app
+audience and subject, lifetime, host and deployment. The request names a
+secret from the deployed environment. Studio supplies the matching approved
+reference to the secret provider, which applies the usual scope, version and
+revocation rules and audits metadata. A missing binding gives
+`403 reference-not-bound`, an invalid or no longer deployed identity gives
+`401 app-identity-denied`, and the authorized success response is
+`200 {value}`. Both operations use `Cache-Control: no-store` and return
+`426 https-required` for HTTP. The default audience is `studio:app-secrets`.
+App secrets are accessible during startup health checks, so a release can
+wait for them before traffic switches. See the [app setup](../setup/networked-deploy.md#enable-runtime-identity-for-an-edge-app)
+and [cloud database IAM flow](../hosted-data/README.md#cloud-database-iam).

@@ -32,7 +32,7 @@ ORDER = ("drain", "task-server", "readiness", "engine", "hosts")
 STEPS = (
     "build", "snapshot", "preflight", "work_state", "host_drain", "host_status", "host_resume",
     "drain", "gate_publish", "gate_verify",
-    "server_switch", "server_health", "engine_switch", "engine_health",
+    "integration_switch_window", "server_switch", "server_health", "engine_switch", "engine_health",
     "coding_install", "coding_health", "model_probe", "review_copy",
     "review_build", "review_idle", "review_recreate", "review_verify", "runtime_catalog", "resume",
 )
@@ -142,6 +142,8 @@ def save_json(path, value):
 def command(manifest, name, role=None):
     commands = manifest["commands"]
     value = commands.get(name)
+    if name == "integration_switch_window" and value is None:
+        value = ["studio-op", "deploy", "integration-switch-window", "--until", "{switch_until}", "--json"]
     if role is not None:
         value = value.get(role) if isinstance(value, dict) else None
     if not isinstance(value, list) or not value or not all(isinstance(x, str) and x for x in value):
@@ -1007,8 +1009,25 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
             return execute(manifest, name, state, host, timeout=lease, **extra)
         return execute(manifest, name, state, host, **extra)
 
+    def wait_for_integration():
+        expiry = parse_utc(state["planExpiresAtUtc"])
+        deadline = expiry - dt.timedelta(seconds=state["operatorRequest"]["healthDeadlineSeconds"])
+        while (budget := (deadline - utc()).total_seconds()) > 0:
+            result = execute(manifest, "integration_switch_window", state, timeout=min(budget, 30),
+                             switch_until=state["planExpiresAtUtc"])
+            if result.get("supported") is False:
+                return
+            require(result, "supported", True)
+            if result.get("gateBusy") is False:
+                return
+            require(result, "gateBusy", True)
+            time.sleep(max(0, min(5, (deadline - utc()).total_seconds())))
+        raise DeployError("integration did not drain before the switch deadline")
+
     if work_state is not None:
         run_step(state, journal, "drain", lambda: require(checked("drain", server), "drained", True))
+    run_step(state, journal, "integration_switch_window", wait_for_integration)
+    if work_state is not None:
         run_step(state, journal, "preflight_after_drain", preflight)
         run_step(state, journal, "work_state_after_drain", work_state)
     else:
@@ -1470,7 +1489,7 @@ def print_dry_run(commit, manifest):
         if not manifest.get("workerRollout"):
             print("  build and stage review images through the central builder")
     if manifest.get("workerRollout"):
-        print("  verify preflight, stage gate worker and switch fenced server")
+        print("  hold speculative integration and drain its gates, verify preflight, stage gate worker and switch fenced server")
         print("  canary, admit, drain and retire each worker generation")
         print("  runtime catalog: add the new reader records by hand")
         return
@@ -1479,7 +1498,7 @@ def print_dry_run(commit, manifest):
             print(f"  host_drain {host['id']} {client}")
     policy = quiet_policy(manifest)
     print(f"  quiet_point (preflight, work_state, host_status; deadline {policy['deadlineSeconds']} s)")
-    for name in ("drain", "preflight_after_drain",
+    for name in ("drain", "integration_switch_window", "preflight_after_drain",
                  "work_state_after_drain", "gate_publish", "gate_verify",
                  "preflight_before_switch", "work_state_before_switch", "server_switch", "server_health",
                  "engine_switch", "engine_health"):

@@ -2,9 +2,9 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.Registry;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.TaskServer.Contracts.GitHubApp;
-using AgentStudio.ExecutionPreparation;
+using AgentStudio.Projects;
 using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Hosting;
@@ -73,8 +73,8 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
         Assert.Equal(["restart", "disk-cleanup"], deployment.Runbooks.Select(item => item.Name));
 
         // The declarations Studio derives from the file give every container deploy its telemetry.
-        var declarations = AgentStudio.Projects.Environments.ProjectEnvironmentService.ApplyDefinition([], yaml);
-        Assert.All(declarations, file => Assert.NotNull(AgentStudio.Projects.Environments.DeployTelemetryPolicy.For(file.Declaration!)));
+        var declarations = AgentStudio.Projects.ProjectEnvironmentService.ApplyDefinition([], yaml);
+        Assert.All(declarations, file => Assert.NotNull(AgentStudio.Projects.DeployTelemetryPolicy.For(file.Declaration!)));
 
         Assert.Contains("@opentelemetry/sdk-node", source["package.json"]);
         Assert.Contains("--import", source["Dockerfile"]);
@@ -397,7 +397,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
             Assert.Equal(1, handler.Deletes);
             Assert.False(provisioner.DeleteTokenWasCanceled);
             Assert.Empty(await client.GetFromJsonAsync<List<ProjectSummary>>("/api/projects") ?? []);
-            Assert.Null(factory.Services.GetRequiredService<AgentStudio.Projects.Settings.ProjectSettingsService>()
+            Assert.Null(factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>()
                 .Get("Canceled Project").BuildProfile);
             Assert.False(Directory.Exists(Path.Combine(repositoryRoot, "me", "new-app")));
             var projectsRoot = Path.Combine(root, "projects");

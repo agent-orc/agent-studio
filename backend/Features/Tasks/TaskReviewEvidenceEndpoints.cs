@@ -24,7 +24,7 @@ public static class TaskReviewEvidenceEndpoints
     {
         group.MapGet("/{jobId}/quality-studio", async (string jobId, string? project, string? watchPath,
             HttpContext context, TaskScannerService scanner, AgentStudio.Registry.ProjectRegistry projects,
-            AgentStudio.Projects.Settings.ProjectSettingsService settings, DeliveryClaimSweep claims,
+            AgentStudio.Projects.ProjectSettingsService settings, DeliveryClaimSweep claims,
             AgentStudio.Git.GitService git, CancellationToken ct) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);

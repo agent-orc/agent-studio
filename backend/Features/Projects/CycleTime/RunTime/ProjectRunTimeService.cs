@@ -1,4 +1,4 @@
-namespace AgentStudio.Projects.CycleTime.RunTime;
+namespace AgentStudio.Projects;
 
 /// <summary>
 /// Read side of the run-time report. A request resolves the project, reads the

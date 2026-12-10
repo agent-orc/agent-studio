@@ -310,7 +310,7 @@
        failed / no-sentinel / no-commits case. The <code>commitsDuringRun &gt; 0</code> case escapes via
        <em>CommittedPartial</em>; only the no-commit case strands. Unknown outcomes get
        <code>ShouldMoveToReview=true</code> <em>only</em> when <code>status=="completed"</code>.</p>
-    <p class="filelist"><code>backend/Shared/Runner/TerminalRunOutcome.cs</code> (lines 48-153; strand at 121-127, partial-escape at 111-119)</p>
+    <p class="filelist"><code>backend/Features/Runner/TerminalRunOutcome.cs</code> (lines 48-153; strand at 121-127, partial-escape at 111-119)</p>
 
     <h3>Fact 2: the marker is born, then re-issued once, then accepted</h3>
     <p><code>AgentOutcomeAnalyzer.ResolveIssueKind</code> stamps <code>RunIssueKind.ClassifierUnknown</code> on every
@@ -319,7 +319,7 @@
        (<code>MaxSoftInterventionAttempts = 1</code>, <code>MaxAutoReissueAttempts = 1</code>) and on exhaustion returns
        <code>NotifyUserAndAccept</code> with the visible classifier-unknown marker, <em>not</em> <code>NotifyUserAndStop</code>.</p>
     <p class="filelist">
-      <code>backend/Shared/Runner/AgentOutcomeAnalyzer.cs</code> (line 501; heuristic at 493)<br>
+      <code>backend/Features/Runner/AgentOutcomeAnalyzer.cs</code> (line 501; heuristic at 493)<br>
       <code>backend/Features/Runner/RunOutcomePolicy.cs</code> (lines 57-59, 341-374; meta strings at 356 and 369)<br>
       <code>backend/Features/Runner/OrchestratorChatLog.cs</code> (line 160, the <code>OrchestratorMessageKind.ClassifierUnknown</code> tag)
     </p>
@@ -346,7 +346,7 @@
        run leaves a partial output buffer that the heuristic reads as a "substantial reply without a parseable verdict" and the
        run falls through to classifier-unknown.</p>
     <p class="filelist">
-      <code>backend/Shared/Runner/RunStatusClassifier.cs</code> (lines 84-98; Windows note at 8-9)<br>
+      <code>backend/Features/Cli/Execution/RunStatusClassifier.cs</code><br>
       <code>backend/Features/Cli/Execution/CliExecutionServiceBase.cs</code> (lines 1063-1071, where exitCode and StopReason are read)
     </p>
 
@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4931-project-preflight-outage">
+          <td>2026-12-10</td>
+          <td><code>AGT-4931</code><br><span class="small">project-preflight-outage</span></td>
+          <td>No coding CLI started. Both eligible hosts refused Agent Studio claims from 22:45 UTC on 9 December until 07:30 UTC on 10 December. Up to 18 cards stayed in Ready and reached no run terminal during the outage.</td>
+          <td>GitHub's workflow check timed out with the default branch 4,042 commits behind develop. Stored preflight details omitted the rejection and kept the generic push error.</td>
+          <td>The owner set the default branch to develop and preflight recovered at 07:30:56 UTC. The runner now retains the rejection and the Watcher reports a sustained project-wide preflight outage to the owner.</td>
+        </tr>
         <tr id="case-agt-4901-coding-daemon-shutdown">
           <td>2026-12-09</td>
           <td><code>AGT-4901</code><br><span class="small">coding-daemon-shutdown</span></td>
@@ -4078,6 +4085,13 @@
           <td>The retained checkout's HEAD matched the delivery, and the runner did not inspect its unfinished Git merge before resuming it.</td>
           <td>The operator moved the checkout aside and pruned its old registration. The card returned to Ready. Coding pickup now preserves unfinished checkouts when it cannot abort at the starting commit, and the server holds the failing host after two delayed retries.</td>
         </tr>
+        <tr id="case-agt-4896-continue-round-merge-conflict">
+          <td>2026-12-09</td>
+          <td><code>AGT-4896</code><br><span class="small">continue-round-merge-conflict</span></td>
+          <td>No CLI started. After the checkout was moved aside, <code>kori-coding</code> claimed AGT-4809 another 110 times on fresh checkouts. The operator moved the card to Backlog.</td>
+          <td>The runner merged develop <code>e1e7ddbd1b</code> into delivery <code>dd3206576b</code>. The <code>continue-round-result</code> claim bypassed conflict handoff and restore read conflict markers in the solution file.</td>
+          <td>Any active coding continuation merge conflict now skips repository preparation and reaches the agent launch boundary. The agent edits the conflicted files and the runner stages and commits the resolution through normal fenced teardown.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>
@@ -4500,6 +4514,13 @@
           <td>No CLI crashed. The operator revoked the claim at 02:26Z. The run delivered at 02:43Z, moved from Backlog to Auto Review, and was integrated. It reached Human Review at 03:25Z.</td>
           <td>The Studio move route looked up the storage key while the claim used the visible card key. The completion path then used Backlog as the source lane for <code>CreateReview</code>.</td>
           <td>The Backlog revoke fences the claim and the next heartbeat stops the worker. A late coding completion is abandoned in Backlog with its result ref retained.</td>
+        </tr>
+        <tr id="case-agt-4925-frontend-budget-triage">
+          <td>2026-12-09</td>
+          <td><code>AGT-4906</code><br><span class="small">frontend-budget-triage (fix <code>AGT-4925</code>)</span></td>
+          <td>No CLI crashed. The integration build exited 1 when the Angular initial bundle exceeded its error budget by 596 bytes. The card reached the gate-environment failure path without a fix round.</td>
+          <td>Triage found no named build error in the Angular output and used the gate's toolchain fallback.</td>
+          <td>Triage uses the first frontend compiler error as a failing item, including the overshoot for a budget error. The router records <code>build-gate-failed</code> and uses the existing fix-round route.</td>
         </tr>
       </tbody>
     </table>

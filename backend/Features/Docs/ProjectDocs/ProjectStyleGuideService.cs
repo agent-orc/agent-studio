@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Docs.ProjectDocs;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// Reads the repository-owned <c>docs/quality</c> style-guide family and

@@ -1,5 +1,5 @@
 
-namespace AgentStudio.Docs.ProjectDocs;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// Read-only routes for the in-product concept-docs (the markdown

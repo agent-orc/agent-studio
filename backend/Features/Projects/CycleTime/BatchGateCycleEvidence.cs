@@ -1,7 +1,7 @@
 using AgentStudio.Pipeline;
 using AgentStudio.TaskServer.Contracts.BatchGate;
 
-namespace AgentStudio.Projects.CycleTime;
+namespace AgentStudio.Projects;
 
 /// <summary>One bounded read of batch authority for the cycle-time build.</summary>
 public sealed class BatchGateCycleEvidence

@@ -1,4 +1,4 @@
-namespace AgentStudio.Docs.Dossier;
+namespace AgentStudio.Docs;
 
 /// <summary>One board column with its product label.</summary>
 public sealed record DocumentColumn(string Id, string Label);

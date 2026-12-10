@@ -1,8 +1,9 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AgentStudio.TaskServer.Contracts;
 
-namespace AgentStudio.Projects.RunTargets;
+namespace AgentStudio.Projects;
 
 /// <summary>
 /// Boundary validation for the optional hosting fields of a container
@@ -41,13 +42,17 @@ public static partial class RunTargetHostingDeclaration
         var secretNames = secretRefs.Select(SecretEnvironmentName)
             .SelectMany(name => new[] { name, name + "_FILE" }).ToHashSet(StringComparer.Ordinal);
         var variables = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        var runtimeIdentity = value.TryGetProperty("runtimeIdentity", out var identity)
+            && (identity.ValueKind is JsonValueKind.True or JsonValueKind.False ? identity.GetBoolean()
+                : throw new JsonException($"Environment {file} runtimeIdentity must be a boolean."));
         if (value.TryGetProperty("variables", out var variableValues))
         {
             foreach (var property in variableValues.EnumerateObject())
             {
                 var text = property.Value.ValueKind == JsonValueKind.String ? property.Value.GetString() ?? "" : null;
                 if (!VariableName().IsMatch(property.Name) || text is null || text.Length > 4096
-                    || text.IndexOfAny(['\r', '\n', '\0']) >= 0 || secretNames.Contains(property.Name))
+                    || text.IndexOfAny(['\r', '\n', '\0']) >= 0 || secretNames.Contains(property.Name)
+                    || runtimeIdentity && property.Name == HostedAppIdentityProtocol.TokenVariable)
                     throw new JsonException($"Environment {file} variable {property.Name} is invalid or shadows a secret.");
                 variables[property.Name] = text;
             }
@@ -64,7 +69,7 @@ public static partial class RunTargetHostingDeclaration
         if (cpus is < 0.1 or > 64 || memoryMb is < 32 or > 262144 || pids is < 16 or > 32768)
             throw new JsonException($"Environment {file} resources are out of range.");
         return new(domains, edge, healthPath, variables,
-            new(Math.Round(cpus, 2, MidpointRounding.AwayFromZero), memoryMb, pids));
+            new(Math.Round(cpus, 2, MidpointRounding.AwayFromZero), memoryMb, pids), runtimeIdentity);
     }
 
     /// <summary>Same mapping the AGT-3176 deploy job uses for a secret reference.</summary>

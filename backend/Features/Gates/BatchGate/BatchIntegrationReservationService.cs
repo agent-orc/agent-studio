@@ -93,7 +93,7 @@ public sealed class BatchIntegrationReservationService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Warn(ex, "preload persisted push markers at start-up");
+            AgentStudio.Shared.SilentCatch.Warn(ex, "preload persisted push markers at start-up");
         }
     }
 
@@ -108,7 +108,7 @@ public sealed class BatchIntegrationReservationService
         try { _ = ForProject(project); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Warn(ex, $"preload push markers for project {project}");
+            AgentStudio.Shared.SilentCatch.Warn(ex, $"preload push markers for project {project}");
         }
     }
 

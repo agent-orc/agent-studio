@@ -1,6 +1,6 @@
 using AgentStudio.Tasks;
 
-namespace AgentStudio.Projects.HealthChecks;
+namespace AgentStudio.Projects;
 
 public sealed record EnvironmentHealthCheckView(string Id, string Kind, string Target, bool Derived,
     int ExpectedStatus, bool HasBodyMarker, int IntervalSeconds, int TimeoutSeconds, int FailureThreshold,
@@ -252,10 +252,19 @@ public sealed class EnvironmentHealthService(TaskScannerService scanner, Project
                      && pair.Value.OpenIncident is null && pair.Value.LastIncident is null or { RecoveryReported: true })
                      .Select(pair => pair.Key).ToArray())
             changed |= state.Checks.Remove(key);
-        foreach (var id in state.Environments.Where(pair => !declared.ContainsKey(pair.Key) && !broken.Contains(pair.Key)
-                     && pair.Value.OpenIncident is null && pair.Value.LastIncident is null or { RecoveryReported: true, RecoveryCommentReported: not false })
-                     .Select(pair => pair.Key).ToArray())
-            changed |= state.Environments.Remove(id);
+        foreach (var (id, environment) in state.Environments.Where(pair =>
+                     !declared.ContainsKey(pair.Key) && !broken.Contains(pair.Key) && pair.Value.OpenIncident is null
+                     && pair.Value.LastIncident is null or { RecoveryReported: true, RecoveryCommentReported: not false }).ToArray())
+        {
+            if (environment.IncidentHistory.Count == 0)
+                changed |= state.Environments.Remove(id);
+            else if (environment.LastIncident is not null || environment.IncidentCardId is not null)
+            {
+                // A removed declaration clears the live state while keeping its completed incidents.
+                state.Environments[id] = new() { IncidentHistory = environment.IncidentHistory };
+                changed = true;
+            }
+        }
         if (changed) store.Save(project.Project, state);
     }
 
@@ -404,8 +413,6 @@ public sealed class EnvironmentHealthService(TaskScannerService scanner, Project
         var folded = store.ApplyRetention(project, now);
         if (folded > 0)
             logger.LogInformation("environment-health retention project={Project} foldedDays={Folded}", project, folded);
-        foreach (var environment in state.Environments.Values)
-            environment.IncidentHistory.RemoveAll(item => item.EndedAt < now.AddDays(-31));
         state.LastRetentionAt = now;
         store.Save(project, state);
     }

@@ -2,7 +2,7 @@ using System.Text.Json;
 using AgentStudio.Operator;
 using AgentStudio.Security;
 using AgentStudio.OrchestrationDecisions;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Personas;
 using AgentStudio.Pipeline;
 using AgentStudio.Prompts;

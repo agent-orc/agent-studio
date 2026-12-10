@@ -4,7 +4,7 @@ using AgentStudio.Registry;
 using AngleSharp.Dom;
 using AngleSharp.Html.Parser;
 
-namespace AgentStudio.Docs.Dossier;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// The shared resolver for Dossier items named in card text (AGT-4756). Card

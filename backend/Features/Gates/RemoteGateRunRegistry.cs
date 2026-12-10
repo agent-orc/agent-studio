@@ -74,7 +74,7 @@ internal sealed class RemoteGateRunRegistry
                 }
                 catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
                 {
-                    AgentStudio.Diagnostics.SilentCatch.Note(exception, "remote gate run registry read");
+                    AgentStudio.Shared.SilentCatch.Note(exception, "remote gate run registry read");
                 }
             }
             return records;
@@ -128,7 +128,7 @@ internal sealed class RemoteGateRunRegistry
             try { mutex.WaitOne(); }
             catch (AbandonedMutexException exception)
             {
-                AgentStudio.Diagnostics.SilentCatch.Note(exception, "remote gate installation id publisher exited");
+                AgentStudio.Shared.SilentCatch.Note(exception, "remote gate installation id publisher exited");
             }
             try
             {
@@ -157,7 +157,7 @@ internal sealed class RemoteGateRunRegistry
             catch (IOException exception) when (File.Exists(path))
             {
                 // Another process published first. Never replace its id.
-                AgentStudio.Diagnostics.SilentCatch.Note(exception, "remote gate installation id published by another process");
+                AgentStudio.Shared.SilentCatch.Note(exception, "remote gate installation id published by another process");
             }
             return ReadInstallationId(path);
         }

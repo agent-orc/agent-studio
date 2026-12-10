@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 
-namespace AgentStudio.Docs.Dossier;
+namespace AgentStudio.Docs;
 
 /// <summary>Assigns keys to descriptors changed by a delivery before its integration gate.</summary>
 public static class WorkbenchIntegrationKeyAssignment

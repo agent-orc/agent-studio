@@ -169,9 +169,11 @@
             @if (isExpanded(p.name)) {
               <!-- Project destinations stay nested below the project row. -->
               <div class="studio-tree-children">
-                <app-explorer-project-destinations [project]="p" [activeSurface]="activeProjectSurface()"
-                  [activeWorkbenchId]="activeWorkbenchIdFor(p.name)" [metricView]="metricView()"
-                  (navigate)="navigateProject(p.name, $event)" (openWorkbench)="openWorkbenchRequest.emit({ projectName: p.name, workbench: $event })" />
+                @defer (on immediate) {
+                  <app-explorer-project-destinations [project]="p" [activeSurface]="activeProjectSurface()"
+                    [activeWorkbenchId]="activeWorkbenchIdFor(p.name)" [metricView]="metricView()"
+                    (navigate)="navigateProject(p.name, $event)" (openWorkbench)="openWorkbenchRequest.emit({ projectName: p.name, workbench: $event })" />
+                }
                 @for (u of p.urls; track u.id) {
                   <app-tree-row level="child" glyph="link"
                                 [hasActions]="u.id !== 'repo'"

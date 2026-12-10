@@ -20,7 +20,7 @@ public sealed class MonolithOrchestrationApplier(
     RemoteDeliveryIntegrationCoordinator integration,
     BatchGatePilotService batches,
     EngineBatchAdmission batchAdmission,
-    AgentStudio.Projects.Settings.ProjectSettingsService settings,
+    AgentStudio.Projects.ProjectSettingsService settings,
     IOperatorSweepActions sweepActions,
     ActiveChoiceAdmissionAdapter activeDecisionAuthority,
     IAiOperatorDecisionQueue aiOperator,

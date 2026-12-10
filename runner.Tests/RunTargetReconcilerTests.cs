@@ -1,5 +1,9 @@
 using AgentRunner.RunTargets;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
+using System.Buffers.Text;
+using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -26,12 +30,14 @@ public sealed class RunTargetReconcilerTests : IDisposable
     private readonly string _runtime;
     private readonly RunTargetStateStore _store;
     private readonly RunTargetReconciler _reconciler;
+    private readonly TestIdentitySource _identity;
     private bool _memoryBacked = true;
 
     public RunTargetReconcilerTests()
     {
         _store = new RunTargetStateStore(_workspace.Directory("state"), _log.Add);
         _runtime = _workspace.Directory("secrets-runtime");
+        _identity = new(_clock);
         _reconciler = Reconciler(RunTargetOptions.DefaultEdgeImage);
     }
 
@@ -42,7 +48,7 @@ public sealed class RunTargetReconcilerTests : IDisposable
         new RunTargetSecretFiles(_runtime, _ => _memoryBacked), _store,
         new RunTargetReconcilerSettings(edgeImage, new RunTargetEdgeSettings("ops@example.com", false, []),
             null, HealthAttempts: 3),
-        _clock, (_, _) => Task.CompletedTask, _log.Add);
+        _clock, (_, _) => Task.CompletedTask, _log.Add, identities: _identity);
 
     private static string Key => RunTargetNames.AppKey("demo", "stage");
 
@@ -78,6 +84,98 @@ public sealed class RunTargetReconcilerTests : IDisposable
     private string SecretDirectory(RunTargetEnvironmentSpec spec) => Path.Combine(_runtime, Slot(spec));
 
     private string Caddyfile => File.ReadAllText(_store.CaddyfilePath);
+
+    [Fact]
+    public async Task Runtime_identity_mounts_a_directory_and_uses_no_deploy_secret_files()
+    {
+        var spec = Spec(First) with { RuntimeIdentity = true };
+        var result = await Converge(spec);
+        Assert.True(Assert.Single(result.JobReports).Healthy);
+        var slot = _store.Load().Apps[Key].Current!;
+        var compose = File.ReadAllText(slot.ComposeFile);
+
+        Assert.Contains("IDENTITY_TOKEN_FILE=/run/studio-identity/token", compose);
+        Assert.DoesNotContain("DATABASE_URL_FILE", compose);
+        Assert.Contains(Path.Combine(SecretDirectory(spec), "identity"), compose);
+        Assert.Contains("read_only: true", compose);
+        Assert.False(File.Exists(Path.Combine(SecretDirectory(spec), "database-url")));
+        var path = IdentityFile(spec);
+        var token = File.ReadAllText(path);
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.True(File.GetUnixFileMode(path).HasFlag(UnixFileMode.OtherRead));
+            Assert.True(File.GetUnixFileMode(Path.GetDirectoryName(path)!).HasFlag(UnixFileMode.OtherExecute));
+            Assert.False(File.GetUnixFileMode(SecretDirectory(spec)).HasFlag(UnixFileMode.OtherExecute));
+        }
+        Assert.False(compose.Contains(token, StringComparison.Ordinal));
+        Assert.False(File.ReadAllText(Path.Combine(_store.Directory, "state.json")).Contains(token, StringComparison.Ordinal));
+        Assert.Contains("driver: \"none\"", compose);
+
+        await Converge(Spec(First));
+        Assert.True(File.Exists(Path.Combine(SecretDirectory(Spec(First)), "database-url")));
+        Assert.False(File.Exists(IdentityFile(spec)));
+    }
+
+    [Fact]
+    public async Task Runtime_identity_renews_after_half_life_and_keeps_the_file_during_an_outage()
+    {
+        var spec = Spec(First) with { RuntimeIdentity = true, SecretRefs = [] };
+        await Converge(spec);
+        var path = IdentityFile(spec);
+        var first = File.ReadAllText(path);
+        _clock.Advance(TimeSpan.FromHours(11));
+        await Converge(spec with { JobId = null, LeaseToken = null });
+        Assert.Equal(1, _identity.Calls);
+
+        _clock.Advance(TimeSpan.FromHours(1));
+        _identity.Unavailable = true;
+        // A host restart loses its in-memory state, and Studio can fail after a desired-state poll.
+        var restarted = Reconciler(RunTargetOptions.DefaultEdgeImage);
+        var desired = new RunTargetDesiredState("run-host", _clock.GetUtcNow().UtcDateTime,
+            [spec with { JobId = null, LeaseToken = null }]);
+        await restarted.ReconcileAsync(desired, CancellationToken.None);
+        await Assert.ThrowsAsync<HttpRequestException>(() => OutageDaemon().CycleAsync(CancellationToken.None));
+        _clock.Advance(TimeSpan.FromHours(11));
+        Assert.True(File.ReadAllText(path) == first);
+        Assert.Equal(2, _identity.Calls);
+
+        _identity.Unavailable = false;
+        await restarted.ReconcileAsync(desired, CancellationToken.None);
+        var renewed = File.ReadAllText(path);
+        Assert.False(renewed == first);
+        Assert.Equal(3, _identity.Calls);
+        Assert.DoesNotContain(_log, line => line.Contains(first, StringComparison.Ordinal)
+            || line.Contains(renewed, StringComparison.Ordinal));
+        Assert.Single(_docker.Ups, item => item.Project == Slot(spec));
+
+        await Desired([], [new("demo", "stage")]);
+        Assert.False(File.Exists(path));
+        Assert.Equal(3, _identity.Calls);
+    }
+
+    private string IdentityFile(RunTargetEnvironmentSpec spec)
+        => Path.Combine(SecretDirectory(spec), "identity", "token");
+
+    private sealed class TestIdentitySource(TimeProvider clock) : IRunTargetIdentitySource
+    {
+        internal int Calls { get; private set; }
+        internal bool Unavailable { get; set; }
+
+        public Task<string?> IssueAsync(string project, string environment, string artifact, CancellationToken ct)
+        {
+            Calls++;
+            if (Unavailable) throw new HttpRequestException("Studio unavailable");
+            var now = clock.GetUtcNow();
+            var claims = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                iat = now.ToUnixTimeSeconds(),
+                exp = now.Add(HostedAppIdentityProtocol.Lifetime).ToUnixTimeSeconds(),
+                jti = Guid.NewGuid().ToString("N")
+            });
+            return Task.FromResult<string?>(string.Join('.', Base64Url.EncodeToString(Encoding.UTF8.GetBytes("{}")),
+                Base64Url.EncodeToString(claims), Base64Url.EncodeToString(Guid.NewGuid().ToByteArray())));
+        }
+    }
 
     [Fact]
     public async Task HostObservation_ReportsLastContainerCrashLines()
@@ -214,17 +312,20 @@ public sealed class RunTargetReconcilerTests : IDisposable
         Assert.Equal("health-failed", observed.Events[^1].Kind);
     }
 
-    [Fact]
-    public async Task FailedCandidateCleanup_IsDurableAndBlocksReuseUntilTeardownSucceeds()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FailedCandidateCleanup_IsDurableAndBlocksReuseUntilTeardownSucceeds(bool runtimeIdentity)
     {
         var first = Spec(First);
-        var second = Spec(Second, jobId: "job-2");
+        var second = Spec(Second, jobId: "job-2") with { RuntimeIdentity = runtimeIdentity };
         await Converge(first);
         _docker.UnhealthyProjects.Add(Slot(second));
         _docker.DownFailsFor.Add(Slot(second));
 
         await Converge(second);
         Assert.Equal(Slot(second), Assert.Single(_store.Load().PendingCleanup).ComposeProject);
+        Assert.Equal(runtimeIdentity, File.Exists(IdentityFile(second)));
         var starts = _docker.Calls.Count(call => call == "up " + Slot(second));
 
         await Converge(second);
@@ -234,6 +335,7 @@ public sealed class RunTargetReconcilerTests : IDisposable
         _docker.DownFailsFor.Clear();
         await Converge(first);
         Assert.Empty(_store.Load().PendingCleanup);
+        Assert.False(File.Exists(IdentityFile(second)));
         Assert.Equal(First, _store.Load().Apps[Key].Current?.Artifact);
     }
 

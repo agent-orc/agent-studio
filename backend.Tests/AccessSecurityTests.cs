@@ -832,7 +832,7 @@ public sealed class AccessSecurityTests : IDisposable
         bool productionHash = false)
     {
         // State files stay atomic; these cases do not simulate power loss.
-        AgentStudio.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
+        AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
         Directory.CreateDirectory(_root);
         var values = new Dictionary<string, string?>
         {

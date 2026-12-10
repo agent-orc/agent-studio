@@ -232,7 +232,7 @@ public class ReleaseArtifactRegistry
     }
 
     private string RecordPath(string project, string commit, string digest)
-        => Path.Combine(Root(), "records", AgentStudio.Projects.Environments.ProjectEnvironmentService.SafeProjectName(project), commit,
+        => Path.Combine(Root(), "records", AgentStudio.Projects.ProjectEnvironmentService.SafeProjectName(project), commit,
             digest + ".json");
     private string BlobPath(string digest) => Path.Combine(Root(), "blobs", "sha256", digest);
     private string KeyPath() => Path.Combine(Root(), "provenance.key");

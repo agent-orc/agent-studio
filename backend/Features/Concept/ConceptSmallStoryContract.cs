@@ -129,5 +129,5 @@ public static class ConceptSmallStoryContract
     }
 
     private static string DeclarationPath(string taskFolder)
-        => Path.Combine(AgentStudio.Tasks.TaskPaths.ResultsDir(taskFolder), "small-story.json");
+        => Path.Combine(AgentStudio.Shared.TaskPaths.ResultsDir(taskFolder), "small-story.json");
 }

@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Security;
 using RetryArguments = AgentStudio.Security.OperatorFamilyCatalog.ArtifactRetryArguments;
 
@@ -124,7 +124,7 @@ internal sealed class ArtifactRetryEffect(IConfiguration config, IAtomicJsonFile
         try { return new FileStream(path + ".lock", FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
         catch (IOException error)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(error, "Artifact retry journal lock unavailable");
+            AgentStudio.Shared.SilentCatch.Note(error, "Artifact retry journal lock unavailable");
             return null;
         }
     }

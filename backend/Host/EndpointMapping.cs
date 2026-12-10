@@ -4,9 +4,9 @@ using AgentStudio.Operator;
 using AgentStudio.Magazine;
 using AgentStudio.Deploy;
 using AgentStudio.GitHubApp;
-using AgentStudio.HostSetup;
+using AgentStudio.Management;
 using AgentStudio.Search;
-using AgentStudio.Proposals;
+using AgentStudio.Design;
 using AgentStudio.Quota;
 using AgentStudio.Telemetry;
 using AgentStudio.Review;
@@ -38,6 +38,7 @@ public static class EndpointMapping
         app.MapHostOperationEndpoints();
         app.MapQualityStudioEndpoints();
         app.MapWorkloadIdentityEndpoints();
+        app.MapStudioHostIdentity();
         app.MapSecretEndpoints();
         app.MapPullGateEndpoints();
         app.MapGateCapacityEndpoints();
@@ -188,6 +189,7 @@ public static class EndpointMapping
         if (app.Configuration.GetValue<bool?>("Telemetry:Enabled") != false)
             app.MapTelemetryEndpoints();
         app.MapProjectCycleTimeEndpoints();
+        app.MapProjectBugsEndpoints();
         app.MapTestRunEndpoints();
         app.MapProjectGraphEndpoints();
         app.MapPublishEndpoints();

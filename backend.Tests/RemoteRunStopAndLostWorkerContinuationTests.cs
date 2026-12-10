@@ -1,5 +1,5 @@
 using AgentStudio.Runner;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using Microsoft.Extensions.Configuration;
 using Xunit;
 

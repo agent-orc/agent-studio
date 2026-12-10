@@ -32,7 +32,7 @@ public sealed record ProjectServerCheckoutStatus(
 public sealed class ProjectServerCheckoutService
 {
     private readonly ProjectRegistry _projects;
-    private readonly AgentStudio.Projects.Settings.ProjectSettingsService _settings;
+    private readonly AgentStudio.Projects.ProjectSettingsService _settings;
     private readonly LocalFirstRunGitSetup _credentials;
     private readonly AgentStudio.Tasks.TaskScannerService? _scanner;
     private readonly AgentStudio.Runner.TaskRunnerService? _runners;
@@ -41,12 +41,12 @@ public sealed class ProjectServerCheckoutService
     private readonly object _gate = new();
 
     public ProjectServerCheckoutService(ProjectRegistry projects,
-        AgentStudio.Projects.Settings.ProjectSettingsService settings, LocalFirstRunGitSetup credentials,
+        AgentStudio.Projects.ProjectSettingsService settings, LocalFirstRunGitSetup credentials,
         AgentStudio.Tasks.TaskScannerService scanner, AgentStudio.Runner.TaskRunnerService runners)
         : this(projects, settings, credentials, scanner, runners, null) { }
 
     internal ProjectServerCheckoutService(ProjectRegistry projects,
-        AgentStudio.Projects.Settings.ProjectSettingsService settings, LocalFirstRunGitSetup credentials,
+        AgentStudio.Projects.ProjectSettingsService settings, LocalFirstRunGitSetup credentials,
         AgentStudio.Tasks.TaskScannerService? scanner, AgentStudio.Runner.TaskRunnerService? runners,
         IReadOnlyDictionary<string, string?>? environment)
     {

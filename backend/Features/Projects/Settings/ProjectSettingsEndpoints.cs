@@ -1,7 +1,7 @@
 using AgentStudio.TaskServer.Contracts;
 using ReviewSubjectDto = AgentStudio.Shared.ReviewSubjectDto;
 
-namespace AgentStudio.Projects.Settings;
+namespace AgentStudio.Projects;
 
 using System.Net.Http.Json;
 using AgentStudio.Git;
@@ -13,7 +13,7 @@ using AgentStudio.Registry;
 using AgentStudio.Security;
 using SetStatusCommandIntervalRequest = AgentStudio.TaskServer.Contracts.SetStatusCommandIntervalRequest;
 using StatusCommandInterval = AgentStudio.TaskServer.Contracts.StatusCommandInterval;
-using AgentStudio.ExecutionPreparation;
+using AgentStudio.Projects;
 using ProjectCommandSet = AgentStudio.TaskServer.Contracts.ProjectCommandSet;
 using ProjectExecutionStagePolicy = AgentStudio.TaskServer.Contracts.ProjectExecutionStagePolicy;
 using ProjectDefinitionIssue = AgentStudio.TaskServer.Contracts.ProjectDefinitionIssue;

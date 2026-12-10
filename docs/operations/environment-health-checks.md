@@ -130,13 +130,16 @@ Store layout under `<TaskRepository>/health-checks/<project>/`:
 
 | Path | Contents | Retention |
 |---|---|---|
-| `state.json` | Counters, open and completed incidents of checks and environments, card ids, certificate warnings | current; completed environment incidents: 31 days |
+| `state.json` | Counters, open and completed incidents of checks and environments, card ids, certificate warnings | current check state; completed environment incidents are retained |
 | `<environment>/<check>/raw/<yyyy-MM-dd>.jsonl` | One sample per probe or observed telemetry rule evaluation | 30 days |
 | `<environment>/<check>/hourly.jsonl` | Count, failures, p50, p95, max latency per hour of every completed day | 400 days |
 
 Once an hour every completed raw day is folded into hourly aggregates, and raw
 days that have left the 30-day window are deleted. A day that has an aggregated
-hour is never folded twice. Parsed files are cached in memory, at most
+hour is never folded twice. Completed environment incidents remain in the project history after the
+environment declaration is removed. The [project bugs endpoint](../system/contracts/project-bugs.md)
+reads those records. Records pruned before this retention change are available
+only if still present as the last incident. Parsed files are cached in memory, at most
 `HealthCheckStore.CacheCapacity` (256) of them, least recently used first out.
 
 ## Uptime, latency and incidents

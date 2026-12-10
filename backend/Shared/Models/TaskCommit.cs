@@ -221,7 +221,7 @@ public static class CommitPushStatuses
 
 /// <summary>
 /// New push-bookkeeping values to persist for one commit's <c>task.json</c>
-/// entry, applied by <see cref="TaskMutationService.MarkCommitPushOutcomesOnFolder"/>.
+/// entry, applied by <c>TaskMutationService.MarkCommitPushOutcomesOnFolder</c>.
 /// Every field is a full replacement, not a merge, so callers pass the
 /// complete next state for the fields this record owns.
 /// </summary>

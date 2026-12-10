@@ -82,6 +82,7 @@ public static class RouteUsageMarks
         ("POST", "/api/projects/p1/develop-check/lift-environment-stop"),
         ("POST", "/api/projects/p1/develop-check/fresh-run"),
         ("POST", "/api/operator/deploy/plan"),
+        ("POST", "/api/operator/deploy/integration-switch-window"),
         ("GET", "/api/clients"),
         ("GET", "/api/operator/hosts"),
         ("POST", "/api/clients/c1/drain"),

@@ -1,4 +1,4 @@
-namespace AgentStudio.Docs.Wiki;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// The single registry of <c>docs/</c> path literals that the backend is allowed

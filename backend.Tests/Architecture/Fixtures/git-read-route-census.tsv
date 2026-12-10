@@ -244,6 +244,7 @@
 /api/projects/{projectName}/batch-gate/run-log	free	-	-	-
 /api/projects/{projectName}/batch-gate/state	free	-	-	-
 /api/projects/{projectName}/brief-check	free	-	-	-
+/api/projects/{projectName}/bugs	free	-	-	-
 /api/projects/{projectName}/build-profile	reachable	gap	Pipeline	Pipeline reads from the Git fact store
 /api/projects/{projectName}/card-writing-guide	free	-	-	-
 /api/projects/{projectName}/chat-metadata	free	-	-	-
@@ -387,6 +388,7 @@
 /api/projects/{projectName}/workbenches/{id}/cards	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/workbenches/{id}/decision-references	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/workbenches/{key}/references	reachable	frozen	Docs/Wiki	Wiki ref/config-generation projection
+/api/projects/{projectName}/workload-identity/targets	free	-	-	-
 /api/projects/{project}/auto-tag/	free	-	-	-
 /api/projects/{project}/auto-tag/backfill-jobs/{id}	free	-	-	-
 /api/projects/{project}/auto-tag/report	free	-	-	-

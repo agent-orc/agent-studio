@@ -121,7 +121,7 @@ public sealed partial class BatchGatePilotService
         catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException
             or System.ComponentModel.Win32Exception)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Process start time unreadable");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Process start time unreadable");
             return null;
         }
     }
@@ -232,7 +232,7 @@ public sealed partial class BatchGatePilotService
             try { current = _store.ReadManifest(batchId); }
             catch (Exception ex) when (ex is IOException or InvalidDataException)
             {
-                AgentStudio.Diagnostics.SilentCatch.Note(ex, "Batch flight parent manifest unreadable");
+                AgentStudio.Shared.SilentCatch.Note(ex, "Batch flight parent manifest unreadable");
                 return null;
             }
             if (current.ParentBatchId is not { } parent) return null;
@@ -282,7 +282,7 @@ public sealed partial class BatchGatePilotService
         try { flight.Cancellation.Cancel(); }
         catch (ObjectDisposedException ex)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Batch flight exited before its claim cancellation");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Batch flight exited before its claim cancellation");
         }
     }
 
@@ -412,7 +412,7 @@ public sealed partial class BatchGatePilotService
         try { return _store.ReadManifest(batchId); }
         catch (Exception ex) when (ex is IOException or InvalidDataException or System.Text.Json.JsonException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Expired flight claim names an unreadable batch");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Expired flight claim names an unreadable batch");
             return null;
         }
     }

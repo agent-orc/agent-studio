@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace AgentStudio.Projects.RunTargets;
+namespace AgentStudio.Projects;
 
 /// <summary>
 /// Studio's record that an environment runs on a host. It outlives the
@@ -89,10 +89,12 @@ public static partial class RunTargetDesiredStatePolicy
         var artifact = openJob?.Artifact
             ?? history.LastOrDefault(item => item.Status is "healthy" or "rolled-back")?.Artifact;
         return new(project, declaration.Id, declaration.Kind, artifact, snapshot?.ContainerPort ?? declaration.ContainerPort,
-            hosting.HealthPath, hosting.Domains, hosting.Edge, hosting.Variables, snapshot?.SecretRefs ?? declaration.SecretRefs,
+            hosting.HealthPath, hosting.Domains, hosting.Edge, hosting.Variables,
+            hosting.RuntimeIdentity ? [] : snapshot?.SecretRefs ?? declaration.SecretRefs,
             hosting.Resources, openJob?.Id, openJob?.LeaseToken, openJob?.IsRollback ?? false,
             Databases: ManagedDatabasePolicy.Specs(secretProject ?? project, declaration.Id, snapshot?.Databases ?? [],
-                declaration.EffectiveDatabasePolicy));
+                declaration.EffectiveDatabasePolicy),
+            RuntimeIdentity: hosting.RuntimeIdentity);
     }
 
     /// <summary>

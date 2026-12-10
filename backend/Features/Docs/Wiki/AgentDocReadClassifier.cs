@@ -1,4 +1,4 @@
-namespace AgentStudio.Docs.Wiki;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// Pure classification of a <c>logs/tool-calls.jsonl</c> <c>started</c> row

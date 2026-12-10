@@ -39,9 +39,9 @@ internal static class WorkerEdgeCredentialBoundary
     /// provider auth input. This narrows environment exposure, not shared-UID file access.
     /// </summary>
     internal static void ApplyCodingEnvironment(
-        IDictionary<string, string?> environment, string? cliType, bool unattendedCoding)
+        IDictionary<string, string?> environment, string? cliType, bool unattendedCoding, bool federated = false)
     {
-        var auth = ProviderAuthEnvironment.SelectForWorker(environment, cliType);
+        var auth = federated ? null : ProviderAuthEnvironment.SelectForWorker(environment, cliType);
         foreach (var key in environment.Keys.ToArray())
             if (!IsCodingRuntimeName(key, cliType)) environment.Remove(key);
         if (auth is { } selected) environment[selected.Key] = selected.Value;
@@ -52,7 +52,7 @@ internal static class WorkerEdgeCredentialBoundary
 
     private static readonly string[] ExactNames =
     [
-        "RUNNER_AUTH_TOKEN", "RUNNER_AUTH_TOKEN_FILE", "RUNNER_CLIENT_ID",
+        "RUNNER_AUTH_TOKEN", "RUNNER_AUTH_TOKEN_FILE", "RUNNER_HOST_CERTIFICATE_FILE", "RUNNER_CLIENT_ID",
         RunnerOptions.RepositoryKeyFileVariable,
         "RUNNER_STATE_DIR", "AGENT_HOST_STATE_DIR",
         "STUDIO_COOKIE", "STUDIO_CSRF",

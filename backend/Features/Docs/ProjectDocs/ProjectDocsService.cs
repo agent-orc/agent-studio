@@ -6,7 +6,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using AgentStudio.Shared;
 
-namespace AgentStudio.Docs.ProjectDocs;
+namespace AgentStudio.Docs;
 
 /// <summary>
 /// Project-level docs surface: security archive (free-form MD files +
@@ -1795,7 +1795,7 @@ public class ProjectDocsService
             RegexOptions.IgnoreCase);
         if (htmlTags.Success)
             return [.. htmlTags.Groups["tags"].Value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-                .Where(AgentStudio.Areas.AreaTaxonomy.IsValidId).Distinct(StringComparer.Ordinal)];
+                .Where(AgentStudio.Tags.AreaTaxonomy.IsValidId).Distinct(StringComparer.Ordinal)];
         var frontmatter = WikiFrontmatterRegex.Match(text);
         if (!frontmatter.Success) return [];
         var lines = frontmatter.Groups["body"].Value.Replace("\r\n", "\n").Split('\n');
@@ -1822,7 +1822,7 @@ public class ProjectDocsService
         }
         return [.. tags
             .Select(tag => tag.Trim())
-            .Where(AgentStudio.Areas.AreaTaxonomy.IsValidId)
+            .Where(AgentStudio.Tags.AreaTaxonomy.IsValidId)
             .Distinct(StringComparer.Ordinal)];
     }
 
@@ -2086,7 +2086,7 @@ public class ProjectDocsService
                     ? stored.EnumerateArray()
                         .Where(item => item.ValueKind == JsonValueKind.String)
                         .Select(item => item.GetString()!)
-                        .Where(AgentStudio.Areas.AreaTaxonomy.IsValidId)
+                        .Where(AgentStudio.Tags.AreaTaxonomy.IsValidId)
                         .Distinct(StringComparer.Ordinal)
                         .ToArray()
                     : [];
@@ -3633,12 +3633,12 @@ public record WikiTreeNode(
 /// </summary>
 public static class WikiTreeFilter
 {
-    public static WikiTree Apply(WikiTree tree, AgentStudio.Areas.TagFilter filter) =>
+    public static WikiTree Apply(WikiTree tree, AgentStudio.Tags.TagFilter filter) =>
         filter.IsActive ? tree with { Root = Prune(tree.Root, filter) } : tree;
 
     private static List<WikiTreeNode> Prune(
         IEnumerable<WikiTreeNode> nodes,
-        AgentStudio.Areas.TagFilter filter)
+        AgentStudio.Tags.TagFilter filter)
     {
         var kept = new List<WikiTreeNode>();
         foreach (var node in nodes)

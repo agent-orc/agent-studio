@@ -367,7 +367,24 @@ step with the exact reference to check, and the deploy record reads
 prepare a fresh run. The default quiet-point procedure then drains the listed
 runner identities, waits for a quiet point, then checks pending pushes,
 publishing, active commits, integration gates, drain and review
-occupancy after server drain and immediately before the switch. The server lock
+occupancy after server drain and immediately before the switch. Before staging
+the gate worker, the script runs
+`studio-op deploy integration-switch-window --until <planExpiresAtUtc> --json`.
+It calls `POST /api/operator/deploy/integration-switch-window` with
+`{"untilUtc":"<UTC timestamp>"}` and requires installation scope and
+`workspace.operate`. The endpoint accepts a future expiry up to two hours
+away, returns 400 for an invalid expiry, and closes speculative admission in
+the outgoing coordinator until that expiry or process replacement. Repeats
+can extend the hold and return the current `gateBusy` boolean. While either
+integration gate is outstanding, the deploy polls within the plan's existing
+deadline, reserving the approved server health budget. An older coordinator
+that returns 404 uses the existing preflight. Existing manifests use this
+command by default. An explicit `commands.integration_switch_window` receives
+`{switch_until}` and supplies `supported` and, when supported, `gateBusy`
+booleans. A current coordinator's deploy and restart preflight add the
+`integration-gate-busy` blocker when its integration lane is active.
+
+The server lock
 fences activation against the captured release. Within the fixed deadline, the
 health reply must confirm the same switch owner, both pinned images and the
 candidate commit. A healthy reply for a different identity ends promotion.
@@ -711,8 +728,8 @@ python3 -m unittest discover -s deploy/networked/tests -p 'test_*.py'
 ## Workload identity issuer
 
 Configure the issuer on the Studio backend. The following settings apply to
-the W1 issuer in Studio. Public edge routing, external publication and
-target trust setup are covered by WI-3 in the [workload identity plan](../../workload-identitaet/index.html#recommendation).
+the W1 issuer in Studio. See [Publish workload identity metadata and configure target trust](#publish-workload-identity-metadata-and-configure-target-trust)
+for the edge, static files and provider configuration.
 
 | Backend setting | Value |
 |---|---|
@@ -742,6 +759,195 @@ trust domain stable when bringing up a replacement backend.
 
 See the [workload identity HTTP contract](../security/overview.md#workload-identity-issuer-wi-2)
 for the request fields, refusal codes and audit behavior.
+
+## Enable runtime identity for an edge app
+
+Upgrade Studio and the run-target host before enabling this opt-in. Enable the
+[workload identity issuer](#workload-identity-issuer) and publish its keys.
+The host and app must reach Studio over HTTPS. Public and Cloudflare edge
+configurations route the two hosted-app POST operations directly to Studio,
+where the host credential or JWT-SVID authenticates the request. Allow these
+paths if your installation uses a separate reverse proxy or access gateway.
+Restrict host enrollment to the projects it serves.
+
+Set `"runtimeIdentity": true` on the edge container declaration and deploy
+that revision through the usual approval flow. Check that the host's
+`RUN_TARGET_SECRET_RUNTIME_DIR` is mounted as tmpfs or ramfs. The host writes
+the identity there and exposes the read-only directory in the app at
+`/run/studio-identity`. `IDENTITY_TOKEN_FILE` points to its `token` file.
+Use app health to check the required runtime lookups before serving traffic.
+Studio omits the app's deploy-time secret references from desired state.
+
+The default audience is `studio:app-secrets`. To use the same token with a
+cloud database federation provider, set the exact required audience for that
+app using the canonical project ID and environment ID. With .NET environment
+variables, use `WorkloadIdentity__Apps__<project-id>__<environment>__Audience`.
+The audience applies to new tokens and to Studio's validation of existing
+tokens. Coordinate an audience change with the app deploy or token refresh.
+See [hosted application data](../hosted-data/README.md#cloud-database-iam) for
+provider trust and database sign-in.
+
+## Publish workload identity metadata and configure target trust
+
+### Public edge
+
+Use the installation's Studio HTTPS URL as `WorkloadIdentity:IssuerUrl` and
+set `WorkloadIdentity:PublicHostName` to its DNS name. Set
+`STUDIO_WORKLOAD_ISSUER_PATH` in the Compose environment to the same URL
+path, for example `/oidc`, with no trailing slash. Leave it empty for a
+root issuer. For Compose, pass the backend settings with double underscores
+in their environment variable names, such as `WorkloadIdentity__IssuerUrl`,
+in an installation-local override for the `api` service. Keep the signing-key
+directory writable by the API user and outside all published files.
+
+The public and Cloudflare Caddyfiles allow anonymous GET and HEAD for the
+discovery and JWKS paths. If Cloudflare Access or another upstream authorizer
+protects the hostname, allow anonymous GET and HEAD for those same two exact
+paths there as well. Keep the ordinary Studio application and API under
+their existing access policy. From outside the protected network, fetch
+discovery and its `jwks_uri` in a fresh browser session. Confirm that both
+return JSON over HTTPS without a sign-in redirect.
+
+### Private Studio and static HTTPS hosting
+
+Set `WorkloadIdentity:IssuerUrl` to the final, stable HTTPS location of
+the issuer on the static host. Leave `WorkloadIdentity:PublicHostName`
+unset so the installation ID supplies the SPIFFE trust domain. Set
+`WorkloadIdentity:PublicationDirectory` to an absolute, writable directory
+separate from the workspace and signing key directory.
+You can bind-mount a shared filesystem directory as the backend's
+publication directory and serve it read-only from the HTTPS server. The
+directory is the document root. For an issuer whose URL ends in `/oidc`,
+Studio writes `oidc/.well-known/openid-configuration` and `oidc/jwks.json`
+beneath it. Map both files to their exact extensionless discovery and
+`.json` URLs. Serve them as `application/json` and configure the host
+or CDN to refresh them promptly. Serve only the publication directory.
+
+For GitHub Pages or a similar static host, point the publisher at a
+dedicated export directory and configure your site's existing publishing
+workflow to mirror both files on each change. For a Pages branch deployment,
+put a `.nojekyll` file at the site root so Pages includes `.well-known`.
+For a workflow deployment, include the dot directory in the uploaded site
+artifact. A repository site can host the issuer under its repository-path
+prefix. Mirror the export with that prefix stripped if Pages already adds
+it when serving the site. Studio's publication clock measures the export
+to the directory. Keep any mirroring and cache delay comfortably inside the
+24-hour lead, and verify both public URLs and the staged key after each change.
+If a provider requires a JSON content type and your static host cannot set
+it on the extensionless URL, use an HTTPS host or proxy that can.
+
+### Provider settings and probe
+
+For each trust configuration, add `Kind`, `Project`, and `Environment` to
+the existing `WorkloadIdentity:Targets:<target>` settings. Use the stable
+Studio project ID, the declared environment ID and at least one exact
+`Audiences:<index>` entry. Open the project's Settings and find **Workload
+identity trust**. Select the target and audience, then copy its provider
+blocks. Replace bracketed placeholders where a target ID is assigned by the
+provider. The choices in this section are binding metadata for W1. The model
+probe also uses a claimed deploy job for the selected project and environment.
+
+| `Kind` | Provider setup and optional probe configuration |
+|---|---|
+| `aws` | Create the IAM OIDC provider and apply the generated trust policy to the role. Set `RoleArn` to that role. Use the AWS STS audience selected for that provider. |
+| `google-cloud` | Create the workload identity pool, then run the generated provider command. Set `ProviderResource` to `//iam.googleapis.com/projects/<project-number>/locations/global/workloadIdentityPools/<pool-id>/providers/<provider-id>`. Grant the required workload permissions separately. |
+| `azure` | Add the federated identity credential to the app registration or managed identity. Set `TenantId` and `ClientId`. Use the Entra exchange audience for the Azure partition. `Scope` defaults to the Azure Resource Manager resource scope. |
+| `kubernetes` | Merge the generated JWT entry into the API server's AuthenticationConfiguration. Use the config version supported by your cluster. Apply the RoleBinding to an existing namespace Role with the intended permissions. Set `Namespace`, `RoleName` and the trusted HTTPS `ClusterUrl`. The caller needs permission to create a SelfSubjectReview. |
+| `anthropic` | Enter the issuer and exact-match rule in the Claude Console. Set `IssuerId` and `ServiceAccountId` to the values used in the rule. For probe exchange set `OrganizationId`, `RuleId` and, when the rule covers multiple workspaces, `WorkspaceId`. |
+| `openai` | Set up a custom OIDC Workload Identity Provider and a project service account mapping with the generated subject match. Set `IssuerId` to the identity provider ID and `ServiceAccountId` to the mapped account. |
+
+For Google Cloud, Anthropic, or OpenAI, set `InlineJwks: true` on a target
+to show an **Inline JWKS** block. Copy it into the target's uploaded key
+set or save it as `jwks.json` for the Google Cloud command. When Anthropic
+asks for the key array, supply the contents of `keys`. At each rotation the
+Owner feed prompts you to upload the set while it includes both the active
+and staged keys. Refresh the uploaded set again after the overlap ends to
+remove the retired key.
+
+The **Probe exchange** action requires the job ID and lease token of a
+currently claimed deployment and that runner's enrolled credential. Submit
+it while the lease is live. Studio clears the two credential fields on
+submission. A runner can call the same probe over its authenticated
+connection using the [probe HTTP contract](../security/overview.md#workload-identity-publication-and-trust-setup-wi-3).
+Studio reports the target's acceptance or safe refusal code. It does not
+show the returned credential. Keep existing credentials in service until the replacement has been
+verified against the target.
+
+## Federated deploy targets
+
+Use the [issuer and trust setup above](#publish-workload-identity-metadata-and-configure-target-trust).
+Install the updated Studio backend and deploy runner before enabling the
+mode. Use a standard, non-edge container environment with an enrolled deploy
+host and an immutable registry image. A schema 2 environment must declare a
+single container step. In federated mode Studio uses that step's release image
+and health check with the configured provider target. The adapter updates an existing service
+or Deployment. Provision its runtime variables, secret references, registry
+access and other settings on the target first. The adapter preserves those
+settings during image updates. Existing Studio deploy-time secret delivery
+continues on its existing paths. A federated job with host-only app settings,
+Studio-managed telemetry, or a stop request reports
+`federation-workload-unsupported`.
+
+Set `CredentialMode: federated` under `WorkloadIdentity:Targets:<target>`
+alongside `Kind`, `Project`, and `Environment`. Configure one federated
+target per project and environment. Set `DeployAudience` to an exact value
+from `Audiences` when the list has more than one distinct audience. A single
+audience is used by default. Change settings with the deploy queue drained.
+A job that already received a federated claim keeps that target when
+reclaimed. Existing targets default to `stored-secret` and keep their
+long-lived inventory warnings. Use stored credentials when the target
+requires them.
+
+| Kind | Deploy settings and target permissions |
+|---|---|
+| `aws` | Set `RoleArn`, `Region`, `ClusterName`, `ClusterUrl`, `Namespace`, `Deployment`, and `Container`. Use the AWS commercial partition. Add the IAM role to the EKS cluster through an access entry. Grant its identity read and patch permissions on the named Deployment. Install the cluster CA in the runner's trusted certificate store when needed. |
+| `google-cloud` | Set `ProviderResource`, `CloudServiceAccount`, `CloudProject`, `Region`, and `CloudService`. Set `Container` when the Cloud Run service has more than one container. Allow the federated principal to impersonate the service account. Grant the account access to read and update the service and read the rollout operation, plus the required authority to act as the service's runtime identity. |
+| `azure` | Set `TenantId`, `ClientId`, `Scope`, `ClusterUrl`, `Namespace`, `Deployment`, and `Container`. Use the Entra-enabled AKS API server's resource scope ending in `/.default`. Configure the app's access token lifetime to at most 60 minutes and grant its service principal read and patch permissions on the Deployment. |
+| `kubernetes` | Set `ClusterUrl`, `Namespace`, `Deployment`, and `Container`. Configure the API server's Studio issuer, audience and exact SPIFFE subject from the generated trust setup. Grant the subject read and patch permissions on the named Deployment. Install the cluster CA in the runner's trusted certificate store when needed. |
+
+Keep the runner clock synchronized. Configure a health URL for Kubernetes
+targets when Studio should verify application health after the Deployment
+accepts the image update. Cloud Run waits for its rollout operation before
+checking health. A provider refusal is shown as a typed deploy failure. Use
+the provider's own audit tools to diagnose its trust rule or permissions.
+
+## Federate model API access for coding attempts
+
+Configure the WI-2 issuer and WI-3 publication first. Upgrade Studio and the
+enrolled Linux coding Runner together. The Runner needs a tmpfs mounted at
+`/dev/shm` and a CLI version that supports its authentication mechanism in
+the table below. This setup uses Studio-managed coding leases. It applies
+to API billing in the provider organisation.
+
+For each project and provider, configure one `WorkloadIdentity:Targets:<target>`
+entry with `Kind` set to `anthropic` or `openai`, the stable Studio project ID
+in `Project`, an `Environment` entry for the trust setup list, and one exact
+`Audiences:0` value. Set `AttemptAuthMode` to `federated`. Set
+`ProviderTokenLifetimeSeconds` to the lifetime configured at the provider.
+Studio uses 600 seconds by default and supports 60 through 3,600 seconds.
+
+In the provider, bind the signing issuer, audience and project subject
+prefix from the project's workload identity trust row. Include the
+trailing slash in the prefix `spiffe://<trust-domain>/run/<project-id>/`
+so a similarly named project cannot match. New cards and attempts add
+their own subject segments below this prefix. Grant the mapped account
+access only to the API project or workspace and models it needs.
+The OpenAI trust block translates the subject prefix into the
+`openai.studio_project_run` attribute. Match the string value `true` for
+that attribute in the service account mapping.
+
+| CLI | Provider settings and exchange |
+|---|---|
+| Claude Code | Set `OrganizationId` and `RuleId`. Set `ServiceAccountId` when you want to require that exact account, and `WorkspaceId` when the rule covers more than one workspace. Claude Code uses native federation in regular headless mode and exchanges the JWT-SVID itself. Set the token lifetime on the federation rule. |
+| Codex | Set `IssuerId` to the OpenAI API identity provider ID and `ServiceAccountId` to the mapped Platform service account. Set `TokenEndpoint` and `ApiBaseUrl` to the HTTPS token exchange URL and Responses API base URL published for the OpenAI Platform. Codex's command-backed model-provider auth invokes the Runner helper and passes the returned bearer credential to the Responses API. Codex's native federation rule applies to managed ChatGPT workspace access. |
+
+Keep the existing host login during rollout. Run a card for each configured
+provider and check the system log for `provider-auth` with
+`mode=federated`, any removed variable names and a successful model
+response. An invalid federation rule or unavailable issuer fails closed.
+To fall back for a future attempt, remove `AttemptAuthMode` from that
+target and restart Studio. Stored keys and subscription
+logins continue to appear as long-lived in the credential inventory.
 
 ## SSH deploy certificates
 

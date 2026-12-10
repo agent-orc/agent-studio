@@ -29,6 +29,15 @@ public sealed class DeployPreflightPolicyTests
     }
 
     [Fact]
+    public void Active_integration_blocks_switch_until_both_runs_settle()
+    {
+        var now = new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero);
+        var facts = new DeployPreflightFacts([], [], []) { IntegrationGateBusy = true };
+        Assert.Equal("integration-gate-busy", Assert.Single(DeployPreflightPolicy.Check(facts, now)).Code);
+        Assert.Empty(DeployPreflightPolicy.Check(facts with { IntegrationGateBusy = false }, now));
+    }
+
+    [Fact]
     public void Plan_is_server_first_and_expires_at_the_window_end()
     {
         var now = new DateTimeOffset(2026, 11, 4, 12, 0, 0, TimeSpan.Zero);
