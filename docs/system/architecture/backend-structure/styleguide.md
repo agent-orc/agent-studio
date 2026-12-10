@@ -17,6 +17,12 @@ technical role.
 - When a leaf grows too large, split it into **sub-features**, never into
   technical sub-folders.
 
+Backend namespaces follow the feature or one of its subdomain folders.
+`backend/Infrastructure/State/` and `backend/Infrastructure/Persistence/`
+own the host's local state and persistence. `backend/Shared/` contains
+cross-feature records and primitives. Shared code depends on these types
+and external contracts. Policies and services belong to their owning areas.
+
 ### FORBIDDEN at any depth (technical-role folders)
 `Services/`, `Models/`, `Endpoints/`, `Handlers/`, `Dtos/`, `Helpers/`,
 `Infrastructure/`, `Utils/` — as a *folder under a feature*. A boundary/arch

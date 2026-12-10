@@ -254,7 +254,7 @@ public partial class ProjectSettingsService
     /// (AGT-2803). The product defaults are never stored; an entry that carries
     /// a product id only re-labels that area. Validation belongs to the calling
     /// boundary, which owns the stability rules in
-    /// <see cref="AgentStudio.Areas.AreaTaxonomy"/>.
+    /// <see cref="AgentStudio.Tags.AreaTaxonomy"/>.
     /// </summary>
     public void SetProjectAreas(string projectName, IReadOnlyList<ProjectAreaSetting> areas)
     {
@@ -426,7 +426,7 @@ public partial class ProjectSettingsService
         }
     }
 
-    public void SetBatchGate(string projectName, AgentStudio.Gates.BatchGateFormationOptions options)
+    public void SetBatchGate(string projectName, AgentStudio.Shared.BatchGateFormationOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         if (!options.IsValid)

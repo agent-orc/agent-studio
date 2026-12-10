@@ -376,7 +376,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         var settings = PipelineTypeSettings.ForTask(_projectSettings?.Get(project), task);
         var step = PipelineCatalogue.FindStep(PipelineCatalogue.OrchestratorDecisionStepId)!;
         var (route, source) = PipelineStepModelDefaults.ResolveRoute(settings, step, _configuration);
-        const string usageSource = AgentStudio.Shared.AdHocUsageSources.ReviewDecision;
+        const string usageSource = AgentStudio.AdHoc.AdHocUsageSources.ReviewDecision;
         var request = new CliOneShotRequest(route.CliType, route.Model, prompt)
         {
             Timeout = TimeSpan.FromSeconds(120),
@@ -2957,7 +2957,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         var localAttemptId = gradeReport is null
             ? $"local-review-{_pipelineLog?.Read(current.FolderPath)?.Attempt ?? 1}"
             : projectedRounds.FirstOrDefault(round =>
-                  round.Plane == AgentStudio.Review.ReviewPlane.Local)?.AttemptId
+                  round.Plane == AgentStudio.Shared.ReviewPlane.Local)?.AttemptId
               ?? $"local-review-{_pipelineLog?.Read(current.FolderPath)?.Attempt ?? 1}";
         var roundSeed = ReviewRoundBudgetStore.Read(
             current.FolderPath,
@@ -5604,8 +5604,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
                             ReviewedResultSha = ResolveBuildTestGateSubject(live, entry.Path).Sha,
                             Verdict = gradeToken,
                             ReviewFindings = status == PipelineStepStatus.Failed
-                                ? new AgentStudio.Review.ReviewFindingCounts(Blocker: report.Findings?.Count ?? 0)
-                                : new AgentStudio.Review.ReviewFindingCounts(Major: report.Findings?.Count ?? 0),
+                                ? new AgentStudio.Shared.ReviewFindingCounts(Blocker: report.Findings?.Count ?? 0)
+                                : new AgentStudio.Shared.ReviewFindingCounts(Major: report.Findings?.Count ?? 0),
                             ReviewCli = request.CliType,
                             VerdictSummary = string.IsNullOrWhiteSpace(report.Summary) ? null : report.Summary,
                             EvidenceRef = report.FileName,

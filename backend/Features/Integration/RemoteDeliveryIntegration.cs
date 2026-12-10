@@ -455,7 +455,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         }
         catch (TimeoutException ex)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "RemoteDeliveryIntegrationCoordinator: the startup hold expired.");
+            AgentStudio.Shared.SilentCatch.Note(ex, "RemoteDeliveryIntegrationCoordinator: the startup hold expired.");
         }
         _logger.LogWarning(
             "remote-delivery-integration startup hold expired project={Project}; the lane starts without a completed queue rebuild",

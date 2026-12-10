@@ -57,7 +57,7 @@ public sealed class LineGuardianClassifier(CliOneShotRegistry calls) : ILineGuar
         try { return new(Parse(result.ParsedText), tokens); }
         catch (JsonException ex)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Line guardian discarded invalid classification.");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Line guardian discarded invalid classification.");
             return new(null, tokens);
         }
     }

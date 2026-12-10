@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using Xunit;
 
 namespace AgentStudio.Tests;

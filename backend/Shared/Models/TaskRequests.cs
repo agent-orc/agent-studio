@@ -1,5 +1,3 @@
-using AgentStudio.Registry;
-
 namespace AgentStudio.Shared;
 
 /// <summary>
@@ -197,7 +195,7 @@ public record OperatorReissueInstructions
 }
 
 /// <summary>
-/// Result of a <see cref="AgentStudio.Tasks.TaskStateMachine.MoveJob"/>
+/// Result of a <c>TaskStateMachine.MoveJob</c>
 /// call. <paramref name="NewFolderPath"/> is populated only on
 /// <see cref="MoveJobStatus.Success"/> and carries the absolute path of the
 /// post-move job folder. Callers that want to write into the moved folder
@@ -208,9 +206,9 @@ public record OperatorReissueInstructions
 public record MoveJobOutcome(MoveJobStatus Status, string? Message = null, string? NewFolderPath = null)
 {
     /// <summary>The batch named by an <see cref="MoveJobStatus.ActiveBatchMember"/> refusal.</summary>
-    public AgentStudio.Gates.ActiveBatchMembership? ActiveBatch { get; init; }
+    public AgentStudio.Shared.ActiveBatchMembership? ActiveBatch { get; init; }
     /// <summary>The exact content evidence that refused completion, including concern provenance.</summary>
-    public AgentStudio.Tasks.CompletionContentFacts? ContentReview { get; init; }
+    public AgentStudio.Shared.CompletionContentFacts? ContentReview { get; init; }
     public string? UncoveredPublication { get; init; }
 }
 

@@ -271,7 +271,7 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
                     await pilot.TickAsync(CancellationToken.None);
                     await pilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None);
                 }
-                catch (Exception ex) when (crash.Crashed) { AgentStudio.Diagnostics.SilentCatch.Note(ex, "dead host"); }
+                catch (Exception ex) when (crash.Crashed) { AgentStudio.Shared.SilentCatch.Note(ex, "dead host"); }
             }
             finally { BatchGateDurableWrites.ObserverForTesting = null; }
             Assert.True(crash.Crashed);
@@ -428,7 +428,7 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
                 }
                 catch (Exception ex) when (writes.Crashed && IsSimulatedDeath(ex))
                 {
-                    AgentStudio.Diagnostics.SilentCatch.Note(ex, "The modelled host died");
+                    AgentStudio.Shared.SilentCatch.Note(ex, "The modelled host died");
                 }
 
                 // A faulted flight may return before its exit continuation does.
@@ -441,7 +441,7 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
                     try { await exits; }
                     catch (Exception ex) when (IsSimulatedDeath(ex))
                     {
-                        AgentStudio.Diagnostics.SilentCatch.Note(ex, "A flight of the modelled host died");
+                        AgentStudio.Shared.SilentCatch.Note(ex, "A flight of the modelled host died");
                     }
                     break;
                 }

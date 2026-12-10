@@ -2620,6 +2620,52 @@ bytes and credentials. Studio withholds the response when audit persistence
 fails. See the [deploy host API contract](../../system/contracts/deploy-host-api.md#ssh-certificate-issuance)
 and [SSH target setup](../setup/networked-deploy.md#ssh-deploy-certificates).
 
+### Model API workload identity (WI-6)
+
+Studio-managed remote coding claims include `runSpec.federatedProviderAuth: true`
+when the resolved provider has a project target configured with
+`AttemptAuthMode: federated`. An omitted flag retains the host API-key or
+subscription login path. Federated claims require an enrolled Runner and a
+fresh `provider-federation:api` capability advertisement. This configuration is
+for API-billed organisations. The host can keep its existing credentials
+for other projects during migration.
+
+`POST /api/runner/workload-identity/provider/{provider}` accepts a Runner
+bearer and `{ workload: { kind, taskKey, attemptId, leaseId } }`. Supply
+`anthropic` or `openai` as the provider. Studio selects the target from the
+live attempt's project. The no-store response contains `mode: default`
+when the project has no federated target for that provider. A federated
+response contains `mode: federated`, `target`, `audience`,
+`lifetimeSeconds` and the configured public provider IDs or HTTPS endpoint
+metadata. A malformed, ambiguous or disabled federation configuration
+returns 503 `provider-federation-unconfigured`. A mismatched or ended lease
+returns the WI-2 lease refusal with HTTP 403. The Runner uses the returned
+`target` and `audience` with that same workload on the existing WI-2
+`/api/runner/workload-identity/token` route. Federated targets require a live
+attempt from the configured project. Every successful issue has a fresh
+`jti` and a ten-minute lifetime. The existing deploy probe remains available
+for targets used in the deploy flow.
+
+The Linux Runner uses a private attempt directory on verified tmpfs for
+the CLI home and identity delivery. It supplies Claude Code's native
+federation with a fresh assertion on each token-file read and gives its
+credential cache a read-only directory. Codex calls a
+Runner helper over an attempt-local socket. The Runner requests and stages
+a fresh assertion before exchanging it, then deletes the assertion file
+and returns the provider credential directly to the helper. Anthropic
+uses the RFC 7523 JWT bearer grant. OpenAI Platform requires the RFC 8693
+exchange grant. Studio never returns a provider access token. The daemon
+ends issuance on lease loss, and provider access already issued expires at
+the provider. The default provider lifetime is ten minutes and the
+supported maximum is one hour. The provider must enforce its configured
+lifetime. The OpenAI helper refuses tokens reporting a longer lifetime.
+
+The Runner logs the attempt's mode, CLI and names of removed inherited
+credential variables. Federated attempts use an empty CLI home and bypass
+host credential links and copied settings. The default login inventory
+and host credential probes retain their existing purpose. See the
+[provider setup guide](../setup/networked-deploy.md#federate-model-api-access-for-coding-attempts).
+
 ### Host identity with mutual TLS (WI-7)
 
 Networked Studio and authenticated standalone Task Server installations can

@@ -1,6 +1,6 @@
 using AgentStudio.Projection;
 using AgentStudio.Diagnostics;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 
 using Xunit;
 

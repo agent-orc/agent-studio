@@ -1091,7 +1091,7 @@ public static partial class TaskCrudEndpoints
             TaskMutationService mutations,
             AgentStudio.Registry.ProjectRegistry projects,
             AgentStudio.Registry.ComponentRoutingService routing,
-            AgentStudio.Areas.AreaRegistryService areas,
+            AgentStudio.Tags.AreaRegistryService areas,
             ModelRoutingPolicyRegistry modelRouting,
             IModelRoutingModeProvider routingMode,
             CliRouter cliRouter,
@@ -1483,7 +1483,7 @@ public static partial class TaskCrudEndpoints
         // card - and platform stamps keep using the merge-add writer.
         group.MapPut("/{jobId}/tags", (string jobId, string? project, string? watchPath, SetJobTagsRequest req,
             TaskMutationService mutations, TaskScannerService scanner,
-            AgentStudio.Areas.AreaRegistryService areas,
+            AgentStudio.Tags.AreaRegistryService areas,
             AgentStudio.Registry.ProjectRegistry projects) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
@@ -1831,7 +1831,7 @@ public static partial class TaskCrudEndpoints
         TaskMutationService mutations,
         AgentStudio.Registry.ProjectRegistry projects,
         AgentStudio.Registry.ComponentRoutingService routing,
-        AgentStudio.Areas.AreaRegistryService areas,
+        AgentStudio.Tags.AreaRegistryService areas,
         ModelRoutingPolicyRegistry modelRouting,
         IModelRoutingModeProvider routingMode,
         CliRouter cliRouter,

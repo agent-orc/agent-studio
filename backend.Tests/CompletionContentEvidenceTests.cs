@@ -435,12 +435,12 @@ public sealed class CompletionContentEvidenceTests : IDisposable
         Assert.Equal(original, File.ReadAllText(path));
     }
 
-    private sealed class ReplacingFindingWriter(string findingPath) : AgentStudio.Persistence.IAtomicJsonFileWriter
+    private sealed class ReplacingFindingWriter(string findingPath) : AgentStudio.Infrastructure.Persistence.IAtomicJsonFileWriter
     {
         public void Write(string path, string content) => ReplaceExisting(path, content);
         public void ReplaceExisting(string path, string content)
         {
-            new AgentStudio.Persistence.AtomicJsonFileWriter().ReplaceExisting(path, content);
+            new AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter().ReplaceExisting(path, content);
             if (Path.GetFileName(path) != CompletionContentEvidence.LocalContextFile) return;
             var finding = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(findingPath))!;
             finding["summary"] = "A replacement concern raised during the write.";
@@ -488,14 +488,14 @@ public sealed class CompletionContentEvidenceTests : IDisposable
     }
 
     private sealed class FailingAdmissionWriter(string failedPath, Exception failure)
-        : AgentStudio.Persistence.IAtomicJsonFileWriter
+        : AgentStudio.Infrastructure.Persistence.IAtomicJsonFileWriter
     {
         public void Write(string path, string content) => ReplaceExisting(path, content);
 
         public void ReplaceExisting(string path, string content)
         {
             if (path == failedPath) throw failure;
-            new AgentStudio.Persistence.AtomicJsonFileWriter().ReplaceExisting(path, content);
+            new AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter().ReplaceExisting(path, content);
         }
     }
 
