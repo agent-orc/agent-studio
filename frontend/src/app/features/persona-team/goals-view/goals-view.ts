@@ -1,5 +1,5 @@
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, afterRenderEffect, computed, effect, ElementRef, inject, input, signal, untracked } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
@@ -15,6 +15,8 @@ import { GoalDocument, GoalList, sortGuardrails, sortOutcomes } from './goals.mo
   templateUrl: './goals-view.html', styleUrl: './goals-view.scss', changeDetection: ChangeDetectionStrategy.OnPush })
 export class GoalsViewComponent {
   readonly projectId = input.required<string>();
+  readonly goalKey = input<string | null>(null);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly workspaces = input<readonly RegistryWorkspaceListItem[]>([]);
   private readonly http = inject(HttpClient);
   private readonly tabs = inject(StudioTabStateService);
@@ -33,6 +35,12 @@ export class GoalsViewComponent {
   private request = 0;
 
   constructor() {
+    afterRenderEffect(() => {
+      const key = this.goalKey();
+      if (key && this.list()) {
+        this.host.nativeElement.querySelector<HTMLElement>(`#goal-title-${CSS.escape(key)}`)?.focus();
+      }
+    });
     effect(() => { const project = this.projectId(); untracked(() => this.load(project)); });
   }
 
@@ -46,6 +54,11 @@ export class GoalsViewComponent {
         this.list.set(null); this.error.set('Goals could not be loaded.'); this.loading.set(false);
       },
     });
+  }
+
+  showInGraph(key: string): void {
+    this.tabs.open({ kind: 'graph', projectName: this.project()?.displayName ?? this.projectName(),
+      options: { focus: `goal:${key}` } });
   }
 
   openDocument(doc: GoalDocument): void {

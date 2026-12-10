@@ -3,10 +3,10 @@ import type { StudioPanelKind, StudioTabKind } from '../../studio-shell.types';
 /**
  * Every item the ActivityBar can mark as active. This is the union of the
  * sidebar-panel kinds (`explorer` … `settings`) and the editor destinations
- * that own their own rail button (`workbenches`). `settings` is shared:
+ * that own their own rail button (`workbenches`, `graph`). `settings` is shared:
  * it is both a sidebar panel and the target of the workspace-settings tab.
  */
-export type StudioActivityItemKey = StudioPanelKind | 'workbenches';
+export type StudioActivityItemKey = StudioPanelKind | 'workbenches' | 'graph';
 
 /**
  * The bug (AGT-2042): the ActivityBar drew its active marker from two
@@ -49,6 +49,8 @@ export function resolveActiveActivityKey(state: {
       return 'activity';
     case 'workbenches':
       return 'workbenches';
+    case 'graph':
+      return 'graph';
     case 'workspace-settings':
       return 'settings';
   }

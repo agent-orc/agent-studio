@@ -1,3 +1,4 @@
+import { FocusGraphComponent } from '../focus-graph/focus-graph.component';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -106,7 +107,7 @@ import { cliColorFor, normalizeStorage } from './studio-shell.utils';
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [NgComponentOutlet, StudioIconComponent, StudioSidebarHeaderComponent, EmptyStateComponent, StudioWelcomeComponent, SectionHeaderComponent, CountBadgeComponent, ListRowComponent, StudioActivityBarComponent, MenuComponent, TooltipDirective, AppTooltipDirective, TaskStatusPopoverDirective, ExplorerWorkspaceTreeComponent, ProjectDetailComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, StudioNavigationHeaderComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, StatusIndicatorComponent, StudioTabOverflowComponent],
+  imports: [NgComponentOutlet, StudioIconComponent, StudioSidebarHeaderComponent, EmptyStateComponent, StudioWelcomeComponent, SectionHeaderComponent, CountBadgeComponent, ListRowComponent, StudioActivityBarComponent, MenuComponent, TooltipDirective, AppTooltipDirective, TaskStatusPopoverDirective, ExplorerWorkspaceTreeComponent, ProjectDetailComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, StudioNavigationHeaderComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, StatusIndicatorComponent, StudioTabOverflowComponent, FocusGraphComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -331,7 +332,7 @@ export class StudioShellComponent {
     const tab = this.activeTab();
     if (!tab) return null;
     if (tab.kind === 'board') return tab.projectName === '__all__' ? null : tab.projectName;
-    if (tab.kind === 'workbenches') return tab.projectName;
+    if (tab.kind === 'workbenches' || tab.kind === 'graph') return tab.projectName;
     return this.currentProjectName();
   });
 
@@ -626,7 +627,7 @@ export class StudioShellComponent {
     const tab = this.activeTab();
     if (!tab) return null;
     if (tab.kind === 'board') return tab.projectName === ALL_PROJECTS_BOARD_NAME ? null : tab.projectName;
-    if (tab.kind === 'workbenches') return tab.projectName;
+    if (tab.kind === 'workbenches' || tab.kind === 'graph') return tab.projectName;
     if (tab.kind === 'hub') return tab.projectName;
     if (tab.kind === 'workbench') return tab.projectName;
     if (tab.kind === 'task') {
@@ -749,7 +750,6 @@ export class StudioShellComponent {
 
   openWorkbenches(projectName: string | null): void {
     this.tabState.open({ kind: 'workbenches', projectName });
-    // Re-clicking Dossiers on the already active tab still takes the marker back.
     this.panelState.noteEditorActivation();
   }
 
@@ -1141,6 +1141,8 @@ export class StudioShellComponent {
         return `${this.magazineLabel(tab)} · Magazine`;
       case 'workbenches':
         return 'Documents';
+      case 'graph':
+        return 'Graph';
       case 'task': {
         const job = this.findJob(tab.taskKey);
         return job?.title || job?.key || job?.id || taskIdFromKey(tab.taskKey);
@@ -1234,6 +1236,7 @@ export class StudioShellComponent {
     if (tab.kind === 'decision-desk') return 'bell';
     if (tab.kind === 'url-preview') return 'link';
     if (tab.kind === 'workbenches') return 'eye';
+    if (tab.kind === 'graph') return 'branch';
     if (tab.kind === 'workbench') return 'eye';
     return null;
   }
@@ -1249,6 +1252,7 @@ export class StudioShellComponent {
     switch (tab.kind) {
       case 'board':
         return tab.projectName === '__all__' ? null : tab.projectName;
+      case 'graph':
       case 'workbenches':
       case 'hub':
       case 'workbench':

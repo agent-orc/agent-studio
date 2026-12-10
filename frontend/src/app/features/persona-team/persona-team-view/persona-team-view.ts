@@ -53,6 +53,7 @@ export class PersonaTeamViewComponent {
   });
   readonly selectedWorkspaces = computed(() => this.workspaces().filter(w => w.id === this.workspaceId()));
   readonly personaId = input<string | null>(null);
+  readonly goalKey = input<string | null>(null);
   readonly requestedWorkspaceId = input<string>();
   readonly issueId = input<string>();
   readonly workspaces = input<readonly RegistryWorkspaceListItem[]>([]);

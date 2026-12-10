@@ -32,6 +32,20 @@ describe('Studio route contract', () => {
     expect(parseStudioRoute(location.hash)).toEqual({ kind: 'decision-desk' });
   });
 
+  it('shares graph focus and filters through a stable project ID', () => {
+    history.replaceState(null, '', '/#/board&filters=type%3Abug');
+    const options = { focus: 'document:restore', depth: '3', metric: 'tokens', types: 'card,decision', owner: 'operations-warden' };
+    const tab: StudioTab = { kind: 'graph', projectName: 'Recovery', options };
+    const route = studioRouteForTab(tab, null, 'PROJ-900');
+    expect(route).toBe('/projects/PROJ-900/graph?focus=document%3Arestore&depth=3&metric=tokens&types=card%2Cdecision&owner=operations-warden');
+    navigateStudioRoute(route!);
+    expect(location.hash).toContain('&filters=type%3Abug');
+    expect(parseStudioRoute(location.hash)).toEqual({ kind: 'graph', projectSlug: 'PROJ-900', options });
+
+    navigateStudioRoute(studioRouteForTab({ ...tab, options: { ...options, depth: '1' } }, null, 'PROJ-900')!);
+    expect(parseStudioRoute(location.hash)).toEqual({ kind: 'graph', projectSlug: 'PROJ-900', options: { ...options, depth: '1' } });
+  });
+
   it('updates dated issue routes and round-trips the return link of a frozen article', () => {
     const fromIssue = { workspaceId: 'ws & review', issueId: 'weekly-2026-11-30' };
     const team = { kind: 'team', personaId: 'magazine', ...fromIssue } as const;

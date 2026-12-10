@@ -299,6 +299,7 @@
 /api/projects/{projectName}/dispatch/overlap-window	free	-	-	-
 /api/projects/{projectName}/dossier-item-references	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/dossiers/{id}	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
+/api/projects/{projectName}/focus-graph	reachable	measured-zero	-	-
 /api/projects/{project}/dispatch/conflicts	free	-	-	-
 /api/projects/{project}/dispatch/forecasts	free	-	-	-
 /api/projects/{project}/dispatch/hub-files	free	-	-	-

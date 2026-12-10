@@ -26,7 +26,7 @@
           <p>Ordered by rank.</p>
         </header>
         @for (goal of guardrails(); track goal.key) {
-          <app-goal-card [goal]="goal" (openDocument)="openDocument($event)" />
+          <app-goal-card [goal]="goal" (openDocument)="openDocument($event)" (showInGraph)="showInGraph($event)" />
         } @empty { <p class="goals__empty">This project has no Guardrails yet.</p> }
       </section>
       <section class="goals__lane" aria-labelledby="goals-outcomes" data-testid="goals-lane-outcomes">
@@ -35,7 +35,7 @@
           <p>Ordered by key.</p>
         </header>
         @for (goal of outcomes(); track goal.key) {
-          <app-goal-card [goal]="goal" (openDocument)="openDocument($event)" />
+          <app-goal-card [goal]="goal" (openDocument)="openDocument($event)" (showInGraph)="showInGraph($event)" />
         } @empty { <p class="goals__empty">This project has no Outcomes yet.</p> }
       </section>
     </div>

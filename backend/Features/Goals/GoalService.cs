@@ -65,8 +65,16 @@ public sealed class GoalService
     {
         var source = _docs.GetWikiSource(projectName);
         if (source == null) return null;
-        var (goals, invalid) = ReadFolder(source.BaseDir);
-        var documents = Documents(projectName);
+        return ListFromSource(projectName, source.BaseDir, Documents(projectName));
+    }
+
+    internal GoalList ListForGraph(string projectName, string root, IReadOnlyList<WorkbenchListItem> documents) =>
+        ListFromSource(projectName, root, Documents(documents));
+
+    private static GoalList ListFromSource(string projectName, string root,
+        IReadOnlyDictionary<string, List<GoalDocumentLink>> documents)
+    {
+        var (goals, invalid) = ReadFolder(root);
         var items = goals.Select(goal => Project(goal, documents)).OrderBy(SortKey).ToList();
         return new GoalList(projectName, Folder, items.Count, items, invalid);
     }
@@ -672,10 +680,13 @@ public sealed class GoalService
         : (1, 0, GoalContracts.KeyNumber(goal.Key));
 
     /// <summary>Dossiers by the goal keys their <c>goals</c> field names.</summary>
-    private IReadOnlyDictionary<string, List<GoalDocumentLink>> Documents(string projectName)
+    private IReadOnlyDictionary<string, List<GoalDocumentLink>> Documents(string projectName) =>
+        Documents(_docs.GetWikiWorkbenchCatalogue(projectName, includeHistory: true)?.Items ?? []);
+
+    private static IReadOnlyDictionary<string, List<GoalDocumentLink>> Documents(IReadOnlyList<WorkbenchListItem> items)
     {
         var result = new Dictionary<string, List<GoalDocumentLink>>(StringComparer.Ordinal);
-        foreach (var item in _docs.GetWikiWorkbenchCatalogue(projectName, includeHistory: true)?.Items ?? [])
+        foreach (var item in items)
         {
             if (!item.Valid) continue;
             foreach (var key in item.Goals)

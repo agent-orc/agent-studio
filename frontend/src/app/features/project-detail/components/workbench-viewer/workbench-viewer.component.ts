@@ -1,3 +1,4 @@
+import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
 import { initialDecisionResponses, reworkRevisionSettled } from './workbench-viewer-decisions';
 import { DocumentDecisionsComponent } from '../document-decisions/document-decisions.component';
 import {
@@ -81,6 +82,7 @@ export class WorkbenchViewerComponent implements OnDestroy {
    */
   readonly documentResolved = output<WorkbenchDocument>();
   private readonly docs = inject(ProjectDocsService);
+  private readonly tabs = inject(StudioTabStateService);
   private readonly http = inject(HttpClient);
   private readonly hub = inject(JobsHubClient);
   private readonly decisionDrafts = inject(WorkbenchDecisionDraftStore);
@@ -101,6 +103,10 @@ export class WorkbenchViewerComponent implements OnDestroy {
     const workbench = this.document()?.workbench;
     return workbench ? [{ workbench, projectName: this.projectName() }] : [];
   });
+  showInGraph(id: string): void {
+    this.tabs.open({ kind: 'graph', projectName: this.projectName(), options: { focus: `document:${id}` } });
+  }
+
   readonly decisionResponses = signal<WorkbenchDecisionResponse[]>([]);
   readonly documenting = signal(false);
   readonly documentationError = signal<string | null>(null);

@@ -1,14 +1,12 @@
+<main class="team-view" [attr.data-testid]="installationRole() ? null : personaId() === 'magazine' ? 'team-magazine-page' : personaId() ? 'persona-page' : 'team-page'">
 @if (installationRole(); as role) {
-  <main class="team-view">
-    <app-installation-team [selected]="role" (selectRole)="openInstallationRole($event)" (back)="open(null)" />
-  </main>
+  <app-installation-team [selected]="role" (selectRole)="openInstallationRole($event)" (back)="open(null)" />
 } @else {
 <ng-template #verification>
   @if (showVerification()) {
     <app-owner-step-up [disabled]="!!busy()" (verified)="verificationCompleted()" />
   }
 </ng-template>
-<main class="team-view" [attr.data-testid]="personaId() === 'magazine' ? 'team-magazine-page' : personaId() ? 'persona-page' : 'team-page'">
   <header class="team-header">
     <div>
       @if (personaId()) { <button type="button" class="team-link" (click)="open(null)">← Team</button> }
@@ -51,7 +49,7 @@
     <app-guardian-review [projects]="guardianProjects()" />
   } @else if (dispatchProject(); as project) {
     <app-dispatch-review [workspaces]="workspaces()" [projectId]="project" />
-  } @else if (goalsProject(); as project) { <app-goals-view [workspaces]="workspaces()" [projectId]="project" />
+  } @else if (goalsProject(); as project) { <app-goals-view [workspaces]="workspaces()" [projectId]="project" [goalKey]="goalKey()" />
   } @else if (personaId() === 'magazine') {
     @if (selectedWorkspaces().length) {
       <app-weekly-issue-view [workspaceId]="workspaceId()" [issueId]="issueId()" />
@@ -251,9 +249,8 @@
       @case ('history') { <div class="team-list">@for (event of person.activation?.history ?? []; track $index) { <div class="team-row"><span>{{ event.at | date:'medium' }}</span><strong>{{ event.action }}</strong><span>{{ event.state }}</span></div> } @empty { <p class="team-message">No history yet.</p> }</div> }
     }
   } @else if (!loading()) { <p class="team-message">Persona not found in this workspace.</p> }
-</main>
 }
-
+</main>
 @if (researchPersona(); as persona) {
   <app-persona-report-card [persona]="persona" [workspaceId]="workspaceId()"
     [workspaceName]="selectedWorkspaces()[0]?.displayName ?? workspaceId()"

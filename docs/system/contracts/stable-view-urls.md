@@ -19,6 +19,7 @@ that origin.
 | Project Hub rail | `/#/projects/PROJ-002/<rail-key>` | Project id plus documented rail key |
 | Project Dossier overview | `/#/projects/PROJ-002/workbenches[?<document-view-query>]` | Project id plus optional view state |
 | Project Dossier detail | `/#/projects/PROJ-002/workbenches/<dossier-id>` | Project id plus catalogued Dossier id |
+| Focus graph | `/#/projects/PROJ-002/graph?focus=goal%3AAGT-G1&depth=3` | Project ID plus graph object ID and view options |
 | Project Wiki page | `/#/projects/PROJ-002/wiki?page=concepts%2Foverview.md` | Project id plus repository-relative page path |
 | Project Wiki folder | `/#/projects/PROJ-002/wiki?folder=concepts` | Project id plus repository-relative folder path |
 | Workspace settings home | `/#/workspace/settings` | Global route |
@@ -52,6 +53,14 @@ Documents opens the list with its existing `dossier` query or session state.
 
 For example, the workspace board filtered to plans and research is
 `/#/workbenches?board=kind%3Dplan%26kind%3Dresearch`.
+
+### Focus graph
+
+Use `/#/graph` to choose a project or `/#/projects/<id>/graph` to open a
+project directly. The graph route carries the focus object, depth, sizing
+metric, filters and overflow page. Encode object IDs and filter values using
+the [focus graph contract](focus-graph.md). The reader also accepts a
+project-name slug for local projects without a registry ID.
 
 ### Project Chat
 

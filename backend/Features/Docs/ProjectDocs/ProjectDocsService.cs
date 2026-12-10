@@ -677,6 +677,22 @@ public class ProjectDocsService
     internal WikiSourceContext? GetWikiSource(string projectName) =>
         _wikiContentCache.GetSnapshot(projectName)?.Source;
 
+    internal (string Root, IReadOnlyList<WorkbenchListItem> Documents)? ReadGraphDocuments(string projectName)
+    {
+        if (_wikiContentCache.TryGetPublished(projectName) is { } snapshot)
+            return (snapshot.Source.BaseDir, snapshot.Workbenches?.Items ?? []);
+
+        var project = FindProject(projectName);
+        var root = ResolveBaseDir(projectName);
+        if (project?.WikiSourceBranch is { Length: > 0 } sourceRef)
+        {
+            // The publication worker owns materialising the configured ref.
+            var published = _publication?.GetPublished(project);
+            root = published?.SourceRef == sourceRef ? published.SnapshotRoot : null;
+        }
+        return root == null ? null : (root, _workbenches?.ReadDescriptorCatalogue(root) ?? []);
+    }
+
     public WorkbenchOverview GetWikiWorkbenchOverview(
         IEnumerable<string> projectNames,
         string? projectName = null)
