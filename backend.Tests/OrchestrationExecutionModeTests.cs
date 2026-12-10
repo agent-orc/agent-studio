@@ -62,9 +62,9 @@ public sealed class OrchestrationExecutionModeTests
             MonolithTransitionSwitch.For(configuration, service));
 
         var root = RepositoryRoot.Find();
-        var program = File.ReadAllText(Path.Combine(root, "backend/Host/Program.cs"));
+        var registration = File.ReadAllText(Path.Combine(root, "backend/Features/Supervisor/SupervisorRegistration.cs"));
         var source = File.ReadAllText(Path.Combine(root, $"backend/Features/Supervisor/{service}.cs"));
-        Assert.Contains($"AddHostedService<{service}>()", program);
+        Assert.Contains($"AddHostedService<{service}>()", registration);
         Assert.Contains(decisionCall, source);
         Assert.DoesNotContain("MonolithTransitionSwitch.For", source);
     }
