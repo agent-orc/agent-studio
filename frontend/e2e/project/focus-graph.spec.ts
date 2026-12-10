@@ -46,7 +46,7 @@ const node = (id: string, type: GraphNode['type'], title: string, init: Partial<
 const nodes = [
   node(northStar, 'document', 'North Star'),
   node(published, 'report', 'Operations warden report', { reportPersona: 'operations-warden' }),
-  node(plan, 'document', drill.title, { key: drill.key, kind: 'plan', stateLabel: 'In delivery', totalCards: 4, completedCards: 2, value: 178_672, partial: true }),
+  node(plan, 'document', drill.title, { key: drill.key, kind: 'plan', stateLabel: 'In delivery', totalCards: 4, completedCards: 2, plannedCards: 2, openDecisions: 0, assumedDecisions: 1, value: 178_672, partial: true }),
   node(goal, 'guardrail', objective.title, { key: 'REC-G1', state: 'healthy', health: 'Healthy' }),
   node(decision, 'decision', 'Rehearse from a clean host', { key: 'DR-D1', state: 'assumed', value: 144_840, partial: true }),
   node(owner, 'persona', 'Operations warden'),
@@ -56,7 +56,7 @@ const nodes = [
   node(card1, 'card', 'Seed an isolated restore', { key: 'REC-24', state: '6-completed', value: 24_610, section: 'Drill setup', planGroup: 'Rehearse from a clean host' }),
   node(card2, 'card', 'Replay the backup', { key: 'REC-31', state: '6-completed', value: 120_230 }),
   node(card3, 'card', 'Record recovery time', { key: 'REC-43', state: '3-progress', value: 33_832 }),
-  node(draft, 'card', 'Rehearse rollback', { open: drill.id, state: 'planned', stateLabel: 'Planned', planGroup: 'Rehearse from a clean host' }),
+  node(draft, 'card', 'Rehearse rollback', { key: 'DR-4', open: drill.id, state: 'planned', stateLabel: 'Planned', planGroup: 'Rehearse from a clean host' }),
   node(audit, 'card', 'Check the backup age', { key: 'REC-65', state: '2-ready' }),
   node(empty, 'document', 'On-call checklist', { key: 'REC-W10', stateLabel: 'Draft' }),
 ];
@@ -109,7 +109,8 @@ const facets = {
   owners: [{ value: 'operations-warden', label: 'Operations warden' }],
 };
 
-async function mockStudio(page: Page) {
+async function mockStudio(page: Page, referenceFixtures = false) {
+  const sentReferences: { id: string; role: string; ts: string; text: string }[] = [];
   await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill({ json: {
     negotiateVersion: 1, connectionId: 'focus-graph', connectionToken: 'focus-graph',
     availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }],
@@ -175,12 +176,46 @@ async function mockStudio(page: Page) {
     if (path.endsWith('/runner/status')) return json({ projects: {} });
     if (path.endsWith('/pending')) return json({ pending: [] });
     if (path.includes('/tasks/archive')) return json({ items: [], total: 0 });
+    if (referenceFixtures && path.endsWith('/deploy/lanes')) return json({ lanes: [] });
+    if (referenceFixtures && path.endsWith('/orchestrator-chat')) {
+      if (route.request().method() === 'POST') {
+        const payload = route.request().postDataJSON() as { text: string };
+        sentReferences.push({ id: 'sent-reference', role: 'user', ts: '2026-12-01T10:01:00Z', text: payload.text });
+        return json({ project: project.displayName,
+          reply: { id: 'reference-reply', role: 'orchestrator', ts: '2026-12-01T10:01:02Z', text: 'I can review the linked plan.' } });
+      }
+      const mention = '[REC-W8](#/projects/PROJ-900/graph?focus=document%3Arestore-drills&mention=1)';
+      return json({ contextKey: 'project:PROJ-900', project: project.displayName, executionReadiness: { ready: true },
+        turns: [{ id: 'existing-reference', role: 'user', ts: stamp, text: `Can you review ${mention}?` }, ...sentReferences] });
+    }
+    function boardCard(id: string, key: string, title: string, state: string, entryPath?: string) {
+      return {
+        id, taskKey: `${project.storageLocation}::${id}`, key, title, state, createdAt: stamp, lastActivity: stamp,
+        projectName: project.displayName, watchPath: project.storageLocation, tags: [], commits: [],
+        folderPath: `${project.storageLocation}/${state}/${id}`, summary: title + '.',
+        ...(entryPath ? { dossier: { path: entryPath } } : {}),
+      };
+    }
     if (path.endsWith('/board') || path.endsWith('/grouped')) return json({
-      backlog: [], preparation: [], orchestratorPrep: [], ready: [], progress: [], failedPickup: [],
-      codeNotComplete: [], autoReview: [], humanReview: [], escalated: [], review: [], completed: [], archive: [],
+      backlog: [], preparation: [], orchestratorPrep: [],
+      ready: referenceFixtures ? [
+        boardCard('restore-a', 'REC-24', 'Seed an isolated restore', '2-ready', drill.entryPath),
+        boardCard('backup-a', 'REC-65', 'Check the backup age', '2-ready'),
+        boardCard('restore-b', 'REC-31', 'Replay the backup', '2-ready', drill.entryPath),
+      ] : [],
+      progress: referenceFixtures ? [
+        boardCard('restore-c', 'REC-43', 'Record recovery time', '3-progress', drill.entryPath),
+      ] : [],
+      failedPickup: [], codeNotComplete: [], autoReview: [], humanReview: [], escalated: [], review: [], completed: [], archive: [],
     });
     if (!path.endsWith('/focus-graph')) return route.continue();
     const query = url.searchParams;
+    if (referenceFixtures && query.get('mentions') === 'true') {
+      const search = (query.get('q') ?? '').toLowerCase();
+      return json({ ...panelResponse(project.displayName, plan, query), focus: null, edges: [],
+        nodes: nodes.filter(item => [plan, goal, decision, report, draft].includes(item.id)
+          && [item.title, item.key].some(value => value?.toLowerCase().includes(search))) });
+    }
     if (query.get('focus') === 'card:missing') return route.fulfill({ status: 404, json: { error: 'Missing' } });
     const center = query.get('focus') ?? plan;
     if (query.get('lineage') === 'true' || query.has('relations')) return json(panelResponse(project.displayName, center, query));
@@ -426,4 +461,102 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await api(`/api/tasks/${encodeURIComponent(job.id)}?watchPath=${encodeURIComponent(watch.path)}`, { method: 'DELETE' });
     }
   });
+}
+
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`board references and chat picker at ${viewport.width}px in ${theme}`, async ({ page }, testInfo) => {
+      await page.setViewportSize(viewport);
+      await mockStudio(page, true);
+      await page.addInitScript(() => localStorage.setItem('atp.studio.openProjectChatOnEntry.v1', '0'));
+      const errors: string[] = [];
+      page.on('pageerror', error => errors.push(error.message));
+      let previews = 0;
+      page.on('request', request => {
+        const url = new URL(request.url());
+        if (url.pathname.endsWith('/focus-graph') && url.searchParams.get('focus') === plan) previews++;
+      });
+      const evidence = process.env['JOB_RESULTS_DIR'] ?? testInfo.outputPath('references');
+      mkdirSync(evidence, { recursive: true });
+      const capture = (name: string) => page.screenshot({ path: join(evidence, `${name}-${viewport.width}-${theme}.png`) });
+
+      await page.goto('/#/projects/recovery/board');
+      await setTheme(page, theme);
+      const board = page.getByTestId('studio-board');
+      const laneSelect = page.getByRole('combobox', { name: 'Board lane' });
+      if (viewport.width === 390) await laneSelect.selectOption('2-ready');
+      const card = (title: string) => board.getByTestId('task-card').filter({ has: page.getByTestId('task-card-open').filter({ hasText: title }) });
+      const first = card('Seed an isolated restore');
+      const second = card('Replay the backup');
+      const unrelated = card('Check the backup age');
+      const chip = first.getByTestId('task-card-dossier-link');
+
+      await first.getByTestId('task-card-summary').click();
+      await expect(first).toHaveAttribute('data-document-highlight', 'match');
+      await expect(second).toHaveAttribute('data-document-highlight', 'match');
+      await expect(unrelated).toHaveAttribute('data-document-highlight', 'dimmed');
+      if (viewport.width > 390) await expect(card('Record recovery time')).toHaveAttribute('data-document-highlight', 'match');
+      const summary = page.getByTestId('board-document-summary');
+      await expect(summary).toContainText('3 cards here');
+      await expect(summary).toContainText('2 Ready');
+      await expect(summary).toContainText('1 In Progress');
+      await expect(summary).toContainText('Operations warden');
+      await expect(summary).toContainText('The service stays recoverable');
+      await capture('board-document-highlight');
+      await chip.click();
+      await expect(summary).toBeHidden();
+      await chip.click();
+      await expect(chip).toHaveAttribute('aria-pressed', 'true');
+      await page.keyboard.press('Escape');
+      await expect(summary).toBeHidden();
+
+      const chatToggle = page.getByTestId('studio-titlebar-chat');
+      if (await chatToggle.isVisible()) await chatToggle.click();
+      else {
+        await page.getByRole('button', { name: 'More navigation' }).click();
+        await page.getByRole('menuitem', { name: 'Project chat' }).click();
+      }
+      const sheet = page.getByTestId('orch-side-sheet');
+      const conversation = sheet.getByTestId('orchestrator-conversation');
+      const persisted = conversation.getByTestId('graph-mention-chip');
+      await expect(persisted).toHaveText('REC-W8');
+      await persisted.focus();
+      const preview = page.getByTestId('graph-reference-preview');
+      await expect(preview).toContainText('Restore drills');
+      await expect(preview).toContainText('Plan · In delivery');
+      await expect(preview).toContainText('Operations warden');
+      await expect(preview).toContainText('The service stays recoverable');
+      await expect(preview).toContainText('Planned cards2');
+      await expect(preview).toContainText('Cards done2 of 4');
+      await expect(preview).toContainText('0 open · 1 assumed');
+      await expect(preview).toContainText('Dec 1, 2026');
+      expect(previews).toBe(1);
+      await capture('chat-reference-preview');
+
+      const editor = sheet.getByTestId('chat-input');
+      const picker = page.getByTestId('graph-mention-picker');
+      await editor.fill('#');
+      await expect(picker.getByRole('group', { name: 'Planned card' })).toContainText('Rehearse rollback');
+      await expect(picker.getByRole('group', { name: 'Decision', exact: true })).toContainText('Rehearse from a clean host');
+      await capture('chat-reference-picker');
+      await editor.fill('Review #recoverable');
+      await expect(picker.getByRole('option')).toHaveCount(1);
+      await expect(picker.getByRole('option')).toContainText('REC-G1');
+      await editor.fill('Review #REC-W8');
+      await expect(picker.getByRole('option')).toHaveText('Restore drillsREC-W8');
+      await editor.press('Enter');
+      await expect(picker).toBeHidden();
+      await expect(editor).toHaveValue(/^Review \[REC-W8\]\(#\/projects\/PROJ-900\/graph\?/);
+      const drafted = sheet.getByTestId('graph-mention-chip').filter({ hasText: 'REC-W8' }).last();
+      await expect(drafted).toHaveAttribute('href', /\/workbenches\/restore-drills$/);
+      await drafted.hover();
+      await expect(preview).toContainText('Restore drills');
+      expect(previews).toBe(1);
+      const submitted = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/orchestrator-chat'));
+      await editor.press('Control+Enter');
+      expect((await submitted).postDataJSON().text).toContain('mention=1');
+      await expect(conversation.getByTestId('graph-mention-chip')).toHaveCount(2);
+      expect(errors).toEqual([]);
+    });
+  }
 }

@@ -73,12 +73,6 @@ internal sealed class FocusGraphProjection
                     AddEdge(id, other, "superseded by");
 
             AddDocumentCards(project, document, membership.Members(project, document), cardsByKey);
-            if (Rollups.TryGetValue(id, out var members))
-                Nodes[id] = Nodes[id] with
-                {
-                    CompletedCards = members.Count(card => Cards.GetValueOrDefault(card)?.State is TaskStates.Completed or TaskStates.Archive),
-                    TotalCards = members.Count,
-                };
         }
         NorthStar = Nodes.GetValueOrDefault("document:nordstern");
         foreach (var task in Cards.Values)
@@ -96,6 +90,27 @@ internal sealed class FocusGraphProjection
         }
         AddReports(projectId, documents, reports, personas);
         Edges.RemoveWhere(edge => !Nodes.ContainsKey(edge.From) || !Nodes.ContainsKey(edge.To));
+        AddPreviewCounts();
+    }
+
+    private void AddPreviewCounts()
+    {
+        var decisions = Edges.Where(edge => edge.Label == "contains" && Nodes[edge.To].Type == "decision")
+            .ToLookup(edge => edge.From, edge => Nodes[edge.To], StringComparer.OrdinalIgnoreCase);
+        foreach (var id in Nodes.Keys.ToArray())
+        {
+            var node = Nodes[id];
+            if (node.Type is not ("document" or "decision")) continue;
+            var members = Rollups.TryGetValue(id, out var rollup) ? rollup : [];
+            Nodes[id] = node with
+            {
+                CompletedCards = members.Count(card => Cards.GetValueOrDefault(card)?.State is TaskStates.Completed or TaskStates.Archive),
+                TotalCards = members.Count,
+                PlannedCards = members.Count(card => Nodes[card].PlanGroup != null),
+                OpenDecisions = node.Type == "document" ? decisions[id].Count(decision => decision.State == "open") : null,
+                AssumedDecisions = node.Type == "document" ? decisions[id].Count(decision => decision.State == "assumed") : null,
+            };
+        }
     }
 
     private void AddDocumentCards(string project, WorkbenchListItem document, IReadOnlyList<DossierMember> members,
@@ -125,8 +140,16 @@ internal sealed class FocusGraphProjection
             foreach (var goal in decision.GoalCriteria)
                 AddEdge(id, GoalId(goal), "uses as criterion");
         }
+        foreach (var alias in (document.DecisionEntries ?? []).Where(decision => decision.DecisionId != null)
+            .GroupBy(decision => decision.DecisionId!, StringComparer.OrdinalIgnoreCase))
+        {
+            var aliasId = $"decision:{document.Id}:{alias.Key}";
+            if (!Nodes.ContainsKey(aliasId) && alias.Take(2).ToArray() is [var decision])
+                Aliases.TryAdd(aliasId, $"decision:{document.Id}:{decision.Id}");
+        }
         foreach (var response in document.RecordedResponses)
-            Decision(response.DecisionId, response.DecisionId, document.DecisionStage);
+            if (decisions.GetValueOrDefault(response.DecisionId) is null)
+                Decision(response.DecisionId, response.DecisionId, document.DecisionStage);
 
         void LinkCard(string id, string? decision)
         {
@@ -154,6 +177,7 @@ internal sealed class FocusGraphProjection
                 Owner = doc.Owner,
                 Areas = (node.Areas ?? []).Concat(doc.Areas ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
                 Section = task.Dossier?.Section ?? draft?.Section,
+                PlannedKey = draft?.Id ?? node.PlannedKey,
                 PlanGroup = draft is null ? node.PlanGroup : PlanGroup(draft, decision, task.Dossier?.Section),
             };
         }

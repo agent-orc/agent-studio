@@ -1,3 +1,4 @@
+import { GraphPreviewDirective } from '../references/graph-preview/graph-preview';
 import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
 import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
@@ -8,7 +9,7 @@ import { panelRelations, relatedGroups } from '../related-groups';
 
 @Component({
   selector: 'app-related-layout',
-  imports: [CountBadgeComponent, DatePipe, NgTemplateOutlet],
+  imports: [CountBadgeComponent, DatePipe, NgTemplateOutlet, GraphPreviewDirective],
   templateUrl: './related-layout.html',
   styleUrl: './related-layout.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

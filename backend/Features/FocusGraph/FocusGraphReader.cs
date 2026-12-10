@@ -36,8 +36,34 @@ internal sealed class FocusGraphReader(ProjectDocsService docs, GoalService goal
         var graph = new FocusGraphProjection(name, documents, goalItems, tasks, personas, areaLabels,
             task => ledgers.TryGetValue(task, out var ledger) ? ledger : ledgers[task] = SpawnedTaskLedger.Read(task.FolderPath),
             published, project?.Id, clock.GetUtcNow().UtcDateTime, ResolvePersona);
+        if (query.Mentions == true) return SearchMentions(name, graph, query);
         var selection = Select(name, graph, query);
         return selection is null ? null : await metrics.MeasureAsync(project?.Id, graph, selection, query, ct);
+    }
+
+    private static GraphNeighbourhood SearchMentions(string project, FocusGraphProjection graph, FocusGraphQuery query)
+    {
+        var search = query.Q?.Trim() ?? "";
+        var matches = graph.Nodes.Values
+            .Where(node => node.Open != null && (node.Type is "document" or "decision" or "outcome" or "guardrail" or "report"
+                || (node.Type == "card" && node.PlanGroup != null)))
+            .Where(node => node.Title.Contains(search, StringComparison.OrdinalIgnoreCase)
+                || node.Key?.Contains(search, StringComparison.OrdinalIgnoreCase) == true
+                || node.PlannedKey?.Contains(search, StringComparison.OrdinalIgnoreCase) == true)
+            .OrderByDescending(node => search.Length > 0 && (Same(node.Key, search) || Same(node.PlannedKey, search)))
+            .ThenByDescending(node => node.Activity)
+            .ThenBy(node => node.Title, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(node => node.Id, StringComparer.Ordinal)
+            .ToArray();
+        // Keep each kind reachable on the initial browse. Search ranks across all kinds.
+        var candidates = search.Length == 0
+            ? matches.GroupBy(node => node.Type == "document" ? node.Kind : node.Type)
+                .SelectMany(group => group.Take(5).Select((node, index) => (node, index)))
+                .OrderBy(item => item.index).Select(item => item.node)
+            : matches.AsEnumerable();
+        var nodes = candidates.Take(query.NodeBudget).ToArray();
+        return new(project, null, nodes, [], Facets(graph), new("none"),
+            query.NodeBudget, matches.Length > nodes.Length, false);
     }
 
     private static GraphNeighbourhood? Select(string project, FocusGraphProjection graph, FocusGraphQuery query)

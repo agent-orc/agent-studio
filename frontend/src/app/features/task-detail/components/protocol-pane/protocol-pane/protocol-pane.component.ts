@@ -1,3 +1,4 @@
+import { GraphMentionsDirective } from '../../../../focus-graph/references/graph-mention-picker/graph-mention-picker';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -125,7 +126,7 @@ interface InterimSummaryState {
   selector: 'app-protocol-pane',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [
+  imports: [GraphMentionsDirective,
     StatusIndicatorComponent,
     ActivityLogViewComponent,
     PlanStripComponent,

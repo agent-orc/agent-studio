@@ -1,5 +1,5 @@
 <a class="dossier-item-link" [attr.data-testid]="'dossier-item-link'"
    [attr.data-kind]="target().kind" [attr.data-target]="targetLabel()"
    [href]="route()" [attr.aria-label]="ariaLabel()"
-   [appTooltip]="tooltip()" [appTooltipTestId]="'dossier-item-link-tooltip'" [appTooltipDelay]="300"
+   [appGraphPreview]="preview()" previewTestId="dossier-item-link-tooltip"
    (click)="open($event)" (keydown.enter)="$event.stopPropagation()">{{ target().token }}</a>

@@ -1,3 +1,4 @@
+import { GraphMentionsDirective } from '../../../focus-graph/references/graph-mention-picker/graph-mention-picker';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { ChangeDetectionStrategy, Component, HostListener, computed, inject, input, signal } from '@angular/core';
 import { TaskState, type TaskInfo } from '../../../../models/task.model';
@@ -22,7 +23,7 @@ interface Point { x: number; y: number }
 @Component({
   selector: 'app-product-feedback',
   standalone: true,
-  imports: [SegmentedControlComponent],
+  imports: [GraphMentionsDirective,SegmentedControlComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './product-feedback.component.html',
   styleUrl: './product-feedback.component.scss',

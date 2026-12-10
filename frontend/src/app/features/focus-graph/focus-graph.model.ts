@@ -78,6 +78,10 @@ export interface GraphNode {
   totalCards?: number | null;
   reportPersona?: string | null;
   planGroup?: string | null;
+  plannedCards?: number | null;
+  openDecisions?: number | null;
+  assumedDecisions?: number | null;
+  plannedKey?: string | null;
 }
 export interface GraphEdge { from: string; to: string; label: string }
 export interface GraphNeighbourhood {

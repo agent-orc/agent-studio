@@ -21,6 +21,9 @@ internal sealed class FocusGraphQuery
     [FromQuery] public string? Relations { get; init; }
     [FromQuery] public bool? Lineage { get; init; }
 
+    [FromQuery] public bool? Mentions { get; init; }
+    [FromQuery] public string? Q { get; init; }
+
     internal const int MaximumBudget = 120;
     internal int RingCount => Depth ?? 2;
     internal int NodeBudget => Budget ?? MaximumBudget;
@@ -34,14 +37,15 @@ internal sealed class FocusGraphQuery
         && (From is null || Until is null || From <= Until)
         && SizeBy is "none" or "tokens" or "duration" or "cost"
         && (Focus?.Length ?? 0) <= 512 && (Types?.Length ?? 0) <= 160
-        && (Relations?.Length ?? 0) <= 512;
+        && (Relations?.Length ?? 0) <= 512 && (Q?.Length ?? 0) <= 160;
 }
 
 internal sealed record GraphNode(string Id, string Type, string Title, string? Key = null,
     string? State = null, string? StateLabel = null, string? Kind = null, string? Owner = null,
     string[]? Areas = null, DateTime? Activity = null, string? Open = null, string? Section = null,
     int Ring = 0, decimal? Value = null, bool Partial = false, int HiddenCards = 0, int? NextPage = null, int? Rank = null, string? Health = null,
-    int? CompletedCards = null, int? TotalCards = null, string? ReportPersona = null, string? PlanGroup = null)
+    int? CompletedCards = null, int? TotalCards = null, string? ReportPersona = null, string? PlanGroup = null,
+    int? PlannedCards = null, int? OpenDecisions = null, int? AssumedDecisions = null, string? PlannedKey = null)
 {
     internal string? StateScope => Type switch
     {
