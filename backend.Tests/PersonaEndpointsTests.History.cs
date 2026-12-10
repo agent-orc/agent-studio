@@ -31,6 +31,8 @@ public sealed partial class PersonaEndpointsTests
         using var owner = await OwnerClientAsync(factory);
         var activation = await CreateNotePersona(owner, team + "/instances",
             new("reliability-engineer", new(PersonaPlaces.Project, project.Id)));
+        var withoutReport = await CreateNotePersona(owner, team + "/instances",
+            new("quality-lead", new(PersonaPlaces.Project, project.Id)));
         _clock.SetUtcNow(activation.ShadowUntil.AddMinutes(1));
         using var currentOwner = await OwnerClientAsync(factory);
         await ReadOk(currentOwner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
@@ -77,6 +79,24 @@ public sealed partial class PersonaEndpointsTests
         var groundDir = Path.Combine(_workspace, ".metadata", "persona-grounds");
         Directory.CreateDirectory(groundDir);
         await File.WriteAllBytesAsync(Path.Combine(groundDir, claim.ClaimToken + ".json"), body);
+
+        var stubReceipt = admitted with { PersonaId = withoutReport.PersonaId, RoleId = "quality-lead",
+            Key = "overview-stub", State = PersonaOccurrenceStates.Waiting, Reason = "workspace-quota-warning" };
+        reports.SaveStub(workspace, stubReceipt, withoutReport.Descriptor, [], [], now);
+        reports.SaveStub(workspace, stubReceipt with { PersonaId = activation.PersonaId, Key = "newer-stub" },
+            activation.Descriptor, [], [], now);
+        var overview = (await ReadOk(currentOwner.GetAsync(team + "/departments"))).EnumerateArray().ToArray();
+        Assert.Equal(2, overview.Length);
+        var row = Assert.Single(overview, entry => entry.GetProperty("instanceId").GetString() == activation.InstanceId);
+        Assert.Equal(project.Id, row.GetProperty("projectId").GetString());
+        Assert.Equal(now, row.GetProperty("lastRunAtUtc").GetDateTime());
+        Assert.Equal("base-rhythm", row.GetProperty("nextWake").GetProperty("cause").GetString());
+        Assert.Equal("good", row.GetProperty("report").GetProperty("status").GetString());
+        Assert.Equal(3, row.GetProperty("report").GetProperty("figures").GetArrayLength());
+        var empty = Assert.Single(overview, entry => entry.GetProperty("instanceId").GetString() == withoutReport.InstanceId);
+        Assert.Equal(JsonValueKind.Null, empty.GetProperty("report").ValueKind);
+        Assert.Equal(JsonValueKind.Null, empty.GetProperty("lastRunAtUtc").ValueKind);
+        Assert.Equal("workspace-quota-warning", empty.GetProperty("stubReason").GetString());
 
         var query = new PersonaHistoryQuery("Latency", null, start, clockNow);
         var request = new PersonaLeaseHistoryRequest(runner.Runner.Id, workspace, claim.Key, claim.ClaimToken!, query);

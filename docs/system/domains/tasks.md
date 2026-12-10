@@ -2686,6 +2686,30 @@ records the Owner's decisions for PT-14.
   accepted importance with a 90-day half-life. Rank is eligibility for Owner
   review only and never changes grants or allowances.
 
+### Departments overview
+
+Open **Departments** from Team at `#/workspace/team/departments` to see the
+projects across the workspaces you can read. Each project lists its department
+personas. The row opens the latest department report and its figure history.
+The view starts with 90 days of history and offers 30 and 365 days. The view
+reads the existing series API once per figure, with inclusive UTC bounds and
+its default raw granularity. Shadow reports can appear as the latest report.
+The series still contains published samples only.
+
+`GET /api/workspaces/{id}/personas/departments` requires workspace read access.
+It takes only the workspace ID. An unknown workspace returns 404. The response
+is an array with one row per project persona whose role uses the department
+report template, including personas with no report. A workspace without
+departments returns an empty array. Each row has `projectId` for grouping,
+`instanceId` for the [series request](#persona-figure-series), and `name` for
+display. `report` is the latest published or shadow report with department
+status and figures, or null. Earlier report formats stay readable through
+the reports feed. When `report` is null, `stubReason` is the reason from the
+most recent admission stub, if present. `lastRunAtUtc` is the most recent
+recorded lease claim time, or null. A stub is a no-call receipt and does not
+count as a run. `nextWake` uses the sheet contract above, including the same
+cause values and null for an unscheduled persona.
+
 ### Persona figure series
 
 `GET /api/workspaces/{id}/personas/instances/{instanceId}/series` requires

@@ -63,6 +63,11 @@ public static class PersonaEndpoints
                 catch (ArgumentException ex) { return Results.BadRequest(new { error = "invalid-persona-item-decision", message = ex.Message }); }
                 catch (PersonaDecisionConflictException ex) { return Results.Conflict(new { error = ex.Code, message = ex.Message }); }
             })).RequirePermission(IamPermissions.WorkspaceAdminister);
+        personas.MapGet("/departments", (string id, PersonaActivationStore activations, PersonaReportStore reports,
+            PersonaSchedulingService scheduling, WorkspaceSettingsService settings, TimeProvider time) =>
+            AccessSecurityEndpoints.Execute(() => Results.Ok(
+                DepartmentOverview.Read(id, activations, reports, scheduling, settings, time.GetUtcNow().UtcDateTime))))
+            .RequirePermission(IamPermissions.WorkspaceRead);
         personas.MapGet("/reports", (string id, PersonaReportStore reports) => Results.Ok(reports.List(id)))
             .RequirePermission(IamPermissions.WorkspaceRead);
         personas.MapGet("/reports/ratings", (string id, PersonaReportRatingStore ratings) =>
