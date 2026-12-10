@@ -32,6 +32,17 @@ public sealed class GitPublicationObservationTests(ITestOutputHelper output) : I
 
         var newTip = CommitFile("new-tip.txt", "new integration tip");
         Git("update-ref", "refs/remotes/origin/develop", newTip);
+        // The previous cache invalidated every answer at the new tip and ran
+        // these uncached checks for each delivery.
+        var baselineSpawns = CountGit(() =>
+        {
+            foreach (var delivery in deliveries)
+            {
+                var published = exactCommit ? git.IsAncestor(_root, delivery, newTip)
+                    : git.IsDeliveryPublished(_root, delivery, newTip);
+                Assert.Equal(!exactCommit, published);
+            }
+        });
         var spawns = CountGit(() =>
         {
             foreach (var delivery in deliveries)
@@ -39,7 +50,8 @@ public sealed class GitPublicationObservationTests(ITestOutputHelper output) : I
         });
         Assert.Contains($"cause=tip entries={(exactCommit ? 0 : 200)} gitProcesses={spawns} ",
             Assert.Single(log.Waves));
-        output.WriteLine($"Fast-forward with 200 cached deliveries, exactCommit={exactCommit}, Git processes={spawns}");
+        output.WriteLine($"Fast-forward with 200 cached deliveries, exactCommit={exactCommit}, Git processes={baselineSpawns} before, {spawns} after");
+        Assert.Equal(exactCommit ? 200 : 600, baselineSpawns);
         Assert.Equal(exactCommit ? 2 : 4, spawns);
     }
 
