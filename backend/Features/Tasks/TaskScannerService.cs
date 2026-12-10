@@ -30,6 +30,7 @@ public class TaskScannerService : ITaskScanner
     private readonly IConfiguration _config;
     private readonly ILogger<TaskScannerService> _logger;
     private readonly SummaryGenerationService _summaryService;
+    private readonly PipelineExecutionLog? _pipelineLog;
     private readonly FileGenerationIndex? _fileGenerationIndex;
     private readonly AgentStudio.Registry.ProjectRegistry? _projectRegistry;
 
@@ -111,11 +112,13 @@ public class TaskScannerService : ITaskScanner
         SummaryGenerationService summaryService,
         FileGenerationIndex? fileGenerationIndex = null,
         AgentStudio.Registry.ProjectRegistry? projectRegistry = null,
-        TimeSpan? folderMemoTimestampGranularity = null)
+        TimeSpan? folderMemoTimestampGranularity = null,
+        PipelineExecutionLog? pipelineLog = null)
     {
         _config = config;
         _logger = logger;
         _summaryService = summaryService;
+        _pipelineLog = pipelineLog;
         _fileGenerationIndex = fileGenerationIndex;
         _projectRegistry = projectRegistry;
         _folderMemoTimestampGranularity =
@@ -1902,9 +1905,14 @@ public class TaskScannerService : ITaskScanner
     }
 
     private ParkedBlockerStatus? ReadParkedBlocker(string jobFolder, string state)
-        => ParkedBlockerCatalog.IsParkedLane(state)
-            ? ReadParkedStatus(jobFolder)
+    {
+        if (ParkedBlockerCatalog.IsParkedLane(state) && ReadParkedStatus(jobFolder) is { } parked)
+            return parked;
+        return _pipelineLog is not null && (state == TaskStates.Completed || GateEnvironmentRetryFactsReader.Lanes.Contains(state))
+            ? AgentStudio.Integration.MergeIntoDevelopRunner.ReadRuntimePublicationBlocker(
+                _pipelineLog, jobFolder, state, DateTime.UtcNow)
             : null;
+    }
 
     private NeedsInputStatus? ReadNeedsInput(string jobFolder, string state)
     {

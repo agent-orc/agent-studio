@@ -452,6 +452,26 @@ the reason to stderr and exits 7. A missing card returns exit 5.
   (about three minutes in the 08.12.2026 measurement). On 07.12.2026, one bulk call
   moved 15 cards and interrupted a run and a review.
 
+### Recognise a held publication
+
+Run `studio-op card <card-key>`. A runtime compatibility hold appears in
+`parked=` (or `parkedReason` with `--json`) as a status and its detail. The board
+shows a Parked badge, and card detail shows **Publication held for runtime
+compatibility**. Look for `runtime-compatibility-unavailable`,
+`runtime-compatibility-incompatible` or `runtime-compatibility-changed`.
+
+For unavailable or changed evidence, check the deployed reader records with
+`studio-op get /api/operator/runtime-compatibility/readers`. If Studio reports
+that it needs an absolute artifact directory, follow the
+[runtime catalog runbook](networked-deploy.md#runtime-compatibility-catalog).
+Reviewed deliveries waiting for a catalog resume through the integration queue
+once their readers resolve. A wait that reaches six hours is escalated and can
+be retried with **Retry integration** after the evidence is restored. Deferred
+pushes on Accepted cards are retried by the push backstop. While the catalog
+file is missing, it spaces publication attempts with a delay that doubles
+from 30 seconds to 10 minutes. The backstop checks these cards every 15 seconds,
+and a catalog that appears bypasses the delay on the next check.
+
 ### Current API limits
 
 There is no queue-only option on `continue`: Studio can start a round

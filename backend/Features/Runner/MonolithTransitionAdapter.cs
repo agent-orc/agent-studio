@@ -289,6 +289,8 @@ public static class MonolithTransitionAdapter
         => RuntimeAssetPublicationPolicy.AwaitsCatalog(status);
     public static bool RuntimeCatalogWaitExpired(DateTimeOffset since, DateTimeOffset now)
         => RuntimeAssetPublicationPolicy.CatalogWaitExpired(since, now);
+    public static TimeSpan MissingRuntimeCatalogRetryDelay(int attempts)
+        => RuntimeAssetPublicationPolicy.MissingCatalogRetryDelay(attempts);
     public static bool MayIntegrateLineStop(string? lineStop, string cardId, IReadOnlyList<string> repairs)
         => TestQuarantineLifecyclePolicy.MayIntegrateLineStop(lineStop, cardId, repairs);
     public static ReviewBudgetDecision ReviewBudget(ReviewBudgetFacts facts) => ReviewBudgetPolicy.Decide(facts);

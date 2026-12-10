@@ -15,6 +15,9 @@ public static class RuntimeAssetPublicationPolicy
     public static bool CatalogWaitExpired(DateTimeOffset since, DateTimeOffset now)
         => now - since >= TimeSpan.FromHours(6);
 
+    public static TimeSpan MissingCatalogRetryDelay(int attempts)
+        => TimeSpan.FromSeconds(Math.Min(600, 30 << (Math.Clamp(attempts, 1, 6) - 1)));
+
     public static RuntimeAssetPublicationAction Decide(bool assetsChanged, bool evidenceAvailable,
         bool readersCompatible, bool evidenceCurrent)
         => !assetsChanged ? RuntimeAssetPublicationAction.Publish

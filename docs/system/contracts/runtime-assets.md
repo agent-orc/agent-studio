@@ -108,6 +108,16 @@ the task and task Git detail reads includes the same cause. A pending catalog wa
 also includes the cause in `integration.failure.reason`. Older event records may
 have a null `Reason`.
 
+On delivered cards, the current publication refusal also appears in
+`parkedBlocker` on board and card detail reads, with `blockerType` set to
+`runtime-compatibility` and `reason` containing the refusal status and detail.
+This projection reads the existing push step and requires no card lane move.
+Deferred publication recovery uses the push step to back off while
+`catalog.json` is missing. The wait starts at 30 seconds after a failed push,
+doubles up to 10 minutes. The backstop checks Accepted cards every 15 seconds
+and bypasses the delay once the file exists.
+Reviewed catalog waits use the integration queue's existing six-hour deadline.
+
 ### Operator catalog diagnostics
 
 `GET /api/operator/runtime-compatibility/readers` requires `workspace.operate`.

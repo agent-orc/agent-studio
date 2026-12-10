@@ -3248,6 +3248,15 @@ public sealed partial class MergeIntoDevelopRunner
             summary = releaseWarning;
         }
         var failure = AcceptedIntegrationFailurePolicy.Classify(status, verdict, reason, summary);
+        var previousPush = pipelineRecord.Steps.LastOrDefault(
+            step => step.StepId == PipelineCatalogue.MergeIntoDevelopPushStepId);
+        var merge = pipelineRecord.Steps.LastOrDefault(
+            step => step.StepId == PipelineCatalogue.MergeIntoDevelopStepId);
+        var missingCatalogAttempts = !result.Success && result.Status == RuntimeAssetPublicationPolicy.EvidenceUnavailable
+            && !_git.RuntimeCatalogFileExists()
+            ? Math.Clamp((merge?.CompletedAt <= previousPush?.CompletedAt
+                ? previousPush?.MissingRuntimeCatalogAttempts : null) ?? 0, 0, 5) + 1
+            : (int?)null;
 
         _pipelineLog.RecordStep(jobFolderPath, new PipelineStepExecution
         {
@@ -3261,7 +3270,11 @@ public sealed partial class MergeIntoDevelopRunner
             VerdictSummary = summary,
             Reason = reason,
             FailureCode = failure?.Code,
+            MissingRuntimeCatalogAttempts = missingCatalogAttempts,
         });
+        if (IsRuntimePublicationBlocker(verdict) || IsRuntimePublicationBlocker(previousPush?.Verdict)
+            || previousPush?.Verdict == RuntimeAssetPublicationPolicy.CatalogWaiting)
+            RefreshRuntimePublicationBlocker(jobFolderPath);
     }
 
     private static (PipelineStepStatus Status, string? Verdict, string? Reason, string? Summary) ProjectPush(
@@ -3326,7 +3339,7 @@ public sealed partial class MergeIntoDevelopRunner
             return (PipelineStepStatus.Failed, result.Status, result.Error ?? ProjectDefinitionIssueText.CompatibilityRecovery, null);
 
         if (result.RuntimeCompatibilityDetail is { } detail)
-            return (PipelineStepStatus.Failed, result.Status, $"Publication failed ({result.Status}); {detail}", null);
+            return (PipelineStepStatus.Failed, result.Status, $"Publication failed ({result.Status}); {detail}", detail);
 
         return (PipelineStepStatus.Failed, "error", $"Push of the integration branch to origin failed ({result.Status}).", result.Error);
     }
