@@ -3139,7 +3139,7 @@ public static class V1ReviewPlaneEndpoints
     /// not carry a merge base is written as-is with a null base, and the gate
     /// then runs in full rather than guessing one.
     /// </summary>
-    private static void WriteReviewVerification(
+    internal static void WriteReviewVerification(
         TaskInfo task,
         ReviewAttemptDto review,
         Contract.ReviewReportRequest request,

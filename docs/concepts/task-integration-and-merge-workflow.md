@@ -265,7 +265,7 @@ The one contention allowance and slow-test evidence are documented in
 [build/test gate recovery](../operations/testing/build-test-gate-flaky-rerun.md#budget-overruns-and-contention-agt-2872).
 
 `GateEnvironmentRetryService`
-(`backend/Features/Pipeline/GateEnvironmentRetry/`) closes that gap.
+(`backend/Features/Gates/GateEnvironmentRetry/`) closes that gap.
 
 - **Eligibility.** `GateEnvironmentRetryPolicy` is a pure matrix. A card
   qualifies when it sits in `4-auto-review`, `5-human-review`, or `5e-escalated`, expects a code
@@ -277,7 +277,12 @@ The one contention allowance and slow-test evidence are documented in
   `ProductFailure` overturned is not a green light. Any other failure code
   belongs to its existing owner: `merge-conflict` to rebase recovery,
   `build-gate-failed` to the operator, `integration-push-blocked` to the push
-  backstop.
+  backstop. Engine dispositions `AcceptAndIntegrate` and `DegradeWithFollowUp`
+  can reuse the matching settlement from the task sidecar or accepted review
+  journal. A degraded delivery also needs its linked follow-up receipt. When an
+  admitted decision has no recoverable settlement, the endpoint returns HTTP
+  `409` with code `review-admission-settlement-unavailable`. Restore the matching
+  settlement from task evidence and submit the same retry for the same card.
 - **Ladder.** Rungs of 5, 15, and 45 minutes. The first rung measures from the
   recorded gate failure, every later rung from the replay that produced the
   current completed failure (or its retry receipt if later). An unfinished review
@@ -296,14 +301,19 @@ The one contention allowance and slow-test evidence are documented in
   durable merge step, so the integration chip, its tooltip, and the Evidence tab
   all name the environment failure the ladder gave up on, together with the
   original gate reason. An `integration_gate_environment_parked` receipt makes
-  the write idempotent across sweeps.
+  the write idempotent across sweeps. After the repair card reaches Completed,
+  either retry path can take a newly affected delivery into custody and reserve
+  one verification replay for it. Its verified pass clears quarantine. A
+  separate delivery's executed pre-develop gate pass also clears quarantine
+  when it ran on the quarantined host after repair completion. This proof works
+  without a waiting delivery and excludes cache hits, shard relocations, and
+  receipts without a recorded host.
 - **Operator action.** `POST /api/tasks/{id}/integration/retry` and the
   **Retry integration** button next to the card's integration badge run the same
   replay with the same semantics: same delivery SHA, reused passed review, no new
-  review round. It ignores the remaining backoff, because an operator asking for
-  it is the signal that the gate host was repaired, and it restarts the bounded
-  ladder, so a parked card recovers its automatic budget instead of parking again
-  on its next fault. An operator replay is not a rung and reports `rung: 0`.
+  review round. It ignores the remaining backoff and restarts the delivery's
+  bounded ladder subject to the host's quarantine and replay budget. An operator
+  replay is outside the automatic ladder and reports `rung: 0`.
   It overrides the ladder's *timing* only: eligibility is decided by the same
   `GateEnvironmentRetryPolicy` evaluation the sweep runs, so a card the policy
   ignores is refused with `409` carrying the policy's reason slug in `code`

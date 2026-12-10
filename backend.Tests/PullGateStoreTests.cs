@@ -116,7 +116,9 @@ public sealed class PullGateStoreTests : IDisposable
             new MemoryStream(Encoding.UTF8.GetBytes("release")));
         store.Complete(host.Id, runId, second.Lease, Result(runId));
         Assert.Equal("release", File.ReadAllText(store.Artifact(runId, "release.zip")!));
-        Assert.Equal(Sha, store.Response(runId)!.Result.ExpectedSha);
+        var completed = store.Response(runId)!.Result;
+        Assert.Equal(Sha, completed.ExpectedSha);
+        Assert.Equal($"pull:{host.Id}/{runId}", completed.Executor);
         Assert.Throws<InvalidOperationException>(() =>
             store.UploadArtifact(host.Id, runId, second.Lease, "late.zip", new MemoryStream()));
         _clock.Advance(TimeSpan.FromMinutes(3));

@@ -146,7 +146,7 @@ public static class IntegrationGateReceipts
     /// It is the durable proof that the lane's gate route ran a gate after a
     /// host fault. Unreadable receipts prove nothing.
     /// </summary>
-    internal static bool PassedSince(string jobFolderPath, string prefix, DateTimeOffset since)
+    internal static bool PassedSince(string jobFolderPath, string prefix, DateTimeOffset since, string? host = null)
     {
         var dir = Path.Combine(jobFolderPath, "post-steps");
         if (!Directory.Exists(dir)) return false;
@@ -163,7 +163,8 @@ public static class IntegrationGateReceipts
                 if (verdictLine is null
                     || !Enum.TryParse<BuildTestGateVerdict>(HeaderValue(verdictLine, "verdict="), true, out var verdict)
                     || verdict is not (BuildTestGateVerdict.Ok or BuildTestGateVerdict.Warn)
-                    || HeaderValue(provenanceLine, "verdictSource=") != nameof(GateVerdictSource.Executed))
+                    || HeaderValue(provenanceLine, "verdictSource=") != nameof(GateVerdictSource.Executed)
+                    || host is not null && !ExecutedOnHost(HeaderValue(provenanceLine, "executor="), host))
                     continue;
                 return true;
             }
@@ -173,6 +174,23 @@ public static class IntegrationGateReceipts
             }
         }
         return false;
+    }
+
+    private static bool ExecutedOnHost(string? executor, string host)
+        => executor?.StartsWith("sharded:", StringComparison.Ordinal) == true
+            ? executor["sharded:".Length..].Split(',').Any(part =>
+                string.Equals(ExecutorHost(part), host, StringComparison.OrdinalIgnoreCase))
+            : string.Equals(ExecutorHost(executor), host, StringComparison.OrdinalIgnoreCase);
+
+    private static string? ExecutorHost(string? executor)
+    {
+        if (executor is null) return null;
+        var separator = executor.IndexOf('/');
+        var transport = executor.IndexOf(':');
+        if (transport < 0 || separator <= transport + 1
+            || executor[..transport] is not ("ssh" or "gate" or "pull"))
+            return null;
+        return executor[(transport + 1)..separator];
     }
 
     /// <summary>Only the latest environment failure may offer a candidate for a fresh gate.</summary>
@@ -355,6 +373,7 @@ public static class IntegrationGateReceipts
             $"expectedSha={result.ExpectedSha ?? "n/a"} testedSha={result.TestedSha ?? "n/a"}\n" +
             $"reason={result.Reason}\n" +
             $"verdictSource={result.VerdictSource} originalRunId={result.GateRunId ?? "n/a"} originalCompletedAtUtc={result.GateCompletedAtUtc?.ToString("O") ?? "n/a"} originalEvidencePathB64={Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(result.OriginEvidencePath ?? ""))} profileDigest={result.GateProfileDigest ?? "n/a"} pipelineDefinitionVersion={result.PipelineDefinitionVersion?.ToString() ?? "n/a"} toolchainIdentity={result.ToolchainIdentity ?? "n/a"}" +
+            (result.Executor is { } executor ? $" executor={executor}" : "") +
             (result.IntegrationGateOwner is { } owner ? $" integrationGateOwner={owner}" : "") + "\n" +
             $"testSelectionAuditDigest={result.TestSelectionAuditDigest ?? "n/a"}\n" +
             $"gateRung={GateRung(result, reuse)}\n" +
