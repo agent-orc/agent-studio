@@ -2986,7 +2986,8 @@ public sealed partial class MergeIntoDevelopRunner
                     "develop",
                     approvedSha,
                     ct,
-                    recordSuccessfulStep: false);
+                    recordSuccessfulStep: false,
+                    deliverySequence: deliverySequence);
                 if (!developPush.Success)
                 {
                     _batchReservations?.MarkPushVerified(project, jobId, approvedSha);
@@ -3023,7 +3024,8 @@ public sealed partial class MergeIntoDevelopRunner
                 watchPath,
                 integrationBranch,
                 approvedSha,
-                ct);
+                ct,
+                deliverySequence: deliverySequence);
             if (pushed.Success && pushed.Status is ("pushed" or "already-remote"))
             {
                 _batchReservations?.MarkPushVerified(project, jobId, approvedSha);
@@ -3051,7 +3053,8 @@ public sealed partial class MergeIntoDevelopRunner
         bool recordSuccessfulStep = true,
         string? expectedOrigin = null,
         string? candidateParent = null,
-        bool reviewedCatalogWait = false)
+        bool reviewedCatalogWait = false,
+        long? deliverySequence = null)
     {
         var startedAt = DateTime.UtcNow;
         var pushTimer = System.Diagnostics.Stopwatch.StartNew();
@@ -3113,12 +3116,14 @@ public sealed partial class MergeIntoDevelopRunner
         if (expectedOrigin is not null && result.Status == "pushed")
             AfterHandoffPushForTesting?.Invoke();
         IntegrationLaneEvents.Append(jobFolderPath, project, jobId, "push-finished",
-            sequence: IntegrationLaneEvents.CurrentSequence ?? IntegrationLaneEvents.PublicationSequence(jobFolderPath, approvedSha),
-            outcome: result.Status, receipt: result.Sha,
+            sequence: deliverySequence ?? IntegrationLaneEvents.CurrentSequence
+                ?? IntegrationLaneEvents.PublicationSequence(jobFolderPath, approvedSha),
+            outcome: result.Status, receipt: result.Sha, reason: result.RuntimeCompatibilityDetail,
             stageDurationsMs: new Dictionary<string, long> { ["push"] = pushTimer.ElapsedMilliseconds });
         _logger.LogInformation(
-            "merge-into-develop-push project={Project} job={JobId} branch={Branch} status={Status} retries={Retries} runtimeReceipt={RuntimeReceipt}",
-            project, jobId, integrationBranch, result.Status, environmentalRetries, result.RuntimeCompatibilityReceipt);
+            "merge-into-develop-push project={Project} job={JobId} branch={Branch} status={Status} retries={Retries} runtimeReceipt={RuntimeReceipt} detail={Detail}",
+            project, jobId, integrationBranch, result.Status, environmentalRetries, result.RuntimeCompatibilityReceipt,
+            result.RuntimeCompatibilityDetail);
         string? releaseWarning = null;
         if (result.Success
             && result.Status is ("pushed" or "already-remote")
@@ -3152,7 +3157,11 @@ public sealed partial class MergeIntoDevelopRunner
         {
             if (!(reviewedCatalogWait && MonolithTransitionAdapter.PublicationAwaitsCatalog(result.Status))
                 && (!result.Success || recordSuccessfulStep || releaseWarning is not null))
+            {
                 RecordPushStep(jobFolderPath, project, jobId, result, startedAt, environmentalRetries, releaseWarning);
+                if (result.RuntimeCompatibilityDetail is not null)
+                    RequestIntegrationProjectionRefresh(project, "runtime-compatibility-refusal");
+            }
         }
         catch (Exception ex) when (expectedOrigin is null)
         { SilentCatch.Note(ex, "MergeIntoDevelopRunner: push-step recording is best-effort"); }
@@ -3175,14 +3184,7 @@ public sealed partial class MergeIntoDevelopRunner
     /// </summary>
     private void RequestImmediateIntegrationFollowUp(string project)
     {
-        try
-        {
-            _gitStateIndex?.RequestRefresh(project, "integration-push");
-        }
-        catch (Exception ex)
-        {
-            SilentCatch.Note(ex, "MergeIntoDevelopRunner: immediate git-state refresh is best-effort");
-        }
+        RequestIntegrationProjectionRefresh(project, "integration-push");
 
         if (_acceptanceRail is null) return;
         _ = Task.Run(async () =>
@@ -3196,6 +3198,18 @@ public sealed partial class MergeIntoDevelopRunner
                 SilentCatch.Note(ex, "MergeIntoDevelopRunner: immediate acceptance-rail pass is best-effort");
             }
         });
+    }
+
+    private void RequestIntegrationProjectionRefresh(string project, string trigger)
+    {
+        try
+        {
+            _gitStateIndex?.RequestRefresh(project, trigger);
+        }
+        catch (Exception ex)
+        {
+            SilentCatch.Note(ex, "MergeIntoDevelopRunner: immediate git-state refresh is best-effort");
+        }
     }
 
     /// <summary>
@@ -3310,6 +3324,9 @@ public sealed partial class MergeIntoDevelopRunner
 
         if (result.Status is AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible or "ci-review-required" or "platform-push-required")
             return (PipelineStepStatus.Failed, result.Status, result.Error ?? ProjectDefinitionIssueText.CompatibilityRecovery, null);
+
+        if (result.RuntimeCompatibilityDetail is { } detail)
+            return (PipelineStepStatus.Failed, result.Status, $"Publication failed ({result.Status}); {detail}", null);
 
         return (PipelineStepStatus.Failed, "error", $"Push of the integration branch to origin failed ({result.Status}).", result.Error);
     }
