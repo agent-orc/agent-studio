@@ -1,3 +1,4 @@
+import { RelatedLayoutComponent } from '../../../focus-graph/related-layout/related-layout';
 import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
 import { initialDecisionResponses, reworkRevisionSettled } from './workbench-viewer-decisions';
 import { DocumentDecisionsComponent } from '../document-decisions/document-decisions.component';
@@ -53,7 +54,7 @@ import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
 @Component({
   selector: 'app-workbench-viewer',
   standalone: true,
-  imports: [
+  imports: [RelatedLayoutComponent,
     PendingButtonDirective,
     StudioIconComponent,
     WorkbenchViewerHeaderComponent,
@@ -71,6 +72,12 @@ import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
 })
 export class WorkbenchViewerComponent implements OnDestroy {
   readonly projectName = input.required<string>();
+  readonly objectFocus = input<string>();
+  readonly decisionFocus = computed(() => {
+    const prefix = `decision:${this.workbenchId()}:`;
+    const focus = this.objectFocus();
+    return focus?.startsWith(prefix) ? focus.slice(prefix.length) : null;
+  });
   readonly workbenchId = input.required<string>();
   readonly openWiki = output<{ relPath: string; reuse: 'replace-current' | 'new' }>();
   /**
@@ -103,6 +110,10 @@ export class WorkbenchViewerComponent implements OnDestroy {
     const workbench = this.document()?.workbench;
     return workbench ? [{ workbench, projectName: this.projectName() }] : [];
   });
+  showDocument(): void {
+    this.tabs.open({ kind: 'workbench', projectName: this.projectName(), workbenchId: this.workbenchId() }, 'replace-current');
+  }
+
   showInGraph(id: string): void {
     this.tabs.open({ kind: 'graph', projectName: this.projectName(), options: { focus: `document:${id}` } });
   }

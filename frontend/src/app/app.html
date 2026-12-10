@@ -334,7 +334,7 @@
               <app-workbench-tab-host
                 mode="viewer"
                 [projectName]="tab.projectName"
-                [workbenchId]="tab.workbenchId"
+                [workbenchId]="tab.workbenchId" [objectFocus]="tab.objectFocus"
                 (openWiki)="onOpenWorkbenchWiki(tab.projectName, $event)" />
               }
             } } }

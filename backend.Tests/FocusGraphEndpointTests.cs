@@ -1,8 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using AgentStudio.Docs;
 using AgentStudio.FocusGraph;
 using AgentStudio.Host;
+using AgentStudio.Personas;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tasks;
@@ -46,7 +48,7 @@ public sealed class FocusGraphEndpointTests : IDisposable
         });
         Write("docs/workbenches/restore/workbench.json", new
         {
-            schemaVersion = 1, id = "restore", title = "Practice recovery", summary = "Restore checks",
+            schemaVersion = 1, id = "restore", key = "GRP-W1", title = "Practice recovery", summary = "Restore checks",
             entrypoint = "index.html", status = "active", kind = "plan", updatedAt = "2026-12-01T00:00:00Z",
             tags = new[] { "observation" }, goals = new[] { "GRP-G1" }, owner = "operations-warden",
             implementationTasks = drafts,
@@ -126,6 +128,73 @@ public sealed class FocusGraphEndpointTests : IDisposable
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
 
+    [Fact]
+    public async Task Page_neighbourhood_returns_ranked_lineage_and_recorded_relations()
+    {
+        Write("docs/goals/GRP-G1.json", new
+        {
+            schemaVersion = 1, key = "GRP-G1", type = "outcome", state = "active", title = "Restore takes an hour",
+            owner = "reliability-engineer", heldAs = "GRP-G2",
+        });
+        Write("docs/workbenches/nordstern/workbench.json", new
+        {
+            schemaVersion = 1, id = "nordstern", key = "GRP-W2", title = "North Star", summary = "Project direction",
+            entrypoint = "index.html", status = "documented", kind = "guide", updatedAt = "2026-12-01T00:00:00Z",
+        });
+        File.WriteAllText(Path.Combine(_root, "docs/workbenches/nordstern/index.html"), "<h1>North Star</h1>");
+        Write("docs/workbenches/restore/workbench.json", new
+        {
+            schemaVersion = 1, id = "restore", key = "GRP-W1", title = "Practice recovery", summary = "Restore checks",
+            entrypoint = "index.html", status = "active", kind = "plan", updatedAt = "2026-12-01T00:00:00Z",
+            goals = new[] { "GRP-G1", "GRP-G2", "GRP-G99" }, owner = "operations-warden",
+            contributors = new[] { "reliability-engineer" },
+            openDecisions = new[] { new { id = "restore-check", title = "Verify restored files", status = "assumed",
+                assumedOption = "checksum", goalCriteria = new[] { "GRP-G2" } } },
+            implementationTasks = new[] { new { title = "First drill", decisionId = "restore-check", id = "first" },
+                new { title = "Second drill", decisionId = "restore-check", id = "second" } },
+        });
+        Write(".orchestrator/jobs/6-completed/first/task.json", new
+        {
+            id = "first", key = "GRP-1", title = "Run the first drill", state = TaskStates.Completed, createdAt = Day,
+            createdBy = TimelineActors.Persona("operations-warden", "test-occurrence"),
+            dossier = new { path = Entry, implementationIndex = 0 },
+            references = new { dependsOn = new[] { "GRP-2" } },
+        });
+        await using var factory = Factory();
+        using var client = await OwnerClient(factory);
+        var project = factory.Services.GetRequiredService<ProjectRegistry>().FindByStorageLocation(Jobs)!;
+        factory.Services.GetRequiredService<PersonaReportStore>().SaveCompleted(project.WorkspaceId,
+            new PersonaReportRecordV1("report-1", "operations-warden", "operations-warden", "run-1", "weekly",
+                "published", "", Day, [], [], [], 0, 0)
+            { InstanceId = "operations-warden", GoalReports = [new(project.Id, "GRP-G2", "healthy", "steady")] });
+
+        var card = await Get(client, $"focus={Card}&depth=1&lineage=true&relations=depends%20on");
+        Assert.Equal(new[] { "document:nordstern", "goal:GRP-G2", Plan, Decision, Card }, card.Lineage!.Select(step => step.Node.Id));
+        Assert.Equal(Goal, Assert.Single(card.Lineage!.Single(step => step.Node.Id == Plan).Alternatives).Id);
+        Assert.Equal(new GraphEdge(Card, "card:GRP-2", "depends on"), Assert.Single(card.Edges));
+        Assert.DoesNotContain(card.Nodes, node => node.Id == Plan);
+
+        var plan = await Get(client, $"focus={Plan}&depth=1&lineage=true");
+        Assert.Contains(new GraphEdge("report:report-1", Plan, "measures its goals"), plan.Edges);
+        Assert.Equal(2, plan.Nodes[0].TotalCards);
+        Assert.Equal(1, plan.Nodes[0].CompletedCards);
+        Assert.All(plan.Nodes.Where(node => node.Type == "card"), node => Assert.Equal("Verify restored files", node.PlanGroup));
+        var promoted = await Get(client, "focus=planned:restore:0&depth=1&lineage=true");
+        Assert.Equal(Card, promoted.Focus);
+        var planned = await Get(client, "focus=planned:restore:1&depth=1&lineage=true");
+        Assert.Equal(Decision, planned.Lineage![^2].Node.Id);
+
+        var goal = await Get(client, "focus=goal:GRP-G2&depth=1&lineage=true");
+        Assert.Contains(new GraphEdge(Decision, "goal:GRP-G2", "uses as criterion"), goal.Edges);
+        Assert.Contains(new GraphEdge("report:report-1", "goal:GRP-G2", "measures"), goal.Edges);
+        var persona = await Get(client, "focus=persona:operations-warden&depth=1&lineage=true");
+        Assert.Contains(persona.Edges, edge => edge is { To: Decision, Label: "awaits confirmation" });
+        Assert.Contains(persona.Edges, edge => edge is { To: Card, Label: "opened" });
+        Assert.Contains(persona.Edges, edge => edge is { To: "report:report-1", Label: "published last" });
+        var unlinked = await Get(client, "focus=card:GRP-2&depth=1&lineage=true");
+        Assert.Equal("card:GRP-2", Assert.Single(unlinked.Lineage!).Node.Id);
+    }
+
     [Theory]
     [InlineData("tokens", 150)]
     [InlineData("cost", 0.125)]
@@ -147,7 +216,7 @@ public sealed class FocusGraphEndpointTests : IDisposable
     private static async Task<GraphNeighbourhood> Get(HttpClient client, string query)
     {
         using var response = await client.GetAsync($"{Route}?{query}");
-        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        Assert.True(response.IsSuccessStatusCode, $"{response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
         return (await response.Content.ReadFromJsonAsync<GraphNeighbourhood>())!;
     }
 
@@ -163,6 +232,7 @@ public sealed class FocusGraphEndpointTests : IDisposable
         var factory = new TestHostFactory().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
+            builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(new FakeTimeProvider(new DateTimeOffset(Day.AddDays(1)))));
             if (useLedger)
                 builder.ConfigureServices(services =>
                 {
@@ -186,6 +256,10 @@ public sealed class FocusGraphEndpointTests : IDisposable
         });
         _ = factory.Server;
         factory.Services.GetRequiredService<ProjectRegistry>().EnsureProjectForStorage(Jobs, "Graph Project", DefaultWorkspace.Id);
+        var source = factory.Services.GetRequiredService<ProjectDocsService>().ReadGraphDocuments("Graph Project");
+        Assert.NotNull(source);
+        Assert.Contains(source.Value.Documents, doc => doc.Id == "restore");
+        Assert.All(source.Value.Documents, doc => Assert.True(doc.Valid, doc.Error));
         return factory;
     }
 

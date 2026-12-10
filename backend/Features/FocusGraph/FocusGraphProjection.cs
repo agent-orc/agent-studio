@@ -12,13 +12,21 @@ internal sealed class FocusGraphProjection
     internal Dictionary<string, TaskInfo> Cards { get; } = new(StringComparer.OrdinalIgnoreCase);
     internal Dictionary<string, HashSet<string>> Rollups { get; } = new(StringComparer.OrdinalIgnoreCase);
     internal HashSet<GraphEdge> Edges { get; } = [];
+    private Dictionary<string, string> Aliases { get; } = new(StringComparer.OrdinalIgnoreCase);
+    internal GraphNode? NorthStar { get; }
     internal Dictionary<string, string> AreaLabels { get; }
+    private readonly Func<string, PersonaActivationV1?> _resolvePersona;
+
+    internal GraphNode? Find(string id) => Nodes.GetValueOrDefault(Aliases.GetValueOrDefault(id) ?? id);
 
     internal FocusGraphProjection(string project, IReadOnlyList<WorkbenchListItem> documents,
         IReadOnlyList<GoalView> goals, IReadOnlyList<TaskInfo> cards, PersonaCatalogue personas,
-        Dictionary<string, string> areaLabels, Func<TaskInfo, IReadOnlyList<SpawnedTaskRecord>> spawns)
+        Dictionary<string, string> areaLabels, Func<TaskInfo, IReadOnlyList<SpawnedTaskRecord>> spawns,
+        IReadOnlyList<PersonaReportRecordV1> reports, string? projectId, DateTime now,
+        Func<string, PersonaActivationV1?> resolvePersona)
     {
         AreaLabels = areaLabels;
+        _resolvePersona = resolvePersona;
         var membership = new DossierMembership(cards, spawns);
         var documentKeys = documents.Where(doc => doc.Key != null)
             .GroupBy(doc => doc.Key!, StringComparer.OrdinalIgnoreCase).Where(group => group.Count() == 1)
@@ -43,7 +51,7 @@ internal sealed class FocusGraphProjection
             var activity = goal.History.LastOrDefault()?.At;
             Nodes[id] = new(id, goal.Type, goal.Title, goal.Key, goal.State, Owner: goal.Owner,
                 Activity: DateTimeOffset.TryParse(activity, out var updated) ? updated.UtcDateTime : null,
-                Open: goal.Key);
+                Open: goal.Key, Rank: goal.Rank, Health: goal.Health);
             AddPersonas(id, goal.Owner, goal.Contributors, personas);
             if (goal.HeldAs != null) AddEdge(id, GoalId(goal.HeldAs), "then held as");
         }
@@ -57,12 +65,36 @@ internal sealed class FocusGraphProjection
                 document.Kind ?? "dossier", document.Owner, Areas(document.Tags), document.UpdatedAtUtc, document.Id);
             AddPersonas(id, document.Owner, document.Contributors, personas);
             foreach (var key in document.Goals) AddEdge(id, GoalId(key), "serves");
+            if (document.Decision is { Outcome: "rework", RevisionTaskKey: { } revision }
+                && Nodes.ContainsKey($"card:{revision}"))
+                AddEdge($"card:{revision}", id, "changes document");
             foreach (var key in document.Review?.SupersededBy ?? [])
                 if (documentKeys.TryGetValue(key, out var other))
                     AddEdge(id, other, "superseded by");
 
             AddDocumentCards(project, document, membership.Members(project, document), cardsByKey);
+            if (Rollups.TryGetValue(id, out var members))
+                Nodes[id] = Nodes[id] with
+                {
+                    CompletedCards = members.Count(card => Cards.GetValueOrDefault(card)?.State is TaskStates.Completed or TaskStates.Archive),
+                    TotalCards = members.Count,
+                };
         }
+        NorthStar = Nodes.GetValueOrDefault("document:nordstern");
+        foreach (var task in Cards.Values)
+        {
+            foreach (var dependency in task.References.DependsOn)
+                if (cardsByKey.TryGetValue(dependency.Key, out var parent))
+                    AddEdge(CardId(task), CardId(parent), "depends on");
+            if (task.CreatedAt >= now.AddDays(-30) && task.CreatedAt <= now
+                && TimelineActors.IsPersona(task.CreatedBy))
+            {
+                var actor = task.CreatedBy.Trim()[TimelineActors.PersonaPrefix.Length..];
+                var session = actor.LastIndexOf("/session:", StringComparison.Ordinal);
+                if (session > 0) AddPersonas(CardId(task), null, [], personas, actor[..session]);
+            }
+        }
+        AddReports(projectId, documents, reports, personas);
         Edges.RemoveWhere(edge => !Nodes.ContainsKey(edge.From) || !Nodes.ContainsKey(edge.To));
     }
 
@@ -80,6 +112,8 @@ internal sealed class FocusGraphProjection
                 Areas: doc.Areas, Activity: doc.Activity, Open: document.Id);
             AddEdge(doc.Id, id, "contains");
             decisions.Add(key, id);
+            if (state == "assumed" && doc.Owner is { Length: > 0 } owner)
+                AddEdge(PersonaId(owner), id, "awaits confirmation");
             return id;
         }
 
@@ -88,6 +122,8 @@ internal sealed class FocusGraphProjection
             var id = Decision(decision.Id, decision.Title, decision.Status);
             if (!string.IsNullOrWhiteSpace(decision.DecisionId))
                 decisions.TryAdd(decision.DecisionId, id);
+            foreach (var goal in decision.GoalCriteria)
+                AddEdge(id, GoalId(goal), "uses as criterion");
         }
         foreach (var response in document.RecordedResponses)
             Decision(response.DecisionId, response.DecisionId, document.DecisionStage);
@@ -102,28 +138,35 @@ internal sealed class FocusGraphProjection
             AddRollup(decisionId, id);
         }
 
+        string PlanGroup(ConceptImplementationTask draft, string? decision, string? section) =>
+            decision is not null && decisions.TryGetValue(decision, out var id)
+                ? Nodes[id].Title : decision ?? section ?? draft.Section ?? "Other planned cards";
+
         void LinkTask(TaskInfo task, ConceptImplementationTask? draft)
         {
             var id = CardId(task);
             if (!Nodes.TryGetValue(id, out var node)) return;
+            var decision = task.Dossier?.Decision ?? draft?.DecisionId;
+            LinkCard(id, decision);
             Nodes[id] = node with
             {
                 Kind = doc.Kind,
                 Owner = doc.Owner,
                 Areas = (node.Areas ?? []).Concat(doc.Areas ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
                 Section = task.Dossier?.Section ?? draft?.Section,
+                PlanGroup = draft is null ? node.PlanGroup : PlanGroup(draft, decision, task.Dossier?.Section),
             };
-            LinkCard(id, task.Dossier?.Decision ?? draft?.DecisionId);
         }
 
-        var promoted = new HashSet<int>();
+        var promoted = new Dictionary<int, string>();
         foreach (var member in members)
         {
             ConceptImplementationTask? draft = null;
             if (member.ImplementationIndex is { } index && index >= 0 && index < document.ImplementationTasks.Count)
             {
                 draft = document.ImplementationTasks[index];
-                promoted.Add(index);
+                if (promoted.TryAdd(index, CardId(member.Task)))
+                    Aliases[$"planned:{document.Id}:{index}"] = CardId(member.Task);
             }
             LinkTask(member.Task, draft);
         }
@@ -138,28 +181,84 @@ internal sealed class FocusGraphProjection
 
         for (var index = 0; index < document.ImplementationTasks.Count; index++)
         {
-            if (promoted.Contains(index)) continue;
+            if (promoted.ContainsKey(index)) continue;
             var draft = document.ImplementationTasks[index];
             var id = $"planned:{document.Id}:{index}";
             Nodes.Add(id, new(id, "card", draft.Title, draft.Id, "planned", "Planned",
                 doc.Kind, doc.Owner, doc.Areas, doc.Activity, document.Id, draft.Section));
             LinkCard(id, draft.DecisionId);
+            Nodes[id] = Nodes[id] with { PlanGroup = PlanGroup(draft, draft.DecisionId, draft.Section) };
+        }
+
+        string DraftId(int index) => promoted.GetValueOrDefault(index) ?? $"planned:{document.Id}:{index}";
+        var byDraftId = document.ImplementationTasks.Select((draft, index) => (draft.Id, Index: index))
+            .Where(item => !string.IsNullOrWhiteSpace(item.Id)).ToLookup(item => item.Id, StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < document.ImplementationTasks.Count; index++)
+        {
+            if (promoted.ContainsKey(index)) continue;
+            var draft = document.ImplementationTasks[index];
+            foreach (var dependency in draft.DependsOn ?? [])
+                if (byDraftId[dependency].Take(2).ToArray() is [{ Index: var parent }])
+                    AddEdge(DraftId(index), DraftId(parent), "depends on");
+            foreach (var dependency in draft.ExternalDependsOn ?? [])
+                if (cardsByKey.TryGetValue(dependency, out var card))
+                    AddEdge(DraftId(index), CardId(card), "depends on");
         }
     }
 
-    private void AddPersonas(string node, string? owner, IEnumerable<string> contributors, PersonaCatalogue personas)
+    private void AddPersonas(string node, string? owner, IEnumerable<string> contributors, PersonaCatalogue personas, string? creator = null)
     {
         void Link(string? persona, string label)
         {
             if (string.IsNullOrWhiteSpace(persona)) return;
-            var id = $"persona:{persona}";
-            Nodes.TryAdd(id, new(id, "persona", personas.Find(persona)?.Descriptor.Title ?? persona, persona, Open: persona));
+            var id = AddPersona(persona, personas);
             AddEdge(id, node, label);
         }
         Link(owner, "owns");
+        Link(creator, "opened");
         foreach (var persona in contributors)
             if (!string.Equals(persona, owner, StringComparison.OrdinalIgnoreCase))
                 Link(persona, "contributes to");
+    }
+
+    private void AddReports(string? projectId, IReadOnlyList<WorkbenchListItem> documents,
+        IReadOnlyList<PersonaReportRecordV1> reports, PersonaCatalogue personas)
+    {
+        if (projectId is null) return;
+        var documentsByGoal = documents.SelectMany(doc => doc.Goals.Select(key => (Key: key, Doc: DocumentId(doc))))
+            .ToLookup(item => item.Key, item => item.Doc, StringComparer.OrdinalIgnoreCase);
+        var latest = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var report in reports.OrderByDescending(row => row.PublishedAtUtc))
+        {
+            var persona = report.InstanceId is { } instance && _resolvePersona(instance) is not null
+                ? instance : report.PersonaId;
+            var personaNode = PersonaId(persona);
+            var id = $"report:{report.Id}";
+            var current = latest.Add(personaNode);
+            var measured = report.GoalReports.Where(row => row.ProjectId == projectId && Nodes.ContainsKey(GoalId(row.Key))).ToArray();
+            if (!current && measured.Length == 0) continue;
+            Nodes[id] = new(id, "report", $"{personas.Find(report.RoleId)?.Descriptor.Title ?? report.RoleId} report",
+                State: report.State, Activity: report.PublishedAtUtc, Open: report.Id, ReportPersona: _resolvePersona(persona)?.InstanceId ?? persona);
+            if (current) AddEdge(AddPersona(persona, personas), id, "published last");
+            foreach (var row in measured)
+            {
+                AddEdge(id, GoalId(row.Key), "measures");
+                foreach (var doc in documentsByGoal[row.Key]) AddEdge(id, doc, "measures its goals");
+            }
+        }
+    }
+
+    private string PersonaId(string reference) => $"persona:{_resolvePersona(reference)?.InstanceId ?? reference}";
+
+    private string AddPersona(string reference, PersonaCatalogue personas)
+    {
+        var instance = _resolvePersona(reference);
+        var open = instance?.InstanceId ?? reference;
+        var id = $"persona:{open}";
+        var title = instance?.DisplayName ?? personas.Find(instance?.RoleId ?? reference)?.Descriptor.Title ?? reference;
+        Nodes.TryAdd(id, new(id, "persona", title, instance?.Handle ?? reference, Open: open));
+        if (instance?.InstanceId is not null) Aliases[$"persona:{reference}"] = id;
+        return id;
     }
 
     private string[] Areas(IEnumerable<string> tags) => tags.Where(AreaLabels.ContainsKey).ToArray();

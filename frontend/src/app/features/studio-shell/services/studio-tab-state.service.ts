@@ -490,6 +490,7 @@ export class StudioTabStateService {
           projectName: tab.projectName,
           ...(tab.projectId ? { projectId: tab.projectId } : {}),
           workbenchId: tab.workbenchId,
+          ...(tab.objectFocus ? { objectFocus: tab.objectFocus } : {}),
           title: tab.title,
           key: tab.key,
           ...(tab.documentHistory ? { documentHistory: this.normalizeDocumentHistory(tab.documentHistory) } : {}),
@@ -508,6 +509,7 @@ export class StudioTabStateService {
       case 'team':
         return { kind: 'team', personaId: tab.personaId,
           ...(tab.workspaceId ? { workspaceId: tab.workspaceId } : {}),
+          ...(tab.personaId && tab.reportId ? { reportId: tab.reportId } : {}),
           ...(tab.personaId?.startsWith('goals:') && tab.goalKey ? { goalKey: tab.goalKey } : {}),
           ...(tab.workspaceId && tab.personaId === 'magazine' && tab.issueId ? { issueId: tab.issueId } : {}) };
       case 'structure':
@@ -582,6 +584,7 @@ export class StudioTabStateService {
     return {
       kind: 'workbench', projectName: tab.projectName, workbenchId: tab.workbenchId,
       ...(tab.projectId ? { projectId: tab.projectId } : {}),
+      ...(tab.objectFocus ? { objectFocus: tab.objectFocus } : {}),
       ...(tab.title ? { title: tab.title } : {}),
       ...(tab.key ? { key: tab.key } : {}),
     };
@@ -597,6 +600,7 @@ export class StudioTabStateService {
     return {
       kind: 'workbench', projectName: target.projectName, workbenchId: target.workbenchId,
       ...(target.projectId ? { projectId: target.projectId } : {}),
+      ...(target.objectFocus ? { objectFocus: target.objectFocus } : {}),
       ...(target.title ? { title: target.title } : {}),
       ...(target.key ? { key: target.key } : {}),
       documentId, documentHistory,
@@ -605,7 +609,7 @@ export class StudioTabStateService {
 
   private sameDocumentTarget(left: DocumentTabTarget, right: DocumentTabTarget): boolean {
     if (left.kind !== right.kind || left.projectName !== right.projectName) return false;
-    if (left.kind === 'workbench' && right.kind === 'workbench') return left.workbenchId === right.workbenchId;
+    if (left.kind === 'workbench' && right.kind === 'workbench') return left.workbenchId === right.workbenchId && left.objectFocus === right.objectFocus;
     if (left.kind !== 'wiki' || right.kind !== 'wiki') return false;
     if (left.wikiTarget.kind !== right.wikiTarget.kind) return false;
     if (left.wikiTarget.kind === 'overview' || right.wikiTarget.kind === 'overview') return true;
