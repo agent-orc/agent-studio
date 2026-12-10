@@ -12,6 +12,24 @@ public sealed class PersonaOccurrenceTests : IDisposable
     private static readonly DateTime Now = new(2026, 11, 9, 12, 0, 0, DateTimeKind.Utc);
 
     [Fact]
+    public void Decision_memory_stays_within_its_serialized_budget_and_prioritizes_open_entries()
+    {
+        const int groundsBudget = 2_500;
+        var json = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var decided = Enumerable.Range(0, 200).Select(index => new PersonaDecisionV1(
+            $"decision-{index}", "prs_one", "proposal", $"Use queue {index}", "Proposal text", [], Now,
+            "rejected", new("rejected", "Use the existing queue.", "owner", Now.AddMinutes(index)))).ToArray();
+        var open = new PersonaDecisionV1("open", "prs_one", "decision-request", "Choose a queue", "Question", [],
+            Now, "open", null);
+        var (packed, bytes) = PersonaGroundsPolicy.DecisionGrounds([.. decided, open], groundsBudget, json);
+        Assert.Equal(["open", "decision-199"], packed!.Select(row => row.Id));
+        var serialized = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { decisions = packed }, json);
+        Assert.Equal(serialized.Length - 1, bytes);
+        Assert.InRange(bytes, 1, 250);
+        Assert.Equal(10, PersonaGroundsPolicy.DecisionGrounds(decided, 30_000, json).Decisions!.Count);
+    }
+
+    [Fact]
     public void Unresolvable_reference_and_out_of_scope_project_fail_the_receipt()
     {
         var activation = Warden();

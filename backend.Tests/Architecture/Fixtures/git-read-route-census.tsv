@@ -194,6 +194,9 @@
 /api/personas/installation/duties/{duty}	free	-	-	-
 /api/personas/installation/instances/	free	-	-	-
 /api/personas/installation/instances/{instanceId}	free	-	-	-
+/api/personas/installation/instances/{instanceId}/decisions	free	-	-	-
+/api/personas/installation/instances/{instanceId}/log	free	-	-	-
+/api/personas/installation/instances/{instanceId}/log/verify	free	-	-	-
 /api/personas/installation/model-watch/	free	-	-	-
 /api/personas/installation/team/	free	-	-	-
 /api/personas/installation/team/{role}	free	-	-	-
@@ -597,6 +600,9 @@
 /api/workspaces/{id}/personas/decks/{deckId}/export	free	-	-	-
 /api/workspaces/{id}/personas/instances/	free	-	-	-
 /api/workspaces/{id}/personas/instances/{instanceId}	free	-	-	-
+/api/workspaces/{id}/personas/instances/{instanceId}/decisions	free	-	-	-
+/api/workspaces/{id}/personas/instances/{instanceId}/log	free	-	-	-
+/api/workspaces/{id}/personas/instances/{instanceId}/log/verify	free	-	-	-
 /api/workspaces/{id}/personas/items	free	-	-	-
 /api/workspaces/{id}/personas/items/{itemId}	free	-	-	-
 /api/workspaces/{id}/personas/manager-actions	free	-	-	-

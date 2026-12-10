@@ -2,6 +2,8 @@ import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
+import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
+import { PersonaMemoryComponent } from '../persona-memory/persona-memory';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
@@ -40,7 +42,7 @@ const statuses: Record<string, { label: string; tone: StatusTone }> = {
 @Component({
   selector: 'app-installation-team',
   imports: [AssignmentPanelComponent, DecimalPipe, NgTemplateOutlet, LoadingSurfaceComponent, OwnerStepUpComponent,
-    PendingButtonDirective, StatusIndicatorComponent],
+    PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, PersonaMemoryComponent],
   templateUrl: './installation-team.html',
   styleUrl: './installation-team.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -60,6 +62,13 @@ export class InstallationTeamComponent {
   readonly pending = signal('');
   readonly verification = signal(false);
   readonly reload = signal(0);
+  readonly sections = [{ value: 'overview', label: 'Overview' }, { value: 'decisions', label: 'Decisions' },
+    { value: 'log', label: 'Log' }] as const;
+  readonly section = signal<typeof this.sections[number]['value']>('overview');
+  readonly memoryEndpoint = computed(() => {
+    const id = this.data()?.detail.role.instanceId;
+    return id ? `/api/personas/installation/instances/${encodeURIComponent(id)}` : null;
+  });
 
   constructor() {
     effect(onCleanup => {
@@ -86,6 +95,7 @@ export class InstallationTeamComponent {
   retry(): void { this.reload.update(value => value + 1); }
 
   changeRole(role: string): void {
+    this.section.set('overview');
     this.verification.set(false);
     this.actionError.set('');
     this.selectRole.emit(role);

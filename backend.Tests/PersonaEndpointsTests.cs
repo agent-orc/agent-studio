@@ -147,6 +147,18 @@ public sealed partial class PersonaEndpointsTests : IDisposable
                 (stub.State, stub.Reason, stub.TokensUsed, stub.SessionsUsed));
             await ReadOk(renewedOwner.PostAsJsonAsync($"{path}/reports/{stubId}/rating", new { rating = "not-useful" }));
 
+            const string rejection = "The quota calendar already covers this proposal.";
+            var proposal = services.GetRequiredService<PersonaItemStore>().Upsert(workspaceId,
+                personaId, personaId, "earlier-run", new(PersonaItemKinds.Proposal, "Add a quota calendar",
+                    "Publish a second quota calendar.", projectName, [], 2, 2, .5, "quota-calendar"), 0, due);
+            await ReadOk(renewedOwner.PostAsJsonAsync($"{path}/items/{proposal.Id}/decision",
+                new PersonaItemDecision("rejected", rejection)));
+            var decision = Assert.Single((await renewedOwner.GetFromJsonAsync<PersonaDecisionV1[]>(
+                $"{path}/instances/{activation.InstanceId}/decisions"))!);
+            Assert.Equal((proposal.Id, "rejected", rejection),
+                (decision.Id, decision.OwnerDecision!.Outcome, decision.OwnerDecision.Reason));
+            Assert.False(string.IsNullOrWhiteSpace(decision.OwnerDecision.Actor));
+
             _clock.Advance(TimeSpan.FromMinutes(1));
             quota.SetLimits(workspaceId, null, new QuotaLimits(1_000_000, null, null));
             var admitted = Sweep(WorkspaceQuotaPolicy.Ok);
@@ -155,6 +167,8 @@ public sealed partial class PersonaEndpointsTests : IDisposable
                 _clock.GetUtcNow().UtcDateTime, default);
             Assert.NotNull(lease);
             Assert.Equal(wait.Key, lease.Key);
+            Assert.Contains($"\"decisions\":[{{\"id\":\"{proposal.Id}\"", lease.Prompt);
+            Assert.Contains($"\"state\":\"rejected\",\"reason\":\"{rejection}\"", lease.Prompt);
             source = $"quota:workspace:{quota.Snapshot(workspaceId).WeekStartUtc:yyyyMMdd}";
             Assert.Contains(source, lease.Prompt);
             // Card authors receive the card-writing guide once, ahead of the grounds JSON (AGT-4726).
@@ -248,6 +262,12 @@ public sealed partial class PersonaEndpointsTests : IDisposable
         var reportItem = Assert.Single(published.OpenItems);
         Assert.Equal((title, finding, originalImportance), (reportItem.Title, reportItem.Body, reportItem.Importance));
         Assert.Contains(source, published.SourcesRead);
+        var memoryId = PersonaActivationStore.InstanceKey(workspaceId, personaId);
+        var runLog = (await reader.GetFromJsonAsync<PersonaLogPageV1>($"{path}/instances/{memoryId}/log"))!;
+        Assert.Equal(["run-end", "run-start"], runLog.Entries.Select(row => row.Event.Kind));
+        Assert.Contains(published.Id, runLog.Entries[0].Event.OutputIds);
+        Assert.Contains(source, runLog.Entries[1].Event.SourceIds);
+        Assert.Equal(100, runLog.Entries[0].Event.InputTokens);
         Assert.Empty(published.SourcesMissing);
         await ReadOk(reader.PostAsJsonAsync($"{path}/reports/{published.Id}/rating", new { rating = "useful" }));
         var ratings = (await reader.GetFromJsonAsync<PersonaReportRatingV1[]>($"{path}/reports/ratings"))!;
@@ -304,8 +324,8 @@ public sealed partial class PersonaEndpointsTests : IDisposable
         var issue = WeeklyIssueComposer.Compose(workspaceId, issueDate, false,
             items, reports, [new IssuePersona(personaId, "Cost controller", personaId)], null,
             TimeZoneInfo.Utc, [receipt]);
-        Assert.Equal("1 personas reported · 1 items", issue.CoverageLine);
-        Assert.Equal(1, issue.StrapTotal);
+        Assert.Equal("1 personas reported · 2 items", issue.CoverageLine);
+        Assert.Equal(2, issue.StrapTotal);
         Assert.Contains(issue.Colophon, line => line.Contains("workspace-quota-warning", StringComparison.Ordinal));
         Assert.Equal(usedTokens, issue.Trends.Sum(week => week.TokensUsed));
     }

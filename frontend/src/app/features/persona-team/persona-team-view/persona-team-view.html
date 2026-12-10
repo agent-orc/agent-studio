@@ -109,17 +109,33 @@
       <button type="button" class="team-link" (click)="openOperatorBrief()" data-testid="operator-brief-open">Night decision brief</button>
     }
     <nav class="team-tabs" aria-label="Persona sections" data-testid="persona-tabs">
-      <app-segmented-control [options]="tabOptions" [value]="tab()" ariaLabel="Persona sections" (valueChange)="tab.set($event)" />
+      <app-segmented-control [options]="tabOptions()" [value]="tab()" ariaLabel="Persona sections" (valueChange)="tab.set($event)" />
     </nav>
-    @switch (tab()) {
+    @let section = tab();
+    @switch (section) {
+      @case ('decisions') {
+        @if (memoryEndpoint(); as endpoint) { <app-persona-memory [endpoint]="endpoint" section="decisions" /> }
+      }
+      @case ('log') {
+        @if (memoryEndpoint(); as endpoint) { <app-persona-memory [endpoint]="endpoint" section="log" /> }
+      }
       @case ('feed') {
         <div class="team-filters"><label>Sort <select [value]="sort()" (change)="sort.set($any($event.target).value)"><option value="importance">Importance</option><option value="time">Newest</option></select></label>
-          <label>Kind <select [value]="kind()" (change)="kind.set($any($event.target).value)"><option value="all">All</option><option value="finding">Findings</option><option value="proposal">Proposals</option><option value="decision-request">Decisions</option><option value="report-line">Report lines</option></select></label>
+          <label>Kind <select [value]="kind()" (change)="kind.set($any($event.target).value)"><option value="all">All</option><option value="finding">Findings</option><option value="proposal">Proposals</option><option value="decision-request">Decision requests</option><option value="objection">Objections</option><option value="report-line">Report lines</option></select></label>
           <label>State <select [value]="state()" (change)="state.set($any($event.target).value)"><option value="open">Open</option><option value="all">All</option><option value="deferred">Deferred</option><option value="resolved">Resolved</option><option value="accepted">Accepted</option><option value="rejected">Rejected</option></select></label></div>
         <div class="team-list">@for (item of feed(); track item.id) {
           <article class="team-item" [attr.data-testid]="'persona-item-' + item.id" [class.team-item--critical]="isOpenPersonaItem(item) && item.importance >= 90">
             <span class="team-importance">{{ item.importance }}</span><div><h2>{{ item.title }}</h2><p>{{ item.body }}</p><small>{{ item.kind }} · {{ item.state }} · Impact {{ item.impact }} · Urgency {{ item.urgency }} · Confidence {{ item.confidence }} · Floor {{ item.floor }}</small></div>
             @if (person.activation?.state !== 'retired' && item.kind === 'finding' && isOpenPersonaItem(item)) { <button type="button" [disabled]="!!busy()" (click)="decide(item, 'resolved')">Resolve</button> }
+            @if (person.activation?.state !== 'retired' && installationOwner() && isOpenPersonaItem(item)
+              && (item.kind === 'decision-request' || item.kind === 'objection')) {
+              <div class="team-actions">
+                <label>Reason <input #reason type="text" /></label>
+                <button type="button" [disabled]="!!busy()" (click)="decide(item, 'accepted', reason.value)">Accept</button>
+                <button type="button" [disabled]="!!busy()" (click)="decide(item, 'rejected', reason.value)">Reject</button>
+                <button type="button" [disabled]="!!busy()" (click)="decide(item, 'changed', reason.value)">Record change</button>
+              </div>
+            }
           </article>
         } @empty { <p class="team-message">No matching items.</p> }</div>
       }
@@ -144,7 +160,12 @@
       @case ('proposals') { <div class="team-list">@for (item of proposals(); track item.id) {
         <article class="team-row"><div><h2>{{ item.title }}</h2><p>{{ item.body }}</p><small>{{ item.state }}@if (item.deferredUntilUtc) { until {{ item.deferredUntilUtc | date:'mediumDate' }} } · Importance {{ item.importance }} · Dossier {{ item.dossierKey }} {{ item.dossierSection }}</small></div>
           @if (person.activation?.state !== 'retired' && isOpenPersonaItem(item)) {
-          <div class="team-actions"><button type="button" [disabled]="!!busy()" (click)="decide(item, 'accepted')">Accept</button><button type="button" [disabled]="!!busy()" (click)="decide(item, 'rejected')">Reject</button><button type="button" [disabled]="!!busy()" (click)="decide(item, 'deferred')">Defer</button></div>
+          <div class="team-actions">
+            <label>Reason <input #reason type="text" /></label>
+            <button type="button" [disabled]="!!busy()" (click)="decide(item, 'accepted', reason.value)">Accept</button>
+            <button type="button" [disabled]="!!busy()" (click)="decide(item, 'rejected', reason.value)">Reject</button>
+            <button type="button" [disabled]="!!busy()" (click)="decide(item, 'deferred', reason.value)">Defer</button>
+          </div>
           } @else if (item.promotedTaskKey) { <small>Promoted to {{ item.promotedTaskKey }}</small> }</article>
       } @empty { <p class="team-message">No proposals yet.</p> }</div> }
       @case ('budget') { <section class="team-pool"><div><span>Used this week</span><strong>{{ currentCard()?.used ?? 0 | number }}</strong></div><div><span>Allowance</span><strong>{{ currentCard()?.allowance ?? 0 | number }}</strong></div><div><span>Team pool</span><strong>{{ totals().pool | number }}</strong></div></section> }

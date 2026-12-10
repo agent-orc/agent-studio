@@ -263,7 +263,7 @@ public sealed class PersonaManagerService
                         prior.Count(r => r.Operation == operation && r.Outcome == "applied" &&
                             r.AtUtc.Date == now.Date && r.Actor.StartsWith("persona:" + personaId + "/", StringComparison.Ordinal)));
                     var accepted = _proposals.Decide(workspaceId, item.Id,
-                        new PersonaItemDecision(PersonaProposalLifecycle.Accepted, request.Reason), now);
+                        new PersonaItemDecision(PersonaProposalLifecycle.Accepted, request.Reason), now, actor);
                     receipt = receipt with { PromotedTaskKey = accepted.PromotedTaskKey };
                     break;
                 }

@@ -85,6 +85,23 @@ public sealed class PersonaProposalLifecycleTests : IDisposable
         Assert.Equal((proposal.Fingerprint, "Covered by AGT-9"), (suppression.Fingerprint, suppression.Reason));
     }
 
+    [Theory]
+    [InlineData(PersonaItemKinds.DecisionRequest, "resolved")]
+    [InlineData(PersonaItemKinds.Objection, "changed")]
+    public void Answers_preserve_the_change_and_measured_result_in_the_item_record(string kind, string outcome)
+    {
+        var fixture = Build(TaskStates.Completed);
+        var item = fixture.Items.Upsert("main", "warden-1", "operations-warden", "occ-1",
+            Draft() with { Kind = kind }, 0, Now);
+        var decided = fixture.Lifecycle.Decide("main", item.Id,
+            new PersonaItemDecision(outcome, "Use a shorter restore window.", MeasuredResult: "Restored in 8 minutes."),
+            Now.AddMinutes(1), "owner-1");
+        var memory = PersonaDecisionV1.FromItem(fixture.Items.Find("main", decided.Id)!);
+        Assert.Equal(new PersonaDecisionOutcomeV1("changed", "Use a shorter restore window.", "owner-1", Now.AddMinutes(1)),
+            memory.OwnerDecision);
+        Assert.Equal("Restored in 8 minutes.", memory.MeasuredResult);
+    }
+
     [Fact]
     public void Deferred_proposal_records_a_review_date_and_can_be_decided_again()
     {

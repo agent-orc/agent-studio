@@ -1345,3 +1345,67 @@ test('non-operator persona detail has no brief link', async ({ page }) => {
   await openPersona(page);
   await expect(page.getByTestId('operator-brief-open')).toHaveCount(0);
 });
+
+test('persona memory shows decisions and pages the log in both themes', async ({ page }) => {
+  mkdirSync(resultDir, { recursive: true });
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await setup(page, { owner: true, instanceTeam: true });
+  const instance = 'prs_proj-003';
+  const base = `**/api/workspaces/ws-demo/personas/instances/${instance}`;
+  await page.route(base + '/decisions', route => route.fulfill({ json: [
+    { id: 'pit_rejected', kind: 'draft-card', title: 'Add a second review checklist',
+      text: 'Create a separate checklist for frontend changes.', state: 'rejected', createdAtUtc: stamp,
+      ownerDecision: { outcome: 'rejected', reason: 'The existing review checklist covers frontend changes.',
+        actor: 'owner', atUtc: stamp }, links: ['card:WEB-14', 'dossier:WEB-6'] },
+    { id: 'pit_open', kind: 'decision-request', title: 'Choose the review evidence window',
+      text: 'Use the last ten merged cards for the next quality report.', state: 'open', createdAtUtc: stamp,
+      ownerDecision: null, links: ['card:WEB-14'] },
+  ] }));
+  const event = { atUtc: stamp, occurrenceKey: 'ws-demo|prs_proj-003|2026-12-09|1',
+    triggers: ['manual.run'], triggerRefs: ['run-now:request-86'],
+    model: 'gpt-5.3-codex', inputTokens: 620, outputTokens: 240, cacheReadTokens: 100, cacheWriteTokens: 0 };
+  await page.route(url => url.pathname.endsWith(`/instances/${instance}/log`), route => {
+    const before = new URL(route.request().url()).searchParams.get('before');
+    const entry = before === '2'
+      ? { sequence: 1, digest: 'c'.repeat(64), previousDigest: null,
+        event: { ...event, kind: 'run-start', state: 'claimed', sourceIds: ['card:WEB-14', 'dossier:WEB-6'],
+          outputIds: [], memoryWrites: [] } }
+      : { sequence: 2, digest: 'd'.repeat(64), previousDigest: 'c'.repeat(64),
+        event: { ...event, kind: 'run-end', state: 'completed', sourceIds: [],
+          outputIds: ['report:quality-website-12', 'pit_open'], memoryWrites: ['pit_open'] } };
+    return route.fulfill({ json: { entries: [entry], nextBefore: before ? null : 2 } });
+  });
+
+  await page.getByRole('button', { name: 'Quality · Website' }).click();
+  await expect(page.getByText('Website review gap')).toBeVisible();
+  for (const [size, width] of [['desktop', 1280], ['phone', 390]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await openTab(page, 'Decisions');
+      const decisions = page.getByRole('region', { name: 'Persona decisions' });
+      await expect(decisions.getByRole('heading')).toHaveText([
+        'Add a second review checklist', 'Choose the review evidence window',
+      ]);
+      await expect(decisions.getByText('The existing review checklist covers frontend changes.')).toBeVisible();
+      expect(await decisions.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await page.getByTestId('persona-page').screenshot({ path: join(resultDir, `persona-decisions-${size}-${theme}.png`) });
+      await openTab(page, 'Log');
+      const log = page.getByRole('region', { name: 'Persona log' });
+      await expect(log.getByRole('heading')).toHaveText('Run end');
+      await expect(log.getByText('report:quality-website-12, pit_open')).toBeVisible();
+      await log.getByText('Chain details').click();
+      expect(await log.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await page.getByTestId('persona-page').screenshot({ path: join(resultDir, `persona-log-${size}-${theme}.png`) });
+      await log.getByRole('button', { name: 'Older entries' }).click();
+      await expect(log.getByRole('heading')).toHaveText('Run start');
+      await expect(log.getByText('card:WEB-14, dossier:WEB-6')).toBeVisible();
+      await log.getByRole('button', { name: 'Newest entries' }).click();
+      await expect(log.getByRole('heading')).toHaveText('Run end');
+    }
+  }
+  expect(errors).toEqual([]);
+});

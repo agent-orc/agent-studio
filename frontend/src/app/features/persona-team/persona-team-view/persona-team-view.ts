@@ -20,6 +20,7 @@ import { dispatchRoute } from '../dispatch-review/dispatch-review.model';
 import { PersonaReportCardComponent } from '../persona-report-card/persona-report-card';
 import { AgentRoleCatalogueComponent } from '../agent-role-catalogue/agent-role-catalogue';
 import { WeeklyIssueViewComponent } from '../weekly-issue-view/weekly-issue-view';
+import { PersonaMemoryComponent } from '../persona-memory/persona-memory';
 import { PersonaInstructionsComponent } from '../persona-instructions/persona-instructions';
 
 interface PersonaStatsContext {
@@ -36,7 +37,7 @@ export class PersonaStatsTemplateDirective {
 }
 
 @Component({ selector: 'app-persona-team-view', standalone: true,
-  imports: [AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent, AgentRoleCatalogueComponent, PersonaInstructionsComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
+  imports: [AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent, AgentRoleCatalogueComponent, PersonaInstructionsComponent, PersonaMemoryComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class PersonaTeamViewComponent {
   readonly dispatchRoute = dispatchRoute;
@@ -77,10 +78,19 @@ export class PersonaTeamViewComponent {
   readonly budget = signal<PersonaBudget | null>(null);
   readonly sheet = signal<PersonaSheet | null>(null);
   readonly editedAttributes = signal<PersonaAttributes | null>(null);
-  readonly tabOptions = [{ value: 'feed', label: 'Feed' }, { value: 'reports', label: 'Reports' },
-    { value: 'proposals', label: 'Proposals' }, { value: 'budget', label: 'Budget' },
-    { value: 'sheet', label: 'Sheet' }, { value: 'charter', label: 'Charter' }, { value: 'history', label: 'History' }] as const;
-  readonly tab = signal<'feed' | 'reports' | 'proposals' | 'budget' | 'sheet' | 'charter' | 'history'>('feed');
+  readonly memoryEndpoint = computed(() => {
+    const id = this.current()?.activation?.instanceId;
+    return this.installationOwner() && id
+      ? `/api/workspaces/${encodeURIComponent(this.workspaceId())}/personas/instances/${encodeURIComponent(id)}` : null;
+  });
+  readonly tabOptions = computed(() => [
+    { value: 'feed', label: 'Feed' }, { value: 'reports', label: 'Reports' },
+    { value: 'proposals', label: 'Proposals' },
+    ...(this.memoryEndpoint() ? [{ value: 'decisions', label: 'Decisions' }, { value: 'log', label: 'Log' }] as const : []),
+    { value: 'budget', label: 'Budget' }, { value: 'sheet', label: 'Sheet' },
+    { value: 'charter', label: 'Charter' }, { value: 'history', label: 'History' },
+  ] as const);
+  readonly tab = signal<ReturnType<typeof this.tabOptions>[number]['value']>('feed');
   readonly sort = signal<'importance' | 'time'>('importance');
   readonly kind = signal('all');
   readonly state = signal('open');
@@ -278,12 +288,12 @@ export class PersonaTeamViewComponent {
     this.showVerification.set(false);
     this.error.set('');
   }
-  async decide(item: PersonaItem, outcome: 'accepted' | 'rejected' | 'deferred' | 'resolved'): Promise<void> {
+  async decide(item: PersonaItem, outcome: 'accepted' | 'rejected' | 'deferred' | 'resolved' | 'changed', reason?: string): Promise<void> {
     const before = this.items();
     this.items.set(before.map(row => row.id === item.id ? { ...row, state: outcome } : row));
     this.busy.set(item.id); this.error.set('');
     try {
-      await firstValueFrom(this.http.post(`/api/workspaces/${encodeURIComponent(this.workspaceId())}/personas/items/${encodeURIComponent(item.id)}/decision`, { outcome }));
+      await firstValueFrom(this.http.post(`/api/workspaces/${encodeURIComponent(this.workspaceId())}/personas/items/${encodeURIComponent(item.id)}/decision`, { outcome, reason: reason?.trim() || undefined }));
       this.load();
     } catch {
       this.items.set(before); this.error.set('The decision failed. The previous item state has been restored.');
