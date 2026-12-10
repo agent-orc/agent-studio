@@ -20,7 +20,10 @@ public sealed record HealthIncident(string Id, string EnvironmentId, string Chec
 public sealed record EnvironmentIncident(string Id, string EnvironmentId, string EnvironmentName,
     DateTimeOffset StartedAt, DateTimeOffset? EndedAt = null, string? CardId = null, bool OpenedEventRaised = false,
     bool RecoveryReported = false, bool? RecoveryCommentReported = null, bool RecoveryMoveReported = false,
-    string? EnvironmentKind = null, bool OpenedWebhookDelivered = false, bool RecoveryWebhookDelivered = false);
+    string? EnvironmentKind = null, bool OpenedWebhookDelivered = false, bool RecoveryWebhookDelivered = false)
+{
+    public DateTimeOffset? OpenedAt { get; init; }
+}
 
 public sealed class EnvironmentHealthState
 {

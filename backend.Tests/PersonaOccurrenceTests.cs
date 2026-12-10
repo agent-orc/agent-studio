@@ -375,29 +375,44 @@ public sealed class PersonaOccurrenceTests : IDisposable
             for (var week = 0; week < 2; week++)
             {
                 var at = Now.AddDays(week * 7);
+                var department = template.Id == DepartmentReport.Template;
                 var project = FleetOperatorPolicy.Is(activation) ? "alpha" : null;
                 var area = FleetOperatorPolicy.Is(activation) ? FleetOperatorPolicy.Acceptance : null;
+                var summary = department ? "One scoped observation" : template.Anchors[0] + " observed";
                 var source = new PersonaGroundsSourceV1("source:" + descriptor.Id + ":" + week,
-                    template.SourceKinds[0], project, 100, template.Anchors[0] + " observed", true) { Area = area };
+                    department ? "measurement" : template.SourceKinds[0], project, 100, summary, true) { Area = area };
                 var grounds = new PersonaGroundsV1(1, "occ:" + descriptor.Id + ":" + week,
                     activation.PersonaId, descriptor.Id, "main", descriptor.Revision,
                     activation.DescriptorDigest, [source], []);
                 var line = new PersonaItemDraftV1(PersonaItemKinds.ReportLine,
-                    "Shadow coverage", template.Anchors[0] + " observed", project,
+                    "Shadow coverage", summary, project,
                     [new PersonaEvidenceV1(source.Ref, true)], 2, 2, 0.7,
                     descriptor.Id + ":" + week, Area: area);
-                Assert.Null(PersonaOutputValidator.Validate(new([line]), grounds, activation,
+                var response = new PersonaOccurrenceResponseV1([line]);
+                if (department)
+                    response = response with { Status = "watch", StatusReason = "One source is still under observation.",
+                        Figures = [new("First figure", 1, "observations", source.Ref),
+                            new("Second figure", 2, "observations", source.Ref), new("Third figure", 3, "observations", source.Ref)] };
+                Assert.Null(PersonaOutputValidator.Validate(response, grounds, activation,
                     [], [], [], at));
                 var receipt = new PersonaOccurrenceReceipt(grounds.OccurrenceKey, "main", activation.PersonaId,
                     descriptor.Id, descriptor.Revision, at, at, PersonaOccurrenceStates.Completed,
                     null, [], "runner", 120, 30);
-                var report = store.SaveCompleted("main", receipt, activation, grounds, [], [], at);
+                var report = store.SaveCompleted("main", receipt, activation, grounds, [], [], at, response: response);
                 Assert.Equal((descriptor.Report.Template, "shadow", 150L),
                     (report.Template, report.State, report.TokensUsed));
                 Assert.Equal(template.Anchors.Count, report.Coverage.Count);
-                Assert.Contains(report.Coverage, row => row.EndsWith(":observed", StringComparison.Ordinal));
-                Assert.Contains(report.Coverage, row => row.EndsWith(":no-evidence", StringComparison.Ordinal));
-                Assert.Equal(report.Id, store.SaveCompleted("main", receipt, activation, grounds, [], [], at).Id);
+                if (department)
+                {
+                    Assert.Equal(response.Status, report.Status);
+                    Assert.Equal(3, report.Figures!.Count);
+                }
+                else
+                {
+                    Assert.Contains(report.Coverage, row => row.EndsWith(":observed", StringComparison.Ordinal));
+                    Assert.Contains(report.Coverage, row => row.EndsWith(":no-evidence", StringComparison.Ordinal));
+                }
+                Assert.Equal(report.Id, store.SaveCompleted("main", receipt, activation, grounds, [], [], at, response: response).Id);
             }
             Assert.Equal(2, store.List("main").Count(r => r.PersonaId == activation.PersonaId));
         }

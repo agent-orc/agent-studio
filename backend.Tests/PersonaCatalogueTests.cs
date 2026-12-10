@@ -17,7 +17,7 @@ public sealed class PersonaCatalogueTests
     private static readonly string[] StarterIds =
     [
         "area-warden", "budget-steward", "card-steward", "chief-of-staff", "cost-controller", "design-lead", "documentation-editor", "fleet-operator", "historian", "improvement-scout", "operations-warden", "packer",
-        "presenter", "product-manager", "quality-lead", "queue-keeper", "reliability-engineer", "security-officer", "steering", "surveyor",
+        "presenter", "product-manager", "production-lead", "quality-lead", "queue-keeper", "reliability-engineer", "review-lead", "security-officer", "steering", "surveyor",
     ];
 
     [Fact]
@@ -55,10 +55,10 @@ public sealed class PersonaCatalogueTests
         var entries = new PersonaCatalogue().Entries.Select(entry => entry.Descriptor).ToList();
 
         // The scout joins the catalogue with its former 110,000-token Watcher subceiling.
-        Assert.Equal(1_445_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
+        Assert.Equal(1_565_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
         Assert.Equal(["cost-controller", "operations-warden"],
             entries.Where(descriptor => descriptor.StartsActive == true).Select(descriptor => descriptor.Id));
-        Assert.Equal((12, 1, 2), (entries.Count(d => d.Kind == PersonaKinds.Persona), entries.Count(d => d.Kind == PersonaKinds.Presenter),
+        Assert.Equal((14, 1, 2), (entries.Count(d => d.Kind == PersonaKinds.Persona), entries.Count(d => d.Kind == PersonaKinds.Presenter),
             entries.Count(d => d.Kind == PersonaKinds.Manager)));
         Assert.All(entries.Where(d => (d.Kind is PersonaKinds.Persona or PersonaKinds.Presenter) &&
             d.Id is not ("operations-warden" or CardStewardRole.Id)), d => Assert.NotNull(PersonaReportTemplates.Find(d.Report.Template)));
@@ -76,6 +76,22 @@ public sealed class PersonaCatalogueTests
             "backup.none-scheduled:95", "backup.last-good-age>48h:90", "credential.expired:95", "restore-test.age>35d:70",
             "escrow.unconfirmed:85",
         });
+    }
+
+    [Fact]
+    public void Department_roles_use_the_shared_template_at_a_project_place()
+    {
+        var catalogue = new PersonaCatalogue();
+        foreach (var id in new[] { "cost-controller", "quality-lead", "reliability-engineer", "security-officer",
+                     "design-lead", "documentation-editor", "product-manager", "production-lead", "review-lead" })
+        {
+            var role = catalogue.Find(id)!.Descriptor;
+            Assert.True(role.AllowsPlace(PersonaPlaces.Project));
+            Assert.Equal(DepartmentReport.Template, role.Report.Template);
+        }
+        Assert.False(catalogue.Find("operations-warden")!.Descriptor.AllowsPlace(PersonaPlaces.Project));
+        var quality = catalogue.Find("quality-lead")!.Descriptor;
+        Assert.DoesNotContain(quality.Scope.Areas, area => area.StartsWith("review.", StringComparison.Ordinal));
     }
 
     [Fact]

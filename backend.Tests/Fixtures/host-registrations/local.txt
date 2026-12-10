@@ -145,6 +145,8 @@ AgentStudio.Drift.DriftPostStepRunner | Singleton | factory -> AgentStudio.Drift
 AgentStudio.Drift.RegressionRadarService | Singleton | AgentStudio.Drift.RegressionRadarService
 AgentStudio.Drift.SoftwareArchitectureDriftAnalysisService | Singleton | AgentStudio.Drift.SoftwareArchitectureDriftAnalysisService
 AgentStudio.Drift.SpecTaskDriftAnalysisService | Singleton | AgentStudio.Drift.SpecTaskDriftAnalysisService
+AgentStudio.FocusGraph.FocusGraphMetrics | Singleton | AgentStudio.FocusGraph.FocusGraphMetrics
+AgentStudio.FocusGraph.FocusGraphReader | Singleton | AgentStudio.FocusGraph.FocusGraphReader
 AgentStudio.Gates.ActiveBatchMemberGuard | Singleton | AgentStudio.Gates.ActiveBatchMemberGuard
 AgentStudio.Gates.ActiveBatchMemberGuard | Singleton | AgentStudio.Gates.ActiveBatchMemberGuard
 AgentStudio.Gates.BatchGateAdvisorService | Singleton | AgentStudio.Gates.BatchGateAdvisorService
@@ -365,6 +367,7 @@ AgentStudio.Orchestrator.OrchestratorTaskPromptContextComposer | Singleton | Age
 AgentStudio.Orchestrator.OrchestratorTurnService | Singleton | AgentStudio.Orchestrator.OrchestratorTurnService
 AgentStudio.Orchestrator.OrchestratorWorkbenchPromptContextComposer | Singleton | AgentStudio.Orchestrator.OrchestratorWorkbenchPromptContextComposer
 AgentStudio.Orchestrator.TaskServerOrchestratorChatPersistence | Singleton | AgentStudio.Orchestrator.TaskServerOrchestratorChatPersistence
+AgentStudio.Personas.DepartmentSources | Singleton | AgentStudio.Personas.DepartmentSources
 AgentStudio.Personas.FleetDiagnosisGrounds | Singleton | AgentStudio.Personas.FleetDiagnosisGrounds
 AgentStudio.Personas.FleetOperatorJournal | Singleton | AgentStudio.Personas.FleetOperatorJournal
 AgentStudio.Personas.FleetOperatorScope | Singleton | AgentStudio.Personas.FleetOperatorScope

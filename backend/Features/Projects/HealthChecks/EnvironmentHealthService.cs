@@ -286,7 +286,7 @@ public sealed class EnvironmentHealthService(TaskScannerService scanner, Project
         {
             var started = open[0].State.OpenIncident!.StartedAt;
             environmentState.OpenIncident = new($"{environmentId}/{started.UtcDateTime:yyyyMMddTHHmmssZ}", environmentId,
-                declaration?.Name ?? environmentId, started, EnvironmentKind: declaration?.Kind);
+                declaration?.Name ?? environmentId, started, EnvironmentKind: declaration?.Kind) { OpenedAt = now };
             changed = true;
         }
         if (action != EnvironmentIncidentAction.Close && environmentState.OpenIncident is { } incident)

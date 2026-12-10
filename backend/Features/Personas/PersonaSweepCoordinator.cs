@@ -34,6 +34,7 @@ public sealed class PersonaSweepCoordinator
     private readonly V1ReviewExecutorRegistry _executionHosts;
     private readonly FleetDiagnosisGrounds? _fleetGrounds;
     private readonly PersonaGoals? _goals;
+    private readonly DepartmentSources _departments;
 
     public PersonaSweepCoordinator(PersonaActivationStore activations, PersonaSchedulingService scheduling,
         WorkspaceRegistry workspaces, ProjectRegistry projects, WorkspaceQuotaService quotas,
@@ -42,7 +43,8 @@ public sealed class PersonaSweepCoordinator
         WorkspaceSettingsService workspaceSettings, StudioBackupService backups,
         ControlPlaneAuditMonitor audit, WeeklyIssueStore issues,
         IConfiguration configuration, IHttpClientFactory httpClients, V1ReviewExecutorRegistry executionHosts,
-        ILogger<PersonaSweepCoordinator> logger, FleetDiagnosisGrounds? fleetGrounds = null, PersonaGoals? goals = null)
+        ILogger<PersonaSweepCoordinator> logger, DepartmentSources departments,
+        FleetDiagnosisGrounds? fleetGrounds = null, PersonaGoals? goals = null)
     {
         _activations = activations;
         _scheduling = scheduling;
@@ -63,6 +65,7 @@ public sealed class PersonaSweepCoordinator
         _logger = logger;
         _fleetGrounds = fleetGrounds;
         _goals = goals;
+        _departments = departments;
     }
 
     /// <summary>
@@ -133,6 +136,9 @@ public sealed class PersonaSweepCoordinator
                 }
                 var rows = events.Where(e => e.Project is null || projectNames.Contains(e.Project))
                     .Select(e => new PersonaTrigger(e.Time, e.Type, e.Id, Project: e.Project)).ToList();
+                if (a.Place is { Kind: PersonaPlaces.Project } place &&
+                    projects.FirstOrDefault(project => project.Id == place.Id && projectNames.Contains(project.Id)) is { } placed)
+                    rows.AddRange(_departments.Alarms(a, placed));
                 if ((a.RoleId ?? a.Descriptor.Id) == "presenter")
                     rows.AddRange(_issues.List(workspace.Id).Where(i => i.PublishedAtUtc >= now.AddDays(-31))
                         .Select(i => new PersonaTrigger(i.PublishedAtUtc, "magazine.issue-published", i.Id)));

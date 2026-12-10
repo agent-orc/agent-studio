@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "product-manager",
-  "revision": "2026.12.3",
+  "revision": "2026.12.4",
   "places": ["workspace", "project"],
   "title": "Product manager",
   "aspect": "product",
@@ -57,7 +57,7 @@
     "minutesPerSession": 5
   },
   "report": {
-    "template": "product-v1",
+    "template": "department-v1",
     "maxItems": 6,
     "maxWords": 400
   },

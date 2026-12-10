@@ -377,11 +377,14 @@ All three causes use the same runner admission and weekly allowance checks.
 
 ### Department reports and history reads
 
-[Owner decisions E24 and E27](../../persona-team/index.html#department-owner-decisions)
-apply to reports that use `department-v1`. Standard project personas for the
-security, reliability, quality, design, product, documentation and cost topics
-use it when their role supports project placement. A role can also select the
-template explicitly. The standard completion JSON begins with `status`
+[Owner decisions E24, E26 and E27](../../persona-team/index.html#department-owner-decisions)
+apply to reports that use `department-v1`. The built-in Cost, Quality,
+Reliability, Security, Design, Documentation, Product, Production and Review
+roles select this template and allow a project place. Existing instances keep
+their descriptor revision until the Owner adopts a new one. Project instances
+on the earlier topic templates already use `department-v1`.
+
+The standard completion JSON begins with `status`
 (`good`, `watch` or `bad`), a one-sentence `statusReason` and 3 to 5
 `figures`. Each figure has a distinct case-sensitive `name`, a finite
 numeric `value`, a `unit` and a `source` reference. Supply the usual
@@ -392,6 +395,33 @@ The report store supplies `trend` with `direction` (`up`, `flat` or
 `down`), `previousValue` and `previousAt` from the closest prior published
 point of the same name and unit to seven days before publication. Ties use the
 earlier point. Without a comparable point, `trend` is null.
+
+Production grounds use the project's environment-health projection. They
+count declared production environments, coverage of seven-day uptime, and
+open production incidents, and include the lowest observed seven-day uptime
+and highest observed 24-hour p95 latency when available. With no declared
+production environment, the completion publishes `watch` with that gap as
+the reason. The Watcher reads durable incident openings as the project-scoped
+`environment.incident-opened` alarm, keyed by project and incident ID. The
+alarm time is the recorded opening time, falling back to the incident start
+for older records. A recovery between sweeps preserves the opening.
+
+Quality grounds use [daily project bug counts](../contracts/project-bugs.md).
+They report open bug cards on the last UTC date and sum new bug cards, live
+app incidents, post-acceptance revokes, and gate regressions across the seven
+UTC dates ending on that date. Review grounds use the project card review
+projection and timeline. They count human send-backs after auto acceptance,
+changes between comparable pass and block verdicts in the same plane on the
+same reviewed SHA, and blocking aspects currently parked in Human Review or
+Escalated. Where evidence exists, they include mean rounds per reviewed card
+in the window and median elapsed time from the last matched remote claim to
+its verdict. These measurements do not grant any review decision authority.
+
+For these roles, when the lease grounds include `measuredFigures`, the
+completion handler publishes that saved figure set in place of figures in
+the model response. When grounds include `departmentWatchReason`, the
+handler uses it with status `watch`. The model can use the grounds,
+published history and goals to explain the report in its own words.
 
 Published reports and their figures share one atomic occurrence write.
 A repeat completion returns the same report. Existing reports retain their
