@@ -208,7 +208,7 @@ export interface IntegrationRecoveryResponse {
  * true: no review slot is spent by this action.
  */
 export interface IntegrationRetryResponse {
-  status: 'integrated' | 'failed';
+  status: 'integrated' | 'failed' | 'queued';
   reason: string;
   outcome: string | null;
   /** Ladder rung this replay spent; 0 for an operator replay, which restarts the ladder. */

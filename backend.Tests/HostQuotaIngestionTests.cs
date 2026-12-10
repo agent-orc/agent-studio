@@ -273,6 +273,51 @@ public sealed class HostQuotaIngestionTests : IDisposable
     }
 
     [Fact]
+    public void SubscriptionRefreshKeepsAdmissionEvidenceFreshEverySecondForAnHour()
+    {
+        var quota = NewService();
+        var coordinator = new HostQuotaCoordinator();
+        var subscription = new string('a', 64);
+        var request = new HostQuotaClaimRequest("instance", "codex", subscription);
+        var hosts = new HashSet<string> { "host-a" };
+        var start = _clock.GetUtcNow().UtcDateTime;
+        var initial = coordinator.Claim("host-a", request, start, true, hosts);
+        Report(initial.ProbeId!, start);
+        quota.IngestHostReading(Assert.Single(coordinator.Readings()));
+
+        var nextClaim = start;
+        (string ProbeId, DateTime CompletesAt)? activeProbe = null;
+        for (var second = 0; second <= 3600; second++)
+        {
+            var now = _clock.GetUtcNow().UtcDateTime;
+            if (activeProbe is { } probe && now == probe.CompletesAt)
+            {
+                Report(probe.ProbeId, now);
+                activeProbe = null;
+            }
+            if (activeProbe is null && now >= nextClaim)
+            {
+                var claim = coordinator.Claim("host-a", request, now, true, hosts);
+                if (claim.Granted)
+                    activeProbe = (claim.ProbeId!, now.AddSeconds(15));
+                else
+                    nextClaim = Assert.IsType<DateTime>(claim.NextAt);
+            }
+            if (second % 30 == 14)
+                quota.IngestHostReading(Assert.Single(coordinator.Readings()));
+
+            var evidence = quota.GetRoutingEvidence("codex", subscription);
+            Assert.True(evidence.Kind == QuotaRoutingEvidenceKind.CurrentAccount,
+                $"Expected current quota evidence at {now:O}, got {evidence.Kind}.");
+            _clock.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        void Report(string probeId, DateTime at) => Assert.True(coordinator.Report("host-a",
+            new("instance", "codex", subscription, probeId, at, null, "Plus",
+                [new("Weekly", 20, null, null)], null), at, true));
+    }
+
+    [Fact]
     public void RoutingEvidenceExpiresAtTheOriginalObservationDeadline()
     {
         var quota = NewService();

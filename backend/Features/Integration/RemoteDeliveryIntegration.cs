@@ -20,6 +20,8 @@ public static class RemoteDeliveryParkReason
     public static string? For(MergeIntoIntegrationResult result)
     {
         ArgumentNullException.ThrowIfNull(result);
+        if (result.Outcome == MergeIntoIntegrationOutcome.RuntimeCatalogTimedOut)
+            return $"[{RuntimeAssetPublicationPolicy.CatalogTimedOut}] {result.Error}";
         if (!string.IsNullOrWhiteSpace(result.PostStepParkReason))
             return result.PostStepParkReason;
         if (!string.IsNullOrWhiteSpace(result.AutomaticRecoveryDetail))
@@ -35,6 +37,11 @@ public static class RemoteDeliveryParkReason
             return result.Error ?? Contract.ProjectDefinitionIssueText.CompatibilityRecovery;
         return AcceptedIntegrationFailureCodes.For(result) is { } code ? ForCode(code) : null;
     }
+
+    internal static string ReviewLane(string? integrationOutcome, string defaultLane)
+        => integrationOutcome == nameof(MergeIntoIntegrationOutcome.RuntimeCatalogTimedOut)
+            ? MonolithTransitionAdapter.IntegrationResult(RuntimeAssetPublicationPolicy.CatalogTimedOut, 0).TaskState!
+            : defaultLane;
 
     internal static string ForGitCommandTimeout(string reason)
         => ForReplay(AcceptedIntegrationFailureCodes.GitCommandTimeout, reason);
@@ -107,7 +114,8 @@ public sealed record RemoteDeliveryIntegrationRequest(
     DateTimeOffset DeliveredAtUtc,
     string? ReviewAttemptId = null,
     string? ReviewedResultSha = null,
-    bool MonolithOwnedResume = false);
+    bool MonolithOwnedResume = false,
+    string? CatalogRetrySourceLane = null);
 
 /// <summary>
 /// Serializes immediately eligible fenced deliveries per project in delivery
@@ -125,6 +133,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
     private readonly Dictionary<string, DeliveryReplay> _deliveryReplays =
         new(StringComparer.Ordinal);
     private readonly Func<RemoteDeliveryIntegrationRequest, Task<MergeIntoIntegrationResult>> _integrate;
+    private readonly Func<RemoteDeliveryIntegrationRequest, bool, Task<MergeIntoIntegrationResult?>>? _checkCatalogWait;
     private readonly Func<RemoteDeliveryIntegrationRequest, MergeIntoIntegrationResult, Task<IntegrationAgentRoundStartResult>> _startAgentRound;
     private readonly Action<RemoteDeliveryIntegrationRequest, string, string, string> _recordFailure;
     private readonly ILogger<RemoteDeliveryIntegrationCoordinator> _logger;
@@ -197,7 +206,8 @@ public sealed class RemoteDeliveryIntegrationCoordinator
                 provenance, timeline, authority, configuration, conceptDelivery, candidate, lookAhead),
             pendingIntegration: settings is null || batches is null ? null : card =>
                 AutoReviewStrandingWatchdog.PendingIntegration(card, authority, batches, settings,
-                    configuration is not null && MonolithTransitionSwitch.OwnsAutoReview(configuration)))
+                    configuration is not null && MonolithTransitionSwitch.OwnsAutoReview(configuration)),
+            checkCatalogWait: runner.CheckRuntimeCatalogWaitAsync)
     {
         runner.Published += SchedulePrecheck;
     }
@@ -294,7 +304,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         AttemptAuthorityService authority)
         => request.ReviewAttemptId is not { } reviewAttemptId
            || scanner.FindJob(request.JobId, request.WatchPath) is { } card
-              && string.Equals(card.State, TaskStates.AutoReview, StringComparison.Ordinal)
+              && string.Equals(card.State, request.CatalogRetrySourceLane ?? TaskStates.AutoReview, StringComparison.Ordinal)
               && authority.IsReviewedDeliveryCurrent(reviewAttemptId);
 
     internal RemoteDeliveryIntegrationCoordinator(
@@ -312,7 +322,8 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         Func<RemoteDeliveryIntegrationRequest, IntegrationRedDevelopFacts>? redDevelop = null,
         Func<RemoteDeliveryIntegrationRequest, string, QueuedDeliveryPrecheck>? precheck = null,
         Func<RemoteDeliveryIntegrationRequest, StackedIntegrationCandidate?, IntegrationLookAhead?, Task<MergeIntoIntegrationResult>>? integrateWithLookAhead = null,
-        Func<TaskInfo, (RemoteDeliveryIntegrationRequest Request, RemoteDeliverySettlementRecord Settlement)?>? pendingIntegration = null)
+        Func<TaskInfo, (RemoteDeliveryIntegrationRequest Request, RemoteDeliverySettlementRecord Settlement)?>? pendingIntegration = null,
+        Func<RemoteDeliveryIntegrationRequest, bool, Task<MergeIntoIntegrationResult?>>? checkCatalogWait = null)
     {
         _integrateWithLookAhead = integrateWithLookAhead;
         _conflictRecovery = conflictRecovery;
@@ -322,6 +333,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         _planTrain = planTrain;
         _board = queueBoard ?? new DeliveryIntegrationQueueBoard();
         _integrate = integrate;
+        _checkCatalogWait = checkCatalogWait;
         _startAgentRound = startAgentRound ?? ((_, _) => Task.FromResult(
             new IntegrationAgentRoundStartResult(false, "No automatic agent-round boundary was configured.")));
         _recordFailure = recordFailure ?? ((_, _, _, _) => { });
@@ -503,6 +515,17 @@ public sealed class RemoteDeliveryIntegrationCoordinator
             }
             if (_deliveryReplays.TryGetValue(deliveryKey, out var replay))
             {
+                if (request.CatalogRetrySourceLane is not null
+                    && _projectQueues.TryGetValue(request.Project, out var existingQueue))
+                {
+                    var index = existingQueue.Pending.FindIndex(item => item.DeliveryKey == deliveryKey);
+                    if (index >= 0)
+                    {
+                        existingQueue.Pending[index] = existingQueue.Pending[index] with { NotBeforeUtc = DateTimeOffset.MinValue };
+                        existingQueue.Revision++;
+                        existingQueue.WakeDrain();
+                    }
+                }
                 _logger.LogInformation(
                     "remote-delivery-integration replay coalesced project={Project} job={JobId} sequence={Sequence}",
                     request.Project,
@@ -709,7 +732,9 @@ public sealed class RemoteDeliveryIntegrationCoordinator
                 MergeIntoIntegrationResult result;
                 using (IntegrationLaneEvents.BeginDelivery(delivery.Sequence))
                 {
-                    var replay = _conflictRecovery?.Replay(delivery.Request);
+                    var catalogWait = _checkCatalogWait is null ? null
+                        : await _checkCatalogWait(delivery.Request, delivery.CatalogOperatorProbe).ConfigureAwait(false);
+                    var replay = catalogWait ?? _conflictRecovery?.Replay(delivery.Request);
                     if (replay is not null)
                         result = replay;
                     else
@@ -762,7 +787,10 @@ public sealed class RemoteDeliveryIntegrationCoordinator
                     outgoing = null;
                 }
                 var rebuild = result.FailureCode == MergeIntoDevelopRunner.StackedCandidateInvalidated;
-                var outcome = rebuild ? Contract.IntegrationOutcomeKinds.StaleBase : result.Outcome.ToString();
+                var outcome = rebuild ? Contract.IntegrationOutcomeKinds.StaleBase
+                    : result.Outcome == MergeIntoIntegrationOutcome.RuntimeCatalogWaiting
+                        ? Contract.IntegrationOutcomeKinds.RuntimeCompatibilityHeld
+                        : result.Outcome.ToString();
                 if (MonolithTransitionAdapter.IntegrationResult(outcome, delivery.CandidateRebuilds).Action
                     == IntegrationResultAction.Requeue)
                 {
@@ -775,6 +803,9 @@ public sealed class RemoteDeliveryIntegrationCoordinator
                         {
                             NotBeforeUtc = rebuild ? DateTimeOffset.UtcNow : DateTimeOffset.UtcNow + HoldRetryDelay,
                             CandidateRebuilds = delivery.CandidateRebuilds + (rebuild ? 1 : 0),
+                            CatalogOperatorProbe = false,
+                            CatalogWaitReason = result.Outcome == MergeIntoIntegrationOutcome.RuntimeCatalogWaiting
+                                ? result.Error : null,
                         });
                         projectQueue.Revision++;
                         projectQueue.Current = null;
@@ -814,7 +845,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         {
             revision = queue.Revision;
             active = ActiveDeliveries(project);
-            pending = queue.Pending.Where(item => item.NotBeforeUtc <= DateTimeOffset.UtcNow)
+            pending = queue.Pending.Where(item => item.CatalogWaitReason is null && item.NotBeforeUtc <= DateTimeOffset.UtcNow)
                 .OrderBy(item => item, QueuedDeliveryComparer.Instance).ToArray();
         }
         var requests = pending.Select(item => item.Request).ToArray();
@@ -1323,8 +1354,8 @@ public sealed class RemoteDeliveryIntegrationCoordinator
                     return hold with { HeldSinceUtc = since };
                 }).ToArray() ?? [],
                 HoldsObservedAtUtc = holds is null ? null : admission!.ObservedAtUtc,
-                WaitReason = holds is not null ? null : admission is null
-                    ? "waiting for delivery integration admission" : "waiting to retry delivery integration",
+                WaitReason = item.CatalogWaitReason ?? (holds is not null ? null : admission is null
+                    ? "waiting for delivery integration admission" : "waiting to retry delivery integration"),
             });
         }
         // An unsuccessful observation cannot establish that a previous hold has ended.
@@ -1355,7 +1386,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         lock (_gate)
         {
             active = ActiveDeliveries(project);
-            behind = projectQueue.Pending.Where(item => item.NotBeforeUtc <= DateTimeOffset.UtcNow)
+            behind = projectQueue.Pending.Where(item => item.CatalogWaitReason is null && item.NotBeforeUtc <= DateTimeOffset.UtcNow)
                 .OrderBy(item => item, QueuedDeliveryComparer.Instance)
                 .Select(item => item.Request)
                 .Where(request => string.Equals(request.IntegrationBranch, head.Request.IntegrationBranch,
@@ -1458,6 +1489,8 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         TaskCompletionSource<MergeIntoIntegrationResult> Completion)
     {
         public int CandidateRebuilds { get; init; }
+        public bool CatalogOperatorProbe { get; init; } = Request.CatalogRetrySourceLane is not null;
+        public string? CatalogWaitReason { get; init; }
         public DateTimeOffset NotBeforeUtc { get; init; } = DateTimeOffset.MinValue;
     }
 
@@ -1523,7 +1556,8 @@ public sealed class RemoteDeliveryIntegrationCoordinator
             request.ReviewedResultSha,
             candidate, request, lookAhead).ConfigureAwait(false);
 
-        if (result.FailureCode == MergeIntoDevelopRunner.StackedCandidateInvalidated) return result;
+        if (result.FailureCode == MergeIntoDevelopRunner.StackedCandidateInvalidated
+            || result.Outcome == MergeIntoIntegrationOutcome.RuntimeCatalogWaiting) return result;
         var job = scanner.FindJob(request.JobId, request.WatchPath);
         if (job is null) return result;
         if (result.FailureCode == AcceptedIntegrationFailureCodes.StaleAttempt)

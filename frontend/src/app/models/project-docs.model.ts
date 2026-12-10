@@ -556,6 +556,8 @@ export interface WorkbenchListItem {
   ownerTitle?: string | null;
   contributors?: string[];
   contributorTitles?: string[];
+  /** Keys of the project goals this Dossier contributes to (AGT-4768). */
+  goals?: string[];
 }
 
 export interface RecordWorkbenchReviewRequest {

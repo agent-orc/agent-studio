@@ -50,6 +50,8 @@ export class ServerCheckoutRemedyComponent {
         if (response.status === 'integrated') {
           this.outcome.set(`Integrated into ${response.integrationBranch ?? 'the integration branch'} without a new coding run.`
             + (response.movedTo ? ` The card is back in ${laneName(response.movedTo)} for acceptance.` : ''));
+        } else if (response.status === 'queued') {
+          this.outcome.set(response.reason);
         } else {
           this.error.set(`The integration retry failed again: ${response.reason}`);
         }

@@ -12,6 +12,44 @@ public sealed class PersonaOccurrenceTests : IDisposable
     private static readonly DateTime Now = new(2026, 11, 9, 12, 0, 0, DateTimeKind.Utc);
 
     [Fact]
+    public void Note_grounds_pack_matching_unexpired_notes_recent_use_first_within_a_fifth()
+    {
+        var today = DateOnly.FromDateTime(Now);
+        PersonaNoteView Row(string id, DateOnly? expiry, string[] areas, int textLength, int age)
+        {
+            var note = new PersonaNote(id, "lesson", "AGT-1", today.AddDays(-1), expiry, areas, new string('a', textLength));
+            return new(note, note.Revision, 1, Now.AddMinutes(-age));
+        }
+        var rows = new[]
+        {
+            Row("N-1", today, ["tests.gaps"], 40, 0),
+            Row("N-2", null, ["review.evidence"], 40, 0),
+            Row("N-3", null, ["tests.gaps"], 70, 5),
+            Row("N-4", today.AddDays(1), ["tests.gaps"], 70, 1),
+            Row("N-5", null, ["tests.gaps"], 1600, 9),
+        };
+        const int groundsBudget = 3_000;
+        var json = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var (notes, bytes) = PersonaGroundsPolicy.NoteGrounds(rows, ["tests.gaps"], today, groundsBudget, json);
+        Assert.Equal(["N-4", "N-3"], notes!.Select(entry => entry.Note.Id));
+        Assert.InRange(bytes, 1, groundsBudget / 5);
+        Assert.Null(PersonaGroundsPolicy.NoteGrounds(rows, ["tests.gaps"], today, 50, json).Notes);
+
+        var grounds = new PersonaGroundsV1(1, "key", "persona", "role", "workspace", "1", "digest", [], [])
+        {
+            Notes = notes,
+            NoteProject = "PROJ-001",
+        };
+        var evidence = PersonaGroundsPolicy.ReceiptEvidence(grounds, json);
+        Assert.Null(evidence.Notes);
+        Assert.StartsWith("sha256:", evidence.NoteEvidenceDigest);
+        Assert.Equal("PROJ-001", evidence.NoteProject);
+        var legacy = grounds with { Notes = null, NoteProject = null };
+        Assert.Same(legacy, PersonaGroundsPolicy.ReceiptEvidence(legacy, json));
+
+    }
+
+    [Fact]
     public void Decision_memory_stays_within_its_serialized_budget_and_prioritizes_open_entries()
     {
         const int groundsBudget = 2_500;

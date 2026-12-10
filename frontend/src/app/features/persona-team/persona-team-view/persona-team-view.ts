@@ -17,6 +17,8 @@ import { PersonaAttributes, PersonaBudget, PersonaEntry, PersonaInstance, Person
 import { GuardianReviewComponent } from '../guardian-review/guardian-review';
 import { DispatchReviewComponent } from '../dispatch-review/dispatch-review';
 import { dispatchRoute } from '../dispatch-review/dispatch-review.model';
+import { GoalsViewComponent } from '../goals-view/goals-view';
+import { goalsProjectOf, goalsRoute } from '../goals-view/goals.model';
 import { PersonaReportCardComponent } from '../persona-report-card/persona-report-card';
 import { AgentRoleCatalogueComponent } from '../agent-role-catalogue/agent-role-catalogue';
 import { WeeklyIssueViewComponent } from '../weekly-issue-view/weekly-issue-view';
@@ -37,10 +39,12 @@ export class PersonaStatsTemplateDirective {
 }
 
 @Component({ selector: 'app-persona-team-view', standalone: true,
-  imports: [AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent, AgentRoleCatalogueComponent, PersonaInstructionsComponent, PersonaMemoryComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
+  imports: [AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent, AgentRoleCatalogueComponent, PersonaInstructionsComponent, GoalsViewComponent, PersonaMemoryComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class PersonaTeamViewComponent {
   readonly dispatchRoute = dispatchRoute;
+  readonly goalsRoute = goalsRoute;
+  readonly goalsProject = computed(() => goalsProjectOf(this.personaId()));
   readonly dispatchProject = computed(() => this.personaId()?.startsWith('dispatch:') ? this.personaId()!.slice(9) : null);
   readonly installationRole = computed(() => {
     const id = this.personaId();
@@ -83,9 +87,18 @@ export class PersonaTeamViewComponent {
     return this.installationOwner() && id
       ? `/api/workspaces/${encodeURIComponent(this.workspaceId())}/personas/instances/${encodeURIComponent(id)}` : null;
   });
+  readonly noteEndpoint = computed(() => this.current()?.activation?.place?.kind === 'project'
+    ? this.memoryEndpoint() : null);
+  readonly copyProjects = computed(() => {
+    const instance = this.current()?.activation;
+    return instance && instance.roleId !== 'steering' ? this.guardianProjects().filter(project => !project.archived && project.id !== instance.place?.id
+      && !this.entries().some(entry => entry.activation?.roleId === instance.roleId
+        && entry.activation?.place?.id === project.id && entry.activation?.state !== 'retired')) : [];
+  });
   readonly tabOptions = computed(() => [
     { value: 'feed', label: 'Feed' }, { value: 'reports', label: 'Reports' },
     { value: 'proposals', label: 'Proposals' },
+    ...(this.noteEndpoint() ? [{ value: 'notes', label: 'Memory' }] as const : []),
     ...(this.memoryEndpoint() ? [{ value: 'decisions', label: 'Decisions' }, { value: 'log', label: 'Log' }] as const : []),
     { value: 'budget', label: 'Budget' }, { value: 'sheet', label: 'Sheet' },
     { value: 'charter', label: 'Charter' }, { value: 'history', label: 'History' },
@@ -101,6 +114,7 @@ export class PersonaTeamViewComponent {
   readonly pageTitle = computed(() => {
     if (this.personaId() === 'line-guardian') return 'Line guardian';
     if (this.dispatchProject()) return 'Dispatch review';
+    if (this.goalsProject()) return 'Goals';
     if (this.personaId() === 'magazine') return 'Magazine';
     return this.current()?.title ?? 'Team';
   });
@@ -144,7 +158,7 @@ export class PersonaTeamViewComponent {
       }
     });
     effect(() => { const id = this.personaId(); const workspace = this.workspaceId();
-      if (id && workspace && !this.installationRole() && id !== 'magazine' && id !== 'line-guardian' && !id.startsWith('dispatch:')) this.loadSheet(workspace, id); });
+      if (id && workspace && !this.installationRole() && id !== 'magazine' && id !== 'line-guardian' && !id.startsWith('dispatch:') && !id.startsWith('goals:')) this.loadSheet(workspace, id); });
     effect(() => { const active = this.current()?.activation;
       this.editedAttributes.set(active ? structuredClone(active.attributes) : null); });
   }
@@ -198,15 +212,23 @@ export class PersonaTeamViewComponent {
     return 'Workspace ' + (this.workspaces().find(workspace => workspace.id === instance.place?.id)?.displayName ?? instance.place.id);
   }
 
-  async createProjectPersona(selection: { roleId: string; projectId: string }): Promise<void> {
+  async createProjectPersona(selection: { roleId: string; projectId: string; copyFromInstanceId?: string }): Promise<void> {
     this.busy.set('Create Persona'); this.error.set('');
     try {
       await firstValueFrom(this.http.post<PersonaInstance>(`/api/workspaces/${encodeURIComponent(this.workspaceId())}/personas/instances`, {
         roleId: selection.roleId, place: { kind: 'project', id: selection.projectId },
+        copyFromInstanceId: selection.copyFromInstanceId,
       }));
       this.load();
     } catch (failure) { this.actionFailed(failure, 'The Persona could not be created.'); }
     finally { this.busy.set(''); }
+  }
+
+  copyPersona(project: string): void {
+    const instance = this.current()?.activation;
+    if (instance?.instanceId && instance.roleId && this.copyProjects().some(row => row.id === project) && !this.busy()) {
+      void this.createProjectPersona({ roleId: instance.roleId, projectId: project, copyFromInstanceId: instance.instanceId });
+    }
   }
 
   async renamePersona(instance: PersonaInstance, displayName: string, handle: string): Promise<void> {

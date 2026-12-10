@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "key": "AGT-G6",
+  "type": "guardrail",
+  "title": "The Studio is fast",
+  "state": "defined",
+  "owner": "reliability-engineer",
+  "contributors": [
+    "design-lead"
+  ],
+  "rank": 6,
+  "hardLimit": false,
+  "check": {
+    "what": "Time to switch from one card to another in the Studio",
+    "frequency": "on every release"
+  },
+  "threshold": {
+    "value": "Card switch under 100 ms",
+    "status": "proposed"
+  },
+  "consequence": "The release waits until the switch is fast again, or the Owner accepts the slower switch.",
+  "reviewDate": "2027-03-08",
+  "createdAt": "2026-12-08T12:00:00Z",
+  "history": [
+    {
+      "at": "2026-12-08T12:00:00Z",
+      "actor": "AGT-4768",
+      "reason": "Seeded from the Owner decision of 07.12.2026 (Dokumente und Ziele, E3 to E6); the threshold is a proposal for the Owner to confirm.",
+      "from": null,
+      "to": "defined"
+    }
+  ]
+}

@@ -551,6 +551,10 @@ resets, while Codex keeps its quota. Running cards are never re-routed.
   waits for the Owner's confirmation (`data.delete`); started work goes to
   `studio-op archive`.
 - Title repair: `studio-op title <card> "<new title>"`.
+- Goals: `studio-op goal list --project <p>`, `goal show <key>`, `goal move
+  <key> --to <state> --reason "<why>"`; link a Dossier with `studio-op doc set
+  <dossier> --goal <key>`. Rank, hard limit and threshold confirmation stay
+  with the Owner ([goals](../../../docs/operations/goals.md)).
 - Capacity: `studio-op capacity` (quota per CLI, fallbacks, waits, pins).
 - Runner hosts: `studio-op hosts` (every runner identity with kind, mode,
   heartbeat, slots, load gate with threshold and source, model acceptance per

@@ -11,7 +11,8 @@ public sealed record PersonaPlace(string Kind, string Id);
 public sealed record PersonaRenameRequest(string? DisplayName = null, string? Handle = null);
 public sealed record PersonaCreateRequest(string RoleId, PersonaPlace Place, string? DisplayName = null,
     string? Handle = null, PersonaAttributesOverrideV1? Attributes = null, PersonaAllowanceOverrideV1? Allowance = null,
-    PersonaScopeNarrowingV1? Scope = null, string? Reason = null, string? SteeringConfirmation = null);
+    PersonaScopeNarrowingV1? Scope = null, string? Reason = null, string? SteeringConfirmation = null,
+    string? CopyFromInstanceId = null);
 
 public sealed partial class PersonaActivationStore
 {
@@ -56,12 +57,24 @@ public sealed partial class PersonaActivationStore
     public PersonaActivationV1 Create(string workspaceId, PersonaCreateRequest request, HumanPrincipal owner)
     {
         _security.RequirePersonaOwner(owner);
-        if (request.Place is null || string.IsNullOrWhiteSpace(request.Place.Id) || string.IsNullOrWhiteSpace(request.RoleId))
-            throw new SecurityOperationException(400, "invalid-persona-place", "An Agent role and place are required.");
-        return Activate(workspaceId, request.RoleId,
-            new(request.Attributes, request.Allowance, request.Scope, request.Reason, request.SteeringConfirmation),
-            owner.User.Id, () => _security.ConsumePersonaActivationStepUp(owner), requestedPlace: request.Place,
-            identity: new(request.DisplayName, request.Handle));
+        if (request.Place is null || string.IsNullOrWhiteSpace(request.Place.Id))
+            throw new SecurityOperationException(400, "invalid-persona-place", "A place is required.");
+        lock (_gate)
+        {
+            var source = request.CopyFromInstanceId is { } id ? RequireInstance(workspaceId, id) : null;
+            var roleId = source?.RoleId ?? request.RoleId;
+            if (string.IsNullOrWhiteSpace(roleId))
+                throw new SecurityOperationException(400, "invalid-persona-role", "An Agent role is required.");
+            var settings = source?.Settings;
+            var scope = source?.Place?.Kind == PersonaPlaces.Project && settings?.Scope is { } bound
+                ? bound with { Projects = null } : settings?.Scope;
+            var options = source is null
+                ? new PersonaActivateRequest(request.Attributes, request.Allowance, request.Scope, request.Reason, request.SteeringConfirmation)
+                : new PersonaActivateRequest(settings!.Attributes, settings.Allowance, scope, request.Reason, request.SteeringConfirmation);
+            return Activate(workspaceId, roleId, options,
+                owner.User.Id, () => _security.ConsumePersonaActivationStepUp(owner), requestedPlace: request.Place,
+                identity: new(request.DisplayName, request.Handle), copySource: source);
+        }
     }
 
     public PersonaActivationV1 Reactivate(string workspaceId, string instanceId, PersonaActivateRequest request, HumanPrincipal owner)
@@ -96,6 +109,10 @@ public sealed partial class PersonaActivationStore
             var updated = current with
             {
                 DisplayName = name, Handle = handle,
+                PreviousHandles = handle == current.Handle || current.Place?.Kind != PersonaPlaces.Project
+                    ? current.PreviousHandles
+                    : new[] { current.Handle! }.Concat(current.PreviousHandles).Where(old => old != handle)
+                        .Distinct(StringComparer.Ordinal).ToArray(),
                 History = [.. current.History, new(Now, owner.User.Id, "rename", current.State,
                     current.ActivationRevision, current.DescriptorRevision, current.DescriptorDigest, null)],
             };
@@ -188,7 +205,7 @@ public sealed partial class PersonaActivationStore
 
     private bool HandleTaken(string handle, string id)
         => _states.Values.SelectMany(state => state.Activations)
-            .Any(value => value.InstanceId != id && value.Handle == handle);
+            .Any(value => value.InstanceId != id && (value.Handle == handle || value.PreviousHandles.Contains(handle)));
 
     private void RequireFreeHandle(string handle, string id)
     {

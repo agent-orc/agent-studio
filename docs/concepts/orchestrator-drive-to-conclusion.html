@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4940-runtime-catalog-wait">
+          <td>2026-12-10</td>
+          <td><code>AGT-4940</code><br><span class="small">runtime-catalog-wait</span></td>
+          <td>No coding CLI crashed. During Deploy 80 the running reader versions lacked a catalog entry for 46 minutes. TE-96 passed its gate and its push was refused. The unpublished merge was rolled back.</td>
+          <td>The catalog refusal ended the engine application as <code>failed</code>. The card stayed in Auto Review until an operator sent a coding round, and Retry integration refused the earlier publication failure.</td>
+          <td>Studio now records a bounded wait for the same reviewed delivery, releases the handoff and resumes publication when the running readers resolve. At six hours the card enters Escalated for one operator decision. Retry integration also accepts the earlier catalog refusal.</td>
+        </tr>
         <tr id="case-agt-4939-reviewed-delivery-retry">
           <td>2026-12-10</td>
           <td><code>AGT-4939</code><br><span class="small">reviewed-delivery-retry</span></td>

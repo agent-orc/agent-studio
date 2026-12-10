@@ -84,7 +84,10 @@
       "comment": "These views use central colour and spacing tokens.",
       "files": ["src/app/features/project-detail/components/isolated-tests/*.scss",
                 "src/app/features/project-detail/components/workload-trust-settings/*.scss",
-                "src/app/features/operator-attention/decision-*/*.scss"],
+                "src/app/features/operator-attention/decision-*/*.scss",
+                "src/app/features/persona-team/goals-view/*.scss",
+                "src/app/features/persona-team/goal-card/*.scss",
+                "src/app/features/project-detail/components/dossier-goal-links/*.scss"],
       "rules": {
         "color-no-hex": true,
         "color-named": "never",

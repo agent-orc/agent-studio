@@ -245,7 +245,8 @@ export function failure(method, path, { status, body }) {
   const slug = value => typeof value === 'string' && /^[a-z0-9-]+$/i.test(value) ? value : null;
   // Some routes answer `error: "<code>: <sentence>"`.
   const prefixed = typeof body?.error === 'string' ? body.error.match(/^([a-z0-9]+(?:-[a-z0-9]+)+): /)?.[1] ?? null : null;
-  const code = slug(body?.error) ?? slug(body?.code) ?? prefixed ?? (status === 401 ? 'unauthenticated' : status === 403 ? 'forbidden'
+  // The goal routes (AGT-4768) answer { errorCode, error: "<sentence>" }.
+  const code = slug(body?.error) ?? slug(body?.code) ?? slug(body?.errorCode) ?? prefixed ?? (status === 401 ? 'unauthenticated' : status === 403 ? 'forbidden'
       : status === 404 ? 'not-found' : `http-${status}`);
   const detail = body?.message ?? (typeof body?.error === 'string' && body.error !== code ? body.error : null);
   const login = ['session-ended', 'renewal-device-key-missing', 'limit-lowered', 'dpop-required', 'dpop-key-mismatch'].includes(code)

@@ -319,6 +319,8 @@
 /api/projects/{projectName}/execution	reachable	gap	Project settings	Integration branch definition from the Git fact store
 /api/projects/{projectName}/execution/proposal-preview	free	-	-	-
 /api/projects/{projectName}/gate-result-cache	free	-	-	-
+/api/projects/{projectName}/goals	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
+/api/projects/{projectName}/goals/{key}	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/graph	free	-	-	-
 /api/projects/{projectName}/incident-webhook	free	-	-	-
 /api/projects/{projectName}/lane-sort-strategies	free	-	-	-
@@ -603,6 +605,7 @@
 /api/workspaces/{id}/personas/instances/{instanceId}/decisions	free	-	-	-
 /api/workspaces/{id}/personas/instances/{instanceId}/log	free	-	-	-
 /api/workspaces/{id}/personas/instances/{instanceId}/log/verify	free	-	-	-
+/api/workspaces/{id}/personas/instances/{instanceId}/notes	free	-	-	-
 /api/workspaces/{id}/personas/items	free	-	-	-
 /api/workspaces/{id}/personas/items/{itemId}	free	-	-	-
 /api/workspaces/{id}/personas/manager-actions	free	-	-	-

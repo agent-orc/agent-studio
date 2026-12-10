@@ -189,6 +189,8 @@ public enum MergeIntoIntegrationOutcome
     AgentRoundRequired,
     /// <summary>An active quarantine holds the delivery; queue again without a repair round.</summary>
     BlockedFailingArea,
+    RuntimeCatalogWaiting,
+    RuntimeCatalogTimedOut,
 }
 
 public static class MergeIntoIntegrationOutcomePolicy
