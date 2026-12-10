@@ -126,13 +126,18 @@ public sealed partial class PersonaEndpointsTests : IDisposable
             });
             quota.SetLimits(workspaceId, null, new QuotaLimits(100_000, null, null));
 
+            var unreadAt = due.AddMinutes(-1);
+            var events = new Dictionary<string, IReadOnlyList<PersonaTrigger>>
+            {
+                [activation.PersonaId] = [new(unreadAt, "quota.warning", "quota-event-test", Project: projectName)],
+            };
+
             PersonaOccurrenceReceipt Sweep(string quotaStatus)
             {
                 var snapshot = quota.Snapshot(workspaceId);
                 Assert.Equal(quotaStatus, snapshot.Status);
                 return Assert.Single(scheduling.Sweep(workspaceId, _clock.GetUtcNow().UtcDateTime,
-                    snapshot.Limits?.ModelTokensPerWeek, [activation],
-                    new Dictionary<string, IReadOnlyList<PersonaTrigger>>(), _ =>
+                    snapshot.Limits?.ModelTokensPerWeek, [activation], events, _ =>
                         new PersonaAdmissionFacts(snapshot.Status, snapshot.MeterComplete,
                             [runner.Runner.Id], security.HasLivePersonaGrant(workspaceId, personaId))));
             }
@@ -167,6 +172,8 @@ public sealed partial class PersonaEndpointsTests : IDisposable
                 _clock.GetUtcNow().UtcDateTime, default);
             Assert.NotNull(lease);
             Assert.Equal(wait.Key, lease.Key);
+            Assert.Contains("\"unreadEvents\":[{", lease.Prompt);
+            Assert.Contains("\"type\":\"quota.warning\",\"ref\":\"quota-event-test\"", lease.Prompt);
             Assert.Contains($"\"decisions\":[{{\"id\":\"{proposal.Id}\"", lease.Prompt);
             Assert.Contains($"\"state\":\"rejected\",\"reason\":\"{rejection}\"", lease.Prompt);
             source = $"quota:workspace:{quota.Snapshot(workspaceId).WeekStartUtc:yyyyMMdd}";
@@ -177,7 +184,7 @@ public sealed partial class PersonaEndpointsTests : IDisposable
             var draft = new PersonaItemDraftV1(PersonaItemKinds.Finding, title, finding, projectName,
                 [new PersonaEvidenceV1(source, true)], 5, 5, .7, "workspace-quota-recovered");
             completion = new PersonaLeaseCompletion(runner.Runner.Id, workspaceId, lease.Key, lease.ClaimToken,
-                true, JsonSerializer.Serialize(new PersonaOccurrenceResponseV1([draft]), json),
+                true, JsonSerializer.Serialize(new PersonaOccurrenceResponseV1([draft]) { NextWakeAt = due.AddMinutes(10) }, json),
                 100, 30, lease.Model, CacheReadTokens: 15, CacheWriteTokens: 5, UsageMetered: true);
             _clock.Advance(TimeSpan.FromMinutes(1));
             var now = _clock.GetUtcNow().UtcDateTime;
@@ -249,6 +256,9 @@ public sealed partial class PersonaEndpointsTests : IDisposable
             outcome => Assert.Equal((true, null), outcome));
 
         using var reader = await OwnerClientAsync(restarted);
+        var wake = (await ReadOk(reader.GetAsync($"{path}/{personaId}/sheet"))).GetProperty("nextWake");
+        Assert.Equal(("self-set", due.AddMinutes(32)),
+            (wake.GetProperty("cause").GetString(), wake.GetProperty("atUtc").GetDateTime()));
         var reports = await ReadReportsAsync(reader, path);
         Assert.Equal(2, reports.Length);
         var prior = Assert.Single(reports, r => r.State == "stub");

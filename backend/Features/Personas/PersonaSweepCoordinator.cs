@@ -90,7 +90,7 @@ public sealed class PersonaSweepCoordinator
         IReadOnlyList<AgentStudio.Watcher.WatcherSignalObservation> observations, CancellationToken ct)
     {
         var result = new List<PersonaOccurrenceReceipt>();
-        var events = _decisions.Read(0, 10_000, _ => true).Events;
+        var events = _decisions.Read(0, int.MaxValue, e => e.Time >= now - _decisions.Retention).Events;
         IReadOnlyList<PersonaTrigger>? wardenFacts = null;
         var clients = _clients.ListPublished().Where(EligibleClient).ToDictionary(client => client.Id, StringComparer.Ordinal);
         var executionHosts = clients.Count == 0 ? [] : await CodexExecutionModelCatalogue.ReadHostsAsync(
@@ -131,9 +131,8 @@ public sealed class PersonaSweepCoordinator
                         fleet.Add(fleetManual);
                     return (IReadOnlyList<PersonaTrigger>)fleet;
                 }
-                var rows = events.Where(e => e.Time >= now.AddHours(-24)
-                    && (e.Project is null || projectNames.Contains(e.Project)))
-                    .Select(e => new PersonaTrigger(e.Time, e.Type, e.Id)).ToList();
+                var rows = events.Where(e => e.Project is null || projectNames.Contains(e.Project))
+                    .Select(e => new PersonaTrigger(e.Time, e.Type, e.Id, Project: e.Project)).ToList();
                 if ((a.RoleId ?? a.Descriptor.Id) == "presenter")
                     rows.AddRange(_issues.List(workspace.Id).Where(i => i.PublishedAtUtc >= now.AddDays(-31))
                         .Select(i => new PersonaTrigger(i.PublishedAtUtc, "magazine.issue-published", i.Id)));
@@ -146,23 +145,19 @@ public sealed class PersonaSweepCoordinator
                         && o.Details.TryGetValue("personaFact", out _))
                         .Select(o => new PersonaTrigger(o.ObservedAtUtc,
                             o.Details["personaFact"], AgentStudio.Watcher.WatcherFingerprint.Compute(o),
-                            o.Severity is "Critical" ? 90 : 0)));
+                            o.Severity is "Critical" ? 90 : 0, o.Project, IsObservation: true)));
                 }
                 if ((a.RoleId ?? a.Descriptor.Id) == "improvement-scout")
                     rows.AddRange(observations.Where(o => projectNames.Contains(o.Project)
                         && (o.Severity is "High" or "Critical"))
                         .Select(o => new PersonaTrigger(o.ObservedAtUtc, "watcher.material-case",
-                            AgentStudio.Watcher.WatcherFingerprint.Compute(o))));
+                            AgentStudio.Watcher.WatcherFingerprint.Compute(o), Project: o.Project, IsObservation: true)));
                 if (_manualRuns.TryGetValue(key, out var manual)) rows.Add(manual);
                 return (IReadOnlyList<PersonaTrigger>)rows;
             }, StringComparer.Ordinal);
-            var zoneId = _workspaceSettings.Get(workspace.Id).UsageTimeZone;
-            TimeZoneInfo zone;
-            try { zone = string.IsNullOrWhiteSpace(zoneId) ? TimeZoneInfo.Utc : TimeZoneInfo.FindSystemTimeZoneById(zoneId); }
-            catch (TimeZoneNotFoundException) { zone = TimeZoneInfo.Utc; }
             result.AddRange(Schedule(workspace.Id, now, activations, projects, triggers, hosts, clients,
                 client => client.RunnerAvailableSlots is > 0 && client.LastSeenAt > now.AddMinutes(-2),
-                zone));
+                PersonaSchedulingService.WorkspaceZone(_workspaceSettings, workspace.Id)));
             foreach (var activation in activations)
                 _manualRuns.TryRemove(workspace.Id + ":" + (activation.InstanceId ?? activation.PersonaId), out _);
         }
@@ -263,7 +258,7 @@ public sealed class PersonaSweepCoordinator
                     "verification-failed" or "verification-overdue" => ("restore-test.due", 85),
                     _ => ("", 0),
                 };
-                if (type.Length > 0) facts.Add(new PersonaTrigger(now, type, "backup:" + warning.Code, floor));
+                if (type.Length > 0) facts.Add(new PersonaTrigger(now, type, "backup:" + warning.Code, floor, IsObservation: true));
             }
         }
         catch (Exception ex)
@@ -271,7 +266,7 @@ public sealed class PersonaSweepCoordinator
             _logger.LogWarning(ex, "Persona warden backup fact read failed");
         }
         if (_audit.Integrity.State == ControlPlaneAuditIntegrityStates.Failed)
-            facts.Add(new PersonaTrigger(now, "audit.chain-broken", "audit:chain-broken", 95));
+            facts.Add(new PersonaTrigger(now, "audit.chain-broken", "audit:chain-broken", 95, IsObservation: true));
         return facts;
     }
 }

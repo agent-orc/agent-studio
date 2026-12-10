@@ -28,7 +28,8 @@ export interface PersonaStatsWindow { window: string; activationRevision: number
   medianResponseHours: number | null; p90ResponseHours: number | null; punctuality: PersonaRate;
   calibration: number | null; misses: number; tooFewDecisions: boolean }
 export interface PersonaSheet { experience: number; rank: string; eligibility: string;
-  windows: PersonaStatsWindow[]; revisions: PersonaStatsWindow[]; value: PersonaValue | null }
+  windows: PersonaStatsWindow[]; revisions: PersonaStatsWindow[]; value: PersonaValue | null;
+  nextWake?: { atUtc: string; cause: 'base-rhythm' | 'self-set' | 'alarm' } | null }
 export interface PersonaValue { weightedAcceptedPer100kTokens: number | null; costPerAcceptedUsd: number | null;
   teamMedianWeightedPer100kTokens: number | null; teamMedianCostPerAcceptedUsd: number | null;
   noisePercent: number | null; noiseNumerator: number; raised: number; useful: number; notUseful: number;
