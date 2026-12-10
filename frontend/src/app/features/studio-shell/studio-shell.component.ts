@@ -1139,10 +1139,8 @@ export class StudioShellComponent {
         return 'Activity across projects';
       case 'magazine':
         return `${this.magazineLabel(tab)} · Magazine`;
-      case 'workbenches':
-        return 'Documents';
-      case 'graph':
-        return 'Graph';
+      case 'workbenches': return 'Documents';
+      case 'graph': return 'Graph';
       case 'task': {
         const job = this.findJob(tab.taskKey);
         return job?.title || job?.key || job?.id || taskIdFromKey(tab.taskKey);
@@ -1168,16 +1166,18 @@ export class StudioShellComponent {
       }
       case 'url-preview':
         return this.findProjectUrl(tab.projectName, tab.urlId)?.label || tab.urlId;
-      case 'workspace-settings':
-        return 'Workspace settings';
+      case 'workspace-settings': return 'Workspace settings';
       case 'team':
-        return tab.personaId === 'magazine' ? 'Magazine' : tab.personaId?.startsWith('goals:') ? `Goals · ${this.registryProjects().find(p => p.id === tab.personaId!.slice(6))?.displayName ?? tab.personaId.slice(6)}` : tab.personaId ? 'Persona · ' + tab.personaId : 'Team';
-      case 'deployment-dashboard':
-        return 'Deployment dashboard';
-      case 'structure':
-        return 'Structure';
-      case 'welcome':
-        return 'Welcome';
+        if (tab.personaId === 'departments') return 'Departments';
+        if (tab.personaId === 'magazine') return 'Magazine';
+        if (tab.personaId?.startsWith('goals:')) {
+          const id = tab.personaId.slice(6);
+          return `Goals · ${this.registryProjects().find(project => project.id === id)?.displayName ?? id}`;
+        }
+        return tab.personaId ? 'Persona · ' + tab.personaId : 'Team';
+      case 'deployment-dashboard': return 'Deployment dashboard';
+      case 'structure': return 'Structure';
+      case 'welcome': return 'Welcome';
       default:
         return '';
     }

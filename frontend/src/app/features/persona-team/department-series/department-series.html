@@ -1,0 +1,54 @@
+<div class="series-header">
+  <h3>Figure history</h3>
+  <app-segmented-control [options]="options" [value]="days()" (valueChange)="days.set($event)" ariaLabel="Figure history range" />
+</div>
+<div class="series-grid">
+  @for (figure of figures(); track figure.name) {
+    @let history = histories()[figure.name];
+    <section class="figure-history" [attr.aria-label]="figure.name + ' history'">
+      <h4>{{ figure.name }}</h4>
+      @if (history === undefined) {
+        <app-loading-surface kind="list" label="Loading figure history…" />
+      } @else if (history === 'error') {
+        <p role="alert">Figure history could not be loaded. <button type="button" (click)="retry()">Retry</button></p>
+      } @else {
+        @for (plot of history.plots; track plot.unit) {
+          <figure>
+            <figcaption>{{ plot.unit }}</figcaption>
+            <div class="plot">
+              <div class="y-axis" aria-hidden="true">
+                <span>{{ plot.top | number:'1.0-6' }}</span>
+                @if (plot.top !== plot.bottom) { <span>{{ plot.bottom | number:'1.0-6' }}</span> }
+              </div>
+              <svg role="img" [attr.aria-label]="figure.name + ' in ' + plot.unit + ' over ' + days() + ' days'"
+                viewBox="0 0 100 100" preserveAspectRatio="none">
+                @if (plot.top === plot.bottom) {
+                  <line class="gridline" x1="0" x2="100" y1="50" y2="50" />
+                } @else {
+                  <line class="gridline" x1="0" x2="100" y1="6" y2="6" />
+                  <line class="gridline" x1="0" x2="100" y1="94" y2="94" />
+                }
+                <polyline [attr.points]="plot.line" vector-effect="non-scaling-stroke" />
+                @for (point of plot.points; track $index) {
+                  <circle [attr.cx]="point.x" [attr.cy]="point.y" r="0.8" vector-effect="non-scaling-stroke">
+                    <title>{{ point.at | date:'medium':'UTC' }} UTC · {{ point.data.value }} {{ plot.unit }} · {{ point.data.source }}</title>
+                  </circle>
+                }
+              </svg>
+              <div class="x-axis">
+                <span>{{ range().from | date:'MMM d, y':'UTC' }}</span>
+                <span>{{ range().to | date:'MMM d, y':'UTC' }}</span>
+              </div>
+            </div>
+          </figure>
+        } @empty {
+          <p>No published samples in this range.</p>
+        }
+        @if (history.truncated) {
+          <p>Showing the latest 500 samples. Select a shorter range to see a smaller window.</p>
+        }
+      }
+      <p class="source">Latest report source · {{ figure.source }}</p>
+    </section>
+  }
+</div>

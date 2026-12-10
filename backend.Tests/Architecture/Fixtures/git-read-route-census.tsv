@@ -602,6 +602,7 @@
 /api/workspaces/{id}/personas/decks	free	-	-	-
 /api/workspaces/{id}/personas/decks/{deckId}	free	-	-	-
 /api/workspaces/{id}/personas/decks/{deckId}/export	free	-	-	-
+/api/workspaces/{id}/personas/departments	free	-	-	-
 /api/workspaces/{id}/personas/instances/	free	-	-	-
 /api/workspaces/{id}/personas/instances/{instanceId}	free	-	-	-
 /api/workspaces/{id}/personas/instances/{instanceId}/decisions	free	-	-	-
