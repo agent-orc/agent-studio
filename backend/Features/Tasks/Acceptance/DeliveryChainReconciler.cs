@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AgentStudio.Git;
 
 namespace AgentStudio.Tasks;
@@ -26,6 +27,8 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
     private readonly AgentStudio.Runner.AutoReviewStrandingWatchdog? _stranding;
     private readonly AgentStudio.Runner.HumanReviewEscalation? _escalation;
     private readonly TimelineLog? _timeline;
+    private readonly SemaphoreSlim _passGate = new(1, 1);
+    private readonly DeliveryCardCache<CardReconciliation> _cards = new(static card => new CardReconciliation(card));
     private readonly object _staleRecoveryGate = new();
     private readonly HashSet<string> _staleRecoveries = new(StringComparer.Ordinal);
 
@@ -61,45 +64,121 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
     public async Task<int> RunOnceAsync(CancellationToken ct = default)
     {
         if (!_configuration.GetValue("DeliveryChain:Guarded", true)) return 0;
+        await _passGate.WaitAsync(ct);
+        try { return await ReconcileAsync(ct); }
+        finally { _passGate.Release(); }
+    }
+
+    private async Task<int> ReconcileAsync(CancellationToken ct)
+    {
+        var started = Stopwatch.GetTimestamp();
         var recalled = await RecallObsoleteStaleParksAsync(ct);
         var cards = _scanner.ScanAllAutomationJobs()
             .Where(card => card.State is TaskStates.AutoReview or TaskStates.HumanReview or TaskStates.Completed)
             .ToArray();
-        var recovering = cards.Where(NeedsStaleVerdictRecovery).ToArray();
-        foreach (var card in recovering)
+        var verdicts = _stranding?.ReadDeliveryVerdictInputs();
+        var recovering = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var card in cards)
+        {
+            if (card.State != TaskStates.AutoReview) continue;
+            var memo = _cards.Get(card);
+            var verdict = verdicts?.GetValueOrDefault(AutoReviewStrandingWatchdog.CardKey(card)) ?? default;
+            var recoveryInput = new RecoveryInput(verdict,
+                TaskCoreSourceStamp.Read(StaleVerdictRecovery.PathFor(card)),
+                TaskCoreSourceStamp.Read(TaskPaths.TimelineLog(card.FolderPath)));
+            var mayNeedArchive = verdict.Run.AttemptId is not null && verdict.Review.AttemptId is not null
+                && (verdict.Run.State is null || verdict.Review.State is null);
+            if (memo.Recovery is null || memo.Recovery.Input != recoveryInput || mayNeedArchive)
+                memo.Recovery = new(recoveryInput, NeedsStaleVerdictRecovery(card));
+            if (!memo.Recovery.Needed) continue;
             QueueStaleVerdictRecovery(card);
-        var recoveryKeys = recovering.Select(card => card.TaskKey).ToHashSet(StringComparer.Ordinal);
+            recovering.Add(card.TaskKey);
+        }
+
         var statuses = _statuses.BuildLookup(cards);
-        var candidates = cards
-            .Where(card => !recoveryKeys.Contains(card.TaskKey)
-                && AcceptanceIntegrationPolicy.IsIntegrationRequired(card))
-            .Select(card =>
+        var candidates = new List<(TaskInfo Card, TaskIntegrationStatus? Status, ReconciledFacts Cached)>(cards.Length);
+        var recomputed = 0;
+        var targetChanged = 0;
+        var completedReopens = 0;
+        foreach (var card in cards)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (recovering.Contains(card.TaskKey)) continue;
+            var memo = _cards.Get(card);
+            var folderVersion = SidecarFileGeneration.FolderVersion(memo.Folder);
+            var verdict = verdicts?.GetValueOrDefault(AutoReviewStrandingWatchdog.CardKey(card)) ?? default;
+            statuses.TryGetValue(card.TaskKey, out var status);
+            var cached = memo.Facts;
+            if (cached is null || !cached.VerdictConfirmed || cached.Verdict != verdict
+                || cached.FolderVersion != folderVersion || cached.Status != status)
             {
-                statuses.TryGetValue(card.TaskKey, out var status);
-                return (Card: card, Status: status, Facts: CurrentFacts(card, status, completedReopenLimitReached: false));
-            })
-            .ToArray();
-        // The per-pass bound counts every stale Delivered acceptance. Crossing
-        // it stops the entire Delivered reopen batch; taking only the first N
-        // would drain the lane over successive passes.
-        var completedReopens = candidates.Count(item => item.Facts.AcceptedDeliveryStale);
+                var oldStatus = cached?.Status;
+                var requiresIntegration = AcceptanceIntegrationPolicy.IsIntegrationRequired(card);
+                var staleVerdict = requiresIntegration && _stranding is not null
+                    ? cached is { VerdictConfirmed: true, Facts: { } previousFacts } && cached.Verdict == verdict
+                        ? previousFacts.ReviewVerdictStale : _stranding.ReadSupersededVerdict(card, verdict)
+                    : false;
+                var facts = requiresIntegration
+                    ? CurrentFacts(card, status, completedReopenLimitReached: false, staleVerdict: staleVerdict == true)
+                    : null;
+                cached = new ReconciledFacts(folderVersion, verdict, staleVerdict.HasValue, status, facts);
+                memo.Facts = cached;
+                if (facts is not null)
+                {
+                    recomputed++;
+                    if (oldStatus?.TargetRefFingerprint is { } previous && previous != status?.TargetRefFingerprint
+                        && status?.TargetRefFingerprint is not null)
+                        targetChanged++;
+                }
+            }
+            if (cached.Facts is null) continue;
+            if (cached.Facts.AcceptedDeliveryStale) completedReopens++;
+            candidates.Add((card, status, cached));
+        }
+
+        // Every stale Completed acceptance contributes, including cached ones.
+        // Crossing the bound stops the entire reopen batch.
         var completedAlarm = completedReopens > MaxCompletedReopensPerPass;
+        var engine = _decisions.EngineDecides;
         var planned = 0;
         var waiting = 0;
         var moved = recalled;
         var failed = 0;
-        foreach (var (card, status, unbounded) in candidates)
+        foreach (var (card, status, cached) in candidates)
         {
             ct.ThrowIfCancellationRequested();
             if (status?.Status == IntegrationStatuses.Integrated)
                 _gateCancellation?.Cancel(card.ProjectName, card.Id);
-            var facts = unbounded with { CompletedReopenLimitReached = completedAlarm };
+
+            if (cached.CompletedAlarm != completedAlarm || cached.Payload is null)
+            {
+                var facts = cached.Facts! with { CompletedReopenLimitReached = completedAlarm };
+                cached.Payload = new AiOperatorDecisionPayload(Decider, SubjectKey(card, facts), DeliveryChain: facts);
+                cached.CompletedAlarm = completedAlarm;
+                cached.MonolithHold = false;
+                cached.EngineOccurrence = null;
+            }
+            if (!engine && cached.MonolithHold) continue;
+            if (engine && cached.EngineOccurrence is { } occurrence && _decisions.KeepsSubmission(occurrence))
+                continue;
+
             var submission = _decisions.Submit(new AiOperatorDecisionRequest(card.ProjectName, card.Id, card.State,
-                new AiOperatorDecisionPayload(Decider, SubjectKey(card, facts), DeliveryChain: facts),
-                Period: null));
-            if (submission.WaitsForEngine) { waiting++; continue; }
+                cached.Payload, Period: null));
+            if (submission.Occurrence is { } submitted)
+            {
+                waiting++;
+                // The gateway can return an older active subject for this card.
+                // Keep retrying until the current subject owns its occurrence.
+                if (AiOperatorDecisionGateway.ReadPayload(submitted.PayloadJson).SubjectKey == cached.Payload.SubjectKey)
+                    cached.EngineOccurrence = submitted.RunId;
+                continue;
+            }
             var decision = submission.MonolithDecision!;
-            if (decision.Disposition == AiOperatorDisposition.Hold) continue;
+            if (decision.Disposition == AiOperatorDisposition.Hold)
+            {
+                cached.MonolithHold = true;
+                continue;
+            }
             planned++;
             switch (await ApplyDecisionAsync(card, status, decision, ct))
             {
@@ -107,20 +186,35 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
                 case Applied.Failed: failed++; break;
             }
         }
-        if (planned > 0 || waiting > 0 || completedAlarm)
-        {
-            if (completedAlarm)
-                _logger.LogWarning(
-                    "delivery-chain-reconcile-summary planned={Planned} waitingForEngine={Waiting} completedReopens={CompletedReopens} completedReopenLimit={CompletedReopenLimit} completedBlocked={CompletedBlocked} moved={Moved} failed={Failed} alarm=completed-reopen-limit",
-                    planned, waiting, completedReopens, MaxCompletedReopensPerPass,
-                    completedReopens, moved, failed);
-            else
-                _logger.LogInformation(
-                    "delivery-chain-reconcile-summary planned={Planned} waitingForEngine={Waiting} completedReopens={CompletedReopens} completedReopenLimit={CompletedReopenLimit} completedBlocked={CompletedBlocked} moved={Moved} failed={Failed} alarm=none",
-                    planned, waiting, completedReopens, MaxCompletedReopensPerPass,
-                    0, moved, failed);
-        }
+
+        var reason = targetChanged > 0 && targetChanged == cards.Length
+            ? "target-refs-changed-for-all-cards" : "none";
+        _logger.Log(completedAlarm ? LogLevel.Warning : LogLevel.Information,
+            "delivery-chain-reconcile-summary planned={Planned} waitingForEngine={Waiting} completedReopens={CompletedReopens} completedReopenLimit={CompletedReopenLimit} completedBlocked={CompletedBlocked} moved={Moved} failed={Failed} alarm={Alarm} scanned={Scanned} recomputed={Recomputed} elapsedMs={ElapsedMs} recomputeReason={RecomputeReason}",
+            planned, waiting, completedReopens, MaxCompletedReopensPerPass,
+            completedAlarm ? completedReopens : 0, moved, failed,
+            completedAlarm ? "completed-reopen-limit" : "none", cards.Length, recomputed,
+            Stopwatch.GetElapsedTime(started).TotalMilliseconds, reason);
         return moved;
+    }
+
+    private sealed class CardReconciliation(TaskInfo card)
+    {
+        public readonly string Folder = TaskListGitProjectionCache.NormalizePath(card.FolderPath);
+        public RecoveryCheck? Recovery;
+        public ReconciledFacts? Facts;
+    }
+
+    private readonly record struct RecoveryInput(DeliveryVerdictInput Verdict,
+        TaskCoreSourceStamp Recovery, TaskCoreSourceStamp Timeline);
+    private sealed record RecoveryCheck(RecoveryInput Input, bool Needed);
+    private sealed record ReconciledFacts(long FolderVersion, DeliveryVerdictInput Verdict, bool VerdictConfirmed,
+        TaskIntegrationStatus? Status, DeliveryChainOperatorFacts? Facts)
+    {
+        public bool CompletedAlarm;
+        public bool MonolithHold;
+        public string? EngineOccurrence;
+        public AiOperatorDecisionPayload? Payload;
     }
 
     /// <summary>
@@ -165,9 +259,9 @@ public sealed class DeliveryChainReconciler : BackgroundService, IAiOperatorEffe
     }
 
     private DeliveryChainOperatorFacts CurrentFacts(TaskInfo card, TaskIntegrationStatus? status,
-        bool completedReopenLimitReached)
+        bool completedReopenLimitReached, bool? staleVerdict = null)
         => Facts(card, status, completedReopenLimitReached) with
-        { ReviewVerdictStale = _stranding?.HasSupersededVerdict(card) == true };
+        { ReviewVerdictStale = staleVerdict ?? _stranding?.HasSupersededVerdict(card) == true };
 
     private static bool Verified(TaskIntegrationStatus? status)
         => status?.Status == IntegrationStatuses.Integrated
