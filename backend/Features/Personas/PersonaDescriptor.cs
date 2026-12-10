@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Cli;
+using AgentStudio.Security;
 
 namespace AgentStudio.Personas;
 
@@ -111,7 +112,7 @@ public static class PersonaAutonomy
     public const string Propose = "A1";
     public const string Decide = "A2";
 
-    private static readonly string[] ObserveOperations = ["observe", "persona.item.publish", "persona.report.publish"];
+    private static readonly string[] ObserveOperations = ["observe", "persona.item.publish", "persona.report.publish", OperatorOperationIds.GoalDraft];
     private static readonly string[] ProposeOperations = ["persona.proposal.draft", "persona.decision.request"];
 
     /// <summary>Operations only a manager at A2 may hold (PT-D6).</summary>

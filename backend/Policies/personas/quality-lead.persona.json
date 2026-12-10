@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "quality-lead",
-  "revision": "2026.12.3",
+  "revision": "2026.12.4",
   "places": ["installation", "workspace", "project"],
   "title": "Quality lead",
   "aspect": "quality",
@@ -34,6 +34,7 @@
     "observe",
     "persona.item.publish",
     "persona.report.publish",
+    "goal.draft",
     "persona.proposal.draft",
     "persona.decision.request"
   ],

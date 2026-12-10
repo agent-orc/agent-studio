@@ -64,7 +64,7 @@
       "uniqueItems": true,
       "items": {
         "enum": [
-          "observe", "persona.item.publish", "persona.report.publish", "persona.proposal.draft",
+          "observe", "persona.item.publish", "persona.report.publish", "persona.proposal.draft", "goal.draft",
           "persona.decision.request", "persona.proposal.accept", "persona.importance.adjust",
           "persona.budget.rebalance", "persona.pause", "card.requeue", "card.object",
           "dispatch.plan.write", "dispatch.hold", "dispatch.release", "dispatch.dependency.add",

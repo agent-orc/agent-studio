@@ -21,7 +21,7 @@
   }
 
   <dl class="goal__facts">
-    <div><dt>Owner</dt><dd data-testid="goal-owner">{{ personaLabel(item.owner) }}</dd></div>
+    <div><dt>{{ item.state === 'draft' || item.state === 'rejected' ? 'Proposed owner' : 'Owner' }}</dt><dd data-testid="goal-owner">{{ item.ownerName || personaLabel(item.owner) }}</dd></div>
     <div><dt>Contributors</dt><dd data-testid="goal-contributors">{{ contributors() || 'None' }}</dd></div>
     @if (item.stale || item.lastReport) {
       <div class="goal__wide">
@@ -36,18 +36,18 @@
         </dd>
       </div>
     }
-    @if (guardrail()) {
-      @if (item.check; as check) { <div><dt>Check</dt><dd>{{ check.what }} <span class="goal__muted">· {{ check.frequency }}</span></dd></div> }
-      @if (item.threshold; as threshold) {
+    @if (item.measure) { <div class="goal__wide"><dt>Measure</dt><dd data-testid="goal-measure">{{ item.measure }}</dd></div> }
+    @if (item.check; as check) { <div><dt>Check</dt><dd>{{ check.what }} <span class="goal__muted">· {{ check.frequency }}</span></dd></div> }
+    @if (item.threshold; as threshold) {
         <div><dt>Threshold</dt><dd data-testid="goal-threshold">{{ threshold.value }}
           @if (threshold.status === 'proposed') { <span class="goal__badge goal__badge--quiet" data-testid="goal-threshold-proposed">Proposed</span> }
         </dd></div>
       }
+    @if (guardrail()) {
       @if (item.consequence) { <div class="goal__wide"><dt>Consequence</dt><dd>{{ item.consequence }}</dd></div> }
       @if (item.reviewDate) { <div><dt>Review</dt><dd class="goal__num">{{ item.reviewDate }}</dd></div> }
       @if (item.continuesOutcome) { <div><dt>Continues</dt><dd>{{ item.continuesOutcome }}</dd></div> }
     } @else {
-      @if (item.measure) { <div class="goal__wide"><dt>Measure</dt><dd data-testid="goal-measure">{{ item.measure }}</dd></div> }
       <div><dt>Target date</dt><dd class="goal__num" data-testid="goal-target-date">{{ item.targetDate || 'Not set' }}</dd></div>
       @if (item.heldAs) { <div><dt>Held as</dt><dd data-testid="goal-held-as">{{ item.heldAs }}</dd></div> }
     }
@@ -71,4 +71,5 @@
       </ul>
     </section>
   }
+  <ng-content />
 </article>

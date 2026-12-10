@@ -138,6 +138,8 @@ public sealed class PersonaItemStore
             : Path.Combine(configuration["TaskRepository"]!, ".metadata", "persona-items")) { }
     public PersonaItemStore(string? root) => _root = root;
 
+    internal string? GoalDecisionDirectory => _root is null ? null : Path.Combine(_root, "goal-decisions");
+
     public IReadOnlyList<PersonaItemV1> List(string workspaceId)
     {
         lock (_gate) return [.. Load(workspaceId)];
