@@ -4,6 +4,63 @@ What made the Studio API stop answering for tens of seconds on a real
 workspace, what was changed, the numbers before and after, and how a stall
 shows up now (AGT-3369).
 
+## Request latency history and warnings (AGT-4954)
+
+`GET /api/diagnostics/api-latency` uses the same access rules and security
+profiles as `GET /api/diagnostics/api-stalls`. It takes no parameters and returns
+JSON with `Cache-Control: no-store`. The top-level fields are:
+
+| Field | Meaning |
+|---|---|
+| `asOfUtc` | UTC time used for both history windows. |
+| `checkedAtUtc` | UTC time of the last warning evaluation, or `null` before the first check. |
+| `lastHour`, `last24Hours` | Arrays of `{ method, route, p50Ms, p95Ms, maxMs, count }` for the latest 60 and 1,440 UTC minute buckets, including the current minute. Empty routes are omitted. Each array is sorted by descending `p95Ms × count`, then route and method. |
+| `warnings` | The two watched routes, each with `method`, `route`, `thresholdMs`, `minimumCount`, `status` (`ok` or `warning`), and `raisedAtUtc` (`null` while clear). |
+
+Duration measures the server-side request pipeline through handler completion,
+including failed and unmatched requests. Route keys use the normalized
+method and template from endpoint routing, like route usage. `unmatched`
+covers requests without a template. The first 500 method/template keys include
+reserved entries for board reads and card moves. Further keys roll up under
+`other`. Both rollups have an empty `method`.
+
+Each retained minute holds a count, sum, maximum and fixed histogram. The
+percentiles use nearest rank, reported at the bucket's upper edge, capped by
+the measured maximum. The default inclusive bucket edges in milliseconds
+are 1, 20, 50, 100, 250, 500, 1,000, 2,000, 5,000, 10,000 and infinity. The
+two configured thresholds replace the 2,000 and 5,000 ms edges so rounding
+cannot change which side of a threshold a percentile falls on. History and
+current warnings start empty at every API restart.
+
+The middleware excludes streaming responses because their wall time depends
+on how long clients stay connected or how many events they consume:
+
+| Excluded response | Reason |
+|---|---|
+| SSE from `GET /api/operator/decisions/stream` | Operator feed subscription, with keep-alives. |
+| SSE from `GET /api/search/stream` | Delivers progressively as search sources return. |
+| SSE from `GET /api/devtools/update-stable/stream` | Streams the update process output. |
+| Successful `GET /hubs/jobs` transport requests, HTTP/2 hub connections and protocol upgrades | SignalR connections and long polls wait for updates. Negotiation and send requests are measured. |
+
+The monitor evaluates the most recent 15 minute buckets once a minute:
+
+| Route | Strict p95 threshold | Minimum request count | Settings under `ApiLatency` |
+|---|---:|---:|---|
+| `GET /api/tasks/grouped` | 2,000 ms | 10 | `BoardReadThresholdMs`, `BoardReadMinimumCount` |
+| `POST /api/tasks/{jobId}/move` | 5,000 ms | 3 | `CardMoveThresholdMs`, `CardMoveMinimumCount` |
+
+A qualifying crossing produces one `api-latency-warning` log line and one
+installation-wide `api_latency_warning` operator-feed item for that route.
+The monitor retries an unsuccessful feed append on its next check. A warning
+clears after 15 minutes of consecutive checks with enough requests and p95
+at or below the threshold. Windows with insufficient traffic neither raise
+a warning nor confirm recovery.
+
+In **Operations**, the **Studio API responsiveness** panel refreshes once a
+minute and shows the five highest hourly p95 values with their route, p95,
+maximum and request count. Board-read and card-move warnings are shown
+independently of the table ranking and the stall and memory states.
+
 ## Batch gate read endpoints (10 December 2026, AGT-4942)
 
 Deploy 80 CPU samples attributed substantial work to batch triage and batch

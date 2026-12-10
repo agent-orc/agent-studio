@@ -15,6 +15,11 @@ internal static class DiagnosticsRegistration
         registrations.AddSingleton<RouteUsageReportBuilder>();
         registrationOrder.Add(130, () => registrations.AddHostedService<RouteUsageService>());
 
+        registrations.AddSingleton(sp => ApiLatencyOptions.FromConfiguration(sp.GetRequiredService<IConfiguration>()));
+        registrations.AddSingleton<ApiLatencyStore>();
+        registrations.AddSingleton<ApiLatencyMonitor>();
+        registrationOrder.Add(511, () => registrations.AddHostedService(sp => sp.GetRequiredService<ApiLatencyMonitor>()));
+
         // AGT-3866: every disk-pressure consumer measures through this probe. The
         // process default is the real file system; test projects pin it at module load.
         registrations.AddSingleton<AgentStudio.TaskServer.Contracts.IHostFilesystemProbe>(

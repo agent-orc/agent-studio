@@ -4,6 +4,52 @@
       <h2>Studio API responsiveness</h2>
       <span class="api-stalls__state" data-testid="api-stall-status" [attr.data-status]="s.status">{{ statusLabel() }}</span>
     </header>
+    @if (latency(); as readings) {
+      <section class="api-stalls__latency" aria-labelledby="api-latency-heading" data-testid="api-latency">
+        <h3 id="api-latency-heading">Request latency in the last hour</h3>
+        <div class="api-stalls__latency-warnings" aria-live="polite">
+          @if (readings.checkedAtUtc) {
+            @for (watch of readings.warnings; track watch.method + ' ' + watch.route) {
+              <app-status-indicator
+                [compact]="true"
+                [tone]="watch.status === 'warning' ? 'warning' : 'neutral'"
+                [label]="(watch.method === 'POST' ? 'Card moves' : 'Board reads') + (watch.status === 'warning' ? ' slow' : ' clear')"
+                data-testid="api-latency-warning"
+                [attr.data-status]="watch.status"
+              />
+            }
+          } @else {
+            <p class="api-stalls__note">Waiting for the first latency check.</p>
+          }
+        </div>
+        @if (slowestRoutes().length) {
+          <table class="api-stalls__table api-stalls__latency-table" aria-labelledby="api-latency-heading" data-testid="api-latency-routes">
+            <thead>
+              <tr>
+                <th scope="col">Route</th>
+                <th scope="col">p95 (ms)</th>
+                <th scope="col">Max (ms)</th>
+                <th scope="col">Requests</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of slowestRoutes(); track row.method + ' ' + row.route) {
+                <tr>
+                  <td>
+                    <code>{{ row.method ? row.method + ' ' : '' }}@for (segment of row.route.split('/'); track $index) {@if (!$first) {<wbr>/}{{ segment }}}</code>
+                  </td>
+                  <td class="api-stalls__num">{{ milliseconds(row.p95Ms) }}</td>
+                  <td class="api-stalls__num">{{ milliseconds(row.maxMs) }}</td>
+                  <td class="api-stalls__num">{{ count(row.count) }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        } @else {
+          <p class="api-stalls__note">No requests recorded in the last hour.</p>
+        }
+      </section>
+    }
     @if (memory(); as m) {
       <div class="api-stalls__memory" data-testid="api-memory" [attr.data-status]="m.status">
         <p class="api-stalls__note" data-testid="api-memory-summary">

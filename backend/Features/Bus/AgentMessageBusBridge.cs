@@ -909,6 +909,17 @@ public sealed class AgentMessageBusBridge
             tags: ["api-memory", "installation", .. crossing.Reasons.Select(reason => "churn:" + reason)]), ct);
     }
 
+    public Task<bool> EmitApiLatencyWarningAsync(AgentStudio.Diagnostics.ApiLatencyCrossing crossing, CancellationToken ct = default)
+    {
+        var summary = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"Studio API {crossing.Method} {crossing.Route} p95 was {crossing.P95Ms:0.#} ms "
+            + $"over {crossing.Count} requests in {crossing.WindowMinutes} minutes (threshold {crossing.ThresholdMs:0.#} ms).");
+        return TryEmitAsync(NewMessage(participantId: ParticipantRuntime, role: "system",
+            kind: "observation", severity: "Warn", project: null, jobId: null, topic: "api_latency_warning",
+            createdAt: crossing.DetectedAtUtc.UtcDateTime,
+            summary: TruncateSummary(summary), payload: crossing, tags: ["api-latency", "installation"]), ct);
+    }
+
     public Task<bool> EmitCredentialLifecycleWarningAsync(CredentialLifecycleWarningDto warning, CancellationToken ct = default)
         => TryEmitAsync(NewMessage(participantId: ParticipantRuntime, role: "system", kind: "observation",
             severity: "High", project: null, jobId: null, topic: "credential_lifecycle_warning",
