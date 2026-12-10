@@ -8,6 +8,7 @@ namespace AgentStudio.Tags;
 public sealed record TagMaintenanceItem(string Project, string Kind, string Id, string Title,
     string[] Tags, string Text, bool Active, bool TerminologySource = false)
 {
+    internal AutoTagContentSource? AutoTagSource { get; init; }
     internal AgentStudio.TaskServer.Contracts.OneShotLedgerContext? Creation { get; init; }
 }
 /// <summary>An inventory entry the capture could not read: an invalid Dossier or an unavailable inventory.</summary>

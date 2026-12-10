@@ -320,7 +320,20 @@ public class ProjectDocsService
     public WikiFileContent? ReadWikiFile(string projectName, string relPath) =>
         ReadWikiFileResult(projectName, relPath).File;
 
-    public WikiFileReadResult ReadWikiFileResult(string projectName, string relPath)
+    public WikiFileReadResult ReadWikiFileResult(string projectName, string relPath) =>
+        ReadWikiFileResult(projectName, relPath, _wikiContentCache.GetSnapshot);
+
+    internal static string? WikiTaggingPath(WikiContentSnapshot snapshot, string relPath) =>
+        relPath.Contains("..", StringComparison.Ordinal) ? null : ResolveWikiPathUnderRoot(snapshot.WikiDir, relPath);
+
+    internal WikiContentSnapshot? GetWikiTaggingSnapshot(string projectName) =>
+        _wikiContentCache.GetSnapshot(projectName);
+
+    internal WikiFileContent? ReadWikiTaggingFile(WikiContentSnapshot snapshot, string relPath) =>
+        ReadWikiFileResult(snapshot.ProjectName, relPath, _ => snapshot).File;
+
+    private WikiFileReadResult ReadWikiFileResult(string projectName, string relPath,
+        Func<string, WikiContentSnapshot?> getSnapshot)
     {
         var normalized = relPath?.Replace('\\', '/').Trim().TrimStart('/');
         if (string.IsNullOrWhiteSpace(normalized)
@@ -329,7 +342,7 @@ public class ProjectDocsService
             || !WikiDocExtensions.Contains(Path.GetExtension(normalized)))
             return WikiFileReadResult.Fail("Wiki page path is invalid or rejected.");
 
-        var snapshot = _wikiContentCache.GetSnapshot(projectName);
+        var snapshot = getSnapshot(projectName);
         if (snapshot == null)
             return WikiFileReadResult.Fail($"Unknown project '{projectName}'.");
         if (snapshot.Source.Info.Error is { } sourceError)
@@ -616,12 +629,15 @@ public class ProjectDocsService
         }
 
         var taskKeys = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var articleTags = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in files)
         {
             try
             {
                 var full = Path.Combine(wikiDir, file.RelPath.Replace('/', Path.DirectorySeparatorChar));
-                taskKeys[file.RelPath] = ParseWikiMetadata(File.ReadAllText(full)).TaskKey;
+                var content = File.ReadAllText(full);
+                taskKeys[file.RelPath] = ParseWikiMetadata(content).TaskKey;
+                articleTags[file.RelPath] = FrontmatterTags(content);
             }
             catch (Exception ex)
             {
@@ -648,7 +664,10 @@ public class ProjectDocsService
             BuildPulseInbox(files),
             BuildPulseCritical(files, metadata),
             BuildPulseWarnings(wikiDir, files),
-            _workbenches?.ListFromSource(projectName, source, includeHistory: true));
+            _workbenches?.ListFromSource(projectName, source, includeHistory: true))
+        {
+            ArticleTags = articleTags,
+        };
     }
 
     /// <summary>
