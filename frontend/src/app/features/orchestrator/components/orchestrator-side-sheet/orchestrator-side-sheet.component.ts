@@ -1,3 +1,4 @@
+import { GraphMentionsDirective } from '../../../focus-graph/references/graph-mention-picker/graph-mention-picker';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -81,7 +82,7 @@ import { ConversationScrollFocusDirective } from '../../../../directives/convers
 @Component({
   selector: 'app-orchestrator-side-sheet',
   standalone: true,
-  imports: [
+  imports: [GraphMentionsDirective,
     ChatComponent, AssignmentPanelComponent,
     ConversationViewComponent,
     ConversationScrollFocusDirective,

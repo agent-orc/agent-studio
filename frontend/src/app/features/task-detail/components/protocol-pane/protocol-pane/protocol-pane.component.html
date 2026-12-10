@@ -512,15 +512,17 @@
               <div class="chat-compose" data-testid="activity-chat-compose">
                 @defer (when !!detail().info.preview) { <app-task-preview [preview]="detail().info.preview" variant="chat" /> }
                 <div class="chat-compose__row">
-                  <textarea class="chat-compose__input"
-                            data-testid="activity-chat-input"
-                            rows="2"
-                            aria-label="Message this task"
-                            [placeholder]="composePlaceholder()"
-                            [value]="followupPrompt()"
-                            (input)="followupPromptChange.emit($any($event.target).value)"
-                            (keydown.control.enter)="sendChat.emit()"
-                            (keydown.meta.enter)="sendChat.emit()"></textarea>
+                  <div class="chat-compose__editor">
+                    <textarea class="chat-compose__input"
+                              data-testid="activity-chat-input" [appGraphMentions]="detail().info.projectName" [mentionDraft]="followupPrompt()"
+                              rows="2"
+                              aria-label="Message this task"
+                              [placeholder]="composePlaceholder()"
+                              [value]="followupPrompt()"
+                              (input)="followupPromptChange.emit($any($event.target).value)"
+                              (keydown.control.enter)="sendChat.emit()"
+                              (keydown.meta.enter)="sendChat.emit()"></textarea>
+                  </div>
                   <div class="chat-compose__actions">
                     <span class="chat-compose__mode"
                           [class.chat-compose__mode--guarded]="composeMode().guarded"

@@ -1,5 +1,9 @@
 {
   "documented": {
+    "src/app/components/dossier-slice-link/dossier-slice-link.html": {
+      "reason": "A card's document chip toggles a board-wide highlight, including other chips for the same document. The chip is separate from task navigation.",
+      "controls": ["testid:testId():pressed"]
+    },
     "src/app/features/project-detail/components/document-board/document-board.component.html": {
       "reason": "Each filter chip toggles an independent selection. Multiple choices can stay pressed within the same filter group.",
       "controls": [

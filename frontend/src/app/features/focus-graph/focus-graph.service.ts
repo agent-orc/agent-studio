@@ -1,5 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
+import { catchError, of, shareReplay, type Observable } from 'rxjs';
 import { laneName } from '../../models/lane-presentation';
 import { ProjectLookupService } from '../../services/project-lookup.service';
 import { studioRouteForTab } from '../studio-shell/services/studio-route';
@@ -13,10 +14,39 @@ export class FocusGraphService {
   private readonly lookup = inject(ProjectLookupService);
   private readonly tabs = inject(StudioTabStateService);
 
+  private readonly previews = new Map<string, Observable<GraphNeighbourhood | null>>();
+
+  mentions(project: string, search: string) {
+    return this.http.get<GraphNeighbourhood>(this.endpoint(project),
+      { params: { mentions: true, q: search, budget: 50 } });
+  }
+
+  mentionHref(project: string, focus: string): string {
+    return this.href({ kind: 'graph', projectName: project, options: { focus } }) + '&mention=1';
+  }
+
+  preview(project: string, focus: string): Observable<GraphNeighbourhood | null> {
+    const registered = this.lookup.allProjects().find(item => item.displayName === project || item.id === project);
+    const key = JSON.stringify([(registered?.id ?? project).toLowerCase(), focus.toLowerCase()]);
+    let request = this.previews.get(key);
+    if (!request) {
+      request = this.read(project, {
+        focus, depth: '1',
+        relations: 'owns,contributes to,serves,contains,shapes,uses as criterion,then held as,measures,changes document',
+      }, true).pipe(catchError(() => of(null)), shareReplay({ bufferSize: 1, refCount: false }));
+      this.previews.set(key, request);
+    }
+    return request;
+  }
+
+  private endpoint(project: string): string {
+    return `/api/projects/${encodeURIComponent(project)}/focus-graph`;
+  }
+
   read(project: string, options: GraphOptions, lineage = false) {
     const params = graphQuery(options);
     if (lineage) params.set('lineage', 'true');
-    return this.http.get<GraphNeighbourhood>(`/api/projects/${encodeURIComponent(project)}/focus-graph`,
+    return this.http.get<GraphNeighbourhood>(this.endpoint(project),
       { params: Object.fromEntries(params) });
   }
 

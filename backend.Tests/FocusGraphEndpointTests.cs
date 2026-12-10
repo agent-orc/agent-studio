@@ -44,7 +44,7 @@ public sealed class FocusGraphEndpointTests : IDisposable
         });
         var drafts = Enumerable.Range(0, 16).Select(index => new
         {
-            title = $"Restore card {index:D2}", decisionId = "restore-check", section = "Restore drills",
+            id = $"DRILL-{index:D2}", title = $"Restore card {index:D2}", decisionId = "restore-check", section = "Restore drills",
         });
         Write("docs/workbenches/restore/workbench.json", new
         {
@@ -52,6 +52,11 @@ public sealed class FocusGraphEndpointTests : IDisposable
             entrypoint = "index.html", status = "active", kind = "plan", updatedAt = "2026-12-01T00:00:00Z",
             tags = new[] { "observation" }, goals = new[] { "GRP-G1" }, owner = "operations-warden",
             implementationTasks = drafts,
+            openDecisions = new[]
+            {
+                new { id = "restore-check", title = "Choose a restore check", status = "open" },
+                new { id = "restore-assumption", title = "Use an isolated host", status = "assumed" },
+            },
         });
         File.WriteAllText(Path.Combine(_root, Entry), "<h1>Practice recovery</h1>");
         Write(".orchestrator/jobs/6-completed/first/task.json", new
@@ -63,6 +68,33 @@ public sealed class FocusGraphEndpointTests : IDisposable
         {
             id = "standalone", key = "GRP-2", title = "Standalone card", state = TaskStates.Ready,
         });
+    }
+
+    [Fact]
+    public async Task Mention_search_finds_titles_and_keys_and_keeps_promoted_planned_cards_single()
+    {
+        await using var factory = Factory();
+        using var client = await OwnerClient(factory);
+
+        var byKey = await Get(client, "mentions=true&q=grp-w1");
+        Assert.Null(byKey.Focus);
+        Assert.Empty(byKey.Edges);
+        Assert.Equal(Plan, Assert.Single(byKey.Nodes).Id);
+
+        var byTitle = await Get(client, "mentions=true&q=restore%20takes");
+        Assert.Equal(Goal, Assert.Single(byTitle.Nodes).Id);
+        var promoted = Assert.Single((await Get(client, "mentions=true&q=drill-00")).Nodes);
+        Assert.Equal(Card, promoted.Id);
+        Assert.Equal("DRILL-00", promoted.PlannedKey);
+        Assert.Empty((await Get(client, "mentions=true&q=standalone")).Nodes);
+
+        var detail = await Get(client, $"focus={Plan}&depth=1&lineage=true&budget=2");
+        var plan = Assert.Single(detail.Nodes, node => node.Id == Plan);
+        Assert.Equal(16, plan.PlannedCards);
+        Assert.Equal(16, plan.TotalCards);
+        Assert.Equal(1, plan.CompletedCards);
+        Assert.Equal(1, plan.OpenDecisions);
+        Assert.Equal(1, plan.AssumedDecisions);
     }
 
     [Fact]

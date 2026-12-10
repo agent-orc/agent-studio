@@ -38,6 +38,8 @@ import {
   projectAutoInfo,
   projectRunnerIndicator,
 } from './features/board';
+import { BoardDocumentFocusDirective } from './features/board/document-focus/board-document-focus';
+import { BoardDocumentSummaryComponent } from './features/board/document-focus/board-document-summary/board-document-summary';
 import { CreateTaskDialogComponent, FiltersDropdownComponent, ProjectTabsComponent, DossierGroupBoardComponent, KanbanFilterSidesheetComponent, DeliverySectionComponent } from './features/board/lazy';
 import { projectRunnerMode } from './features/studio-shell/studio-shell.auto-pickup';
 import {
@@ -194,6 +196,8 @@ const SHELL_PANES_FALLBACK: ShellPanesVisible = {
     StatusBarComponent, StatusBarUsageHostComponent, AccountControlComponent,
     CreateTaskDialogComponent,
     DossierGroupBoardComponent,
+    BoardDocumentFocusDirective,
+    BoardDocumentSummaryComponent,
     ErrorDialogComponent,
     ConfirmDialogComponent,
     NotificationStackComponent,

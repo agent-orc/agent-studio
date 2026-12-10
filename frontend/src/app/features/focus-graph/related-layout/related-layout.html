@@ -101,7 +101,7 @@
 <ng-template #chip let-node let-project="project" let-current="current">
   @if (client.target(project, node); as target) {
     <a class="relation-chip" [attr.data-type]="node.type" [attr.aria-current]="current ? 'page' : null"
-      [href]="client.href(target, node)" (click)="client.open(target, $event)">
+      [href]="client.href(target, node)" [appGraphPreview]="{ project, focus: node.id, title: node.title }" (click)="client.open(target, $event)">
       <span class="type-dot" aria-hidden="true"></span>
       @if (node.key && node.type !== 'persona' && node.key !== node.title && node.title !== 'North Star') {
         <span class="reference">{{ node.key }}</span>

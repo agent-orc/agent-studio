@@ -28,6 +28,8 @@ archive-inclusive task models. It omits board test fixtures.
 | `metric` | `none` (default), `tokens`, `duration` or `cost`. |
 | `relations` | Optional comma-separated edge labels from `edges[].label`. Only those edges participate in neighbourhood traversal. Omit for all. |
 | `lineage` | Optional boolean, default false. Include the ranked ancestors of the focus. For page panels, use `depth=1&lineage=true` with `relations`. The usual per-ring Card preview limit is relaxed to the overall node budget for these requests. |
+| `mentions` | Optional boolean, default false. When true, return project-wide mention candidates without walking a neighbourhood. The usual project permission and report visibility rules still apply. |
+| `q` | Optional search text, up to 160 characters, used with `mentions=true`. Matches a substring of the title or key, ignoring case. A promoted planned card also matches its original entry key. |
 | `expand`, `page` | Set `expand` to a group node's ring and `page` to its `nextPage`. Omit both to collapse the group. |
 
 The Studio persists focus, depth, filters, size metric and overflow expansion
@@ -38,6 +40,12 @@ A project-name slug remains readable for local projects without a registry ID.
 Unsupported depth, budget, metric, expansion or date range returns 400.
 An unknown project or explicitly requested focus returns 404. A valid
 project without graph objects returns 200 with a null focus and empty nodes.
+With `mentions=true`, the result has a null focus, empty edges, and no
+lineage or metric measurements. It includes documents, embedded decisions,
+goals, reports and planned cards, including promoted entries. Empty search
+browses up to five of each graph type or document kind; text search ranks
+exact key matches first. Both are limited by `budget`. A returned node ID
+can be used as `focus` in a regular request.
 
 ## Response
 
@@ -60,8 +68,11 @@ superseding reviews, and card membership and decision provenance. A
 promoted implementation entry and its task share one card node. A pending
 entry appears as a Card in **Planned** state. Decisions and Documents roll
 up the distinct cards they shape or contain, including cards outside the
-visible filters and rings. Document nodes may include `completedCards` and
-`totalCards`. Planned entries and their promoted cards carry `planGroup`
+visible filters and rings. Document and Decision nodes carry `completedCards`, `totalCards` and
+`plannedCards`, with zeros for empty counts. `plannedCards` counts plan
+entries including promoted cards. Document nodes also carry `openDecisions`
+and `assumedDecisions` independently of the visible node budget. Promoted
+planned cards can carry their original entry key in `plannedKey`. Planned entries and their promoted cards carry `planGroup`
 from the linked decision or section. Goals may include `rank` and `health`.
 The graph reads card dependencies, recent persona-attributed card creation,
 document revision receipts, and assumed decisions on a persona's Documents.
@@ -102,3 +113,20 @@ completed timelines, prioritising visible cards. `nodes[].value` is null
 when no data is available. `partial` marks a known subtotal when coverage is
 incomplete or a rollup includes a card without data. The graph does not
 estimate missing values.
+
+## References in the Studio
+
+Click a board card body or its Dossier chip to highlight that document's
+cards across the board. The summary uses current board counts and the
+document's state, owner, and linked goals. Click the selected card or chip
+again, choose **Clear highlight**, or press Escape to clear it. The card
+title opens task details.
+
+Hover over a reference chip or focus it with the keyboard to preview its
+object. The Studio shares one project and object request across chip previews
+and the board summary for the session. In project chat and comment fields,
+type `#` and search by title or key. Use the arrow keys and Enter, or click
+a result. The composer saves the mention as a Markdown link using the existing
+project graph route with the node in `focus` and `mention=1`. Rendered
+references open the underlying object. A planned card link resolves to its
+card after promotion.
