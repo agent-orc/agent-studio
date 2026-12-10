@@ -619,6 +619,9 @@ export interface BriefCheckFinding {
   item: string;
   quote: string;
   proposal: string;
+  reason?: string | null;
+  sources?: string[] | null;
+  personaInstanceId?: string | null;
 }
 
 /** The `briefCheck` record of a card (backend `BriefCheckRecord`). */
@@ -641,6 +644,7 @@ export interface BriefCheckRecord {
   costUsd?: number | null;
   durationMs?: number | null;
   actor?: string | null;
+  actorAction?: string | null;
   actorReason?: string | null;
   actorAt?: string | null;
 }

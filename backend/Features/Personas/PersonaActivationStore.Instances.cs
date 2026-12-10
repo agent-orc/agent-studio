@@ -83,6 +83,19 @@ public sealed partial class PersonaActivationStore
         lock (_gate)
         {
             var current = RequireInstance(workspaceId, instanceId);
+            if (CardStewardRole.Is(current) && current.State is PersonaStates.Shadow or PersonaStates.Active
+                && request is { Attributes: null, Allowance: null, Scope: null })
+            {
+                if (current.State == PersonaStates.Active) return current;
+                _security.ConsumePersonaActivationStepUp(owner);
+                return Transition(workspaceId, instanceId, new(request.Reason), owner.User.Id, "activate",
+                    (activation, now) =>
+                    {
+                        var active = activation with { State = PersonaStates.Active, ShadowUntil = now };
+                        _security.ActivatePersonaPrincipal(workspaceId, active, owner.User.Id);
+                        return active;
+                    });
+            }
             var settings = current.Settings;
             var activation = current.Steering is null ? request with
             {

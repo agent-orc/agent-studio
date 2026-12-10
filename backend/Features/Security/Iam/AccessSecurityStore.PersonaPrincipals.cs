@@ -78,7 +78,7 @@ public sealed partial class AccessSecurityStore
     }
 
     /// <summary>Admission checks the current grant before reserving a runner slot.</summary>
-    public bool HasLivePersonaGrant(string workspaceId, string personaId)
+    public bool HasLivePersonaGrant(string workspaceId, string personaId, string? operation = null)
     {
         lock (_gate)
         {
@@ -86,8 +86,10 @@ public sealed partial class AccessSecurityStore
             var account = state.ServiceAccounts.FirstOrDefault(candidate => candidate.Origin == ServiceAccountOrigins.Persona
                 && candidate.PersonaWorkspaceId == workspaceId && MatchesPersona(candidate, personaId)
                 && candidate.DisabledAt is null);
-            return account is not null && state.StandingGrants.Any(grant => grant.PrincipalId == account.Id
-                && OperatorPolicy.IsLive(grant, Now));
+            return account is not null && (operation is null || account.CreatedBy is { } owner
+                    && ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups).Contains(owner))
+                && state.StandingGrants.Any(grant => grant.PrincipalId == account.Id
+                    && OperatorPolicy.IsLive(grant, Now) && (operation is null || grant.Operations.Contains(operation)));
         }
     }
 
