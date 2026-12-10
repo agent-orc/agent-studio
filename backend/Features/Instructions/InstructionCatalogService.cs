@@ -284,7 +284,7 @@ public sealed class InstructionCatalogService
             var id = InstructionIds.Charter(descriptor.Id);
             var path = $"backend/Policies/personas/{descriptor.Id}{PersonaCatalogue.ResourceSuffix}";
             var owner = _owners.Resolve(id, InstructionTypes.Charter, descriptor.Id);
-            var charter = descriptor.Charter;
+            var charter = descriptor.Charter + "\n\n" + PersonaNotesMarkdown.Charter;
             entries.Add(new CatalogEntry(new InstructionItem
             {
                 Id = id,

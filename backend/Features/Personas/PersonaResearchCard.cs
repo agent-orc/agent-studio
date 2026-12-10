@@ -139,6 +139,8 @@ internal static class PersonaResearchCard
 
                 {descriptor.Charter}
 
+                {PersonaNotesMarkdown.Charter}
+
                 ## Evidence limits
 
                 Cover {period}, inclusive, using evidence available to this research card in the selected project.

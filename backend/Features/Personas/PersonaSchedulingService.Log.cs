@@ -82,6 +82,48 @@ public sealed partial class PersonaSchedulingService
         }
     }
 
+    internal bool HasNoteEvent(string scope, string instance, string key)
+    {
+        lock (_gate)
+            return Load(scope).Logs.GetValueOrDefault(instance)?.Entries.Any(entry =>
+                entry.Event.Kind == "notes" && entry.Event.OccurrenceKey == key) ?? false;
+    }
+
+    internal void RecordNoteEvent(string scope, PersonaActivationV1 activation, string key, DateTime now,
+        IReadOnlyList<string> entries)
+    {
+        lock (_gate)
+        {
+            var row = WardenRun(scope, activation, key, now, PersonaOccurrenceStates.Completed) with { TriggerKinds = [] };
+            if (HasNoteEvent(scope, row.InstanceId, key)) return;
+            Save(scope, AppendRunEvent(Load(scope), row, "notes", now, memoryWrites: entries));
+        }
+    }
+
+    internal string? RunNoteSource(string scope, string instance, string run)
+    {
+        lock (_gate)
+        {
+            var entry = Load(scope).Logs.GetValueOrDefault(instance)?.Entries.LastOrDefault(entry =>
+                entry.Event.Kind == "run-start" && entry.Event.OccurrenceKey == run);
+            return entry is null ? null : FormattableString.Invariant($"log:{entry.Sequence}-{entry.Sequence}");
+        }
+    }
+
+    internal Dictionary<string, (int Count, DateTime? LastUsed)> NoteUse(string scope, string instance, string project)
+    {
+        lock (_gate)
+        {
+            var prefix = "note:" + project + ":";
+            var entries = Load(scope).Logs.GetValueOrDefault(instance)?.Entries ?? [];
+            return entries.Where(entry => entry.Event.Kind == "run-start")
+                .SelectMany(entry => entry.Event.SourceIds.Where(id => id.StartsWith(prefix, StringComparison.Ordinal))
+                    .Select(id => (Id: id[prefix.Length..], entry.Event.AtUtc)))
+                .GroupBy(use => use.Id, StringComparer.Ordinal).ToDictionary(group => group.Key,
+                    group => (group.Count(), (DateTime?)group.Max(use => use.AtUtc)), StringComparer.Ordinal);
+        }
+    }
+
     private static PersonaLogVerificationV1 VerifyChain(string instanceId, LogChain? chain, bool missing = false)
     {
         if (chain is null) return missing ? new(false, 1, null) : new(true, null, null);

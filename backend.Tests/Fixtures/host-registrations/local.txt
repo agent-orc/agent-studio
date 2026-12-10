@@ -390,6 +390,7 @@ AgentStudio.Personas.PersonaActivationStore | Singleton | AgentStudio.Personas.P
 AgentStudio.Personas.PersonaCatalogue | Singleton | factory -> AgentStudio.Personas.PersonaCatalogue
 AgentStudio.Personas.PersonaItemStore | Singleton | AgentStudio.Personas.PersonaItemStore
 AgentStudio.Personas.PersonaManagerService | Singleton | AgentStudio.Personas.PersonaManagerService
+AgentStudio.Personas.PersonaNotesService | Singleton | AgentStudio.Personas.PersonaNotesService
 AgentStudio.Personas.PersonaOccurrenceService | Singleton | AgentStudio.Personas.PersonaOccurrenceService
 AgentStudio.Personas.PersonaProposalLifecycle | Singleton | AgentStudio.Personas.PersonaProposalLifecycle
 AgentStudio.Personas.PersonaReportRatingStore | Singleton | AgentStudio.Personas.PersonaReportRatingStore
@@ -1050,6 +1051,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Operator.OperatorDecisionPublisher
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Personas.FleetOperatorSubscriber
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Personas.SteeringCaseSubscriber
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Personas.PersonaNotesWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Watcher.StallInterventionHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.OrphanReaperHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Cli.CleanContextRetentionHostedService

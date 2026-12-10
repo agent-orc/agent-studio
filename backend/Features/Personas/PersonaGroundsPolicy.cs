@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace AgentStudio.Personas;
@@ -31,6 +32,35 @@ public static class PersonaGroundsPolicy
         }
         return selected.Count == 0 ? (null, 0) : (selected, bytes);
     }
+
+    internal static (IReadOnlyList<PersonaGroundNoteV1>? Notes, int Bytes) NoteGrounds(
+        IEnumerable<PersonaNoteView> notes, IReadOnlyList<string> areas, DateOnly today,
+        int groundsBudget, JsonSerializerOptions json)
+    {
+        var selected = new List<PersonaGroundNoteV1>();
+        var budget = (long)groundsBudget / 5;
+        var bytes = "\"notes\":[],"u8.Length;
+        foreach (var row in notes.Where(row => !row.Note.IsExpired(today) &&
+                     PersonaNotesService.MatchesAreas(row.Note, areas))
+                     .OrderByDescending(row => row.LastUsedAtUtc).ThenByDescending(row => row.Note.Created)
+                     .ThenBy(row => row.Note.Id, StringComparer.Ordinal))
+        {
+            var entry = new PersonaGroundNoteV1(row.Note, row.Revision);
+            var cost = JsonSerializer.SerializeToUtf8Bytes(entry, json).Length + (selected.Count == 0 ? 0 : 1);
+            if (bytes + cost > budget) break;
+            selected.Add(entry);
+            bytes += cost;
+        }
+        return selected.Count == 0 ? (null, 0) : (selected, bytes);
+    }
+
+    internal static PersonaGroundsV1 ReceiptEvidence(PersonaGroundsV1 grounds, JsonSerializerOptions json)
+        => grounds.Notes is { } notes ? grounds with
+        {
+            Notes = null,
+            NoteEvidenceDigest = "sha256:" + Convert.ToHexStringLower(
+                SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(notes, json))),
+        } : grounds;
 
     internal static bool AllowsProject(PersonaActivationV1 activation, string id, string name)
         => Covers(activation.Descriptor.Scope.Projects, id, name) && Covers(activation.Scope.Projects, id, name);
