@@ -6,7 +6,10 @@ public sealed record DeployCommitFact(string Project, string CardKey, string Ste
 public sealed record DeployPreflightFacts(
     IReadOnlyList<DeployPushFact> PendingPushes,
     IReadOnlyList<DeployFlightFact> Flights,
-    IReadOnlyList<DeployCommitFact> ActiveCommits);
+    IReadOnlyList<DeployCommitFact> ActiveCommits)
+{
+    public bool IntegrationGateBusy { get; init; }
+}
 
 public sealed record DeployPreflightBlocker(string Code, string Project, string Subject, string Detail);
 
@@ -16,6 +19,9 @@ public static class DeployPreflightPolicy
     public static IReadOnlyList<DeployPreflightBlocker> Check(DeployPreflightFacts facts, DateTimeOffset now)
     {
         var blockers = new List<DeployPreflightBlocker>();
+        if (facts.IntegrationGateBusy)
+            blockers.Add(new("integration-gate-busy", "", "integration",
+                "Integration is waiting for its gate or publication to settle."));
         blockers.AddRange(facts.PendingPushes.Select(push => new DeployPreflightBlocker(
             "pending-push", push.Project, push.JobId,
             $"Integration push has been pending since {push.SinceUtc:O} ({Math.Max(0, (now - push.SinceUtc).TotalMinutes):F1} minutes).")));
