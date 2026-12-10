@@ -379,6 +379,8 @@ builder.Services.AddDeploy(builder.Environment, publicDemoExecutionProfile, regi
 builder.Services.AddDesign();
 builder.Services.AddDiagnostics(registrationOrder);
 builder.Services.AddDocs(underTestHost, publicDemoExecutionProfile, registrationOrder);
+builder.Services.AddSingleton<AgentStudio.FocusGraph.FocusGraphReader>();
+builder.Services.AddSingleton<AgentStudio.FocusGraph.FocusGraphMetrics>();
 builder.Services.AddDrift();
 builder.Services.AddGates(builder.Configuration, builder.Environment, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddGit(publicDemoExecutionProfile, registrationOrder);

@@ -242,4 +242,8 @@ internal sealed record WikiContentSnapshot(
     WikiPulseInbox Inbox,
     WikiPulseCritical Critical,
     WikiPulseWarnings Warnings,
-    WorkbenchCatalogue? Workbenches);
+    WorkbenchCatalogue? Workbenches)
+{
+    internal IReadOnlyDictionary<string, string[]> ArticleTags { get; init; } =
+        new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+}

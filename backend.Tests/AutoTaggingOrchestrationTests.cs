@@ -8,7 +8,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed class AutoTaggingOrchestrationTests : IDisposable
+public sealed partial class AutoTaggingOrchestrationTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "auto-tag-orchestration-" + Guid.NewGuid().ToString("N"));
     private const string Project = "Tag test project";
@@ -1165,7 +1165,7 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
         }
     }
 
-    private sealed class FakeClassifier : IAutoTagClassifier
+    private sealed class FakeClassifier : IAutoTagClassifier, IAutoTagCandidateContext
     {
         public bool Fail { get; set; }
         public Dictionary<string, double> Confidence { get; } = new(StringComparer.Ordinal);
@@ -1173,10 +1173,16 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
         public string[] Tags { get; set; } = ["execution-and-runner"];
         public List<(string Id, string Thinking)> Calls { get; } = [];
         public AutoTagOutcome? Failure { get; set; }
+        public Func<string, AutoTagOutcome?>? FailureFor { get; set; }
         public AutoTagRoute Route { get; set; } = new("claude", "haiku");
         public AutoTagRoute? Fallback { get; set; }
         public Func<string, string, bool, bool>? ThrowFor { get; set; }
         public Func<Task>? BeforeReply { get; set; }
+
+        public string Version(string project, TagMaintenanceSnapshot snapshot) => TagMaintenancePolicy.Encode(Route);
+
+        public AutoTagRoute PreviewRoute(string project, TagMaintenanceItem item, AutoTagRoute requested) =>
+            Fallback ?? requested;
 
         public AutoTagAttempt Prepare(string project, TagMaintenanceItem item, TagMaintenanceSnapshot snapshot,
             string thinkingLevel, bool recordPrompt = true)
@@ -1195,8 +1201,9 @@ public sealed class AutoTaggingOrchestrationTests : IDisposable
                 beforeLaunch(Fallback ?? route);
                 Calls.Add((item.Id, thinkingLevel));
                 if (BeforeReply != null) await BeforeReply();
-                if (Fail || Failure != null)
-                    return new(Failure ?? AutoTagOutcome.TransientFailure,
+                var failure = FailureFor?.Invoke(item.Id) ?? Failure;
+                if (Fail || failure != null)
+                    return new(failure ?? AutoTagOutcome.TransientFailure,
                         Usage: new() { OutputTokens = 512, ReasoningTokens = 400 });
                 return AutoTagValidation.Accepted(new()
                 {

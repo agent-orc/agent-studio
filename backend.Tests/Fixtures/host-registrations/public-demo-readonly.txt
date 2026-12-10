@@ -819,6 +819,7 @@ AgentStudio.Tokens.TokenAnalysisService | Singleton | AgentStudio.Tokens.TokenAn
 AgentStudio.Tokens.TokenEndpointReads | Singleton | AgentStudio.Tokens.TokenEndpointReads
 AgentStudio.Tokens.TokenPricingDriftMonitor | Singleton | AgentStudio.Tokens.TokenPricingDriftMonitor
 AgentStudio.Tokens.TokenSummaryCacheStore | Singleton | AgentStudio.Tokens.TokenSummaryCacheStore
+AgentStudio.Tokens.UsageCostInputCache | Singleton | AgentStudio.Tokens.UsageCostInputCache
 AgentStudio.Tokens.WorkspaceTokensCacheStore | Singleton | AgentStudio.Tokens.WorkspaceTokensCacheStore
 AgentStudio.Watcher.IBatchGateControl | Singleton | AgentStudio.Watcher.BatchGateInterventionControl
 AgentStudio.Watcher.IContinuationControl | Singleton | AgentStudio.Watcher.DeliveryContinuationControl

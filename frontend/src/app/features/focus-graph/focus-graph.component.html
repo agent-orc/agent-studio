@@ -1,0 +1,251 @@
+<section class="graph" aria-labelledby="graph-title" data-testid="focus-graph" tabindex="-1" (keydown.escape)="handleEscape($event)">
+  <header class="graph-header">
+    <h1 id="graph-title">Graph</h1>
+    <label class="field project-field">
+      <span>Project</span>
+      <select [value]="projectName() ?? ''" (change)="changeProject($any($event.target).value)">
+        <option value="">Select a project</option>
+        @for (project of projects(); track project) { <option [value]="project" [selected]="project === projectName()">{{ project }}</option> }
+      </select>
+    </label>
+  </header>
+
+  @if (projectName()) {
+    <nav class="crumbs" aria-label="Graph focus history">
+      @for (crumb of trail(); track crumb.id) {
+        <button type="button" class="studio-button studio-button--ghost" (click)="goTo(crumb.id)">{{ crumb.title }}</button>
+        <span aria-hidden="true">/</span>
+      }
+      @if (focus(); as node) {
+        <span aria-current="location" data-testid="graph-current">{{ node.title }}</span>
+      }
+    </nav>
+    <div class="controls">
+      <div class="primary-controls">
+        <div class="depth">
+          <span>Depth</span>
+          <sui-segmented-control ariaLabel="Depth" [options]="depthOptions" [value]="options().depth ?? '2'"
+            (valueChange)="changeOption('depth', $event)" />
+        </div>
+        <label class="field">
+          <span>Size by</span>
+          <select [value]="options().metric ?? 'none'" (change)="changeOption('metric', $any($event.target).value)">
+            @for (metric of metricOptions; track metric[0]) { <option [value]="metric[0]" [selected]="metric[0] === (options().metric ?? 'none')">{{ metric[1] }}</option> }
+          </select>
+        </label>
+        <div class="chips" role="group" aria-label="Node types">
+          @for (type of typeOptions; track type[0]) {
+            <button type="button" class="chip" [attr.data-type]="type[0]" [attr.aria-pressed]="enabledTypes().has(type[0])"
+              (click)="toggleType(type[0])"><i></i>{{ type[1] }}</button>
+          }
+        </div>
+      </div>
+      <details class="filters" [open]="hasFilters() || null">
+        <summary>Filters</summary>
+        <div class="filter-fields">
+          <label class="field">
+            <span>Document kind</span>
+            <select [value]="options().kind ?? ''" (change)="changeOption('kind', $any($event.target).value)">
+              <option value="">Any kind</option>
+              @for (option of graph()?.facets?.kinds ?? []; track option.value) {
+                <option [value]="option.value" [selected]="option.value === options().kind">{{ option.label }}</option>
+              }
+            </select>
+          </label>
+          <label class="field">
+            <span>Area</span>
+            <select [value]="options().area ?? ''" (change)="changeOption('area', $any($event.target).value)">
+              <option value="">Any area</option>
+              @for (option of graph()?.facets?.areas ?? []; track option.value) {
+                <option [value]="option.value" [selected]="option.value === options().area">{{ option.label }}</option>
+              }
+            </select>
+          </label>
+          <label class="field">
+            <span>State</span>
+            <select [value]="options().state ?? ''" (change)="changeOption('state', $any($event.target).value)">
+              <option value="">Any state</option>
+              @for (group of stateGroups(); track group.label) {
+                @if (group.options.length) {
+                  <optgroup [label]="group.label">
+                    @for (option of group.options; track option.value) {
+                      <option [value]="option.value" [selected]="option.value === options().state">{{ option.label }}</option>
+                    }
+                  </optgroup>
+                }
+              }
+            </select>
+          </label>
+          <label class="field">
+            <span>Owner persona</span>
+            <select [value]="options().owner ?? ''" (change)="changeOption('owner', $any($event.target).value)">
+              <option value="">Any owner</option>
+              @for (option of graph()?.facets?.owners ?? []; track option.value) {
+                <option [value]="option.value" [selected]="option.value === options().owner">{{ option.label }}</option>
+              }
+            </select>
+          </label>
+          <label class="field date-field"><span>Activity from</span>
+            <input type="date" [value]="options().from ?? ''" [max]="options().until ?? ''"
+              (change)="changeOption('from', $any($event.target).value)" />
+          </label>
+          <label class="field date-field"><span>Activity through</span>
+            <input type="date" [value]="options().until ?? ''" [min]="options().from ?? ''"
+              (change)="changeOption('until', $any($event.target).value)" />
+          </label>
+          @if (hasFilters()) {
+            <button type="button" class="studio-button studio-button--ghost" (click)="resetFilters()">Clear filters</button>
+          }
+        </div>
+      </details>
+    </div>
+
+    @if (loading()) {
+      <app-loading-surface kind="list" label="Loading graph…" />
+    } @else if (error()) {
+      <div class="graph-message" role="alert">
+        <p>{{ error() }}</p>
+        <button type="button" class="studio-button studio-button--secondary" (click)="retry()">Try again</button>
+      </div>
+    } @else if (graph(); as data) {
+      @if (data.budgetExceeded) {
+        <p class="budget" role="status">This view exceeds the {{ data.budget }}-node budget. Reduce depth or narrow the filters to see more detail.</p>
+      }
+      @if (focus(); as center) {
+        <div class="workspace" [class.workspace--empty]="!data.hasRelations">
+          <div class="map">
+            <div class="map-toolbar">
+              @if (data.hasRelations) {
+                <span>{{ data.nodes.length }} {{ data.nodes.length === 1 ? 'node' : 'nodes' }} · {{ data.edges.length }} {{ data.edges.length === 1 ? 'link' : 'links' }}</span>
+                <div class="zoom" role="group" aria-label="Graph zoom">
+                  @if (options().expand) {
+                    <button type="button" class="studio-button studio-button--ghost" (click)="collapseCards()">Collapse cards</button>
+                  }
+                  <button type="button" class="studio-button studio-button--ghost" aria-label="Zoom out"
+                    [disabled]="zoom() <= 1" (click)="changeZoom(-0.5)">−</button>
+                  <button type="button" class="studio-button studio-button--ghost" [disabled]="zoom() === 1" (click)="zoom.set(1)">Fit</button>
+                  <button type="button" class="studio-button studio-button--ghost" aria-label="Zoom in"
+                    [disabled]="zoom() >= 3" (click)="changeZoom(0.5)">+</button>
+                </div>
+              }
+            </div>
+
+            <div class="legend" aria-label="Graph legend">
+              @if (data.hasRelations) { <span>Rings show link distance</span> }
+              @if (data.metric.name === 'none') {
+                <span>Equal node sizes</span>
+              } @else {
+                <span class="legend-range"><i></i><i></i> {{ metricNames[data.metric.name] }}</span>
+                @if (layout().min !== null && layout().max !== null) {
+                  <span>{{ metricText(layout().min!, data.metric.name) }} to {{ metricText(layout().max!, data.metric.name) }}</span>
+                } @else { <span>No metric data in view</span> }
+                <span>Dashed nodes lack data</span>
+                @if (data.metric.fromMs !== null) { <span>Ledger · Last 30 days</span> }
+                @if (data.metric.name === 'cost') { <span>List price in USD</span> }
+              }
+            </div>
+
+            @if (!data.hasRelations) {
+              <div class="empty">
+                <i class="empty-focus" [attr.data-type]="center.type"></i>
+                <h2>{{ center.title }}</h2>
+                <p>No relations are recorded for this object.</p>
+                <button type="button" class="studio-button studio-button--secondary" data-graph-focus (click)="open(center)">Open {{ typeLabel(center).toLowerCase() }}</button>
+              </div>
+            } @else {
+              @if (data.nodes.length === 1 && !data.budgetExceeded) {
+                <p class="graph-message" role="status">No neighbours match these filters.</p>
+              }
+              <svg class="canvas" [attr.viewBox]="viewBox()" role="group" aria-label="Radial neighbourhood"
+                [class.canvas--zoomed]="zoom() > 1">
+                <defs>
+                  <marker id="focus-graph-arrow" viewBox="0 0 8 8" refX="7" refY="4"
+                    markerWidth="7" markerHeight="7" orient="auto" markerUnits="userSpaceOnUse">
+                    <path d="M 1 1 L 7 4 L 1 7" class="arrow" />
+                  </marker>
+                </defs>
+                @for (ring of layout().rings; track ring) {
+                  <circle class="ring" [attr.cx]="layout().center.x" [attr.cy]="layout().center.y" [attr.r]="ring" />
+                }
+                @for (edge of layout().lines; track edge.from + '|' + edge.to + '|' + edge.label) {
+                  <g [class.dim]="active() && !isEdgeActive(edge)" [class.emphasised]="isEdgeActive(edge)">
+                    <line class="edge" [class.edge--direct]="edge.direct" [class.edge--group]="edge.label === 'grouped cards'"
+                      [attr.x1]="edge.x1" [attr.y1]="edge.y1" [attr.x2]="edge.x2" [attr.y2]="edge.y2"
+                      [attr.marker-end]="edge.label === 'grouped cards' ? null : 'url(#focus-graph-arrow)'" />
+                    @if (edge.direct) {
+                      <text class="edge-label" text-anchor="middle" [attr.x]="edge.labelX" [attr.y]="edge.labelY - 5"
+                        [attr.transform]="edge.labelTransform">{{ edge.label }}</text>
+                    }
+                  </g>
+                }
+                @for (point of layout().points; track point.node.id) {
+                  @let node = point.node;
+                  @let value = metricLabel(node);
+                  <g class="node" role="button" tabindex="0" [attr.data-type]="node.type"
+                    [attr.data-graph-node]="node.id" [attr.data-graph-focus]="node.ring === 0 ? '' : null"
+                    [attr.data-ring]="node.ring" [class.node--center]="node.ring === 0"
+                    [class.dim]="isDimmed(node.id)"
+                    [class.node--missing]="value === 'No data'"
+                    [attr.aria-disabled]="isDisabled(node)"
+                    [attr.aria-label]="node.title + ' · ' + typeLabel(node) + (value ? ' · ' + value : '')"
+                    [attr.transform]="'translate(' + point.x + ' ' + point.y + ')'"
+                    [style.--metric-opacity]="metricOpacity(node)"
+                    (pointerenter)="hovered.set(node.id)" (pointerleave)="hovered.set(null)"
+                    (focus)="focused.set(node.id)" (blur)="focused.set(null)"
+                    (click)="clickNode(node, $event)" (dblclick)="open(node)" (keydown)="onNodeKey($event, node)">
+                    <title>{{ node.title }} · {{ typeLabel(node) }} {{ stateLabel(node) }} {{ value }}</title>
+                    <circle class="node-target" [attr.r]="point.radius + 9" />
+                    @if (node.ring === 0) { <circle class="focus-halo" [attr.r]="point.radius + 8" /> }
+                    <circle class="node-dot" [attr.r]="point.radius" />
+                    <text class="node-label" [attr.text-anchor]="point.labelAnchor" [attr.x]="point.labelX" [attr.y]="point.radius + 16">{{ point.shortTitle }}</text>
+                    @if ((node.ring < 2 || zoom() > 1) && value) {
+                      <text class="node-value" [attr.text-anchor]="point.labelAnchor" [attr.x]="point.labelX" [attr.y]="point.radius + 30">{{ value }}</text>
+                    }
+                  </g>
+                }
+              </svg>
+            }
+
+          </div>
+
+          @if (data.hasRelations) {
+            <aside class="outline" aria-label="Graph outline">
+              @if (activeNode(); as current) {
+                <div class="selection" [attr.data-type]="current.type">
+                  <div class="eyebrow"><i></i>{{ typeLabel(current) }} @if (current.key) { · {{ current.key }} }</div>
+                  <h2>{{ current.title }}</h2>
+                  <div class="selection-facts">
+                    @if (stateLabel(current); as state) { <span>{{ state }}</span> }
+                    @if (metricLabel(current); as value) { <strong>{{ value }}</strong> }
+                    @if (current.section) { <span>{{ current.section }}</span> }
+                  </div>
+                </div>
+              }
+              @for (row of outline(); track row.ring) {
+                @if (row.nodes.length) {
+                  <h3>{{ row.ring === 0 ? 'Focus' : 'Ring ' + row.ring }}</h3>
+                  <ul class="outline-list" [attr.aria-label]="row.ring === 0 ? 'Focus' : 'Ring ' + row.ring">
+                    @for (node of row.nodes; track node.id) {
+                        <li [attr.data-type]="node.type" [class.outline-active]="node.id === active()">
+                          <button type="button" class="outline-row" [disabled]="isDisabled(node)"
+                            (pointerenter)="hovered.set(node.id)" (pointerleave)="hovered.set(null)"
+                            (focus)="focused.set(node.id)" (blur)="focused.set(null)"
+                            (click)="activate(node)" (dblclick)="open(node)">
+                            <i></i>
+                            <span>{{ node.title }}<small>{{ typeLabel(node) }} @if (stateLabel(node); as state) { · {{ state }} }</small></span>
+                            @if (metricLabel(node); as value) { <small class="row-metric">{{ value }}</small> }
+                          </button>
+                        </li>
+                    }
+                  </ul>
+                }
+              }
+            </aside>
+          }
+        </div>
+      } @else { <p class="graph-message">This project has no graph objects yet.</p> }
+    }
+  } @else {
+    <p class="graph-message">Select a project to explore its documents, goals and cards.</p>
+  }
+</section>

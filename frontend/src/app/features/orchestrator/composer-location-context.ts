@@ -173,6 +173,8 @@ export function buildComposerLocationContext(
       };
     case 'workbenches':
       return { project: tab.projectName, surface: 'Dossiers' };
+    case 'graph':
+      return { project: tab.projectName, surface: 'Graph' };
     case 'activity':
       return taskContext('Activity', tab.taskKey, tasks);
     case 'hub':
@@ -203,6 +205,7 @@ function composerSurfaceIcon(surface: string): StudioIconName {
     case 'dossier':
     case 'dossiers': return 'eye';
     case 'wiki': return 'book';
+    case 'graph': return 'branch';
     case 'url preview': return 'eye';
     case 'project overview': return 'grid';
     default: return 'file';

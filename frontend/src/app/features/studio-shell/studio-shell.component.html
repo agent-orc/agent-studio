@@ -186,7 +186,7 @@
       [activeKey]="activeActivityKey()"
       [badgeCounts]="activityBarBadgeCounts()"
       (panelToggle)="togglePanel($event)"
-      (openWorkbenchesRequest)="openWorkbenches(null)" />
+      (openWorkbenchesRequest)="openWorkbenches(null)" (openGraphRequest)="headerCockpit.openGraph()" />
 
     <!-- Sidebar host -->
     @if (sidebarVisible()) {
@@ -522,7 +522,12 @@
         @if (activeTab(); as tab) {
           @if (tab.kind === 'team') {
             @if (teamComponent(); as component) {
-              <ng-container *ngComponentOutlet="component; inputs: { personaId: tab.personaId, requestedWorkspaceId: tab.workspaceId, issueId: tab.issueId, workspaces: registryWorkspaces() }" />
+              <ng-container *ngComponentOutlet="component; inputs: { personaId: tab.personaId, requestedWorkspaceId: tab.workspaceId, issueId: tab.issueId, goalKey: tab.goalKey ?? null, workspaces: registryWorkspaces() }" />
+            }
+          }
+          @if (tab.kind === 'graph') {
+            @defer (on immediate) {
+              <app-focus-graph [projectName]="tab.projectName" [options]="tab.options" [projects]="knownProjectNames()" />
             }
           }
         }

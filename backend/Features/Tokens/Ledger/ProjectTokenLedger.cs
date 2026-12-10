@@ -61,6 +61,39 @@ public sealed class ProjectTokenLedger
             key, version, SnapshotTtl, () => LoadSnapshotUncached(projectName, watchPath));
     }
 
+    // Capture source versions before reading. A write during the read can only
+    // cause a miss on the next request, never mark old data with a newer version.
+    internal CostSnapshotVersion? ReadCostVersion(string projectName, string watchPath)
+    {
+        var root = _config["TaskRepository"];
+        if (string.IsNullOrWhiteSpace(root))
+            return null;
+
+        var bus = _store.TokenUsageVersion(root, projectName);
+        var hasTaskSource = Directory.Exists(watchPath);
+        var fallback = ChatUsageFallbackReceipts.DirectoryFor(root, projectName);
+        var fallbackFiles = Directory.Exists(fallback) ? Directory.EnumerateFiles(fallback, "*.json") : [];
+        return new CostSnapshotVersion(bus, hasTaskSource, _receipts.ReadCostVersion(watchPath), CaptureFiles(fallbackFiles),
+            _personas?.TokenReceipts(projectName) ?? []);
+    }
+
+    private static InputFile[] CaptureFiles(IEnumerable<string> paths)
+        => paths.Select(path => new FileInfo(path)).Where(file => file.Exists)
+            .Select(file => new InputFile(file.FullName, file.Length, file.LastWriteTimeUtc)).ToArray();
+
+    internal readonly record struct InputFile(string Path, long Length, DateTime WriteUtc);
+
+    internal sealed record CostSnapshotVersion(
+        object Bus, bool HasTaskSource, (string JobId, string Digest)[] Tasks, InputFile[] ChatFallback,
+        IReadOnlyList<PersonaOccurrenceReceipt> Personas)
+    {
+        public bool Matches(CostSnapshotVersion other)
+            => ReferenceEquals(Bus, other.Bus) && HasTaskSource == other.HasTaskSource
+                && Tasks.AsSpan().SequenceEqual(other.Tasks)
+                && ChatFallback.AsSpan().SequenceEqual(other.ChatFallback)
+                && Personas.SequenceEqual(other.Personas);
+    }
+
     /// <summary>One fresh load for the independent per-card usage resource.</summary>
     public ProjectTokenLedgerSnapshot LoadFreshSnapshot(string projectName, string watchPath)
         => LoadSnapshotUncached(projectName, watchPath);
