@@ -69,7 +69,7 @@ public sealed record PersonaLeaseV1(string Key, string ClaimToken, string Worksp
     string? SessionId = null, IReadOnlyList<string>? RepositoryPaths = null, bool EvidenceOnly = false, string? UsageGrant = null,
     string? DescriptorRevision = null, string? Project = null, string? ModelMode = null, string? Host = null, string? CliType = null);
 public sealed record PersonaLeaseClaimRequest(string RunnerId, string? InstanceId = null,
-    bool FleetDiagnosisSupported = false, bool RoutedProviderSupported = false);
+    bool FleetDiagnosisSupported = false, bool RoutedProviderSupported = false, bool SlotAvailable = false);
 public sealed record PersonaLeaseCompletion(string RunnerId, string WorkspaceId, string Key,
     string ClaimToken, bool Success, string? Response, long InputTokens, long OutputTokens,
     string? Model, string? Error = null, long CacheReadTokens = 0,
@@ -366,16 +366,35 @@ public sealed class PersonaOccurrenceService
         }
     }
 
-    private PersonaLeaseV1? Claim(RunnerCapabilitySnapshotDto host, DateTime now, PersonaLeaseClaimRequest request)
+    private PersonaLeaseV1? Claim(RunnerCapabilitySnapshotDto host, DateTime now, PersonaLeaseClaimRequest request,
+        IReadOnlyList<RunnerCapabilitySnapshotDto> hosts, PersonaSweepCoordinator? sweeps)
     {
         if (_root is null) return null;
         lock (_gate)
         {
             var workspaces = _workspaces.List().Select(w => w.Id).ToArray();
+            var runnerIds = hosts.Where(other => other.HostId == host.HostId).Select(other => other.RunnerId)
+                .ToHashSet(StringComparer.Ordinal);
+            if (workspaces.SelectMany(_scheduling.Receipts).Any(receipt =>
+                    PersonaSchedulingService.IsActiveClaim(receipt, now)
+                    && (receipt.ExecutionHostId == host.HostId || receipt.HostId is { } runner && runnerIds.Contains(runner))))
+                return null;
+
+            var lease = ClaimAdmitted(workspaces);
+            if (lease is not null || !request.SlotAvailable || sweeps is null) return lease;
+            foreach (var workspace in workspaces.Where(workspace => _scheduling.Receipts(workspace)
+                         .Any(receipt => PersonaSchedulingService.IsWaitingForSlot(receipt, now))))
+                if (sweeps.AdmitWaiting(workspace, host, now, request))
+                    return ClaimAdmitted(workspaces);
+            return null;
+        }
+
+        PersonaLeaseV1? ClaimAdmitted(IReadOnlyList<string> workspaces)
+        {
             foreach (var workspace in workspaces)
             foreach (var receipt in _scheduling.Receipts(workspace).Where(r =>
                          r.State == PersonaOccurrenceStates.Admitted && r.HostId == host.RunnerId)
-                         .OrderBy(r => r.CreatedAtUtc))
+                         .OrderBy(r => r.WindowEndUtc))
             {
                 var activation = _activations.FindByRecordKey(workspace, receipt.PersonaId);
                 var fleet = receipt.RoleId == FleetOperatorPolicy.RoleId;
@@ -390,10 +409,6 @@ public sealed class PersonaOccurrenceService
                 var scopedProjects = _projects.List().Where(p => p.WorkspaceId == workspace && !p.Archived
                     && PersonaGroundsPolicy.AllowsProject(activation, p.Id, p.DisplayName)).ToArray();
                 if (activation.Place?.Kind == PersonaPlaces.Project && scopedProjects.Length == 0) continue;
-                if (!fleet && _cards.GetResidentIdentityFacts().Any(c => c.State == TaskStates.Ready
-                    && (activation.Scope.Projects.Contains("*") || scopedProjects.Any(p =>
-                        p.DisplayName.Equals(c.ProjectName, StringComparison.OrdinalIgnoreCase)))))
-                    continue;
                 var investigation = activation.Descriptor.Kind != "manager"
                     && PersonaSchedulingService.IsInvestigation(receipt)
                     && (fleet || PersonaGroundsPolicy.CanCloneRepository(activation));
@@ -422,7 +437,7 @@ public sealed class PersonaOccurrenceService
                     grounds.Sources.Select(source => source.Ref)
                         .Concat(grounds.Decisions?.Select(decision => decision.Id) ?? [])
                         .Concat(grounds.Notes?.Select(note => $"note:{grounds.NoteProject}:{note.Note.Id}") ?? [])
-                        .Distinct().ToArray());
+                        .Distinct().ToArray(), executionHostId: host.HostId);
                 if (claimed is null) continue;
                 string sessionId;
                 try
@@ -538,10 +553,6 @@ public sealed class PersonaOccurrenceService
             quota.Limits?.ComputeCoreHoursPerWeek, null, quota.Limits?.WeeklyBudgetUsd,
             quota.Limits?.IncludeCacheReads ?? true), quota.Usage);
         if (status != WorkspaceQuotaPolicy.Ok) return "workspace-quota-warning";
-        var projects = _projects.List().Where(p => p.WorkspaceId == receipt.WorkspaceId && !p.Archived).ToArray();
-        if (_cards.GetResidentIdentityFacts().Any(card => card.State == TaskStates.Ready && !card.Fixture &&
-            projects.Any(project => WatchPathComparison.PathsEqual(project.StorageLocation, card.WatchPath))))
-            return "ready-card-waiting";
         return null;
     }
 
@@ -554,15 +565,17 @@ public sealed class PersonaOccurrenceService
         => _reports.SaveFleetStub(receipt,
             _scheduling.Receipts(receipt.WorkspaceId), now);
 
-    public async Task<PersonaLeaseV1?> ClaimAsync(PersonaLeaseClaimRequest request, DateTime now, CancellationToken ct)
+    public async Task<PersonaLeaseV1?> ClaimAsync(PersonaLeaseClaimRequest request, DateTime now, CancellationToken ct,
+        PersonaSweepCoordinator? sweeps = null)
     {
         if (!_workspaces.List().Any(workspace => _scheduling.Receipts(workspace.Id).Any(receipt =>
-                receipt.State == PersonaOccurrenceStates.Admitted && receipt.HostId == request.RunnerId
-                && receipt.CreatedAtUtc.AddMinutes(30) > now))) return null;
+                (receipt.State == PersonaOccurrenceStates.Admitted && receipt.HostId == request.RunnerId
+                 && receipt.CreatedAtUtc.AddMinutes(30) > now)
+                || (request.SlotAvailable && PersonaSchedulingService.IsWaitingForSlot(receipt, now))))) return null;
         var hosts = await CodexExecutionModelCatalogue.ReadHostsAsync(_configuration, _httpClients, _executionHosts, ct);
         var host = hosts?.FirstOrDefault(item => item.RunnerId == request.RunnerId
             && (request.InstanceId is null || item.InstanceId == request.InstanceId));
-        var lease = host is null ? null : Claim(host, now, request);
+        var lease = host is null ? null : Claim(host, now, request, hosts!, sweeps);
         if (lease is not null)
             try { await PublishLifecycleAsync(lease.PersonaId, lease.Key, "started", null, ct); }
             catch (IOException ex) { SilentCatch.Warn(ex, "persona lease lifecycle bus append failed"); }
@@ -818,22 +831,31 @@ public sealed class PersonaOccurrenceService
         DateTime now, CancellationToken ct)
     {
         if (_root is null) return;
-        await ReconcileFleetReportsAsync(now, ct);
-        foreach (var receipt in receipts.Where(r => r.RoleId != FleetOperatorPolicy.RoleId &&
-                     (r.State == PersonaOccurrenceStates.Waiting ||
-                      r.State == PersonaOccurrenceStates.Failed && r.Reason == "runner-lease-unclaimed")))
+        await _publicationGate.WaitAsync(ct);
+        try
         {
-            var activation = _activations.FindByRecordKey(receipt.WorkspaceId, receipt.PersonaId);
-            if (activation is null) continue;
-            var items = RefusalDrafts(receipt, activation.Descriptor)
-                .Select(entry => _items.Upsert(receipt.WorkspaceId, receipt.PersonaId, receipt.RoleId,
-                    receipt.Key, entry.Draft, entry.Floor, now)).ToArray();
-            var report = _reports.SaveStub(receipt.WorkspaceId, receipt, activation.Descriptor,
-                _items.List(receipt.WorkspaceId), _scheduling.Receipts(receipt.WorkspaceId), now);
-            await PublishLifecycleAsync(receipt.PersonaId, receipt.Key, "refused", receipt.Reason, ct);
-            foreach (var item in items) await PublishAsync(item, receipt.Key, ct);
-            await PublishReportAsync(report, ct);
+            await ReconcileFleetReportsAsync(now, ct);
+            foreach (var receipt in receipts.Where(r => r.RoleId != FleetOperatorPolicy.RoleId &&
+                         (r.State == PersonaOccurrenceStates.Waiting || r.NoCalls.Count > 0)))
+            {
+                var activation = _activations.FindByRecordKey(receipt.WorkspaceId, receipt.PersonaId);
+                if (activation is null) continue;
+                var lastAttempt = receipt.NoCalls.LastOrDefault();
+                var reason = receipt.State == PersonaOccurrenceStates.Waiting ? receipt.Reason : lastAttempt?.Reason;
+                if (reason is null) continue;
+                var at = receipt.LastNoCallAtUtc ?? lastAttempt?.AtUtc ?? now;
+                var refusal = receipt with { Reason = reason };
+                var items = RefusalDrafts(refusal, activation.Descriptor)
+                    .Select(entry => _items.Upsert(receipt.WorkspaceId, receipt.PersonaId, receipt.RoleId,
+                        receipt.Key, entry.Draft, entry.Floor, at, replaySafe: true)).ToArray();
+                var report = _reports.SaveStub(receipt.WorkspaceId, refusal, activation.Descriptor,
+                    _items.List(receipt.WorkspaceId), _scheduling.Receipts(receipt.WorkspaceId), at);
+                await PublishLifecycleAsync(receipt.PersonaId, receipt.Key, "refused", reason, ct, replayable: true);
+                foreach (var item in items) await PublishAsync(item, receipt.Key, ct, replayable: true);
+                await PublishReportAsync(report, ct);
+            }
         }
+        finally { _publicationGate.Release(); }
     }
 
     public static IReadOnlyList<(PersonaItemDraftV1 Draft, int Floor)> RefusalDrafts(

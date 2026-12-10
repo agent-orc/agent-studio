@@ -32,11 +32,10 @@ public sealed class PersonaLeaseRunnerTests
             Hostname = "host-idle", BackendName = "test", WorkDir = Path.GetTempPath(),
             StateDir = Path.GetTempPath(), BaseBranch = "main", ClaudeCliBin = "claude",
         };
-        using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        Assert.False(await new PersonaLeaseRunner(options, client, messages.Add)
+            .TryStartAsync(CancellationToken.None, CancellationToken.None));
 
-        await new PersonaLeaseRunner(options, client, messages.Add).PollAsync(stop.Token);
-
-        Assert.True(handler.Claims > 0);
+        Assert.Equal(1, handler.Claims);
         Assert.DoesNotContain(messages, message => message.Contains("persona-lease-poll-failed", StringComparison.Ordinal));
     }
 

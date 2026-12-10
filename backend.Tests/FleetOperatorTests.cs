@@ -8,7 +8,7 @@ public sealed class FleetOperatorTests
 {
     private const string Workspace = "fleet-test";
     private static readonly DateTime Monday = new(2026, 11, 23, 8, 0, 0, DateTimeKind.Utc);
-    private static readonly PersonaAdmissionFacts Ready = new(WorkspaceQuotaPolicy.Ok, true, ["runner"], false, true);
+    private static readonly PersonaAdmissionFacts Ready = new(WorkspaceQuotaPolicy.Ok, true, ["runner"], true);
 
     [Fact]
     public void Schedule_is_utc_and_reserves_seven_daily_calls_and_one_investigation()
@@ -56,7 +56,7 @@ public sealed class FleetOperatorTests
 
     [Theory]
     [InlineData("workspace-meter-unavailable")]
-    [InlineData("ready-card-waiting")]
+    [InlineData("runner-slot-unavailable")]
     [InlineData("grant-not-live")]
     [InlineData("allowances-exceed-pool")]
     [InlineData("persona-allowance-exhausted")]
@@ -67,7 +67,7 @@ public sealed class FleetOperatorTests
         var facts = reason switch
         {
             "workspace-meter-unavailable" => Ready with { MeterComplete = false },
-            "ready-card-waiting" => Ready with { ReadyCardWaiting = true },
+            "runner-slot-unavailable" => Ready with { IdleHostIds = [] },
             "grant-not-live" => Ready with { GrantLive = false },
             _ => Ready,
         };

@@ -74,7 +74,7 @@ public sealed partial class PersonaEndpointsTests
             {
                 [left.InstanceId!] = [new(now, PersonaSchedulingService.ManualRunTrigger, "run-agt")],
                 [right.InstanceId!] = [new(now, PersonaSchedulingService.ManualRunTrigger, "run-website")],
-            }, _ => new("ok", true, ["runner-a", "runner-b"], false, false));
+            }, _ => new("ok", true, ["runner-a", "runner-b"], false));
         var itemStore = services.GetRequiredService<PersonaItemStore>();
         var reportStore = services.GetRequiredService<PersonaReportStore>();
         var manuals = receipts.Where(row => row.TriggerRefs.Any(value => value.StartsWith("run-", StringComparison.Ordinal))).ToArray();
@@ -142,7 +142,7 @@ public sealed partial class PersonaEndpointsTests
                 new Dictionary<string, IReadOnlyList<PersonaTrigger>>
                 {
                     [id] = [new(now, PersonaSchedulingService.ManualRunTrigger, source)],
-                }, _ => new("ok", true, ["runner-a"], false, true)), row => row.TriggerRefs.Contains(source));
+                }, _ => new("ok", true, ["runner-a"], true)), row => row.TriggerRefs.Contains(source));
             var claim = scheduling.Claim(workspace, receipt.Key, "runner-a", now, "digest", "model",
                 sourceIds: [source])!;
             Assert.NotNull(scheduling.Finish(workspace, receipt.Key, "runner-a", claim.ClaimToken!, false,

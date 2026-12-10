@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "persona-team",
   "title": "Persona team for global orchestrator sessions",
-  "summary": "Turns global orchestrator sessions into a team of personas that watch the installation from different aspects (security, operations, reliability, quality, design, product, cost, documentation), each with a versioned charter, an honest character sheet, a budget carved from the workspace token limit, a configurable reporting obligation, its own feed and management page. Two manager personas decide within standing grants; a weekly magazine and a presenter deck rank every item by a 0 to 100 importance number computed from impact, urgency and confidence with fact floors. A dedicated operations warden watches backups and the security posture and reports the magazine\u0027s fifteen-row Operations watch panel, so a missing or stale backup or an expired credential always ranks high. Personas run as short sessions of their own principal on runner hosts, scheduled by the Watcher sweep. Twelve decisions with recommended options, diagrams, mockups, light and dark evidence captures, a phased plan and twelve implementation cards. The owner decided PT-D1 to PT-D12 as recommended on 9 November 2026. A capabilities addendum of 10 November 2026 separates roles from persona instances assigned to an installation, workspace or project, and adds a versioned catalogue of interfaces and actions, per-persona grants on standing grants with explicit time-boxed T2 grants, triggers, usage records and an append-only log per persona (open PT-D15 to PT-D18 and PT-D20, slices PT-13 to PT-20). The Owner resolved Agent role identity, placement and the memory model in E1 to E9 on 09.12.2026.",
+  "summary": "Turns global orchestrator sessions into a team of personas that watch the installation from different aspects (security, operations, reliability, quality, design, product, cost, documentation), each with a versioned charter, an honest character sheet, a budget carved from the workspace token limit, a configurable reporting obligation, its own feed and management page. Two manager personas decide within standing grants; a weekly magazine and a presenter deck rank every item by a 0 to 100 importance number computed from impact, urgency and confidence with fact floors. A dedicated operations warden watches backups and the security posture and reports the magazine\u0027s fifteen-row Operations watch panel, so a missing or stale backup or an expired credential always ranks high. Personas run as short sessions of their own principal on runner hosts, scheduled by the Watcher sweep. Twelve decisions with recommended options, diagrams, mockups, light and dark evidence captures, a phased plan and twelve implementation cards. The owner decided PT-D1 to PT-D12 as recommended on 9 November 2026. A capabilities addendum of 10 November 2026 separates roles from persona instances assigned to an installation, workspace or project, and adds a versioned catalogue of interfaces and actions, per-persona grants on standing grants with explicit time-boxed T2 grants, triggers, usage records and an append-only log per persona (open PT-D15 to PT-D18 and PT-D20, slices PT-13 to PT-20). The Owner resolved Agent role identity, placement and the memory model in E1 to E9 on 09.12.2026. The same day the Owner recorded E21 to E27 for departments.",
   "entrypoint": "index.html",
   "status": "decision-pending",
   "kind": "plan",
@@ -63,7 +63,7 @@
     {
       "id": "PT-D4",
       "question": "Activation and scheduling",
-      "recommendation": "Persona principal sessions on runner hosts, scheduled by the Watcher sweep with coalescing; at most two per workspace; card work first.",
+      "recommendation": "Persona principal sessions on runner hosts, scheduled by the Watcher sweep with coalescing; at most two per workspace by default and one running per host. Under Owner decision E21, a due department run gets the next free runner slot even when Ready cards wait, within the role's weekly allowance.",
       "rejectedOption": "API container; owner machine.",
       "ownerDecision": "Decided as recommended by the owner on 9 November 2026.",
       "status": "resolved",
@@ -297,6 +297,62 @@
         "AGT-4905"
       ],
       "decisionNote": "Owner decision E9 on 09.12.2026 (persona concept page)."
+    },
+    {
+      "id": "E21",
+      "question": "Runner admission",
+      "state": "decided",
+      "ownerDecision": "E21, 09.12.2026. A due department run gets a runner slot even when Ready cards wait. The role's weekly allowance limits it.",
+      "selectedOption": "E21",
+      "decisionNote": "Owner decision E21 on 09.12.2026 (persona concept page)."
+    },
+    {
+      "id": "E22",
+      "question": "Wake rhythm",
+      "state": "decided",
+      "ownerDecision": "E22, 09.12.2026. Each role has a base rhythm. The persona sets its next wake time itself.",
+      "selectedOption": "E22",
+      "decisionNote": "Owner decision E22 on 09.12.2026 (persona concept page)."
+    },
+    {
+      "id": "E23",
+      "question": "Events and severe alarms",
+      "state": "decided",
+      "ownerDecision": "E23, 09.12.2026. Events do not wake a department; they wait for its next run. Only a severe alarm, such as a live app being down, wakes it at once.",
+      "selectedOption": "E23",
+      "decisionNote": "Owner decision E23 on 09.12.2026 (persona concept page)."
+    },
+    {
+      "id": "E24",
+      "question": "History",
+      "state": "decided",
+      "ownerDecision": "E24, 09.12.2026. No fixed history limit. The persona chooses how far back it reads.",
+      "selectedOption": "E24",
+      "decisionNote": "Owner decision E24 on 09.12.2026 (persona concept page)."
+    },
+    {
+      "id": "E25",
+      "question": "Bug sources",
+      "state": "decided",
+      "ownerDecision": "E25, 09.12.2026. A bug is a card with taskType `bug`, plus three signals: an incident of a live app, a revoke after acceptance, a regression in the gate.",
+      "selectedOption": "E25",
+      "decisionNote": "Owner decision E25 on 09.12.2026 (persona concept page)."
+    },
+    {
+      "id": "E26",
+      "question": "Project departments",
+      "state": "decided",
+      "ownerDecision": "E26, 09.12.2026. Departments exist per project and report to the project's Lead.",
+      "selectedOption": "E26",
+      "decisionNote": "Owner decision E26 on 09.12.2026 (persona concept page)."
+    },
+    {
+      "id": "E27",
+      "question": "Report format and overview",
+      "state": "decided",
+      "ownerDecision": "E27, 09.12.2026. A report starts with status good, watch or bad, then 3 to 5 key figures with the trend against the previous week. One shared overview lists all departments.",
+      "selectedOption": "E27",
+      "decisionNote": "Owner decision E27 on 09.12.2026 (persona concept page)."
     }
   ],
   "implementationTasks": [
@@ -349,7 +405,7 @@
           "Ledger totals reconcile with occurrence receipts for a replayed week"
         ]
       },
-      "promptMarkdown": "# Persona scheduling, admission and budget ledger\n\nSource: docs/persona-team/index.html (AGT-3573), decisions PT-D3, PT-D4. Read that Dossier and its workbench.json first, then AGENTS.md, docs/start/contribution-and-style-guide.html, docs/orchestrator-rule-core/index.html, docs/model-selection-and-fallback/index.html and docs/concepts/workspace-quotas.md. Use the Dossier\u0027s recommended option for each named decision unless a recorded owner decision selects another, and record in results/status.md which option you implemented.\n\nDependencies: PT-1, PT-2. Resolve card ids (PT-n) to promoted task keys before starting dependent work.\n\nEntry points: backend/Features/Watcher/WatcherHostedService.cs, WatcherContingentService.cs, backend/Features/Cli/Selection/ModelSelectionService.cs, backend/Features/Quota/WorkspaceQuotaService.cs, backend/Features/Operator/Capacity/OperatorCapacityEndpoints.cs, the operator decision stream event types.\n\n## Deliver\nOn each Watcher sweep, compute due persona occurrences from cadence and triggers (decision stream events such as batch.red, escalation.opened, quota.exhausted, quota.fallback-active, deploy completed, plus fact triggers for the warden). Key occurrences by workspace, persona, window end and descriptor revision; coalesce events within 6 hours (1 hour for floors of 90 or more). Admit only when: the persona allowance and the pool have tokens and sessions left; the workspace quota is below warning (80 %); at most one open occurrence per persona and two per workspace (setting 1 to 4); a runner host has an idle slot and no waiting Ready card it serves; the grant is live. Add a budget ledger per workspace week: pool size (10 % of ModelTokensPerWeek, 1,200,000 when unlimited, Owner setting), allowances (sum at most the pool), usage by persona from receipts. Add consumer class \u0060persona\u0060 to ModelSelectionService with same-capability-class fallback, otherwise \u0060wait\u0060. Every refusal writes a no-call receipt with the reason. Write persona usage to the token ledger as consumer \u0060persona:\u003Cid\u003E\u0060.\n\n## Out of scope\nThe occurrence itself and scoring (PT-4); budget UI (PT-6).\n\n## Acceptance\n- A restart or a duplicate trigger yields one occurrence per key\n- At 80 % workspace use, persona occurrences are refused with a receipt while card admission is unchanged\n- A fallback outside the persona capability class is never selected; the occurrence waits\n- Ledger totals reconcile with occurrence receipts for a replayed week\n\nThis is one bounded slice. Keep changes to its scope, update the owning docs, and add the Playwright or unit coverage named in Acceptance."
+      "promptMarkdown": "# Persona scheduling, admission and budget ledger\n\nSource: docs/persona-team/index.html (AGT-3573), decisions PT-D3, PT-D4. Read that Dossier and its workbench.json first, then AGENTS.md, docs/start/contribution-and-style-guide.html, docs/orchestrator-rule-core/index.html, docs/model-selection-and-fallback/index.html and docs/concepts/workspace-quotas.md. Use the Dossier\u0027s recommended option for each named decision unless a recorded owner decision selects another, and record in results/status.md which option you implemented.\n\nDependencies: PT-1, PT-2. Resolve card ids (PT-n) to promoted task keys before starting dependent work.\n\nEntry points: backend/Features/Watcher/WatcherHostedService.cs, WatcherContingentService.cs, backend/Features/Cli/Selection/ModelSelectionService.cs, backend/Features/Quota/WorkspaceQuotaService.cs, backend/Features/Operator/Capacity/OperatorCapacityEndpoints.cs, the operator decision stream event types.\n\n## Deliver\nOn each Watcher sweep, compute due persona occurrences from cadence and triggers (decision stream events such as batch.red, escalation.opened, quota.exhausted, quota.fallback-active, deploy completed, plus fact triggers for the warden). Key occurrences by workspace, persona, window end and descriptor revision; coalesce events within 6 hours (1 hour for floors of 90 or more). Admit only when: the persona allowance and the pool have tokens and sessions left; the workspace quota is below warning (80 %); at most one open occurrence per persona and two per workspace (setting 1 to 4); an eligible runner host has a free slot; the grant is live. Under E21 the runner offers that slot to a due persona before claiming a Ready card, with at most one running persona per host. Add a budget ledger per workspace week: pool size (10 % of ModelTokensPerWeek, 1,200,000 when unlimited, Owner setting), allowances (sum at most the pool), usage by persona from receipts. Add consumer class \u0060persona\u0060 to ModelSelectionService with same-capability-class fallback, otherwise \u0060wait\u0060. Every refusal writes a no-call receipt with the reason. Write persona usage to the token ledger as consumer \u0060persona:\u003Cid\u003E\u0060.\n\n## Out of scope\nThe occurrence itself and scoring (PT-4); budget UI (PT-6).\n\n## Acceptance\n- A restart or a duplicate trigger yields one occurrence per key\n- At 80 % workspace use, persona occurrences are refused with a receipt while card admission is unchanged\n- A fallback outside the persona capability class is never selected; the occurrence waits\n- Ledger totals reconcile with occurrence receipts for a replayed week\n\nThis is one bounded slice. Keep changes to its scope, update the owning docs, and add the Playwright or unit coverage named in Acceptance."
     },
     {
       "id": "PT-4",

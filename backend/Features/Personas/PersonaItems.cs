@@ -142,7 +142,15 @@ public sealed class PersonaItemStore
 
     public IReadOnlyList<PersonaItemV1> List(string workspaceId)
     {
-        lock (_gate) return [.. Load(workspaceId)];
+        lock (_gate)
+        {
+            // Legacy stores may contain several published copies of a refusal.
+            // Keep the most recent copy in the collection and retain old IDs for direct reads.
+            var seen = new HashSet<(string? InstanceId, string Fingerprint)>();
+            return Load(workspaceId).AsEnumerable().Reverse()
+                .Where(item => !PersonaFingerprint.IsRefusal(item) || seen.Add((item.InstanceId, item.Fingerprint)))
+                .Reverse().ToArray();
+        }
     }
 
     public PersonaItemV1 Upsert(string workspaceId, string personaId, string roleId,
@@ -151,6 +159,8 @@ public sealed class PersonaItemStore
     {
         var fingerprint = PersonaFingerprint.Compute(draft, grounds);
         var instanceId = PersonaActivationStore.InstanceKey(workspaceId, personaId);
+        var refusal = draft.Kind == PersonaItemKinds.ReportLine
+            && draft.FingerprintKey == PersonaFingerprint.RefusalKey(occurrenceKey);
         lock (_gate)
         {
             var items = Load(workspaceId).ToList();
@@ -174,19 +184,25 @@ public sealed class PersonaItemStore
                     };
                 }
             }
-            var priorIndex = items.FindIndex(i => i.InstanceId == instanceId && i.Kind == draft.Kind && i.Fingerprint == fingerprint
-                && PersonaItemStates.IsDecidable(i.State));
+            bool Matches(PersonaItemV1 i) => i.Kind == draft.Kind && i.Fingerprint == fingerprint
+                && i.InstanceId == instanceId
+                && (PersonaItemStates.IsDecidable(i.State) || refusal && i.State == "published");
+            var priorIndex = refusal ? items.FindLastIndex(Matches) : items.FindIndex(Matches);
             var score = PersonaImportanceService.Score(draft.Impact, draft.Urgency, confidence, floor);
             PersonaItemV1 item;
             if (priorIndex >= 0)
             {
                 var previous = items[priorIndex];
+                if (refusal && (previous.UpdatedAtUtc > now
+                    || previous.UpdatedAtUtc == now && previous.Body == draft.Body))
+                    return previous;
                 var effectiveFloor = Math.Max(floor, previous.Floor);
                 score = Math.Clamp(score + ManagerAdjustment(previous), effectiveFloor, 100);
                 item = ApplyDraftContent(previous, draft, confidence) with {
                     Floor = effectiveFloor, Importance = score, UpdatedAtUtc = now,
-                    History = [.. previous.History, new PersonaItemChangeV1(now, previous.Importance,
-                        score, "finding-updated", occurrenceKey) { Floor = effectiveFloor }] };
+                    History = refusal ? previous.History
+                        : [.. previous.History, new PersonaItemChangeV1(now, previous.Importance,
+                            score, "finding-updated", occurrenceKey) { Floor = effectiveFloor }] };
                 items[priorIndex] = item;
             }
             else
