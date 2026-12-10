@@ -67,7 +67,7 @@ public sealed partial class PersonaEndpointsTests
             new Dictionary<string, IReadOnlyList<PersonaTrigger>>
             {
                 [persona.InstanceId!] = [new(now, PersonaSchedulingService.ManualRunTrigger, trigger)],
-            }, _ => new("ok", true, ["runner"], false, true)));
+            }, _ => new("ok", true, ["runner"], true)));
 
         var response = new PersonaOccurrenceResponseV1([])
         {

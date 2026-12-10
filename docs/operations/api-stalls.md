@@ -267,6 +267,70 @@ runtime diagnostic socket and requires no diagnostic executable.
 Managed-mode sample counts include some wait and spin frames. Use OS CPU time
 over the same window to measure cores, and use the stacks to attribute work.
 
+## Delivery reconciliation and board integration lookups (AGT-4941)
+
+A local fixture used 1,900 real task folders and a Git checkout. It held
+1,840 Completed cards, 57 in Human Review, and three in Auto Review. All
+had integrated delivery commits. The task index and repository were warm
+for the reconciler timings. The baseline warmed every card through the
+projection before the first pass. The incremental run primed one card and
+measured the projection separately with a fresh service.
+
+| Operation | Baseline wall time | Incremental wall time | Baseline cards computed | Incremental cards computed |
+|---|---:|---:|---:|---:|
+| First reconciler pass | 166.3 ms | 389.3 ms | 1,900 | 1,900 |
+| Unchanged reconciler pass | 184.1 ms | 5.8 ms | 1,900 | 0 |
+| First integration projection lookup | 396.6 ms | 146.2 ms | 1,900 | 1,900 |
+| Unchanged integration projection lookup | 131.5 ms | 4.3 ms | 1,900 | 0 |
+
+The unchanged pass took 1.5% of the incremental run's first pass. The
+projection test checks that all 1,900 integration and merge results are
+reused. The first incremental pass also populated its card caches.
+
+Each completed pass emits one `delivery-chain-reconcile-summary` with
+`scanned`, `recomputed` and `elapsedMs`. The recomputed count records
+fresh delivery facts. It excludes retries of effects already decided from
+those facts. A target ref change invalidates card results that depend on the
+changed repository and branch, including secondary repositories on
+multi-repository cards. If all scanned cards need new facts because their
+target-ref fingerprints changed, the summary includes
+`recomputeReason=target-refs-changed-for-all-cards`.
+
+## Test evidence ancestry (AGT-4950)
+
+On 10 December 2026, two ten-second managed CPU samples on Deploy 80
+attributed 5,676 of 5,837 and 6,528 of 9,988 named samples to
+`TestRunService.BuildLookup`. The live `GET /api/projects/Agent%20Studio/test-runs`
+request took 17.8 seconds and returned zero runs.
+
+`TestRunServiceTests.BuildLookup_ProductionFixture` uses 2,000 distinct card
+anchors near the tip of a 12,000-commit Git history with 2,000 merges. Fifty
+cards have task-scoped build gate evidence. Both variants measured one cold
+`BuildLookup` call using elapsed wall time and managed bytes allocated on the
+calling thread. Fixture setup and evidence serialization were outside the
+measurement. The calls ran on the same host with .NET 10.0.9 and Debug builds.
+
+| Project runs | Before wall time | After wall time | Before allocated bytes | After allocated bytes |
+|---:|---:|---:|---:|---:|
+| 0 | 3,569.475 ms | 168.405 ms | 2,594,628,968 | 65,485,680 |
+| 20 | 4,041.876 ms | 331.459 ms | 2,603,356,392 | 102,129,256 |
+
+With zero runs, the cold call used 4.7% of the baseline wall time and 2.5% of
+the allocated bytes. The field-by-field evidence, including ordered sources,
+matched the baseline for all 2,000 cards in each variant. With zero runs, the
+lookup computed ancestry only for the 50 task-scoped source commits. Both
+variants computed zero additional results after a card state change.
+
+`BuildLookup` walks parent edges for run and task-scoped source commits. It
+computes card-to-run distances by walking child edges from each run and keeps
+only the distances queried by card anchors. The per-commit cache uses least
+recently used eviction with a 160 MiB estimated retention budget across all
+repositories in the service. The estimate charges dictionary capacity and
+each SHA string, including shared strings. The budget fits both measured
+fixtures and bounds retention on larger boards. Card-to-run cache entries
+also depend on the set of run commits, so a change to the set refreshes those
+answers while preserving reusable parent walks.
+
 ## Open points
 
 - **The 6.5 GB heap and the 1500 threads did not reproduce.** The synthetic

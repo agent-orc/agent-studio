@@ -2,6 +2,7 @@ using AgentStudio.Personas;
 using AgentStudio.Shared;
 using AgentStudio.Watcher;
 using AgentStudio.Bus;
+using System.Text.Json;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -10,6 +11,28 @@ public sealed class PersonaOccurrenceTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "persona-occurrence-" + Guid.NewGuid().ToString("N"));
     private static readonly DateTime Now = new(2026, 11, 9, 12, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void Legacy_refusal_copies_share_one_list_entry_and_keep_their_item_links()
+    {
+        const string occurrence = "deferred-run";
+        var activation = Warden();
+        var draft = new PersonaItemDraftV1(PersonaItemKinds.ReportLine, "Persona report unavailable",
+            "Runner slot unavailable.", null, [], 1, 1, 0, PersonaFingerprint.RefusalKey(occurrence));
+        var items = new PersonaItemStore(_root);
+        var first = items.Upsert("main", activation.PersonaId, activation.RoleId!, occurrence, draft, 0, Now);
+        var latest = first with { Id = "pit_legacy_latest", UpdatedAtUtc = Now.AddMinutes(1) };
+        File.WriteAllText(Path.Combine(_root, "main.json"),
+            JsonSerializer.Serialize(new[] { first, latest }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+
+        var reopened = new PersonaItemStore(_root);
+        Assert.Equal(latest.Id, Assert.Single(reopened.List("main")).Id);
+        Assert.Equal(first.Id, reopened.Find("main", first.Id)?.Id);
+        var updated = reopened.Upsert("main", activation.PersonaId, activation.RoleId!, occurrence,
+            draft with { Body = "Model route unavailable." }, 0, Now.AddMinutes(2));
+        Assert.Equal(latest.Id, updated.Id);
+        Assert.Equal("Model route unavailable.", Assert.Single(reopened.List("main")).Body);
+    }
 
     [Fact]
     public void A_hard_limit_conflict_becomes_an_owner_decision_even_from_a_draft_card()
@@ -129,8 +152,8 @@ public sealed class PersonaOccurrenceTests : IDisposable
         var receipt = Assert.Single(scheduling.Sweep("main", Now, null, [activation],
             new Dictionary<string, IReadOnlyList<PersonaTrigger>>
             {
-                [activation.PersonaId] = [new PersonaTrigger(Now, "deploy.completed", "event:one")],
-            }, _ => new PersonaAdmissionFacts("ok", true, ["runner-a"], false, true)));
+                [activation.PersonaId] = [new PersonaTrigger(Now, PersonaSchedulingService.ManualRunTrigger, "event:one")],
+            }, _ => new PersonaAdmissionFacts("ok", true, ["runner-a"], true)));
         var claim = scheduling.Claim("main", receipt.Key, "runner-a", Now, "sha256:grounds", "model")!;
         var failed = scheduling.Finish("main", receipt.Key, "runner-a", claim.ClaimToken!,
             false, "reference-unresolvable", 10, 1, null)!;

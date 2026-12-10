@@ -32,7 +32,7 @@ public sealed partial class PersonaEndpointsTests
             new Dictionary<string, IReadOnlyList<PersonaTrigger>>
             {
                 [quality.InstanceId!] = [new(now, PersonaSchedulingService.ManualRunTrigger, "notes-test")],
-            }, _ => new("ok", true, ["runner"], false, true)));
+            }, _ => new("ok", true, ["runner"], true)));
         var grounds = new PersonaGroundsV1(1, admitted.Key, quality.PersonaId, quality.RoleId!, project.WorkspaceId,
             quality.DescriptorRevision, quality.DescriptorDigest,
             [new("card:ALPHA-1", "card", project.DisplayName, 100, "Quality evidence.", true) { Area = area }], admitted.TriggerRefs)

@@ -109,6 +109,11 @@
     @if (person.activation?.roleId === 'fleet-operator') {
       <button type="button" class="team-link" (click)="openOperatorBrief()" data-testid="operator-brief-open">Night decision brief</button>
     }
+    @if (sheet()?.nextWake; as wake) {
+      <p class="team-message" data-testid="persona-next-wake">Next wake
+        <time [attr.datetime]="wake.atUtc">{{ wake.atUtc | date:'medium':'UTC' }} UTC</time> · {{ wakeLabels[wake.cause] }}
+      </p>
+    }
     <nav class="team-tabs" aria-label="Persona sections" data-testid="persona-tabs">
       <app-segmented-control [options]="tabOptions()" [value]="tab()" ariaLabel="Persona sections" (valueChange)="tab.set($event)" />
     </nav>
@@ -242,8 +247,6 @@
 }
 </main>
 @if (researchPersona(); as persona) {
-  <app-persona-report-card [persona]="persona" [workspaceId]="workspaceId()"
-    [workspaceName]="selectedWorkspaces()[0]?.displayName ?? workspaceId()"
-    [pendingRequestIds]="pendingResearchRequestIds"
-    (closed)="researchPersona.set(null)" />
+  <app-persona-report-card [persona]="persona" [workspaceId]="workspaceId()" [workspaceName]="selectedWorkspaces()[0]?.displayName ?? workspaceId()"
+    [pendingRequestIds]="pendingResearchRequestIds" (closed)="researchPersona.set(null)" />
 }

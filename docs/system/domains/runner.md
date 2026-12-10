@@ -292,7 +292,11 @@ persona item store, then the Agent Message Bus as `Persona` messages. The
 importance service owns factor scoring, confidence caps, floors and urgency
 history. Admission refusals publish an immutable stub report with coverage,
 budget use and open items plus typed fact floors without a model call. The
-stub keeps its own report ID and rating when a later sweep admits the same
+deferred occurrence has one unavailable item with a stable item ID. Each
+retry updates its reason and timestamp in the persona item store. The bus
+publishes the item once. The item collection shows the latest copy for a
+legacy occurrence with duplicate items. Old item IDs remain addressable.
+The stub keeps its own report ID and rating when a later sweep admits the same
 occurrence. A valid completion records its usage on that occurrence and
 publishes a separate report with its own findings, sources and rating. Pending
 publication resumes on the Watcher sweep or a repeat delivery of the same
@@ -300,7 +304,9 @@ lease. Team Reports shows both records. Only completed reports count toward
 punctuality, and the weekly issue keeps refusal notices in the colophon.
 The persona instance id and role id remain separate in the lease,
 receipt, item and bus participant. The claim rechecks the host's provider and
-model acceptance and current quota. The receipt records the selected `cliType`,
+model acceptance and current quota. Persona category routing includes Studio's
+current Codex standard and strong routes in the Balanced and Frontier
+categories respectively. The receipt records the selected `cliType`,
 `model`, `thinkingLevel` and `modelRouting` evidence (tier, release date, list
 price and reason) in the same write as the claim token. Older receipts can
 load with these evidence fields absent.
@@ -341,6 +347,33 @@ Provider-aware hosts advertise `executor:persona-routed` and send
 `routedProviderSupported: true` in the claim. New leases carry `cliType`.
 Older runners remain eligible for their original provider, and newer runners
 can read leases from an older server without `cliType`.
+
+[Owner decision E21](../../persona-team/index.html#department-owner-decisions)
+gives a due occurrence priority for the next free coding slot, including
+run-now occurrences. The runner offers locally admitted capacity through
+`POST /api/runner/personas/claim` with `slotAvailable: true` before it claims
+a Ready card or starts a queued card permit. It counts the leased persona
+against its coding capacity until the run ends. Existing runs keep their slots.
+The claim handler can recheck a due occurrence that waited for capacity and
+admit it using the offered slot. Workspace quota, persona allowance, pool and
+grant checks still apply. The handler issues at most one active persona lease
+per execution host across workspaces. Omit `slotAvailable` to poll only
+previously admitted occurrences, as older runners do. New claim receipts
+record the physical `executionHostId`. For older claims, the server resolves
+the recorded runner ID against the host registry.
+
+[Owner decisions E22 and E23](../../persona-team/index.html#wake-contract)
+set the standard workspace lease wake contract. The Watcher records matching
+descriptor `triggers` in the persona's inbox in the scheduling ledger.
+Claim grounds include the oldest 50 in-scope unread events when present, as
+`unreadEvents` entries with `at`, `type`, `ref`, `floor` and an optional
+`project`. A successful completion consumes the events sent in that claim.
+The acceptance write also records an optional `nextWakeAt` from the completion
+response JSON. Use an ISO 8601 UTC timestamp ending in `Z`. The completion
+handler refuses a non-UTC value with `next-wake-invalid` or malformed JSON
+with `response-schema-invalid`. The scheduler clamps the request to completion plus `cadence.minGap` and
+uses the clamped time when it precedes the next base-rhythm time. An event in `alarms` makes its occurrence due on observation.
+All three causes use the same runner admission and weekly allowance checks.
 
 Weekly investigation leases require thoroughness 4 or 5, one in-scope local
 repository checkout and a 15-minute cap. The runner clones into a fresh

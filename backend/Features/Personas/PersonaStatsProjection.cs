@@ -15,6 +15,7 @@ public sealed record PersonaSheetV1(double Experience, string Rank, string Eligi
     IReadOnlyList<PersonaStatsWindowV1> Windows, IReadOnlyList<PersonaStatsWindowV1> Revisions)
 {
     public PersonaValueV1? Value { get; init; }
+    public PersonaWake? NextWake { get; init; }
 }
 
 /// <summary>A read-only record from items, reports and durable occurrence receipts. Rank never writes authority.</summary>

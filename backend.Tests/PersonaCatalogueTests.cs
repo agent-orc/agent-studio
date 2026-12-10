@@ -90,6 +90,21 @@ public sealed class PersonaCatalogueTests
             error => error.StartsWith("model", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("PT0M", "batch.red", "cadence.minGap")]
+    [InlineData("PT30M", "batch red", "alarms")]
+    public void Schema_and_validator_enforce_the_wake_fields(string gap, string alarm, string invalidField)
+    {
+        var warden = WardenFromFile();
+        var changed = warden with { Cadence = warden.Cadence with { MinGap = gap }, Alarms = [alarm] };
+        using var schema = JsonDocument.Parse(File.ReadAllText(SchemaPath()));
+        var document = JsonSerializer.SerializeToElement(changed, PersonaDescriptorJson.Options);
+        Assert.Contains(JsonSchemaSubsetValidator.Validate(schema.RootElement, document),
+            error => error.Contains("$." + invalidField, StringComparison.Ordinal));
+        Assert.Contains(PersonaDescriptorValidator.Validate(changed),
+            error => error.StartsWith(invalidField, StringComparison.Ordinal));
+    }
+
     [Fact]
     public void The_schema_and_the_validator_refuse_the_same_broken_descriptor()
     {
