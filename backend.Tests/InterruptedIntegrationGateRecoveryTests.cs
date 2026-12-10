@@ -12,6 +12,7 @@ using AgentStudio.Tasks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -910,6 +911,80 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
         await AssertNextMergeEntersAsync(originalBase);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnresolvedRuntimeReaderAppearsInPushLogLaneEventAndCardStatus(bool inline)
+    {
+        const string instance = "runner/retired-review-worker";
+        const string revision = "f2b1d3e8757e62c190c15a1eedbd812782ff2de8";
+        const string status = "runtime-compatibility-unavailable";
+        const string detail = $"Recorded runner release identity for {instance} is unavailable.";
+        var artifacts = Directory.CreateDirectory(Path.Combine(_root, "catalog")).FullName;
+        File.WriteAllText(Path.Combine(artifacts, "catalog.json"), JsonSerializer.Serialize(new[]
+        {
+            new { role = "studio", release = "release", revision, archive = "studio.zip", entryPoint = "probe",
+                sha256 = new string('a', 64) },
+        }));
+        var publication = new RuntimeAssetPublication(artifacts, Path.Combine(_root, "receipts"),
+            _ => Task.FromResult(new RuntimeReaderCohort([
+                new("studio", "live", "release", revision, null, []),
+                new("runner", instance, null, null, null, []),
+            ])), typeof(GitService).Assembly);
+        using var worker = inline
+            ? new HandoffWorker(_root) { CoordinatorStopsAtFirstProbe = false, Complete = true }
+            : null;
+        var logger = new PushLogger();
+        var stack = Build(false, worker: worker, publication: publication, logger: logger);
+        var baseline = Git(_origin, "rev-parse", "develop");
+        const string jobId = "handoff";
+        string folder;
+        if (worker is not null)
+        {
+            (folder, var request) = SeedHandoff(stack, worker, runtimeAsset: true);
+            using var delivery = IntegrationLaneEvents.BeginDelivery(1);
+            var result = await MergeHandoff(stack, folder, request);
+            Assert.Equal(MergeIntoIntegrationOutcome.RuntimeCatalogWaiting, result.Outcome);
+            Assert.Equal(baseline, Line());
+        }
+        else
+        {
+            folder = SeedDelivery(stack, jobId, runtimeAsset: true);
+            var merge = await stack.Runner.RunAsync(Project, jobId, folder, _repo, "develop", CancellationToken.None);
+            Assert.True(merge.Outcome.IsSuccessfulIntegration(), merge.Error);
+            var push = await stack.Runner.PushIntegrationBranchAsync(Project, jobId, folder, _repo, "develop",
+                approvedSha: Line(), deliverySequence: 1);
+            Assert.Equal(status, push.Status);
+            Assert.Equal(detail, push.Error);
+        }
+
+        var log = Assert.Single(logger.PushLines);
+        Assert.Contains($"status={status}", log);
+        Assert.EndsWith($"detail={detail}", log);
+        var laneEvent = Assert.Single(IntegrationLaneEvents.Read(folder), entry => entry.Kind == "push-finished");
+        Assert.Equal(status, laneEvent.Outcome);
+        Assert.Equal(detail, laneEvent.Reason);
+        var integration = Status(stack, jobId);
+        Assert.Equal(IntegrationStatuses.Pending, integration.Status);
+        Assert.Contains(detail, integration.Detail);
+        Assert.Contains(detail, integration.Failure?.Reason);
+        Assert.Equal(baseline, Git(_origin, "rev-parse", "develop"));
+    }
+
+    private sealed class PushLogger : ILogger<MergeIntoDevelopRunner>
+    {
+        internal List<string> PushLines { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            var line = formatter(state, exception);
+            if (line.StartsWith("merge-into-develop-push ", StringComparison.Ordinal))
+                PushLines.Add(line);
+        }
+    }
+
     /// <summary>
     /// The same incident across an API restart: the gate run on the host is
     /// READY, the restarted process recovers its verdict and replays the
@@ -1335,7 +1410,8 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
 
     private Stack Build(bool gateDies, bool gateRed = false, bool recoverOnAdmission = true, Action<string>? mutationBoundary = null,
         StartupRepairAdmission? startupRepairs = null, HandoffWorker? worker = null, bool remoteRunner = false,
-        RuntimeAssetPublication? publication = null, TimeProvider? catalogTime = null)
+        RuntimeAssetPublication? publication = null, TimeProvider? catalogTime = null,
+        ILogger<MergeIntoDevelopRunner>? logger = null)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -1367,7 +1443,7 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
         var runner = new MergeIntoDevelopRunner(
             git,
             pipeline,
-            NullLogger<MergeIntoDevelopRunner>.Instance,
+            logger ?? NullLogger<MergeIntoDevelopRunner>.Instance,
             projectSettings: settings,
             preDevelopBuildGate: new PreDevelopBuildGate(transport is null
                 ? new DyingBuildTestGateRunner(gateDies, gateRed)

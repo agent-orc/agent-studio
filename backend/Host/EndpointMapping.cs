@@ -5,6 +5,7 @@ using AgentStudio.Magazine;
 using AgentStudio.Deploy;
 using AgentStudio.GitHubApp;
 using AgentStudio.Management;
+using AgentStudio.Integration;
 using AgentStudio.Search;
 using AgentStudio.Design;
 using AgentStudio.Quota;
@@ -91,6 +92,7 @@ public static class EndpointMapping
         app.MapCodingCapacityEndpoints();
         app.MapClaimDecisionEndpoints();
         app.MapOperatorHostsEndpoints();
+        app.MapRuntimeCompatibilityEndpoints();
         app.MapOperatorBackupEndpoints();
         app.MapOperatorLogEndpoints();
         app.MapOperatorAdmission();
