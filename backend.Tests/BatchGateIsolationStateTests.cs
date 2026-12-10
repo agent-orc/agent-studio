@@ -23,16 +23,12 @@ public sealed class BatchGateIsolationStateTests : IDisposable
 
     public BatchGateIsolationStateTests()
     {
-        _store = new BatchGateStore(_root, fact =>
+        var reader = new BatchGateEvidenceReader(path =>
         {
-            _evidenceReads.Add(fact.BatchRunId!);
-            return [
-                new BatchTestFailure("Product.Tests.Checkout", fact.BatchId!, fact.BatchRunId!,
-                    fact.MemberKeys ?? [], fact.CompletedAtUtc, "Error Message: expected 3 but was 4", false),
-                new BatchTestFailure("Product.Tests.Cart", fact.BatchId!, fact.BatchRunId!,
-                    fact.MemberKeys ?? [], fact.CompletedAtUtc, "", false),
-            ];
+            _evidenceReads.Add(path);
+            return File.ReadLines(path);
         });
+        _store = new BatchGateStore(_root, reader.Read);
     }
 
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true); }
@@ -102,7 +98,7 @@ public sealed class BatchGateIsolationStateTests : IDisposable
         State();
         State();
 
-        Assert.Equal([run], _evidenceReads);
+        Assert.Equal([evidence], _evidenceReads);
     }
 
     [Fact]
@@ -271,8 +267,15 @@ public sealed class BatchGateIsolationStateTests : IDisposable
         BatchGateStates.Reach(_store, new BatchGateState(child.BatchId, digest, BatchPhase.Assembled,
             Candidate, 1, Now));
         var evidence = Path.Combine(_store.BatchDirectory(child.BatchId), "gate-evidence.jsonl");
-        File.WriteAllText(evidence, "{}\n");
         var runId = "run-" + key;
+        File.WriteAllText(evidence, JsonSerializer.Serialize(new
+        {
+            gateRunId = runId,
+            testedSha = Candidate,
+            gateCompletedAtUtc = Now,
+            recordedFailedTests = new[] { "Product.Tests.Checkout", "Product.Tests.Cart" },
+            output = "Failed Product.Tests.Checkout [1 ms]\nError Message: expected 3 but was 4",
+        }) + "\n");
         _store.RecordRun(new BatchGateRunRecord(runId, child.BatchId, digest, Base, Candidate,
             "full", "digest", "agent-runner-01", 1, ["dotnet test"], Now, evidence));
         _store.RecordVerdict(new BatchGateRunVerdict(runId, child.BatchId, digest, Candidate,
@@ -280,7 +283,7 @@ public sealed class BatchGateIsolationStateTests : IDisposable
         BatchGateStates.Reach(_store, new BatchGateState(child.BatchId, digest, BatchPhase.Red,
             Candidate, 1, Now));
         _store.RecordExecution(new BatchGateExecutionFact("project", child.BatchId, runId, Candidate,
-            "fail", "agent-runner-01", Now, Now, 0, 0, evidence, MemberKeys: [key]));
+            "fail", "agent-runner-01", Now, Now, 0, 0, evidence, MemberKeys: [key], EvidenceGateRunId: runId));
         return (child, runId, evidence);
     }
 }

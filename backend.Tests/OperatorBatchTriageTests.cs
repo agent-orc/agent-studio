@@ -290,6 +290,69 @@ public sealed class OperatorBatchTriageTests : IDisposable
     }
 
     [Fact]
+    public async Task Repeated_triage_reads_reuse_completed_evidence_until_its_metadata_changes()
+    {
+        var contentReads = 0;
+        var reader = new BatchGateEvidenceReader(path =>
+        {
+            contentReads++;
+            return File.ReadLines(path);
+        });
+        using var factory = BuildFactory(new BatchGateStore(Path.Combine(_workspace, "batch-gates"), reader.Read));
+        SeedFlights(factory);
+        var store = factory.Services.GetRequiredService<BatchGateStore>();
+        var fact = Assert.Single(store.ListExecutions("beta"));
+        using var client = BearerClient(factory, CreateToken(factory, StudioRoles.Operator, ["*"]));
+
+        using var first = await GetJsonAsync(client, "/api/operator/batch-triage");
+        Assert.Equal(1, contentReads);
+        using var second = await GetJsonAsync(client, "/api/operator/batch-triage");
+        AssertSame(first.RootElement, second.RootElement, "triage with unchanged evidence");
+        Assert.Equal(1, contentReads);
+        await AssertStateFailureAsync(client, "Product.Tests.First");
+        Assert.Equal(1, contentReads);
+
+        var stamp = new FileInfo(fact.EvidencePath);
+        var originalLength = stamp.Length;
+        var originalWriteTime = stamp.LastWriteTimeUtc;
+        var sameLength = Evidence(fact.EvidenceGateRunId!, "Product.Tests.Other");
+        File.WriteAllText(fact.EvidencePath, sameLength);
+        Assert.Equal(originalLength, new FileInfo(fact.EvidencePath).Length);
+        File.SetLastWriteTimeUtc(fact.EvidencePath, originalWriteTime.AddSeconds(10));
+        using var rewritten = await GetJsonAsync(client, "/api/operator/batch-triage");
+        Assert.Equal(2, contentReads);
+        await AssertStateFailureAsync(client, "Product.Tests.Other");
+
+        var written = File.GetLastWriteTimeUtc(fact.EvidencePath);
+        File.AppendAllText(fact.EvidencePath, Evidence(fact.EvidenceGateRunId!, "Product.Tests.Latest"));
+        File.SetLastWriteTimeUtc(fact.EvidencePath, written);
+        Assert.Equal(written, File.GetLastWriteTimeUtc(fact.EvidencePath));
+        using var appended = await GetJsonAsync(client, "/api/operator/batch-triage");
+        Assert.Equal(3, contentReads);
+        await AssertStateFailureAsync(client, "Product.Tests.Latest");
+        Assert.Equal(3, contentReads);
+    }
+
+    private static async Task AssertStateFailureAsync(HttpClient client, string testName)
+    {
+        using var state = await GetJsonAsync(client, "/api/projects/beta/batch-gate/state");
+        var finding = Assert.Single(state.RootElement.GetProperty("isolationFindings").EnumerateArray());
+        var failure = Assert.Single(finding.GetProperty("failures").EnumerateArray());
+        Assert.Equal(testName, failure.GetProperty("testName").GetString());
+        Assert.Equal("Error Message: fixture", failure.GetProperty("errorExcerpt").GetString());
+    }
+
+    private string Evidence(string gateRunId, string name)
+        => JsonSerializer.Serialize(new
+        {
+            gateRunId,
+            testedSha = CandidateSha,
+            gateCompletedAtUtc = _clock,
+            recordedFailedTests = Array.Empty<string>(),
+            output = $"Failed {name} [1 ms]\nError Message: fixture",
+        }) + "\n";
+
+    [Fact]
     public async Task A_pending_push_older_than_the_alert_minutes_is_overdue()
     {
         using var factory = BuildFactory();
@@ -375,7 +438,9 @@ public sealed class OperatorBatchTriageTests : IDisposable
         store.CloseManifest(solo);
         var runId = Guid.NewGuid().ToString("N");
         var evidence = Path.Combine(_workspace, runId + ".jsonl");
-        File.WriteAllText(evidence, "deterministic test failure");
+        File.WriteAllText(evidence, Evidence(runId, "Product.Tests.First"));
+        store.RecordExecution(new BatchGateExecutionFact("beta", solo.BatchId, runId, CandidateSha, "fail",
+            "fixture", _clock, _clock, 0, 0, evidence, MemberKeys: ["beta-3"], EvidenceGateRunId: runId));
         BatchGateStates.Reach(store, new BatchGateState(solo.BatchId, solo.MembershipDigest,
             BatchPhase.Assembled, CandidateSha, 1, _clock));
         store.RecordRun(new BatchGateRunRecord(runId, solo.BatchId, solo.MembershipDigest,
@@ -415,7 +480,7 @@ public sealed class OperatorBatchTriageTests : IDisposable
             _clock.UtcDateTime.AddDays(30)), ownerId).Secret;
     }
 
-    private WebApplicationFactory<Program> BuildFactory()
+    private WebApplicationFactory<Program> BuildFactory(BatchGateStore? batchStore = null)
     {
         foreach (var project in new[] { "alpha", "beta" })
             foreach (var state in TaskStates.All)
@@ -443,7 +508,7 @@ public sealed class OperatorBatchTriageTests : IDisposable
             builder.ConfigureTestServices(services =>
             {
                 services.RemoveAll<BatchGateStore>();
-                services.AddSingleton(new BatchGateStore(Path.Combine(_workspace, "batch-gates")));
+                services.AddSingleton(batchStore ?? new BatchGateStore(Path.Combine(_workspace, "batch-gates")));
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(new FixtureTimeProvider(() => _clock));
                 // The seeded flights stay as written: no planner tick or recovery loop runs.

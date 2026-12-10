@@ -117,8 +117,10 @@ public static class GateFlakyRerunPolicy
     {
         if (string.IsNullOrWhiteSpace(output)) return [];
         var failures = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var line in output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        using var reader = new StringReader(output);
+        while (reader.ReadLine() is { } line)
         {
+            if (line.Length == 0) continue;
             var normalized = AnsiEscapeSequence.Replace(line, string.Empty);
             var match = DotNetFailedPrefix.Match(normalized);
             if (!match.Success) match = DotNetFailSuffix.Match(normalized);
