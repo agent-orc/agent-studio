@@ -1,3 +1,4 @@
+using AgentStudio.Integration;
 using AgentStudio.Pipeline;
 using AgentStudio.Runner;
 using AgentStudio.Tasks;
@@ -8,7 +9,7 @@ namespace AgentStudio.Operator;
 public sealed class DeployPreflightService(
     BatchTriageReader triage, TaskScannerService scanner, PipelineExecutionLog pipeline,
     TimeProvider time, StableReleaseIdentity release, HostReleaseDriftWatchdog hosts,
-    TaskServerBoardClient taskServer)
+    TaskServerBoardClient taskServer, MergeIntoDevelopRunner integration)
 {
     public DeployPreflightSnapshot Check(string operation)
     {
@@ -27,7 +28,7 @@ public sealed class DeployPreflightService(
                             || step.StepId == PipelineCatalogue.MergeIntoDevelopStepId))
                     .Select(step => new DeployCommitFact(card.ProjectName, card.TaskKey, step.StepId))
                     ?? Enumerable.Empty<DeployCommitFact>();
-            }).ToArray());
+            }).ToArray()) { IntegrationGateBusy = integration.IsMergeGateBusy };
         var blockers = DeployPreflightPolicy.Check(facts, now);
         return new DeployPreflightSnapshot(operation, blockers.Count == 0, now, blockers) { Facts = facts };
     }

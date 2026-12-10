@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -9,166 +10,190 @@ public sealed partial class MergeIntoDevelopRunnerTests
 {
     [Theory]
     [Trait("Category", "MachineBound")]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task Stacked_queue_gates_exact_candidates_in_parallel_and_publishes_in_order(
-        bool secondFails, bool thirdConflicts)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Speculative_gate_runs_with_the_head_and_uses_its_own_verdict(bool secondPasses)
     {
-        var fixture = SeedStackedQueue(thirdConflicts);
+        var fixture = SeedStackedQueue();
         var gates = new StackedGateProbe();
         var runner = NewStackedRunner(fixture, gates);
-        var (queue, release) = StartStackedQueue(runner);
-        var pending = fixture.Deliveries.Select(request => queue.EnqueueAsync(request)).ToArray();
-        release.SetResult();
+        var pending = EnqueueStacked(runner, fixture.Deliveries);
+        var first = await gates.NextAsync();
+        var second = await gates.NextAsync();
 
-        var initial = new List<StackedGateCall>();
-        for (var index = 0; index < (thirdConflicts ? 2 : 4); index++)
-        {
-            var call = await gates.NextAsync();
-            Assert.Equal(fixture.Deliveries[index].JobId, call.Request.JobId);
-            Assert.Equal(index == 0 ? fixture.Base : initial[^1].Request.ExpectedSha,
-                fixture.Git.GetFirstParent(fixture.Repo, call.Request.ExpectedSha!));
-            Assert.True(call.Request.StackedIntegration);
-            Assert.True(call.Request.RequireExactSubject);
-            initial.Add(call);
-        }
-
-        // Even a green suffix cannot advance develop ahead of the first gate.
-        for (var index = initial.Count - 1; index > 0; index--)
-            initial[index].Complete(passed: !(secondFails && index == 1));
+        Assert.Equal(fixture.Deliveries[0].JobId, first.Request.JobId);
+        Assert.Equal(fixture.Deliveries[1].JobId, second.Request.JobId);
+        Assert.Equal(fixture.Base, Parent(fixture, first));
+        Assert.Equal(first.Request.ExpectedSha, Parent(fixture, second));
+        Assert.False(first.Request.StackedIntegration);
+        Assert.True(second.Request.StackedIntegration);
+        Assert.True(second.Request.RequireExactSubject);
+        Assert.Equal(first.Request.RequiredTestLevel, second.Request.RequiredTestLevel);
         Assert.Equal(fixture.Base, RemoteSha(fixture.Remote, "develop"));
-        Assert.All(pending, result => Assert.False(result.IsCompleted));
-        initial[0].Complete();
-
-        var first = await pending[0].WaitAsync(TimeSpan.FromSeconds(30));
-        var second = await pending[1].WaitAsync(TimeSpan.FromSeconds(30));
-        Assert.Equal(initial[0].Request.ExpectedSha, first.MergedSha);
-        Assert.Equal(secondFails ? MergeIntoIntegrationOutcome.GateFailed : MergeIntoIntegrationOutcome.Merged,
-            second.Outcome);
-        if (secondFails)
-        {
-            var receipt = IntegrationGateReceipts.ReadExact(fixture.Deliveries[1].JobFolderPath,
-                IntegrationGateJournal.PreDevelopBuildGateStep, initial[1].Request.ExpectedSha!);
-            Assert.Equal(BuildTestGateVerdict.Fail, receipt?.Verdict);
-            Assert.Contains("fixture gate failed", second.Error);
-        }
-        else
-            Assert.Equal(initial[1].Request.ExpectedSha, second.MergedSha);
-
-        if (thirdConflicts)
-            Assert.Equal(MergeIntoIntegrationOutcome.AgentRoundRequired,
-                (await pending[2].WaitAsync(TimeSpan.FromSeconds(30))).Outcome);
-
-        var parent = secondFails ? first.MergedSha : second.MergedSha;
-        if (secondFails || thirdConflicts)
-        {
-            Assert.Equal(parent, RemoteSha(fixture.Remote, "develop"));
-            for (var index = thirdConflicts ? 3 : 2; index < 4; index++)
-            {
-                var rebuilt = await gates.NextAsync();
-                Assert.Equal(fixture.Deliveries[index].JobId, rebuilt.Request.JobId);
-                Assert.Equal(parent, fixture.Git.GetFirstParent(fixture.Repo, rebuilt.Request.ExpectedSha!));
-                if (secondFails) Assert.NotEqual(initial[index].Request.ExpectedSha, rebuilt.Request.ExpectedSha);
-                parent = rebuilt.Request.ExpectedSha;
-                rebuilt.Complete();
-            }
-        }
-
-        var results = await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(30));
-        var published = results.Where(result => result.Outcome.IsFreshMerge()).Select(result => result.MergedSha).ToArray();
-        Assert.Equal(published.Reverse(), RunGit(fixture.Repo,
-            $"rev-list --first-parent {fixture.Base}..origin/develop").Out.Split('\n', StringSplitOptions.RemoveEmptyEntries));
-        Assert.Equal(published[^1], RemoteSha(fixture.Remote, "develop"));
         Assert.False(gates.HasPending);
-        var events = fixture.Deliveries.SelectMany(request => IntegrationLaneEvents.Read(request.JobFolderPath)).ToArray();
-        var now = events.Max(row => row.AtUtc);
-        var peak = IntegrationLaneHours.Aggregate([("Fixture", events)], now.AddHours(-1), now).Max(row => row.PeakConcurrentStackedGates);
-        Assert.Equal(thirdConflicts ? 2 : 4, peak);
-        Assert.All(fixture.Deliveries.Zip(results).Where(pair => pair.Second.Outcome.IsFreshMerge()), pair =>
-        {
-            Assert.Equal(BuildTestGateVerdict.Ok, IntegrationGateReceipts.ReadExact(pair.First.JobFolderPath,
-                IntegrationGateJournal.PreDevelopBuildGateStep, pair.Second.MergedSha!)?.Verdict);
-            Assert.Contains(IntegrationLaneEvents.Read(pair.First.JobFolderPath), row =>
-                row.Kind == "gate-finished" && row.Receipt == pair.Second.MergedSha);
-        });
+
+        second.Complete(secondPasses);
+        Assert.Null(Receipt(fixture.Deliveries[1], second));
+        first.Complete();
+
+        var firstResult = await pending[0].WaitAsync(TimeSpan.FromSeconds(30));
+        var secondResult = await pending[1].WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(first.Request.ExpectedSha, firstResult.MergedSha);
+        Assert.Equal(secondPasses ? MergeIntoIntegrationOutcome.Merged : MergeIntoIntegrationOutcome.GateFailed,
+            secondResult.Outcome);
+        Assert.Equal(secondPasses ? BuildTestGateVerdict.Ok : BuildTestGateVerdict.Fail,
+            Receipt(fixture.Deliveries[1], second)?.Verdict);
+        Assert.Equal(secondPasses ? second.Request.ExpectedSha : first.Request.ExpectedSha,
+            RemoteSha(fixture.Remote, "develop"));
+        Assert.Contains(IntegrationLaneEvents.Read(fixture.Deliveries[1].JobFolderPath),
+            row => row.Kind == "speculative-gate-settled" && row.Outcome == "used");
+
+        // A third gate starts only after the pair has settled.
+        var third = await gates.NextAsync();
+        var fourth = await gates.NextAsync();
+        Assert.Equal(fixture.Deliveries[2].JobId, third.Request.JobId);
+        Assert.Equal(fixture.Deliveries[3].JobId, fourth.Request.JobId);
+        third.Complete();
+        fourth.Complete();
+        Assert.All(await Task.WhenAll(pending[2], pending[3]).WaitAsync(TimeSpan.FromSeconds(30)),
+            result => Assert.True(result.Outcome.IsFreshMerge(), result.Error));
+        Assert.False(gates.HasPending);
     }
 
-    [Fact]
+    [Theory]
     [Trait("Category", "MachineBound")]
-    public async Task Stacked_queue_restart_recovers_published_prefix_and_ungated_deliveries()
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Red_head_rebuilds_the_next_delivery_without_the_speculative_failure(bool secondAlreadyRed)
     {
         var fixture = SeedStackedQueue();
-        var initialGates = new StackedGateProbe();
-        var firstRunner = NewStackedRunner(fixture, initialGates);
-
-        // Model termination after the first push, before the review worker
-        // persisted its delivery settlement. The replacement process sees all
-        // four reviewed deliveries again.
-        string? published;
-        await using (var stack = Assert.IsType<StackedIntegrationBatch>(await firstRunner.PlanStackedIntegrationAsync(
-            fixture.Deliveries.Select((request, index) => new StackedIntegrationItem(request, index + 1)).ToArray())))
-        {
-            Assert.True(stack.TryTake(fixture.Deliveries[0], out var head));
-            var firstGate = await initialGates.NextAsync();
-            firstGate.Complete();
-            await head!.Gate!.WaitAsync(TimeSpan.FromSeconds(30));
-            published = (await RunStackedAsync(firstRunner, fixture.Deliveries[0], head)).MergedSha;
-            Assert.Equal(firstGate.Request.ExpectedSha, published);
-        }
-
-        var newGates = new StackedGateProbe();
-        var (queue, release) = StartStackedQueue(NewStackedRunner(fixture, newGates));
-        var pending = fixture.Deliveries.Select(request => queue.EnqueueAsync(request)).ToArray();
-        release.SetResult();
-        var recovered = await pending[0].WaitAsync(TimeSpan.FromSeconds(30));
-        Assert.Equal(MergeIntoIntegrationOutcome.AlreadyMerged, recovered.Outcome);
-
-        var parent = published;
-        foreach (var request in fixture.Deliveries.Skip(1))
-        {
-            var call = await newGates.NextAsync();
-            Assert.Equal(request.JobId, call.Request.JobId);
-            Assert.Equal(parent, fixture.Git.GetFirstParent(fixture.Repo, call.Request.ExpectedSha!));
-            parent = call.Request.ExpectedSha;
-            call.Complete();
-        }
-        Assert.All(await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(30)),
-            result => Assert.True(result.Outcome.IsSuccessfulIntegration(), result.Error));
-        Assert.Equal(parent, RemoteSha(fixture.Remote, "develop"));
-        Assert.Equal("4", RunGit(fixture.Repo, $"rev-list --count --first-parent {fixture.Base}..origin/develop").Out.Trim());
-    }
-
-    [Fact]
-    [Trait("Category", "MachineBound")]
-    public async Task Stacked_queue_caps_its_width_at_the_free_slot_count()
-    {
-        var fixture = SeedStackedQueue();
-        var slots = new GateSlotUsageTracker();
-        slots.Acquired("existing-1", 5);
-        slots.Acquired("existing-2", 5);
         var gates = new StackedGateProbe();
-        var runner = NewStackedRunner(fixture, gates, slots);
-        await using var stack = Assert.IsType<StackedIntegrationBatch>(await runner.PlanStackedIntegrationAsync(
-            fixture.Deliveries.Select((request, index) => new StackedIntegrationItem(request, index + 1)).ToArray()));
-        for (var index = 0; index < 3; index++)
-            Assert.Equal(fixture.Deliveries[index].JobId, (await gates.NextAsync()).Request.JobId);
-        Assert.False(gates.HasPending);
+        var pending = EnqueueStacked(NewStackedRunner(fixture, gates), fixture.Deliveries.Take(2));
+        var first = await gates.NextAsync();
+        var second = await gates.NextAsync();
+        if (secondAlreadyRed)
+        {
+            second.Complete(passed: false);
+            await second.Returning.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        first.Complete(passed: false);
+
+        var retry = await gates.NextAsync();
+        Assert.Equal(second.Request.JobId, retry.Request.JobId);
+        Assert.Equal(fixture.Base, Parent(fixture, retry));
+        Assert.False(retry.Request.StackedIntegration);
+        Assert.Null(Receipt(fixture.Deliveries[1], second));
+        Assert.Equal(fixture.Base, RemoteSha(fixture.Remote, "develop"));
+        if (!secondAlreadyRed)
+        {
+            Assert.True(second.Cancelled.Task.IsCompletedSuccessfully);
+            Assert.Contains(IntegrationLaneEvents.Read(fixture.Deliveries[1].JobFolderPath),
+                row => row.Kind == "speculative-gate-settled" && row.Outcome == "cancelled");
+        }
+        retry.Complete();
+        Assert.Equal(MergeIntoIntegrationOutcome.GateFailed,
+            (await pending[0].WaitAsync(TimeSpan.FromSeconds(30))).Outcome);
+        Assert.Equal(retry.Request.ExpectedSha, (await pending[1].WaitAsync(TimeSpan.FromSeconds(30))).MergedSha);
     }
 
-    private StackedFixture SeedStackedQueue(bool conflict = false)
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Repair_during_a_speculative_gate_invalidates_the_verdict()
+    {
+        var fixture = SeedStackedQueue();
+        var gates = new StackedGateProbe();
+        var pending = EnqueueStacked(NewStackedRunner(fixture, gates), fixture.Deliveries.Take(2));
+        var first = await gates.NextAsync();
+        var second = await gates.NextAsync();
+        first.Complete();
+        var published = (await pending[0].WaitAsync(TimeSpan.FromSeconds(30))).MergedSha;
+        Assert.Equal(first.Request.ExpectedSha, published);
+
+        RunGit(fixture.Repo, $"checkout -qb direct-repair {published}");
+        File.WriteAllText(Path.Combine(fixture.Repo, "repair.txt"), "Repair\n");
+        Commit(fixture.Repo, "Repair develop directly");
+        RunGit(fixture.Repo, "push -q origin HEAD:develop");
+        var repaired = RemoteSha(fixture.Remote, "develop");
+        second.Complete(passed: false);
+
+        var retry = await gates.NextAsync();
+        Assert.Equal(second.Request.JobId, retry.Request.JobId);
+        Assert.Equal(repaired, Parent(fixture, retry));
+        Assert.Null(Receipt(fixture.Deliveries[1], second));
+        Assert.Contains(IntegrationLaneEvents.Read(fixture.Deliveries[1].JobFolderPath),
+            row => row.Kind == "speculative-gate-settled" && row.Outcome == "discarded");
+        retry.Complete();
+        Assert.True((await pending[1].WaitAsync(TimeSpan.FromSeconds(30))).Outcome.IsFreshMerge());
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Deploy_switch_window_drains_existing_pair_and_blocks_new_lookahead()
+    {
+        var fixture = SeedStackedQueue();
+        var gates = new StackedGateProbe();
+        var time = new FakeTimeProvider();
+        var runner = NewStackedRunner(fixture, gates, time: time);
+        var pending = EnqueueStacked(runner, fixture.Deliveries);
+        var first = await gates.NextAsync();
+        var second = await gates.NextAsync();
+        runner.HoldSpeculativeAdmissionUntil(time.GetUtcNow().AddMinutes(5));
+
+        first.Complete();
+        await pending[0].WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.True(runner.IsMergeGateBusy);
+        second.Complete();
+        Assert.True((await pending[1].WaitAsync(TimeSpan.FromSeconds(30))).Outcome.IsFreshMerge());
+        var third = await gates.NextAsync();
+        Assert.False(third.Request.StackedIntegration);
+        third.Complete();
+
+        var fourth = await gates.NextAsync();
+        Assert.Equal(third.Request.ExpectedSha, Parent(fixture, fourth));
+        Assert.False(fourth.Request.StackedIntegration);
+        fourth.Complete();
+        Assert.All(await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(30)),
+            result => Assert.True(result.Outcome.IsFreshMerge(), result.Error));
+        Assert.False(runner.IsMergeGateBusy);
+        Assert.DoesNotContain(IntegrationLaneEvents.Read(fixture.Deliveries[3].JobFolderPath),
+            row => row.Kind == "speculative-gate-requested");
+    }
+
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_single_available_gate_slot_or_opt_out_keeps_the_serial_lane(bool optOut)
+    {
+        var fixture = SeedStackedQueue();
+        if (optOut) fixture.Settings.SetStackedIntegrationQueue("Fixture", new(Enabled: false));
+        var gates = new StackedGateProbe();
+        var runner = NewStackedRunner(fixture, gates, slots: optOut ? 5 : 1);
+        var pending = EnqueueStacked(runner, fixture.Deliveries.Take(2));
+        var first = await gates.NextAsync();
+        first.Complete();
+        var second = await gates.NextAsync();
+        Assert.False(second.Request.StackedIntegration);
+        Assert.Equal(first.Request.ExpectedSha, Parent(fixture, second));
+        second.Complete();
+        Assert.All(await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(30)),
+            result => Assert.True(result.Outcome.IsFreshMerge(), result.Error));
+    }
+
+    private static string? Parent(StackedFixture fixture, StackedGateCall gate)
+        => fixture.Git.GetFirstParent(fixture.Repo, gate.Request.ExpectedSha!);
+
+    private static BuildTestGateResult? Receipt(RemoteDeliveryIntegrationRequest request, StackedGateCall gate)
+        => IntegrationGateReceipts.ReadExact(request.JobFolderPath,
+            IntegrationGateJournal.PreDevelopBuildGateStep, gate.Request.ExpectedSha!);
+
+    private StackedFixture SeedStackedQueue()
     {
         var (repo, remote) = SeedRepoWithOrigin("stacked-queue");
         RunGit(repo, "checkout -q -b develop");
-        if (conflict)
-        {
-            File.WriteAllText(Path.Combine(repo, "shared.txt"), "shared base\n");
-            Commit(repo, "Add shared file");
-        }
         RunGit(repo, "push -q -u origin develop");
         var anchor = RemoteSha(remote, "develop");
         var (git, log, settings) = BuildWithSettings(repo);
-        settings.SetStackedIntegrationQueue("Fixture", new(Enabled: true));
         settings.SetBuildProfile("Fixture", new BuildProfile { BuildCmds = ["cd ."] });
         var requests = new List<RemoteDeliveryIntegrationRequest>();
         for (var index = 1; index <= 4; index++)
@@ -176,7 +201,7 @@ public sealed partial class MergeIntoDevelopRunnerTests
             var id = $"AGT-{index}";
             var branch = $"deliveries/{id}";
             RunGit(repo, $"checkout -q -b {branch} develop");
-            var file = conflict && index is 1 or 3 ? "shared.txt" : $"delivery-{index}.txt";
+            var file = $"delivery-{index}.txt";
             File.WriteAllText(Path.Combine(repo, file), $"Delivery {index}\n");
             Commit(repo, $"Deliver {id}");
             RunGit(repo, $"push -q origin {branch}");
@@ -197,36 +222,29 @@ public sealed partial class MergeIntoDevelopRunnerTests
         return new(repo, remote, git, log, settings, anchor, requests);
     }
 
-    private static MergeIntoDevelopRunner NewStackedRunner(StackedFixture fixture, StackedGateProbe gate, GateSlotUsageTracker? slots = null)
+    private static MergeIntoDevelopRunner NewStackedRunner(StackedFixture fixture, StackedGateProbe gate, int slots = 5, TimeProvider? time = null)
         => new(fixture.Git, fixture.Log, NullLogger<MergeIntoDevelopRunner>.Instance,
             projectSettings: fixture.Settings, pushQueue: new IntegrationPushQueue(),
             preDevelopBuildGate: new PreDevelopBuildGate(gate), refMutationLeases: new RefMutationLeaseService(),
-            batchReservations: new BatchIntegrationReservationService(), gateSlots: slots,
+            batchReservations: new BatchIntegrationReservationService(), timeProvider: time,
             configuration: new ConfigurationBuilder().AddInMemoryCollection(
-                new Dictionary<string, string?> { ["RemoteGate:GateSlots"] = "5" }).Build());
+                new Dictionary<string, string?> { ["RemoteGate:GateSlots"] = slots.ToString(System.Globalization.CultureInfo.InvariantCulture) }).Build());
 
-    private static (RemoteDeliveryIntegrationCoordinator Queue, TaskCompletionSource Release) StartStackedQueue(
-        MergeIntoDevelopRunner runner)
+    private static Task<MergeIntoIntegrationResult>[] EnqueueStacked(
+        MergeIntoDevelopRunner runner, IEnumerable<RemoteDeliveryIntegrationRequest> deliveries)
     {
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var coordinator = new RemoteDeliveryIntegrationCoordinator(async request =>
-        {
-            Assert.Equal("blocker", request.JobId);
-            await release.Task;
-            return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Merged);
-        }, NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance,
-            planStack: runner.PlanStackedIntegrationAsync,
-            integrateCandidate: (request, candidate) => RunStackedAsync(runner, request, candidate));
-        _ = coordinator.EnqueueAsync(new("Fixture", "blocker", "", null, "develop",
-            IntegrationStrategies.DirectMerge, PipelineTypes.Task, DateTimeOffset.UnixEpoch));
-        return (coordinator, release);
+        var coordinator = new RemoteDeliveryIntegrationCoordinator(
+            _ => throw new InvalidOperationException("The queue must dispatch through the merge runner."),
+            NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance,
+            integrateWithLookAhead: (request, candidate, lookAhead) => runner.RunWithCandidateAsync(
+                request.Project, request.JobId, request.JobFolderPath, request.WatchPath,
+                request.IntegrationBranch, CancellationToken.None, request.IntegrationStrategy, request.PipelineType,
+                apply => { apply(); return true; }, request.ReviewedResultSha, candidate, request, lookAhead));
+        coordinator.HoldForStartupRecovery(TimeSpan.FromSeconds(30));
+        var tasks = deliveries.Select(request => coordinator.EnqueueAsync(request)).ToArray();
+        coordinator.ReleaseStartupRecovery();
+        return tasks;
     }
-
-    private static Task<MergeIntoIntegrationResult> RunStackedAsync(
-        MergeIntoDevelopRunner runner, RemoteDeliveryIntegrationRequest request, StackedIntegrationCandidate candidate)
-        => runner.RunWithCandidateAsync(request.Project, request.JobId, request.JobFolderPath, request.WatchPath,
-            request.IntegrationBranch, CancellationToken.None, request.IntegrationStrategy, request.PipelineType,
-            apply => { apply(); return true; }, request.ReviewedResultSha, candidate);
 
     private sealed record StackedFixture(string Repo, string Remote, GitService Git, PipelineExecutionLog Log,
         ProjectSettingsService Settings, string Base, IReadOnlyList<RemoteDeliveryIntegrationRequest> Deliveries);
@@ -244,7 +262,14 @@ public sealed partial class MergeIntoDevelopRunnerTests
             var call = new StackedGateCall(request);
             request.OnMachineGateAcquired?.Invoke();
             await _calls.Writer.WriteAsync(call, ct);
-            var passed = await call.Result.Task.WaitAsync(ct);
+            bool passed;
+            try { passed = await call.Result.Task.WaitAsync(ct); }
+            catch (OperationCanceledException)
+            {
+                call.Cancelled.TrySetResult();
+                throw;
+            }
+            call.Returning.TrySetResult();
             return new(passed ? BuildTestGateVerdict.Ok : BuildTestGateVerdict.Fail,
                 passed ? 0 : 1, 25, "", passed ? "fixture gate passed" : "fixture gate failed", true, false)
             {
@@ -257,6 +282,8 @@ public sealed partial class MergeIntoDevelopRunnerTests
     private sealed record StackedGateCall(BuildTestGateRequest Request)
     {
         internal TaskCompletionSource<bool> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Returning { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal void Complete(bool passed = true) => Result.SetResult(passed);
     }
 }

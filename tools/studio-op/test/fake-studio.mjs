@@ -238,6 +238,8 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
         switch: 'Settings > Access > Confirmation levels' });
     if (method === 'POST' && /^\/api\/projects\/[^/]+\/develop-check\/fresh-run$/.test(path))
       return send(200, { tipSha: '2bc014b2'.padEnd(40, '0'), requestedBy: 'operator-agent', reason: body?.reason });
+    if (method === 'POST' && path === '/api/operator/deploy/integration-switch-window')
+      return send(200, { gateBusy: true });
     if (method === 'POST' && path === '/api/operator/deploy/plan')
       return send(200, { createdAtUtc: '2026-11-05T10:00:00Z', expiresAtUtc: '2026-11-05T10:30:00Z',
         targetVersion: body?.targetVersion, steps: [

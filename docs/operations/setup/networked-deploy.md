@@ -367,7 +367,24 @@ step with the exact reference to check, and the deploy record reads
 prepare a fresh run. The default quiet-point procedure then drains the listed
 runner identities, waits for a quiet point, then checks pending pushes,
 publishing, active commits, integration gates, drain and review
-occupancy after server drain and immediately before the switch. The server lock
+occupancy after server drain and immediately before the switch. Before staging
+the gate worker, the script runs
+`studio-op deploy integration-switch-window --until <planExpiresAtUtc> --json`.
+It calls `POST /api/operator/deploy/integration-switch-window` with
+`{"untilUtc":"<UTC timestamp>"}` and requires installation scope and
+`workspace.operate`. The endpoint accepts a future expiry up to two hours
+away, returns 400 for an invalid expiry, and closes speculative admission in
+the outgoing coordinator until that expiry or process replacement. Repeats
+can extend the hold and return the current `gateBusy` boolean. While either
+integration gate is outstanding, the deploy polls within the plan's existing
+deadline, reserving the approved server health budget. An older coordinator
+that returns 404 uses the existing preflight. Existing manifests use this
+command by default. An explicit `commands.integration_switch_window` receives
+`{switch_until}` and supplies `supported` and, when supported, `gateBusy`
+booleans. A current coordinator's deploy and restart preflight add the
+`integration-gate-busy` blocker when its integration lane is active.
+
+The server lock
 fences activation against the captured release. Within the fixed deadline, the
 health reply must confirm the same switch owner, both pinned images and the
 candidate commit. A healthy reply for a different identity ends promotion.
