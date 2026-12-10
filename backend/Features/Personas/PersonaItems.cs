@@ -30,6 +30,10 @@ public sealed record PersonaItemDraftV1(string Kind, string Title, string Body, 
     string? DraftTitle = null, string? DraftPrompt = null, string? Area = null)
 {
     public string? Summary { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? GoalKeys { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HardLimitConflict { get; init; }
 }
 public sealed record PersonaItemChangeV1(DateTime AtUtc, int PreviousImportance, int Importance,
     string Reason, string OccurrenceKey, int? ManagerAdjustment = null)
@@ -133,6 +137,8 @@ public sealed class PersonaItemStore
         string.IsNullOrWhiteSpace(configuration["TaskRepository"]) ? null
             : Path.Combine(configuration["TaskRepository"]!, ".metadata", "persona-items")) { }
     public PersonaItemStore(string? root) => _root = root;
+
+    internal string? GoalDecisionDirectory => _root is null ? null : Path.Combine(_root, "goal-decisions");
 
     public IReadOnlyList<PersonaItemV1> List(string workspaceId)
     {

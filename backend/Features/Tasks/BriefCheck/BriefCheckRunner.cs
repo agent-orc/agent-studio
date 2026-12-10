@@ -58,19 +58,30 @@ public sealed class BriefCheckRunner(
     /// <summary>Wall-clock cap of one call; tests shorten it.</summary>
     internal TimeSpan Timeout { get; init; } = BriefCheckGate.CallTimeout;
 
-    public async Task<BriefCheckOutcome> CheckAsync(BriefCheckInput input, CancellationToken ct)
+    public Task<BriefCheckOutcome> CheckAsync(BriefCheckInput input, CancellationToken ct) =>
+        RunAsync(input, null, null, null, null, ct);
+
+    internal Task<BriefCheckOutcome> CheckStewardAsync(BriefCheckInput input, string prompt,
+        IReadOnlySet<string> sources, string thinking, string workspace, CancellationToken ct) =>
+        RunAsync(input, prompt, sources, thinking, workspace, ct);
+
+    private async Task<BriefCheckOutcome> RunAsync(BriefCheckInput input, string? stewardPrompt,
+        IReadOnlySet<string>? sources, string? stewardThinking, string? workspace, CancellationToken ct)
     {
         var setting = settings.Get(input.Project).BriefCheck ?? new BriefCheckSetting();
-        var (cli, model, thinking) = (setting.EffectiveCliType, setting.EffectiveModel, setting.EffectiveThinkingLevel);
+        var (cli, model, thinking) = (setting.EffectiveCliType, setting.EffectiveModel,
+            stewardThinking ?? setting.EffectiveThinkingLevel);
         var hash = BriefCheckGate.Hash(input.Summary, input.Brief);
-        var repositoryRoot = repositories?.GetRepositoryRoot(input.Project);
-        var guide = CardWritingGuide.Read(AgentStudio.Runner.PromptRuleCatalogue.Default, repositoryRoot);
+        var repositoryRoot = stewardPrompt is null ? repositories?.GetRepositoryRoot(input.Project) : null;
+        var guide = stewardPrompt is null
+            ? CardWritingGuide.Read(AgentStudio.Runner.PromptRuleCatalogue.Default, repositoryRoot) : null;
+        var step = stewardPrompt is null ? StepId : AgentStudio.Personas.CardStewardRole.Id;
         var started = DateTime.UtcNow;
 
         BriefCheckOutcome Outcome(string status, IReadOnlyList<BriefCheckFinding> findings, string? reason, string? detail,
             CliOneShotResult? result = null) =>
             new(status, findings, reason, detail, result?.EffectiveCliType ?? cli, result?.EffectiveModel ?? model,
-                result?.EffectiveThinkingLevel ?? thinking, guide.Version, result?.Usage?.InputTokens ?? 0,
+                result?.EffectiveThinkingLevel ?? thinking, guide?.Version ?? "", result?.Usage?.InputTokens ?? 0,
                 result?.Usage?.OutputTokens ?? 0, Cost(result), (long)(DateTime.UtcNow - started).TotalMilliseconds, hash);
 
         var oneShot = oneShots.Get(cli);
@@ -78,9 +89,9 @@ public sealed class BriefCheckRunner(
             return Outcome(BriefCheckStatuses.Unavailable, [], BriefCheckUnavailableReasons.ModelError,
                 $"No one-shot runner is registered for CLI '{cli}'.");
 
-        var prompt = prompts.Render(TemplateName, new Dictionary<string, string?>
+        var prompt = stewardPrompt ?? prompts.Render(TemplateName, new Dictionary<string, string?>
         {
-            ["checklist"] = guide.ChecklistMarkdown,
+            ["checklist"] = guide!.ChecklistMarkdown,
             ["guide"] = guide.Markdown,
             ["rule_blocks"] = RuleBlocks(input, repositoryRoot),
             ["card"] = JsonSerializer.Serialize(new { summary = input.Summary ?? "", brief = input.Brief },
@@ -99,12 +110,13 @@ public sealed class BriefCheckRunner(
                 IsExplicitPin = true,
                 ThinkingLevel = thinking,
                 Timeout = Timeout,
-                Source = StepId,
-                StepId = StepId,
-                TemplateRef = TemplateName,
+                Source = step,
+                StepId = step,
+                TemplateRef = stewardPrompt is null ? TemplateName : null,
                 Project = input.Project,
+                WorkspaceId = workspace,
                 JobId = input.CardKey,
-                JobFolderPath = input.JobFolderPath,
+                JobFolderPath = stewardPrompt is null ? input.JobFolderPath : null,
                 WatchPath = input.WatchPath,
                 CardMode = input.Mode,
                 WorkingDirectory = workingDirectory,
@@ -122,6 +134,11 @@ public sealed class BriefCheckRunner(
             return Outcome(BriefCheckStatuses.Unavailable, [], BriefCheckUnavailableReasons.Timeout,
                 $"The check took longer than {Timeout.TotalMinutes:0.#} minutes.");
         }
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        {
+            return Outcome(BriefCheckStatuses.Unavailable, [], BriefCheckUnavailableReasons.ModelError,
+                Short(ex.Message, 500));
+        }
         finally
         {
             try { Directory.Delete(workingDirectory, recursive: true); }
@@ -137,7 +154,7 @@ public sealed class BriefCheckRunner(
                 Short(result.Error ?? $"The CLI exited with code {result.ExitCode}.", 500), result);
         }
 
-        if (!TryParse(result.ParsedText, out var verdict, out var findings, out var error))
+        if (!TryParse(result.ParsedText, out var verdict, out var findings, out var error, sources))
         {
             logger.LogWarning("brief-check verdict unparseable for {Card} in {Project}: {Error}",
                 input.CardKey, input.Project, error);
@@ -153,7 +170,7 @@ public sealed class BriefCheckRunner(
     /// least one, and each finding needs an item, a quote and a proposal.
     /// </summary>
     internal static bool TryParse(string? text, out string verdict, out IReadOnlyList<BriefCheckFinding> findings,
-        out string? error)
+        out string? error, IReadOnlySet<string>? sources = null)
     {
         verdict = "";
         findings = [];
@@ -180,6 +197,16 @@ public sealed class BriefCheckRunner(
             {
                 foreach (var item in items.EnumerateArray().Take(MaxFindings))
                 {
+                    if (sources is not null)
+                    {
+                        if (ReadObjection(item, sources) is not { } objection)
+                        {
+                            error = "Each objection needs a reason, a proposal and known sources.";
+                            return false;
+                        }
+                        list.Add(objection);
+                        continue;
+                    }
                     var checklistItem = Text(item, "item");
                     var proposal = Text(item, "proposal");
                     if (item.ValueKind != JsonValueKind.Object || checklistItem.Length == 0 || proposal.Length == 0
@@ -213,6 +240,29 @@ public sealed class BriefCheckRunner(
             error = "The reply is not valid JSON: " + Short(ex.Message, 200);
             return false;
         }
+    }
+
+    private static BriefCheckFinding? ReadObjection(JsonElement item, IReadOnlySet<string> sources)
+    {
+        if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("sources", out var references)
+            || references.ValueKind != JsonValueKind.Array || references.GetArrayLength() is < 1 or > 10)
+            return null;
+        var cited = new List<string>();
+        foreach (var reference in references.EnumerateArray())
+        {
+            if (reference.ValueKind != JsonValueKind.String || reference.GetString() is not { } id
+                || !sources.Contains(id))
+                return null;
+            cited.Add(id);
+        }
+        var reason = Text(item, "reason");
+        var proposal = Text(item, "proposal");
+        if (reason.Length == 0 || proposal.Length == 0) return null;
+        return new("Card steward", Short(Text(item, "quote"), MaxText), Short(proposal, MaxText))
+        {
+            Reason = Short(reason, MaxText),
+            Sources = cited.Distinct(StringComparer.Ordinal).ToArray(),
+        };
     }
 
     /// <summary>The ids of the rule blocks the card's launch would add, which the agent therefore receives.</summary>

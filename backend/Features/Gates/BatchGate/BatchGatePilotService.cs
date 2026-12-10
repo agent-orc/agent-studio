@@ -485,43 +485,57 @@ public sealed partial class BatchGatePilotService
         return null;
     }
 
+    private readonly BatchGateReadCache _readCache = new();
+
     public object State(string project, int history = 10)
+        => _readCache.Read(_store, Service<GateRunLedger>(), project, history,
+            snapshot => ReadState(project, history, snapshot, triage: false));
+
+    internal (object State, GateQueueStallReport QueueStalls) TriageState(string project, int history)
+        => _readCache.Read(_store, Service<GateRunLedger>(), project, null,
+            snapshot => (ReadState(project, history, snapshot, triage: true), QueueStallReport(project, snapshot)));
+
+    private object ReadState(string project, int history, BatchGateReadSnapshot snapshot, bool triage)
     {
-        var options = _settings.Get(project).BatchGate;
-        var index = Service<TaskIndexCache>();
-        var reviewFixWaits = index is null
+        var now = _time.GetUtcNow();
+        var claim = snapshot.LiveFlight(now);
+        var claimedBatch = claim is null ? null : snapshot.ClaimManifest;
+        var isolationFlights = claimedBatch is null ? null
+            : new HashSet<string>([claimedBatch.ParentBatchId ?? claimedBatch.BatchId], StringComparer.Ordinal);
+        var settings = _settings.Get(project);
+        var options = settings.BatchGate;
+        var postMerge = PostMergeModeService.Effective(_postMergeMode, project, settings) == IntegrationTestModes.PostMerge;
+        var codeBatchEnabled = options.Enabled && !postMerge && options.EffectiveScope == "code";
+        var pushWaits = codeBatchEnabled ? _reservations?.GetWaits(project) : null;
+        var publication = Service<TaskIndexCache>()?.GetSnapshotPublication();
+        var reviewFixWaits = publication is null
             ? ReviewFixWaits(_scanner.ScanAllJobs(), project)
-            : index.GetDerived("batch-review-fix:" + project, 1,
-                publication => ReviewFixWaits(publication.Live, project));
-        var pending = _store.ListPending().Where(item =>
-            string.Equals(item.Subject.Project, project, StringComparison.OrdinalIgnoreCase)).ToArray();
+            : publication.GetOrAddDerived("batch-review-fix:" + project, 1,
+                current => ReviewFixWaits(current.Live, project));
+        var pending = snapshot.ListPending();
         var slotUsage = _gateSlots is null ? null
             : Service<PullGateStore>() is { } pull
                 ? GateCapacityEndpoints.Usage(_gateSlots, pull) : _gateSlots.ReportedOrLocalSnapshot();
         // A read route starts no Git: risk and paths come from the planner tick's cache.
         HashSet<string> activeFallbacks;
         lock (_fallbackFlights) activeFallbacks = _fallbackFlights.Keys.ToHashSet(StringComparer.Ordinal);
-        return BatchGateStateSnapshotReader.Read(_store, project, options, history,
-            _snapshots.Cached(project, pending),
-            CodeBatchEnabled(project) ? _reservations?.GetWait(project) : null,
+        return BatchGateStateSnapshotReader.Read(snapshot, project, options, history,
+            triage ? null : _snapshots.Cached(project, pending, snapshot),
+            pushWaits?.FirstOrDefault(),
             slotUsage,
-            CodeBatchEnabled(project) ? _reservations?.GetWaits(project) : null,
-            _time.GetUtcNow(), Service<GateRunLedger>(), reviewFixWaits,
-            Service<GateCapacitySettings>()?.Current(), DetachedFlights(project),
-            HasLiveFlight, RecoveryStatus, LaneIdle(project),
-            ActiveIsolationFlights(project), LeaseDeadlineDeferred()(project),
-            FallbackWaits(project), activeFallbacks, LastInvariantReport(project),
-            _diskPauseReason, ConfiguredGateSlots(),
-            CodeBatchEnabled(project) ? _reservations?.GetBatchWait(project) : null,
-            Service<BatchLaneAdmission>()?.Snapshot(), UsesPostMerge(project), SettledMembers());
-    }
-
-    private IReadOnlySet<string> ActiveIsolationFlights(string project)
-    {
-        var claim = _store.LiveFlightClaim(project, _time.GetUtcNow());
-        var manifest = claim is null ? null : TryReadManifest(claim.BatchId);
-        return manifest is null ? new HashSet<string>(StringComparer.Ordinal)
-            : new HashSet<string>([manifest.ParentBatchId ?? manifest.BatchId], StringComparer.Ordinal);
+            pushWaits,
+            now, reviewFixWaits: reviewFixWaits,
+            gateCapacity: Service<GateCapacitySettings>()?.Current(), detachedFlights: DetachedFlights(project),
+            liveFlight: id => claim is not null && (claim.BatchId == id || claim.BatchId == snapshot.ReadManifest(id).ParentBatchId),
+            recoveryStatus: RecoveryStatus, laneIdle: snapshot.LaneIdle(_claimOwner, now),
+            activeIsolationFlights: isolationFlights,
+            leaseDeadlineDeferredBatchId: LeaseDeadlineDeferred(snapshot.ReadFlightClaim(project) is { } stored ? [stored] : [])(project),
+            fallbackWaits: FallbackWaits(project, pending), activePerTaskFlights: activeFallbacks, invariants: LastInvariantReport(project),
+            diskPauseReason: _diskPauseReason, configuredGateSlots: ConfiguredGateSlots(),
+            reservationWait: codeBatchEnabled ? _reservations?.GetBatchWait(project) : null,
+            laneAdmission: Service<BatchLaneAdmission>()?.Snapshot(), postMerge: postMerge,
+            settledMember: SettledMembers(snapshot, publication),
+            readLedgerDay: Service<GateRunLedger>() is null ? null : snapshot.LedgerRows, triage: triage);
     }
 
     private static BatchGateReviewFixWait[] ReviewFixWaits(IEnumerable<TaskInfo> tasks, string project)

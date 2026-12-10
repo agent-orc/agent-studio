@@ -7,6 +7,7 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Cli;
+using AgentStudio.Security;
 
 namespace AgentStudio.Personas;
 
@@ -111,7 +112,7 @@ public static class PersonaAutonomy
     public const string Propose = "A1";
     public const string Decide = "A2";
 
-    private static readonly string[] ObserveOperations = ["observe", "persona.item.publish", "persona.report.publish"];
+    private static readonly string[] ObserveOperations = ["observe", "persona.item.publish", "persona.report.publish", OperatorOperationIds.GoalDraft];
     private static readonly string[] ProposeOperations = ["persona.proposal.draft", "persona.decision.request"];
 
     /// <summary>Operations only a manager at A2 may hold (PT-D6).</summary>
@@ -135,6 +136,8 @@ public static class PersonaAutonomy
             Propose => [.. ObserveOperations, .. ProposeOperations],
             _ => ObserveOperations,
         };
+        if (descriptor.Id == CardStewardRole.Id && autonomy == Propose)
+            return descriptor.Operations.Where(op => op == CardStewardRole.Object).ToArray();
         if (descriptor.Id == SteeringPolicy.Id && descriptor.Operations.Any(SteeringPolicy.Operations.Contains))
             return descriptor.Operations.Where(op => SteeringPolicy.Operations.Contains(op)
                 && (autonomy == Propose || op is SteeringPolicy.Read or SteeringPolicy.Publish)).ToList();
@@ -237,6 +240,7 @@ public static partial class PersonaDescriptorValidator
         ValidateAttributes(d.Kind, d.Attributes, errors);
         Check(d.Operations is { Count: > 0 } && d.Operations.Distinct().Count() == d.Operations.Count
               && d.Operations.All(op => PersonaAutonomy.AllOperations.Contains(op)
+                  || (d.Id == CardStewardRole.Id && op == CardStewardRole.Object)
                   || (d.Id == SteeringPolicy.Id && SteeringPolicy.Operations.Contains(op))
                   || (d.Kind == PersonaKinds.Dispatcher && AgentStudio.Dispatch.DispatcherCapabilities.Operations.Contains(op))), "operations must be distinct catalogued persona operations.");
         Check(d.Kind == PersonaKinds.Manager || d.Operations?.Any(PersonaAutonomy.ManagerOperations.Contains) != true,

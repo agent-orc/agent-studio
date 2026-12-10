@@ -1542,6 +1542,28 @@ public class TaskStateMachine
         return true;
     }
 
+    internal void OrderReadyByGoal(string watchPath, IReadOnlyList<AgentStudio.Goals.GoalView> goals,
+        AgentStudio.RunnerProtocol.RunLeaseService leases)
+    {
+        using var lane = _laneMutex.Acquire(watchPath);
+        var ready = _scanner.ScanAllAutomationJobs()
+            .Where(card => WatchPathComparison.PathsEqual(card.WatchPath, watchPath) && card.State == TaskStates.Ready)
+            .OrderBy(card => card.Order).ThenBy(card => card.Id, StringComparer.Ordinal).ToArray();
+        if (ready.Length < 2 || ready.Any(card => leases.Peek(card.TaskKey).Lease is not null)) return;
+        var ordered = AgentStudio.Personas.PersonaGoals.OrderReady(ready, goals);
+        if (ready.SequenceEqual(ordered)) return;
+        var written = true;
+        for (var index = 0; index < ordered.Length; index++)
+        {
+            var card = ordered[index];
+            written &= TaskJsonFile.UpdateOrder(card.FolderPath, index + 1, _logger);
+            _scanner.PublishCoreFromKnownFolder(card.FolderPath);
+        }
+        _scanner.InvalidateCache();
+        _notifier?.PublishBulkChanged();
+        if (!written) throw new IOException("Ready goal ordering could not be saved.");
+    }
+
     public bool ReorderJobs(List<TaskOrderItem> jobs)
     {
         if (jobs.Count == 0) return true;

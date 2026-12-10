@@ -31,6 +31,7 @@ public record GitCommitResult(bool Success, string? Sha, string? Error, CommitGa
 public record GitPushResult(bool Success, string Sha, string Status, string? Error)
 {
     public string? RuntimeCompatibilityReceipt { get; init; }
+    public string? RuntimeCompatibilityDetail { get; init; }
 }
 public record GitDiffLookupResult(bool Success, string Diff, string? Error);
 public record GitWorkerCommitCleanupResult(bool Success, string Status, string? Error);
@@ -3876,7 +3877,10 @@ public partial class GitService : IApiBudgetedCache
         var compatibility = VerifyRuntimeAssetPublicationAsync(repoRoot, branch, target, sha, ct)
             .GetAwaiter().GetResult();
         if (!compatibility.Allowed)
-            return Task.FromResult(new GitPushResult(false, sha, compatibility.Status, compatibility.Detail));
+            return Task.FromResult(new GitPushResult(false, sha, compatibility.Status, compatibility.Detail)
+            {
+                RuntimeCompatibilityDetail = compatibility.Detail,
+            });
 
         // An explicit lease is a compare-and-swap on the target used by the receipt.
         // An ancestry check above ensures this remains a fast-forward.

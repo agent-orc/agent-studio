@@ -325,8 +325,9 @@ public sealed partial class PersonaActivationStore
             var operations = PersonaAutonomy.Grantable(descriptor, attributes.Autonomy);
             var activation = new PersonaActivationV1(recordKey, source, PersonaStates.Shadow, revision, descriptor.Revision, digest,
                 descriptor, settings, attributes, allowance, scope, operations, now, ownerId,
-                now + (descriptor.Id == "operations-warden" ? TimeSpan.FromDays(14)
-                    : PersonaDescriptorValidator.ReportPeriod(descriptor.Cadence)), null, null,
+                descriptor.Id == CardStewardRole.Id ? DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc)
+                    : now + (descriptor.Id == "operations-warden" ? TimeSpan.FromDays(14)
+                        : PersonaDescriptorValidator.ReportPeriod(descriptor.Cadence)), null, null,
                 [.. (existing?.History ?? []), new PersonaActivationEventV1(now, ownerId, "activate", PersonaStates.Shadow,
                     revision, descriptor.Revision, digest, reason)])
             {

@@ -226,12 +226,12 @@ internal static class TaskJsonFile
     /// key and guarantees an <c>order</c> entry in the output. Used by
     /// <see cref="TaskStateMachine.ReorderJobs"/>.
     /// </summary>
-    internal static void UpdateOrder(string jobDir, int order, ILogger logger)
+    internal static bool UpdateOrder(string jobDir, int order, ILogger logger)
     {
         lock (SyncRoot(jobDir))
         {
         var jobJsonPath = Path.Combine(jobDir, "task.json");
-        if (!File.Exists(jobJsonPath)) return;
+        if (!File.Exists(jobJsonPath)) return false;
 
         try
         {
@@ -249,10 +249,12 @@ internal static class TaskJsonFile
             if (!updated.ContainsKey("order")) updated["order"] = order;
 
             Write(jobJsonPath, updated);
+            return true;
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to update order in task.json at {Dir}", jobDir);
+            return false;
         }
         }
     }

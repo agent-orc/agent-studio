@@ -4,6 +4,35 @@ What made the Studio API stop answering for tens of seconds on a real
 workspace, what was changed, the numbers before and after, and how a stall
 shows up now (AGT-3369).
 
+## Batch gate read endpoints (10 December 2026, AGT-4942)
+
+Deploy 80 CPU samples attributed substantial work to batch triage and batch
+gate state. Both routes now reuse parsed gate and ledger records in a shared
+64-entry least-recently-used cache. Gate or ledger writes advance the version
+used by the next request. The routes evaluate claim expiry, pending push age,
+and UTC-day selection at request time. Completed isolation evidence still uses
+the metadata-aware reader from AGT-4943.
+
+The runner had no live storage mount or Docker socket, so the production file
+counts and production-sized latency could not be verified. The synthetic
+fixture uses the same `batch-gates` and `gate-run-ledger` layouts and contains
+two projects, 1,004 gate-store files (673,881 bytes), and 1,000 ledger files
+(647,840 bytes). `OperatorBatchTriageTests.Measure_batch_read_routes` sends
+requests to the authenticated ASP.NET test host and includes response
+serialization in wall time. Timings are from an untraced run. File counts are
+successful read-only file opens recorded in a separate `strace` run.
+
+| Endpoint | First request before → after | Median of 15 repeats before → after | Gate-store file opens per repeat before → after | Ledger file opens per repeat before → after |
+|---|---:|---:|---:|---:|
+| One project’s batch gate state, default history | 148.22 → 56.97 ms | 31.17 → 2.51 ms | 666 → 0 | 1,262 → 0 |
+| Operator batch triage across two projects | 100.04 → 42.59 ms | 75.51 → 3.43 ms | 2,407 → 0 | 2,524 → 0 |
+
+The second request took 4.49 ms for state and 4.37 ms for triage. The slowest
+repeats were 12.37 ms and 7.28 ms, respectively. A cache miss opened 403 gate
+records and 1,000 ledger files for state, and 803 gate records and 2,000 ledger
+files for triage. The response bodies matched the uncached baseline byte for
+byte at the same fixed clock, including on the repeated requests.
+
 ## The finding (1 November 2026)
 
 With `mem_limit: 8g` the API sat at about 6.5 GB and logged nothing for up to

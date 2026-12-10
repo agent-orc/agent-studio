@@ -101,6 +101,31 @@ A batch refusal sends members through per-task fallback to attribute the
 finding to the responsible delivery. Unavailable compatibility evidence continues
 to hold publication.
 
+When Studio's merge-into-develop push refuses runtime compatibility, the verifier's
+cause appears as `detail` in the `merge-into-develop-push` log line and as `Reason`
+on the delivery's `push-finished` lane event. The card's `integration.detail` in
+the task and task Git detail reads includes the same cause. A pending catalog wait
+also includes the cause in `integration.failure.reason`. Older event records may
+have a null `Reason`.
+
+### Operator catalog diagnostics
+
+`GET /api/operator/runtime-compatibility/readers` requires `workspace.operate`.
+Use `studio-op get /api/operator/runtime-compatibility/readers` after a publication
+refusal. The read takes no parameters and returns HTTP `200` with
+`catalogReadable` and `readers`. Each row includes `role`, `instance`, `release`,
+`revision`, `integrity`, `source` and `resolved` for one reader Studio observes
+during publication. Unreported identity fields are null. The source values are
+`build`, `runner-snapshot`, `review-lease`, `pull-gate`, `ssh-gate` and
+`task-server` for workers reported by a configured Task Server.
+
+`catalogReadable` is true when Studio can load and parse a structurally valid
+`catalog.json`. `resolved` is true when exactly one row matches the reader by
+publication's release, revision and integrity rules. An unreadable catalog
+yields `resolved: false` for every observed reader. An unavailable cohort returns
+HTTP `503` with a problem detail. This read checks catalog rows only. Publication
+also checks archive bytes and runtime probes.
+
 ### Reader-cohort API
 
 A standalone publisher builds the cohort from two reads and holds publication if

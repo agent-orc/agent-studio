@@ -36,7 +36,7 @@ internal sealed class BatchGateFailureProjection(
             foreach (var fact in executions)
             {
                 if (fact.CompletedAtUtc < windowCutoff || fact.CompletedAtUtc > now) continue;
-                if (ReadEvidence(fact) is { } evidence) failures.AddRange(evidence);
+                if (ReadEvidence(fact, readFailureEvidence) is { } evidence) failures.AddRange(evidence);
                 else pending++;
             }
 
@@ -51,10 +51,22 @@ internal sealed class BatchGateFailureProjection(
     public IReadOnlyList<BatchTestFailure> RunFailures(string project, string batchId, string batchRunId)
     {
         lock (_sync)
-            return GetProjectExecutions(project)
-                .Where(fact => fact.BatchId == batchId && fact.BatchRunId == batchRunId)
-                .SelectMany(fact => ReadEvidence(fact) ?? []).ToArray();
+            return ReadFailures(ExecutionsForRun(project, batchId, batchRunId), readFailureEvidence);
     }
+
+    internal IReadOnlyList<BatchGateExecutionFact> RunExecutions(string project, string batchId, string batchRunId)
+    {
+        lock (_sync)
+            return ExecutionsForRun(project, batchId, batchRunId);
+    }
+
+    private BatchGateExecutionFact[] ExecutionsForRun(string project, string batchId, string runId)
+        => GetProjectExecutions(project)
+            .Where(fact => fact.BatchId == batchId && fact.BatchRunId == runId).ToArray();
+
+    internal static IReadOnlyList<BatchTestFailure> ReadFailures(IReadOnlyList<BatchGateExecutionFact> facts,
+        Func<BatchGateExecutionFact, IReadOnlyList<BatchTestFailure>> read)
+        => facts.SelectMany(fact => ReadEvidence(fact, read) ?? []).ToArray();
 
     // Callers hold _sync.
     private List<BatchGateExecutionFact> GetProjectExecutions(string project)
@@ -67,9 +79,10 @@ internal sealed class BatchGateFailureProjection(
         return executions;
     }
 
-    private IReadOnlyList<BatchTestFailure>? ReadEvidence(BatchGateExecutionFact fact)
+    private static IReadOnlyList<BatchTestFailure>? ReadEvidence(BatchGateExecutionFact fact,
+        Func<BatchGateExecutionFact, IReadOnlyList<BatchTestFailure>> read)
     {
-        try { return readFailureEvidence(fact); }
+        try { return read(fact); }
         catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
         {
             SilentCatch.Note(exception, "Batch gate failure ranking will retry unreadable evidence");

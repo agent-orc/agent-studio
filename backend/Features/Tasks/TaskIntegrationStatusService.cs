@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using AgentStudio.CliHosting.RuntimeAssets;
 using AgentStudio.Registry;
 using AgentStudio.TaskServer.Contracts;
 
@@ -447,6 +448,16 @@ public sealed partial class TaskIntegrationStatusService
                 Detail = catalogStatus.Reason,
                 Failure = catalogStatus,
             };
+        }
+        else if (classified.Status == IntegrationStatuses.MergedLocally
+            && ReadLatestPushStep(job) is { Status: PipelineStepStatus.Failed, Reason: { } reason,
+                Verdict: RuntimeAssetPublicationResult.IncompatibleStatus
+                    or AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible
+                    or RuntimeAssetPublicationPolicy.EvidenceUnavailable
+                    or RuntimeAssetPublicationPolicy.EvidenceChanged } refused
+            && (ReadLatestMergeStep(job)?.CompletedAt is not { } latest || latest <= refused.CompletedAt))
+        {
+            classified = classified with { Detail = reason };
         }
         var fingerprint = string.Join("|", card.Keys.Select(key =>
             $"{key.Root}:{key.Branch}:{reaches[key].PublishedHead ?? "missing"}"));
@@ -1825,7 +1836,8 @@ public sealed partial class TaskIntegrationStatusService
             Label = wait is null ? "Runtime catalog blocked publication"
                 : code == RuntimeAssetPublicationPolicy.CatalogTimedOut
                     ? "Runtime catalog wait expired" : "Waiting for the runtime catalog",
-            Reason = evidence.Reason ?? evidence.VerdictSummary ?? "Runtime compatibility evidence is unavailable.",
+            Reason = (ReferenceEquals(evidence, push) && wait is null ? evidence.VerdictSummary : null)
+                ?? evidence.Reason ?? evidence.VerdictSummary ?? "Runtime compatibility evidence is unavailable.",
             Stage = evidence.StepId,
             ReplayAvailable = true,
         };

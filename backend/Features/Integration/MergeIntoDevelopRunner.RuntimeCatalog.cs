@@ -87,6 +87,7 @@ public sealed partial class MergeIntoDevelopRunner
         if (ReadRuntimeCatalogWait(_pipelineLog.Read(request.JobFolderPath), request.ReviewedResultSha)
             is not { } saved || saved.Verdict != step.Verdict || saved.Reason != step.Reason)
             throw new IOException("The runtime catalog wait could not be recorded.");
+        RequestIntegrationProjectionRefresh(request.Project, "runtime-catalog-wait");
     }
 
     internal static PipelineStepExecution? ReadRuntimeCatalogWait(PipelineExecutionRecord? record, string? sha)

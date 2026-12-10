@@ -7,17 +7,19 @@ public sealed partial class BatchGatePilotService
 {
     private const int PublicationRecoveryAttempts = 3;
 
-    private Func<BatchGateSubject, bool> SettledMembers()
+    private Func<BatchGateSubject, bool> SettledMembers(IBatchGateStateRecords? records = null, TaskIndexPublication? publication = null)
     {
-        var integrated = _store.ListAllPending().Where(item =>
-                _store.ReadPendingOutcome(item.ReviewAttemptId) is "published" or "already-integrated" or "per-task-gate" or "strategy-handoff-integrated" or "member-already-settled")
+        records ??= _store;
+        var integrated = records.ListAllPending().Where(item =>
+                records.ReadPendingOutcome(item.ReviewAttemptId) is "published" or "already-integrated" or "per-task-gate" or "strategy-handoff-integrated" or "member-already-settled")
             .Select(item => (item.Subject.TaskKey, item.Subject.RunAttempt)).ToHashSet();
         var cache = new Dictionary<(string, string), bool>();
         return member =>
         {
             var key = (member.TaskKey, member.RunAttempt);
             if (cache.TryGetValue(key, out var settled)) return settled;
-            var task = _scanner.FindJob(member.TaskKey);
+            var task = publication is null ? _scanner.FindJob(member.TaskKey)
+                : _scanner.FindJobInPublication(publication, member.TaskKey);
             var ownership = task is null ? null : BatchGateOwnershipStore.Read(task.FolderPath);
             settled = task?.State is TaskStates.Completed or TaskStates.Archive
                 || integrated.Contains(key)

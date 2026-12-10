@@ -11,6 +11,8 @@ namespace AgentStudio.Goals;
 /// </summary>
 public static partial class GoalContracts
 {
+    public const string Draft = "draft";
+    public const string Rejected = "rejected";
     public const string Outcome = "outcome";
     public const string Guardrail = "guardrail";
     public const int SchemaVersion = 1;
@@ -47,7 +49,7 @@ public static partial class GoalContracts
     public static bool IsType(string? type) => type is Outcome or Guardrail;
 
     public static bool IsState(string type, string? state) =>
-        state != null && (type == Outcome ? OutcomeStates : GuardrailStates).Contains(state);
+        state is Draft or Rejected || state != null && (type == Outcome ? OutcomeStates : GuardrailStates).Contains(state);
 
     public static IReadOnlyList<string> NextStates(string type, string state) =>
         (type == Outcome ? OutcomeMoves : GuardrailMoves).GetValueOrDefault(state) ?? [];
@@ -86,6 +88,12 @@ public static partial class GoalContracts
         var match = KeyPattern().Match(key);
         return match.Success && int.TryParse(match.Groups[1].Value, out var number) ? number : int.MaxValue;
     }
+
+    [GeneratedRegex("^@[a-z0-9]+(?:-[a-z0-9]+)*$", RegexOptions.CultureInvariant)]
+    private static partial Regex PersonaHandlePattern();
+
+    public static bool IsPersonaHandle(string? handle) =>
+        handle is { Length: <= 64 } && PersonaHandlePattern().IsMatch(handle);
 
     public static bool IsPersonaId(string? id) => id != null && PersonaIdPattern().IsMatch(id);
 
@@ -126,6 +134,8 @@ public sealed record GoalHistoryEntry(string At, string Actor, string Reason, st
 /// <summary>A Dossier that names the goal in its <c>goals</c> field.</summary>
 public sealed record GoalDocumentLink(string Id, string? Key, string Title, string Status, string EntryPath);
 
+public sealed record GoalReportView(DateTime AtUtc, string State, string Trend);
+
 public sealed record GoalView
 {
     public string Key { get; init; } = "";
@@ -133,6 +143,11 @@ public sealed record GoalView
     public string Title { get; init; } = "";
     public string State { get; init; } = "";
     public string Owner { get; init; } = "";
+    public string? OwnerName { get; init; }
+    public string[] ContributorNames { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? OwnerInstanceId { get; init; }
+    internal string? OwnerRoleId { get; init; }
     public string[] Contributors { get; init; } = [];
     public string? Measure { get; init; }
     public string? TargetDate { get; init; }
@@ -147,6 +162,8 @@ public sealed record GoalView
     public string? ContinuesOutcome { get; init; }
     public GoalHistoryEntry[] History { get; init; } = [];
     public GoalHistoryEntry? LastStateChange { get; init; }
+    public GoalReportView? LastReport { get; init; }
+    public bool Stale { get; init; }
     public GoalDocumentLink[] Documents { get; init; } = [];
     public string Path { get; init; } = "";
     public string Revision { get; init; } = "";
@@ -231,4 +248,20 @@ public sealed record SetGoalGovernanceRequest
     public string? Reason { get; init; }
     public string? Actor { get; init; }
     public string? ExpectedRevision { get; init; }
+}
+
+public sealed record GoalDraftRequest(string? Project, string? Title, string? Type, string? Measure, string? Threshold);
+
+public sealed record DecideGoalDraftRequest
+{
+    public string? ExpectedRevision { get; init; }
+    public string? Outcome { get; init; }
+    public string? Reason { get; init; }
+    public string? Title { get; init; }
+    public string? Owner { get; init; }
+    public string? Measure { get; init; }
+    public string? Threshold { get; init; }
+    public string? CheckFrequency { get; init; }
+    public string? Consequence { get; init; }
+    public int? Rank { get; init; }
 }

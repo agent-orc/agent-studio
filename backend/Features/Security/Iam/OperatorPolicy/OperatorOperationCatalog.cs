@@ -60,6 +60,7 @@ public static class OperatorOperationIds
     /// and threshold confirmation stay with the Owner.
     /// </summary>
     public const string GoalChange = "goal.change";
+    public const string GoalDraft = "goal.draft";
     public const string AttentionDismiss = "attention.dismiss";
     public const string OperatorArtifactRetry = "operator-artifact.retry";
     public const string OperatorLogAppend = "operator-log.append";
@@ -105,6 +106,7 @@ public static class OperatorOperationIds
     public const string CatalogueChange = "catalogue.change";
     public const string DeployBlockerOverride = "deploy.blocker-override";
     public const string PostMergeStopLift = "post-merge.stop-lift";
+    public const string CardObject = "card.object";
     public const string PersonaChangeRequest = "persona.change-request";
     public const string PersonaItemPublish = "persona.item.publish";
     public const string PersonaReportPublish = "persona.report.publish";
@@ -185,8 +187,9 @@ public static class OperatorOperationCatalog
         internal string[] Segments { get; } = Pattern.Split('/', StringSplitOptions.RemoveEmptyEntries);
     }
 
-    /// <summary>Operations admitted through the typed Steering request with no generic operator route.</summary>
-    internal static IReadOnlyList<string> ScopedPersonaOperations => SteeringPolicy.Operations;
+    /// <summary>Scoped persona operations with no generic operator route.</summary>
+    internal static IReadOnlyList<string> ScopedPersonaOperations { get; } =
+        [.. SteeringPolicy.Operations, OperatorOperationIds.CardObject, OperatorOperationIds.GoalDraft];
 
     public static readonly IReadOnlyList<OperatorOperation> Operations =
     [
@@ -213,8 +216,10 @@ public static class OperatorOperationCatalog
             "Set or undo the model of review steps"),
         new(OperatorOperationIds.ProviderPreferenceSet, OperatorTier.T1, OperatorScopeKinds.Workspace,
             "Prefer one provider for new and waiting cards, or end it"),
+        new(OperatorOperationIds.GoalDraft, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Propose a Draft goal in a persona occurrence"),
         new(OperatorOperationIds.GoalChange, OperatorTier.T1, OperatorScopeKinds.Project,
-            "Change a goal or the goals a Dossier links"),
+            "Move a goal or set the goals a Dossier links"),
         new(OperatorOperationIds.AttentionDismiss, OperatorTier.T1, OperatorScopeKinds.Workspace, "Dismiss open operator attention items"),
         new(OperatorOperationIds.OperatorArtifactRetry, OperatorTier.T1, OperatorScopeKinds.Host, "Request one exact artifact retry"),
         new(OperatorOperationIds.OperatorLogAppend, OperatorTier.T1, OperatorScopeKinds.Project, "Append an operator log entry"),
@@ -264,6 +269,7 @@ public static class OperatorOperationCatalog
             "Override a deploy or restart preflight blocker"),
         new(OperatorOperationIds.PostMergeStopLift, OperatorTier.T2, OperatorScopeKinds.Project,
             "Lift a develop stop caused by an environment fault"),
+        new(OperatorOperationIds.CardObject, OperatorTier.T1, OperatorScopeKinds.Project, "Object to a card during brief check"),
         new(OperatorOperationIds.PersonaItemPublish, OperatorTier.T1, OperatorScopeKinds.Workspace, "Publish a persona item"),
         new(OperatorOperationIds.PersonaReportPublish, OperatorTier.T1, OperatorScopeKinds.Workspace, "Publish a persona report"),
         new(OperatorOperationIds.PersonaProposalDraft, OperatorTier.T1, OperatorScopeKinds.Workspace, "Draft a persona proposal"),
@@ -311,10 +317,7 @@ public static class OperatorOperationCatalog
         new("POST", "/api/projects/{}/step-routes/{}/undo", OperatorOperationIds.StepRouteSet),
         new("W", "/api/model-selection/policy/provider-preference", OperatorOperationIds.ProviderPreferenceSet),
         new("POST", "/api/operator/attention/dismiss", OperatorOperationIds.AttentionDismiss),
-        new("POST", "/api/projects/{}/goals", OperatorOperationIds.GoalChange),
-        new("PUT", "/api/projects/{}/goals/{}", OperatorOperationIds.GoalChange),
         new("POST", "/api/projects/{}/goals/{}/move", OperatorOperationIds.GoalChange),
-        new("POST", "/api/projects/{}/goals/{}/continue-as-guardrail", OperatorOperationIds.GoalChange),
         new("PUT", "/api/projects/{}/workbenches/{}/goals", OperatorOperationIds.GoalChange),
         // AGT-4747: the desk's plain accept applies only a delivery its completion check admits: green acceptance.
         new("POST", "/api/operator/attention/{}/cards/{}/accept", OperatorOperationIds.CardAccept),

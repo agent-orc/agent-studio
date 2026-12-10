@@ -36,7 +36,7 @@ public sealed partial class BatchGateStore
             WriteOnce(Path.Combine(folder, $"{stall.RaisedAtUtc.UtcTicks:D19}{suffix}"), stall);
             foreach (var stale in Directory.EnumerateFiles(folder, "*.json").Order(StringComparer.Ordinal)
                          .SkipLast(RetainedFallbackStalls).ToArray())
-                File.Delete(stale);
+                DeleteStoredFile(stale);
             return true;
         }
     }

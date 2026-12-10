@@ -71,17 +71,24 @@ public sealed class GoalEndpointTests : IDisposable
     }
 
     [Fact]
-    public void Governance_is_owner_only_and_the_other_goal_writes_need_the_operator_role_and_card_write()
+    public void Goal_setting_and_draft_review_are_owner_only_and_operational_writes_keep_operator_permissions()
     {
         using var factory = Factory();
         var routes = factory.Services.GetServices<EndpointDataSource>().SelectMany(source => source.Endpoints)
             .OfType<RouteEndpoint>().Where(route => route.RoutePattern.RawText?.Contains("/goals", StringComparison.Ordinal) == true)
             .ToList();
 
-        var governance = Assert.Single(routes, route => route.RoutePattern.RawText!.EndsWith("/governance", StringComparison.Ordinal));
-        Assert.Equal(StudioRoles.Owner, governance.Metadata.GetMetadata<StudioRoleRequirement>()?.MinimumRole);
-        var writes = routes.Where(route => route != governance && !RoutePermissionCatalog.Methods(route).Contains("GET")).ToList();
-        Assert.Equal(5, writes.Count);
+        var ownerRoutes = routes.Where(route => route.Metadata.GetMetadata<StudioRoleRequirement>()?.MinimumRole == StudioRoles.Owner)
+            .Select(route => route.RoutePattern.RawText).ToArray();
+        Assert.Equal(5, ownerRoutes.Length);
+        Assert.Contains("/api/projects/{projectName}/goals/{key}/draft-decision", ownerRoutes);
+        Assert.Contains("/api/projects/{projectName}/goals/{key}/governance", ownerRoutes);
+        Assert.Contains("/api/projects/{projectName}/goals/{key}/continue-as-guardrail", ownerRoutes);
+        Assert.Contains("/api/projects/{projectName}/goals/{key}", ownerRoutes);
+        Assert.Contains("/api/projects/{projectName}/goals", ownerRoutes);
+        var writes = routes.Where(route => !ownerRoutes.Contains(route.RoutePattern.RawText)
+            && !RoutePermissionCatalog.Methods(route).Contains("GET")).ToList();
+        Assert.Equal(2, writes.Count);
         Assert.All(writes, route =>
         {
             Assert.Equal(StudioRoles.Operator, route.Metadata.GetMetadata<StudioRoleRequirement>()?.MinimumRole);

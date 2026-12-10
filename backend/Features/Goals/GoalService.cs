@@ -19,7 +19,7 @@ namespace AgentStudio.Goals;
 /// commit. Keys <c>AGT-G&lt;n&gt;</c> come from a per-project registry counter
 /// whose floor is derived from the files, like document keys.
 /// </summary>
-public sealed class GoalService
+public sealed partial class GoalService
 {
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates =
         new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
@@ -33,6 +33,9 @@ public sealed class GoalService
     private readonly IAtomicJsonFileWriter _writer;
     private readonly ManagedRepositoryMutationService _mutations;
     private readonly WikiPublicationService? _publication;
+    private readonly PersonaReportStore? _reports;
+    private readonly PersonaActivationStore? _activations;
+    private readonly PersonaGoalDecisionStore? _decisions;
 
     public GoalService(
         TaskScannerService scanner,
@@ -43,7 +46,10 @@ public sealed class GoalService
         TimeProvider? clock = null,
         IAtomicJsonFileWriter? writer = null,
         ManagedRepositoryMutationService? mutations = null,
-        WikiPublicationService? publication = null)
+        WikiPublicationService? publication = null,
+        PersonaReportStore? reports = null,
+        PersonaActivationStore? activations = null,
+        PersonaGoalDecisionStore? decisions = null)
     {
         _scanner = scanner;
         _registry = registry;
@@ -54,6 +60,9 @@ public sealed class GoalService
         _writer = writer ?? new AtomicJsonFileWriter();
         _mutations = mutations ?? new ManagedRepositoryMutationService(git);
         _publication = publication;
+        _reports = reports;
+        _activations = activations;
+        _decisions = decisions;
     }
 
     /// <summary>Repository-relative goal folder.</summary>
@@ -61,18 +70,122 @@ public sealed class GoalService
 
     // ---- Reads -------------------------------------------------------------
 
-    public GoalList? List(string projectName)
+    public GoalList? List(string projectName) => List(projectName, includeReports: true);
+
+    internal GoalList? ListForOrdering(string projectName) => List(projectName, includeReports: false);
+
+    private GoalList? List(string projectName, bool includeReports)
     {
         var source = _docs.GetWikiSource(projectName);
         if (source == null) return null;
         var (goals, invalid) = ReadFolder(source.BaseDir);
+        if (goals.Count == 0) return new GoalList(projectName, Folder, 0, [], invalid);
         var documents = Documents(projectName);
-        var items = goals.Select(goal => Project(goal, documents)).OrderBy(SortKey).ToList();
+        var project = ProjectWikiSourceResolver.ResolveProject(projectName, _scanner, _registry);
+        var personas = GoalPersonas(project);
+        var recentReports = includeReports ? LatestReports(project) : null;
+        var items = goals.Select(loaded =>
+        {
+            var goal = Project(loaded, documents, personas, project);
+            return includeReports ? WithReport(goal, loaded, recentReports?[(goal.Key, goal.OwnerInstanceId ?? goal.Owner)].FirstOrDefault()) : goal;
+        }).OrderBy(SortKey).ToList();
         return new GoalList(projectName, Folder, items.Count, items, invalid);
     }
 
     public GoalView? Get(string projectName, string key) =>
         GoalContracts.IsKey(key) ? List(projectName)?.Items.FirstOrDefault(goal => goal.Key == key) : null;
+
+    private ILookup<(string Key, string Owner), GoalReportView>? LatestReports(ProjectRecord? project)
+    {
+        if (project is null || _reports is null) return null;
+        return _reports.List(project.WorkspaceId).Where(report => report.IsCompleted)
+            .OrderByDescending(report => report.PublishedAtUtc)
+            .SelectMany(report => report.GoalReports.Where(row => row.ProjectId == project.Id)
+                .SelectMany(row => new[] { report.InstanceId, report.RoleId }.OfType<string>()
+                    .Select(owner => (row.Key, Owner: owner, Report: new GoalReportView(report.PublishedAtUtc, row.State, row.Trend)))))
+            .ToLookup(entry => (entry.Key, entry.Owner), entry => entry.Report);
+    }
+
+    private GoalView WithReport(GoalView goal, LoadedGoal loaded, GoalReportView? report)
+    {
+        if (goal.State is GoalContracts.Draft or GoalContracts.Rejected) return goal;
+        var frequency = goal.Check?.Frequency.Trim().ToLowerInvariant();
+        TimeSpan? interval = frequency switch
+        {
+            "hourly" => TimeSpan.FromHours(1),
+            "daily" => TimeSpan.FromDays(1),
+            "weekly" => TimeSpan.FromDays(7),
+            "monthly" => TimeSpan.FromDays(30),
+            null when _personas.Find(goal.OwnerRoleId ?? goal.Owner) is { } owner =>
+                PersonaDescriptorValidator.ReportPeriod(owner.Descriptor.Cadence),
+            _ => ParseCheckInterval(frequency),
+        };
+        var baseline = report?.AtUtc ?? (DateTimeOffset.TryParse(Text(loaded.Goal["createdAt"]) ??
+            goal.History.FirstOrDefault()?.At, out var created) ? created.UtcDateTime : (DateTime?)null);
+        return goal with
+        {
+            LastReport = report,
+            Stale = interval is { } elapsed && baseline is { } start &&
+                _clock.GetUtcNow().UtcDateTime - start > elapsed,
+        };
+    }
+
+    private static TimeSpan? ParseCheckInterval(string? frequency)
+    {
+        if (frequency?.StartsWith("p", StringComparison.Ordinal) != true) return null;
+        try
+        {
+            var duration = System.Xml.XmlConvert.ToTimeSpan(frequency.ToUpperInvariant());
+            return duration > TimeSpan.Zero ? duration : null;
+        }
+        catch (Exception ex) when (ex is FormatException or OverflowException) { return null; }
+    }
+
+    internal sealed record BreachIncident(int Ordinal, string Reason);
+
+    // Keep the breach identity in the goal's append-only state history. Publication
+    // retries can find the same incident even after an Owner has recovered it.
+    internal BreachIncident? RecordBreach(string project, string key, int observedChanges,
+        GoalThreshold observedThreshold, string actor, string reason)
+    {
+        if (!GoalContracts.IsKey(key) || GoalContracts.NormalizeActor(actor) != actor ||
+            GoalContracts.LineError(reason, "reason", 500) is not null) return null;
+        BreachIncident? incident = null;
+        var result = WithFolder(project, context =>
+        {
+            var current = context.Load(key);
+            if (current is null) return NotFound(key);
+            var (goal, revision) = current.Value;
+            if (Text(goal["type"]) != GoalContracts.Guardrail || IsProposalOnly(goal)) return NotFound(key);
+            var changes = (goal["history"] as JsonArray ?? []).OfType<JsonObject>()
+                .Where(entry => entry["field"] is null).ToArray();
+            if (observedChanges < 0 || observedChanges > changes.Length) return Stale(key);
+            var currentState = Text(goal["state"]);
+            if (observedChanges > 0 && Text(changes[observedChanges - 1]["to"]) == "breached")
+                incident = new(observedChanges, Text(changes[observedChanges - 1]["reason"]) ?? reason);
+            else if (observedChanges < changes.Length && Text(changes[observedChanges]["to"]) == "breached")
+                incident = new(observedChanges + 1, Text(changes[observedChanges]["reason"]) ?? reason);
+            if (incident is not null) return new GoalWriteResult(true, null, null, null);
+            if (observedChanges != changes.Length || currentState == "breached" ||
+                goal["threshold"] is not JsonObject threshold ||
+                Text(threshold["status"]) != GoalContracts.ThresholdConfirmed ||
+                Text(threshold["value"]) != observedThreshold.Value)
+                return Stale(key);
+
+            AppendHistory(goal, actor, reason.Trim(), currentState, "breached", field: null);
+            var path = context.PathFor(key);
+            var failure = Commit(project, context, $"goal-write-{key}", $"chore(goals): record breach of {key}",
+                [(path, Ordered(goal, key, "breached", null))],
+                () => Fingerprint(path) != revision ? $"{key} changed while it was being written." : null);
+            if (failure is not null)
+                return GoalWriteResult.Failure("write-failed", failure.Error ?? "The breach could not be recorded.");
+            incident = new(changes.Length + 1, reason.Trim());
+            return new GoalWriteResult(true, null, null, null);
+        });
+        if (result.ErrorCode == "write-failed") throw new IOException(result.Error);
+        if (incident is not null) _docs.InvalidateWikiContent(project);
+        return incident;
+    }
 
     /// <summary>Keys of the valid goals in the writable checkout, for the Dossier link write.</summary>
     public IReadOnlySet<string>? WritableKeys(string projectName)
@@ -92,7 +205,8 @@ public sealed class GoalService
         var reason = string.IsNullOrWhiteSpace(body.Reason) ? "Created." : body.Reason.Trim();
         if (GoalContracts.LineError(reason, "reason", 500) is { } reasonError) return Validation(reasonError);
         var draft = new JsonObject { ["schemaVersion"] = GoalContracts.SchemaVersion, ["type"] = type };
-        var error = ApplyCommon(draft, body.Title, body.Owner, body.Contributors, creating: true)
+        var project = ProjectWikiSourceResolver.ResolveProject(projectName, _scanner, _registry);
+        var error = ApplyCommon(draft, body.Title, body.Owner, body.Contributors, creating: true, project)
             ?? (type == GoalContracts.Outcome
                 ? ApplyOutcome(draft, body.Measure, body.TargetDate, health: null)
                 : CreateGuardrailFields(draft, body.CheckWhat, body.CheckFrequency, body.Threshold,
@@ -126,7 +240,7 @@ public sealed class GoalService
             if (body is { Title: null, Owner: null, Contributors: null, Measure: null, TargetDate: null, Health: null,
                 CheckWhat: null, CheckFrequency: null, Threshold: null, Consequence: null, ReviewDate: null })
                 return Refusal("validation", "Nothing to change.");
-            if (ApplyCommon(goal, body.Title, body.Owner, body.Contributors, creating: false) is { } common)
+            if (ApplyCommon(goal, body.Title, body.Owner, body.Contributors, creating: false, context.Project) is { } common)
                 return Refusal("validation", common);
             if (type == GoalContracts.Outcome)
             {
@@ -200,7 +314,7 @@ public sealed class GoalService
 
             var draft = new JsonObject { ["schemaVersion"] = GoalContracts.SchemaVersion, ["type"] = GoalContracts.Guardrail };
             var error = ApplyCommon(draft, body.Title ?? outcome["title"]?.GetValue<string>(),
-                    outcome["owner"]?.GetValue<string>(), Strings(outcome["contributors"]).ToList(), creating: true)
+                    outcome["owner"]?.GetValue<string>(), Strings(outcome["contributors"]).OfType<string>().ToList(), creating: true, context.Project)
                 ?? CreateGuardrailFields(draft, body.CheckWhat, body.CheckFrequency, body.Threshold,
                     body.Consequence, body.ReviewDate, body.Rank, body.HardLimit);
             if (error != null) return Validation(error);
@@ -335,6 +449,8 @@ public sealed class GoalService
             if (current == null) return NotFound(key);
             var (goal, revision) = current.Value;
             if (expectedRevision != null && expectedRevision != revision) return Stale(key);
+            if (IsProposalOnly(goal))
+                return GoalWriteResult.Failure("invalid-transition", "Use the Owner draft decision to review this goal.");
             if (apply(context, goal) is { } refused) return GoalWriteResult.Failure(refused.Code, refused.Message);
             var path = context.PathFor(key);
             var ordered = Ordered(goal, key, goal["state"]!.GetValue<string>(), null);
@@ -370,9 +486,10 @@ public sealed class GoalService
     {
         var current = context.Load(key);
         if (current == null) return GoalWriteResult.Failure("write-failed", $"{key} could not be read back after the write.");
-        var view = Project(new LoadedGoal(key, current.Value.Goal, RelPath(key), current.Value.Revision),
-            Documents(projectName));
-        return new GoalWriteResult(true, null, null, view);
+        var loaded = new LoadedGoal(key, current.Value.Goal, RelPath(key), current.Value.Revision);
+        var view = Project(loaded, Documents(projectName), GoalPersonas(context.Project), context.Project);
+        return new GoalWriteResult(true, null, null,
+            WithReport(view, loaded, LatestReports(context.Project)?[(key, view.OwnerInstanceId ?? view.Owner)].FirstOrDefault()));
     }
 
     private string? IssueKey(FolderContext context)
@@ -409,33 +526,57 @@ public sealed class GoalService
 
     // ---- Field rules -------------------------------------------------------
 
-    private string? ApplyCommon(JsonObject goal, string? title, string? owner, List<string>? contributors, bool creating)
+    private string? ApplyCommon(JsonObject goal, string? title, string? owner, List<string>? contributors,
+        bool creating, ProjectRecord? project)
     {
         if (title != null || creating)
         {
             if (GoalContracts.LineError(title, "title", 200) is { } error) return error;
             goal["title"] = title!.Trim();
         }
+        var personas = GoalPersonas(project);
+        string? Canonical(string id) => ResolvePersona(id, personas, project)?.Handle
+            ?? (GoalContracts.IsPersonaId(id) && _personas.Find(id) != null ? id : null);
         if (owner != null || creating)
         {
             var id = owner?.Trim() ?? "";
-            if (!KnownPersona(id)) return $"owner '{id}' is not a persona of the catalogue.";
-            goal["owner"] = id;
+            if (Canonical(id) is not { } handle) return $"Owner '{id}' is unavailable for this project.";
+            goal["owner"] = handle;
         }
         if (contributors != null || creating)
         {
-            var ids = (contributors ?? []).Select(id => id?.Trim() ?? "").ToList();
-            if (ids.Count > GoalContracts.MaxContributors)
+            var ids = (contributors ?? []).Select(id => id?.Trim() ?? "").ToArray();
+            if (ids.Length > GoalContracts.MaxContributors)
                 return $"A goal has at most {GoalContracts.MaxContributors} contributors.";
-            if (ids.FirstOrDefault(id => !KnownPersona(id)) is { } unknown)
-                return $"contributor '{unknown}' is not a persona of the catalogue.";
-            if (ids.Distinct(StringComparer.Ordinal).Count() != ids.Count) return "contributors must be unique.";
-            goal["contributors"] = new JsonArray(ids.Select(id => (JsonNode)id).ToArray());
+            var handles = ids.Select(Canonical).ToArray();
+            var missing = Array.IndexOf(handles, null);
+            if (missing >= 0)
+                return $"Contributor '{ids[missing]}' is unavailable for this project.";
+            if (handles.Distinct(StringComparer.Ordinal).Count() != handles.Length) return "Contributors must be unique.";
+            goal["contributors"] = new JsonArray(handles.Select(id => (JsonNode?)id).ToArray());
         }
-        var ownerId = goal["owner"]?.GetValue<string>();
-        return Strings(goal["contributors"]).Contains(ownerId)
+        string Identity(string id) => Canonical(id) ?? id;
+        var ownerId = Identity(Text(goal["owner"]) ?? "");
+        return Strings(goal["contributors"]).OfType<string>().Select(Identity).Contains(ownerId)
             ? "The owner is not also a contributor; every goal has exactly one owner." : null;
     }
+
+    private IReadOnlyList<PersonaActivationV1> GoalPersonas(ProjectRecord? project) =>
+        project is null || _activations is null ? [] : _activations.Instances(project.WorkspaceId)
+            .Where(persona => persona.Place == new PersonaPlace(PersonaPlaces.Project, project.Id)
+                || persona.Place == new PersonaPlace(PersonaPlaces.Workspace, project.WorkspaceId)
+                    && PersonaGroundsPolicy.AllowsProject(persona, project.Id, project.DisplayName)).ToArray();
+
+    private static PersonaActivationV1? ResolvePersona(string reference,
+        IReadOnlyList<PersonaActivationV1> personas, ProjectRecord? project) =>
+        GoalContracts.IsPersonaHandle(reference)
+            ? personas.FirstOrDefault(persona => persona.Handle == reference || persona.PreviousHandles.Contains(reference))
+            : personas.Where(persona => persona.RoleId == reference && persona.State != PersonaStates.Retired)
+                .OrderByDescending(persona => persona.Place?.Id == project?.Id)
+                .ThenBy(persona => persona.ActivatedAt).FirstOrDefault();
+
+    private static bool IsPersonaReference(string? value) =>
+        GoalContracts.IsPersonaId(value) || GoalContracts.IsPersonaHandle(value);
 
     private static string? ApplyOutcome(JsonObject goal, string? measure, string? targetDate, string? health)
     {
@@ -511,8 +652,6 @@ public sealed class GoalService
         }
         return null;
     }
-
-    private bool KnownPersona(string id) => GoalContracts.IsPersonaId(id) && _personas.Find(id) != null;
 
     private void AppendHistory(JsonObject goal, string actor, string reason, string? from, string to, string? field)
     {
@@ -606,11 +745,11 @@ public sealed class GoalService
         if (string.IsNullOrWhiteSpace(goal["title"]?.GetValue<string>())) throw new InvalidDataException("title is required.");
         if (!GoalContracts.IsState(type!, goal["state"]?.GetValue<string>()))
             throw new InvalidDataException($"state is not a {type} state.");
-        if (!GoalContracts.IsPersonaId(goal["owner"]?.GetValue<string>()))
-            throw new InvalidDataException("owner must be one persona id.");
-        if (goal["contributors"] is not (null or JsonArray) || Strings(goal["contributors"]).Any(id => !GoalContracts.IsPersonaId(id)))
-            throw new InvalidDataException("contributors must be an array of persona ids.");
-        if (type == GoalContracts.Guardrail)
+        if (!IsPersonaReference(Text(goal["owner"])))
+            throw new InvalidDataException("owner must be one persona handle or legacy role id.");
+        if (goal["contributors"] is not (null or JsonArray) || Strings(goal["contributors"]).Any(id => !IsPersonaReference(id)))
+            throw new InvalidDataException("contributors must be an array of persona references.");
+        if (type == GoalContracts.Guardrail && !IsProposalOnly(goal))
         {
             if (goal["rank"]?.GetValue<int>() is not (>= 1 and <= GoalContracts.MaxRank))
                 throw new InvalidDataException("A Guardrail needs a rank.");
@@ -627,7 +766,8 @@ public sealed class GoalService
         if (goal["history"] is not (null or JsonArray)) throw new InvalidDataException("history must be an array.");
     }
 
-    private static GoalView Project(LoadedGoal loaded, IReadOnlyDictionary<string, List<GoalDocumentLink>> documents)
+    private static GoalView Project(LoadedGoal loaded, IReadOnlyDictionary<string, List<GoalDocumentLink>> documents,
+        IReadOnlyList<PersonaActivationV1> personas, ProjectRecord? project)
     {
         var goal = loaded.Goal;
         var history = (goal["history"] as JsonArray ?? [])
@@ -638,14 +778,22 @@ public sealed class GoalService
             .ToArray();
         var check = goal["check"] as JsonObject;
         var threshold = goal["threshold"] as JsonObject;
+        var owner = Text(goal["owner"])!;
+        var resolvedOwner = ResolvePersona(owner, personas, project);
+        var contributors = Strings(goal["contributors"]).OfType<string>().ToArray();
+        var resolvedContributors = contributors.Select(id => ResolvePersona(id, personas, project)).ToArray();
         return new GoalView
         {
             Key = loaded.Key,
             Type = goal["type"]!.GetValue<string>(),
             Title = goal["title"]!.GetValue<string>(),
             State = goal["state"]!.GetValue<string>(),
-            Owner = goal["owner"]!.GetValue<string>(),
-            Contributors = Strings(goal["contributors"]).OfType<string>().ToArray(),
+            Owner = resolvedOwner?.Handle ?? owner,
+            OwnerName = resolvedOwner?.DisplayName,
+            OwnerInstanceId = resolvedOwner?.InstanceId,
+            OwnerRoleId = resolvedOwner?.RoleId,
+            Contributors = contributors.Select((id, i) => resolvedContributors[i]?.Handle ?? id).ToArray(),
+            ContributorNames = contributors.Select((id, i) => resolvedContributors[i]?.DisplayName ?? id).ToArray(),
             Measure = Text(goal["measure"]),
             TargetDate = Text(goal["targetDate"]),
             Health = Text(goal["health"]),

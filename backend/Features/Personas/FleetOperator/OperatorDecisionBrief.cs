@@ -83,7 +83,7 @@ public static class OperatorDecisionBrief
         => "operator-night-" + windowStartUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     public static OperatorBriefDocument Render(OperatorBriefInput input, IReadOnlySet<string> audienceProjects,
-        OperatorBriefFilter? filter = null)
+        OperatorBriefFilter? filter = null, Func<OperatorBriefDecision, IReadOnlyList<AgentStudio.Goals.GoalView>>? goalsFor = null)
     {
         if (input.WindowEndUtc <= input.WindowStartUtc)
             throw new ArgumentException("The overnight interval must end after it starts.");
@@ -125,6 +125,9 @@ public static class OperatorDecisionBrief
                 .AppendLine($"- Outcome: {d.Outcome}")
                 .AppendLine($"- Verification: {Verification(d.Verification)}")
                 .AppendLine($"- Family/provenance: {d.Family} / {d.Provenance}");
+            var affected = goalsFor?.Invoke(d) ?? [];
+            body.AppendLine("- " + PersonaGoals.DescribeAffectedGoals(
+                affected.Select(goal => (goal.Key, goal.Rank)), "Rank priority goes to"));
             if (d.ReversalOf is not null) body.AppendLine($"- Reverses: {d.ReversalOf}");
             if (d.Supersedes is not null) body.AppendLine($"- Correction: supersedes decision {d.Supersedes}");
             if (d.FrozenAdvice is not null)

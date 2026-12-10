@@ -1,6 +1,12 @@
+using System.Net.Http.Json;
+using System.Text.Json;
 using AgentStudio.Pipeline;
 using AgentStudio.Runtime;
+using AgentStudio.Security;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -75,6 +81,64 @@ public sealed class StudioRuntimeReadersAdoptionTests : IDisposable
             reader => reader.Instance == Runner + "/" + OldInstance);
         Assert.Null(unknown.Release);
         Assert.Null(unknown.Revision);
+    }
+
+    [Fact]
+    public async Task Operator_read_lists_an_expired_lease_of_an_unregistered_instance_as_unresolved()
+    {
+        const string path = "/api/operator/runtime-compatibility/readers";
+        var fixture = AdoptedReviewFixture.Create(_root, _clock, workerRelease: null, adopt: false);
+        _clock.Advance(TimeSpan.FromMinutes(6));
+        Assert.Empty(fixture.Authority.ListActiveReviewAttempts());
+        Assert.Single(fixture.Authority.ListActiveReviewAttempts(includeExpired: true));
+
+        var catalogPath = Path.Combine(_root, "catalog.json");
+        var row = new { role = "studio", release = "studio-test", revision = Revision, integrity = "verified",
+            archive = "studio.zip", sha256 = new string('a', 64), entryPoint = "probe" };
+        File.WriteAllText(catalogPath, JsonSerializer.Serialize(new[] { row }));
+        using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["TaskRepository"] = _root,
+                    ["RuntimeCompatibility:ArtifactRoot"] = _root,
+                }));
+            builder.ConfigureTestServices(services =>
+            {
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+                services.AddSingleton(fixture.Readers);
+            });
+        });
+        using var client = factory.CreateClient();
+        Assert.Equal(IamPermissions.WorkspaceOperate, RoutePermissionCatalog.Resolve("GET", path)?.Permission);
+
+        var response = await client.GetFromJsonAsync<JsonElement>(path);
+        Assert.True(response.GetProperty("catalogReadable").GetBoolean());
+        var readers = response.GetProperty("readers").EnumerateArray().ToArray();
+        var expired = Assert.Single(readers, reader => reader.GetProperty("instance").GetString() == Runner + "/" + OldInstance);
+        Assert.Equal("runner", expired.GetProperty("role").GetString());
+        Assert.Equal("review-lease", expired.GetProperty("source").GetString());
+        Assert.Null(expired.GetProperty("release").GetString());
+        Assert.Null(expired.GetProperty("revision").GetString());
+        Assert.Null(expired.GetProperty("integrity").GetString());
+        Assert.False(expired.GetProperty("resolved").GetBoolean());
+        Assert.True(StudioReader(response).GetProperty("resolved").GetBoolean());
+
+        File.WriteAllText(catalogPath, JsonSerializer.Serialize(new[] { row, row }));
+        var duplicate = await client.GetFromJsonAsync<JsonElement>(path);
+        Assert.True(duplicate.GetProperty("catalogReadable").GetBoolean());
+        Assert.False(StudioReader(duplicate).GetProperty("resolved").GetBoolean());
+
+        File.Delete(catalogPath);
+        var missing = await client.GetFromJsonAsync<JsonElement>(path);
+        Assert.False(missing.GetProperty("catalogReadable").GetBoolean());
+        Assert.False(StudioReader(missing).GetProperty("resolved").GetBoolean());
+
+        static JsonElement StudioReader(JsonElement response)
+            => Assert.Single(response.GetProperty("readers").EnumerateArray(),
+                reader => reader.GetProperty("source").GetString() == "build");
     }
 
     [Fact]
