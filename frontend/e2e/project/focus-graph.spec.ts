@@ -183,8 +183,8 @@ test('document and goal entries share filters and support keyboard focus and obj
   await expect(page.getByLabel('Size by')).toHaveValue('tokens');
   await expect(page.getByRole('button', { name: 'Card', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Card', exact: true }).click();
-  await point(page, plan).focus();
-  await page.keyboard.press('ArrowRight');
+  await expect(point(page, goal)).toBeVisible();
+  await point(page, plan).press('ArrowRight');
   await expect(point(page, goal)).toBeFocused();
   await page.keyboard.press('Space');
   await expect(page.getByTestId('graph-current')).toHaveText(objective.title);
@@ -192,7 +192,15 @@ test('document and goal entries share filters and support keyboard focus and obj
   await expect(page.getByTestId('graph-current')).toHaveText(drill.title);
   await point(page, goal).press('Enter');
   const goalArticle = page.getByTestId('goal-REC-G1');
-  await expect(goalArticle.getByRole('heading', { name: objective.title })).toBeFocused();
+  const goalHeading = goalArticle.getByRole('heading', { name: objective.title });
+  await expect(page).toHaveURL(/#\/workspace\/team\/goals%3APROJ-900\?workspace=ws-recovery&focus=REC-G1$/);
+  await expect(goalHeading).toBeFocused();
+  await page.goBack();
+  await expect(page.getByTestId('graph-current')).toHaveText(drill.title);
+  await page.goForward();
+  await expect(goalHeading).toBeFocused();
+  await page.reload();
+  await expect(goalHeading).toBeFocused();
   await goalArticle.getByRole('button', { name: 'Show in graph' }).click();
   await expect(page.getByTestId('graph-current')).toHaveText(objective.title);
   await expect(page).toHaveURL(/focus=goal%3AREC-G1/);

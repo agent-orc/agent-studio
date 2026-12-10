@@ -16,6 +16,16 @@ describe('persona team routes', () => {
     expect(parseStudioRoute('#/workspace/team/prs_one')).toEqual({ kind: 'team', personaId: 'prs_one' });
     expect(studioRouteForTab({ kind: 'team', personaId: 'prs_one' })).toBe('/workspace/team/prs_one');
   });
+
+  it('round-trips a focused Goal and accepts the existing Goals page link', () => {
+    const tab = { kind: 'team', personaId: 'goals:PROJ-002', goalKey: 'AGT-G1', workspaceId: 'ws-one' } as const;
+    const path = '/workspace/team/goals%3APROJ-002';
+    const focused = `${path}?workspace=ws-one&focus=AGT-G1`;
+    expect(studioRouteForTab(tab)).toBe(focused);
+    expect(parseStudioRoute(`#${focused}`)).toEqual(tab);
+    expect(parseStudioRoute(`#${path}`)).toEqual({ kind: 'team', personaId: 'goals:PROJ-002' });
+    expect(parseStudioRoute(`#${path}?focus=%20`)).toEqual(parseStudioRoute(`#${path}`));
+  });
 });
 describe('Studio route contract', () => {
   afterEach(() => {

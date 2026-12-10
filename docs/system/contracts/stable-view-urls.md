@@ -19,6 +19,8 @@ that origin.
 | Project Hub rail | `/#/projects/PROJ-002/<rail-key>` | Project id plus documented rail key |
 | Project Dossier overview | `/#/projects/PROJ-002/workbenches[?<document-view-query>]` | Project id plus optional view state |
 | Project Dossier detail | `/#/projects/PROJ-002/workbenches/<dossier-id>` | Project id plus catalogued Dossier id |
+| Project Goals page | `/#/workspace/team/goals%3APROJ-002` | Project registry ID |
+| Goal | `/#/workspace/team/goals%3APROJ-002?focus=AGT-G1` | Project registry ID plus public Goal key |
 | Focus graph | `/#/projects/PROJ-002/graph?focus=goal%3AAGT-G1&depth=3` | Project ID plus graph object ID and view options |
 | Project Wiki page | `/#/projects/PROJ-002/wiki?page=concepts%2Foverview.md` | Project id plus repository-relative page path |
 | Project Wiki folder | `/#/projects/PROJ-002/wiki?folder=concepts` | Project id plus repository-relative folder path |
@@ -54,6 +56,21 @@ Documents opens the list with its existing `dossier` query or session state.
 For example, the workspace board filtered to plans and research is
 `/#/workbenches?board=kind%3Dplan%26kind%3Dresearch`.
 
+### Project Goals
+
+Percent-encode `goals:<project-id>` as one path segment after
+`/#/workspace/team/`. Use `focus=<goal-key>` to open the project's Goals
+page and focus the heading of a matching Outcome or Guardrail after it
+loads. The `focus` value is the public key, such as `AGT-G1`. For graph
+links, use a graph object ID such as `goal:AGT-G1`.
+
+Omitting `focus`, passing a blank value, or naming a key absent from the
+loaded list opens the Goals page without focusing a Goal. The optional
+`workspace=<workspace-id>` route query carries the workspace context when
+available. For local projects without a registry ID, Studio can use the
+project display name in the encoded path segment. Use the registry ID for
+shareable links whenever available.
+
 ### Focus graph
 
 Use `/#/graph` to choose a project or `/#/projects/<id>/graph` to open a
@@ -79,6 +96,8 @@ draft are transient browser state and do not belong in a shared URL.
    `GET /api/workspaces`, then append `/#/projects/<id>` and, when needed, the
    rail key.
 4. Percent-encode Wiki page and folder paths as query parameter values.
+5. For a Goal, use the project ID from step 3 and the `items[].key` from
+   `GET /api/projects/{projectName}/goals` to form the [Goal link](#project-goals).
 
 Examples:
 
@@ -87,6 +106,7 @@ https://studio.example.net/?task=AGT-1234
 https://studio.example.net/#/projects/PROJ-002
 https://studio.example.net/#/projects/PROJ-002/pipeline
 https://studio.example.net/#/projects/PROJ-002/wiki?page=concepts%2Frouting.md
+https://studio.example.net/#/workspace/team/goals%3APROJ-002?focus=AGT-G1
 https://studio.example.net/#/workbenches?dossier=q%3Drouting%26sort%3DupdatedAt%26dir%3Ddesc
 ```
 
