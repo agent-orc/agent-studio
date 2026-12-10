@@ -2686,6 +2686,25 @@ records the Owner's decisions for PT-14.
   accepted importance with a 90-day half-life. Rank is eligibility for Owner
   review only and never changes grants or allowances.
 
+### Persona figure series
+
+`GET /api/workspaces/{id}/personas/instances/{instanceId}/series` requires
+workspace read access and resolves the instance in that workspace. It accepts
+optional `figure` (case-sensitive name, all figures by default), `from` and
+`to` (inclusive ISO 8601 timestamps), and `granularity` (default `raw`).
+`to` defaults to the current time and `from` to seven days before `to`.
+An unknown instance returns 404. An invalid range, figure name or granularity
+returns `400 history-query-invalid`. A valid query without matching points
+returns an empty page.
+
+The response uses the [persona history page contract](runner.md#department-reports-and-history-reads).
+Each point has a UTC publication time `at`, the figure name in `series`,
+and `data` with `name`, `value`, `unit`, `source` and the platform's
+weekly `trend`. Use the figure name from a point as the `figure` query
+parameter to follow that series across reports. The route reads published
+department reports from the same atomic store as the workspace reports feed.
+Legacy reports have no figure points.
+
 ## Dossier links and retired parent fields
 
 Tasks use `task` or `decision` kind. Dossier membership is the card's
