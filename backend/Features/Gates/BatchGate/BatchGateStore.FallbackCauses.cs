@@ -39,7 +39,7 @@ public sealed partial class BatchGateStore
             foreach (var stale in Directory.EnumerateFiles(folder, "*.json")
                          .Where(path => !unresolved.Contains(Path.GetFileName(path)[20..]))
                          .Order(StringComparer.Ordinal).SkipLast(RetainedFallbackCauses).ToArray())
-                File.Delete(stale);
+                DeleteStoredFile(stale);
             return true;
         }
     }
@@ -56,7 +56,7 @@ public sealed partial class BatchGateStore
             if (!Directory.Exists(folder)) return;
             foreach (var path in Directory.EnumerateFiles(folder, "*-" + SafeName(reviewAttemptId) + ".json")
                          .ToArray())
-                File.Delete(path);
+                DeleteStoredFile(path);
         }
     }
 

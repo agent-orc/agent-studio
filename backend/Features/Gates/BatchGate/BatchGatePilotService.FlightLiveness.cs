@@ -146,10 +146,10 @@ public sealed partial class BatchGatePilotService
     /// deadline and is retried: it starts after the other formed batches. The
     /// fact is the project's durable claim record, so every process agrees.
     /// </summary>
-    private Func<string, string?> LeaseDeadlineDeferred()
+    private Func<string, string?> LeaseDeadlineDeferred(IReadOnlyList<BatchFlightClaim>? claims = null)
     {
         var deferred = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var claim in _store.ListFlightClaims())
+        foreach (var claim in claims ?? _store.ListFlightClaims())
             if (claim is { Stage: BatchFlightStage.Reserving,
                     End: { Expiry: BatchFlightClaimExpiry.StageDeadlinePassed, Outcome: BatchFlightExpiryOutcome.Retry } })
                 deferred[claim.Project] = claim.BatchId;

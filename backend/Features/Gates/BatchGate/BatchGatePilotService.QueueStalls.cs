@@ -333,13 +333,15 @@ public sealed partial class BatchGatePilotService
 
     private static long Minutes(long milliseconds) => (long)Math.Ceiling(milliseconds / 60_000d);
 
-    public GateQueueStallReport QueueStallReport(string project)
+    public GateQueueStallReport QueueStallReport(string project) => QueueStallReport(project, null);
+
+    private GateQueueStallReport QueueStallReport(string project, BatchGateReadSnapshot? snapshot)
         => new(project, QueueStalledEscalations(project).Where(item => item.Refusal is null)
                 .Select(item => item.Task.Key ?? item.Task.Id).ToArray(),
-            _queueStalls.OpenEpisode(project),
-            _store.ListQueueStalls(project, RecentQueueStalls),
+            snapshot is null ? _queueStalls.OpenEpisode(project) : snapshot.OpenQueueStall,
+            snapshot?.QueueStalls ?? _store.ListQueueStalls(project, RecentQueueStalls),
             // AGT-3694: per-task fallback waits past their bound.
-            _store.ListFallbackStalls(project, RecentQueueStalls));
+            snapshot?.ListFallbackStalls(project, RecentQueueStalls) ?? _store.ListFallbackStalls(project, RecentQueueStalls));
 
     /// <summary>
     /// Returns every card of the project that was escalated for a machine gate

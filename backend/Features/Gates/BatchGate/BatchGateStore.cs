@@ -194,7 +194,7 @@ public sealed record BatchIsolationCostFact(
 /// one replaced file is the batch phase record, which changes only by
 /// compare-and-swap (AGT-3563).
 /// </summary>
-public sealed partial class BatchGateStore
+public sealed partial class BatchGateStore : IBatchGateStateRecords
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -295,7 +295,31 @@ public sealed partial class BatchGateStore
         Func<BatchGateExecutionFact, IReadOnlyList<BatchTestFailure>> readFailureEvidence)
     {
         _root = root ?? LocalStateRoot.Combine("agentstudio", "batch-gates");
+        _readFailureEvidence = readFailureEvidence;
         _failureProjection = new(ListExecutions, fact => readFailureEvidence(WithMembers(fact)), ListFlakySuspects);
+    }
+
+    private long _changeVersion;
+    internal long ChangeVersion => Interlocked.Read(ref _changeVersion);
+
+    internal void RecordStorageChange() => Interlocked.Increment(ref _changeVersion);
+
+    private void MoveStoredFile(string source, string destination, bool overwrite = false)
+    {
+        File.Move(source, destination, overwrite);
+        RecordStorageChange();
+    }
+
+    private void DeleteStoredFile(string path)
+    {
+        File.Delete(path);
+        RecordStorageChange();
+    }
+
+    private void WriteStoredText(string path, string content)
+    {
+        try { File.WriteAllText(path, content); }
+        finally { RecordStorageChange(); }
     }
 
     internal string StorageRoot => _root;
@@ -335,7 +359,7 @@ public sealed partial class BatchGateStore
             JsonSerializer.Serialize(file, verdict, Json);
             file.Flush(flushToDisk: true);
         }
-        File.Move(temporary, path, overwrite: true);
+        MoveStoredFile(temporary, path, overwrite: true);
         _baseVerdicts.Invalidate(path);
     }
 
@@ -350,7 +374,7 @@ public sealed partial class BatchGateStore
             JsonSerializer.Serialize(file, current with { Provisional = true }, Json);
             file.Flush(flushToDisk: true);
         }
-        File.Move(temporary, path, overwrite: true);
+        MoveStoredFile(temporary, path, overwrite: true);
         _baseVerdicts.Invalidate(path);
     }
 
@@ -366,9 +390,13 @@ public sealed partial class BatchGateStore
         // Two planners of one project append one line at a time (AGT-3568).
         using var guard = ExclusiveGuard(folder, SafeName(project) + ".lock");
         using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read);
-        JsonSerializer.Serialize(stream, decision, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-        stream.WriteByte((byte)'\n');
-        stream.Flush(flushToDisk: true);
+        try
+        {
+            JsonSerializer.Serialize(stream, decision, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            stream.WriteByte((byte)'\n');
+            stream.Flush(flushToDisk: true);
+        }
+        finally { RecordStorageChange(); }
         var latest = Path.Combine(folder, SafeName(project) + ".latest.json");
         var temporary = latest + "." + Guid.NewGuid().ToString("N") + ".tmp";
         using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -376,7 +404,7 @@ public sealed partial class BatchGateStore
             JsonSerializer.Serialize(file, decision, Json);
             file.Flush(flushToDisk: true);
         }
-        File.Move(temporary, latest, overwrite: true);
+        MoveStoredFile(temporary, latest, overwrite: true);
     }
 
     public BatchPlanDecision? LatestPlanDecision(string project)
@@ -390,7 +418,7 @@ public sealed partial class BatchGateStore
     {
         var folder = Path.Combine(_root, "requests");
         Directory.CreateDirectory(folder);
-        File.WriteAllText(Path.Combine(folder, SafeName(project) + ".close"),
+        WriteStoredText(Path.Combine(folder, SafeName(project) + ".close"),
             DateTimeOffset.UtcNow.ToString("O"));
     }
 
@@ -400,7 +428,7 @@ public sealed partial class BatchGateStore
     public void ClearCloseNow(string project)
     {
         var path = Path.Combine(_root, "requests", SafeName(project) + ".close");
-        if (File.Exists(path)) File.Delete(path);
+        if (File.Exists(path)) DeleteStoredFile(path);
     }
 
     public void RequestEject(string project, string taskKey, string actor = "operator",
@@ -445,7 +473,7 @@ public sealed partial class BatchGateStore
                 try
                 {
                     File.WriteAllText(temporary, JsonSerializer.Serialize(request, Json));
-                    File.Move(temporary, path, overwrite: true);
+                    MoveStoredFile(temporary, path, overwrite: true);
                     BatchGateDurableWrites.Completed(path);
                 }
                 finally { if (File.Exists(temporary)) File.Delete(temporary); }
@@ -479,7 +507,7 @@ public sealed partial class BatchGateStore
         {
             File.WriteAllText(temporary, JsonSerializer.Serialize(request with
             { Status = status, Reason = reason, CompletedAtUtc = at }, Json));
-            File.Move(temporary, path, overwrite: true);
+            MoveStoredFile(temporary, path, overwrite: true);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
@@ -543,7 +571,7 @@ public sealed partial class BatchGateStore
         {
             File.WriteAllText(temporary, JsonSerializer.Serialize(request with
             { Status = "released", ReleasedAtUtc = DateTimeOffset.UtcNow }, Json));
-            File.Move(temporary, path, overwrite: true);
+            MoveStoredFile(temporary, path, overwrite: true);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
@@ -570,7 +598,7 @@ public sealed partial class BatchGateStore
         => File.Exists(Path.Combine(_root, "requests", "eject", SafeName(project), SafeName(taskKey)));
 
     public void ClearEject(string project, string taskKey)
-        => File.Delete(Path.Combine(_root, "requests", "eject", SafeName(project), SafeName(taskKey)));
+        => DeleteStoredFile(Path.Combine(_root, "requests", "eject", SafeName(project), SafeName(taskKey)));
 
     public void RecordAdvice(string batchId, BatchAdvisorView advice)
         => WriteOnce(Path.Combine(BatchDirectory(batchId), "advisor.json"), advice);
@@ -616,7 +644,7 @@ public sealed partial class BatchGateStore
         var next = checked(prior + 1);
         var sequenced = pending with { Subject = pending.Subject with { EnqueueSequence = next } };
         WriteOnce(path, sequenced);
-        File.WriteAllText(sequencePath, next.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        WriteStoredText(sequencePath, next.ToString(System.Globalization.CultureInfo.InvariantCulture));
         return sequenced;
     }
 
@@ -764,6 +792,14 @@ public sealed partial class BatchGateStore
     public IReadOnlyList<BatchTestFailure> RunFailures(string project, string batchId, string batchRunId)
         => _failureProjection.RunFailures(project, batchId, batchRunId);
 
+    private readonly Func<BatchGateExecutionFact, IReadOnlyList<BatchTestFailure>> _readFailureEvidence;
+
+    internal IReadOnlyList<BatchGateExecutionFact> CaptureFailureExecutions(string project, string batchId, string runId)
+        => _failureProjection.RunExecutions(project, batchId, runId).Select(WithMembers).ToArray();
+
+    internal IReadOnlyList<BatchTestFailure> ReadCapturedFailures(IReadOnlyList<BatchGateExecutionFact> facts)
+        => BatchGateFailureProjection.ReadFailures(facts, _readFailureEvidence);
+
     private BatchGateExecutionFact WithMembers(BatchGateExecutionFact fact)
     {
         if (fact.MemberKeys is { Count: > 0 } || fact.BatchId is null) return fact;
@@ -861,8 +897,10 @@ public sealed partial class BatchGateStore
         => ListManifests().Where(IsRecoverable).ToArray();
 
     private bool IsRecoverable(BatchGateManifest manifest)
+        => IsRecoverable(manifest, LatestState(manifest.BatchId));
+
+    internal bool IsRecoverable(BatchGateManifest manifest, BatchGateState state)
     {
-        var state = LatestState(manifest.BatchId);
         var phase = state.Phase;
         // An unreadable state row is reported by the quarantine, not as missing state.
         if (phase == BatchPhase.Unknown && state.Reason != StateUnreadableReason)
@@ -1183,7 +1221,7 @@ public sealed partial class BatchGateStore
             ? new BatchGateReleaseResult(true, null)
             : new BatchGateReleaseResult(false, "batch-gate-evidence-missing");
 
-    private static void WriteOnce<T>(string path, T value)
+    private void WriteOnce<T>(string path, T value)
     {
         BatchGateDurableWrites.Starting(path);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(value, Json);
@@ -1196,7 +1234,7 @@ public sealed partial class BatchGateStore
                 stream.Write(bytes);
                 stream.Flush(flushToDisk: true);
             }
-            File.Move(temporary, path, overwrite: false);
+            MoveStoredFile(temporary, path, overwrite: false);
         }
         finally
         {
