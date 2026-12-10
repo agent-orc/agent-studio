@@ -1,4 +1,4 @@
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse } from '@angular/common/http';
 import {
   afterRenderEffect, ChangeDetectionStrategy, Component, computed, DestroyRef, effect, ElementRef,
   inject, input, LOCALE_ID, signal, untracked,
@@ -6,11 +6,11 @@ import {
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { laneName } from '../../models/lane-presentation';
-import { ProjectLookupService } from '../../services/project-lookup.service';
+import { FocusGraphService, graphStateLabel } from './focus-graph.service';
 import { StudioTabStateService } from '../studio-shell/services/studio-tab-state.service';
 import { layoutGraph } from './focus-graph-layout';
 import {
-  GRAPH_METRICS, GRAPH_TYPES, graphQuery,
+  GRAPH_METRICS, GRAPH_TYPES,
   type GraphEdge, type GraphMetric, type GraphNeighbourhood, type GraphNode, type GraphOption, type GraphOptions, type GraphType,
 } from './focus-graph.model';
 
@@ -26,8 +26,7 @@ export class FocusGraphComponent {
   readonly projects = input<readonly string[]>([]);
   readonly options = input.required<GraphOptions>();
 
-  private readonly http = inject(HttpClient);
-  private readonly projectLookup = inject(ProjectLookupService);
+  private readonly client = inject(FocusGraphService);
   private readonly locale = inject(LOCALE_ID);
   private readonly tabs = inject(StudioTabStateService);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -59,8 +58,8 @@ export class FocusGraphComponent {
   readonly metricOptions = Object.entries(GRAPH_METRICS);
   readonly enabledTypes = computed(() => new Set(this.options().types?.split(',') ?? []));
   readonly hasFilters = computed(() => {
-    const { types, kind, area, state, owner, from, until } = this.options();
-    return !!(types || kind || area || state || owner || from || until);
+    const { types, kind, area, state, owner, from, until, relations } = this.options();
+    return !!(types || kind || area || state || owner || from || until || relations);
   });
   readonly stateGroups = computed(() => ['document', 'card', 'goal'].map((type, index) => ({
     label: ['Document state', 'Card lane', 'Goal status'][index],
@@ -95,8 +94,7 @@ export class FocusGraphComponent {
         return;
       }
       this.loading.set(true);
-      const params = Object.fromEntries(graphQuery(options));
-      const sub = this.http.get<GraphNeighbourhood>(`/api/projects/${encodeURIComponent(project)}/focus-graph`, { params })
+      const sub = this.client.read(project, options)
         .subscribe({
           next: graph => {
             this.graph.set(graph);
@@ -164,7 +162,7 @@ export class FocusGraphComponent {
     if (this.focus()?.id === id && !this.error()) return;
     this.refocus.set(true);
     this.zoom.set(1);
-    this.update({ ...this.options(), focus: id, expand: undefined, page: undefined });
+    this.update({ ...this.options(), focus: id, relations: undefined, expand: undefined, page: undefined });
   }
 
   back(): void {
@@ -188,18 +186,9 @@ export class FocusGraphComponent {
     const project = this.projectName();
     if (node.type === 'group') {
       this.activate(node);
-    } else if (node.open && project) {
-      if (node.type === 'card' && node.state !== 'planned') {
-        this.tabs.open({ kind: 'task', taskKey: node.open });
-      } else if (node.type === 'outcome' || node.type === 'guardrail' || node.type === 'persona') {
-        const registered = this.projectLookup.allProjects().find(item => item.displayName === project);
-        this.tabs.open(node.type === 'persona'
-          ? { kind: 'team', personaId: node.open, workspaceId: registered?.workspaceId }
-          : { kind: 'team', personaId: `goals:${registered?.id ?? project}`, goalKey: node.open,
-            workspaceId: registered?.workspaceId });
-      } else {
-        this.tabs.open({ kind: 'workbench', projectName: project, workbenchId: node.open });
-      }
+    } else if (project) {
+      const target = this.client.target(project, node);
+      if (target) this.client.open(target);
     }
   }
 
@@ -249,10 +238,7 @@ export class FocusGraphComponent {
 
   typeLabel(node: GraphNode): string { return node.type === 'group' ? 'Card group' : GRAPH_TYPES[node.type]; }
 
-  stateLabel(node: GraphNode): string {
-    if (node.stateLabel) return node.stateLabel;
-    return node.type === 'card' && node.state ? laneName(node.state) : this.humanize(node.state ?? '');
-  }
+  readonly stateLabel = graphStateLabel;
 
   metricText(value: number, metric: GraphMetric): string {
     if (metric === 'cost') return new Intl.NumberFormat(this.locale,

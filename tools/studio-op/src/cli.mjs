@@ -1,20 +1,22 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { GLOBAL_OPTIONS, parseArgs, usage } from './args.mjs';
+import { GLOBAL_OPTIONS, parseArgs, required, usage } from './args.mjs';
 import { COMMANDS as EXISTING_COMMANDS } from './commands.mjs';
 import { workingSetCommands } from './working-set.mjs';
 import { docCommands } from './doc.mjs';
 import { goalCommands, withGoalLinks } from './goals.mjs';
 import { routingCommands } from './routing.mjs';
 import { roleCommands } from './roles.mjs';
-import { CredentialError, configDirectory, readCredential, refuseTokenCarriers } from './credential.mjs';
+import { personaCommands } from './personas.mjs';
+import { CredentialError, configDirectory, readCredential, readPersonaOwnerSession, refuseTokenCarriers } from './credential.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { Output } from './output.mjs';
 import { OperationError, StudioClient } from './studio.mjs';
 
 // AGT-4768: doc set keeps the AGT-4761 field changes and also takes --goal/--clear-goals.
-export const COMMANDS = { ...EXISTING_COMMANDS, ...workingSetCommands(EXISTING_COMMANDS), ...routingCommands, ...docCommands, ...roleCommands, ...goalCommands,
+export const COMMANDS = { ...EXISTING_COMMANDS, ...workingSetCommands(EXISTING_COMMANDS), ...routingCommands,
+  ...docCommands, ...roleCommands, ...goalCommands, ...personaCommands,
   'doc set': withGoalLinks(docCommands['doc set']) };
 
 export const VERSION = '1.0.0';
@@ -23,7 +25,8 @@ export const DEFAULT_URL = 'http://127.0.0.1:5031';
 const CONFIG_KEYS = new Set(['url', 'credential', 'clientId', 'hardwareDeviceKeys', 'tokenFile']);
 const GROUPS = { auth: ['status'], deploy: ['plan'], doc: ['new', 'publish', 'set', 'move', 'list', 'show', 'board'], goal: ['new', 'list', 'show', 'set', 'move', 'continue'], host: ['drain', 'status', 'resume', 'set', 'reprobe'], log: ['append'], magazine: ['publish'], 'post-merge': ['lift-stop', 'run-again'], prompt: ['append'],
   routing: ['drill', 'set-step', 'receipt', 'apply', 'extend', 'undo', 'changes', 'prefer'],
-  role: ['list', 'activate', 'pause', 'resume', 'deactivate', 'set'] };
+  role: ['list', 'activate', 'pause', 'resume', 'deactivate', 'set'],
+  persona: ['list', 'show', 'create', 'rename', 'pause', 'resume', 'retire', 'memory', 'decisions', 'log'] };
 
 /** Options that may stand before the command name: the global options and --version. */
 const LEADING_OPTIONS = { ...GLOBAL_OPTIONS, version: 'boolean' };
@@ -53,9 +56,11 @@ function commandOf(argv) {
 }
 
 function commandName(argv) {
-  const [first, second] = argv;
+  const [first, second, third] = argv;
   if (!first || first.startsWith('--')) return { name: null, rest: argv };
   if (GROUPS[first]) {
+    if (first === 'persona' && second === 'memory' && ['forget', 'promote'].includes(third))
+      return { name: `persona memory ${third}`, rest: argv.slice(3) };
     if (GROUPS[first].includes(second)) return { name: `${first} ${second}`, rest: argv.slice(2) };
     if (first === 'log' || (first === 'routing' && (!second || second.startsWith('--'))))
       return { name: first, rest: argv.slice(1) };
@@ -152,10 +157,13 @@ export async function main(argv, { env = process.env, home = os.homedir(), stdou
     if (envToken) output.protect(envToken);
     if (envToken !== undefined && (!envToken.trim() || /\s/.test(envToken.trim())))
       throw new CredentialError('token-environment-invalid', 'The token environment variable must hold one nonempty token.');
-    const credential = command.anonymous ? null : options.tokenFile
+    const credential = options.ownerSessionFile !== undefined
+      ? readPersonaOwnerSession(home, required(options, 'ownerSessionFile', 'owner-session-file'))
+      : command.anonymous ? null : options.tokenFile
       ? readCredential({ home, config })
       : envToken ? { token: envToken.trim(), kind: 'api-token', name: 'environment' } : readCredential({ home, config });
     if (credential) output.protect(credential.token);
+    if (credential?.csrf) output.protect(credential.csrf);
     // A credential is sent only to the origin it belongs to: the one login recorded beside the session, else the config
     // url. --url and STUDIO_OP_URL may only repeat it. Login records its origin, so it signs in only to the config url.
     const configuredOrigin = originOf(config.url ?? DEFAULT_URL);

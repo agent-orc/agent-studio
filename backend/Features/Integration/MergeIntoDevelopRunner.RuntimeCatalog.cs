@@ -1,7 +1,11 @@
+using AgentStudio.CliHosting.RuntimeAssets;
+
 namespace AgentStudio.Integration;
 
 public sealed partial class MergeIntoDevelopRunner
 {
+    internal const string RuntimeCompatibilityBlockerType = "runtime-compatibility";
+
     private MergeIntoIntegrationResult WaitForRuntimeCatalog(string repoRoot,
         IReadOnlyDictionary<string, string> anchors, RemoteDeliveryIntegrationRequest request,
         string status, string? detail)
@@ -30,6 +34,8 @@ public sealed partial class MergeIntoDevelopRunner
             Status = PipelineStepStatus.Pending,
             Verdict = RuntimeAssetPublicationPolicy.CatalogWaiting,
             Reason = reason,
+            VerdictSummary = detail,
+            RuntimeCompatibilityStatus = status,
             StartedAt = prior?.StartedAt ?? now,
             CompletedAt = now,
             Attempt = record.Attempt,
@@ -40,6 +46,66 @@ public sealed partial class MergeIntoDevelopRunner
         WriteRuntimeCatalogStep(request, wait);
         return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.RuntimeCatalogWaiting, error: reason);
     }
+
+    internal bool ShouldDeferMissingCatalogPush(PipelineStepExecution? push, PipelineStepExecution merge,
+        DateTime nowUtc)
+        => push is { Verdict: RuntimeAssetPublicationPolicy.EvidenceUnavailable, CompletedAt: { } failedAt }
+            && merge.CompletedAt <= failedAt
+            && nowUtc < failedAt + MonolithTransitionAdapter.MissingRuntimeCatalogRetryDelay(
+                push.MissingRuntimeCatalogAttempts ?? 1)
+            && !_git.RuntimeCatalogFileExists();
+
+    internal static ParkedBlockerStatus? ReadRuntimePublicationBlocker(PipelineExecutionLog pipeline,
+        string folder, string lane, DateTime nowUtc)
+    {
+        var record = pipeline.Read(folder);
+        var push = record?.Steps.LastOrDefault(step => step.StepId == PipelineCatalogue.MergeIntoDevelopPushStepId);
+        if (push?.StartedAt is not { } since) return null;
+
+        string? status;
+        if (push.Verdict == RuntimeAssetPublicationPolicy.CatalogWaiting)
+        {
+            if (ReadRuntimeCatalogWait(record, ReviewSubjectStore.Read(folder)?.ResultSha) is null) return null;
+            status = push.RuntimeCompatibilityStatus
+                ?? (push.Reason?.StartsWith(
+                    $"Waiting for the runtime catalog ({RuntimeAssetPublicationPolicy.EvidenceChanged}).", StringComparison.Ordinal) == true
+                    ? RuntimeAssetPublicationPolicy.EvidenceChanged : RuntimeAssetPublicationPolicy.EvidenceUnavailable);
+        }
+        else
+        {
+            var merge = record?.Steps.LastOrDefault(step => step.StepId == PipelineCatalogue.MergeIntoDevelopStepId);
+            if (push.Status != PipelineStepStatus.Failed || merge?.StartedAt > push.CompletedAt) return null;
+            status = push.Verdict;
+        }
+
+        if (!IsRuntimePublicationBlocker(status) || status is null) return null;
+        var detail = push.VerdictSummary ?? push.Reason;
+        foreach (var prefix in new[] { $"Waiting for the runtime catalog ({status}). ", $"Publication failed ({status}); " })
+        {
+            if (detail?.StartsWith(prefix, StringComparison.Ordinal) == true)
+                detail = detail[prefix.Length..];
+        }
+        var line = detail?.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .FirstOrDefault();
+        return new ParkedBlockerStatus(
+            RuntimeCompatibilityBlockerType, "runtime-compatibility-evidence",
+            "The deployed readers must resolve in the runtime catalog and accept the delivery.",
+            since, (long)Math.Max(0, (nowUtc - since).TotalSeconds),
+            line is null ? status : $"{status}: {line}", ParkedBlockerStatuses.Blocked,
+            push.CompletedAt, line ?? "Runtime compatibility verification held publication.")
+        {
+            Lane = lane,
+            Cause = "integration-publication-held",
+            CauseDetail = status,
+        };
+    }
+
+    private static bool IsRuntimePublicationBlocker(string? status)
+        => status is RuntimeAssetPublicationPolicy.EvidenceUnavailable or RuntimeAssetPublicationPolicy.EvidenceChanged
+            or RuntimeAssetPublicationResult.IncompatibleStatus;
+
+    private void RefreshRuntimePublicationBlocker(string folder)
+        => _taskScanner?.InvalidateCache(changedPath: Path.Combine(folder, PipelineExecutionLog.FileName));
 
     internal async Task<MergeIntoIntegrationResult?> CheckRuntimeCatalogWaitAsync(
         RemoteDeliveryIntegrationRequest request, bool operatorRetry)
@@ -87,6 +153,7 @@ public sealed partial class MergeIntoDevelopRunner
         if (ReadRuntimeCatalogWait(_pipelineLog.Read(request.JobFolderPath), request.ReviewedResultSha)
             is not { } saved || saved.Verdict != step.Verdict || saved.Reason != step.Reason)
             throw new IOException("The runtime catalog wait could not be recorded.");
+        RefreshRuntimePublicationBlocker(request.JobFolderPath);
         RequestIntegrationProjectionRefresh(request.Project, "runtime-catalog-wait");
     }
 

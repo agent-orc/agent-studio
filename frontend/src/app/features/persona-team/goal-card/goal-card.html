@@ -10,6 +10,9 @@
     </div>
     <app-status-indicator class="goal__state" [tone]="stateTone()" [label]="stateLabel()" [testId]="'goal-state-' + item.key" />
   </header>
+  @if (showOpenGoal()) {
+    <button type="button" class="studio-button studio-button--ghost" (click)="openGoal.emit(item.key)">Open goal</button>
+  }
   <button type="button" class="studio-button studio-button--ghost" (click)="showInGraph.emit(item.key)">
     Show in graph
   </button>

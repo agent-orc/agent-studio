@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 
@@ -45,7 +47,8 @@ public sealed class ProjectTokenReceiptReader
         string? JobId,
         TaskTokenSummary? Summary,
         TokenLedgerCollapseCount Collapsed,
-        bool Failed);
+        bool Failed,
+        string? SummaryDigest = null);
 
     public ProjectTokenReceiptReadResult Read(string watchPath)
     {
@@ -65,17 +68,10 @@ public sealed class ProjectTokenReceiptReader
         var failed = 0;
         var collapsed = TokenLedgerCollapseCount.None;
 
-        var visited = new HashSet<string>(_parsed.Comparer);
         try
         {
-            foreach (var folder in EnumerateTaskFolders(watchPath))
+            foreach (var receipt in ReadReceipts(watchPath))
             {
-                var path = Path.Combine(folder, "task.json");
-                var file = new FileInfo(path);
-                if (!file.Exists) continue;
-                visited.Add(path);
-
-                var receipt = ReadReceipt(path, folder, file);
                 if (receipt.Failed)
                 {
                     failed++;
@@ -103,6 +99,38 @@ public sealed class ProjectTokenReceiptReader
                 CollapsedDuplicates: collapsed);
         }
 
+        var warning = failed > 0
+            ? $"Token receipts for {failed} task{(failed == 1 ? "" : "s")} could not be read. Values may be incomplete."
+            : null;
+        return new ProjectTokenReceiptReadResult(entries, summaries, true, failed, warning, collapsed);
+    }
+
+    internal (string JobId, string Digest)[] ReadCostVersion(string watchPath)
+    {
+        if (!Directory.Exists(watchPath)) return [];
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var version = new List<(string, string)>();
+        foreach (var receipt in ReadReceipts(watchPath))
+        {
+            if (receipt.Failed) throw new IOException("A task receipt could not be read.");
+            if (seen.Add(receipt.JobId!) && receipt.SummaryDigest is { } digest)
+                version.Add((receipt.JobId!, digest));
+        }
+        return version.ToArray();
+    }
+
+    private IEnumerable<ParsedReceipt> ReadReceipts(string watchPath)
+    {
+        var visited = new HashSet<string>(_parsed.Comparer);
+        foreach (var folder in EnumerateTaskFolders(watchPath))
+        {
+            var path = Path.Combine(folder, "task.json");
+            var file = new FileInfo(path);
+            if (!file.Exists) continue;
+            visited.Add(path);
+            yield return ReadReceipt(path, folder, file);
+        }
+
         // Forget folders of this project that are gone, so the memo cannot grow
         // with history. Other projects' entries live under other prefixes.
         var prefix = Path.TrimEndingDirectorySeparator(watchPath) + Path.DirectorySeparatorChar;
@@ -112,11 +140,6 @@ public sealed class ProjectTokenReceiptReader
                 && !visited.Contains(path))
                 _parsed.TryRemove(path, out _);
         }
-
-        var warning = failed > 0
-            ? $"Token receipts for {failed} task{(failed == 1 ? "" : "s")} could not be read. Values may be incomplete."
-            : null;
-        return new ProjectTokenReceiptReadResult(entries, summaries, true, failed, warning, collapsed);
     }
 
     private ParsedReceipt ReadReceipt(string path, string folder, FileInfo file)
@@ -156,7 +179,8 @@ public sealed class ProjectTokenReceiptReader
                 return new ParsedReceipt(length, writeUtc, jobId, null, TokenLedgerCollapseCount.None, Failed: true);
 
             var normalized = NormalizeSummary(summary, out var taskCollapsed);
-            return new ParsedReceipt(length, writeUtc, jobId, normalized, taskCollapsed, Failed: false);
+            var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(tokenSummaryElement.GetRawText())));
+            return new ParsedReceipt(length, writeUtc, jobId, normalized, taskCollapsed, Failed: false, digest);
         }
         catch (Exception)
         {

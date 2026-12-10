@@ -1,0 +1,7 @@
+@mixin tones {
+  [data-type='outcome'], [data-type='guardrail'] { --node-ink: var(--studio-accent-success-strong); }
+  [data-type='document'] { --node-ink: var(--studio-accent-3-strong); }
+  [data-type='decision'] { --node-ink: var(--studio-accent-strong); }
+  [data-type='persona'] { --node-ink: var(--studio-accent-4-strong); }
+  [data-type='report'] { --node-ink: var(--studio-accent-3-strong); }
+}

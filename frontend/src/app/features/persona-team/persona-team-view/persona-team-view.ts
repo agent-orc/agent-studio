@@ -1,3 +1,4 @@
+import { RelatedLayoutComponent } from '../../focus-graph/related-layout/related-layout';
 import { DatePipe, DecimalPipe, KeyValuePipe, NgTemplateOutlet } from '@angular/common';
 import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -40,7 +41,7 @@ export class PersonaStatsTemplateDirective {
 }
 
 @Component({ selector: 'app-persona-team-view', standalone: true,
-  imports: [AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent, PersonaReportContentComponent, AgentRoleCatalogueComponent, PersonaInstructionsComponent, GoalsViewComponent, PersonaMemoryComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
+  imports: [RelatedLayoutComponent, AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent, PersonaReportContentComponent, AgentRoleCatalogueComponent, PersonaInstructionsComponent, GoalsViewComponent, PersonaMemoryComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class PersonaTeamViewComponent {
   readonly dispatchRoute = dispatchRoute;
@@ -54,6 +55,7 @@ export class PersonaTeamViewComponent {
   });
   readonly selectedWorkspaces = computed(() => this.workspaces().filter(w => w.id === this.workspaceId()));
   readonly personaId = input<string | null>(null);
+  readonly reportId = input<string>();
   readonly goalKey = input<string | null>(null);
   readonly requestedWorkspaceId = input<string>();
   readonly issueId = input<string>();
@@ -146,7 +148,13 @@ export class PersonaTeamViewComponent {
         ?? cards[0].entry.activation?.descriptor?.title ?? this.roleLabel(role),
     }));
   });
+  readonly relationProjects = computed(() => {
+    const place = this.current()?.activation?.place;
+    return this.guardianProjects().filter(project => !project.archived
+      && (place?.kind !== 'project' || project.id === place.id)).map(project => project.displayName);
+  });
   constructor() {
+    effect(() => { if (this.reportId()) this.tab.set('reports'); });
     effect(() => {
       const workspaces = this.workspaces();
       const requested = this.requestedWorkspaceId();

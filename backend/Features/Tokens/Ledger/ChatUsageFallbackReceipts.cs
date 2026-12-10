@@ -15,7 +15,7 @@ internal static class ChatUsageFallbackReceipts
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    private static string DirectoryFor(string root, string project)
+    internal static string DirectoryFor(string root, string project)
     {
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(project)));
         return Path.Combine(root, "chat-usage-fallback", key);

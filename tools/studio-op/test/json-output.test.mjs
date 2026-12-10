@@ -19,6 +19,7 @@ import { routingStudio } from './routing-studio.mjs';
 import { card, fakeToken, reviewProjection, startFakeStudio } from './fake-studio.mjs';
 import { dossierRoutes } from './dossier-fake.mjs';
 import { roleRoutes } from './roles-studio.mjs';
+import { personaStudio } from './personas-studio.mjs';
 
 const bin = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'studio-op.mjs');
 const RUNNER = 'runner_0123456789abcdef0123456789abcdef';
@@ -185,6 +186,20 @@ function cases({ prompt, file, article: articleFile }) {
       const args = ['cost-controller', ...(command === 'set' ? ['signalThreshold=35'] : [])];
       return [`role ${command}`, { studio: 'fake', success: [...args, '--wait'], failure: args }];
     })),
+    ...Object.fromEntries(Object.entries({
+      list: ['--project', 'Agent Studio'],
+      show: ['@quality-agt'],
+      create: ['--role', 'quality-lead', '--project', 'Website'],
+      rename: ['@quality-agt', '--name', 'Quality lead'],
+      pause: ['@quality-agt'],
+      resume: ['@quality-agt'],
+      retire: ['@quality-agt'],
+      memory: ['@quality-agt'],
+      'memory forget': ['@quality-agt', 'N-1', '--reason', 'Superseded'],
+      'memory promote': ['@quality-agt', 'N-2'],
+      decisions: ['@quality-agt'],
+      log: ['@quality-agt'],
+    }).map(([command, success]) => [`persona ${command}`, { studio: 'persona', success, failure: ['--frobnicate'] }])),
     'post-merge lift-stop': { studio: 'fake', success: ['--project', 'Demo App', '--reason', 'Envelope gone on the host', '--approval', 'approval-1'], failure: ['--project', 'Demo App', '--reason', 'Envelope gone on the host'] },
     'post-merge run-again': { studio: 'fake', success: ['--project', 'Demo App', '--reason', 'Measure again'], failure: ['--project', 'Demo App'] },
     preflight: { studio: 'fake', success: ['restart'], failure: ['reboot'] },
@@ -247,6 +262,7 @@ function cases({ prompt, file, article: articleFile }) {
 test('every command prints exactly one JSON document on its success and failure path', { timeout: 120_000 }, async t => {
   const board = await boardStudio(t);
   const routing = await routingStudio(t);
+  const persona = await personaStudio(t);
   const studio = await startFakeStudio({
     cards: {
       'DEMO-1': { card: card('DEMO-1'), projection: reviewProjection() },
@@ -278,6 +294,7 @@ test('every command prints exactly one JSON document on its success and failure 
     if (row.studio === 'board') return board.run(argv);
     if (row.studio === 'routing') return routing.run(argv);
     if (row.studio === 'fake') return inProcess(argv, fake);
+    if (row.studio === 'persona') return persona.run(argv.slice(1));
     if (row.studio === 'drill') {
       const answer = args === row.failure && row.failing ? { ...drill, passed: false } : drill;
       t.mock.method(globalThis, 'fetch', async () => Response.json(answer));

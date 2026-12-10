@@ -10,6 +10,8 @@ public partial class GitService
     internal Task<string?> ReadRuntimeCatalogRefusalAsync(CancellationToken ct)
         => _runtimeAssetPublication.ReadCatalogRefusalAsync(ct);
 
+    internal bool RuntimeCatalogFileExists() => _runtimeAssetPublication.CatalogFileExists();
+
     internal Task<RuntimeAssetPublicationResult> VerifyRuntimeAssetPublicationAsync(string root, string branch,
         string? target, string candidate, CancellationToken ct)
         => _runtimeAssetPublication.VerifyAsync((args, token) => ReadPublicationGitAsync(root, args, token),

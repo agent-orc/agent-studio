@@ -903,12 +903,46 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
         Assert.Equal(MergeIntoIntegrationOutcome.RuntimeCatalogWaiting, result.Outcome);
         Assert.Null(result.FailureCode);
         Assert.Contains("runtime-compatibility-unavailable", result.Error);
+        Assert.Equal("runtime-compatibility-unavailable: Set an absolute runtime compatibility artifact directory.",
+            stack.Scanner.FindJob(request.JobId, _watchPath)?.ParkedBlocker?.Reason);
         Assert.Contains("was released", result.Error);
         Assert.Equal(PipelineStepStatus.Pending, MergeStep(stack, folder).Status);
         Assert.Null(IntegrationGateJournal.Read(folder));
         Assert.Equal(originalBase, Line());
         Assert.Equal(originalBase, Git(_origin, "rev-parse", "develop"));
         await AssertNextMergeEntersAsync(originalBase);
+    }
+
+    [Fact]
+    public async Task DeferredPushWithoutCatalog_ProjectsBlockerAndBacksOff()
+    {
+        var stack = Build(false);
+        const string jobId = "deferred-catalog";
+        var folder = SeedDelivery(stack, jobId, TaskStates.Completed, runtimeAsset: true);
+        var merge = await stack.Runner.RunAsync(Project, jobId, folder, _repo, "develop", CancellationToken.None);
+        Assert.True(merge.Outcome.IsSuccessfulIntegration(), merge.Error);
+        var push = await stack.Runner.PushIntegrationBranchAsync(Project, jobId, folder, _repo, "develop",
+            approvedSha: Line());
+        Assert.Equal("runtime-compatibility-unavailable", push.Status);
+        var blocker = Assert.IsType<ParkedBlockerStatus>(stack.Scanner.FindJob(jobId, _watchPath)?.ParkedBlocker);
+        Assert.Equal("runtime-compatibility", blocker.BlockerType);
+        Assert.Equal("runtime-compatibility-unavailable: Set an absolute runtime compatibility artifact directory.", blocker.Reason);
+
+        var step = Assert.Single(stack.Pipeline.Read(folder)!.Steps,
+            item => item.StepId == PipelineCatalogue.MergeIntoDevelopPushStepId);
+        var failedAt = step.CompletedAt!.Value;
+        Assert.Equal(1, step.MissingRuntimeCatalogAttempts);
+        var clock = new FakeTimeProvider(new DateTimeOffset(failedAt));
+        var backstop = new IntegrationPushBackstopHostedService(stack.Scanner, stack.Settings, stack.Pipeline, stack.Runner,
+            new ConfigurationBuilder().Build(), NullLogger<IntegrationPushBackstopHostedService>.Instance,
+            timeProvider: clock);
+        Assert.Equal(0, await backstop.RunOnceAsync());
+        Assert.Equal(step, stack.Pipeline.Read(folder)!.Steps.Single(item => item.StepId == step.StepId));
+        Assert.False(stack.Runner.ShouldDeferMissingCatalogPush(step, MergeStep(stack, folder), failedAt.AddSeconds(30)));
+        Assert.True(stack.Runner.ShouldDeferMissingCatalogPush(step with { MissingRuntimeCatalogAttempts = 6 },
+            MergeStep(stack, folder), failedAt.AddMinutes(9)));
+        Assert.False(stack.Runner.ShouldDeferMissingCatalogPush(step with { MissingRuntimeCatalogAttempts = 6 },
+            MergeStep(stack, folder), failedAt.AddMinutes(10)));
     }
 
     [Theory]
@@ -1171,6 +1205,7 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
 
         Assert.True(published.Outcome.IsSuccessfulIntegration(), published.Error);
         Assert.Equal(published.MergedSha, Git(_origin, "rev-parse", "develop"));
+        Assert.Null(stack.Scanner.FindJob(request.JobId, _watchPath)?.ParkedBlocker);
         Assert.Null(IntegrationGateJournal.Read(folder));
     }
 
@@ -1422,16 +1457,17 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
             ["TaskRepository"] = _root,
         }).Build();
 
+        var pipeline = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
         var scanner = new TaskScannerService(
             configuration,
             NullLogger<TaskScannerService>.Instance,
-            new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, configuration));
+            new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, configuration),
+            pipelineLog: pipeline);
         var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, configuration);
         settings.SetIntegrationBranch(Project, "develop");
         settings.SetAutoPushStrategy(Project, AutoPushStrategies.Never);
         settings.SetBuildProfile(Project, new BuildProfile { BuildCmds = ["cd ."] });
         var git = new GitService(NullLogger<GitService>.Instance, scanner, configuration, runtimeAssetPublication: publication);
-        var pipeline = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
         var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
         var integration = new TaskIntegrationStatusService(
             git, settings, pipeline, NullLogger<TaskIntegrationStatusService>.Instance);

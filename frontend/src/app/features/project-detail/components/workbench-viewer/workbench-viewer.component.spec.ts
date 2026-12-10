@@ -46,10 +46,10 @@ const DOCUMENT: WorkbenchDocument = {
 };
 
 /**
- * The page header reads the product state of the open Dossier once
- * (AGT-4785); answer it so `verify()` still proves no other request is open.
+ * Answer the independent product-state and graph reads so `verify()`
+ * still checks that there are no outstanding requests.
  */
-function answerProductState(http: HttpTestingController, fixture: ComponentFixture<WorkbenchViewerComponent>) {
+function answerDocumentContext(http: HttpTestingController, fixture: ComponentFixture<WorkbenchViewerComponent>) {
   const request = http.expectOne(candidate => candidate.url === '/api/product-state');
   expect([request.request.params.get('project'), request.request.params.get('documents')])
     .toEqual(['Demo', DOCUMENT.workbench.id]);
@@ -62,6 +62,11 @@ function answerProductState(http: HttpTestingController, fixture: ComponentFixtu
   fixture.detectChanges();
   expect(fixture.nativeElement.querySelector('[data-testid="workbench-viewer-product-state"]')?.textContent?.trim())
     .toBe('On develop');
+  for (const graph of http.match(candidate => candidate.url === '/api/projects/Demo/focus-graph')) {
+    expect(graph.request.params.get('focus')).toBe(`document:${DOCUMENT.workbench.id}`);
+    expect(graph.request.params.get('depth')).toBe('1');
+    if (!graph.cancelled) graph.flush({ project: 'Demo', nodes: [], edges: [], lineage: [] });
+  }
 }
 
 describe('WorkbenchViewerComponent', () => {
@@ -432,7 +437,7 @@ describe('WorkbenchViewerComponent', () => {
     expect(fixture.componentInstance.document()?.workbench.summary).toBe(
       'Updated through the live viewer path.',
     );
-    answerProductState(http, fixture);
+    answerDocumentContext(http, fixture);
     http.verify();
   });
 
@@ -488,7 +493,7 @@ describe('WorkbenchViewerComponent', () => {
     expect(fixture.nativeElement.querySelector('[data-testid="workbench-documentation-confirm"]')).toBeNull();
     expect(fixture.nativeElement.querySelector('[data-testid="workbench-documentation-blocked"]')?.textContent)
       .toContain('Still open: AGT-3');
-    answerProductState(http, fixture);
+    answerDocumentContext(http, fixture);
     http.verify();
   });
 
@@ -654,7 +659,7 @@ describe('WorkbenchViewerComponent', () => {
 
     expect(fixture.nativeElement.querySelector('[data-testid="workbench-documentation-ready"]')).toBeNull();
     expect(fixture.nativeElement.querySelector('.decision-panel__stage')?.textContent).toContain('Documented');
-    answerProductState(http, fixture);
+    answerDocumentContext(http, fixture);
     http.verify();
   });
 

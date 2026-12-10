@@ -609,6 +609,7 @@
 /api/workspaces/{id}/personas/instances/{instanceId}/log	free	-	-	-
 /api/workspaces/{id}/personas/instances/{instanceId}/log/verify	free	-	-	-
 /api/workspaces/{id}/personas/instances/{instanceId}/notes	free	-	-	-
+/api/workspaces/{id}/personas/instances/{instanceId}/series	free	-	-	-
 /api/workspaces/{id}/personas/items	free	-	-	-
 /api/workspaces/{id}/personas/items/{itemId}	free	-	-	-
 /api/workspaces/{id}/personas/manager-actions	free	-	-	-

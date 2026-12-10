@@ -33,6 +33,7 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
     Func<CancellationToken, Task<RuntimeReaderCohort>> observe, Assembly probeHost)
 {
     private const int ReceiptVersion = 2;
+    private const string CatalogFileName = "catalog.json";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private sealed record Artifact(string Role, string Release, string Revision, string? Integrity,
         string Archive, string Sha256, string EntryPoint);
@@ -122,6 +123,9 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
         budget.CancelAfter(TimeSpan.FromSeconds(15));
         try
         {
+            var path = RequireCatalogPath();
+            if (!File.Exists(path))
+                return $"No readable runtime compatibility catalog exists at '{path}'.";
             await ResolveAsync(budget.Token);
             return null;
         }
@@ -136,6 +140,10 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
         }
     }
 
+    public bool CatalogFileExists()
+        => artifactRoot is not null && Path.IsPathFullyQualified(artifactRoot)
+            && File.Exists(Path.Combine(artifactRoot, CatalogFileName));
+
     public async Task<(bool Readable, bool[] Resolved)> InspectCatalogAsync(
         IReadOnlyList<RuntimeReaderIdentity> readers, CancellationToken ct)
     {
@@ -143,7 +151,7 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
         budget.CancelAfter(TimeSpan.FromSeconds(15));
         try
         {
-            var catalog = await ReadCatalogAsync(budget.Token);
+            var catalog = await ReadCatalogAsync(RequireCatalogPath(), budget.Token);
             return (true, readers.Select(reader => HasReleaseIdentity(reader)
                 && Matches(catalog, reader).Take(2).Count() == 1).ToArray());
         }
@@ -160,10 +168,11 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
 
     private async Task<Reader[]> ResolveAsync(CancellationToken ct)
     {
+        var catalogPath = RequireCatalogPath();
         var observed = await observe(ct);
         if (!observed.Readers.Any(reader => reader.Role == RuntimeReaderRoles.Studio))
             throw new InvalidDataException("Active Studio identity is unavailable.");
-        var catalog = await ReadCatalogAsync(ct);
+        var catalog = await ReadCatalogAsync(catalogPath, ct);
         var resolved = new List<Reader>();
         foreach (var reader in observed.Readers.OrderBy(reader => reader.Role, StringComparer.Ordinal)
                      .ThenBy(reader => reader.Instance, StringComparer.Ordinal))
@@ -179,11 +188,16 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
         return resolved.ToArray();
     }
 
-    private async Task<Artifact[]> ReadCatalogAsync(CancellationToken ct)
+    private string RequireCatalogPath()
     {
         if (artifactRoot is null || !Path.IsPathFullyQualified(artifactRoot))
             throw new InvalidDataException("Set an absolute runtime compatibility artifact directory.");
-        await using var catalogFile = File.OpenRead(Path.Combine(artifactRoot, "catalog.json"));
+        return Path.Combine(artifactRoot, CatalogFileName);
+    }
+
+    private static async Task<Artifact[]> ReadCatalogAsync(string path, CancellationToken ct)
+    {
+        await using var catalogFile = File.OpenRead(path);
         var catalog = await JsonSerializer.DeserializeAsync<Artifact[]>(catalogFile, Json, ct)
             ?? throw new InvalidDataException("Runtime compatibility artifact catalog is empty.");
         // Deserialization admits null rows and missing members; malformed evidence is unavailable evidence.

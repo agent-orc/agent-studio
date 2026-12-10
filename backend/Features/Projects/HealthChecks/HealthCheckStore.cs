@@ -130,16 +130,39 @@ public sealed class HealthCheckStore(IConfiguration configuration)
 
     /// <summary>Raw samples with <c>At</c> after <paramref name="since"/>, oldest first.</summary>
     public IReadOnlyList<HealthSample> Samples(string project, string environmentId, string checkId,
-        DateTimeOffset since)
+        DateTimeOffset since) => ReadSamples(project, environmentId, checkId, since, DateTimeOffset.MaxValue, false);
+
+    internal (IReadOnlyList<HealthSample> Raw, IReadOnlyList<HealthHourlyAggregate> Hourly) ReadHistory(
+        string project, string environmentId, string checkId, DateTimeOffset from, DateTimeOffset to)
+    {
+        lock (_gate)
+        {
+            var directory = RawDirectory(project, environmentId, checkId);
+            var rawDays = Directory.Exists(directory)
+                ? RawDays(directory).Select(item => item.Day).ToHashSet() : [];
+            var raw = ReadSamples(project, environmentId, checkId, from, to, includeFrom: true);
+            // Aggregates overlap with raw data until the completed day is pruned.
+            var hourly = Hourly(project, environmentId, checkId)
+                .Where(hour => hour.Hour >= from && hour.Hour <= to &&
+                    !rawDays.Contains(DateOnly.FromDateTime(hour.Hour.UtcDateTime))).ToArray();
+            return (raw, hourly);
+        }
+    }
+
+    private IReadOnlyList<HealthSample> ReadSamples(string project, string environmentId, string checkId,
+        DateTimeOffset from, DateTimeOffset to, bool includeFrom)
     {
         lock (_gate)
         {
             var directory = RawDirectory(project, environmentId, checkId);
             if (!Directory.Exists(directory)) return [];
-            var first = DateOnly.FromDateTime(since.UtcDateTime);
+            var first = DateOnly.FromDateTime(from.UtcDateTime);
+            var last = DateOnly.FromDateTime(to.UtcDateTime);
             var result = new List<HealthSample>();
-            foreach (var (day, file) in RawDays(directory).Where(item => item.Day >= first).OrderBy(item => item.Day))
-                result.AddRange(ReadCached<HealthSample>(file).Where(sample => sample.At > since));
+            foreach (var (day, file) in RawDays(directory).Where(item => item.Day >= first && item.Day <= last)
+                         .OrderBy(item => item.Day))
+                result.AddRange(ReadCached<HealthSample>(file).Where(sample =>
+                    (includeFrom ? sample.At >= from : sample.At > from) && sample.At <= to));
             return result;
         }
     }

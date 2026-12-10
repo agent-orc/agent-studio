@@ -42,7 +42,8 @@ public static class UsageCockpitEndpoints
             RemoteChatWorkBroker chatWork,
             LocalChatUsageTracker localChatWork,
             IConfiguration configuration, AgentStudio.Quota.WorkspaceQuotaService workspaceQuotas,
-            ModelSelectionLedger selectionLedger, ModelSelectionPolicyStore selectionPolicy) =>
+            ModelSelectionLedger selectionLedger, ModelSelectionPolicyStore selectionPolicy, TimeProvider clock,
+            UsageCostInputCache costCache) =>
         {
             var workspace = string.IsNullOrWhiteSpace(workspaceId)
                 ? workspaces.List().FirstOrDefault(item => item.IsDefault) ?? workspaces.List().FirstOrDefault()
@@ -57,7 +58,7 @@ public static class UsageCockpitEndpoints
                 && visibleProjects.Count == 0)
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
 
-            var now = DateTime.UtcNow;
+            var now = clock.GetUtcNow().UtcDateTime;
             var sourceStates = new Dictionary<string, UsageSourceState>(StringComparer.Ordinal);
             UsageCalendar calendar;
             try
@@ -88,8 +89,9 @@ public static class UsageCockpitEndpoints
             var canAssignUnattributed = workspace.IsDefault
                 && (human is null || ProjectAccessAuthorization.HasUnrestrictedProjectAccess(human.User));
             var costInputs = UsageCostInputReader.Read(allProjects, visibleProjects, ledger, bus,
-                scanner, configuration, calendar.WeekStartUtc, canAssignUnattributed);
-            var cost = UsageCockpitProjection.Cost(pricing, calendar, costInputs, DateTime.UtcNow);
+                scanner, configuration, calendar.WeekStartUtc, canAssignUnattributed,
+                costCache.ForWeek(workspace.Id, calendar.WeekStartUtc, now));
+            var cost = UsageCockpitProjection.Cost(pricing, calendar, costInputs, clock.GetUtcNow().UtcDateTime);
             var budget = (human is null || ProjectAccessAuthorization.HasUnrestrictedProjectAccess(human.User))
                 && workspaceQuotas.Limits(workspace.Id)?.WeeklyBudgetUsd is not null
                 ? workspaceQuotas.Snapshot(workspace.Id) : null;

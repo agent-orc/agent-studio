@@ -67,3 +67,5 @@
 .team-sheet-window dl { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(0, 2fr); gap: var(--studio-spacing-2) var(--studio-spacing-3); font-variant-numeric: tabular-nums; }
 .team-sheet-window dt { color: var(--studio-text-muted); }
 .team-sheet-window dd { margin: 0; }
+
+.report-selected { background: var(--studio-bg-selected); }
