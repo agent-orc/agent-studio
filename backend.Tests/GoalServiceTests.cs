@@ -158,7 +158,7 @@ public sealed class GoalServiceTests : IDisposable
     {
         var (goals, _, _) = Services();
 
-        Assert.Contains("not a persona", goals.Create("Project", new CreateGoalRequest
+        Assert.Contains("unavailable for this project", goals.Create("Project", new CreateGoalRequest
             { Type = "outcome", Title = "T", Owner = "nobody-known" }).Error);
         Assert.Contains("exactly one owner", goals.Create("Project", new CreateGoalRequest
             { Type = "outcome", Title = "T", Owner = "quality-lead", Contributors = ["quality-lead"] }).Error);
@@ -430,12 +430,11 @@ public sealed class GoalServiceTests : IDisposable
     }
 
     [Fact]
-    public void Goal_writes_need_the_operator_role_and_are_one_catalogued_operator_operation()
+    public void Operational_goal_writes_keep_the_catalogued_operator_operation()
     {
         foreach (var (method, route) in new[]
                  {
-                     ("POST", "/api/projects/{}/goals"), ("PUT", "/api/projects/{}/goals/{}"),
-                     ("POST", "/api/projects/{}/goals/{}/move"), ("POST", "/api/projects/{}/goals/{}/continue-as-guardrail"),
+                     ("POST", "/api/projects/{}/goals/{}/move"),
                      ("PUT", "/api/projects/{}/workbenches/{}/goals"),
                  })
             Assert.Equal(OperatorOperationIds.GoalChange, OperatorOperationCatalog.ResolveWrite(method, route)?.OperationId);

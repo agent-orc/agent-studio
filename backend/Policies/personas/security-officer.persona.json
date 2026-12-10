@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "security-officer",
-  "revision": "2026.12.3",
+  "revision": "2026.12.4",
   "places": ["workspace", "project"],
   "title": "Security officer",
   "aspect": "security",
@@ -35,6 +35,7 @@
     "observe",
     "persona.item.publish",
     "persona.report.publish",
+    "goal.draft",
     "persona.proposal.draft",
     "persona.decision.request"
   ],

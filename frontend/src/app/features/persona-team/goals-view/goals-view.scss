@@ -23,3 +23,15 @@
 @media (max-width: 900px) {
   .goals__lanes { grid-template-columns: minmax(0, 1fr); }
 }
+
+.goals__review, .goals__review label { display: grid; gap: var(--studio-spacing-2); }
+.goals__review input, .goals__review select {
+  min-width: 0;
+  padding: var(--studio-spacing-2);
+  border: 1px solid var(--studio-card-muted-border);
+  border-radius: var(--studio-deck-panel-radius);
+  background: var(--studio-card-muted-bg);
+  color: var(--studio-fg);
+  font: inherit;
+}
+.goals__review-actions { display: flex; flex-wrap: wrap; gap: var(--studio-spacing-2); }

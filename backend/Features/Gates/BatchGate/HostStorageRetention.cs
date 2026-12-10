@@ -228,7 +228,13 @@ public static partial class HostStorageRetention
             if (!File.Exists(file)) continue;
             if (store.ListIsolationFindings(manifest.Scope.Project).Any(finding =>
                     string.Equals(finding.EvidencePath, file, StringComparison.Ordinal))) continue;
-            try { File.Delete(file); removed++; log($"gate-evidence-retention deleted batch={manifest.BatchId}"); }
+            try
+            {
+                File.Delete(file);
+                store.RecordStorageChange();
+                removed++;
+                log($"gate-evidence-retention deleted batch={manifest.BatchId}");
+            }
             catch (IOException error) { log($"gate-evidence-retention kept batch={manifest.BatchId} error={error.Message}"); }
         }
         foreach (var task in tasks)

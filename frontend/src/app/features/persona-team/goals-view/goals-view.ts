@@ -1,17 +1,19 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, afterRenderEffect, computed, effect, ElementRef, inject, input, signal, untracked } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
+import { AuthService } from '../../../services/auth.service';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { GoalCardComponent } from '../goal-card/goal-card';
-import { GoalDocument, GoalList, sortGuardrails, sortOutcomes } from './goals.model';
+import { GoalDocument, GoalList, GoalView, sortGuardrails, sortOutcomes } from './goals.model';
 
 /**
- * Read-only Goals page of one project: Guardrails by rank beside Outcomes.
+ * Goals page of one project: Guardrails by rank beside Outcomes.
  * `projectId` may be a registry id, display name or short code; a project
  * missing from the workspace list still loads, the server resolves it.
  */
-@Component({ selector: 'app-goals-view', standalone: true, imports: [GoalCardComponent, LoadingSurfaceComponent],
+@Component({ selector: 'app-goals-view', standalone: true, imports: [GoalCardComponent, LoadingSurfaceComponent, NgTemplateOutlet],
   templateUrl: './goals-view.html', styleUrl: './goals-view.scss', changeDetection: ChangeDetectionStrategy.OnPush })
 export class GoalsViewComponent {
   readonly projectId = input.required<string>();
@@ -19,6 +21,12 @@ export class GoalsViewComponent {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly workspaces = input<readonly RegistryWorkspaceListItem[]>([]);
   private readonly http = inject(HttpClient);
+  private readonly auth = inject(AuthService);
+  readonly isOwner = computed(() => this.auth.status()?.user?.role === 'owner');
+  readonly reviewing = signal<string | null>(null);
+  readonly outcome = signal('adopted');
+  readonly saving = signal(false);
+  readonly decisionError = signal('');
   private readonly tabs = inject(StudioTabStateService);
   readonly list = signal<GoalList | null>(null);
   readonly loading = signal(false);
@@ -41,7 +49,10 @@ export class GoalsViewComponent {
         this.host.nativeElement.querySelector<HTMLElement>(`#goal-title-${CSS.escape(key)}`)?.focus();
       }
     });
-    effect(() => { const project = this.projectId(); untracked(() => this.load(project)); });
+    effect(() => {
+      const project = this.projectId();
+      untracked(() => { this.reviewing.set(null); this.load(project); });
+    });
   }
 
   load(project = this.projectId()): void {
@@ -59,6 +70,38 @@ export class GoalsViewComponent {
   showInGraph(key: string): void {
     this.tabs.open({ kind: 'graph', projectName: this.project()?.displayName ?? this.projectName(),
       options: { focus: `goal:${key}` } });
+  }
+
+  review(key: string | null): void {
+    this.reviewing.set(key);
+    this.outcome.set('adopted');
+    this.decisionError.set('');
+  }
+
+  decide(event: SubmitEvent, goal: GoalView): void {
+    event.preventDefault();
+    if (this.saving() || !this.isOwner() || !(event.target instanceof HTMLFormElement)) return;
+    const project = this.projectId();
+    const fields = Object.fromEntries(new FormData(event.target));
+    const body = { ...fields, expectedRevision: goal.revision,
+      ...(fields['rank'] ? { rank: Number(fields['rank']) } : {}) };
+    this.saving.set(true);
+    this.decisionError.set('');
+    this.http.post<{ goal: GoalView }>(
+      `/api/projects/${encodeURIComponent(project)}/goals/${goal.key}/draft-decision`, body,
+    ).subscribe({
+      next: result => {
+        this.saving.set(false);
+        if (this.projectId() !== project) return;
+        this.list.update(list => list && { ...list, items: list.items.map(item => item.key === goal.key ? result.goal : item) });
+        this.review(null);
+      },
+      error: response => {
+        this.saving.set(false);
+        if (this.projectId() !== project) return;
+        this.decisionError.set(response.error?.error ?? 'The draft decision could not be saved.');
+      },
+    });
   }
 
   openDocument(doc: GoalDocument): void {

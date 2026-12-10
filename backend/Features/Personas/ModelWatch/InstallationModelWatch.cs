@@ -46,7 +46,8 @@ public sealed class InstallationModelWatch(
             Charter = "Observe installation model routes, CLI releases and historical prices. Record evidence and propose changes.",
             Scope = new PersonaScopeV1(["*"], ["model.watch", "personas.budget"]),
             Attributes = role.Attributes with { Autonomy = PersonaAutonomy.Propose },
-            Operations = [.. role.Operations, OperatorOperationIds.PersonaProposalDraft],
+            Operations = [OperatorOperationIds.Observe, OperatorOperationIds.PersonaItemPublish,
+                OperatorOperationIds.PersonaReportPublish, OperatorOperationIds.PersonaProposalDraft],
             Budget = role.Budget with { TokensPerWeek = 180_000 },
         }, quality with
         {

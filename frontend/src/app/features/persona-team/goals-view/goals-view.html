@@ -26,7 +26,11 @@
           <p>Ordered by rank.</p>
         </header>
         @for (goal of guardrails(); track goal.key) {
-          <app-goal-card [goal]="goal" (openDocument)="openDocument($event)" (showInGraph)="showInGraph($event)" />
+          <app-goal-card [goal]="goal" (openDocument)="openDocument($event)" (showInGraph)="showInGraph($event)">
+            @if (isOwner() && goal.state === 'draft') {
+              <ng-container *ngTemplateOutlet="draftReview; context: { $implicit: goal }" />
+            }
+          </app-goal-card>
         } @empty { <p class="goals__empty">This project has no Guardrails yet.</p> }
       </section>
       <section class="goals__lane" aria-labelledby="goals-outcomes" data-testid="goals-lane-outcomes">
@@ -35,9 +39,47 @@
           <p>Ordered by key.</p>
         </header>
         @for (goal of outcomes(); track goal.key) {
-          <app-goal-card [goal]="goal" (openDocument)="openDocument($event)" (showInGraph)="showInGraph($event)" />
+          <app-goal-card [goal]="goal" (openDocument)="openDocument($event)" (showInGraph)="showInGraph($event)">
+            @if (isOwner() && goal.state === 'draft') {
+              <ng-container *ngTemplateOutlet="draftReview; context: { $implicit: goal }" />
+            }
+          </app-goal-card>
         } @empty { <p class="goals__empty">This project has no Outcomes yet.</p> }
       </section>
     </div>
   }
 </section>
+
+
+<ng-template #draftReview let-goal>
+  @if (reviewing() === goal.key) {
+    <form class="goals__review" (submit)="decide($event, goal)">
+      <label>Decision
+        <select name="outcome" [value]="outcome()" #choice (change)="outcome.set(choice.value)">
+          <option value="adopted">Adopt draft</option>
+          <option value="changed">Change and adopt draft</option>
+          <option value="rejected">Reject draft</option>
+        </select>
+      </label>
+      @if (outcome() === 'changed') {
+        <label>Title <input name="title" [value]="goal.title" required maxlength="200" /></label>
+        <label>Owner handle <input name="owner" [value]="goal.owner" required maxlength="64" /></label>
+        <label>Measure <input name="measure" [value]="goal.measure" required maxlength="500" /></label>
+        <label>Threshold <input name="threshold" [value]="goal.threshold?.value" required maxlength="500" /></label>
+      }
+      @if (goal.type === 'guardrail' && outcome() !== 'rejected') {
+        <label>Rank <input name="rank" type="number" min="1" max="999" required /></label>
+        <label>Check frequency <input name="checkFrequency" required maxlength="100" /></label>
+        <label>Consequence <input name="consequence" required maxlength="500" /></label>
+      }
+      <label>Reason <input name="reason" required maxlength="500" /></label>
+      @if (decisionError()) { <p role="alert">{{ decisionError() }}</p> }
+      <div class="goals__review-actions">
+        <button type="submit" class="studio-button studio-button--primary" [disabled]="saving()">Save decision</button>
+        <button type="button" class="studio-button studio-button--ghost" [disabled]="saving()" (click)="review(null)">Cancel</button>
+      </div>
+    </form>
+  } @else {
+    <button type="button" class="studio-button studio-button--secondary" [disabled]="saving()" (click)="review(goal.key)">Review draft</button>
+  }
+</ng-template>

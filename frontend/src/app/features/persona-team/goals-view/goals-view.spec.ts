@@ -1,7 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { signal, provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { AuthService } from '../../../services/auth.service';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { GoalsViewComponent } from './goals-view';
@@ -28,9 +29,10 @@ const workspaces = [{ id: 'ws', displayName: 'Workspace', projects: [{ id: 'PROJ
 
 describe('GoalsViewComponent', () => {
   const open = vi.fn();
-  function setup(projectId: string) {
+  function setup(projectId: string, role = 'operator') {
     TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(),
-      { provide: StudioTabStateService, useValue: { open } }] });
+      { provide: StudioTabStateService, useValue: { open } },
+      { provide: AuthService, useValue: { status: signal({ user: { role } }) } }] });
     const fixture = TestBed.createComponent(GoalsViewComponent);
     fixture.componentRef.setInput('projectId', projectId);
     fixture.componentRef.setInput('workspaces', workspaces);
@@ -86,6 +88,30 @@ describe('GoalsViewComponent', () => {
     await fixture.whenStable();
     expect(host.querySelector('[data-testid="goals-error"]')).toBeNull();
     expect(host.querySelectorAll('app-goal-card')).toHaveLength(4);
+    http.verify();
+  });
+
+  it('lets the Owner reject a Draft with a reason and the displayed revision', async () => {
+    const { fixture, http, host } = setup('PROJ-002', 'owner');
+    const draft = goal('AGT-G5', { state: 'draft', owner: '@quality-agt', ownerName: 'Quality · AGT' });
+    http.expectOne('/api/projects/PROJ-002/goals').flush({ ...list, items: [draft], count: 1 });
+    await fixture.whenStable();
+    const card = host.querySelector('[data-testid="goal-AGT-G5"]')!;
+    expect(card.querySelector('[data-testid="goal-owner"]')?.textContent).toBe('Quality · AGT');
+    (card.querySelector('button') as HTMLButtonElement).click();
+    await fixture.whenStable();
+    const select = card.querySelector('select')!;
+    select.value = 'rejected';
+    select.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    (card.querySelector('input[name="reason"]') as HTMLInputElement).value = 'The measure is already covered.';
+    card.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    const saved = http.expectOne('/api/projects/PROJ-002/goals/AGT-G5/draft-decision');
+    expect(saved.request.body).toEqual({ outcome: 'rejected', reason: 'The measure is already covered.', expectedRevision: 'r1' });
+    saved.flush({ goal: { ...draft, state: 'rejected' } });
+    await fixture.whenStable();
+    expect(card.querySelector('[data-testid="goal-state-AGT-G5"]')?.textContent).toContain('Rejected');
+    expect(card.querySelector('form')).toBeNull();
     http.verify();
   });
 });
