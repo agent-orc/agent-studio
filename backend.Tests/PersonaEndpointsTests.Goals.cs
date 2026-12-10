@@ -71,6 +71,9 @@ public sealed partial class PersonaEndpointsTests
 
         var response = new PersonaOccurrenceResponseV1([])
         {
+            Status = "watch", StatusReason = "Review churn needs attention.",
+            Figures = [new("Review rounds", 2, "rounds", "card:alpha-card"),
+                new("Draft goals", 1, "goals", "goals"), new("Test regressions", 0, "tests", "card:alpha-card")],
             GoalDraft = new(project.DisplayName, "Keep review churn low", "guardrail", "Review rounds per card", "At most two"),
             GoalReports = [new(legacyKey, oldGoal.State, "steady")],
         };

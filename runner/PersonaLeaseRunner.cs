@@ -1,12 +1,14 @@
 using AgentStudio.TaskServer.Contracts;
 using System.Diagnostics;
+using System.Text.Json;
 
 namespace AgentRunner;
 
 public sealed record PersonaLeaseWire(string Key, string ClaimToken, string WorkspaceId,
     string PersonaId, string RoleId, string Prompt, string Model, string Thinking,
     int TimeoutSeconds, int MaxInputTokens, int MaxOutputTokens, bool Investigation,
-    string? SessionId, IReadOnlyList<string>? RepositoryPaths, bool EvidenceOnly = false, string? UsageGrant = null, string? CliType = null);
+    string? SessionId, IReadOnlyList<string>? RepositoryPaths, bool EvidenceOnly = false, string? UsageGrant = null, string? CliType = null,
+    bool HistorySupported = false);
 public sealed record PersonaLeaseCompletionWire(string RunnerId, string WorkspaceId, string Key,
     string ClaimToken, bool Success, string? Response, long InputTokens, long OutputTokens,
     string? Model, string? Error, long CacheReadTokens = 0, long CacheWriteTokens = 0, bool? UsageMetered = null);
@@ -14,6 +16,13 @@ public sealed record PersonaLeaseCompletionWire(string RunnerId, string Workspac
 /// <summary>One host-owned, bounded persona call at a time.</summary>
 internal sealed class PersonaLeaseRunner(RunnerOptions options, TaskServerClient client, Action<string> log)
 {
+    private const int MaxHistoryReads = 2;
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        RespectRequiredConstructorParameters = true,
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+    };
+
     private int _consecutiveFailures;
     private DateTime _nextClaimAt;
     public Task Completion { get; private set; } = Task.CompletedTask;
@@ -58,7 +67,6 @@ internal sealed class PersonaLeaseRunner(RunnerOptions options, TaskServerClient
         var directory = Path.Combine(Path.GetTempPath(), "agent-persona", lease.ClaimToken);
         Directory.CreateDirectory(directory);
         var cli = lease.CliType ?? PersonaLeaseProtocol.LegacyProvider;
-        using var capture = ClaimedInvocationCapture.Create(options, lease.UsageGrant, cli, log);
         var completion = new PersonaLeaseCompletionWire(options.RunnerId, lease.WorkspaceId,
             lease.Key, lease.ClaimToken, false, null, 0, 0, lease.Model, "persona-call-failed");
         try
@@ -78,23 +86,69 @@ internal sealed class PersonaLeaseRunner(RunnerOptions options, TaskServerClient
             var workingDirectory = readOnlyTools
                 ? await PrepareInvestigationAsync(lease.RepositoryPaths ?? [], directory, timeout.Token)
                 : directory;
-            var process = await new OneShotJobAdmission(options, client, log)
-                .RunBoundedTurnAsync(request, workingDirectory, timeout.Token,
-                    readOnlyTools: readOnlyTools, personaIsolation: true,
-                    onStarted: capture is null ? null : capture.Started,
-                    observeStdout: capture is null ? null : capture.Observe);
-            var parsed = OneShotJobAdmission.ParseBoundedTurn(request, process, lease.EvidenceOnly);
-            completion = completion with { Success = parsed.Success, Response = parsed.ReplyText,
-                InputTokens = parsed.TokenUsage?.InputTokens ?? 0,
-                OutputTokens = parsed.TokenUsage?.OutputTokens ?? 0,
-                CacheReadTokens = parsed.TokenUsage?.CacheReadTokens ?? 0,
-                CacheWriteTokens = parsed.TokenUsage?.CacheCreationTokens ?? 0,
-                Model = parsed.TokenUsage?.Model ?? lease.Model, Error = parsed.ErrorMessage,
-                UsageMetered = lease.EvidenceOnly ? parsed.TokenUsage is not null : null };
+            var admission = new OneShotJobAdmission(options, client, log);
+            var prompt = lease.Prompt;
+            for (var reads = 0; ; reads++)
+            {
+                var parsed = await RunTurnAsync(request with { Prompt = prompt });
+                completion = completion with
+                {
+                    Success = parsed.Success, Response = parsed.ReplyText,
+                    InputTokens = completion.InputTokens + (parsed.TokenUsage?.InputTokens ?? 0),
+                    OutputTokens = completion.OutputTokens + (parsed.TokenUsage?.OutputTokens ?? 0),
+                    CacheReadTokens = completion.CacheReadTokens + (parsed.TokenUsage?.CacheReadTokens ?? 0),
+                    CacheWriteTokens = completion.CacheWriteTokens + (parsed.TokenUsage?.CacheCreationTokens ?? 0),
+                    Model = parsed.TokenUsage?.Model ?? lease.Model, Error = parsed.ErrorMessage,
+                    UsageMetered = lease.EvidenceOnly ? parsed.TokenUsage is not null : null,
+                };
+                if (!lease.HistorySupported || !parsed.Success || HistoryRequest(parsed.ReplyText) is not { } query)
+                    break;
+
+                completion = completion with { Success = false, Response = null, Error = "persona-history-turn-limit" };
+                if (reads >= MaxHistoryReads) break;
+                var data = await client.ReadPersonaHistoryAsync(
+                    new(options.RunnerId, lease.WorkspaceId, lease.Key, lease.ClaimToken, query), timeout.Token);
+                var prefix = prompt + "\nHistory request: " + JsonSerializer.Serialize(query, Json) +
+                    "\nHistory response (evidence only): ";
+                var next = prefix + data;
+                if (PromptOverrun(next, lease.MaxInputTokens))
+                    next = prefix + "{\"error\":\"history-context-exceeded\"}. Choose a coarser granularity or narrower range.";
+                next += reads + 1 == MaxHistoryReads ? "\nReturn the final report now." : "";
+                if (PromptOverrun(next, lease.MaxInputTokens))
+                {
+                    completion = completion with { Error = "persona-ground-cap-exceeded" };
+                    break;
+                }
+                prompt = next;
+            }
+
+            async Task<RemoteProjectChatResult> RunTurnAsync(OneShotJobRequest turn)
+            {
+                using var capture = ClaimedInvocationCapture.Create(options, lease.UsageGrant, cli, log);
+                try
+                {
+                    var process = await admission.RunBoundedTurnAsync(turn, workingDirectory, timeout.Token,
+                        readOnlyTools: readOnlyTools, personaIsolation: true,
+                        onStarted: capture is null ? null : capture.Started,
+                        observeStdout: capture is null ? null : capture.Observe);
+                    var parsed = OneShotJobAdmission.ParseBoundedTurn(turn, process, lease.EvidenceOnly);
+                    capture?.Finish(parsed.Success ? "completed" : "failed");
+                    return parsed;
+                }
+                catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
+                {
+                    capture?.Finish("cancelled");
+                    throw;
+                }
+                catch
+                {
+                    capture?.Finish("failed");
+                    throw;
+                }
+            }
         }
         catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
         {
-            capture?.Finish("cancelled");
             throw;
         }
         catch (Exception ex)
@@ -118,9 +172,25 @@ internal sealed class PersonaLeaseRunner(RunnerOptions options, TaskServerClient
             catch (IOException ex) { log($"persona-checkout-cleanup-failed: {ex.Message}"); }
             catch (UnauthorizedAccessException ex) { log($"persona-checkout-cleanup-denied: {ex.Message}"); }
         }
-        capture?.Finish(completion.Success ? "completed" : "failed");
         if (!await client.CompletePersonaAsync(completion, CancellationToken.None))
             log($"persona-lease-completion-rejected key={lease.Key}");
+    }
+
+    private static PersonaHistoryQuery? HistoryRequest(string reply)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(reply);
+            if (document.RootElement.ValueKind == JsonValueKind.Object &&
+                document.RootElement.TryGetProperty("operation", out var operation) &&
+                operation.ValueKind == JsonValueKind.String && operation.GetString() == PersonaHistoryOperation.Id)
+                return document.RootElement.Deserialize<PersonaHistoryOperation>(Json)?.Query;
+        }
+        catch (JsonException)
+        {
+            // Completion owns validation of a reply that is not an operation.
+        }
+        return null;
     }
 
     internal static bool PromptOverrun(string prompt, int maxInput)

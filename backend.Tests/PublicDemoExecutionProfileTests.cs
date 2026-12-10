@@ -255,7 +255,8 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // The review verify receipt routes (fd44f424) add two runner routes on Continue.
         // AGT-4727 adds the brief check evaluation on Preview: one model call,
         // like title generation and prompt enhancement.
-        Assert.Equal(184, routes.Count);
+        // AGT-4919 adds the lease-scoped persona history route on Continue.
+        Assert.Equal(185, routes.Count);
         foreach (var (method, admissionPath) in new[]
         {
             ("GET", ExecutionAdmissionPath.Preview),
@@ -345,6 +346,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/runner/model-calls/invocations", ExecutionAdmissionPath.Continue),
             ("/api/runner/personas/claim", ExecutionAdmissionPath.Claim),
             ("/api/runner/personas/complete", ExecutionAdmissionPath.Continue),
+            ("/api/runner/personas/history", ExecutionAdmissionPath.Continue),
             ("/api/v1/one-shot-jobs", ExecutionAdmissionPath.Start),
             ("/api/v1/one-shot-jobs/claim", ExecutionAdmissionPath.Claim),
             ("/api/v1/one-shot-jobs/complete", ExecutionAdmissionPath.Continue)
@@ -397,7 +399,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             {
                 [ExecutionAdmissionPath.Claim] = 15,
                 [ExecutionAdmissionPath.Start] = 45,
-                [ExecutionAdmissionPath.Continue] = 43,
+                [ExecutionAdmissionPath.Continue] = 44,
                 [ExecutionAdmissionPath.Review] = 11,
                 [ExecutionAdmissionPath.Chat] = 9,
                 [ExecutionAdmissionPath.Preview] = 34,

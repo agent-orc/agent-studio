@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Personas;
 
@@ -14,6 +16,12 @@ public sealed record PersonaReportRecordV1(string Id, string PersonaId, string R
     IReadOnlyList<string> SourcesRead, IReadOnlyList<string> SourcesMissing,
     long TokensUsed, int SessionsUsed)
 {
+    [JsonPropertyOrder(-3), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Status { get; init; }
+    [JsonPropertyOrder(-2), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? StatusReason { get; init; }
+    [JsonPropertyOrder(-1), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PersonaFigure>? Figures { get; init; }
     public string? InstanceId { get; init; }
     public IReadOnlyList<string> Coverage { get; init; } = [];
     /// <summary>Published article refs (<c>magazine:scope/slug@revision</c>) this report contributes to the team issue.</summary>
@@ -80,14 +88,29 @@ public sealed class PersonaReportStore
     public PersonaReportRecordV1 SaveCompleted(string workspaceId, PersonaOccurrenceReceipt receipt,
         PersonaActivationV1 activation, PersonaGroundsV1 grounds,
         IReadOnlyList<PersonaItemV1> items, IReadOnlyList<PersonaReportItemV1> completionItems,
-        DateTime now, IReadOnlyList<PersonaPublishedGoalReport>? goalReports = null)
-        => SaveCompleted(workspaceId, BuildCompleted(receipt, activation, grounds, items, now, completionItems)
-            with { GoalReports = goalReports ?? [] });
+        DateTime now, IReadOnlyList<PersonaPublishedGoalReport>? goalReports = null,
+        PersonaOccurrenceResponseV1? response = null)
+    {
+        var report = BuildCompleted(receipt, activation, grounds, items, now, completionItems)
+            with { GoalReports = goalReports ?? [] };
+        if (report.Template == DepartmentReport.Template && response is not null)
+        {
+            report = report with
+            {
+                Status = response.Status,
+                StatusReason = response.StatusReason!.Trim(),
+                Figures = response.Figures!.Select(figure =>
+                    new PersonaFigure(figure!.Name.Trim(), figure.Value, figure.Unit.Trim(), figure.Source.Trim(), null)).ToArray(),
+            };
+        }
+        return SaveCompleted(workspaceId, report);
+    }
 
     internal static PersonaReportRecordV1 BuildCompleted(PersonaOccurrenceReceipt receipt,
         PersonaActivationV1 activation, PersonaGroundsV1 grounds, IReadOnlyList<PersonaItemV1> items,
         DateTime now, IReadOnlyList<PersonaReportItemV1>? completionItems = null)
     {
+        var templateId = grounds.ReportTemplate ?? activation.Descriptor.Report.Template;
         var template = PersonaReportTemplates.Find(activation.Descriptor.Report.Template);
         var kinds = grounds.Sources.Select(s => s.Kind).Distinct(StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
         var coverage = template?.Anchors.Select(anchor => anchor + ":" +
@@ -106,7 +129,7 @@ public sealed class PersonaReportStore
                 { Body = completionItems is null ? null : entry.Item.Body }).ToArray();
         return new PersonaReportRecordV1("prp_" + Guid.CreateVersion7().ToString("N"),
             activation.PersonaId, activation.RoleId ?? activation.Descriptor.Id, receipt.Key,
-            activation.Descriptor.Report.Template,
+            templateId,
             receipt.WindowEndUtc <= activation.ShadowUntil ? "shadow" : "published", "completed", now,
             reportItems,
             grounds.Sources.Select(s => s.Ref).ToArray(),
@@ -132,6 +155,18 @@ public sealed class PersonaReportStore
             report = WithInstanceId(workspaceId, report);
             var existing = reports.FirstOrDefault(r => r.OccurrenceKey == report.OccurrenceKey && r.IsCompleted);
             if (existing is not null) return existing;
+            if (report.Template == DepartmentReport.Template)
+            {
+                var response = new PersonaOccurrenceResponseV1([])
+                {
+                    Status = report.Status, StatusReason = report.StatusReason,
+                    Figures = report.Figures?.Select(figure =>
+                        new PersonaFigureDraft(figure.Name, figure.Value, figure.Unit, figure.Source)).ToArray(),
+                };
+                if (DepartmentReport.Validate(response) is { } error)
+                    throw new ArgumentException(error, nameof(report));
+                report = WithTrends(report, reports);
+            }
             if (report.Template == FleetOperatorPolicy.ReportTemplate &&
                 reports.FirstOrDefault(r => r.OccurrenceKey == report.OccurrenceKey && r.State == "stub") is { } stub)
             {
@@ -143,6 +178,56 @@ public sealed class PersonaReportStore
             return report;
         }
     }
+
+    internal PersonaHistoryPage ReadSeries(string workspaceId, string instanceId, PersonaHistoryQuery query)
+    {
+        lock (_gate)
+        {
+            var points = PublishedFigures(Load(workspaceId), instanceId, query.Figure)
+                .Select(entry => new PersonaHistoryPoint(entry.At, entry.Figure, entry.Figure.Name));
+            return PersonaHistoryPage.Select(points, query);
+        }
+    }
+
+    internal IReadOnlyList<string>? LatestFigureNames(string workspaceId, string instanceId)
+    {
+        lock (_gate)
+            return Load(workspaceId).Where(report => report.InstanceId == instanceId && report.State == "published" &&
+                    report.Template == DepartmentReport.Template && report.Figures is not null)
+                .MaxBy(report => report.PublishedAtUtc)?.Figures?.Select(figure => figure.Name).ToArray();
+    }
+
+    private static PersonaReportRecordV1 WithTrends(PersonaReportRecordV1 report, IReadOnlyList<PersonaReportRecordV1> history)
+    {
+        var at = new DateTimeOffset(report.PublishedAtUtc);
+        var target = at - TimeSpan.FromDays(7);
+        var prior = PublishedFigures(history, report.InstanceId!, null).Where(point => point.At < at)
+            .ToLookup(point => (point.Figure.Name, point.Figure.Unit));
+        return report with
+        {
+            Figures = report.Figures!.Select(figure =>
+            {
+                var closest = prior[(figure.Name, figure.Unit)]
+                    .OrderBy(point => (point.At - target).Duration()).ThenBy(point => point.At).FirstOrDefault();
+                if (closest.Figure is null) return figure with { Trend = null };
+                var direction = figure.Value.CompareTo(closest.Figure.Value) switch
+                {
+                    < 0 => "down",
+                    > 0 => "up",
+                    _ => "flat",
+                };
+                return figure with { Trend = new(direction, closest.Figure.Value, closest.At) };
+            }).ToArray(),
+        };
+    }
+
+    private static IEnumerable<(DateTimeOffset At, PersonaFigure Figure)> PublishedFigures(
+        IReadOnlyList<PersonaReportRecordV1> reports, string instanceId, string? name) =>
+        reports.Where(report => report.InstanceId == instanceId && report.State == "published" &&
+                report.Template == DepartmentReport.Template && report.Figures is not null)
+            .SelectMany(report => report.Figures!
+                .Where(figure => name is null || figure.Name == name)
+                .Select(figure => (new DateTimeOffset(report.PublishedAtUtc), figure)));
 
     /// <summary>Folds one published night into the workspace's retained weekly operator aggregates.</summary>
     internal IReadOnlyList<OperatorWeeklyAggregate> FoldOperatorWeek(string workspaceId,
