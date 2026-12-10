@@ -21,12 +21,16 @@ public static class PersonaModelCategory
         => Knowledge.Models
             .Where(model => model.CapabilityTier.ToString() == category && !model.TestOnly
                 && model.SupportedThinkingLevels.Contains(thinking, StringComparer.Ordinal))
+            .Select(model => (Cli: ModelEquivalenceCatalog.NormalizeCli(model.CliId),
+                Model: model.CanonicalId, PriceId: model.PriceCatalogId))
+            .Concat(CurrentCodexRoutes(category, thinking))
+            .Distinct()
             .Select(model =>
             {
-                var releaseDate = TokenEconomyPriceProvider.FindListing(model.PriceCatalogId)?.ReleaseDate;
-                var price = pricing?.Estimate(model.PriceCatalogId, 0, 0, 0, 0, now).PriceBasis;
+                var releaseDate = TokenEconomyPriceProvider.FindListing(model.PriceId)?.ReleaseDate;
+                var price = pricing?.Estimate(model.PriceId, 0, 0, 0, 0, now).PriceBasis;
                 return new PersonaModelCandidate(
-                    new(ModelEquivalenceCatalog.NormalizeCli(model.CliId), model.CanonicalId, thinking),
+                    new(model.Cli, model.Model, thinking),
                     releaseDate, price is null ? null : price.InputPerMillion + price.OutputPerMillion);
             })
             .Where(candidate => candidate.PricePerMillion is not null)
@@ -34,6 +38,21 @@ public static class PersonaModelCategory
             .ThenBy(candidate => candidate.PricePerMillion)
             .ThenByDescending(candidate => candidate.Route.CliType == preferredProvider)
             .ThenBy(candidate => candidate.Route.Model, StringComparer.Ordinal);
+
+    // The pinned Token Economy routing catalogue predates the current Codex
+    // release. Use the same standard and strong routes as Studio's card policy.
+    private static IEnumerable<(string Cli, string Model, string PriceId)> CurrentCodexRoutes(
+        string category, string thinking)
+    {
+        if (!CodexRoutingPolicy.ThinkingLevels.Contains(thinking)) yield break;
+        var model = category switch
+        {
+            nameof(CapabilityTier.Balanced) => CodexRoutingPolicy.StandardModel,
+            nameof(CapabilityTier.Frontier) => CodexRoutingPolicy.StrongModel,
+            _ => null,
+        };
+        if (model is not null) yield return (CliTypes.Codex, model, model);
+    }
 }
 
 internal sealed record PersonaModelCandidate(SelectionRoute Route, DateOnly? ReleaseDate, decimal? PricePerMillion);

@@ -11,7 +11,7 @@ public sealed class PersonaSchedulingTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "persona-scheduling-" + Guid.NewGuid().ToString("N"));
     private static readonly DateTime Now = new(2026, 11, 9, 10, 30, 0, DateTimeKind.Utc);
-    private static readonly PersonaAdmissionFacts Open = new("ok", true, ["runner-a", "runner-b"], false, true);
+    private static readonly PersonaAdmissionFacts Open = new("ok", true, ["runner-a", "runner-b"], true);
 
     [Fact]
     public void Restart_and_duplicate_triggers_keep_one_key_and_join_references()
@@ -183,15 +183,15 @@ public sealed class PersonaSchedulingTests : IDisposable
     }
 
     [Fact]
-    public void Floor_trigger_uses_one_hour_window_and_waits_for_cards_and_grants()
+    public void Floor_trigger_uses_one_hour_window_and_waits_for_capacity_and_grants()
     {
         var activation = Warden() with { Descriptor = Warden().Descriptor with
             { Triggers = ["backup.failed"] } };
         var store = new PersonaSchedulingService(_root);
         var first = Assert.Single(store.Sweep("main", Now, null, [activation],
             Events(new PersonaTrigger(Now, "backup.failed", "fact-a", 95)),
-            _ => Open with { ReadyCardWaiting = true }));
-        Assert.Equal((Now.Date.AddHours(11), "ready-card-waiting"), (first.WindowEndUtc, first.Reason));
+            _ => Open with { IdleHostIds = [] }));
+        Assert.Equal((Now.Date.AddHours(11), "runner-slot-unavailable"), (first.WindowEndUtc, first.Reason));
         var next = store.Sweep("main", Now.AddHours(1), null, [activation],
             Events(new PersonaTrigger(Now.AddHours(1), "backup.failed", "fact-b", 95)),
             _ => Open with { GrantLive = false }).Single(r => r.WindowEndUtc == Now.Date.AddHours(12));

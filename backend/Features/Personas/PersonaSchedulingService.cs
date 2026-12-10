@@ -28,8 +28,10 @@ public sealed record PersonaOccurrenceReceipt(
     public string InstanceId => PersonaActivationStore.InstanceKey(WorkspaceId, PersonaId);
     public long Tokens => WorkspaceQuotaPolicy.ModelTokens(InputTokens, OutputTokens, CacheReadTokens, CacheWriteTokens);
     public IReadOnlyList<PersonaNoCallAttempt> NoCalls { get; init; } = [];
+    public DateTime? LastNoCallAtUtc { get; init; }
     public string? ClaimToken { get; init; }
     public DateTime? ClaimedAtUtc { get; init; }
+    public string? ExecutionHostId { get; init; }
     public string? GroundsDigest { get; init; }
     public string? DescriptorDigest { get; init; }
     public string? Model { get; init; }
@@ -69,7 +71,7 @@ public sealed record PersonaBudgetPersona(long AllowanceTokens, int AllowanceSes
 
 /// <summary>Typed facts assembled by the Watcher. The policy never asks a model.</summary>
 public sealed record PersonaAdmissionFacts(string QuotaStatus, bool MeterComplete,
-    IReadOnlyList<string> IdleHostIds, bool ReadyCardWaiting, bool GrantLive, bool ModelReady = true,
+    IReadOnlyList<string> IdleHostIds, bool GrantLive, bool ModelReady = true,
     bool InvestigationModelReady = true, IReadOnlyList<string>? InvestigationIdleHostIds = null);
 
 /// <summary>
@@ -277,14 +279,14 @@ public sealed partial class PersonaSchedulingService
         long? workspaceLimit, IReadOnlyList<PersonaActivationV1> activations,
         IReadOnlyDictionary<string, IReadOnlyList<PersonaTrigger>> triggers,
         Func<PersonaActivationV1, PersonaAdmissionFacts> facts,
-        TimeZoneInfo? timeZone = null)
+        TimeZoneInfo? timeZone = null, bool retryWaitingOnly = false)
     {
         lock (_gate)
         {
             var state = Load(workspaceId);
             var receipts = state.Receipts.ToList();
             var changed = new List<PersonaOccurrenceReceipt>();
-            for (var n = 0; n < receipts.Count; n++)
+            for (var n = 0; !retryWaitingOnly && n < receipts.Count; n++)
             {
                 var claimed = receipts[n];
                 if (claimed.State == PersonaOccurrenceStates.Admitted &&
@@ -295,7 +297,8 @@ public sealed partial class PersonaSchedulingService
                         ReservedTokens = 0,
                         UsageMetered = claimed.ReservedTokens > 0 ? null : claimed.UsageMetered,
                         NoCalls = [.. claimed.NoCalls,
-                            new PersonaNoCallAttempt(now, "runner-lease-unclaimed")] };
+                            new PersonaNoCallAttempt(now, "runner-lease-unclaimed")],
+                        LastNoCallAtUtc = now };
                     if (claimed.Reason == "dispatch.recut.text" && claimed.TriggerKinds.Count != 0)
                         state = AppendRunEvent(state, receipts[n], "run-end", now);
                     changed.Add(receipts[n]);
@@ -318,14 +321,14 @@ public sealed partial class PersonaSchedulingService
                 if (FleetOperatorPolicy.Is(activation))
                 {
                     SweepFleet(activation, workspaceId, now, workspaceLimit, activations,
-                        instanceTriggers, facts, state, receipts, changed);
+                        instanceTriggers, facts, state, receipts, changed, retryWaitingOnly);
                     continue;
                 }
-                var due = Due(activation, now, instanceTriggers,
-                    timeZone ?? TimeZoneInfo.Utc)
+                var due = (retryWaitingOnly ? [] : Due(activation, now, instanceTriggers, timeZone ?? TimeZoneInfo.Utc))
                     .Concat(receipts.Where(r => Owns(activation, r)
                         && r.DescriptorRevision == activation.DescriptorRevision
-                        && r.State == PersonaOccurrenceStates.Waiting && r.WindowEndUtc.AddDays(7) > now)
+                        && r.State == PersonaOccurrenceStates.Waiting && r.WindowEndUtc.AddDays(7) > now
+                        && (!retryWaitingOnly || IsWaitingForSlot(r, now)))
                         .Select(r => (WindowEnd: r.WindowEndUtc, Refs: r.TriggerRefs)))
                     .DistinctBy(item => item.WindowEnd)
                     .OrderBy(item => item.WindowEnd).ToArray();
@@ -361,9 +364,13 @@ public sealed partial class PersonaSchedulingService
                             if (retryReason is null)
                                 updated = updated with { State = PersonaOccurrenceStates.Admitted, Reason = null,
                                     HostId = retryAdmission.IdleHostIds.First(), CreatedAtUtc = now };
-                            else if (retryReason != current.Reason)
+                            else if (retryWaitingOnly)
+                                continue;
+                            else
                                 updated = updated with { Reason = retryReason,
-                                    NoCalls = [.. current.NoCalls, new PersonaNoCallAttempt(now, retryReason)] };
+                                    LastNoCallAtUtc = now,
+                                    NoCalls = retryReason == current.Reason ? current.NoCalls
+                                        : [.. current.NoCalls, new PersonaNoCallAttempt(now, retryReason)] };
                         }
                         if (updated != current)
                         {
@@ -384,6 +391,7 @@ public sealed partial class PersonaSchedulingService
                         reason, refs, host)
                     {
                         NoCalls = reason is null ? [] : [new PersonaNoCallAttempt(now, reason)],
+                        LastNoCallAtUtc = reason is null ? null : now,
                         FactFloors = floors,
                         TriggerKinds = TriggerKinds(instanceTriggers, refs).Distinct().ToArray(),
                         DescriptorDigest = activation.DescriptorDigest,
@@ -404,7 +412,7 @@ public sealed partial class PersonaSchedulingService
     private static void SweepFleet(PersonaActivationV1 activation, string workspaceId, DateTime now,
         long? workspaceLimit, IReadOnlyList<PersonaActivationV1> activations, IReadOnlyList<PersonaTrigger> triggers,
         Func<PersonaActivationV1, PersonaAdmissionFacts> facts, State state,
-        List<PersonaOccurrenceReceipt> receipts, List<PersonaOccurrenceReceipt> changed)
+        List<PersonaOccurrenceReceipt> receipts, List<PersonaOccurrenceReceipt> changed, bool retryWaitingOnly)
     {
         var manual = triggers.Any(t => t.Type == ManualRunTrigger);
         var refs = triggers.Where(t => t.Type == FleetOperatorPolicy.DiagnosisTrigger)
@@ -426,6 +434,7 @@ public sealed partial class PersonaSchedulingService
             var previous = index >= 0 ? receipts[index] : null;
             key = previous?.Key ?? key;
             if (previous is not null && previous.State != PersonaOccurrenceStates.Waiting) continue;
+            if (retryWaitingOnly && (previous is null || !IsWaitingForSlot(previous, now))) continue;
             var budget = BudgetLocked(state with { Receipts = receipts }, now, workspaceLimit, activations);
             var allowance = budget.Personas[activation.InstanceId ?? activation.PersonaId];
             var admission = facts(activation);
@@ -448,6 +457,7 @@ public sealed partial class PersonaSchedulingService
                       || roleRows.Sum(r => r.BudgetTokens) + envelope > 60_000
                         ? "persona-allowance-exhausted" : null);
             var triggerRefs = refs.Prepend(strong ? "investigation" : "cadence").ToArray();
+            if (retryWaitingOnly && reason is not null) continue;
             if (previous is not null && previous.Reason == reason && reason is not null &&
                 triggerRefs.SequenceEqual(previous.TriggerRefs))
                 continue;
@@ -481,11 +491,21 @@ public sealed partial class PersonaSchedulingService
         => receipt.CreatedAtUtc.AddMinutes(30) > now
            && (receipt.RoleId != FleetOperatorPolicy.RoleId || receipt.CreatedAtUtc.Date == now.Date);
 
+    internal static bool IsWaitingForSlot(PersonaOccurrenceReceipt receipt, DateTime now)
+        => receipt.State == PersonaOccurrenceStates.Waiting && receipt.WindowEndUtc <= now
+            && receipt.WindowEndUtc.AddDays(7) > now
+            && receipt.Reason is "runner-slot-unavailable" or "persona-occurrence-open"
+                or "workspace-occurrences-full" or "ready-card-waiting";
+
+    internal static bool IsActiveClaim(PersonaOccurrenceReceipt receipt, DateTime now)
+        => receipt.State == PersonaOccurrenceStates.Claimed && receipt.ClaimedAtUtc is { } claimedAt
+            && claimedAt.AddMinutes(Duration(receipt)) > now;
+
     private static PersonaAdmissionFacts Available(PersonaAdmissionFacts raw,
         IReadOnlyList<PersonaOccurrenceReceipt> receipts, DateTime now)
     {
-        var occupied = receipts.Where(r => r.State is PersonaOccurrenceStates.Admitted or PersonaOccurrenceStates.Claimed
-            && r.CreatedAtUtc.AddMinutes(30) > now).Select(r => r.HostId).ToHashSet();
+        var occupied = receipts.Where(r => IsActiveClaim(r, now) ||
+            r.State == PersonaOccurrenceStates.Admitted && CanClaimBefore(r, now)).Select(r => r.HostId).ToHashSet();
         return raw with { IdleHostIds = raw.IdleHostIds.Where(id => !occupied.Contains(id)).ToArray() };
     }
 
@@ -518,7 +538,7 @@ public sealed partial class PersonaSchedulingService
     public PersonaOccurrenceReceipt? Claim(string workspaceId, string key, string hostId, DateTime now,
         string groundsDigest, string model, string? project = null, string? cliType = null,
         string? thinkingLevel = null, PersonaRouteEvidence? modelRouting = null,
-        IReadOnlyList<string>? sourceIds = null)
+        IReadOnlyList<string>? sourceIds = null, string? executionHostId = null)
     {
         lock (_gate)
         {
@@ -528,6 +548,7 @@ public sealed partial class PersonaSchedulingService
                 || !CanClaimBefore(current, now)) return null;
             var claimed = current with { State = PersonaOccurrenceStates.Claimed,
                 ClaimToken = Guid.NewGuid().ToString("N"), ClaimedAtUtc = now,
+                ExecutionHostId = executionHostId,
                 GroundsDigest = groundsDigest, Model = model, Project = project ?? current.Project,
                 CliType = cliType, ThinkingLevel = thinkingLevel, ModelRouting = modelRouting };
             state = AppendRunEvent(state, claimed, "run-start", now, sourceIds);
@@ -690,7 +711,6 @@ public sealed partial class PersonaSchedulingService
             && (r.ReservedTokens > 0 || r.CreatedAtUtc.AddMinutes(activation.Allowance.MinutesPerSession) > now)).ToList();
         if (open.Any(r => Owns(activation, r))) return "persona-occurrence-open";
         if (open.Count >= maxOpen) return "workspace-occurrences-full";
-        if (facts.ReadyCardWaiting) return "ready-card-waiting";
         if (!facts.ModelReady) return "model-route-wait";
         if (facts.IdleHostIds.Count == 0) return "runner-slot-unavailable";
         return null;
