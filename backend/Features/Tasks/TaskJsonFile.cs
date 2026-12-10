@@ -270,6 +270,7 @@ internal static class TaskJsonFile
     {
         var content = JsonSerializer.Serialize(value, WriteOpts);
         (fileWriter ?? FileWriter).ReplaceExisting(path, content);
+        SidecarFileGeneration.MarkFolderChanged(path);
         return content;
     }
 }

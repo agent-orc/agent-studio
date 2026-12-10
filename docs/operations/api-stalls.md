@@ -267,6 +267,35 @@ runtime diagnostic socket and requires no diagnostic executable.
 Managed-mode sample counts include some wait and spin frames. Use OS CPU time
 over the same window to measure cores, and use the stacks to attribute work.
 
+## Delivery reconciliation and board integration lookups (AGT-4941)
+
+A local fixture used 1,900 real task folders and a Git checkout. It held
+1,840 Completed cards, 57 in Human Review, and three in Auto Review. All
+had integrated delivery commits. The task index and repository were warm
+for the reconciler timings. The baseline warmed every card through the
+projection before the first pass. The incremental run primed one card and
+measured the projection separately with a fresh service.
+
+| Operation | Baseline wall time | Incremental wall time | Baseline cards computed | Incremental cards computed |
+|---|---:|---:|---:|---:|
+| First reconciler pass | 166.3 ms | 389.3 ms | 1,900 | 1,900 |
+| Unchanged reconciler pass | 184.1 ms | 5.8 ms | 1,900 | 0 |
+| First integration projection lookup | 396.6 ms | 146.2 ms | 1,900 | 1,900 |
+| Unchanged integration projection lookup | 131.5 ms | 4.3 ms | 1,900 | 0 |
+
+The unchanged pass took 1.5% of the incremental run's first pass. The
+projection test checks that all 1,900 integration and merge results are
+reused. The first incremental pass also populated its card caches.
+
+Each completed pass emits one `delivery-chain-reconcile-summary` with
+`scanned`, `recomputed` and `elapsedMs`. The recomputed count records
+fresh delivery facts. It excludes retries of effects already decided from
+those facts. A target ref change invalidates card results that depend on the
+changed repository and branch, including secondary repositories on
+multi-repository cards. If all scanned cards need new facts because their
+target-ref fingerprints changed, the summary includes
+`recomputeReason=target-refs-changed-for-all-cards`.
+
 ## Open points
 
 - **The 6.5 GB heap and the 1500 threads did not reproduce.** The synthetic

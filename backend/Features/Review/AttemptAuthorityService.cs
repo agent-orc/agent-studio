@@ -49,6 +49,16 @@ internal readonly record struct BoardRunActivity(
     AttemptLifecycleState State,
     AttemptLeaseDto Lease);
 
+internal readonly record struct DeliveryVerdictRunInput(
+    string? AttemptId, AttemptLifecycleState? State, string? ResultSha, bool HasEnvelope);
+
+internal readonly record struct DeliveryVerdictReviewInput(
+    string? AttemptId, AttemptLifecycleState? State, string? SourceRunId,
+    string? SubjectRunId, string? ExpectedSha, string? TestedSha);
+
+internal readonly record struct DeliveryVerdictInput(
+    DeliveryVerdictRunInput Run, DeliveryVerdictReviewInput Review);
+
 /// <summary>
 /// The immutable board-side view of the attempt authority, published after
 /// every committed write. <see cref="KnownTaskKeys"/> holds every task key with
@@ -59,7 +69,8 @@ internal readonly record struct BoardRunActivity(
 internal sealed record BoardAuthoritySnapshot(
     ImmutableDictionary<string, BoardReviewActivity> Reviews,
     ImmutableHashSet<string> KnownTaskKeys,
-    ImmutableDictionary<string, BoardRunActivity>? Runs = null)
+    ImmutableDictionary<string, BoardRunActivity>? Runs = null,
+    ImmutableDictionary<string, DeliveryVerdictInput>? DeliveryVerdicts = null)
 {
     public static readonly BoardAuthoritySnapshot Empty = new(
         ImmutableDictionary.Create<string, BoardReviewActivity>(StringComparer.OrdinalIgnoreCase),
@@ -3006,15 +3017,40 @@ public sealed partial class AttemptAuthorityService
     {
         var known = ImmutableHashSet.CreateBuilder<string>(StringComparer.OrdinalIgnoreCase);
         var runs = ImmutableDictionary.CreateBuilder<string, BoardRunActivity>(StringComparer.OrdinalIgnoreCase);
-        foreach (var run in _state.RunAttempts) known.Add(run.TaskKey);
-        foreach (var run in _state.RunAttempts.Where(IsCurrentRun))
+        var verdicts = ImmutableDictionary.CreateBuilder<string, DeliveryVerdictInput>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (taskKey, runId) in _state.CurrentRunByTask)
+        {
+            known.Add(taskKey);
+            if (_state.CurrentReviewByTask.TryGetValue(taskKey, out var reviewId))
+                verdicts[taskKey] = new DeliveryVerdictInput(
+                    new(runId, null, null, false), new(reviewId, null, null, null, null, null));
+        }
+        foreach (var run in _state.RunAttempts)
+        {
+            known.Add(run.TaskKey);
+            if (!IsCurrentRun(run)) continue;
             if (run.Lease is { } lease)
                 runs[run.TaskKey] = new BoardRunActivity(
                     run.TaskKey, run.AttemptId, run.AuthorityEpoch, run.State, ToDto(lease)!);
-        foreach (var review in _state.ReviewAttempts) known.Add(review.TaskKey);
-        foreach (var taskKey in _state.CurrentRunByTask.Keys) known.Add(taskKey);
+            if (verdicts.TryGetValue(run.TaskKey, out var input))
+                verdicts[run.TaskKey] = input with
+                {
+                    Run = new(run.AttemptId, run.State, run.ResultSha, run.ResultEnvelope is not null),
+                };
+        }
+        foreach (var review in _state.ReviewAttempts)
+        {
+            known.Add(review.TaskKey);
+            if (IsCurrentReview(review) && verdicts.TryGetValue(review.TaskKey, out var input))
+                verdicts[review.TaskKey] = input with
+                {
+                    Review = new(review.AttemptId, review.State, review.SourceRunAttemptId,
+                        review.Subject.SourceRunAttemptId, review.Subject.ExpectedResultSha, review.TestedResultSha),
+                };
+        }
         foreach (var taskKey in _state.CurrentReviewByTask.Keys) known.Add(taskKey);
-        return new BoardAuthoritySnapshot(BuildBoardReviewActivityLocked(), known.ToImmutable(), runs.ToImmutable());
+        return new BoardAuthoritySnapshot(BuildBoardReviewActivityLocked(), known.ToImmutable(), runs.ToImmutable(),
+            verdicts.ToImmutable());
     }
 
     private ImmutableDictionary<string, BoardReviewActivity> BuildBoardReviewActivityLocked()
