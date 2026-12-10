@@ -236,7 +236,9 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
                     return;
                 }
                 Assert.Equal("completed", completed.Status);
-                Assert.Equal(completed, await restarted.CompleteAsync(pending.RunId, completion, default));
+                var replay = await restarted.CompleteAsync(pending.RunId, completion, default);
+                Assert.Equal(completed with { StageResults = null }, replay with { StageResults = null });
+                Assert.Equal(Assert.Single(completed.StageResults!), Assert.Single(replay.StageResults!));
             }
 
             var resumed = deps.Authority.GetTaskProjection(TaskKey);
