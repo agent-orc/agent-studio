@@ -10,6 +10,7 @@ public enum GateEnvironmentRetryStatus
 {
     /// <summary>The integration replay ran; <see cref="GateEnvironmentRetryResult.Outcome"/> carries its verdict.</summary>
     Replayed,
+    Queued,
 
     /// <summary>The card is not in a gate-environment retry state.</summary>
     NotApplicable,
@@ -66,7 +67,8 @@ public sealed record GateEnvironmentRetryResult(
     GateEnvironmentAdmissionReceipt? AdmissionReceipt = null,
     string ReplayState = "refused",
     string? RepairTaskKey = null,
-    string? RepairTaskState = null)
+    string? RepairTaskState = null,
+    string? MovedTo = null)
 {
     /// <summary>
     /// The replay landed the delivery and no post-step (a concept card's
@@ -316,7 +318,8 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
     /// </summary>
     public async Task<GateEnvironmentRetryResult> RetryNowAsync(
         TaskInfo job,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? operatorActor = null)
     {
         ArgumentNullException.ThrowIfNull(job);
         // The guard is taken before anything is read. A replay already in flight
@@ -352,6 +355,9 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                     IntegrationStatuses.IsMerged(status?.Status) ? "settled" : "refused");
             }
 
+            if (GateEnvironmentRetryFactsReader.IsRuntimeCatalogRetry(status))
+                return await RetryRuntimeCatalogAsync(job, evaluation, operatorActor, ct).ConfigureAwait(false);
+
             replay = await ReplayAsync(
                 job,
                 evaluation,
@@ -368,6 +374,115 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             && job.State == TaskStates.Escalated && EscalatedByTransport(job))
             await ReturnToLaneAsync(job, replay, GateEnvironmentRetrySources.Operator, ct).ConfigureAwait(false);
         return replay;
+    }
+
+    private async Task<GateEnvironmentRetryResult> RetryRuntimeCatalogAsync(
+        TaskInfo job, GateEnvironmentRetryEvaluation evaluation, string? operatorActor, CancellationToken ct)
+    {
+        if (_services?.GetService<RemoteDeliveryIntegrationCoordinator>() is not { } integration
+            || _scanner.FindJob(job.Id, job.WatchPath) is not { } current
+            || current.State != job.State || current.FolderPath != job.FolderPath)
+            return Refused(evaluation, GateEnvironmentRetryReasons.ReplayChanged);
+
+        var status = _integrationStatus.BuildLookup([current]).GetValueOrDefault(current.TaskKey);
+        var fresh = Evaluate(current, status, Options);
+        if (!GateEnvironmentRetryFactsReader.IsRuntimeCatalogRetry(status)
+            || fresh.DeliverySha != evaluation.DeliverySha)
+            return Refused(fresh, GateEnvironmentRetryReasons.ReplayChanged);
+        if (MonolithTransitionAdapter.GateEnvironmentRetryPolicyOperatorReplayRefusal(
+                fresh.Facts with { OperatorRequest = true }) is { } refusal)
+            return Refused(fresh, refusal);
+
+        var reviewId = fresh.ReviewLookup.Receipt?.ReviewAttemptId ?? fresh.ReviewLookup.LatestAttempt?.Id;
+        if (reviewId is null || _authority.GetReview(reviewId) is not { } review
+            || !_authority.IsReviewedDeliveryCurrent(reviewId))
+            return Refused(fresh, GateEnvironmentRetryReasons.ReplayChanged);
+
+        ct.ThrowIfCancellationRequested();
+        var settlement = RemoteDeliverySettlementStore.Read(job.FolderPath);
+        var owned = integration.HoldsDelivery(job.ProjectName, job.Id)
+            || fresh.ReviewLookup.Receipt?.DecisionRunId is { } runId
+                && _services.GetService<MonolithOrchestrationStore>()?.Get(runId)?.Status == "applying";
+        if (!owned && job.State == TaskStates.AutoReview
+            && RemoteDeliverySettlementStore.MatchesAttempt(settlement, reviewId)
+            && settlement is { ShouldIntegrate: true, Stage: >= RemoteDeliverySettlementStage.IntegrationSettled })
+        {
+            settlement = RemoteDeliverySettlementStore.ReopenForRetry(job.FolderPath, settlement);
+            if (settlement is null) return Refused(fresh, GateEnvironmentRetryReasons.ReplayChanged);
+        }
+        var request = RemoteDeliverySettlementStore.MatchesAttempt(settlement, reviewId)
+            ? AutoReviewDeliveryResumeService.BuildIntegrationRequest(job, settlement!, review, _settings,
+                monolithOwned: false)
+            : new RemoteDeliveryIntegrationRequest(job.ProjectName, job.Id, job.FolderPath, job.WatchPath,
+                fresh.IntegrationBranch, fresh.IntegrationStrategy, PipelineTypes.Resolve(job),
+                fresh.Subject!.CompletedAtUtc, reviewId, fresh.DeliverySha);
+        var replay = integration.EnqueueAsync(request with { CatalogRetrySourceLane = job.State },
+            discardCompletedReplay: !owned);
+        var response = FinishCatalogRetryAsync(job, fresh, replay, owned, reviewId, operatorActor);
+        if (await Task.WhenAny(response, Task.Delay(TimeSpan.FromSeconds(30), ct)).ConfigureAwait(false) == response)
+            return await response.ConfigureAwait(false);
+        return new(GateEnvironmentRetryStatus.Queued,
+            "The reviewed delivery is queued for publication. Studio will recheck runtime compatibility.",
+            fresh.DeliverySha, fresh.IntegrationBranch, LatestAttempt: fresh.ReviewLookup.LatestAttempt,
+            AdmissionReceipt: fresh.ReviewLookup.Receipt, ReplayState: "queued");
+    }
+
+    private async Task<GateEnvironmentRetryResult> FinishCatalogRetryAsync(
+        TaskInfo job, GateEnvironmentRetryEvaluation evaluation, Task<MergeIntoIntegrationResult> replay,
+        bool owned, string reviewId, string? operatorActor)
+    {
+        try
+        {
+            var result = await replay.ConfigureAwait(false);
+            string? movedTo = null;
+            if (!owned && _transitions is not null && _authority.GetReview(reviewId) is { } review
+                && _authority.IsReviewedDeliveryCurrent(reviewId)
+                && _scanner.FindJob(job.Id, job.WatchPath) is { } current && current.State == job.State)
+            {
+                var settlement = RemoteDeliverySettlementStore.Read(current.FolderPath);
+                if (RemoteDeliverySettlementStore.MatchesAttempt(settlement, reviewId))
+                    settlement = RemoteDeliverySettlementStore.RecordIntegration(current.FolderPath, settlement!,
+                        result.Outcome.ToString(), RemoteDeliveryParkReason.For(result));
+                else
+                    settlement = null;
+                var target = result.Outcome.IsSuccessfulIntegration() && result.PostStepParkReason is null
+                    ? TaskStates.HumanReview
+                    : RemoteDeliveryParkReason.ReviewLane(result.Outcome.ToString(), current.State);
+                if (target != current.State)
+                {
+                    var moved = await _transitions.MoveAsync(job.Id, target, job.WatchPath,
+                        cause: operatorActor, reason: RemoteDeliveryParkReason.For(result) ?? "Retry integration published the reviewed delivery.",
+                        expectedSourceState: current.State, suppressProductExecution: true,
+                        authorityWrite: new AttemptWriteReference(reviewId, review.LastFence, review.AuthorityEpoch,
+                            $"lane:catalog-retry:{reviewId}:{current.EnteredLaneAt.Ticks}:{target}"),
+                        transitionCause: target == TaskStates.Escalated ? LaneChangeCauses.Escalated : LaneChangeCauses.OperatorMove)
+                        .ConfigureAwait(false);
+                    if (moved.Status == MoveJobStatus.Success)
+                    {
+                        movedTo = target;
+                        if (settlement is not null)
+                            RemoteDeliverySettlementStore.Advance(moved.NewFolderPath ?? current.FolderPath,
+                                settlement, RemoteDeliverySettlementStage.LaneSettled);
+                    }
+                }
+            }
+            var reason = RemoteDeliveryParkReason.For(result) ?? result.Error
+                ?? (result.Outcome.IsSuccessfulIntegration() ? "Reviewed delivery published."
+                    : $"Publication replay ended with outcome {result.Outcome}.");
+            return new(GateEnvironmentRetryStatus.Replayed, reason,
+                evaluation.DeliverySha, evaluation.IntegrationBranch, Outcome: result.Outcome,
+                LatestAttempt: evaluation.ReviewLookup.LatestAttempt, PostStepParkReason: result.PostStepParkReason,
+                Code: RuntimeAssetPublicationPolicy.CatalogWaiting,
+                AdmissionReceipt: evaluation.ReviewLookup.Receipt, ReplayState: "settled", MovedTo: movedTo);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "runtime-catalog-retry failed project={Project} job={JobId}", job.ProjectName, job.Id);
+            return new(GateEnvironmentRetryStatus.Replayed, "The publication replay could not be completed.",
+                evaluation.DeliverySha, evaluation.IntegrationBranch, Outcome: MergeIntoIntegrationOutcome.Error,
+                LatestAttempt: evaluation.ReviewLookup.LatestAttempt, AdmissionReceipt: evaluation.ReviewLookup.Receipt,
+                ReplayState: "settled");
+        }
     }
 
     /// <summary>
@@ -624,7 +739,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         // Most cards in these lanes have no gate failure to retry.
         var reviewLookup = MonolithTransitionAdapter.GateEnvironmentRetryPolicyOperatorReplayRefusal(withoutReview)
             == GateEnvironmentRetryReasons.NoPassedReview
-            ? ReadReviewAdmission(job, subject, integrationBranch)
+            ? ReadReviewAdmission(job, subject, integrationBranch, GateEnvironmentRetryFactsReader.IsRuntimeCatalogRetry(status))
             : new GateEnvironmentReviewLookup(false, null);
 
         GateEnvironmentHostRepair? host = null;
@@ -825,7 +940,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
     }
 
     private GateEnvironmentReviewLookup ReadReviewAdmission(
-        TaskInfo job, ReviewSubjectRecord? subject, string integrationBranch)
+        TaskInfo job, ReviewSubjectRecord? subject, string integrationBranch, bool catalogRetry = false)
     {
         var taskKey = job.Key ?? job.TaskKey;
         var deliverySha = subject?.ResultSha;
@@ -853,9 +968,14 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                 return new(false, literal.LatestAttempt, "The delivery admission receipt is unreadable.",
                     RefusalCode: "review-admission-unreadable");
             var waitRunId = EngineDecisionWaitMarker.Read(job.FolderPath);
-            var decisionPending = IsPending(occurrence?.Run.Status)
-                || (waitRunId is not null && IsPending(store?.Get(waitRunId)?.Status ?? "pending"))
-                || settlement?.Stage == RemoteDeliverySettlementStage.IntegrationPending
+            // An applying review decision with a durable admission may already be
+            // waiting on this publication. Retry joins that exact delivery.
+            var applyingCatalogWait = catalogRetry && occurrence?.Run.Status == "applying"
+                && action is not null && settlement?.ShouldIntegrate == true;
+            var decisionPending = !applyingCatalogWait && IsPending(occurrence?.Run.Status)
+                || (waitRunId is not null && (!applyingCatalogWait || waitRunId != occurrence?.Run.RunId)
+                    && IsPending(store?.Get(waitRunId)?.Status ?? "pending"))
+                || !catalogRetry && settlement?.Stage == RemoteDeliverySettlementStage.IntegrationPending
                     && (journaled is null || action is null)
                 || review is { TerminalAt: null };
             if (settlement is null && occurrence is null && !decisionPending)
@@ -1427,6 +1547,8 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
     private static bool IsReplayHeld(ParkedBlockerRecord? blocker, bool gateEvidenceFailure, string? failureCode)
         => blocker is not null
            && blocker.BlockerType != GateFailureParkCategories.EnvironmentExhausted
+           && !(failureCode == RuntimeAssetPublicationPolicy.CatalogTimedOut
+                && blocker.BlockerType == RuntimeAssetPublicationPolicy.CatalogTimedOut)
            && !(gateEvidenceFailure && blocker.BlockerType == GateFailureParkCategories.Undecidable
                 && blocker.Cause == LaneChangeCauses.AcceptanceIntegrationFailed)
            && !(failureCode is AcceptedIntegrationFailureCodes.GitCommandTimeout

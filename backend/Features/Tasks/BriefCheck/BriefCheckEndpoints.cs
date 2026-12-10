@@ -27,6 +27,17 @@ public static class BriefCheckEndpoints
             Act(jobId, project, watchPath, context, scanner, projects,
                 card => briefCheck.RunAnyway(card, TaskCrudEndpoints.OperatorActor(context), request?.Reason)));
 
+        tasks.MapPost("/{jobId}/brief-check/disagree", (string jobId, string? project, string? watchPath,
+            BriefCheckActionRequest? request, HttpContext context, TaskScannerService scanner,
+            AgentStudio.Registry.ProjectRegistry projects, AccessSecurityStore security, BriefCheckService briefCheck) =>
+            AccessSecurityEndpoints.Execute(() =>
+            {
+                var owner = AccessSecurityEndpoints.RequireHuman(context, security);
+                security.RequirePersonaOwner(owner);
+                return Act(jobId, project, watchPath, context, scanner, projects,
+                    card => briefCheck.Disagree(card, TimelineActors.Human(owner.User.Id), request?.Reason));
+            }));
+
         tasks.MapPost("/{jobId}/brief-check/skip", (string jobId, string? project, string? watchPath,
             BriefCheckActionRequest? request, HttpContext context, TaskScannerService scanner,
             AgentStudio.Registry.ProjectRegistry projects, BriefCheckService briefCheck) =>

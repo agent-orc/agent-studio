@@ -105,6 +105,7 @@ public static class OperatorOperationIds
     public const string CatalogueChange = "catalogue.change";
     public const string DeployBlockerOverride = "deploy.blocker-override";
     public const string PostMergeStopLift = "post-merge.stop-lift";
+    public const string CardObject = "card.object";
     public const string PersonaChangeRequest = "persona.change-request";
     public const string PersonaItemPublish = "persona.item.publish";
     public const string PersonaReportPublish = "persona.report.publish";
@@ -186,7 +187,8 @@ public static class OperatorOperationCatalog
     }
 
     /// <summary>Operations admitted through the typed Steering request with no generic operator route.</summary>
-    internal static IReadOnlyList<string> ScopedPersonaOperations => SteeringPolicy.Operations;
+    internal static IReadOnlyList<string> ScopedPersonaOperations { get; } =
+        [.. SteeringPolicy.Operations, OperatorOperationIds.CardObject];
 
     public static readonly IReadOnlyList<OperatorOperation> Operations =
     [
@@ -264,6 +266,7 @@ public static class OperatorOperationCatalog
             "Override a deploy or restart preflight blocker"),
         new(OperatorOperationIds.PostMergeStopLift, OperatorTier.T2, OperatorScopeKinds.Project,
             "Lift a develop stop caused by an environment fault"),
+        new(OperatorOperationIds.CardObject, OperatorTier.T1, OperatorScopeKinds.Project, "Object to a card during brief check"),
         new(OperatorOperationIds.PersonaItemPublish, OperatorTier.T1, OperatorScopeKinds.Workspace, "Publish a persona item"),
         new(OperatorOperationIds.PersonaReportPublish, OperatorTier.T1, OperatorScopeKinds.Workspace, "Publish a persona report"),
         new(OperatorOperationIds.PersonaProposalDraft, OperatorTier.T1, OperatorScopeKinds.Workspace, "Draft a persona proposal"),

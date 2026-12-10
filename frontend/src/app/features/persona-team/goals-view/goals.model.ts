@@ -37,6 +37,8 @@ export interface GoalView {
   continuesOutcome: string | null;
   history: GoalHistoryEntry[];
   lastStateChange: GoalHistoryEntry | null;
+  lastReport?: { atUtc: string; state: string; trend: 'improving' | 'steady' | 'worsening' | 'unknown' } | null;
+  stale?: boolean;
   documents: GoalDocument[];
   path: string;
   revision: string;

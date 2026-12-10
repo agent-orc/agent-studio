@@ -93,6 +93,27 @@ internal sealed class PromptRuleCatalogue
             selection.Warnings.Where(warning => warning.SourcePath == AdditionPath(id)).ToList());
     }
 
+    /// <summary>Repository-owned rules and additions, with their citable paths.</summary>
+    internal IReadOnlyDictionary<string, string> ProjectRules(string repositoryRoot, string cli, string mode,
+        Func<string, bool> pathAllowed)
+    {
+        var project = ReadProject(repositoryRoot, new Selection());
+        var reserved = _platform.Select(rule => rule.Constraint.Id).ToHashSet(StringComparer.Ordinal);
+        var rules = project.Rules.Where(rule => OmissionReason(rule, reserved,
+                candidate => Matches(candidate.AppliesTo.Cli, cli) && Matches(candidate.AppliesTo.Mode, mode),
+                [], CharacterLimit) is null)
+            .Select(rule => (Path: rule.Constraint.Source, Text: rule.Constraint.Text))
+            .Concat(project.Additions.Values.Select(addition => (Path: addition.SourcePath, addition.Text)));
+        var remaining = CharacterLimit;
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (path, body) in rules)
+        {
+            if (!pathAllowed(path) || path.Length + body.Length > remaining) continue;
+            if (result.TryAdd(path, body)) remaining -= path.Length + body.Length;
+        }
+        return result;
+    }
+
     private Selection Choose(string repositoryRoot, string[] headings, string matched, Func<Rule, bool> applies)
     {
         var result = new Selection();

@@ -139,6 +139,13 @@ Eject stays the member action during isolation:
 `202` and the batch gate ejects the member on its next pass. Read the
 flight with `GET /api/projects/{project}/batch-gate/state`.
 
+### Inspect runtime compatibility readers
+
+`GET /api/operator/runtime-compatibility/readers` reads the cohort and catalog
+from the Studio that refused publication. The runtime asset contract describes
+the permission, response fields and catalog match rules.
+[Operator catalog diagnostics](runtime-assets.md#operator-catalog-diagnostics)
+
 ### List and change workspace personas
 
 `GET /api/workspaces` returns workspace rows with `id` and `isDefault`.

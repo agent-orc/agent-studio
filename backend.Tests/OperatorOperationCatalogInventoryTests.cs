@@ -78,6 +78,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.CatalogueChange, OperatorTier.T2 },
         { OperatorOperationIds.DeployBlockerOverride, OperatorTier.T2 },
         { OperatorOperationIds.PostMergeStopLift, OperatorTier.T2 },
+        { OperatorOperationIds.CardObject, OperatorTier.T1 },
         { OperatorOperationIds.PersonaChangeRequest, OperatorTier.T2 },
         { OperatorOperationIds.PersonaItemPublish, OperatorTier.T1 },
         { OperatorOperationIds.PersonaReportPublish, OperatorTier.T1 },

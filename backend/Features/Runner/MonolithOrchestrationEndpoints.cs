@@ -137,7 +137,8 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
     BatchIntegrationReservationService reservations,
     TimeProvider time,
     ILogger<MonolithOrchestrationRecoveryService> logger,
-    PipelineHealthService? pipelineHealth = null) : BackgroundService
+    PipelineHealthService? pipelineHealth = null,
+    TaskIntegrationStatusService? integrationStatus = null) : BackgroundService
 {
     internal static readonly TimeSpan ApplicationWaitThreshold = TimeSpan.FromMinutes(15);
     private readonly Dictionary<string, string> _loggedApplicationWaits = new(StringComparer.Ordinal);
@@ -499,21 +500,31 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
 
     internal void AlertFailedApplications()
     {
-        pipelineHealth?.ObserveOverdueOrchestrationApplications(store.OverdueUnattemptedApplications(),
-            time.GetUtcNow().UtcDateTime);
         var applying = store.List(null, "applying");
         var activeIds = applying.Select(run => run.RunId).ToHashSet(StringComparer.Ordinal);
         foreach (var runId in _loggedApplicationWaits.Keys.Where(id => !activeIds.Contains(id)).ToArray())
             _loggedApplicationWaits.Remove(runId);
         var failed = store.List(null, "failed");
-        if (failed.Count == 0 && applying.Count == 0) return;
+        if (failed.Count == 0 && applying.Count == 0)
+        {
+            pipelineHealth?.ObserveOverdueOrchestrationApplications([], time.GetUtcNow().UtcDateTime);
+            return;
+        }
         var cards = scanner.ScanAllJobs().ToLookup(card => (card.ProjectName, card.Id));
+        bool WaitingForCatalog(MonolithOrchestrationOccurrence item, TaskInfo? card)
+            => card is not null && item.Profile == "ReviewReport"
+                && RemoteDeliverySettlementStore.MatchesAttempt(
+                    RemoteDeliverySettlementStore.Read(card.FolderPath), item.AuthorityAttemptId)
+                && integrationStatus?.ReadRuntimeCatalogStatus(card)?.Code == RuntimeAssetPublicationPolicy.CatalogWaiting;
+        pipelineHealth?.ObserveOverdueOrchestrationApplications(store.OverdueUnattemptedApplications()
+            .Where(item => !WaitingForCatalog(item, cards[(item.Run.ProjectId, item.Run.TaskId)].FirstOrDefault())).ToArray(),
+            time.GetUtcNow().UtcDateTime);
         foreach (var run in applying)
         {
             var occurrence = store.GetOccurrence(run.RunId);
             if (occurrence?.Run.Status != "applying") continue;
             var card = cards[(run.ProjectId, run.TaskId)].FirstOrDefault();
-            ObserveApplicationWait(occurrence, card);
+            if (!WaitingForCatalog(occurrence, card)) ObserveApplicationWait(occurrence, card);
         }
         foreach (var run in failed)
         {

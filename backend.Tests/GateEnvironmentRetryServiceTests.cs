@@ -1546,12 +1546,64 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Assert.Equal(AttemptWriteStatus.Accepted, settled.Status);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("runtime-catalog-waiting")]
+    [InlineData("runtime-catalog-timeout")]
+    public async Task RetryIntegration_ReplaysCatalogRefusalUsingTheSameReview(string? verdict)
+    {
+        var origin = Path.Combine(_root, "origin.git");
+        Git(_root, "init", "--bare", "-b", "develop", origin);
+        Git(_repo, "remote", "add", "origin", origin);
+        Git(_repo, "push", "-u", "origin", "develop");
+        var stack = Build(catalogReplay: true);
+        const string id = "catalog-retry";
+        var sha = SeedGateEnvironmentFailure(stack, id, failedMinutesAgo: 3, state: TaskStates.AutoReview,
+            failureCode: AcceptedIntegrationFailureCodes.IntegrationPushBlocked,
+            failureReason: "Publication failed (runtime-compatibility-unavailable); the catalog has no release row.");
+        var card = stack.Scanner.FindJob(id, _watchPath)!;
+        var review = stack.Authority.GetTaskProjection(stack.TaskKey(id)).CurrentReviewAttempt!;
+        var subject = ReviewSubjectStore.Read(card.FolderPath)!;
+        Git(_repo, "push", "origin", "task/" + id);
+        ReviewSubjectStore.Write(card.FolderPath, subject with
+        {
+            RunAttemptId = review.SourceRunAttemptId,
+            ImmutableResultRef = "refs/heads/task/" + id,
+        });
+        if (verdict is not null)
+        {
+            stack.Pipeline.RecordStep(card.FolderPath, new PipelineStepExecution
+            {
+                StepId = PipelineCatalogue.MergeIntoDevelopPushStepId,
+                Kind = StepKind.Tool,
+                Status = verdict == "runtime-catalog-waiting" ? PipelineStepStatus.Pending : PipelineStepStatus.Failed,
+                Verdict = verdict,
+                Reason = "Waiting for the catalog.",
+                StartedAt = stack.Pipeline.Read(card.FolderPath)!.StartedAt,
+                ReviewedResultSha = sha,
+            });
+        }
+
+        using var factory = RetryEndpointFactory(stack);
+        using var client = CreateRetryEndpointClient(factory);
+        using var response = await client.PostAsync(
+            $"/api/tasks/{id}/integration/retry?watchPath={Uri.EscapeDataString(_watchPath)}", null);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.True(response.IsSuccessStatusCode, body.ToString());
+        Assert.True(body.GetProperty("status").GetString() == "integrated", body.ToString());
+        Assert.Equal(sha, body.GetProperty("deliverySha").GetString());
+        Assert.Equal(review.AttemptId, body.GetProperty("latestAttempt").GetProperty("id").GetString());
+        Assert.Single(stack.Authority.GetTaskProjection(stack.TaskKey(id)).ReviewAttempts);
+        Assert.Equal(0, RunGit(origin, "merge-base", "--is-ancestor", sha, "develop"));
+    }
+
     private Stack Build(
         bool gateEnvironmentFails = false,
         Action? onGateRun = null,
         ILogger<GateEnvironmentRetryService>? logger = null,
         string? alternateHost = null,
-        string? secondAlternateHost = null)
+        string? secondAlternateHost = null, bool catalogReplay = false)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -1583,7 +1635,10 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             pipeline,
             NullLogger<MergeIntoDevelopRunner>.Instance,
             projectSettings: settings,
-            preDevelopBuildGate: new PreDevelopBuildGate(gate));
+            preDevelopBuildGate: new PreDevelopBuildGate(gate),
+            pushQueue: catalogReplay ? new IntegrationPushQueue() : null,
+            batchReservations: catalogReplay ? new BatchIntegrationReservationService() : null,
+            refMutationLeases: catalogReplay ? new RefMutationLeaseService(Path.Combine(_root, "leases")) : null);
         var mutations = new TaskMutationService(
             scanner,
             new ClientIdentityStore(configuration, NullLogger<ClientIdentityStore>.Instance),
@@ -1594,7 +1649,14 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             configuration, NullLogger<AttemptAuthorityService>.Instance);
         var orchestration = new MonolithOrchestrationStore(Path.Combine(_root, "orchestration"),
             new FakeTimeProvider(), new SeededApplication());
-        var services = new ServiceCollection().AddSingleton(orchestration).BuildServiceProvider();
+        var coordinator = new RemoteDeliveryIntegrationCoordinator(
+            request => runner.RunAsync(request.Project, request.JobId, request.JobFolderPath, request.WatchPath,
+                request.IntegrationBranch, CancellationToken.None, reviewedResultSha: request.ReviewedResultSha,
+                handoffDelivery: request,
+                publicationFence: action => authority.TryApplyForCurrentReviewedDelivery(request.ReviewAttemptId!, action)),
+            NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance,
+            isAdmissibleDelivery: request => RemoteDeliveryIntegrationCoordinator.IsReviewedDeliveryAdmissible(request, scanner, authority));
+        var services = new ServiceCollection().AddSingleton(orchestration).AddSingleton(coordinator).BuildServiceProvider();
         var retries = new GateEnvironmentRetryService(
             scanner,
             settings,

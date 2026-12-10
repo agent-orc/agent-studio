@@ -33,6 +33,7 @@ public sealed class GoalService
     private readonly IAtomicJsonFileWriter _writer;
     private readonly ManagedRepositoryMutationService _mutations;
     private readonly WikiPublicationService? _publication;
+    private readonly PersonaReportStore? _reports;
 
     public GoalService(
         TaskScannerService scanner,
@@ -43,7 +44,8 @@ public sealed class GoalService
         TimeProvider? clock = null,
         IAtomicJsonFileWriter? writer = null,
         ManagedRepositoryMutationService? mutations = null,
-        WikiPublicationService? publication = null)
+        WikiPublicationService? publication = null,
+        PersonaReportStore? reports = null)
     {
         _scanner = scanner;
         _registry = registry;
@@ -54,6 +56,7 @@ public sealed class GoalService
         _writer = writer ?? new AtomicJsonFileWriter();
         _mutations = mutations ?? new ManagedRepositoryMutationService(git);
         _publication = publication;
+        _reports = reports;
     }
 
     /// <summary>Repository-relative goal folder.</summary>
@@ -61,26 +64,129 @@ public sealed class GoalService
 
     // ---- Reads -------------------------------------------------------------
 
-    public GoalList? List(string projectName)
+    public GoalList? List(string projectName) => List(projectName, includeReports: true);
+
+    internal GoalList? ListForOrdering(string projectName) => List(projectName, includeReports: false);
+
+    private GoalList? List(string projectName, bool includeReports)
     {
         var source = _docs.GetWikiSource(projectName);
         if (source == null) return null;
-        return ListFromSource(projectName, source.BaseDir, Documents(projectName));
+        return ListFromSource(projectName, source.BaseDir, includeReports);
     }
 
     internal GoalList ListForGraph(string projectName, string root, IReadOnlyList<WorkbenchListItem> documents) =>
-        ListFromSource(projectName, root, Documents(documents));
+        ListFromSource(projectName, root, includeReports: false, catalogueItems: documents);
 
-    private static GoalList ListFromSource(string projectName, string root,
-        IReadOnlyDictionary<string, List<GoalDocumentLink>> documents)
+    private GoalList ListFromSource(string projectName, string root, bool includeReports,
+        IReadOnlyList<WorkbenchListItem>? catalogueItems = null)
     {
         var (goals, invalid) = ReadFolder(root);
-        var items = goals.Select(goal => Project(goal, documents)).OrderBy(SortKey).ToList();
+        if (goals.Count == 0) return new GoalList(projectName, Folder, 0, [], invalid);
+        var documents = catalogueItems == null ? Documents(projectName) : Documents(catalogueItems);
+        var recentReports = includeReports
+            ? LatestReports(ProjectWikiSourceResolver.ResolveProject(projectName, _scanner, _registry))
+            : null;
+        var items = goals.Select(loaded =>
+        {
+            var goal = Project(loaded, documents);
+            return includeReports ? WithReport(goal, loaded, recentReports?[(goal.Key, goal.Owner)].FirstOrDefault()) : goal;
+        }).OrderBy(SortKey).ToList();
         return new GoalList(projectName, Folder, items.Count, items, invalid);
     }
 
     public GoalView? Get(string projectName, string key) =>
         GoalContracts.IsKey(key) ? List(projectName)?.Items.FirstOrDefault(goal => goal.Key == key) : null;
+
+    private ILookup<(string Key, string Owner), GoalReportView>? LatestReports(ProjectRecord? project)
+    {
+        if (project is null || _reports is null) return null;
+        return _reports.List(project.WorkspaceId).Where(report => report.IsCompleted)
+            .OrderByDescending(report => report.PublishedAtUtc)
+            .SelectMany(report => report.GoalReports.Where(row => row.ProjectId == project.Id)
+                .Select(row => (row.Key, report.RoleId, Report: new GoalReportView(report.PublishedAtUtc, row.State, row.Trend))))
+            .ToLookup(entry => (entry.Key, entry.RoleId), entry => entry.Report);
+    }
+
+    private GoalView WithReport(GoalView goal, LoadedGoal loaded, GoalReportView? report)
+    {
+        var frequency = goal.Check?.Frequency.Trim().ToLowerInvariant();
+        TimeSpan? interval = frequency switch
+        {
+            "hourly" => TimeSpan.FromHours(1),
+            "daily" => TimeSpan.FromDays(1),
+            "weekly" => TimeSpan.FromDays(7),
+            "monthly" => TimeSpan.FromDays(30),
+            null when _personas.Find(goal.Owner) is { } owner =>
+                PersonaDescriptorValidator.ReportPeriod(owner.Descriptor.Cadence),
+            _ => ParseCheckInterval(frequency),
+        };
+        var baseline = report?.AtUtc ?? (DateTimeOffset.TryParse(Text(loaded.Goal["createdAt"]) ??
+            goal.History.FirstOrDefault()?.At, out var created) ? created.UtcDateTime : (DateTime?)null);
+        return goal with
+        {
+            LastReport = report,
+            Stale = interval is { } elapsed && baseline is { } start &&
+                _clock.GetUtcNow().UtcDateTime - start > elapsed,
+        };
+    }
+
+    private static TimeSpan? ParseCheckInterval(string? frequency)
+    {
+        if (frequency?.StartsWith("p", StringComparison.Ordinal) != true) return null;
+        try
+        {
+            var duration = System.Xml.XmlConvert.ToTimeSpan(frequency.ToUpperInvariant());
+            return duration > TimeSpan.Zero ? duration : null;
+        }
+        catch (Exception ex) when (ex is FormatException or OverflowException) { return null; }
+    }
+
+    internal sealed record BreachIncident(int Ordinal, string Reason);
+
+    // Keep the breach identity in the goal's append-only state history. Publication
+    // retries can find the same incident even after an Owner has recovered it.
+    internal BreachIncident? RecordBreach(string project, string key, int observedChanges,
+        GoalThreshold observedThreshold, string actor, string reason)
+    {
+        if (!GoalContracts.IsKey(key) || GoalContracts.NormalizeActor(actor) != actor ||
+            GoalContracts.LineError(reason, "reason", 500) is not null) return null;
+        BreachIncident? incident = null;
+        var result = WithFolder(project, context =>
+        {
+            var current = context.Load(key);
+            if (current is null) return NotFound(key);
+            var (goal, revision) = current.Value;
+            if (Text(goal["type"]) != GoalContracts.Guardrail) return NotFound(key);
+            var changes = (goal["history"] as JsonArray ?? []).OfType<JsonObject>()
+                .Where(entry => entry["field"] is null).ToArray();
+            if (observedChanges < 0 || observedChanges > changes.Length) return Stale(key);
+            var currentState = Text(goal["state"]);
+            if (observedChanges > 0 && Text(changes[observedChanges - 1]["to"]) == "breached")
+                incident = new(observedChanges, Text(changes[observedChanges - 1]["reason"]) ?? reason);
+            else if (observedChanges < changes.Length && Text(changes[observedChanges]["to"]) == "breached")
+                incident = new(observedChanges + 1, Text(changes[observedChanges]["reason"]) ?? reason);
+            if (incident is not null) return new GoalWriteResult(true, null, null, null);
+            if (observedChanges != changes.Length || currentState == "breached" ||
+                goal["threshold"] is not JsonObject threshold ||
+                Text(threshold["status"]) != GoalContracts.ThresholdConfirmed ||
+                Text(threshold["value"]) != observedThreshold.Value)
+                return Stale(key);
+
+            AppendHistory(goal, actor, reason.Trim(), currentState, "breached", field: null);
+            var path = context.PathFor(key);
+            var failure = Commit(project, context, $"goal-write-{key}", $"chore(goals): record breach of {key}",
+                [(path, Ordered(goal, key, "breached", null))],
+                () => Fingerprint(path) != revision ? $"{key} changed while it was being written." : null);
+            if (failure is not null)
+                return GoalWriteResult.Failure("write-failed", failure.Error ?? "The breach could not be recorded.");
+            incident = new(changes.Length + 1, reason.Trim());
+            return new GoalWriteResult(true, null, null, null);
+        });
+        if (result.ErrorCode == "write-failed") throw new IOException(result.Error);
+        if (incident is not null) _docs.InvalidateWikiContent(project);
+        return incident;
+    }
 
     /// <summary>Keys of the valid goals in the writable checkout, for the Dossier link write.</summary>
     public IReadOnlySet<string>? WritableKeys(string projectName)
@@ -378,9 +484,10 @@ public sealed class GoalService
     {
         var current = context.Load(key);
         if (current == null) return GoalWriteResult.Failure("write-failed", $"{key} could not be read back after the write.");
-        var view = Project(new LoadedGoal(key, current.Value.Goal, RelPath(key), current.Value.Revision),
-            Documents(projectName));
-        return new GoalWriteResult(true, null, null, view);
+        var loaded = new LoadedGoal(key, current.Value.Goal, RelPath(key), current.Value.Revision);
+        var view = Project(loaded, Documents(projectName));
+        return new GoalWriteResult(true, null, null,
+            WithReport(view, loaded, LatestReports(context.Project)?[(key, view.Owner)].FirstOrDefault()));
     }
 
     private string? IssueKey(FolderContext context)

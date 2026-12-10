@@ -16,7 +16,7 @@ public sealed class PersonaCatalogueTests
 {
     private static readonly string[] StarterIds =
     [
-        "area-warden", "budget-steward", "chief-of-staff", "cost-controller", "design-lead", "documentation-editor", "fleet-operator", "historian", "improvement-scout", "operations-warden", "packer",
+        "area-warden", "budget-steward", "card-steward", "chief-of-staff", "cost-controller", "design-lead", "documentation-editor", "fleet-operator", "historian", "improvement-scout", "operations-warden", "packer",
         "presenter", "product-manager", "quality-lead", "queue-keeper", "reliability-engineer", "security-officer", "steering", "surveyor",
     ];
 
@@ -58,14 +58,14 @@ public sealed class PersonaCatalogueTests
         Assert.Equal(1_445_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
         Assert.Equal(["cost-controller", "operations-warden"],
             entries.Where(descriptor => descriptor.StartsActive == true).Select(descriptor => descriptor.Id));
-        Assert.Equal((11, 1, 2), (entries.Count(d => d.Kind == PersonaKinds.Persona), entries.Count(d => d.Kind == PersonaKinds.Presenter),
+        Assert.Equal((12, 1, 2), (entries.Count(d => d.Kind == PersonaKinds.Persona), entries.Count(d => d.Kind == PersonaKinds.Presenter),
             entries.Count(d => d.Kind == PersonaKinds.Manager)));
         Assert.All(entries.Where(d => (d.Kind is PersonaKinds.Persona or PersonaKinds.Presenter) &&
-            d.Id != "operations-warden"), d => Assert.NotNull(PersonaReportTemplates.Find(d.Report.Template)));
+            d.Id is not ("operations-warden" or CardStewardRole.Id)), d => Assert.NotNull(PersonaReportTemplates.Find(d.Report.Template)));
         Assert.All(entries.Where(d => d.Kind == PersonaKinds.Manager), d => Assert.Equal(PersonaAutonomy.Decide, d.Attributes.Autonomy));
 
         var warden = entries.Single(descriptor => descriptor.Id == "operations-warden");
-        Assert.Equal(("2026.12.2", "operations", (string?)null, "high"),
+        Assert.Equal(("2026.12.3", "operations", (string?)null, "high"),
             (warden.Revision, warden.Aspect, warden.Model.CapabilityClass, warden.Model.Thinking));
         Assert.Equal(new PersonaBudgetV1(140_000, 10, 4, 2, 15), warden.Budget);
         Assert.Equal(("P1D", "06:30", "P7D"), (warden.Cadence.Report, warden.Cadence.DueAtLocal, warden.Cadence.Window));
@@ -144,13 +144,13 @@ public sealed class PersonaCatalogueTests
         Assert.Contains(RevisionViolations(locked, [unversioned]),
             violation => violation.Contains("changed without a new revision", StringComparison.Ordinal));
 
-        var versioned = unversioned with { Revision = "2026.12.3" };
+        var versioned = unversioned with { Revision = "2026.12.4" };
         var pending = Assert.Single(RevisionViolations(locked, [versioned]));
         Assert.Contains("is not recorded", pending, StringComparison.Ordinal);
         var recorded = locked.ToDictionary(pair => pair.Key, pair => pair.Value);
         recorded[warden.Id] = new Dictionary<string, string>(locked[warden.Id])
         {
-            ["2026.12.3"] = PersonaDescriptorDigest.Compute(versioned),
+            ["2026.12.4"] = PersonaDescriptorDigest.Compute(versioned),
         };
         Assert.Empty(RevisionViolations(recorded, [versioned]));
 

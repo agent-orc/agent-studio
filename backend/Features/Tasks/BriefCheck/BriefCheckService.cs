@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.Security;
 
 namespace AgentStudio.Tasks;
 
@@ -28,12 +29,14 @@ public sealed class BriefCheckService(
     OrchestratorLog? feed = null,
     TaskChangeNotifier? notifier = null,
     LaneMutexRegistry? laneMutex = null,
-    TimeProvider? clock = null) : BackgroundService
+    TimeProvider? clock = null,
+    CardStewardCheck? steward = null) : BackgroundService
 {
     internal static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(5);
     internal const int MaxConcurrentChecks = 4;
     internal const string ReturnDetail = "brief-check-findings";
     internal const string RunAnywayDetail = "brief-check-run-anyway";
+    internal const string DisagreeDetail = "brief-check-disagree";
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly LaneMutexRegistry _laneMutex = laneMutex ?? LaneMutexRegistry.NullSingleton;
@@ -71,6 +74,8 @@ public sealed class BriefCheckService(
         finally
         {
             entry.SetWorkerRunning(false);
+            if (steward is not null)
+                await steward.DrainAsync().ConfigureAwait(false);
         }
     }
 
@@ -133,9 +138,22 @@ public sealed class BriefCheckService(
                 };
             });
             if (running is null) return;
-            var outcome = await runner.CheckAsync(new BriefCheckInput(card.ProjectName, summary, brief ?? "",
-                card.Key ?? card.Id, card.CliType, card.Mode, Folder(card), card.WatchPath), ct).ConfigureAwait(false);
-            Apply(card, outcome);
+            var input = new BriefCheckInput(card.ProjectName, summary, brief ?? "",
+                card.Key ?? card.Id, card.CliType, card.Mode, Folder(card), card.WatchPath);
+            var stewardship = steward?.Start(input, ct);
+            var outcome = await runner.CheckAsync(input, ct).ConfigureAwait(false);
+            // The guide verdict closes admission. A late advisory call cannot delay or change pickup.
+            if (stewardship is { IsCompletedSuccessfully: true } && stewardship.Result.Count > 0)
+                outcome = outcome with
+                {
+                    Status = BriefCheckStatuses.Findings,
+                    Findings = [.. outcome.Findings, .. stewardship.Result],
+                    Reason = null,
+                    Detail = null,
+                };
+            else if (stewardship is { IsCompleted: false })
+                logger.LogDebug("The Card steward did not return before the brief check for {Card}", input.CardKey);
+            Apply(card, running, outcome);
         }
         catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
         {
@@ -150,12 +168,14 @@ public sealed class BriefCheckService(
     }
 
     /// <summary>Records a verdict, unless the brief changed or the check was skipped meanwhile.</summary>
-    private void Apply(TaskInfo card, BriefCheckOutcome outcome)
+    private void Apply(TaskInfo card, BriefCheckRecord running, BriefCheckOutcome outcome)
     {
         string? currentHash = null;
         var written = Change(card, (current, raw, folder) =>
         {
-            if (current?.Status != BriefCheckStatuses.Running) return null;
+            if (current?.Status != BriefCheckStatuses.Running || current.UpdatedAt != running.UpdatedAt
+                || current.Hash != running.Hash || scanner.FindJob(card.Id, card.WatchPath)?.State != TaskStates.Ready)
+                return null;
             currentHash = BriefCheckGate.Hash(BriefCheckEntry.ReadString(raw, "summary"), BriefCheckEntry.ReadBrief(folder));
             // The brief changed during the call: check the new text instead.
             if (currentHash != outcome.Hash)
@@ -313,17 +333,80 @@ public sealed class BriefCheckService(
         timeline?.Append(Folder(card), TimelineEventKinds.BriefCheckReleased, actor,
             "Run anyway: the card runs despite the brief check findings.",
             details: new() { ["reason"] = written.ActorReason ?? "", ["findingCount"] = written.Findings.Count.ToString(CultureInfo.InvariantCulture) });
+        return MoveReleased(card, written, actor, RunAnywayDetail, "Run anyway after brief check findings.");
+    }
+
+    /// <summary>Queues a lesson before releasing the objection. Retries reuse the same queued lesson.</summary>
+    public BriefCheckActionResult Disagree(TaskInfo card, string actor, string? reason)
+    {
+        reason = reason?.Trim();
+        if (string.IsNullOrEmpty(reason) || reason.Length > 500)
+            return new(false, StatusCodes.Status400BadRequest, "A reason of 1 to 500 characters is required.", null);
+
+        using var lane = _laneMutex.TryAcquireStrict(card.WatchPath);
+        if (lane is null || scanner.FindJob(card.Id, card.WatchPath) is not { } current
+            || current.State is not (TaskStates.Preparation or TaskStates.Ready))
+            return DisagreementConflict("Disagree applies to a card in Preparation or Ready.");
+
+        var record = current.BriefCheck;
+        var hash = BriefCheckGate.Hash(current.Summary, BriefCheckEntry.ReadBrief(Folder(current)));
+        if (record?.Status == BriefCheckStatuses.Released && record.ActorAction == "disagree"
+            && record.Actor == actor && record.ActorReason == reason && record.Hash == hash)
+            return MoveReleased(current, record, actor, DisagreeDetail, "Owner disagreed with the Card steward.");
+        var instance = record?.Findings.Select(finding => finding.PersonaInstanceId).OfType<string>().FirstOrDefault();
+        if (steward is null || record?.Status != BriefCheckStatuses.Findings || instance is null || record.Hash != hash)
+            return DisagreementConflict("The current brief has no open Card steward objection.");
+
+        try
+        {
+            var objection = $"{current.Id}:{record.Hash}:{record.CheckedAt?.Ticks ?? record.UpdatedAt.Ticks}";
+            steward.RecordDisagreement(current, instance, objection, reason, Now);
+        }
+        catch (SecurityOperationException ex)
+        {
+            return new(false, ex.Status, ex.Message, record);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Card steward disagreement could not be recorded for {Card}", current.Key ?? current.Id);
+            return DisagreementConflict("The lesson could not be recorded. Retry the disagreement.");
+        }
+
+        var written = Change(current, (latest, _, _) => latest?.Status == BriefCheckStatuses.Findings && latest.Hash == hash
+            ? latest with
+            {
+                Status = BriefCheckStatuses.Released,
+                UpdatedAt = Now,
+                Actor = actor,
+                ActorAction = "disagree",
+                ActorReason = reason,
+                ActorAt = Now,
+            }
+            : null);
+        if (written is null) return DisagreementConflict("The release could not be saved. Retry the disagreement.");
+        timeline?.Append(Folder(current), TimelineEventKinds.BriefCheckReleased, actor,
+            "The owner disagreed with the Card steward and released the card.",
+            details: new() { ["reason"] = reason, ["action"] = "disagree" });
+        return MoveReleased(current, written, actor, DisagreeDetail, "Owner disagreed with the Card steward.");
+    }
+
+    private static BriefCheckActionResult DisagreementConflict(string message) =>
+        new(false, StatusCodes.Status409Conflict, message, null);
+
+    private BriefCheckActionResult MoveReleased(TaskInfo card, BriefCheckRecord record, string actor,
+        string detail, string reason)
+    {
         if (card.State == TaskStates.Preparation)
         {
             var moved = states.MoveJob(card.Id, TaskStates.Ready, card.WatchPath, cause: actor,
-                expectedSourceState: TaskStates.Preparation, reason: "Run anyway after brief check findings.",
-                transitionCause: LaneChangeCauses.OperatorMove, transitionDetail: RunAnywayDetail);
+                expectedSourceState: TaskStates.Preparation, reason: reason,
+                transitionCause: LaneChangeCauses.OperatorMove, transitionDetail: detail);
             if (moved.Status != MoveJobStatus.Success)
                 return new(false, StatusCodes.Status409Conflict,
                     $"The release is recorded, but the card could not move to Ready: {moved.Message ?? moved.Status.ToString()}",
-                    written);
+                    record);
         }
-        return new(true, StatusCodes.Status200OK, null, written);
+        return new(true, StatusCodes.Status200OK, null, record);
     }
 
     /// <summary>"Skip": an owner or operator exempts this card from the brief check from now on.</summary>
@@ -339,6 +422,7 @@ public sealed class BriefCheckService(
             }) with
             {
                 Status = BriefCheckStatuses.Skipped,
+                ActorAction = null,
                 UpdatedAt = Now,
                 Actor = actor,
                 ActorReason = Reason(reason),

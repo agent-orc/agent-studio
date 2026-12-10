@@ -1,8 +1,9 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { AuthService } from '../../../../services/auth.service';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { BriefCheckRecord, TaskInfo } from '../../../../models/task.model';
 import { BriefCheckPanelComponent } from './brief-check-panel.component';
@@ -21,10 +22,15 @@ const FINDINGS: BriefCheckRecord = {
 };
 
 describe('BriefCheckPanelComponent', () => {
-  beforeEach(() => TestBed.configureTestingModule({
-    imports: [BriefCheckPanelComponent],
-    providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
-  }));
+  const status = signal<{ user: { role: string } } | null>(null);
+  beforeEach(() => {
+    status.set(null);
+    TestBed.configureTestingModule({
+      imports: [BriefCheckPanelComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
+        { provide: AuthService, useValue: { status } }],
+    });
+  });
 
   function render(state: string, briefCheck: BriefCheckRecord | null) {
     const fixture = TestBed.createComponent(BriefCheckPanelComponent);
@@ -59,6 +65,25 @@ describe('BriefCheckPanelComponent', () => {
     expect(request.request.params.get('watchPath')).toBe('/test/project');
     request.flush({ briefCheck: { ...FINDINGS, status: 'released' } });
     expect(fixture.componentInstance.pending()).toBeNull();
+  });
+
+  it('sends an owner disagreement only after a reason is entered', () => {
+    status.set({ user: { role: 'owner' } });
+    const fixture = render('1-preparation', {
+      ...FINDINGS,
+      findings: [{ item: 'Card steward', quote: '', proposal: 'Use project rules.',
+        reason: 'Project decisions belong in project data.', sources: ['N-12'], personaInstanceId: 'prs_steward' }],
+    });
+    const element: HTMLElement = fixture.nativeElement;
+    const button = element.querySelector<HTMLButtonElement>('[data-testid="brief-check-disagree"]')!;
+    expect(element.textContent).toContain('N-12');
+    expect(button.disabled).toBe(true);
+    fixture.componentInstance.reason.set('The scope is installation-wide.');
+    fixture.detectChanges();
+    button.click();
+    const request = TestBed.inject(HttpTestingController).expectOne('/api/tasks/AGT-9001/brief-check/disagree?watchPath=/test/project');
+    expect(request.request.body).toEqual({ reason: 'The scope is installation-wide.' });
+    request.flush({ briefCheck: { status: 'released', actorAction: 'disagree' } });
   });
 
   it('offers only skip while the check holds a Ready card', () => {

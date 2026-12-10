@@ -170,6 +170,24 @@ public sealed partial class PersonaSchedulingService
         return state with { Logs = logs };
     }
 
+    internal void RecordCardStewardRun(string scope, PersonaActivationV1 activation, string key, string card,
+        DateTime now, IReadOnlyList<string> sources, IReadOnlyList<string>? outputs = null,
+        AgentStudio.Tasks.BriefCheckOutcome? outcome = null, bool finished = false)
+    {
+        var state = !finished ? PersonaOccurrenceStates.Claimed :
+            outcome is { Status: BriefCheckStatuses.Pass or BriefCheckStatuses.Findings }
+                ? PersonaOccurrenceStates.Completed : PersonaOccurrenceStates.Failed;
+        var row = new PersonaOccurrenceReceipt(key, scope, activation.PersonaId, CardStewardRole.Id,
+            activation.DescriptorRevision, now, now, state, outcome?.Reason, [card], null,
+            outcome?.InputTokens ?? 0, outcome?.OutputTokens ?? 0)
+        {
+            TriggerKinds = ["card.ready"],
+            ActualModel = outcome?.Model,
+        };
+        lock (_gate)
+            Save(scope, AppendRunEvent(Load(scope), row, finished ? "run-end" : "run-start", now, sources, outputs));
+    }
+
     internal DateTime? StartWardenRun(string scope, PersonaActivationV1 activation, string key,
         DateTime now, IReadOnlyList<string> sources)
     {

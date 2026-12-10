@@ -85,6 +85,7 @@ public static class RouteUsageMarks
         ("POST", "/api/operator/deploy/integration-switch-window"),
         ("GET", "/api/clients"),
         ("GET", "/api/operator/hosts"),
+        ("GET", "/api/operator/runtime-compatibility/readers"),
         ("POST", "/api/clients/c1/drain"),
         ("GET", "/api/clients/c1/drain-status"),
         ("POST", "/api/clients/c1/resume"),

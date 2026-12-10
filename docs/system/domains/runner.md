@@ -315,6 +315,17 @@ recut drafting uses the same decision share and keeps its full-wave size limit. 
 evidence references or grant actions. Older saved grounds omit the field and
 retain their original digest when read.
 
+AGT-4769 adds bounded project `goals` to standard persona grounds. The
+existing completion object accepts `goalReports` (owned goal key, recorded
+state and trend) and `guardrailBreaches` (goal key, reason and measured
+evidence ref). Decision briefs carry `goalKeys` and can flag
+`hardLimitConflict`. The completion handler checks these against its saved
+grounds, converts flagged conflicts to Owner decision requests, and uses the
+pending report ledger to finish breach publication. Older grounds and
+completions can omit these fields. The active chief of staff orders Ready
+in the existing sweep, independently of model admission. See the
+[five persona rules](../../operations/goals.md#how-personas-use-goals).
+
 The application appends `PersonaLogEntryV1` events to the persona instance's
 chain in `TaskRepository/.metadata/persona-scheduling/{scope}.json`. A claim
 and its start entry commit together. Successful runner ends include report

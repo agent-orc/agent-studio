@@ -18,7 +18,7 @@ const goal = (key: string, overrides: Partial<GoalView>): GoalView => ({
 const list: GoalList = { projectName: 'Demo Project', folder: 'docs/goals', count: 4, invalid: [{ path: 'docs/goals/AGT-G9.json', error: 'Invalid JSON.' }],
   items: [
     goal('AGT-G2', { title: 'The installation is recoverable', rank: 2, hardLimit: true, threshold: { value: 'Restore in 4 h', status: 'confirmed' } }),
-    goal('AGT-G1', { title: 'The software is secure', rank: 1, hardLimit: true }),
+    goal('AGT-G1', { title: 'The software is secure', rank: 1, hardLimit: true, stale: true }),
     goal('AGT-G3', { title: 'Work flows', rank: 3 }),
     goal('AGT-G4', { type: 'outcome', title: 'Goals are visible', state: 'active', health: 'on-track', check: null, threshold: null,
       measure: 'Goals page ships', targetDate: '2027-01-31', owner: 'product-manager', contributors: [],
@@ -51,6 +51,8 @@ describe('GoalsViewComponent', () => {
     expect(host.querySelector('[data-testid="goals-guardrail-count"]')?.textContent?.trim()).toBe('3');
     expect(host.querySelectorAll('[data-testid="goals-lane-guardrails"] [data-testid="goal-hard-limit"]')).toHaveLength(2);
     expect(host.querySelector('[data-testid="goal-AGT-G3"] [data-testid="goal-hard-limit"]')).toBeNull();
+    expect(host.querySelector('[data-testid="goal-stale-AGT-G1"]')?.getAttribute('data-tone')).toBe('neutral');
+    expect(host.querySelector('[data-testid="goal-stale-AGT-G2"]')).toBeNull();
     expect(host.querySelector('[data-testid="goal-AGT-G1"] [data-testid="goal-threshold-proposed"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="goal-AGT-G2"] [data-testid="goal-threshold-proposed"]')).toBeNull();
     expect(host.querySelector('[data-testid="goal-AGT-G1"] [data-testid="goal-owner"]')?.textContent).toContain('Security officer');

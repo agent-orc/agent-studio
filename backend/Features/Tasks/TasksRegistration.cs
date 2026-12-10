@@ -134,6 +134,7 @@ internal static class TasksRegistration
         // the check off on this host.
         registrations.AddSingleton<BriefCheckEntry>();
         registrations.AddSingleton<BriefCheckRunner>();
+        registrations.AddSingleton<CardStewardCheck>();
         registrations.AddSingleton<BriefCheckService>();
         registrationOrder.Add(910, () => registrations.AddSingleton<IAiOperatorEffect, BriefCheckRoutingEffect>());
         if (!publicDemoExecutionProfile)

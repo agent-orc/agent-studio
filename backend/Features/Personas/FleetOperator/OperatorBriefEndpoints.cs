@@ -21,7 +21,7 @@ public static class OperatorBriefEndpoints
     public static void Map(RouteGroupBuilder personas)
         => personas.MapPost("/operator-brief", (string id, OperatorBriefPublishRequest request, HttpContext context,
             AccessSecurityStore security, MagazineStore magazine, PersonaReportStore reports,
-            ProjectRegistry projects, WorkspaceRegistry workspaces) =>
+            ProjectRegistry projects, WorkspaceRegistry workspaces, PersonaGoals goals) =>
         {
             if (context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is not ServiceAccountPrincipal principal)
                 return MagazineEndpoints.Error(StatusCodes.Status403Forbidden, "operator-brief-forbidden",
@@ -40,7 +40,8 @@ public static class OperatorBriefEndpoints
                 var input = new OperatorBriefInput(scope.Id!, request.WindowStartUtc, request.WindowEndUtc,
                     request.Decisions ?? [], request.Actions ?? [], request.Facts ?? OperatorBriefFacts.None, request.ModelDenied);
                 var brief = OperatorDecisionBrief.Render(input, audience,
-                    new OperatorBriefFilter(request.Family, request.Provenance));
+                    new OperatorBriefFilter(request.Family, request.Provenance),
+                    decision => goals.GoalsForSources(decision.ProjectId, decision.Sources));
                 var result = PublishAndRecord(scope, input, brief, authorization, magazine, reports, principal, DateTime.UtcNow);
                 return Results.Ok(result);
             }
