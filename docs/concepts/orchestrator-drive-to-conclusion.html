@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4931-project-preflight-outage">
+          <td>2026-12-10</td>
+          <td><code>AGT-4931</code><br><span class="small">project-preflight-outage</span></td>
+          <td>No coding CLI started. Both eligible hosts refused Agent Studio claims from 22:45 UTC on 9 December until 07:30 UTC on 10 December. Up to 18 cards stayed in Ready and reached no run terminal during the outage.</td>
+          <td>GitHub's workflow check timed out with the default branch 4,042 commits behind develop. Stored preflight details omitted the rejection and kept the generic push error.</td>
+          <td>The owner set the default branch to develop and preflight recovered at 07:30:56 UTC. The runner now retains the rejection and the Watcher reports a sustained project-wide preflight outage to the owner.</td>
+        </tr>
         <tr id="case-agt-4901-coding-daemon-shutdown">
           <td>2026-12-09</td>
           <td><code>AGT-4901</code><br><span class="small">coding-daemon-shutdown</span></td>

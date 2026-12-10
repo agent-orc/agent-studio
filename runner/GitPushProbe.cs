@@ -118,7 +118,7 @@ public static class GitPushProbe
                     return new(
                         ReadyNoWorkflowScope,
                         WorkflowScopeFix(
-                            $"contents push dry-run succeeded; workflow probe was rejected: {OneLine(workflowPush.StdErr)}"));
+                            $"contents push dry-run succeeded; workflow probe was rejected: {FailureEvidence(workflowPush, 600)}"));
                 }
                 return Failed("workflow-push", workflowPush);
             }
@@ -206,7 +206,73 @@ public static class GitPushProbe
     }
 
     private static GitPushProbeResult Failed(string stage, ProcessResult result)
-        => new(ReadOnly, $"{stage} failed ({result.ExitCode}): {OneLine(result.StdErr)}");
+        => new(ReadOnly, FormatFailure(stage, result));
+
+    internal static string FormatFailure(string stage, ProcessResult result)
+    {
+        var prefix = $"{stage} failed ({result.ExitCode}): ";
+        return prefix + FailureEvidence(result, 600 - prefix.Length);
+    }
+
+    private static string FailureEvidence(ProcessResult result, int budget)
+    {
+        var stderr = GitWorkspace.RedactGitOutput(result.StdErr);
+        var stdout = GitWorkspace.RedactGitOutput(result.StdOut);
+        var lines = (stderr + "\n" + stdout).Split(['\r', '\n'],
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(NormalizePushStatus).ToArray();
+        var error = lines.LastOrDefault(line => line.StartsWith("error:", StringComparison.Ordinal));
+        var evidence = lines.Where(line => IsRejection(line) || line.StartsWith("remote:", StringComparison.Ordinal))
+            .ToArray();
+        if (evidence.Length == 0)
+        {
+            var fallback = OneLine(string.IsNullOrWhiteSpace(stderr) ? stdout : stderr);
+            return fallback.Length <= budget ? fallback : Cut(error ?? fallback, budget);
+        }
+        var full = string.Join(' ', evidence);
+        if (error is not null) full += " " + error;
+        if (full.Length <= budget) return full;
+
+        // Reserve room for the first rejection and the final error before taking
+        // progress or other rejections. Emit the selected lines in source order.
+        var firstRejection = Array.FindIndex(evidence, IsRejection);
+        var reserved = firstRejection >= 0 ? firstRejection : 0;
+        var errorBudget = error is null ? 0 : Math.Min(error.Length,
+            Math.Max(budget - evidence[reserved].Length - 1, budget / 2));
+        if (error is not null) error = Cut(error, errorBudget);
+        var remaining = budget - (error is null ? 0 : error.Length + 1);
+        evidence[reserved] = Cut(evidence[reserved], remaining);
+        remaining -= evidence[reserved].Length;
+        var selected = new List<string>();
+        for (var index = 0; index < evidence.Length; index++)
+        {
+            var line = evidence[index];
+            if (index != reserved)
+            {
+                if (line.Length + 1 > remaining) continue;
+                remaining -= line.Length + 1;
+            }
+            selected.Add(line);
+        }
+        if (error is not null) selected.Add(error);
+        return string.Join(' ', selected);
+    }
+
+    private static bool IsRejection(string line)
+        => line.StartsWith("! [rejected]", StringComparison.Ordinal)
+            || line.StartsWith("! [remote rejected]", StringComparison.Ordinal);
+
+    private static string NormalizePushStatus(string line)
+    {
+        if (!line.StartsWith("!\t", StringComparison.Ordinal)) return line;
+        var fields = line.Split('\t', 3);
+        if (fields.Length != 3) return line;
+        var endOfStatus = fields[2].IndexOf(']') + 1;
+        return endOfStatus == 0 ? line : $"! {fields[2][..endOfStatus]} {fields[1]}{fields[2][endOfStatus..]}";
+    }
+
+    private static string Cut(string value, int budget)
+        => value.Length <= budget ? value : value[..(budget - 1)] + "…";
 
     public static bool IsWorkflowScopeFailure(ProcessResult result)
         => result.ExitCode != 0 && IsWorkflowScopeFailure($"{result.StdErr}\n{result.StdOut}");

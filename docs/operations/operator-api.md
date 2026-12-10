@@ -375,7 +375,11 @@ its `id`.
 `items`, their total in `count`, and the subtotals in `decisionCount` and
 `noticeCount`. Each item has an occurrence `id`, an `isDecision` flag and a
 `canDismiss` flag. The Studio header also reads Dossier gates, backup state
-and credential inventory.
+and credential inventory. A project delivery preflight outage appears as one
+project-scoped `progress.idle-with-ready` notice after 15 continuous minutes
+with a Ready card and failed cached preflights on all eligible coding hosts.
+The notice gives the host names, first failure time and Git rejection. A
+ready preflight on an eligible host clears the notice on the next Watcher sweep.
 
 Send `POST /api/operator/attention/dismiss` with a group of current IDs and
 a written reason, for example `{"ids":["<occurrence-id>"],"reason":"Tracked in the handover"}`.

@@ -202,7 +202,8 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
     }
 
     internal static CapacityHost[] Hosts(DateTime now, IEnumerable<ClientIdentity> identities,
-        IReadOnlyList<RunnerCapabilitySnapshotDto> snapshots, Func<string, int>? activeLeases = null)
+        IReadOnlyList<RunnerCapabilitySnapshotDto> snapshots, Func<string, int>? activeLeases = null,
+        bool requireFallbackWriteAccess = true)
     {
         var clientsById = identities.DistinctBy(client => client.Id, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(client => client.Id, StringComparer.OrdinalIgnoreCase);
@@ -214,7 +215,7 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
             && host.HostAdmission.AdmissionState == "open" && Fresh(host.LastSeenAt, now)
             && host.Telemetry is { } telemetry && Fresh(telemetry.ObservedAt, now)
             && host.Capabilities.Any(capability => capability.Key == CapabilityProtocol.CodingExecutor && capability.IsFresh))
-            .Where(host => !clientsById.TryGetValue(host.RunnerId, out var client) || Usable(client))
+            .Where(host => !clientsById.TryGetValue(host.RunnerId, out var client) || Usable(client, requireFallbackWriteAccess))
             .Select(host =>
             {
                 clientsById.TryGetValue(host.RunnerId, out var client);
@@ -253,7 +254,7 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
                     AdmissibleSlots = Math.Max(0, slots - used),
                 };
             }).ToArray();
-        var legacy = clientsById.Values.Where(host => !authoritative.Contains(host.Id) && Usable(host)
+        var legacy = clientsById.Values.Where(host => !authoritative.Contains(host.Id) && Usable(host, requireFallbackWriteAccess)
             && host.RunnerDaemonState == "running" && host.LastSeenAt is { } seen && Fresh(seen, now))
             .Select(host =>
             {
@@ -296,8 +297,9 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
     }
 
     private static bool Fresh(DateTime seen, DateTime now) => seen <= now && now - seen <= CodingCapacityProjection.HostFreshness;
-    private static bool Usable(ClientIdentity host) => host.Kind != ClientIdentityKind.Retired
-        && host.DrainRequestedAt is null && host.RetireRequestedAt is null && host.RunnerGitStatus != "read-only";
+    private static bool Usable(ClientIdentity host, bool requireFallbackWriteAccess)
+        => host.Kind != ClientIdentityKind.Retired && host.DrainRequestedAt is null && host.RetireRequestedAt is null
+            && (!requireFallbackWriteAccess || host.RunnerGitStatus != "read-only");
 
     internal static bool Assigned(ProjectSettings project, CapacityHost host)
         => ProjectExecutionPolicy.IsLocalExecution(project) ? host.IsLocal
