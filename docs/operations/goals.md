@@ -37,9 +37,17 @@ the owner is never also a contributor.
   (`AGT-W12`).
 - Studio writes every change as one managed, path-scoped commit. Do not edit
   the files by hand.
-- Every write checks the revision. The client reads the goal, then sends its
-  `revision` as `expectedRevision`. When another writer changed the goal in
-  between, Studio answers 409 `stale-revision`. Read again and repeat.
+- Every goal read returns a `revision`. The writes to an existing goal
+  (`PUT .../goals/{key}`, `move`, `continue-as-guardrail`, `governance`)
+  accept it as the optional `expectedRevision`. When it is given and another
+  writer changed the goal since that read, Studio answers 409
+  `stale-revision`; read again and repeat. Without `expectedRevision` the
+  write applies to the goal as it is now. In both cases a change that lands
+  while the write runs is refused with 409 `stale-revision`. `studio-op`
+  always reads first and sends the revision.
+- `PUT /api/projects/{p}/workbenches/{id}/goals` takes no revision. It
+  replaces the list as a whole and is refused with 409 `stale-revision` only
+  when the Dossier changes while the write runs.
 
 ## States
 
@@ -78,15 +86,19 @@ without `field`.
 
 Each Guardrail has a fixed rank: 1 is the most important. Ranks are unique
 among the Guardrails of a project; a taken rank is refused with 409
-`rank-taken`. The rank orders Guardrails when they conflict. Only the Owner
-sets or changes a rank after creation, through the governance route.
+`rank-taken`. The rank orders Guardrails when they conflict. The caller who
+creates a Guardrail (`POST .../goals` or `continue-as-guardrail`) must give
+its rank. After creation only the Owner changes the rank, through the
+governance route; `PUT .../goals/{key}` does not change it.
 
 ## Hard limits
 
 A Guardrail with `hardLimit: true` protects security or recoverability. No
 persona weighs a hard limit against other goals. When work would break a hard
-limit, the conflict goes to the Owner. Only the Owner sets or clears
-`hardLimit`.
+limit, the conflict goes to the Owner. The caller who creates a Guardrail
+may mark it as a hard limit (`hardLimit`, default `false`). After creation
+only the Owner sets or clears `hardLimit`, through the governance route;
+`PUT .../goals/{key}` does not change it.
 
 ## Thresholds
 
@@ -129,8 +141,8 @@ Wiring the checks to measurements is a later card.
 | Action | Needs |
 |---|---|
 | Read goals | `project.read` |
-| Create, change fields, move, continue as Guardrail, set the goals of a Dossier | The operator role: permission `project.cards.write`, operator catalogue operation `goal.change`, tier T1 |
-| Rank, hard limit, threshold confirmation (governance route) | The Owner only. Other callers get 403. |
+| Create (including the initial rank and hard limit of a Guardrail), change fields, move, continue as Guardrail, set the goals of a Dossier | The operator role: permission `project.cards.write`, operator catalogue operation `goal.change`, tier T1 |
+| Change the rank or hard limit of an existing Guardrail, confirm a threshold (governance route) | The Owner only. Other callers get 403. |
 
 ## API
 

@@ -1,9 +1,9 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
 /** Goal API shapes (AGT-4768). The backend serves exactly these; JSON is camelCase. */
-export type GoalType = 'outcome' | 'guardrail';
-export type OutcomeState = 'proposed' | 'active' | 'achieved' | 'closed' | 'dropped';
-export type GuardrailState = 'defined' | 'healthy' | 'at-risk' | 'breached';
+type GoalType = 'outcome' | 'guardrail';
+type OutcomeState = 'proposed' | 'active' | 'achieved' | 'closed' | 'dropped';
+type GuardrailState = 'defined' | 'healthy' | 'at-risk' | 'breached';
 export type OutcomeHealth = 'on-track' | 'at-risk' | 'off-track';
 
 export interface GoalHistoryEntry {
@@ -69,7 +69,7 @@ export function sortOutcomes(goals: readonly GoalView[]): GoalView[] {
   return goals.filter(goal => goal.type === 'outcome').sort((a, b) => compareGoalKeys(a.key, b.key));
 }
 
-export function compareGoalKeys(a: string, b: string): number {
+function compareGoalKeys(a: string, b: string): number {
   return goalNumber(a) - goalNumber(b) || a.localeCompare(b);
 }
 
