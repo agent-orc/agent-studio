@@ -21,7 +21,11 @@ public sealed record DeployJobLease(string JobId, string Project, string Environ
 /// names declared for the run; without it the run reads no secret.
 /// </summary>
 public sealed record TaskRunLease(string TaskKey, string Project, string RunnerId, string LeaseId,
-    IReadOnlyCollection<string>? DeclaredNames = null);
+    IReadOnlyCollection<string>? DeclaredNames = null)
+{
+    public string? AttemptId { get; init; }
+    public string? Card { get; init; }
+}
 
 /// <summary>
 /// The managed database credentials of one environment placed on a run host:
@@ -55,7 +59,7 @@ public sealed class SecretWorkloadLeases(ProjectEnvironmentService environments,
     /// <summary>A deploy job with telemetry also reads the deploy ingest token of its environment (M5).</summary>
     private DeployJobLease Lease(DeployJob job)
     {
-        IReadOnlyList<string> names = job.Telemetry is { } telemetry
+        IReadOnlyList<string> names = job.Hosting?.RuntimeIdentity == true ? [] : job.Telemetry is { } telemetry
             ? [.. job.SecretRefs.Append(telemetry.SecretName).Distinct(StringComparer.Ordinal)] : job.SecretRefs;
         var bound = bindings.ApprovedReferences(job.Project, job.EnvironmentId, names, job.EnvironmentKind ?? "production");
         return new DeployJobLease(job.Id, job.Project, job.EnvironmentId, job.HostId, names, bound,
@@ -74,10 +78,12 @@ public sealed class SecretWorkloadLeases(ProjectEnvironmentService environments,
     public TaskRunLease? FindLiveTaskRun(string taskKey)
     {
         var lease = leases.Peek(taskKey).Lease;
-        var project = scanner.FindJob(taskKey)?.ProjectName;
+        var card = lease is null ? null : scanner.FindJob(lease.TaskKey);
+        var project = card?.ProjectName;
         return lease is null || string.IsNullOrWhiteSpace(project)
             ? null
-            : new TaskRunLease(taskKey, project, lease.RunnerId, lease.LeaseId);
+            : new TaskRunLease(taskKey, project, lease.RunnerId, lease.LeaseId)
+                { AttemptId = lease.AttemptId, Card = card!.Key ?? lease.TaskKey };
     }
 }
 
@@ -90,6 +96,15 @@ public sealed class SecretWorkloadLeases(ProjectEnvironmentService environments,
 /// </summary>
 public static class SecretWorkloadBinding
 {
+    internal static SecretWorkload ForHostedApp(string subject, DeployJob job, ProjectSecretBindings bindings)
+    {
+        var names = job.SecretRefs.Concat((job.Databases ?? []).Select(database =>
+            ProjectDatabaseVocabulary.CredentialName(database.Name))).Distinct(StringComparer.Ordinal).ToArray();
+        var approved = bindings.ApprovedReferences(job.Project, job.EnvironmentId, names, job.EnvironmentKind ?? "production");
+        return new(SecretWorkload.HostedApp, subject, job.Project, job.EnvironmentId, names, approved)
+            { ProjectKeys = bindings.ProjectKeys(job.Project, approved) };
+    }
+
     public static (SecretWorkload? Workload, SecretAccessDecision Decision) Bind(
         RunnerPrincipal runner, SecretWorkloadRequest? request, ISecretWorkloadLeases leases)
     {
@@ -130,27 +145,41 @@ public static class SecretWorkloadBinding
     {
         if (request.Kind == SecretWorkload.DeployJob)
         {
-            if (!runner.Scopes.Contains(RunnerScopes.Deploy))
-                return Denied("runner-scope-denied", $"Runner credential lacks '{RunnerScopes.Deploy}'.");
-            if (job is null)
-                return Denied("workload-lease-invalid", "No claimed deploy job matches this lease.");
-            if (!DeployHostIdentity.Belongs(runner, job.HostId, job.HostRunnerId))
-                return Denied(DeployHostIdentity.DeniedCode, DeployHostIdentity.Refusal(job.HostId, runner));
+            var decision = AuthorizeDeployLease(runner, job?.HostId, job?.HostRunnerId);
+            if (!decision.Allowed || job is null) return (null, decision);
             return (new SecretWorkload(SecretWorkload.DeployJob, runner.RunnerId, job.Project, job.EnvironmentId,
                     job.SecretRefs, job.SecretBindings) { ProjectKeys = job.ProjectKeys },
                 SecretAccessDecision.Allow);
         }
 
-        if (!runner.Scopes.Contains(RunnerScopes.Lease))
-            return Denied("runner-scope-denied", $"Runner credential lacks '{RunnerScopes.Lease}'.");
-        if (run is null || !string.Equals(run.LeaseId, request.LeaseId, StringComparison.Ordinal))
-            return Denied("workload-lease-invalid", "No live run lease matches this task and lease.");
-        if (!string.Equals(run.RunnerId, runner.RunnerId, StringComparison.Ordinal))
-            return Denied("workload-identity-denied", "The run lease is held by another Runner.");
+        var runDecision = AuthorizeRunLease(runner, request.LeaseId, run);
+        if (!runDecision.Allowed || run is null) return (null, runDecision);
         if (run.DeclaredNames is not { Count: > 0 })
             return Denied("workload-undeclared", "The task run declares no secret names.");
         return (new SecretWorkload(SecretWorkload.TaskRun, runner.RunnerId, run.Project, null, run.DeclaredNames),
             SecretAccessDecision.Allow);
+    }
+
+    internal static SecretAccessDecision AuthorizeDeployLease(RunnerPrincipal runner, string? hostId, string? hostRunnerId)
+    {
+        if (!runner.Scopes.Contains(RunnerScopes.Deploy))
+            return SecretAccessDecision.Deny("runner-scope-denied", $"Runner credential lacks '{RunnerScopes.Deploy}'.");
+        if (hostId is null)
+            return SecretAccessDecision.Deny("workload-lease-invalid", "No claimed deploy job matches this lease.");
+        if (!DeployHostIdentity.Belongs(runner, hostId, hostRunnerId))
+            return SecretAccessDecision.Deny(DeployHostIdentity.DeniedCode, DeployHostIdentity.Refusal(hostId, runner));
+        return SecretAccessDecision.Allow;
+    }
+
+    internal static SecretAccessDecision AuthorizeRunLease(RunnerPrincipal runner, string? leaseId, TaskRunLease? run)
+    {
+        if (!runner.Scopes.Contains(RunnerScopes.Lease))
+            return SecretAccessDecision.Deny("runner-scope-denied", $"Runner credential lacks '{RunnerScopes.Lease}'.");
+        if (run is null || !string.Equals(run.LeaseId, leaseId, StringComparison.Ordinal))
+            return SecretAccessDecision.Deny("workload-lease-invalid", "No live run lease matches this task and lease.");
+        if (!string.Equals(run.RunnerId, runner.RunnerId, StringComparison.Ordinal))
+            return SecretAccessDecision.Deny("workload-identity-denied", "The run lease is held by another Runner.");
+        return SecretAccessDecision.Allow;
     }
 
     private static (SecretWorkload?, SecretAccessDecision) Denied(string code, string reason)

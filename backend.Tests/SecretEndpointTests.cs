@@ -59,7 +59,7 @@ public sealed class SecretEndpointTests : IDisposable
     ];
 
     [Fact]
-    public async Task Route_inventory_is_exactly_the_tested_human_routes_plus_the_workload_resolve()
+    public async Task Route_inventory_is_exactly_the_tested_human_and_workload_routes()
     {
         using var factory = Networked();
         using var client = Client(factory);
@@ -72,7 +72,8 @@ public sealed class SecretEndpointTests : IDisposable
                 .Select(method => $"{method} {endpoint.RoutePattern.RawText!.TrimEnd('/')}"))
             .Distinct().Order(StringComparer.Ordinal).ToArray();
 
-        Assert.Equal(HumanRoutes.Append("POST " + SecretEndpoints.ResolvePath).Order(StringComparer.Ordinal), routes);
+        Assert.Equal(HumanRoutes.Concat(["POST " + SecretEndpoints.ResolvePath,
+            "POST " + AgentStudio.TaskServer.Contracts.HostedAppIdentityProtocol.ResolvePath]).Order(StringComparer.Ordinal), routes);
     }
 
     [Fact]
@@ -467,7 +468,7 @@ public sealed class SecretEndpointTests : IDisposable
     });
 
     private WebApplicationFactory<Program> Factory(Dictionary<string, string?> settings)
-        => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        => new TestHostFactory().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
             settings["TaskRepository"] = Workspace;
@@ -476,6 +477,9 @@ public sealed class SecretEndpointTests : IDisposable
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(settings));
             builder.ConfigureTestServices(services =>
             {
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+                services.RemoveAll<AccessSecurityStore>();
+                services.AddSingleton(provider => LowCostPasswordHashes.Store(provider));
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
                 services.RemoveAll<ISecretWorkloadLeases>();

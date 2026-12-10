@@ -11,6 +11,15 @@ public sealed record CapacitySubscription(string CliType, string? SubscriptionKe
     double? UsedPercent, double? ElapsedPercent, double? LeftAtResetPercent, DateTime? ResetAt, string Status);
 public sealed record CapacityAllocation(string RunnerId, int? BootstrapSlots, int? ConfiguredSlots,
     int? AdoptedSlots, string State);
+/// <summary>AGT-4780: coding slots of one runner as the capacity read counts them.</summary>
+public sealed record CapacityRunnerSlots(string RunnerId, string RunnerName, int TotalSlots, int UsedSlots,
+    int FreeSlots, int AdmissibleSlots);
+/// <summary>
+/// AGT-4780: the project concurrency limit. <see cref="Cards"/> are the
+/// readable Progress cards that count against it; <see cref="Limit"/> is null
+/// when the project has no project limit (a pinned project).
+/// </summary>
+public sealed record CapacityProjectLimit(int Used, int? Limit, IReadOnlyList<string> Cards);
 public sealed record CapacityDeliveryGeneration(string? ReviewAttemptId, string? ResultSha);
 public sealed record CapacityWaitHolder(string CardKey, IReadOnlyList<string> Files,
     DateTimeOffset SinceUtc, DateTimeOffset? ExpiresAtUtc, int DependentCount, bool FilesTruncated);
@@ -40,6 +49,9 @@ public sealed record CodingCapacityFact(string? Project, int TotalSlots, int Use
     public int RunnableNow { get; init; } = ClaimableNow;
     public DateTime? LastProgressAt { get; init; }
     public IReadOnlyList<CapacityAllocation> Allocations { get; init; } = [];
+    public IReadOnlyList<CapacityRunnerSlots> Runners { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CapacityProjectLimit? ProjectLimit { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public CapacityProjectWait? Wait { get; init; }
 }
@@ -113,10 +125,10 @@ public static class CodingCapacityProjection
                     + (holds.Length == 0 ? "; awaiting pickup progress." : $": {string.Join("; ", holds)}.")
             : heads.Any(head => head.State != "waiting")
                 ? string.Join("; ", heads.Where(head => head.State != "waiting").Select(head => $"{head.CardKey} is {head.State} and holds {head.CardsBehind} cards")) + "; resolve these chain heads."
-            : claimable == 0 && cards.SelectMany(card => card.Blocks).FirstOrDefault(block => block.Class != "dependency") is { } block
-                ? $"No claimable card: {block.Class} ({block.Reason}); inspect the blocked cards."
-            : claimable == 0 && cards.SelectMany(card => card.Blocks).FirstOrDefault() is { } dependency
-                ? $"No claimable card: dependency ({dependency.Reason}); resolve the dependency or plan independent cards."
+            : claimable == 0 && cards.SelectMany(card => card.Blocks).OrderBy(CauseRank).FirstOrDefault() is { } block
+                ? block.Class == "dependency"
+                    ? $"No claimable card: dependency ({block.Reason}); resolve the dependency or plan independent cards."
+                    : $"No claimable card: {block.Class} ({block.Reason}); inspect the blocked cards."
             : width < ready.Length
                 ? $"{width} chains: at most {width} cards can run; plan independent cards."
                 : $"{claimable} claimable cards for {free} free slots; plan more cards.";
@@ -236,6 +248,13 @@ public static class CodingCapacityProjection
                 return new CapacitySubscription(snapshot.CliType, snapshot.SubscriptionKey, window.Label,
                     window.UsedPct, elapsed, left, window.ResetAt, status);
             })).ToArray();
+
+    /// <summary>
+    /// Cause order of a stalled pool (AGT-4734): another block first, then a dependency wait, and a
+    /// stale preflight proof last, because the proof goes stale whenever nothing is claimable.
+    /// </summary>
+    private static int CauseRank(CapacityBlock block)
+        => block.Class == "dependency" ? 1 : CapacityClaimability.IsStalePreflight(block) ? 2 : 0;
 
     public static string Key(TaskInfo task) => task.Key ?? (task.TaskKey.Length > 0 ? task.TaskKey : task.Id);
 }

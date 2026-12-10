@@ -1,4 +1,5 @@
-
+using AgentStudio.TaskServer.Contracts;
+using AgentStudio.QualityStudio;
 
 namespace AgentStudio.Registry;
 
@@ -209,7 +210,7 @@ public static class RegistryEndpoints
             WorkspaceManagementService workspaceManagement, TaskScannerService scanner, TaskWatcherService watcher,
             AgentStudio.Runner.TaskRunnerService runners, AgentStudio.Projects.ProjectSettingsService projectSettings,
             ClientIdentityStore clients, WikiContentCache wikiContentCache,
-            AgentStudio.ExecutionPreparation.ProjectDefinitionProposalService definitionProposals,
+            AgentStudio.Projects.ProjectDefinitionProposalService definitionProposals,
             IProjectRepositoryProvisioner repositoryProvisioner,
             AgentStudio.Runner.BuildProfileValidationService profileValidation,
             TaskMutationService taskMutations, QualityStudioRegistrationReconciler qualityReconciler,
@@ -989,22 +990,6 @@ public static class RegistryEndpoints
                 record.Id, record.StorageLocation, cleanup.Error);
         }
     }
-}
-
-/// <summary>POST /api/projects/{id}/urls payload.</summary>
-public sealed record CreateProjectUrlRequest
-{
-    public string Label { get; init; } = "";
-    public string Url { get; init; } = "";
-    public ProjectUrlStartRule? StartRule { get; init; }
-}
-
-/// <summary>PUT /api/projects/{id}/urls/{urlId} payload.</summary>
-public sealed record UpdateProjectUrlRequest
-{
-    public string Label { get; init; } = "";
-    public string Url { get; init; } = "";
-    public ProjectUrlStartRule? StartRule { get; init; }
 }
 
 /// <summary>POST /api/projects/{id}/urls/reorder payload.</summary>

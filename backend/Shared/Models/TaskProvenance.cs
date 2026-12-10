@@ -489,7 +489,7 @@ public static class IntegrationStatuses
     /// <summary>
     /// The deferred merge-into-develop step recorded a conflict / error (the
     /// work was NOT merged), or the merge succeeded locally but the deferred
-    /// push to origin did not (<see cref="AgentStudio.Pipeline.AcceptedIntegrationFailureCodes.IntegrationPushBlocked"/>,
+    /// push to origin did not (<c>AcceptedIntegrationFailureCodes.IntegrationPushBlocked</c>,
     /// AGT-2688) - either way the attributed commits are not reachable from
     /// origin/develop yet and this must not be read as plain <see cref="Pending"/>.
     /// </summary>

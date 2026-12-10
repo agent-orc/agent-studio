@@ -119,11 +119,12 @@ decision of 15.10.2026 keeps the per-transition switch as the single selector
 of who decides: every profile defaults to `Monolith`, and with `Monolith`
 selected the monolith decides in process through this library; no host forces
 a mode. The run-liveness, stale-progress, steer-timeout, timeout-salvage,
-gate-environment-retry, delivery-chain, cause-breaker, intake-routing and
-acceptance-rail rules live here (`RunLivenessPolicy`, `StaleProgressPolicy`,
+gate-environment-retry, delivery-chain, cause-breaker, intake-routing,
+acceptance-rail and brief-check-routing rules live here (`RunLivenessPolicy`, `StaleProgressPolicy`,
 `SteerTimeoutPolicy`, `RunTimeoutSalvageContinuationPolicy`,
 `GateEnvironmentRetryPolicy`, `GateCancellationPolicy`, `DeliveryChainPolicy`, `CauseBreakerClosePolicy`,
-`IntakeRoutingPolicy`, `AcceptanceRailDecisionPolicy`). `AiOperatorDecisionPolicy`
+`IntakeRoutingPolicy`, `AcceptanceRailDecisionPolicy`, `BriefCheckRoutingPolicy`; see
+[Brief check before Ready](brief-check.md)). `AiOperatorDecisionPolicy`
 is the AI Operator role of AGT-W73 O1 A: it selects the decider's policy,
 classifies the effect with an autonomy class, and limits it (A0 and A1 act, A2
 becomes a proposal, A3 is asked of a person). The monolith submits frozen facts
@@ -494,6 +495,9 @@ receipt only after the move succeeded; a failed move withdraws it. Each
 comparison counts an occurrence once; a receipt replay and the recovery service
 compare every shadow occurrence that holds both receipts, so a comparison lost
 between saving a receipt and comparing it still resets the matching streak.
+A recovery or switch pass applies its comparisons with one read and at most
+one atomic write of the journal, and reads nothing when every comparison is
+already recorded in the unchanged journal file (AGT-4794).
 The recovery service also resolves a shadow occurrence without a monolith
 receipt from the card's current lane: a card in its source lane is still
 deciding, a saved intent whose target lane the card reached is compared, and
@@ -541,6 +545,12 @@ effect fails the build. `ProfileActions` lists the actions each rollout profile
 can complete. Every row except `BatchPlan` also owes a cleared wait marker
 (`WaitMarkerCleared`) and a completed occurrence that holds the engine receipt
 and its stage result (`DecisionReceipt`).
+
+A coding completion in Backlog is abandoned with its recorded result ref
+retained for reference. Studio settles that disposition before creating an
+engine occurrence. When applying an older `CodingCompletion` occurrence,
+Studio checks the current lane again and cancels the occurrence in Backlog
+before applying any review or lane effects.
 
 | Action | Profiles | Lane | Effect the applier owes |
 |---|---|---|---|
@@ -808,7 +818,11 @@ settlement reconciliation stay registered across profile changes. Each checks
 the current transition owner before acting on a card. Coding post-processing
 and the legacy queue recovery scan wait while either `CodingCompletion` or
 `ReviewReport` selects Engine; evidence projection and settlement wait while
-`ReviewReport` selects Engine. The delivery resume entry point also waits if
+`ReviewReport` selects Engine. In that mode the evidence worker and the
+settlement reconciler still write the attempt-named Remote Review grade file,
+an inert record the review projection reads; they write no lane, timeline or
+pipeline state (AGT-4801). A failed grade write is journaled and retried like
+any evidence projection failure. The delivery resume entry point also waits if
 either profile selects Engine. Auto Review recovery continues to repair
 superseded canonical ReviewAttempts every 30 seconds in Engine mode. The legacy
 queue scan reruns after a runtime rollback, and recurring settlement and review
@@ -849,12 +863,25 @@ RT-D6 B, RT-D7 B and RT-D9 B. The lifecycle contract is:
 | Two latest covering passes in the standard envelope on tips containing the repair | `Lift` |
 | Held expiry at 24 hours with the repair in Progress or Auto Review | One `Renew` for 24 hours, bounded by 48 hours from the original start |
 | Line stop at 60 minutes, held renewal limit, cap breach, confirmed seven-day relapse or T2 request | `AskOwner` with typed reason, options and recommendation |
+| Open incident without quarantine or line stop, two latest covering passes in the standard envelope (AGT-4760) | `ResolveIncident` |
 
 Owner questions describe decisions for the owning host to present. Returning a
 question does not grant its recommended option or change a project's strategy.
-The legacy `RedDevelopRepairPolicy` retains RT-1's two-hour owner question for
-existing callers and delegates its safe-revert and exact-file hold predicates
-to the new policies.
+The legacy `RedDevelopRepairPolicy` delegates its safe-revert and exact-file
+hold predicates to the new policies. AGT-4760 restores one owner question for a
+stopped line: with `LineStopped` and an incident age of two hours it returns
+`AskOwner` with the options `RevertAttributedMerge`, `KeepFixingForward`,
+`SwitchProjectToStrict` and `LiftEnvironmentStop`, recommending the lift when
+`EnvironmentEvidence` is set. Without `LineStopped` it keeps the AGT-4102
+behaviour and never asks.
+
+`PostMergeEnvironmentFaultPolicy` (AGT-4760) decides the environment-fault
+rules of post-merge measurement: `ProvidesReferenceEnvelope` (every cgroup kind
+except `unavailable`), `HostMayExecute` (the reported envelope, else the host's
+latest receipt), `TerminalStatus` (red without the envelope or with a failed
+canary is `inconclusive`) and `LiftRefusal` for the Owner's lift of the current
+stop. `PostMergeVerification.ForPlacement` measures the newest pending tip
+while a fresh-run request exists.
 
 RT-3 (AGT-4004) adds two pure entry points for the post-merge runner, which
 records facts and never acts on them. `RedTestTriagePolicy.ClassificationHint`

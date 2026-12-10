@@ -33,23 +33,31 @@ public static class OverlapComparisonSet
         Func<TaskInfo, TaskParallelism> predict,
         IReadOnlyDictionary<string, TaskIntegrationStatus>? integration = null, string? target = null)
     {
-        var projectCards = cards
+        if (BuildProbe.Value is { } probe) Interlocked.Increment(ref probe.Value);
+        var runningOnly = OverlapWindows.Normalize(window) == OverlapWindows.Running;
+        // Cheap filters first: only a card that could block reaches the
+        // persisted-lane check, and IsInFlight checks each card at most once.
+        var exposed = cards
             .Where(card => card is not null && !card.Fixture
-                && string.Equals(card.ProjectName, project, StringComparison.OrdinalIgnoreCase))
+                && string.Equals(card.ProjectName, project, StringComparison.OrdinalIgnoreCase)
+                && (!runningOnly || string.Equals(card.State, TaskStates.Progress, StringComparison.Ordinal)))
             .Select(card => integration?.TryGetValue(card.TaskKey, out var status) == true
                 && (string.IsNullOrWhiteSpace(target) || TaskIntegrationBranch.Name(status.IntegrationBranch) == TaskIntegrationBranch.Name(target))
                     ? card with { Integration = status } : card)
-            .Where(IsCurrentCard)
+            .Where(IsInFlight)
             .ToArray();
-        var running = projectCards
-            .Where(card => string.Equals(card.State, TaskStates.Progress, StringComparison.Ordinal) && IsInFlight(card))
+        var running = exposed
+            .Where(card => string.Equals(card.State, TaskStates.Progress, StringComparison.Ordinal))
             .Select(card => new RunningTask(card.Id, predict(card) ?? TaskParallelism.Default)
                 { CardKey = card.Key ?? card.TaskKey ?? card.Id, Version = DeliveryVersion(card) })
             .ToArray();
-        if (OverlapWindows.Normalize(window) == OverlapWindows.Running)
+        if (runningOnly)
             return new ProjectSet(running, Array.Empty<InFlightTask>());
         var runningIds = new HashSet<string>(running.Select(r => r.TaskId), StringComparer.OrdinalIgnoreCase);
-        return new ProjectSet(running, Collect(projectCards, project, runningIds, predict));
+        return new ProjectSet(running, exposed
+            .Where(card => !runningIds.Contains(card.Id))
+            .Select(card => InFlightEntry(card, predict))
+            .ToArray());
     }
 
     /// <summary>
@@ -69,14 +77,22 @@ public static class OverlapComparisonSet
             if (card is null || card.Fixture) continue;
             if (!string.Equals(card.ProjectName, project, StringComparison.OrdinalIgnoreCase)) continue;
             if (runningIds.Contains(card.Id)) continue;
-            if (!IsCurrentCard(card) || !IsInFlight(card)) continue;
-            // An exclusive card blocks only while it runs, so an in-flight
-            // entry carries its scope and never the exclusive flag.
-            var scope = predict(card)?.PredictedScope ?? Array.Empty<string>();
-            result.Add(new InFlightTask(card.Id, new TaskParallelism(false, scope), card.State)
-                { CardKey = card.Key ?? card.TaskKey ?? card.Id, Version = DeliveryVersion(card) });
+            if (!IsInFlight(card)) continue;
+            result.Add(InFlightEntry(card, predict));
         }
         return result;
+    }
+
+    /// <summary>Counts <see cref="ForProject"/> builds of the current async flow; tests only.</summary>
+    internal static readonly AsyncLocal<System.Runtime.CompilerServices.StrongBox<int>?> BuildProbe = new();
+
+    private static InFlightTask InFlightEntry(TaskInfo card, Func<TaskInfo, TaskParallelism> predict)
+    {
+        // An exclusive card blocks only while it runs, so an in-flight
+        // entry carries its scope and never the exclusive flag.
+        var scope = predict(card)?.PredictedScope ?? Array.Empty<string>();
+        return new InFlightTask(card.Id, new TaskParallelism(false, scope), card.State)
+            { CardKey = card.Key ?? card.TaskKey ?? card.Id, Version = DeliveryVersion(card) };
     }
 
     /// <summary>
@@ -92,24 +108,25 @@ public static class OverlapComparisonSet
         return inFlight.Where(item => PostCodingLanes.Contains(item.Lane, StringComparer.Ordinal)).ToArray();
     }
 
-    /// <summary>True when the card started a coding run and has not integrated it yet.</summary>
+    /// <summary>
+    /// True when the card started a coding run and has not integrated it yet.
+    /// The persisted lane is checked last, only for a card that could block.
+    /// </summary>
     public static bool IsInFlight(TaskInfo card)
     {
-        if (!IsCurrentCard(card)) return false;
         if (card.NoBranchExpected) return false;
         if (TaskModes.IsReportOnly(card.Mode)) return false;
         var lane = card.State;
         if (lane is TaskStates.Completed or TaskStates.Archive) return false;
         if (HasIntegratedSinceLastStart(card)) return false;
-        if (string.Equals(lane, TaskStates.Progress, StringComparison.Ordinal))
-            return true;
+        if (string.Equals(lane, TaskStates.Progress, StringComparison.Ordinal) || lane == TaskStates.AutoReview)
+            return IsCurrentCard(card);
         if (lane == TaskStates.HumanReview || lane == TaskStates.Escalated)
-            return HasOpenDelivery(card);
-        if (lane == TaskStates.AutoReview) return true;
+            return IsCurrentCard(card) && HasOpenDelivery(card);
         if (string.Equals(lane, TaskStates.Ready, StringComparison.Ordinal))
             return card.PendingIntent is not null
                    && HasStartedCodingRun(card)
-                   && !HasIntegratedSinceLastStart(card);
+                   && IsCurrentCard(card);
         return false;
     }
 
@@ -151,22 +168,7 @@ public static class OverlapComparisonSet
 
     /// <summary>Do not hold work behind a stale index entry after a lane move or folder removal.</summary>
     internal static bool IsCurrentCard(TaskInfo card)
-    {
-        if (string.IsNullOrEmpty(card.FolderPath)) return true;
-        var file = Path.Combine(card.FolderPath, "task.json");
-        if (!File.Exists(file)) return false;
-        try
-        {
-            using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
-            return !json.RootElement.TryGetProperty("state", out var state)
-                || state.GetString() == card.State;
-        }
-        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
-        {
-            SilentCatch.Note(ex, "Overlap comparison: current lane unavailable");
-            return false;
-        }
-    }
+        => string.IsNullOrEmpty(card.FolderPath) || PersistedTaskLane.Matches(card.FolderPath, card.State);
 
     public static bool IsDeliveryRecovery(TaskInfo card)
     {

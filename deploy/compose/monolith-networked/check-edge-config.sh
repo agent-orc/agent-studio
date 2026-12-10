@@ -96,8 +96,12 @@ if '172.30.83.0/24' not in verifier or 'ExecStartPre=/bin/bash $stack_dir/verify
     sys.exit('website: firewall rule is not checked before Compose starts')
 for name in ('Caddyfile.public', 'Caddyfile.cloudflare'):
     caddy = (stack / name).read_text()
-    if not re.search(r'forward_auth \{\$STUDIO_ACCESS_AUTH_URL\} \{\s*uri /verify\s*\}', caddy):
-        sys.exit(f'{name}: missing access layer authorization for all paths')
+    paths = (r'\{\$STUDIO_WORKLOAD_ISSUER_PATH:\}/\.well-known/openid-configuration '
+             r'\{\$STUDIO_WORKLOAD_ISSUER_PATH:\}/jwks\.json')
+    session_check = (r'@studio_session \{\s*not \{\s*method GET HEAD\s*path ' + paths
+                     + r'\s*\}\s*\}\s*forward_auth @studio_session \{\$STUDIO_ACCESS_AUTH_URL\} \{\s*uri /verify\s*\}')
+    if not re.search(session_check, caddy):
+        sys.exit(f'{name}: access layer must cover all routes except the two workload identity reads')
 if not re.search(r'^\s*skip_install_trust\s*$', (stack / 'Caddyfile.private').read_text(), re.M):
     sys.exit('Caddyfile.private: missing read-only trust-store setting')
 for name, marker, reason in (
@@ -116,7 +120,7 @@ if [ "$baseline_only" = true ]; then exit 0; fi
 release_dir="${1:?Usage: check-edge-config.sh <matching-release-stack-directory>}"
 release_dir="$(cd "$release_dir" && pwd)"
 
-for file in compose.yaml Caddyfile.public Caddyfile.cloudflare Caddyfile.private Caddyfile.frontend cloudflare-ips.caddy backup-encrypted.sh restore-to-scratch.sh monitor-baseline.py apply-cloudflare-docker-firewall.sh verify-cloudflare-docker-firewall.sh install-cloudflare-docker-firewall.sh; do
+for file in compose.yaml runtime-compatibility.yaml Caddyfile.public Caddyfile.cloudflare Caddyfile.private Caddyfile.frontend cloudflare-ips.caddy backup-encrypted.sh restore-to-scratch.sh monitor-baseline.py apply-cloudflare-docker-firewall.sh verify-cloudflare-docker-firewall.sh install-cloudflare-docker-firewall.sh; do
   if ! cmp -s "$stack_dir/$file" "$release_dir/$file"; then
     echo "Stale $file; copy it from $release_dir" >&2
     exit 1

@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.Magazine;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.Shared;

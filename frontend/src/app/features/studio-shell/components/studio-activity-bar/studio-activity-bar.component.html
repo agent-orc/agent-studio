@@ -57,12 +57,17 @@
   <button type="button"
           class="studio-ab__btn"
           [class.studio-ab__btn--active]="activeKey() === 'workbenches'"
-          cacTooltip="Dossiers"
-          aria-label="Dossiers"
+          cacTooltip="Documents"
+          aria-label="Documents"
           [attr.aria-current]="activeKey() === 'workbenches' ? 'page' : null"
           data-testid="studio-ab-workbenches"
           (click)="openWorkbenchesRequest.emit()">
     <app-studio-icon name="eye" [size]="22" aria-hidden="true"></app-studio-icon>
+  </button>
+  <button type="button" class="studio-ab__btn" [class.studio-ab__btn--active]="activeKey() === 'graph'"
+          cacTooltip="Graph" aria-label="Graph" [attr.aria-current]="activeKey() === 'graph' ? 'page' : null"
+          data-testid="studio-ab-graph" (click)="openGraphRequest.emit()">
+    <app-studio-icon name="branch" [size]="22" aria-hidden="true" />
   </button>
   <span class="studio-ab__spacer"></span>
 </aside>

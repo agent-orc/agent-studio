@@ -4,11 +4,13 @@
   "title": "Modell-Routing als Entscheidung von Token Economy",
   "summary": "Neue Entscheidungsschicht über dem TaskComplexityEstimator: aus beobachtbaren Karten-Merkmalen eine begründete, auditierbare Wahl von Modell × Thinking-Level, mit LLM-Schiedsrichter nur für die uneindeutigen Fälle. Behandelt welche Information wertvoll ist, wie Komplexität in Bänder (trivial/standard/demanding/critical) + Konfidenz verdichtet wird, die Default-Tabelle Band→Modell×Level, die modellspezifische Reasoning-Ladder (Opus 5: low·medium·high·max ohne xhigh; Sonnet 5 mit xhigh) als hartes Wissen statt Stolperfalle, Break-even für den optionalen LLM-Call, die Reissue-/Feststecken-Policy (Modellwechsel), das Kontingent als Budget-Signal (preferStrongWhileQuotaAbundant) und die Lernschleife mit ihren Grenzen. Vier offene Entscheidungen E1-E4 für den Sichtblick, danach Schnitt in TE-Karten. Verzahnt mit dem TE-Library-Konzept upfront-task-complexity.md.",
   "entrypoint": "index.html",
-  "status": "documented",
+  "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "phase": "decision-ready",
-  "updatedAt": "2026-08-11T14:45:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "editedBy": "Operator bookkeeping via AGT-2621",
-  "statusReason": "The routing policy is implemented and maintained as the canonical contract; TE-19 and TE-20 are archived.",
+  "statusReason": "Dated August 2026 proposal; the routing contract lives in docs/system/domains/model-routing-policy.md and is now carried by central model selection (AGT-W3457) and the economy dial (AGT-W3462) (2026-12-06, AGT-4757)",
   "sourceTaskKeys": [
     "TE-19",
     "TE-20"
@@ -17,9 +19,9 @@
   "review": {
     "verdict": "historical",
     "supersededBy": [],
-    "reviewedAt": "2026-09-13T10:20:00Z",
-    "reviewedBy": "Operator",
-    "note": "AGT-W53 matrix approved by the operator on 2026-09-13; consolidation, archiving with artefacts and area tags follow AGT-W55."
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Archived on 6 December 2026 (AGT-4757). The band table and the Opus 5 and Sonnet 5 ladders describe the state of August 2026. Current routing is the model selection service (AGT-W3457), the planned economy dial (AGT-W3462) and the Codex-only requirement (AGT-4729)."
   },
   "reviewHistory": [
     {
@@ -28,6 +30,17 @@
       "reviewedAt": "2026-09-13T10:20:00Z",
       "reviewedBy": "Operator",
       "note": "AGT-W53 matrix approved by the operator on 2026-09-13; consolidation, archiving with artefacts and area tags follow AGT-W55."
+    },
+    {
+      "verdict": "historical",
+      "supersededBy": [],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Archived on 6 December 2026 (AGT-4757). The band table and the Opus 5 and Sonnet 5 ladders describe the state of August 2026. Current routing is the model selection service (AGT-W3457), the planned economy dial (AGT-W3462) and the Codex-only requirement (AGT-4729)."
     }
-  ]
+  ],
+  "tags": [
+    "token-economy"
+  ],
+  "taggingStatus": "tagged"
 }

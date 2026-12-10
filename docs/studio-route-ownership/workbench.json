@@ -6,8 +6,10 @@
   "summary": "Route-counted ownership for the Angular Studio, its local connector and the remote Task Server (B1, decided 7 September 2026). The AGT-3017 extension classifies 36 Git, checkout and repository routes plus 41 repository-document routes. It proposes immutable SHA-keyed diff objects computed on the runner host and served by the Task Server, retires the blocked manual commit routes, and moves branch maintenance to a runner-host request. Following the operator steer of 5 October, it makes hand interventions an explicit, leased and attributed attempt in a central container on the runner host, with VS Code attached over Remote-SSH. Under that option the Windows dev seat keeps no Git route. Decisions D1 to D8 are pending, each with a recommended working option.",
   "entrypoint": "index.html",
   "status": "decision-pending",
+  "kind": "plan",
+  "state": "proposed",
   "phase": "decision-ready",
-  "updatedAt": "2026-10-05T22:30:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-2731",
     "AGT-3017"
@@ -84,13 +86,14 @@
     }
   ],
   "review": {
-    "verdict": "superseded",
+    "verdict": "partially-superseded",
     "supersededBy": [
-      "AGT-W49"
+      "AGT-W49",
+      "AGT-W3479"
     ],
-    "reviewedAt": "2026-09-25T05:22:58Z",
-    "reviewedBy": "AGT-2894",
-    "note": "AGT-2755 to AGT-2758 delivered all four route bundles, and AGT-W49 now carries the updated 408-operation inventory and owns the unresolved Operations Server destination."
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "B1 and the P0 to P3 route bundles are delivered. Of D1 to D8, D2, D3 and D4 are answered as recommended by the Owner line that the Studio observes; D6 is superseded by the k3s platform (AGT-W3479); D7 and D8 assumed one Docker runner host and need a cluster-based attach path; D1 and D5 continue in Git facts AGT-W78. Still open: D7 intervention workspace and D8 attach path."
   },
   "reviewHistory": [
     {
@@ -110,6 +113,22 @@
       "reviewedAt": "2026-09-25T05:22:58Z",
       "reviewedBy": "AGT-2894",
       "note": "AGT-2755 to AGT-2758 delivered all four route bundles, and AGT-W49 now carries the updated 408-operation inventory and owns the unresolved Operations Server destination."
+    },
+    {
+      "verdict": "partially-superseded",
+      "supersededBy": [
+        "AGT-W49",
+        "AGT-W3479"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "B1 and the P0 to P3 route bundles are delivered. Of D1 to D8, D2, D3 and D4 are answered as recommended by the Owner line that the Studio observes; D6 is superseded by the k3s platform (AGT-W3479); D7 and D8 assumed one Docker runner host and need a cluster-based attach path; D1 and D5 continue in Git facts AGT-W78. Still open: D7 intervention workspace and D8 attach path."
     }
-  ]
+  ],
+  "tags": [
+    "execution-and-runner",
+    "architecture",
+    "migration"
+  ],
+  "taggingStatus": "tagged"
 }

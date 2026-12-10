@@ -5,7 +5,7 @@ namespace AgentStudio.Personas;
 
 internal sealed record InstallationTeamRole(string Id, string Title, string Charter, string State,
     string GrantState, DateTime? GrantExpiresUtc, int? Revision, string CharterRevision,
-    IReadOnlyList<string> Operations, bool Available);
+    IReadOnlyList<string> Operations, bool Available, string? InstanceId = null);
 
 internal sealed record InstallationTeamDuty(string Id, string Title, string State, DateTime? NextDueUtc,
     string? Reason, string? ReceiptKey);
@@ -59,7 +59,8 @@ internal sealed class InstallationTeam(InstallationModelWatch modelWatch, Instal
         if (modelWatch.Roster().FirstOrDefault(entry => entry.Id == roleId) is not { } entry) return null;
         var role = Role(entry);
         var now = clock.GetUtcNow().UtcDateTime;
-        var rowsByDuty = Receipts().Where(row => row.RoleId == roleId)
+        var rowsByDuty = Receipts().Where(row => row.RoleId == roleId &&
+                (entry.Activation is null || entry.Activation.OwnsRecord(row.PersonaId, row.InstanceId)))
             .OrderByDescending(row => row.WindowEndUtc).ThenByDescending(row => row.CreatedAtUtc)
             .GroupBy(DutyId).ToDictionary(group => group.Key, group => group.ToArray());
         var history = assignments.History();
@@ -124,7 +125,7 @@ internal sealed class InstallationTeam(InstallationModelWatch modelWatch, Instal
     private InstallationTeamRole Role(PersonaEntryV1 entry)
     {
         var activation = entry.Activation;
-        var account = security.FindPersonaPrincipal(InstallationModelWatch.ScopeId, entry.Id);
+        var account = activation is null ? null : security.FindPersonaPrincipal(InstallationModelWatch.ScopeId, activation.InstanceId ?? activation.PersonaId);
         var grant = account is null ? null : security.ListStandingGrants(account.Id)
             .OrderBy(row => row.RevokedAt is not null).ThenByDescending(row => row.ExpiresAt).FirstOrDefault();
         var livePrincipal = activation is { State: PersonaStates.Active or PersonaStates.Shadow }
@@ -142,7 +143,7 @@ internal sealed class InstallationTeam(InstallationModelWatch modelWatch, Instal
         return new(entry.Id, entry.Title, activation?.Descriptor.Charter ?? entry.Descriptor.Charter, state, grantState,
             grant?.ExpiresAt, activation?.ActivationRevision, activation?.DescriptorRevision ?? entry.Revision,
             livePrincipal ? grant?.Operations.Intersect(activation!.Operations, StringComparer.Ordinal).ToArray() ?? [] : [],
-            Available: true);
+            Available: true, InstanceId: activation?.InstanceId);
     }
 
     internal static string[] DutyIds(string role) => role switch

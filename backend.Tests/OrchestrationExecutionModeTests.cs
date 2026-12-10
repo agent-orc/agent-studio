@@ -62,9 +62,9 @@ public sealed class OrchestrationExecutionModeTests
             MonolithTransitionSwitch.For(configuration, service));
 
         var root = RepositoryRoot.Find();
-        var program = File.ReadAllText(Path.Combine(root, "backend/Host/Program.cs"));
+        var registration = File.ReadAllText(Path.Combine(root, "backend/Features/Supervisor/SupervisorRegistration.cs"));
         var source = File.ReadAllText(Path.Combine(root, $"backend/Features/Supervisor/{service}.cs"));
-        Assert.Contains($"AddHostedService<{service}>()", program);
+        Assert.Contains($"AddHostedService<{service}>()", registration);
         Assert.Contains(decisionCall, source);
         Assert.DoesNotContain("MonolithTransitionSwitch.For", source);
     }
@@ -88,7 +88,7 @@ public sealed class OrchestrationExecutionModeTests
                 ["TaskServer:BaseUrl"] = taskServer,
             }).Build();
 
-        var owner = AgentStudio.Pipeline.BatchGatePilotService.OwnerOfBatchPlan(configuration, out var refusal);
+        var owner = AgentStudio.Gates.BatchGatePilotService.OwnerOfBatchPlan(configuration, out var refusal);
 
         Assert.Equal(expected, owner);
         Assert.Equal(refused, refusal is not null);
@@ -156,7 +156,7 @@ public sealed class OrchestrationExecutionModeTests
         var hosted = services.Where(descriptor => descriptor.ServiceType == typeof(IHostedService)).ToArray();
         Assert.Equal(new Type[]
         {
-            typeof(AgentStudio.Pipeline.BatchGatePilotHostedService),
+            typeof(AgentStudio.Gates.BatchGatePilotHostedService),
             typeof(AutoReviewPostProcessingWorker),
             typeof(AutoReviewPostProcessingRecoveryService),
             typeof(PostWorkSubjectReconcilerService),

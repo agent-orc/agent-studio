@@ -32,11 +32,11 @@ public static class ProjectDefinitionGate
 
         return new CompletionGate.Decision
         {
-            Action = priorReissues >= maxReissues
+            Action = MonolithTransitionAdapter.ParksProjectDefinitionReview(issues, priorReissues, maxReissues)
                 ? CompletionGate.CompletionGateAction.Escalate
                 : CompletionGate.CompletionGateAction.Reissue,
             Findings = issues.Select(ProjectDefinitionIssueText.Describe).ToList(),
-            Reason = ProjectDefinitionIssueText.InvalidReason(issues),
+            Reason = ProjectDefinitionIssueText.RefusalReason(issues),
             Source = CompletionGate.CompletionGateSource.ProjectDefinition,
         };
     }

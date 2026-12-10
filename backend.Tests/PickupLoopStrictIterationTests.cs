@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -996,7 +997,7 @@ public sealed class PickupLoopStrictIterationTests : IDisposable
     private ProjectRunner BuildRunner(
         ILogger? logger = null,
         IReadOnlyList<ProjectUrlRecord>? projectUrls = null,
-        AgentStudio.Registry.IProjectUrlPortInspector? projectUrlPortInspector = null)
+        AgentStudio.ProjectPreview.IProjectUrlPortInspector? projectUrlPortInspector = null)
         => BuildRunner(out _, out _, logger, projectUrls, projectUrlPortInspector);
 
     /// <summary>
@@ -1008,7 +1009,7 @@ public sealed class PickupLoopStrictIterationTests : IDisposable
         out TaskScannerService runnerScanner,
         ILogger? logger = null,
         IReadOnlyList<ProjectUrlRecord>? projectUrls = null,
-        AgentStudio.Registry.IProjectUrlPortInspector? projectUrlPortInspector = null)
+        AgentStudio.ProjectPreview.IProjectUrlPortInspector? projectUrlPortInspector = null)
     {
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -1080,7 +1081,7 @@ public sealed class PickupLoopStrictIterationTests : IDisposable
     }
 
     private sealed class FixedPortInspector(int expectedPort, int pid, string processName)
-        : AgentStudio.Registry.IProjectUrlPortInspector
+        : AgentStudio.ProjectPreview.IProjectUrlPortInspector
     {
         public ProjectUrlPortOccupant? FindListener(int port)
             => port == expectedPort ? new ProjectUrlPortOccupant(pid, processName) : null;

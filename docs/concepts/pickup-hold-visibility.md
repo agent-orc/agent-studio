@@ -66,6 +66,7 @@ pure decision matrix whose check order mirrors
 | Mechanism | Holds because |
 |---|---|
 | `pickup-policy` | human agent, fixture, human-decision marker, or intake has not passed the card |
+| `operator-park` | an operator parked the card out of dispatch in its lane (AGT-4782); dated from the park, cleared only by unpark |
 | `epic-container` | an epic came to rest in a pickup lane; epics never execute |
 | `crash-backoff` | the last run crashed immediately and the cooldown has not expired |
 | `dependency-gate` | a `dependsOn` edge is open, unknown, cyclic, or unsatisfiable |
@@ -74,6 +75,11 @@ pure decision matrix whose check order mirrors
 The dispatch rejection is checked last: a card the local gate already refuses was
 never offered to a runner, so a leftover refusal must not claim to be what is
 holding it.
+
+A `quota-evidence-missing` refusal uses the `dispatch-rejection` mechanism
+and shows the selector's recovery reason. The resolution offers to re-offer
+the card. A model acceptance gap uses the `host-capability-missing` mechanism
+and retains its capability remedy.
 
 Each hold carries `sinceUtc` (the refusal instant for a refused dispatch, the
 lane entry otherwise), `heldForSeconds`, `unsatisfiable`, and `resolutions[]`.

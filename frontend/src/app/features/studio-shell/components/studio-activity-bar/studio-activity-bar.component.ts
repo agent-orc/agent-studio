@@ -32,6 +32,7 @@ export class StudioActivityBarComponent {
   readonly badgeCounts = input<Readonly<Record<string, number>>>({});
   readonly panelToggle = output<StudioActivityPanelKey | 'chats'>();
   readonly openWorkbenchesRequest = output<void>();
+  readonly openGraphRequest = output<void>();
 
   badgeLabel(item: StudioActivityBarItem, count: number): string {
     const shown = count > 99 ? 'More than 99' : String(count);

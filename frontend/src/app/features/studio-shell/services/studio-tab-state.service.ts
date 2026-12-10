@@ -356,6 +356,7 @@ export class StudioTabStateService {
           return tab.projectName === previousName ? { ...tab, projectName: currentName } : tab;
         case 'hub':
           return tab.projectName === previousName ? { ...tab, projectName: currentName } : tab;
+        case 'graph':
         case 'workbenches':
           return tab.projectName === previousName ? { ...tab, projectName: currentName } : tab;
         case 'workbench':
@@ -479,6 +480,8 @@ export class StudioTabStateService {
           ...(tab.documentHistory ? { documentHistory: this.normalizeDocumentHistory(tab.documentHistory) } : {}),
           ...(tab.documentId ? { documentId: tab.documentId } : {}),
         };
+      case 'graph':
+        return { kind: 'graph', projectName: tab.projectName, options: tab.options ?? {} };
       case 'workbenches':
         return { kind: 'workbenches', projectName: tab.projectName };
       case 'workbench':
@@ -505,6 +508,7 @@ export class StudioTabStateService {
       case 'team':
         return { kind: 'team', personaId: tab.personaId,
           ...(tab.workspaceId ? { workspaceId: tab.workspaceId } : {}),
+          ...(tab.personaId?.startsWith('goals:') && tab.goalKey ? { goalKey: tab.goalKey } : {}),
           ...(tab.workspaceId && tab.personaId === 'magazine' && tab.issueId ? { issueId: tab.issueId } : {}) };
       case 'structure':
         return { kind: 'structure', ...(tab.projectName ? { projectName: tab.projectName } : {}) };

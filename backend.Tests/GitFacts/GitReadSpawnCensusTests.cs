@@ -85,8 +85,9 @@ public sealed class GitReadSpawnCensusTests(GitFactsBoardFixture board, ITestOut
             .ToList();
         Assert.Empty(missing);
         var root = AgentStudio.TestSupport.RepositoryRoot.Find();
+        var sources = Architecture.CSharpSourceScanner.SourceFiles(root, "backend.Tests").Select(Path.GetFileName).ToHashSet();
         Assert.All(GitReadSpawnScenarios.ExistingTestEvidence.Values.SelectMany(classes => classes), name =>
-            Assert.True(File.Exists(Path.Combine(root, "backend.Tests", name + ".cs")), $"evidence class {name} is gone"));
+            Assert.True(sources.Contains(name + ".cs"), $"evidence class {name} is gone"));
     }
 }
 
@@ -214,6 +215,16 @@ public static class GitReadSpawnScenarios
                 await host.Get(host.TaskUrl(GitFactsBoardFixture.IntegratedReview,
                     "result-history/local-0001"));
             }),
+        Scenario("Instructions catalogue: list, detail, persona link (AGT-4787)", "Instructions",
+            ["/api/admin/instructions/", "/api/admin/instructions/detail", "/api/admin/instructions/personas/{personaId}"],
+            async host =>
+            {
+                // The first read starts the history producer outside the request; the later reads serve its snapshot.
+                await host.Get("/api/admin/instructions/");
+                await host.Get("/api/admin/instructions/detail?id=charter:quality-lead");
+                await host.Get("/api/admin/instructions/personas/quality-lead");
+                await host.Get("/api/admin/instructions/");
+            }),
         Scenario("R12 project integration view: cold, warm, moved ref", "R12",
             ["/api/git/integration"],
             async host =>
@@ -244,6 +255,17 @@ public static class GitReadSpawnScenarios
                     await host.Get($"{project}/wiki/history/{page}");
                     await host.Get($"{project}/wiki/revisions/{host.Board.ReviewCommits[1]}/{page}");
                 }
+            }),
+        Scenario("Focus graph: cold and published catalogue", "R13",
+            [Wiki + "/focus-graph"],
+            async host =>
+            {
+                var url = $"/api/projects/{GitFactsBoardFixture.ProjectName}/focus-graph?depth=3";
+                await host.GetCold(url);
+                host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>()
+                    .PreloadWikiContent(GitFactsBoardFixture.ProjectName);
+                using var response = await host.Get(url);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             }),
         Scenario("R13 Wiki pinned to a fixed branch commit", "R13",
             [Wiki + "/wiki/recent", Wiki + "/wiki/history/{**relPath}", Wiki + "/wiki/revisions/{sha}/{**relPath}"],
@@ -309,6 +331,20 @@ public static class GitReadSpawnScenarios
                 host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>()
                     .PreloadWikiContent(GitFactsBoardFixture.ProjectName);
                 await host.Get("/api/runner/orchestrator-feed");
+            }),
+        Scenario("Product state: warming, then background facts for cards, documents and paths (AGT-4785)",
+            "Inventory boundary: other reads",
+            ["/api/product-state"],
+            async host =>
+            {
+                var project = GitFactsBoardFixture.ProjectName;
+                var url = $"/api/product-state?project={project}&cards={GitFactsBoardFixture.IntegratedReview.ToUpperInvariant()},"
+                    + $"{GitFactsBoardFixture.InProgress.ToUpperInvariant()}&paths={GitFactsBoardFixture.WikiPage},docs/missing.md";
+                await host.Get(url);
+                // The background refresh reads Git outside any request scope.
+                host.Services.GetRequiredService<AgentStudio.Deploy.ProductStateService>().Refresh(project);
+                host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>().PreloadWikiContent(project);
+                await host.Get(url + "&documents=missing-document&releases=true");
             }),
         Scenario("Publishing reads: status, panel, stored-run probe", "Inventory boundary: publishing",
             ["/api/projects/{project}/publish-status", "/api/projects/{project}/publish/{targetId}/panel",

@@ -1,10 +1,11 @@
+using AgentStudio.Reports;
 using System.Text;
 
 namespace AgentStudio.Drift;
 
 /// <summary>
 /// Read + manual-trigger surface for the Drift project view (ROADMAP "Drift
-/// Control"). Backed by <see cref="DriftReportStore"/>: disk is the source
+/// Control"). Backed by <see cref="ReportStore{DriftReport}"/>: disk is the source
 /// of truth, the store keeps an in-memory projection per (workspace,
 /// project) so list polls from the UI never block on a full scan.
 /// </summary>
@@ -27,7 +28,7 @@ public static class DriftReportEndpoints
         group.MapGet("/{project}/reports", (
             string project,
             IConfiguration config,
-            DriftReportStore store,
+            ReportStore<DriftReport> store,
             string? trigger,
             string? scoreBand,
             int? limit,
@@ -42,7 +43,7 @@ public static class DriftReportEndpoints
                 store.InvalidateProjection(workspace!, project);
             var snap = store.Snapshot(workspace!, project);
             IEnumerable<DriftReport> q = snap;
-            if (!string.IsNullOrWhiteSpace(trigger) && Enum.TryParse<DriftReportTrigger>(trigger, ignoreCase: true, out var t))
+            if (!string.IsNullOrWhiteSpace(trigger) && Enum.TryParse<ReportTrigger>(trigger, ignoreCase: true, out var t))
                 q = q.Where(r => r.Trigger == t);
             if (!string.IsNullOrWhiteSpace(scoreBand) && Enum.TryParse<DriftScoreBand>(scoreBand, ignoreCase: true, out var b))
                 q = q.Where(r => r.ScoreBand == b);
@@ -55,7 +56,7 @@ public static class DriftReportEndpoints
             string project,
             string reportId,
             IConfiguration config,
-            DriftReportStore store) =>
+            ReportStore<DriftReport> store) =>
         {
             if (string.IsNullOrWhiteSpace(project) || string.IsNullOrWhiteSpace(reportId))
                 return Results.BadRequest(new { error = "project and reportId required" });
@@ -79,8 +80,8 @@ public static class DriftReportEndpoints
         group.MapGet("/{project}/actions/adr-code-drift/prompt", (
             string project,
             IConfiguration config,
-            DriftReportStore driftStore,
-            AnalysisReportStore analysisStore,
+            ReportStore<DriftReport> driftStore,
+            ReportStore<AnalysisReport> analysisStore,
             RuntimePromptService prompts,
             AdrCodeDriftAnalysisService action) =>
         {
@@ -117,8 +118,8 @@ public static class DriftReportEndpoints
             string project,
             AdrCodeDriftRunRequest? body,
             IConfiguration config,
-            DriftReportStore driftStore,
-            AnalysisReportStore analysisStore,
+            ReportStore<DriftReport> driftStore,
+            ReportStore<AnalysisReport> analysisStore,
             RuntimePromptService prompts,
             AdrCodeDriftAnalysisService action,
             CancellationToken ct) =>
@@ -142,11 +143,11 @@ public static class DriftReportEndpoints
 
             var agentResponse = body?.AgentResponse;
             string markdown;
-            AdrCodeDriftParseResult parse;
+            DriftAnalysisParseResult parse;
             if (string.IsNullOrWhiteSpace(agentResponse))
             {
-                parse = new AdrCodeDriftParseResult(
-                    Status: AdrCodeDriftParseStatus.Unstructured,
+                parse = new DriftAnalysisParseResult(
+                    Status: ReportParseStatus.Unstructured,
                     ScoreBand: DriftScoreBand.Unknown,
                     OverallScore: 0,
                     Summary: "Evidence assembled; no agent narrative supplied. Run the embedded prompt against a CLI agent to produce the verdict.",
@@ -156,7 +157,7 @@ public static class DriftReportEndpoints
                         new DriftFollowUpSuggestion(
                             Title: "Run ADR / Code Drift against a CLI agent",
                             Summary: "Hand the embedded prompt to Claude / Codex / Copilot / Gemini and POST the reply back to /api/drift/{project}/actions/adr-code-drift to produce the structured verdict.",
-                            Priority: DriftFollowUpPriority.Normal,
+                            Priority: ReportFollowUpPriority.Normal,
                             RelatedDimension: DriftDimensionType.Architecture),
                     },
                     ParseError: null);
@@ -174,7 +175,7 @@ public static class DriftReportEndpoints
                 parse: parse,
                 reportId: reportId,
                 createdAt: DateTime.UtcNow,
-                trigger: DriftReportTrigger.Manual);
+                trigger: ReportTrigger.Manual);
 
             await driftStore.AppendAsync(workspace!, project, report, markdown, ct).ConfigureAwait(false);
             return Results.Ok(new DriftReportDetailResponse(report, markdown));
@@ -198,8 +199,8 @@ public static class DriftReportEndpoints
         group.MapGet("/{project}/actions/docs-marketing-drift/prompt", (
             string project,
             IConfiguration config,
-            DriftReportStore driftStore,
-            AnalysisReportStore analysisStore,
+            ReportStore<DriftReport> driftStore,
+            ReportStore<AnalysisReport> analysisStore,
             RuntimePromptService prompts,
             DocsMarketingDriftAnalysisService action) =>
         {
@@ -240,8 +241,8 @@ public static class DriftReportEndpoints
             string project,
             DocsMarketingDriftRunRequest? body,
             IConfiguration config,
-            DriftReportStore driftStore,
-            AnalysisReportStore analysisStore,
+            ReportStore<DriftReport> driftStore,
+            ReportStore<AnalysisReport> analysisStore,
             RuntimePromptService prompts,
             DocsMarketingDriftAnalysisService action,
             CancellationToken ct) =>
@@ -266,11 +267,11 @@ public static class DriftReportEndpoints
 
             var agentResponse = body?.AgentResponse;
             string markdown;
-            DocsMarketingDriftParseResult parse;
+            DriftAnalysisParseResult parse;
             if (string.IsNullOrWhiteSpace(agentResponse))
             {
-                parse = new DocsMarketingDriftParseResult(
-                    Status: DocsMarketingDriftParseStatus.Unstructured,
+                parse = new DriftAnalysisParseResult(
+                    Status: ReportParseStatus.Unstructured,
                     ScoreBand: DriftScoreBand.Unknown,
                     OverallScore: 0,
                     Summary: "Evidence assembled; no agent narrative supplied. Run the embedded prompt against a CLI agent to produce the verdict.",
@@ -280,7 +281,7 @@ public static class DriftReportEndpoints
                         new DriftFollowUpSuggestion(
                             Title: "Run Docs / Marketing Drift against a CLI agent",
                             Summary: "Hand the embedded prompt to Claude / Codex / Copilot / Gemini and POST the reply back to /api/drift/{project}/actions/docs-marketing-drift to produce the structured verdict.",
-                            Priority: DriftFollowUpPriority.Normal,
+                            Priority: ReportFollowUpPriority.Normal,
                             RelatedDimension: DriftDimensionType.Documentation),
                     },
                     ParseError: null);
@@ -298,7 +299,7 @@ public static class DriftReportEndpoints
                 parse: parse,
                 reportId: reportId,
                 createdAt: DateTime.UtcNow,
-                trigger: DriftReportTrigger.Manual);
+                trigger: ReportTrigger.Manual);
 
             await driftStore.AppendAsync(workspace!, project, report, markdown, ct).ConfigureAwait(false);
             return Results.Ok(new DriftReportDetailResponse(report, markdown));
@@ -316,8 +317,8 @@ public static class DriftReportEndpoints
         group.MapGet("/{project}/actions/spec-task-job-drift/prompt", (
             string project,
             IConfiguration config,
-            DriftReportStore driftStore,
-            AnalysisReportStore analysisStore,
+            ReportStore<DriftReport> driftStore,
+            ReportStore<AnalysisReport> analysisStore,
             RuntimePromptService prompts,
             SpecTaskDriftAnalysisService action) =>
         {
@@ -355,8 +356,8 @@ public static class DriftReportEndpoints
             string project,
             SpecTaskJobDriftRunRequest? body,
             IConfiguration config,
-            DriftReportStore driftStore,
-            AnalysisReportStore analysisStore,
+            ReportStore<DriftReport> driftStore,
+            ReportStore<AnalysisReport> analysisStore,
             RuntimePromptService prompts,
             SpecTaskDriftAnalysisService action,
             CancellationToken ct) =>
@@ -380,11 +381,11 @@ public static class DriftReportEndpoints
 
             var agentResponse = body?.AgentResponse;
             string markdown;
-            SpecTaskJobDriftParseResult parse;
+            DriftAnalysisParseResult parse;
             if (string.IsNullOrWhiteSpace(agentResponse))
             {
-                parse = new SpecTaskJobDriftParseResult(
-                    Status: SpecTaskJobDriftParseStatus.Unstructured,
+                parse = new DriftAnalysisParseResult(
+                    Status: ReportParseStatus.Unstructured,
                     ScoreBand: DriftScoreBand.Unknown,
                     OverallScore: 0,
                     Summary: "Evidence assembled; no agent narrative supplied. Run the embedded prompt against a CLI agent to produce the verdict.",
@@ -394,7 +395,7 @@ public static class DriftReportEndpoints
                         new DriftFollowUpSuggestion(
                             Title: "Run Spec / Task / Job Drift against a CLI agent",
                             Summary: "Hand the embedded prompt to Claude / Codex / Copilot / Gemini and POST the reply back to /api/drift/{project}/actions/spec-task-job-drift to produce the structured verdict.",
-                            Priority: DriftFollowUpPriority.Normal,
+                            Priority: ReportFollowUpPriority.Normal,
                             RelatedDimension: DriftDimensionType.TaskJob),
                     },
                     ParseError: null);
@@ -412,7 +413,7 @@ public static class DriftReportEndpoints
                 parse: parse,
                 reportId: reportId,
                 createdAt: DateTime.UtcNow,
-                trigger: DriftReportTrigger.Manual);
+                trigger: ReportTrigger.Manual);
 
             await driftStore.AppendAsync(workspace!, project, report, markdown, ct).ConfigureAwait(false);
             return Results.Ok(new DriftReportDetailResponse(report, markdown));
@@ -431,8 +432,8 @@ public static class DriftReportEndpoints
         group.MapGet("/{project}/actions/software-architecture-drift/prompt", (
             string project,
             IConfiguration config,
-            DriftReportStore driftStore,
-            AnalysisReportStore analysisStore,
+            ReportStore<DriftReport> driftStore,
+            ReportStore<AnalysisReport> analysisStore,
             RuntimePromptService prompts,
             SoftwareArchitectureDriftAnalysisService action) =>
         {
@@ -475,8 +476,8 @@ public static class DriftReportEndpoints
             string project,
             SoftwareArchitectureDriftRunRequest? body,
             IConfiguration config,
-            DriftReportStore driftStore,
-            AnalysisReportStore analysisStore,
+            ReportStore<DriftReport> driftStore,
+            ReportStore<AnalysisReport> analysisStore,
             RuntimePromptService prompts,
             SoftwareArchitectureDriftAnalysisService action,
             CancellationToken ct) =>
@@ -502,22 +503,21 @@ public static class DriftReportEndpoints
 
             var agentResponse = body?.AgentResponse;
             string markdown;
-            SoftwareArchitectureDriftParseResult parse;
+            DriftAnalysisParseResult parse;
             if (string.IsNullOrWhiteSpace(agentResponse))
             {
-                parse = new SoftwareArchitectureDriftParseResult(
-                    Status: SoftwareArchitectureDriftParseStatus.Unstructured,
+                parse = new DriftAnalysisParseResult(
+                    Status: ReportParseStatus.Unstructured,
                     ScoreBand: DriftScoreBand.Unknown,
                     OverallScore: 0,
                     Summary: "Evidence assembled; no agent narrative supplied. Run the embedded prompt against a CLI agent to produce the verdict.",
                     Dimensions: null,
-                    ArchitectureElements: null,
                     FollowUps: new[]
                     {
                         new DriftFollowUpSuggestion(
                             Title: "Run Software / Architecture Drift against a CLI agent",
                             Summary: "Hand the embedded prompt to Claude / Codex / Copilot / Gemini and POST the reply back to /api/drift/{project}/actions/software-architecture-drift to produce the structured per-element verdict.",
-                            Priority: DriftFollowUpPriority.Normal,
+                            Priority: ReportFollowUpPriority.Normal,
                             RelatedDimension: DriftDimensionType.Architecture),
                     },
                     ParseError: null);
@@ -535,7 +535,7 @@ public static class DriftReportEndpoints
                 parse: parse,
                 reportId: reportId,
                 createdAt: DateTime.UtcNow,
-                trigger: DriftReportTrigger.Manual);
+                trigger: ReportTrigger.Manual);
 
             await driftStore.AppendAsync(workspace!, project, report, markdown, ct).ConfigureAwait(false);
             return Results.Ok(new DriftReportDetailResponse(report, markdown));
@@ -557,7 +557,7 @@ public static class DriftReportEndpoints
         group.MapGet("/{project}/architecture", (
             string project,
             IConfiguration config,
-            DriftReportStore driftStore,
+            ReportStore<DriftReport> driftStore,
             ArchitectureElementStateStore stateStore) =>
         {
             if (string.IsNullOrWhiteSpace(project))

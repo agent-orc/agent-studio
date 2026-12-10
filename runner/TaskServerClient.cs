@@ -1,13 +1,17 @@
+using System.Security.Cryptography.X509Certificates;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using AgentStudio.TaskServer.Contracts;
+using ArtifactIngestRequest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
 using AgentRunner.WorkContainers;
 using Contract = AgentStudio.TaskServer.Contracts;
+using VersionedArtifactIngestRequest = AgentStudio.TaskServer.Contracts.ArtifactIngestRequest;
 
 namespace AgentRunner;
 
@@ -20,7 +24,7 @@ namespace AgentRunner;
 public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFacts.ISourceFactsClient
 {
     private const int ArtifactChunkBytes = Contract.ArtifactChunkProtocol.MaxChunkBytes;
-    private static readonly JsonSerializerOptions Json = CreateJsonOptions();
+    internal static readonly JsonSerializerOptions Json = CreateJsonOptions();
     private static readonly JsonSerializerOptions TaskServerContractJson =
         new(JsonSerializerDefaults.Web);
     private readonly HttpClient _http;
@@ -61,20 +65,24 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     private bool _restoredCapacityFromCache;
     private bool _capacityWarningWritten;
 
-    public TaskServerClient(RunnerOptions options)
+    public TaskServerClient(RunnerOptions options) : this(options, TimeProvider.System)
+    {
+    }
+
+    internal TaskServerClient(RunnerOptions options, TimeProvider clock)
     {
         _capacityWarning = message => Console.Error.WriteLine($"WARNING: {message}");
         _options = options;
         _deviceLoginRunnerId = options.RunnerId;
-        _http = new HttpClient(CreateServiceHandler(options))
+        _http = new HttpClient(CreateServiceHandler(options, clock))
         {
             BaseAddress = new Uri(options.ServerUrl),
             Timeout = EffectiveRequestTimeout(options.ServerRequestTimeoutSeconds),
         };
         _configuredClientId = options.ClientId;
-        _usesServiceCredential = !string.IsNullOrWhiteSpace(options.AuthToken);
+        _usesServiceCredential = options.HasServiceCredential;
         _http.DefaultRequestHeaders.TryAddWithoutValidation("X-Principal-Consumer-Id", options.RunnerId);
-        if (!string.IsNullOrWhiteSpace(options.AuthToken) && string.IsNullOrWhiteSpace(options.AuthTokenFile))
+        if (options.HostCertificateFile is null && !string.IsNullOrWhiteSpace(options.AuthToken) && string.IsNullOrWhiteSpace(options.AuthTokenFile))
             _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", options.AuthToken);
         // X-Client-Id is attribution only. Seed it with the configured label or
         // Runner id; authentication is supplied independently by the service
@@ -90,32 +98,39 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     /// TLS pin and reloading service credential of a Runner principal. The
     /// run-target role uses the same handler for its Studio calls.
     /// </summary>
-    internal static HttpMessageHandler CreateServiceHandler(RunnerOptions options)
+    internal static HttpMessageHandler CreateServiceHandler(RunnerOptions options, TimeProvider? timeProvider = null)
     {
-        HttpMessageHandler handler = new HttpClientHandler();
-        if (!string.IsNullOrWhiteSpace(options.TlsServerCertificateSha256))
-        {
-            var expectedFingerprint = options.TlsServerCertificateSha256;
-            handler = new HttpClientHandler
-            {
-                ServerCertificateCustomValidationCallback = (_, certificate, _, errors) =>
-                    certificate is not null
-                    && (errors & ~System.Net.Security.SslPolicyErrors.RemoteCertificateChainErrors) == 0
-                    && certificate.NotBefore.ToUniversalTime() <= DateTime.UtcNow
-                    && certificate.NotAfter.ToUniversalTime() >= DateTime.UtcNow
-                    && string.Equals(
-                        Convert.ToHexString(SHA256.HashData(certificate.RawData)),
-                        expectedFingerprint,
-                        StringComparison.OrdinalIgnoreCase),
-            };
-        }
+        var clock = timeProvider ?? TimeProvider.System;
+        if (options.HostCertificateFile is not null)
+            return new HostCertificateCredentialHandler(options, clock,
+                certificate => CreateTransport(options, clock, certificate, allowAutoRedirect: false));
+
+        HttpMessageHandler handler = CreateTransport(options, clock);
         var origin = new Uri(options.ServerUrl);
         var renews = !string.IsNullOrWhiteSpace(options.AuthTokenFile) && origin.Scheme == Uri.UriSchemeHttps;
         if (renews)
-            handler = new RunnerCredentialRenewalHandler(options.AuthTokenFile!, origin, handler, TimeProvider.System);
+            handler = new RunnerCredentialRenewalHandler(options.AuthTokenFile!, origin, handler, clock);
         if (!string.IsNullOrWhiteSpace(options.AuthTokenFile))
             handler = new ReloadingPrincipalCredentialHandler(options.AuthTokenFile, handler);
-        return new CredentialExpiryWarningHandler(handler, message => Console.Error.WriteLine(message), TimeProvider.System, renews);
+        return new CredentialExpiryWarningHandler(handler, message => Console.Error.WriteLine(message), clock, renews);
+    }
+
+    private static HttpClientHandler CreateTransport(RunnerOptions options, TimeProvider clock,
+        X509Certificate2? clientCertificate = null, bool allowAutoRedirect = true)
+    {
+        var handler = new HttpClientHandler { AllowAutoRedirect = allowAutoRedirect };
+        if (clientCertificate is not null) handler.ClientCertificates.Add(clientCertificate);
+        if (options.TlsServerCertificateSha256 is { Length: > 0 } expectedFingerprint)
+        {
+            handler.ServerCertificateCustomValidationCallback = (_, certificate, _, errors) =>
+                certificate is not null
+                && (errors & ~System.Net.Security.SslPolicyErrors.RemoteCertificateChainErrors) == 0
+                && certificate.NotBefore.ToUniversalTime() <= clock.GetUtcNow().UtcDateTime
+                && certificate.NotAfter.ToUniversalTime() >= clock.GetUtcNow().UtcDateTime
+                && string.Equals(Convert.ToHexString(SHA256.HashData(certificate.RawData)),
+                    expectedFingerprint, StringComparison.OrdinalIgnoreCase);
+        }
+        return handler;
     }
 
     /// <summary>
@@ -238,7 +253,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                     : RunnerCapabilityProbe.ReviewRegistrationCapabilities(options)]
                 : [
                     Contract.ReviewCapabilities.CodingExecutor,
-                    .. (options.PostMergeEnabled ? new[] { Contract.CapabilityProtocol.CodingPostMerge } : []),
+                    .. (options.PostMergeEnabled && PostMergeEnvelopeRefusal is null ? new[] { Contract.CapabilityProtocol.CodingPostMerge } : []),
                     "claim",
                     "events",
                     "artifacts",
@@ -411,6 +426,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
 
     public bool UsesDurableTaskServer => _useV1;
     internal bool UsesStandaloneTaskServer { get; private set; }
+
+    internal bool UsesEnrolledRepositoryIdentity => UsesStandaloneTaskServer || _usesServiceCredential;
     internal bool SupportsHostPlacementObservation { get; private set; }
 
     internal long AcknowledgedWorkAllocationVersion => _restoredCapacityFromCache
@@ -427,6 +444,14 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         return CreatePersistedGitCredentialSource(slot);
     }
 
+    internal ProviderFederationClient? CreateProviderFederationClient(PersistedRunnerSlot slot, TimeProvider clock)
+        => CreateProviderFederationClient(slot.TaskKey, slot.Lease, clock);
+
+    internal ProviderFederationClient? CreateProviderFederationClient(string taskKey, RunLeaseInfoDto lease, TimeProvider clock)
+        => _usesServiceCredential && !UsesStandaloneTaskServer && lease.AttemptId is { Length: > 0 } attempt
+            ? new(_http, new("task-run", taskKey, attempt, lease.LeaseId), clock)
+            : null;
+
     internal IWorkContainerCredentialSource CreatePersistedGitCredentialSource(PersistedRunnerSlot slot)
     {
         if (!UsesDurableTaskServer || !_usesServiceCredential || slot.Lease.RunnerId != _deviceLoginRunnerId
@@ -438,6 +463,9 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     public bool UsesHostOrchestrator => _useV1 && _supportsHostOrchestrator;
     internal bool HasAcceptedHostWork(string taskKey)
         => _hostAcceptedWork.ContainsKey(taskKey);
+    internal string? PostMergeEnvelopeRefusal { get; set; }
+    internal string? PostMergeAdmissionRefusal { get; set; }
+
     internal string RunnerInstanceId => _runnerInstanceIdOverride
                                         ?? $"{_options?.Hostname ?? Environment.MachineName}:{Environment.ProcessId}";
     internal int HostMaxParallelism => Math.Clamp(
@@ -584,9 +612,11 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                     ContextMode: route.CleanContext ? CodingAgentRunner.Model.CliContextModes.Clean : null,
                     FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
                     StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds,
+                    CommitCoAuthor: Contract.CommitCoAuthor.Normalize(acceptance.CommitCoAuthor),
                     LedgerProjectId: acceptance.Task.ProjectId, CardMode: acceptance.Task.Mode, TaskSummary: acceptance.Task.Summary)
                 : new RunSpecDto(FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
                     StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds,
+                    CommitCoAuthor: Contract.CommitCoAuthor.Normalize(acceptance.CommitCoAuthor),
                     LedgerProjectId: acceptance.Task.ProjectId, CardMode: acceptance.Task.Mode, TaskSummary: acceptance.Task.Summary),
             FreshRunReason: acceptance.MechanicalDelta is null
                 ? acceptance.MechanicalFreshRoute?.Reason : null,
@@ -845,10 +875,17 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             // v1 plane, so a ceiling changed in Studio takes effect on the next
             // poll without restarting the daemon.
             AdoptCentralMaxParallelism(legacy.DesiredMaxParallelism);
+            AdoptClaimLoadThreshold(legacy.ClaimLoadThreshold);
             return legacy;
         }
 
         var applied = AppliedAllocationVersion();
+        var requiredCapabilities = _options is null ? null
+            : _options.CliType == CliSelection.ClaudeCli
+                && ProviderAuthProbe.Shared.Current(_options.ClaudeCliBin).Signal is
+                    (Contract.ProviderAccessClassifier.SignInExpiredSignal or Contract.ProviderAccessClassifier.InteractiveSignInUnsupportedSignal)
+                ? RunnerCapabilityProbe.CodingHostRequirements(_options)
+                : RunnerCapabilityProbe.CodingRequirements(_options);
         var claim = await PostJsonAsync<Contract.ClaimRequest, Contract.ClaimResponse>(
             $"/api/v1/runners/{Uri.EscapeDataString(req.RunnerId)}/claims",
             new Contract.ClaimRequest(
@@ -856,8 +893,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 RunnerInstanceId,
                 req.RequestedTtlSeconds ?? 120,
                 req.AvailableSlots,
-                ToContract(req.Inventory),
-                _options is null ? null : RunnerCapabilityProbe.CodingRequirements(_options),
+                req.Inventory,
+                requiredCapabilities,
                 req.EffectiveMaxParallelism ?? HostMaxParallelism,
                 applied, PhysicalLaunchReady(applied)),
             ct);
@@ -867,7 +904,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             return new RunnerClaimResponse(
                 RunnerClaimStatus.Empty,
                 Message: claim?.Message ?? "No task available.",
-                ReconciliationActions: FromContract(claim?.ReconciliationActions),
+                ReconciliationActions: claim?.ReconciliationActions,
                 ReprobeCapabilities: claim?.ReprobeCapabilities,
                 AdmissionReason: claim?.PlacementReason);
 
@@ -907,12 +944,13 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             DefaultBranch: _options?.BaseBranch,
             RunId: claim.Run.RunId,
             LeaseInstanceId: RunnerInstanceId,
-            ReconciliationActions: FromContract(claim.ReconciliationActions),
+            ReconciliationActions: claim.ReconciliationActions,
             // A required mechanical route wins. Otherwise operator fields
             // resolve with normal host settings as one route.
             RunSpec: !route.HasRoute && claim.MechanicalFreshRoute is null && claim.FollowUp is null
                 ? new RunSpecDto(BriefVersion: claim.Run.BriefVersion, TaskTitle: claim.Task.Title,
                     StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds,
+                    CommitCoAuthor: Contract.CommitCoAuthor.Normalize(claim.CommitCoAuthor),
                     LedgerProjectId: claim.Task.ProjectId, CardMode: claim.Task.Mode, TaskSummary: claim.Task.Summary)
                 : new RunSpecDto(
                     route.CliType,
@@ -923,6 +961,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                     BriefVersion: claim.Run.BriefVersion,
                     TaskTitle: claim.Task.Title,
                     StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds,
+                    CommitCoAuthor: Contract.CommitCoAuthor.Normalize(claim.CommitCoAuthor),
                     LedgerProjectId: claim.Task.ProjectId, CardMode: claim.Task.Mode, TaskSummary: claim.Task.Summary),
             ContinuationBaseRef: claim.ContinuationBaseRef,
             ContinuationBaseSha: claim.ContinuationBaseSha,
@@ -1482,6 +1521,31 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                ?? throw new TaskServerException(500, "Empty review report response.");
     }
 
+    /// <summary>
+    /// AGT-4753: the stored green verification receipts for these keys, read
+    /// under the attempt's review lease.
+    /// </summary>
+    public async Task<Contract.ReviewVerifyReceiptLookupResponse> LookupReviewVerifyReceiptsAsync(
+        string attemptId,
+        Contract.ReviewVerifyReceiptLookupRequest request,
+        CancellationToken ct)
+        => await PostJsonAsync<Contract.ReviewVerifyReceiptLookupRequest, Contract.ReviewVerifyReceiptLookupResponse>(
+               $"/api/v1/reviews/attempts/{Uri.EscapeDataString(attemptId)}/verify-receipts/lookup",
+               request,
+               ct)
+           ?? throw new TaskServerException(500, "Empty verification receipt lookup response.");
+
+    /// <summary>AGT-4753: publishes the attempt's executed verification results under its review lease.</summary>
+    public async Task<Contract.ReviewVerifyReceiptPublishResponse> PublishReviewVerifyReceiptsAsync(
+        string attemptId,
+        Contract.ReviewVerifyReceiptPublishRequest request,
+        CancellationToken ct)
+        => await PostJsonAsync<Contract.ReviewVerifyReceiptPublishRequest, Contract.ReviewVerifyReceiptPublishResponse>(
+               $"/api/v1/reviews/attempts/{Uri.EscapeDataString(attemptId)}/verify-receipts",
+               request,
+               ct)
+           ?? throw new TaskServerException(500, "Empty verification receipt publish response.");
+
     public async Task<Contract.ReviewCleanupResponse> CleanupReviewAsync(
         string attemptId,
         Contract.ReviewCleanupRequest request,
@@ -1553,39 +1617,6 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             return true;
         }
         catch (TaskServerException ex) when (ex.StatusCode == (int)HttpStatusCode.Conflict)
-        {
-            return false;
-        }
-    }
-
-    public async Task<PersonaLeaseWire?> ClaimPersonaAsync(string runnerId, CancellationToken ct)
-    {
-        var path = "/api/runner/personas/claim";
-        var url = _useV1 ? _options?.PostMergeStateUrl is { } studio ? studio + path : null : path;
-        if (url is null) return null;
-        try
-        {
-            return await SendJsonAsync<object, PersonaLeaseWire>(HttpMethod.Post, url,
-                new { runnerId, instanceId = RunnerInstanceId, fleetDiagnosisSupported = true }, ct, allowEmptyResponse: true);
-        }
-        catch (TaskServerException ex) when (ex.StatusCode == (int)HttpStatusCode.NotFound)
-        {
-            return null;
-        }
-    }
-
-    public async Task<bool> CompletePersonaAsync(PersonaLeaseCompletionWire completion, CancellationToken ct)
-    {
-        var path = "/api/runner/personas/complete";
-        var url = _useV1 ? _options?.PostMergeStateUrl is { } studio ? studio + path : null : path;
-        if (url is null) return false;
-        try
-        {
-            _ = await PostJsonAsync<PersonaLeaseCompletionWire, object>(url,
-                completion, ct);
-            return true;
-        }
-        catch (TaskServerException ex) when (ex.StatusCode is 409 or 422)
         {
             return false;
         }
@@ -1785,6 +1816,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             ct);
         _advertisementRoundTripMs = Math.Round(roundTrip.Elapsed.TotalMilliseconds, 1);
         AdoptRoleMaxParallelism(snapshot?.RoleMaxParallelism);
+        AdoptClaimLoadThreshold(snapshot?.ClaimLoadThreshold);
         if (snapshot is not null)
         {
             foreach (var sent in capabilities.Where(item => item.Category == "model-acceptance"))
@@ -1912,9 +1944,40 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
 
     private static JsonSerializerOptions CreateJsonOptions()
     {
-        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            TypeInfoResolver = new DefaultJsonTypeInfoResolver
+            {
+                Modifiers = { PreserveLegacyRequestShape },
+            },
+        };
         options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
         return options;
+    }
+
+    private static void PreserveLegacyRequestShape(JsonTypeInfo typeInfo)
+    {
+        if (typeInfo.Type == typeof(HostTelemetrySample))
+        {
+            // Studio omits nulls from its telemetry reads. Runner claims have
+            // always included these fields, even when the host cannot sample them.
+            foreach (var property in typeInfo.Properties)
+            {
+                if (property.Name is "placement" or "networkReceiveBytesPerSecond" or "networkTransmitBytesPerSecond")
+                    property.ShouldSerialize = (_, _) => true;
+            }
+        }
+        else if (typeInfo.Type == typeof(OrchestratorTokenUsage))
+        {
+            // Studio also stores call provenance that older chat runners omitted.
+            foreach (var property in typeInfo.Properties)
+            {
+                if (property.Name is "usageNormalization" or "thinkingLevel" or "sessionMode" or "cliType" or "host" or "pinnedModel")
+                    property.ShouldSerialize = (_, value) => value is not null;
+                else if (property.Name is "modelMismatch")
+                    property.ShouldSerialize = (_, value) => value is true;
+            }
+        }
     }
 
     public async Task<RunLeaseResponse> RenewLeaseAsync(RunLeaseHeartbeatRequest req, CancellationToken ct,
@@ -1932,7 +1995,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 req.LeaseId,
                 req.FencingToken,
                 req.RequestedTtlSeconds ?? 120,
-                ToContract(req.Inventory),
+                req.Inventory,
                 req.StartedPromptSha256),
             ct);
         if (response?.Lease is not null)
@@ -1949,7 +2012,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 "Renewed",
                 true,
                 updated,
-                ReconciliationActions: FromContract(response.ReconciliationActions),
+                ReconciliationActions: response.ReconciliationActions,
                 StopRequest: FromContract(response.StopRequest));
         }
         return new RunLeaseResponse(
@@ -1957,8 +2020,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             false,
             authority.Lease,
             response?.Message,
-            FromContract(response?.ReconciliationActions),
-            FromContract(response?.StopRequest));
+            StopRequest: FromContract(response?.StopRequest),
+            ReconciliationActions: response?.ReconciliationActions);
     }
 
     internal async Task<RunLeaseInfoDto> ReconcileOutboxAuthorityAsync(
@@ -2034,28 +2097,6 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             authority.InstanceId);
     }
 
-    private static Contract.RunnerProcessInventory? ToContract(RunnerProcessInventory? inventory)
-        => inventory is null
-            ? null
-            : new Contract.RunnerProcessInventory(
-                inventory.ObservedAt,
-                inventory.Processes.Select(process => new Contract.RunnerProcessInfo(
-                    process.RunId,
-                    process.TaskKey,
-                    process.Pid,
-                    process.Cwd,
-                    process.StartedAt)).ToArray(),
-                inventory.Reports?.Select(report => new Contract.RunnerInvariantReport(
-                    report.ReportId,
-                    report.Category,
-                    report.DetectedAt,
-                    report.Action,
-                    report.Detail,
-                    report.RunId,
-                    report.TaskKey,
-                    report.Pid)).ToArray(),
-                inventory.AcknowledgedActionIds);
-
     private static RunStopDirectiveDto? FromContract(Contract.RunStopDirective? directive)
         => directive is null
             ? null
@@ -2067,17 +2108,6 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 directive.RequestedBy,
                 directive.CommandId,
                 directive.FencingToken);
-
-    private static IReadOnlyList<RunnerReconciliationAction>? FromContract(
-        IReadOnlyList<Contract.RunnerReconciliationAction>? actions)
-        => actions?.Select(action => new RunnerReconciliationAction(
-            action.ActionId,
-            action.Category,
-            action.Action,
-            action.Detail,
-            action.Pid,
-            action.RunId,
-            action.TaskKey)).ToArray();
 
     public async Task<RunLeaseResponse> ReleaseLeaseAsync(RunLeaseReleaseRequest req, CancellationToken ct)
     {
@@ -2132,6 +2162,31 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         _v1Leases.TryRemove(taskKey, out _);
         _v1TaskBodies.TryRemove(taskKey, out _);
         _hostAcceptedWork.TryRemove(taskKey, out _);
+    }
+
+    /// <summary>
+    /// Best-effort diagnostic event on the card's runner-event journal, which
+    /// the card timeline reads. The durable Task Server records the same text
+    /// through the shipped log line instead. A failed write is logged, never thrown.
+    /// </summary>
+    public async Task RecordRunnerDiagnosticAsync(string taskKey, RunLeaseInfoDto lease, string code,
+        string message, Action<string>? log, CancellationToken ct)
+    {
+        if (_useV1) return;
+        try
+        {
+            await PostJsonWithoutResponseAsync(
+                "/api/runner/events",
+                new RunnerEventIngestRequest(
+                    taskKey, "diagnostic", DateTime.UtcNow, message, lease.RunnerId, lease.LeaseId,
+                    lease.FencingToken, $"{code}:{lease.AttemptId ?? lease.LeaseId}", Severity: "warning", Code: code),
+                ct);
+        }
+        catch (Exception ex) when (ex is TaskServerException or HttpRequestException or TaskCanceledException
+                                       && !ct.IsCancellationRequested)
+        {
+            log?.Invoke($"runner-diagnostic-event-failed task={taskKey} code={code}: {ex.Message}");
+        }
     }
 
     public async Task<LogIngestResponse?> IngestLogsAsync(LogIngestRequest req, CancellationToken ct)
@@ -2229,9 +2284,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     public async Task<ArtifactIngestResponse?> UploadArtifactsAsync(ArtifactIngestRequest req, CancellationToken ct)
     {
         if (!_useV1) return await PostJsonAsync<ArtifactIngestRequest, ArtifactIngestResponse>("/api/runner/artifacts", req, ct);
-        // Result evidence is uploaded before the fenced completion. The exact
-        // runner, instance, lease, and fence still bind every write so a stale
-        // host cannot add evidence to a successor attempt.
+        // The runner, instance, lease, and fence bind each upload to its attempt
+        // before completion.
         var authority = OutboxAuthority(req.TaskKey);
         var files = new List<string>();
         foreach (var artifact in req.Artifacts)
@@ -2245,9 +2299,9 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             }
             else
             {
-                await PostJsonAsync<Contract.ArtifactIngestRequest, Contract.ArtifactDto>(
+                await PostJsonAsync<VersionedArtifactIngestRequest, Contract.ArtifactDto>(
                     $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/artifacts",
-                    new Contract.ArtifactIngestRequest(
+                    new VersionedArtifactIngestRequest(
                         $"art_{Guid.NewGuid():N}",
                         artifact.Path,
                         MediaType(artifact.Path),
@@ -2419,6 +2473,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             Contract.ExecutionOutcomeKind.MechanicalFallback.ToString(), StringComparison.Ordinal)
             || string.Equals(typedOutcome,
                 Contract.ExecutionOutcomeKind.TransientModelCapacity.ToString(), StringComparison.Ordinal)
+            || req.OutcomeDecision?.Outcome == Contract.ExecutionOutcomeKind.ProviderSignInExpired
             ? "2-ready"
             : !string.IsNullOrWhiteSpace(req.NeedsInputMessage)
                 || req.OutcomeDecision?.Outcome == Contract.ExecutionOutcomeKind.ProviderRejectedRequest
@@ -2483,10 +2538,10 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                         $"art_{HashId(item.IdempotencyKey)}");
                     return;
                 }
-                await SendJsonAsync<Contract.ArtifactIngestRequest, Contract.ArtifactDto>(
+                await SendJsonAsync<VersionedArtifactIngestRequest, Contract.ArtifactDto>(
                     HttpMethod.Post,
                     $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/artifacts",
-                    new Contract.ArtifactIngestRequest(
+                    new VersionedArtifactIngestRequest(
                         $"art_{HashId(item.IdempotencyKey)}",
                         payload.Name,
                         payload.MediaType,
@@ -2683,14 +2738,18 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             TryReadApiErrorCode(text));
     }
 
+    internal static JsonSerializerOptions RequestJson(Type requestType)
+        => requestType.Assembly == typeof(Contract.ProtocolRangeDto).Assembly
+            && requestType.Namespace != typeof(RunnerClaimRequest).Namespace
+            ? TaskServerContractJson
+            : Json;
+
     private async Task<TResp?> SendJsonAsync<TReq, TResp>(HttpMethod method, string url, TReq body,
         CancellationToken ct, bool allowEmptyResponse = false, bool allowNoContentResponse = false)
     {
         // The standalone Task Server's established HTTP contract uses numeric
         // enum values. Legacy monolith DTOs continue to use string enums.
-        var requestJson = typeof(TReq).Assembly == typeof(Contract.ProtocolRangeDto).Assembly
-            ? TaskServerContractJson
-            : Json;
+        var requestJson = RequestJson(typeof(TReq));
         using var request = new HttpRequestMessage(method, url)
         {
             Content = JsonContent.Create(body, options: requestJson),

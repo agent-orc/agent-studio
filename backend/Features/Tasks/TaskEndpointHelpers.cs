@@ -171,7 +171,7 @@ internal static class TaskEndpointHelpers
                     ? "run-attempt-missing" : "integration-dead-end",
         }),
         MoveJobStatus.ActiveBatchMember when outcome.ActiveBatch is { } batch => Results.Json(
-            AgentStudio.Pipeline.ActiveBatchMemberGuardPolicy.Body(batch),
+            AgentStudio.Gates.ActiveBatchMemberGuardPolicy.Body(batch),
             statusCode: StatusCodes.Status409Conflict),
         MoveJobStatus.PendingIntentSupersedeFailed => Results.Json(
             new
@@ -420,6 +420,7 @@ internal static class TaskEndpointHelpers
             ReferenceSource = job.Dossier is null ? null : "task.json.dossier",
             NoDossierNeeded = job.Dossier is null && legacy.NoDossierNeeded,
             NoDossierReason = job.Dossier is null ? legacy.NoDossierReason : null,
+            AttachedPage = job.Dossier is null ? legacy.AttachedPage : null,
         };
     }
 

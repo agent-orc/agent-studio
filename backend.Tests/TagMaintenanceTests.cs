@@ -1,8 +1,7 @@
-using AgentStudio.Areas;
+using AgentStudio.Tags;
 using AgentStudio.Cli;
 using AgentStudio.Prompts;
 using AgentStudio.Shared;
-using AgentStudio.Tags;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -680,7 +679,12 @@ public sealed class TagMaintenanceTests : IDisposable
         public TagMaintenanceSnapshot Capture(string project) =>
             CaptureFails ? throw new InvalidOperationException("Simulated capture failure") : Snapshot;
         public string CreateCard(string project, TagMaintenanceDecision decision)
-        { Cards.Add(TagMaintenancePolicy.Card(project, decision)); return "card-" + decision.Id; }
+        {
+            var brief = TagMaintenancePolicy.Card(project, decision);
+            CardBriefAssert.HasSummaryAndSections(brief.CardSummary, brief.Prompt);
+            Cards.Add(brief.Prompt);
+            return "card-" + decision.Id;
+        }
         public string Read(TagMaintenanceChange change)
         {
             var key = change.Kind + "/" + change.Id;

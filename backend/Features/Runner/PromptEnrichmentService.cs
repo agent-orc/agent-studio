@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using AgentStudio.Docs;
 using AgentStudio.Pipeline;
 using AgentStudio.Projects;
 using AgentStudio.Prompts;
@@ -24,7 +23,7 @@ public sealed class PromptEnrichmentService
 {
     private readonly ITokenPricing _pricing;
     public const string ReportFileName = "enrichment-report.json";
-    public const string PolicyVersion = "2";
+    public const string PolicyVersion = "3";
     private const string Tokenizer = "character-estimate-v1";
 
     private static readonly JsonSerializerOptions Json = new()
@@ -68,7 +67,9 @@ public sealed class PromptEnrichmentService
         IReadOnlyList<ProjectStyleGuide>? guidesOverride = null,
         string? styleGuideSnapshotOverride = null,
         string? repositoryRootOverride = null,
-        bool? agentStudioCatalogueOverride = null)
+        bool? agentStudioCatalogueOverride = null,
+        string? launchCli = null,
+        bool rulesOnly = false)
     {
         ArgumentNullException.ThrowIfNull(task);
         ArgumentNullException.ThrowIfNull(authoredPrompt);
@@ -80,68 +81,82 @@ public sealed class PromptEnrichmentService
         var projectEnabled = enabledOverride
                              ?? (settings is null || PipelineStepConfigResolver.IsEnabled(
                                  PipelineTypeSettings.ForTask(settings, task), step));
-        var applyEnrichment = projectEnabled;
+        var applyEnrichment = projectEnabled && !rulesOnly;
         var warnings = new List<string>();
 
-        IntakeEnrichmentManifest manifest;
+        var manifest = new IntakeEnrichmentManifest
+        {
+            ArtifactPath = IntakeRunner.EnrichedContextRelativePath,
+            Selector = IntakeRunner.EnrichmentSelector,
+            CharacterBudget = IntakeRunner.MaxEnrichmentContextCharacters,
+            EstimatedTokenBudget = IntakeRunner.MaxEnrichmentEstimatedTokens,
+            OptionalBlockLimit = IntakeRunner.MaxOptionalEnrichmentBlocks,
+        };
         var repositoryRoot = string.Empty;
         string? verifyNotice = null;
         try
         {
-            var catalogue = guidesOverride is not null
-                ? null
-                : _styleGuides?.GetCatalogue(task.ProjectName);
-            var guides = guidesOverride ?? catalogue?.Guides;
-            var snapshot = styleGuideSnapshotOverride
-                           ?? (catalogue?.Guides.Count > 0 ? catalogue.SnapshotId : null);
             repositoryRoot = repositoryRootOverride
                              ?? _styleGuides?.GetRepositoryRoot(task.ProjectName)
                              ?? string.Empty;
-            if (catalogue?.Warnings.Count > 0)
+            if (!rulesOnly)
             {
-                warnings.AddRange(catalogue.Warnings.Select(warning =>
-                    $"{warning.RelPath}: {warning.Message}"));
+                var catalogue = guidesOverride is not null
+                    ? null
+                    : _styleGuides?.GetCatalogue(task.ProjectName);
+                var guides = guidesOverride ?? catalogue?.Guides;
+                var snapshot = styleGuideSnapshotOverride
+                               ?? (catalogue?.Guides.Count > 0 ? catalogue.SnapshotId : null);
+                if (catalogue?.Warnings.Count > 0)
+                {
+                    warnings.AddRange(catalogue.Warnings.Select(warning =>
+                        $"{warning.RelPath}: {warning.Message}"));
+                }
+                manifest = IntakeRunner.BuildEnrichmentManifest(
+                    task, authoredPrompt, guides, snapshot, repositoryRoot,
+                    agentStudioCatalogueOverride
+                    ?? string.Equals(catalogue?.ProjectKey, "PROJ-002", StringComparison.OrdinalIgnoreCase),
+                    PipelineTypeSettings.ForTask(settings, task)?.PipelineSteps?
+                        .GetValueOrDefault(PipelineCatalogue.PromptEnrichmentStepId)?.EnrichmentBlockIds);
+                verifyNotice = VerifyDefinitionNotice(task, repositoryRoot, settings?.BuildProfile);
+                if (verifyNotice is not null) warnings.Add(VerifyDefinitionPolicy.Summary);
             }
-            manifest = IntakeRunner.BuildEnrichmentManifest(
-                task, authoredPrompt, guides, snapshot, repositoryRoot,
-                agentStudioCatalogueOverride
-                ?? string.Equals(catalogue?.ProjectKey, "PROJ-002", StringComparison.OrdinalIgnoreCase),
-                PipelineTypeSettings.ForTask(settings, task)?.PipelineSteps?
-                    .GetValueOrDefault(PipelineCatalogue.PromptEnrichmentStepId)?.EnrichmentBlockIds);
-            verifyNotice = VerifyDefinitionNotice(task, repositoryRoot, settings?.BuildProfile);
-            if (verifyNotice is not null) warnings.Add(VerifyDefinitionPolicy.Summary);
         }
         catch (Exception ex)
         {
-            warnings.Add($"Selection failed open to the authored prompt: {ex.Message}");
-            manifest = new IntakeEnrichmentManifest
-            {
-                ArtifactPath = IntakeRunner.EnrichedContextRelativePath,
-                Selector = IntakeRunner.EnrichmentSelector,
-                CharacterBudget = IntakeRunner.MaxEnrichmentContextCharacters,
-                EstimatedTokenBudget = IntakeRunner.MaxEnrichmentEstimatedTokens,
-                OptionalBlockLimit = IntakeRunner.MaxOptionalEnrichmentBlocks,
-            };
+            warnings.Add(launchCli is null
+                ? $"Selection failed open to the authored prompt: {ex.Message}"
+                : $"Selection failed open for existing enrichment context: {ex.Message}");
             applyEnrichment = false;
         }
 
         var fallback = warnings.Any(warning =>
             warning.StartsWith("Selection failed open", StringComparison.Ordinal));
-        var context = applyEnrichment && (manifest.Constraints.Count > 0 || verifyNotice is not null)
-            ? RenderLaunchContext(manifest, verifyNotice)
+        var rules = launchCli is null
+            ? new PromptRuleCatalogue.Selection()
+            : PromptRuleCatalogue.Default.Select(CliTypes.Normalize(launchCli),
+                TaskModes.Normalize(task.Mode), authoredPrompt, repositoryRoot);
+        // Existing context has already been budgeted. Rules have an independent
+        // allowance and survive a disabled or failed legacy selector.
+        var constraints = rules.Constraints
+            .Concat(applyEnrichment ? manifest.Constraints : [])
+            .ToList();
+        var context = constraints.Count > 0 || (applyEnrichment && verifyNotice is not null)
+            ? RenderLaunchContext(manifest with { Constraints = constraints }, applyEnrichment ? verifyNotice : null)
             : string.Empty;
         var launchPrompt = AppendContext(authoredPrompt, context);
-        var status = fallback
-            ? PromptEnrichmentStatuses.FallbackUnenriched
-            : applyEnrichment && context.Length > 0
-                ? PromptEnrichmentStatuses.Enriched
-                : PromptEnrichmentStatuses.Unchanged;
+        var status = context.Length > 0
+            ? PromptEnrichmentStatuses.Enriched
+            : fallback ? PromptEnrichmentStatuses.FallbackUnenriched : PromptEnrichmentStatuses.Unchanged;
         var report = BuildReport(
             task,
             authoredPrompt,
             launchPrompt,
             downstreamModel,
             manifest,
+            constraints,
+            rules,
+            launchCli is not null,
             repositoryRoot,
             projectEnabled,
             applyEnrichment,
@@ -155,13 +170,17 @@ public sealed class PromptEnrichmentService
             task.FolderPath,
             IntakeRunner.EnrichedContextRelativePath.Replace('/', Path.DirectorySeparatorChar));
         var reportPath = Path.Combine(task.FolderPath, ReportFileName);
+        var evidenceRef = launchCli is null ? null : $"intake/enrichment-reports/{Guid.NewGuid():N}/{ReportFileName}";
         try
         {
             // The context lands first. The report is the commit marker a
             // dispatcher and the Task tab trust.
             WriteAtomic(contextPath, context);
             report = report with { TimingMs = stopwatch.ElapsedMilliseconds };
-            WriteAtomic(reportPath, JsonSerializer.Serialize(report, Json));
+            var reportJson = JsonSerializer.Serialize(report, Json);
+            if (evidenceRef is not null)
+                WriteAtomic(Path.Combine(task.FolderPath, evidenceRef), reportJson);
+            WriteAtomic(reportPath, reportJson);
         }
         catch (Exception ex)
         {
@@ -182,7 +201,7 @@ public sealed class PromptEnrichmentService
                 ex);
         }
 
-        RecordPipelineStep(task, report, generatedAt);
+        RecordPipelineStep(task, report, generatedAt, evidenceRef);
         _logger.LogInformation(
             "prompt-enrichment task={TaskId} status={Status} areas={Areas} blocks={Blocks} appendedTokens={AppendedTokens} selectorTokens=0",
             task.Id,
@@ -275,6 +294,9 @@ public sealed class PromptEnrichmentService
         string launchPrompt,
         string? downstreamModel,
         IntakeEnrichmentManifest manifest,
+        List<IntakeConstraintSelection> constraints,
+        PromptRuleCatalogue.Selection rules,
+        bool recordsRules,
         string repositoryRoot,
         bool projectEnabled,
         bool applyEnrichment,
@@ -284,7 +306,7 @@ public sealed class PromptEnrichmentService
         DateTime generatedAt,
         long timingMs)
     {
-        var appended = manifest.Constraints.Select((constraint, index) =>
+        var appended = constraints.Select((constraint, index) =>
         {
             var exact = IntakeRunner.RenderConstraintMarkdown(constraint).TrimEnd();
             return new PromptEnrichmentBlock
@@ -303,7 +325,6 @@ public sealed class PromptEnrichmentService
                 ExactContent = exact,
             };
         }).ToList();
-        if (!applyEnrichment) appended = [];
 
         var candidates = manifest.Constraints.Select(constraint =>
             new PromptEnrichmentCandidate
@@ -371,7 +392,8 @@ public sealed class PromptEnrichmentService
             PolicyVersion,
             manifest.StyleGuideSnapshotId ?? "none",
             downstreamModel ?? "none",
-            string.Join(",", appended.Select(block => block.DigestSha256))))[..24];
+            string.Join(",", appended.Select(block => block.DigestSha256)),
+            JsonSerializer.Serialize(rules.Receipts, Json)))[..24];
 
         return new PromptEnrichmentReport
         {
@@ -388,11 +410,14 @@ public sealed class PromptEnrichmentService
                 Tokenizer = Tokenizer,
                 TokenBudget = IntakeRunner.MaxEnrichmentEstimatedTokens,
                 OptionalBlockLimit = IntakeRunner.MaxOptionalEnrichmentBlocks,
+                RuleCharacterLimit = recordsRules ? PromptRuleCatalogue.CharacterLimit : null,
                 StyleGuideSnapshotId = manifest.StyleGuideSnapshotId,
             },
             DetectedAreas = manifest.Areas,
             Candidates = candidates,
             AppendedBlocks = appended,
+            RuleBlocks = rules.Receipts,
+            RuleWarnings = rules.Warnings,
             Tokens = new PromptEnrichmentTokens
             {
                 Tokenizer = Tokenizer,
@@ -422,7 +447,8 @@ public sealed class PromptEnrichmentService
     private void RecordPipelineStep(
         TaskInfo task,
         PromptEnrichmentReport report,
-        DateTime startedAt)
+        DateTime startedAt,
+        string? evidenceRef)
     {
         if (_pipelineLog is null) return;
         try
@@ -455,11 +481,14 @@ public sealed class PromptEnrichmentService
                 CacheCreationTokens = report.Tokens.PreprocessingCacheCreation,
                 TokenUsageSource = "PROMPT ENRICHMENT REPORT / deterministic selector",
                 Verdict = report.Status,
+                EvidenceRef = evidenceRef,
                 VerdictSummary =
                     $"0 selector tokens; +{report.Tokens.Appended} attributed prompt tokens; {report.AppendedBlocks.Count} block(s).",
                 Reason = report.Status switch
                 {
-                    PromptEnrichmentStatuses.Unchanged => "Disabled by the project pipeline convention.",
+                    PromptEnrichmentStatuses.Unchanged => report.Policy.ProjectEnabled
+                        ? "No enrichment blocks were appended."
+                        : "Disabled by the project pipeline convention.",
                     PromptEnrichmentStatuses.FallbackUnenriched =>
                         "Selector failed open; the authored prompt was dispatched unchanged.",
                     _ => null,

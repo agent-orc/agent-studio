@@ -35,7 +35,7 @@ public sealed class OpsPostureSnapshotStore
 
     private string? PathFor(string workspaceId)
     {
-        if (!PersonaDescriptorValidator.Slug().IsMatch(workspaceId))
+        if (!PersonaSlug.Pattern().IsMatch(workspaceId))
             throw new ArgumentException("Invalid workspace id.");
         return _root is null ? null : Path.Combine(_root, workspaceId + ".json");
     }

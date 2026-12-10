@@ -50,3 +50,5 @@
 .first-run__project { display: grid; justify-items: start; gap: var(--studio-spacing-1); color: var(--studio-fg); }
 .first-run__project select { border: 1px solid var(--studio-border); border-radius: var(--studio-compat-radius-5); background: var(--studio-bg-surface); color: var(--studio-fg); padding: var(--studio-spacing-2); min-width: 16rem; max-width: 100%; }
 .first-run__checkout { margin-top: var(--studio-spacing-3); }
+
+.first-run .first-run__receipt code { display: inline; margin: 0; }

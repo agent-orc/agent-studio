@@ -19,6 +19,7 @@
   </section>
   <app-quality-studio-connection-settings />
   <app-incident-webhook-settings [projectName]="projectName()" />
+  <app-workload-trust-settings [projectName]="projectName()" />
   <app-batch-settings [project]="projectName()" />
   @if (workspaceId() && projectId()) {
     @defer { <app-workspace-quota [workspaceId]="workspaceId()!" [projectId]="projectId()" /> }
@@ -204,6 +205,7 @@
       <!-- Renders only for locally executing projects: remote concurrency is a
            host ceiling (AGT-2302 / AGT-2376), local concurrency is still this. -->
       <app-parallel-execution-card [projectName]="projectName()" />
+      <app-brief-check-settings-card [projectName]="projectName()" />
       <article class="ps-settings__card" data-testid="project-settings-quota-wait">
         <div class="ps-settings__card-head">
           <span class="ps-settings__card-icon" aria-hidden="true">◴</span>

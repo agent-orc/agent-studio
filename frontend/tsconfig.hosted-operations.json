@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./out-tsc/hosted-operations",
+    "types": []
+  },
+  "files": ["src/mockups/hosted-operations/main.ts"]
+}

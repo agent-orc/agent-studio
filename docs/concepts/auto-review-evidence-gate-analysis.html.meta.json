@@ -15,10 +15,10 @@
     "type": "html",
     "fingerprint": {
       "algorithm": "sha256",
-      "hash": "98009ee2bf54cbc9e3c62d9c43b3265c5735eeac63a45ce1fb0dfa392ebd604f",
-      "sizeBytes": 11075,
-      "lineCount": 117,
-      "capturedAt": "2026-07-18T18:45:50.419Z"
+      "hash": "8537199651eb108396c6b38880ef3a72cb61b6c8ae07eb7344d0729ac42908a7",
+      "sizeBytes": 11362,
+      "lineCount": 118,
+      "capturedAt": "2026-12-09T17:59:31.640Z"
     }
   },
   "classification": {

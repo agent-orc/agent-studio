@@ -1,0 +1,21 @@
+@if (ready) {}
+@if (ready) {
+  <p>Ready</p>
+} @else {
+}
+@for (item of items; track item.id) {
+} @empty {
+}
+@for (item of items; track item.id) {
+  <p>{{ item.name }}</p>
+} @empty {
+  <p>None</p>
+}
+@switch (mode) {
+  @case ('a') {
+  }
+  @case ('b') {
+    <p>B</p>
+  }
+}
+@switch (mode) {}

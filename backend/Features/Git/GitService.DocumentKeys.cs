@@ -1,4 +1,3 @@
-using AgentStudio.Docs;
 
 namespace AgentStudio.Git;
 
@@ -128,7 +127,8 @@ public sealed partial class GitService
             ? new[] { "-c", "user.name=Agent Studio", "-c", "user.email=agent-studio@users.noreply.github.com",
                 "commit", "--amend", "--no-edit" }
             : new[] { "-c", "user.name=Agent Studio", "-c", "user.email=agent-studio@users.noreply.github.com",
-                "commit", "-m", "chore(workbench): assign document keys in gated delivery" };
+                "commit", "-m", WithCommitCoAuthor(worktree, "chore(workbench): assign document keys in gated delivery",
+                    "agent-studio@users.noreply.github.com") };
         var (_, commitError, commitCode) = RunGitArgs(worktree, args);
         if (commitCode != 0) return new(false, null, commitError.Trim());
         return new(true, ReadHeadShaAt(worktree), null);

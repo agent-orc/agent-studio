@@ -436,6 +436,75 @@ release does not contain, returns 404; the card key matches case-insensitively.
 The response is the release's notes response after the edit. Each edit appends
 a `release-note-edited` entry with the actor to `audit.jsonl`.
 
+### Release pages and the generated changelog (AGT-4788)
+
+Owner decision E18: the release page is built from the release record, and a
+release's CHANGELOG.md section is generated from the same data. The Studio
+shows them under `#/projects/<ID>/releases` (the list),
+`?version=<version>` (what shipped), `&view=notes` (notes and the generated
+section) and `?view=changelog` (CHANGELOG.md); `#/projects/<ID>/releases/<version>`
+is accepted and rewritten to the query form. The Deploy release detail and the
+Operations area link there. Read-only routes, under
+`/api/projects/{project}/deploy`, all requiring `project.read`:
+
+- `GET release-pages`: newest first, one `{release, cardCount, liveIn}` per
+  release. `release` is `{releaseId, version, commitSha, channel, createdAtUtc}`.
+- `GET release-pages/{version}`: the page of the newest release with that
+  version, or of the release with that id; 404 `{error}` otherwise. Fields:
+  `release`; `previous`, the newest earlier release of the same channel and
+  record kind (instance releases compare only with instance releases) at
+  another commit, or null; `preview`, as for release notes; `liveIn`, the
+  environments whose current release it is, with `sinceUtc` from the
+  instance's live time or the current run's finish; `plans`, the cards grouped
+  by plan; and `changes`.
+  A card's plan is its primary Dossier (`task.json` `dossier.path`). Its
+  `dossierId` and `title` come from the Dossier's `workbench.json`, else the
+  folder name. Plans sort by title, and the cards without a plan come last as
+  "Without a plan". Each card is `{key, title, note, maintenance, edited}`,
+  where `note` is the release note above.
+  `changes` is `{state, reason, documents, instructions, personas}`. `state` is
+  `ready`, `pending` (read again shortly), `unavailable` (with `reason`) or
+  `first-release`. Documents and instructions are
+  `{group, kind, path, status, oldPath, link, linkTarget}`:
+  - Document kinds: `current-state` (`docs/concepts/designated-topics/`),
+    `guide` (`docs/start`, `docs/operations`, `docs/quality`), `reference`
+    (`docs/system`), `dossier` (any other `docs/<folder>/`) and `document`.
+    Only `.md` and `.html` pages are listed.
+  - Instruction kinds: `agent-doc` (AGENTS.md, CLAUDE.md, GEMINI.md, Copilot
+    instructions), `prompt` (`prompts/`, prompt rules), `skill`
+    (`.agents/skills/`), `rule` (`agent-rules/`) and `charter`
+    (`*.role.v1.json`).
+  - `status` is `added`, `changed`, `removed` or `renamed`.
+  - `link` is `wiki` (`linkTarget` is the docs-relative path), `steering`,
+    `prompts`, `persona` or `none`. Skills, rules and charters have no Studio
+    page yet.
+  - `personas` lists each changed `backend/Policies/personas/*.persona.json`
+    as `{id, title, fromRevision, toRevision, status}`.
+- `GET release-pages/{version}/changelog`: `{releaseId, version, changesState,
+  reason, markdown}`. `markdown` is null while `changesState` is `pending`.
+  `?format=markdown` answers the section as `text/markdown`, or 202 with the
+  JSON body while pending.
+- `GET changelog`: `{path, content}` of the project's working-tree
+  CHANGELOG.md, at most 2 MB; 404 when there is none.
+
+A read request never starts git. The tree diff of the two release commits
+(`git diff --name-status -M`) runs once in the background on the first read
+of a release pair. It is stored write-once in
+`<TaskRepository>/deployments/projects/<project>/release-changes/<from>-<to>.json`,
+and every later read uses the stored set. A failed comparison reads as
+`unavailable` for five minutes and is then tried again. The product state badge
+of a changed path (AGT-4785) has a slot (`productStates`) on the page and is
+not computed here.
+
+The section starts `## [<version>] - <yyyy-MM-dd>` and a
+`<!-- generated-release-section: <version> -->` marker. It has one `###`
+group per plan with `- <note> (<key>)` lines (maintenance notes prefixed
+`Maintenance:`), then `Documents and guides`, `Instructions` and `Personas`.
+`scripts/release/changelog-section.sh --project <name> --version <version>`
+prints it, `--out <file>` writes it, and `--changelog CHANGELOG.md` inserts it
+above the newest released section, replacing a section it wrote before for the
+same version. Hand-written sections up to 0.9.5 stay as history.
+
 Edits live in
 `<TaskRepository>/deployments/projects/<project>/release-notes.json`, next to
 the releases, so release files stay write-once. The file maps release id to an

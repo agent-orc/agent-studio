@@ -33,10 +33,10 @@
     "type": "html",
     "fingerprint": {
       "algorithm": "sha256",
-      "hash": "59bcfb99fb142dfed3c27e3ddcc26dbb766f19cdcd29c997bee97f6fd6839998",
-      "sizeBytes": 61150,
-      "lineCount": 931,
-      "capturedAt": "2026-07-18T18:45:50.411Z"
+      "hash": "5ff3d20dafdda2f4870019183b3e736161c3ccf61af80fd1a4e4d079821f9529",
+      "sizeBytes": 443032,
+      "lineCount": 4726,
+      "capturedAt": "2026-12-09T17:59:31.640Z"
     }
   },
   "classification": {

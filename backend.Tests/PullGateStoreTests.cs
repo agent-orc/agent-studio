@@ -116,7 +116,9 @@ public sealed class PullGateStoreTests : IDisposable
             new MemoryStream(Encoding.UTF8.GetBytes("release")));
         store.Complete(host.Id, runId, second.Lease, Result(runId));
         Assert.Equal("release", File.ReadAllText(store.Artifact(runId, "release.zip")!));
-        Assert.Equal(Sha, store.Response(runId)!.Result.ExpectedSha);
+        var completed = store.Response(runId)!.Result;
+        Assert.Equal(Sha, completed.ExpectedSha);
+        Assert.Equal($"pull:{host.Id}/{runId}", completed.Executor);
         Assert.Throws<InvalidOperationException>(() =>
             store.UploadArtifact(host.Id, runId, second.Lease, "late.zip", new MemoryStream()));
         _clock.Advance(TimeSpan.FromMinutes(3));
@@ -145,7 +147,7 @@ public sealed class PullGateStoreTests : IDisposable
         store.Register("gate-1", "KORI");
         var runId = Enqueue(store);
         Assert.Equal((0, 1), store.Workload("gate-1")!.Value);
-        var fence = Assert.IsAssignableFrom<AgentStudio.Runner.IRestartClaimFence>(store.TryFenceHostClaims("gate-1"));
+        var fence = Assert.IsAssignableFrom<AgentStudio.Review.IRestartClaimFence>(store.TryFenceHostClaims("gate-1"));
         fence.Retain(); // The Operations Server accepted the command but its status cannot be read.
         Assert.Null(store.Claim("gate-1"));
 

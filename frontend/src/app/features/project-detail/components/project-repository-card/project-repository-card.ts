@@ -5,9 +5,15 @@ import { SegmentedControlComponent } from '@studio/ui/components/segmented-contr
 
 type Visibility = 'private' | 'public';
 
+interface CommitCoAuthor {
+  name: string;
+  email: string;
+}
+
 interface ProjectRepositorySettings {
   repositoryVisibility?: string | null;
   integrationBranch?: string | null;
+  commitCoAuthor?: CommitCoAuthor | null;
 }
 
 /**
@@ -15,6 +21,7 @@ interface ProjectRepositorySettings {
  * visibility and the integration branch open. Both values were settable only
  * by an HTTP call the readiness line spelled out, so the operator fell back to
  * a script. Each field carries `data-setting-key` so a remedy link focuses it.
+ * AGT-4784 adds the human co-author named in every commit Studio writes.
  */
 @Component({
   selector: 'app-project-repository-card',
@@ -33,6 +40,9 @@ export class ProjectRepositoryCardComponent implements OnInit {
   readonly visibility = signal<Visibility | null>(null);
   readonly branch = signal('');
   readonly savedBranch = signal('');
+  readonly coAuthorName = signal('');
+  readonly coAuthorEmail = signal('');
+  readonly savedCoAuthor = signal<CommitCoAuthor | null>(null);
   readonly saving = signal(false);
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
@@ -49,6 +59,7 @@ export class ProjectRepositoryCardComponent implements OnInit {
         this.visibility.set(visibility === 'private' || visibility === 'public' ? visibility : null);
         this.branch.set(project?.integrationBranch ?? '');
         this.savedBranch.set(project?.integrationBranch ?? '');
+        this.applyCoAuthor(project?.commitCoAuthor ?? null);
       },
     });
   }
@@ -73,6 +84,42 @@ export class ProjectRepositoryCardComponent implements OnInit {
       () => this.branch.set(this.savedBranch()),
       'Integration branch could not be saved. The previous branch is still active.',
       () => this.savedBranch.set(branch));
+  }
+
+  coAuthorUnchanged(): boolean {
+    const saved = this.savedCoAuthor();
+    return this.coAuthorName().trim() === (saved?.name ?? '') && this.coAuthorEmail().trim() === (saved?.email ?? '');
+  }
+
+  saveCoAuthor(): void {
+    if (this.saving() || this.coAuthorUnchanged()) return;
+    const body = { name: this.coAuthorName().trim(), email: this.coAuthorEmail().trim() };
+    this.saving.set(true);
+    this.error.set(null);
+    this.notice.set(null);
+    this.http.put<{ commitCoAuthor?: CommitCoAuthor | null }>(this.url('commit-co-author'), body).subscribe({
+      next: response => {
+        const saved = response?.commitCoAuthor ?? null;
+        this.applyCoAuthor(saved);
+        this.saving.set(false);
+        this.notice.set(saved
+          ? `New commits name ${saved.name} as co-author.`
+          : 'New commits name no human co-author.');
+      },
+      error: (failure: { status?: number; error?: { error?: string } }) => {
+        this.applyCoAuthor(this.savedCoAuthor());
+        this.saving.set(false);
+        this.error.set(failure?.status === 403
+          ? 'Only the Owner can change the human co-author. The previous value is still active.'
+          : failure?.error?.error ?? 'The human co-author could not be saved. The previous value is still active.');
+      },
+    });
+  }
+
+  private applyCoAuthor(coAuthor: CommitCoAuthor | null): void {
+    this.savedCoAuthor.set(coAuthor);
+    this.coAuthorName.set(coAuthor?.name ?? '');
+    this.coAuthorEmail.set(coAuthor?.email ?? '');
   }
 
   private save(request: Observable<unknown>, done: string, rollback: () => void, failure: string,

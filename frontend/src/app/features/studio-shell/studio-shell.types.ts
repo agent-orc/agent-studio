@@ -1,3 +1,5 @@
+import type { GraphOptions } from '../focus-graph/focus-graph.model';
+
 /**
  * Studio-Shell tab + activity-panel taxonomy (Agent Software Studio redesign).
  *
@@ -9,7 +11,7 @@
  */
 
 /** Discrete tab kinds the editor area can host. */
-export type StudioTabKind = 'board' | 'feed' | 'decision-desk' | 'task' | 'hub' | 'magazine' | 'workbenches' | 'workbench' | 'diff' | 'activity' | 'url-preview' | 'workspace-settings' | 'deployment-dashboard' | 'structure' | 'team' | 'welcome';
+export type StudioTabKind = 'board' | 'feed' | 'decision-desk' | 'task' | 'hub' | 'magazine' | 'workbenches' | 'graph' | 'workbench' | 'diff' | 'activity' | 'url-preview' | 'workspace-settings' | 'deployment-dashboard' | 'structure' | 'team' | 'welcome';
 
 /** Sidebar panel kinds reachable from the ActivityBar. */
 export type StudioPanelKind = 'explorer' | 'filters' | 'cli' | 'activity' | 'settings' | 'chats';
@@ -103,6 +105,8 @@ export interface HubTab {
 }
 
 /** Shared overview, workspace-wide or filtered to one project. */
+interface GraphTab { kind: 'graph'; projectName: string | null; options: GraphOptions; }
+
 export interface WorkbenchesTab { kind: 'workbenches'; projectName: string | null; }
 
 /** Isolated read-only Dossier viewer, one tab per project + Dossier id. */
@@ -149,12 +153,13 @@ export interface TeamTab {
   personaId: string | null;
   workspaceId?: string;
   issueId?: string;
+  goalKey?: string;
 }
 
 /** Welcome screen — no real tab, no key. */
 export interface WelcomeTab { kind: 'welcome'; }
 
-export type StudioTab = BoardTab | FeedTab | DecisionDeskTab | MagazineTab | TaskTab | HubTab | WorkbenchesTab | WorkbenchTab | DiffTab | ActivityTab | UrlPreviewTab | WorkspaceSettingsTab | DeploymentDashboardTab | StructureTab | TeamTab | WelcomeTab;
+export type StudioTab = BoardTab | FeedTab | DecisionDeskTab | MagazineTab | TaskTab | HubTab | WorkbenchesTab | GraphTab | WorkbenchTab | DiffTab | ActivityTab | UrlPreviewTab | WorkspaceSettingsTab | DeploymentDashboardTab | StructureTab | TeamTab | WelcomeTab;
 
 /**
  * Build the stable target identity for a tab. Replaceable substate is omitted:
@@ -176,6 +181,7 @@ export function studioTabKey(tab: StudioTab): string {
       const path = target.relPath.trim().replace(/^docs\//i, '');
       return `hub:${tab.projectName}:wiki:${target.kind}:${encodeURIComponent(path)}`;
     }
+    case 'graph': return 'graph';
     case 'workbenches': return `workbenches:${tab.projectName ?? '__all__'}`;
     case 'workbench': return tab.documentId
       ? `document:${tab.documentId}`

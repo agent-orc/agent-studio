@@ -121,7 +121,7 @@
               (triageMenuItem)="onStudioTriageMenuItemClick($event)" />
           }
         </div>
-        <div studioContent class="studio-projected-content" [class.studio-projected-content--hidden]="studioTabState.activeTab()?.kind === 'structure' || studioTabState.activeTab()?.kind === 'magazine' || studioTabState.activeTab()?.kind === 'team'">
+        <div studioContent class="studio-projected-content" [class.studio-projected-content--hidden]="studioProjectedContentHidden()">
           <app-workspace-banner [projects]="bannerProjects()" />
           @if (triage.moveRefusal(); as refusal) {
             @if (selectedJob()?.info; as info) {
@@ -216,11 +216,13 @@
                     </div>
                   </section>
                 }
-                <app-delivery-section class="lane-group" data-testid="lane-group-delivery"
-                  [mobileColumnId]="singleLaneBoard() ? mobileLane().id : null"
-                  [class.lane-group--hidden-by-focus]="studioBoardFocus() !== null && studioBoardFocus() !== deliveryGroupId" [tasks]="dossierBoardTasks()"
-                  [projects]="boardProjectScope() ? [boardProjectScope()!] : projectNames()"
-                  [mutationsBlocked]="updateClient.mutationsBlocked()" (jobClick)="openDetail($event)" />
+                @defer (on immediate) {
+                  <app-delivery-section #deliverySection class="lane-group" data-testid="lane-group-delivery"
+                    [mobileColumnId]="singleLaneBoard() ? mobileLane().id : null"
+                    [class.lane-group--hidden-by-focus]="studioBoardFocus() !== null && studioBoardFocus() !== deliveryGroupId" [tasks]="dossierBoardTasks()"
+                    [projects]="boardProjectScope() ? [boardProjectScope()!] : projectNames()"
+                    [mutationsBlocked]="updateClient.mutationsBlocked()" (jobClick)="openDetail($event)" />
+                }
               </main>
               }
               }
@@ -348,10 +350,8 @@
         </div>
       </app-studio-shell>
       <!-- Dialogs and overlays follow regardless of the active shell. -->
-<!-- <app-update-banner /> moved into <app-notification-stack> in F40 so
-           the update strip docks alongside other banner notifications. -->
       @defer (when updateClient.centerOpen()) { <app-update-center /> }
-      <app-update-block-modal />
+      @defer (when updateClient.isRunning()) { <app-update-block-modal /> }
       @defer (when confirmDialog.active() !== null; prefetch on idle) { <app-confirm-dialog /> }
       @if (workspaceManager.createOpen()) {
         @defer (on immediate) {
@@ -524,10 +524,8 @@
         </div>
       </header>
 
-<!-- <app-update-banner /> moved into <app-notification-stack> in F40 so
-           the update strip docks alongside other banner notifications. -->
       @defer (when updateClient.centerOpen()) { <app-update-center /> }
-      <app-update-block-modal />
+      @defer (when updateClient.isRunning()) { <app-update-block-modal /> }
       <app-workspace-banner [projects]="bannerProjects()" />
 
       <div class="app__body">
@@ -691,9 +689,11 @@
                 </div>
               </section>
             }
-            <app-delivery-section class="lane-group" data-testid="lane-group-delivery"
-              [class.lane-group--hidden-by-focus]="focusedContainer() !== null" [tasks]="dossierBoardTasks()"
-              [projects]="projectNames()" [mutationsBlocked]="updateClient.mutationsBlocked()" (jobClick)="openDetail($event)" />
+            @defer (on immediate) {
+              <app-delivery-section #deliverySection class="lane-group" data-testid="lane-group-delivery"
+                [class.lane-group--hidden-by-focus]="focusedContainer() !== null" [tasks]="dossierBoardTasks()"
+                [projects]="projectNames()" [mutationsBlocked]="updateClient.mutationsBlocked()" (jobClick)="openDetail($event)" />
+            }
           </main>
         }
       </div>

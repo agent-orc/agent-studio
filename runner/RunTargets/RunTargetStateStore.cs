@@ -10,7 +10,7 @@ namespace AgentRunner.RunTargets;
 /// </summary>
 public sealed record RunTargetSlot(string Revision, string Artifact, string ComposeProject, string ComposeFile,
     int ContainerPort, string HealthPath, IReadOnlyList<string>? SecretRefs = null,
-    IReadOnlyList<RunTargetSlotDatabase>? Databases = null)
+    IReadOnlyList<RunTargetSlotDatabase>? Databases = null, bool RuntimeIdentity = false)
 {
     public string Upstream => $"{ComposeProject}:{ContainerPort}";
 }

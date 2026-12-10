@@ -94,6 +94,7 @@
     <span><b>Baut auf</b> AGT-W42 Operative Resilienz, AGT-W15 Wächter, AGT-W36 Batch Gate, AGT-W45 Eskalationsansicht</span>
   </div>
 </header>
+<p class="cleanup-note"><strong>Status 6 December 2026:</strong> archived - consolidated into the Delivery chain Dossier AGT-W57 on 25 September 2026; this analysis is a dated record (AGT-4757).</p>
 
 <div class="box accent">
   <b>Kernaussage.</b> Die Vorfälle sind keine Sammlung von Einzelfehlern. Sie sind fünf Muster, die in jedem Vorfall wiederkehren: veränderlicher Zustand, der Läufe überlebt; falsch klassifizierte Fehler; Wiederholung ohne Abbruch; drei verschiedene Ausführungswelten; niemand besitzt Prozesse und Lebenszyklen. Jeder bisherige Fix hat ein Symptom entfernt und ein Muster stehen lassen. Die nachhaltige Lösung greift die Muster an, nicht die Symptome: hermetische Ausführung, Fehlerklassifikation als Kontrakt mit Differentialdiagnose, Unterbrecher auf Ursachen-Fingerprints, Lebenszyklus-Besitz mit ausführbaren Heilungen. Die Operator-Rezepte im Gedächtnis sind das Backlog dieses Dossiers.
@@ -376,8 +377,9 @@
   <b>D1 ist vorentschieden (Operator, 12.09.2026, in zwei Schritten):</b> Vormittags: „Windows soll keine Ausführungswelt mehr bleiben. Docker wird der Ort für alles." Nachmittags präzisiert: Das Onboarden von Projekten darf nicht komplizierter werden; die Vorbereitung eines Worktrees ist ein Skript im Projekt, das sich um Versionen, Abhängigkeiten und Caches kümmert; ein Docker-Image ist eine optionale Beschleunigung; Coding-Agents in isolierten Umgebungen reichen; ein Orchestrator diagnostiziert, heilt die Pipeline, ergänzt Folgeprompts und stabilisiert Tests; Test-Analyse und eine stabile CI im Werkzeug sind Produktfeatures. Das entspricht Option A in der Wirkung (keine geerbte Umgebung, eine definierte Vorbereitung, Isolation je Lauf), ohne Container-Pflicht. Auswirkungen je Projekt und Migrationspfad stehen im Dossier <a href="../docker-ausfuehrungswelt-migration/index.html">Isolierte Ausführung: Vorbereitungsskripte, Isolation, heilender Orchestrator</a> (AGT-W51). Die Auswahl unten bleibt als Beleg im Dossier.
 </div>
 
-<div class="decision" data-decision-id="ausfuehrungswelt" data-decision-kind="single" data-decision-label="Zielbild der Ausführungswelt">
+<div class="decision" data-decision-id="ausfuehrungswelt" data-decision-kind="single" data-decision-label="Zielbild der Ausführungswelt" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D1 · Welches Zielbild gilt für die Ausführung?</h3>
+  <p class="superseded-note"><strong>Superseded.</strong> Superseded by AGT-W51 D1 and then the k3s execution platform decision of 2026-12-06 (AGT-W3479, AGT-4731). Marked on 7 December 2026 (AGT-4762).</p>
   <label data-option-id="container-alles" data-option-label="A · Container für Gates und Läufe, Windows-Studio nur Steuerung (Empfehlung)"><input type="radio" name="ausfuehrungswelt" value="container-alles"><span><b>A · Container für Gates und Läufe, Windows-Studio nur Steuerung</b><span class="d">Eine definierte Welt, unveränderliche Caches, deklarierte Umgebung. Windows-Beweise laufen auf einem eigens fähigen Executor. Größter Umbau, einzige Richtung mit Reproduzierbarkeit.</span></span></label>
   <label data-option-id="container-gates" data-option-label="B · Container nur für Gates, Läufe bleiben wie heute"><input type="radio" name="ausfuehrungswelt" value="container-gates"><span><b>B · Container nur für Gates</b><span class="d">Gates werden reproduzierbar, Läufe behalten drei Welten. Halber Umbau, halber Effekt.</span></span></label>
   <label data-option-id="haerten" data-option-label="C · Drei Welten behalten, weiter härten"><input type="radio" name="ausfuehrungswelt" value="haerten"><span><b>C · Drei Welten behalten, weiter härten</b><span class="d">Nur R2 bis R4. Kein Substratwechsel; die Signaturliste bleibt das Verfahren.</span></span></label>
@@ -387,15 +389,17 @@
 <div class="box warn">
   <b>Abgrenzung zu AGT-W51 (12.09. nachmittags).</b> Das Dossier <a href="../docker-ausfuehrungswelt-migration/index.html">Isolierte Ausführung: Vorbereitungsskripte, Isolation, heilender Orchestrator</a> führt die Richtungen R1 (Hermetik, jetzt: Vorbereitung und Isolation) und R4 (Besitz und Heilungen, jetzt: Orchestrator) aus und ergänzt Tests und CI/CD als Produktfeature. Dieses Dossier bleibt die Analyse (Befund, fünf Muster) und trägt Welle 1: Diagnosekontrakt R2, Unterbrecher R3, Flaky-Politik und Messgrößen. Damit keine Entscheidung doppelt fällt: <b>D1 ist vorentschieden (unten), D2 und D3 werden in AGT-W51 als D2 und D6 entschieden</b>; hier bleiben D4 (Flaky-Politik) und D5 (Messgrößen) sowie die Welle-1-Karte.
 </div>
-<div class="decision" data-decision-id="reihenfolge" data-decision-kind="single" data-decision-label="Reihenfolge der Wellen">
+<div class="decision" data-decision-id="reihenfolge" data-decision-kind="single" data-decision-label="Reihenfolge der Wellen" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D2 · In welcher Reihenfolge? <span class="tag warn">wird in AGT-W51 D2 entschieden</span></h3>
+  <p class="superseded-note"><strong>Superseded.</strong> Superseded by AGT-W51 D2 and then the any-host decision of 2026-11-28. Marked on 7 December 2026 (AGT-4762).</p>
   <label data-option-id="diagnose-zuerst" data-option-label="A · Welle 1 (Diagnose + Unterbrecher) zuerst, dann Hermetik, dann Besitz (Empfehlung)"><input type="radio" name="reihenfolge" value="diagnose-zuerst"><span><b>A · Welle 1 zuerst, dann Hermetik, dann Besitz</b><span class="d">Stoppt die Verschwendung in Tagen, der Umbau folgt.</span></span></label>
   <label data-option-id="hermetik-zuerst" data-option-label="B · Hermetik zuerst"><input type="radio" name="reihenfolge" value="hermetik-zuerst"><span><b>B · Hermetik zuerst</b><span class="d">Wurzelbehandlung vor Symptombehandlung; bis dahin bleibt der Operator das Netz.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="waechter-haende" data-decision-kind="multi" data-decision-label="Was der Wächter selbst ausführen darf">
+<div class="decision" data-decision-id="waechter-haende" data-decision-kind="multi" data-decision-label="Was der Wächter selbst ausführen darf" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D3 · Welche Heilungen darf das System ohne Rückfrage ausführen? <span class="tag warn">wird in AGT-W51 D6 entschieden</span></h3>
+  <p class="superseded-note"><strong>Superseded.</strong> Superseded by AGT-W51 D6 and then the Engine decision (AGT-W73, AGT-W65 D14). Marked on 7 December 2026 (AGT-4762).</p>
   <label data-option-id="cache-evict" data-option-label="Caches und eingefrorene Pläne verwerfen, sauber wiederholen"><input type="checkbox" name="waechter-haende" value="cache-evict"><span><b>Caches und Pläne verwerfen, sauber wiederholen</b><span class="d">Reversibel, kostet nur Rechenzeit.</span></span></label>
   <label data-option-id="worktree-prozesse" data-option-label="Kindprozesse beenden, Worktrees räumen, Karten aus Escalated zurückholen"><input type="checkbox" name="waechter-haende" value="worktree-prozesse"><span><b>Prozesse beenden, Worktrees räumen, Karten zurückholen</b><span class="d">Greift in laufende Arbeit ein; nur für Prozesse, die das System selbst gestartet hat.</span></span></label>
   <label data-option-id="ursachen-karten" data-option-label="Ursachen-Karten anlegen und betroffene Karten warten lassen"><input type="checkbox" name="waechter-haende" value="ursachen-karten"><span><b>Ursachen-Karten anlegen, Betroffene warten lassen</b><span class="d">Erzeugt Arbeit im Board; sichtbar als Intervention (AGT-2765).</span></span></label>
@@ -403,16 +407,18 @@
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="flaky-politik" data-decision-kind="single" data-decision-label="Umgang mit flaky Tests">
+<div class="decision" data-decision-id="flaky-politik" data-decision-kind="single" data-decision-label="Umgang mit flaky Tests" data-decision-status="decided" data-selected-option-id="quarantaene">
   <h3>D4 · Wie werden flaky Tests behandelt?</h3>
+  <p class="superseded-note"><strong>Decided by delivery.</strong> Option A (quarantaene), built by AGT-W57, AGT-4002 to AGT-4010; decided by delivery, working assumption confirmed 2026-12-07.</p>
   <label data-option-id="quarantaene" data-option-label="A · Quarantäne mit Ablauf (14 Tage) und eigener Karte (Empfehlung)"><input type="radio" name="flaky-politik" value="quarantaene"><span><b>A · Quarantäne mit Ablauf und Karte</b><span class="d">Blockiert keine Lieferung mehr, verschwindet aber nicht: nach Ablauf wieder scharf oder Karte gelöst.</span></span></label>
   <label data-option-id="entfernen" data-option-label="B · Flaky Tests entfernen"><input type="radio" name="flaky-politik" value="entfernen"><span><b>B · Entfernen</b><span class="d">Schnell, verliert Abdeckung.</span></span></label>
   <label data-option-id="scharf" data-option-label="C · Scharf lassen, Wiederholung entscheidet"><input type="radio" name="flaky-politik" value="scharf"><span><b>C · Scharf lassen</b><span class="d">Die Diagnose aus R2 (zweiter Lauf) entscheidet je Fall; kostet Gate-Zeit.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>
 
-<div class="decision" data-decision-id="messgroessen" data-decision-kind="confirm" data-decision-label="Messgrößen im Fleet-Report">
+<div class="decision" data-decision-id="messgroessen" data-decision-kind="confirm" data-decision-label="Messgrößen im Fleet-Report" data-decision-status="decided" data-decision-outcome="superseded">
   <h3>D5 · Die vier Messgrößen aus §7 werden Teil des wöchentlichen Fleet-Reports.</h3>
+  <p class="superseded-note"><strong>Superseded.</strong> Superseded by the consolidation into the Delivery chain Dossier AGT-W57 by the Operator on 2026-09-25. Marked on 7 December 2026 (AGT-4762).</p>
   <label data-option-id="bestaetigt" data-option-label="Bestätigt"><input type="checkbox" name="messgroessen" value="bestaetigt"><span><b>Bestätigt</b><span class="d">Ohne Messung bleibt „nachhaltig" ein Gefühl.</span></span></label>
   <div data-comment="Anmerkung (optional)"><textarea placeholder="Anmerkung (optional)"></textarea></div>
 </div>

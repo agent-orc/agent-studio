@@ -115,6 +115,7 @@ public sealed partial class TaskServerStore
                 new AppendOrchestratorContextTurnRequest(
                     new OrchestratorContextTurnDto($"continue_{Guid.NewGuid():N}", now,
                         "user", request.Prompt)), actor, ct);
+            await ClearCodingPreparationFailuresAsync(connection, transaction, task.TaskId, ct);
             await AuditAsync(connection, transaction, actor, "continuation.accepted", "task", task.TaskId,
                 System.Text.Json.JsonSerializer.Serialize(new { request.CommandId, round, request.Reason }), ct);
             accepted = new ContinuationIntentReceipt(request.CommandId, task.ProjectId, task.TaskId,
@@ -260,12 +261,13 @@ public sealed partial class TaskServerStore
 
     /// <summary>A claim that never acknowledged a started worker returns its round to the queue.</summary>
     private static async Task RequeueClaimedContinuationAsync(
-        SqliteConnection connection, SqliteTransaction transaction, string runId, CancellationToken ct) =>
+        SqliteConnection connection, SqliteTransaction transaction, string runId, CancellationToken ct,
+        bool includeConsumed = false) =>
         await ExecuteAsync(connection, """
             UPDATE continuation_intents
-               SET status = 'queued', run_id = NULL, fence = NULL
-             WHERE run_id = $run AND status = 'claimed';
-            """, ct, transaction, ("$run", runId));
+               SET status = 'queued', run_id = NULL, fence = NULL, consumed_at = NULL
+             WHERE run_id = $run AND (status = 'claimed' OR ($refund = 1 AND status = 'consumed'));
+            """, ct, transaction, ("$run", runId), ("$refund", includeConsumed ? 1 : 0));
 
     /// <summary>
     /// Completion or archive explicitly supersedes every waiting round. The

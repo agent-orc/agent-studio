@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using AgentStudio.Watcher;
 
 namespace AgentStudio.Personas;
@@ -8,9 +9,10 @@ public static class PersonaItemKinds
     public const string Finding = "finding";
     public const string Proposal = "proposal";
     public const string DecisionRequest = "decision-request";
+    public const string Objection = "objection";
     public const string ReportLine = "report-line";
     public static readonly IReadOnlySet<string> All = new HashSet<string>(
-        [Finding, Proposal, DecisionRequest, ReportLine], StringComparer.Ordinal);
+        [Finding, Proposal, DecisionRequest, Objection, ReportLine], StringComparer.Ordinal);
 }
 
 /// <summary>Item states. Open, draft and deferred items still take an owner decision.</summary>
@@ -28,6 +30,10 @@ public sealed record PersonaItemDraftV1(string Kind, string Title, string Body, 
     string? DraftTitle = null, string? DraftPrompt = null, string? Area = null)
 {
     public string? Summary { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? GoalKeys { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HardLimitConflict { get; init; }
 }
 public sealed record PersonaItemChangeV1(DateTime AtUtc, int PreviousImportance, int Importance,
     string Reason, string OccurrenceKey, int? ManagerAdjustment = null)
@@ -44,9 +50,15 @@ public sealed record PersonaItemV1(string Id, string PersonaId, string RoleId, s
     string? DraftTitle = null, string? DraftPrompt = null, string? Area = null,
     DateTime? DeferredUntilUtc = null, string? PromotedTaskKey = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? InstanceId { get; init; }
     public string? Summary { get; init; }
     public int ActivationRevision { get; init; }
     public DateTime? FirstPublishedAtUtc { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PersonaDecisionOutcomeV1? DecisionOutcome { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MeasuredResult { get; init; }
 }
 
 public static class PersonaImportanceService
@@ -126,9 +138,19 @@ public sealed class PersonaItemStore
             : Path.Combine(configuration["TaskRepository"]!, ".metadata", "persona-items")) { }
     public PersonaItemStore(string? root) => _root = root;
 
+    internal string? GoalDecisionDirectory => _root is null ? null : Path.Combine(_root, "goal-decisions");
+
     public IReadOnlyList<PersonaItemV1> List(string workspaceId)
     {
-        lock (_gate) return [.. Load(workspaceId)];
+        lock (_gate)
+        {
+            // Legacy stores may contain several published copies of a refusal.
+            // Keep the most recent copy in the collection and retain old IDs for direct reads.
+            var seen = new HashSet<(string? InstanceId, string Fingerprint)>();
+            return Load(workspaceId).AsEnumerable().Reverse()
+                .Where(item => !PersonaFingerprint.IsRefusal(item) || seen.Add((item.InstanceId, item.Fingerprint)))
+                .Reverse().ToArray();
+        }
     }
 
     public PersonaItemV1 Upsert(string workspaceId, string personaId, string roleId,
@@ -136,13 +158,16 @@ public sealed class PersonaItemStore
         PersonaGroundsV1? grounds = null, bool replaySafe = false)
     {
         var fingerprint = PersonaFingerprint.Compute(draft, grounds);
+        var instanceId = PersonaActivationStore.InstanceKey(workspaceId, personaId);
+        var refusal = draft.Kind == PersonaItemKinds.ReportLine
+            && draft.FingerprintKey == PersonaFingerprint.RefusalKey(occurrenceKey);
         lock (_gate)
         {
             var items = Load(workspaceId).ToList();
             var confidence = PersonaImportanceService.CapConfidence(draft.Confidence, draft.Evidence);
             if (replaySafe)
             {
-                foreach (var delivered in items.Where(i => i.PersonaId == personaId && i.Fingerprint == fingerprint))
+                foreach (var delivered in items.Where(i => i.InstanceId == instanceId && i.Kind == draft.Kind && i.Fingerprint == fingerprint))
                 {
                     var change = delivered.History.FirstOrDefault(c => c.OccurrenceKey == occurrenceKey &&
                         (c.AtUtc == now || roleId == FleetOperatorPolicy.RoleId));
@@ -159,19 +184,25 @@ public sealed class PersonaItemStore
                     };
                 }
             }
-            var priorIndex = items.FindIndex(i => i.PersonaId == personaId && i.Fingerprint == fingerprint
-                && PersonaItemStates.IsDecidable(i.State));
+            bool Matches(PersonaItemV1 i) => i.Kind == draft.Kind && i.Fingerprint == fingerprint
+                && i.InstanceId == instanceId
+                && (PersonaItemStates.IsDecidable(i.State) || refusal && i.State == "published");
+            var priorIndex = refusal ? items.FindLastIndex(Matches) : items.FindIndex(Matches);
             var score = PersonaImportanceService.Score(draft.Impact, draft.Urgency, confidence, floor);
             PersonaItemV1 item;
             if (priorIndex >= 0)
             {
                 var previous = items[priorIndex];
+                if (refusal && (previous.UpdatedAtUtc > now
+                    || previous.UpdatedAtUtc == now && previous.Body == draft.Body))
+                    return previous;
                 var effectiveFloor = Math.Max(floor, previous.Floor);
                 score = Math.Clamp(score + ManagerAdjustment(previous), effectiveFloor, 100);
                 item = ApplyDraftContent(previous, draft, confidence) with {
                     Floor = effectiveFloor, Importance = score, UpdatedAtUtc = now,
-                    History = [.. previous.History, new PersonaItemChangeV1(now, previous.Importance,
-                        score, "finding-updated", occurrenceKey) { Floor = effectiveFloor }] };
+                    History = refusal ? previous.History
+                        : [.. previous.History, new PersonaItemChangeV1(now, previous.Importance,
+                            score, "finding-updated", occurrenceKey) { Floor = effectiveFloor }] };
                 items[priorIndex] = item;
             }
             else
@@ -185,6 +216,7 @@ public sealed class PersonaItemStore
                     draft.DossierKey, draft.DossierSection, draft.DraftTitle, draft.DraftPrompt,
                     draft.Area)
                 {
+                    InstanceId = instanceId,
                     ActivationRevision = grounds?.ActivationRevision ?? 0,
                     FirstPublishedAtUtc = now,
                     Summary = draft.Summary,
@@ -203,6 +235,8 @@ public sealed class PersonaItemStore
         Impact = draft.Impact, Urgency = draft.Urgency, Confidence = confidence,
         DossierKey = draft.DossierKey, DossierSection = draft.DossierSection, DraftTitle = draft.DraftTitle,
         DraftPrompt = draft.DraftPrompt, Area = draft.Area, Summary = draft.Summary,
+        DraftCard = draft.DraftCard, Options = draft.Options, RecommendedOption = draft.RecommendedOption,
+        DeadlineUtc = draft.DeadlineUtc,
     };
 
     public PersonaItemV1? Find(string workspaceId, string itemId)
@@ -261,6 +295,8 @@ public sealed class PersonaItemStore
             if (score < old.Floor) throw new PersonaManagerRefusal("importance-floor-or-ceiling");
             var next = old with { Importance = score,
                 State = unaccept ? "draft" : unexpire ? "open" : old.State,
+                DecisionOutcome = unaccept ? null : old.DecisionOutcome,
+                MeasuredResult = unaccept ? null : old.MeasuredResult,
                 PromotedTaskKey = unaccept ? null : old.PromotedTaskKey,
                 UpdatedAtUtc = now,
                 History = [.. old.History, new PersonaItemChangeV1(now, old.Importance,
@@ -278,21 +314,26 @@ public sealed class PersonaItemStore
     /// Returns null when another decision closed the item first.
     /// </summary>
     public PersonaItemV1? RecordDecision(string workspaceId, string itemId, string outcome, string reason,
-        DateTime now, DateTime? deferredUntil = null, string? promotedTaskKey = null)
+        DateTime now, DateTime? deferredUntil = null, string? promotedTaskKey = null,
+        string? actor = null, string? measuredResult = null)
     {
         lock (_gate)
         {
-            var items = Load(workspaceId);
+            var items = Load(workspaceId).ToList();
             var index = items.FindIndex(item => item.Id == itemId);
             if (index < 0) throw new KeyNotFoundException("Persona item not found.");
             var current = items[index];
             if (!PersonaItemStates.IsDecidable(current.State)) return null;
             var updated = current with { State = outcome, UpdatedAtUtc = now,
                 DeferredUntilUtc = deferredUntil, PromotedTaskKey = promotedTaskKey ?? current.PromotedTaskKey,
+                DecisionOutcome = PersonaDecisionV1.Includes(current) && outcome != "deferred"
+                    ? new(outcome == "resolved" ? "changed" : outcome, reason, actor, now) : null,
+                MeasuredResult = PersonaDecisionV1.Includes(current) && outcome != "deferred" ? measuredResult : null,
                 History = [.. current.History, new PersonaItemChangeV1(now, current.Importance,
                     current.Importance, "owner-" + outcome, reason)] };
             items[index] = updated;
             Save(workspaceId, items);
+            _states[workspaceId] = items;
             return updated;
         }
     }
@@ -352,7 +393,10 @@ public sealed class PersonaItemStore
         var path = PathFor(workspaceId);
         state = path is not null && File.Exists(path)
             ? JsonSerializer.Deserialize<List<PersonaItemV1>>(File.ReadAllText(path), Json) ?? [] : [];
-        return _states[workspaceId] = state;
+        return _states[workspaceId] = state.Select(item => item.InstanceId is not null ? item : item with
+        {
+            InstanceId = PersonaActivationStore.InstanceKey(workspaceId, item.PersonaId),
+        }).ToList();
     }
 
     private void Save(string workspaceId, List<PersonaItemV1> items)
@@ -367,7 +411,7 @@ public sealed class PersonaItemStore
     private string? PathFor(string id)
     {
         if (_root is null) return null;
-        if (!PersonaDescriptorValidator.Slug().IsMatch(id)) throw new ArgumentException("Invalid workspace id.");
+        if (!PersonaSlug.Pattern().IsMatch(id)) throw new ArgumentException("Invalid workspace id.");
         return Path.Combine(_root, id + ".json");
     }
 }

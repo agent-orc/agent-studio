@@ -25,21 +25,22 @@ import {
   WorkbenchReviewVerdict,
 } from '../../../../models/project-docs.model';
 import { formatRelativeTime, formatTime } from '../../../../services/format.util';
+import { documentColumn, dossierStatusLabel } from '../../../../models/dossier-presentation';
 import { NowTickService } from '../../../../services/now-tick.service';
 import { ProjectDocsService } from '../../../../services/project-docs.service';
 import { TaskService } from '../../../../services/task.service';
 import { WorkbenchDecisionPanelComponent } from '../workbench-decision-panel/workbench-decision-panel';
+import { DossierGoalLinksComponent } from '../dossier-goal-links/dossier-goal-links';
 import { focusLost } from '../workbench-decision-panel/workbench-decision-focus.util';
 import { WorkbenchReviewTagComponent } from '../workbench-review-tag/workbench-review-tag.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { DocumentStateMenuComponent } from '../document-state-menu/document-state-menu.component';
+import { DocumentProductStateComponent } from '../document-product-state/document-product-state.component';
 
 import {
-  conceptCardKeys,
   ghostStatus,
-  implementationStatusFor,
   normalizeKey,
   uniqueKeys,
-  withDossierCards,
 } from './workbench-viewer-header.util';
 
 const MAX_INLINE_TASKS = 8;
@@ -50,11 +51,14 @@ const MAX_INLINE_TASKS = 8;
   imports: [
     AppTooltipDirective,
     CopyableTaskKeyComponent,
+    DossierGoalLinksComponent,
     StudioIconComponent,
     TaskReferenceMicrocardComponent,
     WorkbenchDecisionPanelComponent,
     WorkbenchReviewTagComponent,
     StatusIndicatorComponent,
+    DocumentStateMenuComponent,
+    DocumentProductStateComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workbench-viewer-header.component.html',
@@ -72,6 +76,7 @@ export class WorkbenchViewerHeaderComponent {
   readonly draftDiscarded = output<void>();
   readonly manualRefresh = output<void>();
   readonly reviewChanged = output<void>();
+  readonly stateChanged = output<void>();
   readonly readOnly = input(false);
 
   private readonly docs = inject(ProjectDocsService);
@@ -95,6 +100,7 @@ export class WorkbenchViewerHeaderComponent {
   );
   readonly openDecisionCount = computed(() => {
     const workbench = this.document().workbench;
+    if (workbench.decisionEntries) return workbench.openDecisionCount ?? 0;
     if (
       workbench.decision?.state === 'succeeded' ||
       workbench.status === 'decided' ||
@@ -106,21 +112,10 @@ export class WorkbenchViewerHeaderComponent {
     // Browser selections remain drafts until saved.
     return workbench.openDecisionCount ?? Math.max(1, this.decisionPoints().length);
   });
-  readonly implementationStatus = computed(() => {
-    const document = this.document();
-    return implementationStatusFor(
-      document.workbench.status,
-      withDossierCards(this.taskStatuses(), document, this.projectName()),
-      conceptCardKeys(document),
-    );
-  });
-  readonly statusLabel = computed(() => {
-    const workbench = this.document().workbench;
-    const label = this.implementationStatus() ?? humanize(workbench.status);
-    const phase = workbench.status === 'decided' || workbench.status === 'documented'
-      || workbench.status === 'archived' ? null : workbench.phase;
-    return phase ? `${label} · ${humanize(phase)}` : label;
-  });
+  /** The stored state's product label from the server's document lifecycle map. */
+  readonly statusLabel = computed(() => dossierStatusLabel(this.document().workbench));
+  readonly column = computed(() => documentColumn(this.document().workbench));
+
   readonly connectionLabel = computed(() => {
     const state = this.liveConnected() ? 'Connected' : 'Disconnected';
     const changedAt = this.connectionChangedAtUtc();
@@ -240,9 +235,4 @@ export class WorkbenchViewerHeaderComponent {
       },
     });
   }
-}
-
-function humanize(value: string): string {
-  const words = value.replaceAll('-', ' ');
-  return words.charAt(0).toUpperCase() + words.slice(1);
 }

@@ -330,7 +330,7 @@ public static class PostProcessingPerformers
 }
 
 /// <summary>
-/// Wire shape for <see cref="AgentStudio.Runner.StuckLoopState"/>
+/// Wire shape for <c>StuckLoopState</c>
 /// served to the frontend. A separate record so the wire contract is
 /// stable even if the in-memory record gains internal fields.
 /// </summary>

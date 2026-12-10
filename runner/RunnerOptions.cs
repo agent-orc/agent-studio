@@ -54,6 +54,11 @@ public sealed class RunnerOptions
     /// <summary>Runner service credential sent as Authorization on every networked-profile request.</summary>
     public string? AuthToken { get; init; }
     public string? AuthTokenFile { get; init; }
+    public string? HostCertificateFile { get; init; }
+    internal bool HasServiceCredential => HostCertificateFile is not null || !string.IsNullOrWhiteSpace(AuthToken);
+
+    // Set after protocol negotiation and carried into detached review workers.
+    internal bool EnrolledRepositoryIdentity { get; set; }
 
     /// <summary>
     /// Explicit opt-in (<c>RUNNER_ALLOW_INSECURE_HTTP=1|true</c>) that allows a
@@ -561,7 +566,13 @@ public sealed class RunnerOptions
         var directAuthToken = Env("RUNNER_AUTH_TOKEN").Trim();
         if (authTokenFile.Length > 0 && directAuthToken.Length > 0)
             throw new ArgumentException("Configure only one of RUNNER_AUTH_TOKEN_FILE or RUNNER_AUTH_TOKEN.");
-        var authToken = authTokenFile.Length > 0 ? ReadAuthTokenFile(authTokenFile) : directAuthToken;
+        var hostCertificateFile = Val("host-certificate-file", "RUNNER_HOST_CERTIFICATE_FILE").Trim();
+        if (hostCertificateFile.Length > 0 && !Path.IsPathFullyQualified(hostCertificateFile))
+            throw new ArgumentException("RUNNER_HOST_CERTIFICATE_FILE must be an absolute path.");
+        var hasCertificate = hostCertificateFile.Length > 0 && File.Exists(hostCertificateFile);
+        var authToken = hasCertificate ? "" : authTokenFile.Length > 0 ? ReadAuthTokenFile(authTokenFile) : directAuthToken;
+        if (hostCertificateFile.Length > 0 && !hasCertificate && authToken.Length == 0)
+            throw new ArgumentException("Configure the host's current bearer credential for initial certificate issuance.");
 
         // The slot budget is derived before the object initializer because both
         // role slot counts default to this service's own ceiling.
@@ -593,6 +604,7 @@ public sealed class RunnerOptions
             HostAdapter = OptIn(Val("host-adapter", "RUNNER_HOST_ADAPTER")),
             AuthToken = authToken.Length > 0 ? authToken : null,
             AuthTokenFile = authTokenFile.Length > 0 ? authTokenFile : null,
+            HostCertificateFile = hostCertificateFile.Length > 0 ? hostCertificateFile : null,
             TlsServerCertificateSha256 = Val(
                 "tls-certificate-sha256",
                 "RUNNER_TLS_CERTIFICATE_SHA256").Trim() is { Length: > 0 } certificateSha
@@ -748,7 +760,9 @@ public sealed class RunnerOptions
                 "RUNNER_SERVER_URL must use HTTPS unless it is a loopback address. "
                 + "Set RUNNER_ALLOW_INSECURE_HTTP=1 to opt in to plain HTTP on a trusted private "
                 + "network (for example a container network such as http://orchestrator-api:5031).");
-        if (!serverUri.IsLoopback && string.IsNullOrWhiteSpace(options.AuthToken))
+        if (options.HostCertificateFile is not null && serverUri.Scheme != Uri.UriSchemeHttps)
+            throw new ArgumentException("RUNNER_HOST_CERTIFICATE_FILE requires an HTTPS server URL.");
+        if (!serverUri.IsLoopback && !options.HasServiceCredential)
             throw new ArgumentException("RUNNER_AUTH_TOKEN is required for a non-loopback Task Server.");
         if (options.PostMergeStateUrl is { } postMergeStateUrl)
         {
@@ -756,7 +770,9 @@ public sealed class RunnerOptions
             if (stateUri.Scheme != Uri.UriSchemeHttp && stateUri.Scheme != Uri.UriSchemeHttps
                 || stateUri.Scheme == Uri.UriSchemeHttp && !stateUri.IsLoopback && !options.AllowInsecureHttp)
                 throw new ArgumentException("RUNNER_POST_MERGE_STATE_URL must use HTTPS unless it is loopback or private HTTP is explicitly allowed.");
-            if (!stateUri.IsLoopback && string.IsNullOrWhiteSpace(options.AuthToken))
+            if (options.HostCertificateFile is not null && !HostCertificateCredentialHandler.SameOrigin(serverUri, stateUri))
+                throw new ArgumentException("Certificate mode requires RUNNER_POST_MERGE_STATE_URL to use the server origin.");
+            if (!stateUri.IsLoopback && !options.HasServiceCredential)
                 throw new ArgumentException("RUNNER_AUTH_TOKEN is required for a non-loopback post-merge state URL.");
         }
         if (options.Role is not ("coding" or "review" or "gate" or "integration" or "run-target" or "post"))
@@ -776,10 +792,6 @@ public sealed class RunnerOptions
         }
         if (options.ReviewCredentialEnvironment.Any(WorkerEdgeCredentialBoundary.IsProtectedName))
             throw new ArgumentException("RUNNER_REVIEW_CREDENTIAL_ENV cannot include Task Server or browser-edge credentials.");
-        // Fail at start-up, not on the first private clone. Other roles ignore
-        // the setting so a shared environment file cannot stop them.
-        if (options.Role == "review")
-            _ = ReviewRepositoryCredentials.Load(options.ReviewGitCredentialsFile);
         if (options.SalvageRetentionMode is not (SalvageRetentionSweeper.ModeApply
                 or SalvageRetentionSweeper.ModeReport
                 or SalvageRetentionSweeper.ModeOff))

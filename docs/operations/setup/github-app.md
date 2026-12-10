@@ -13,9 +13,9 @@ renews personal access tokens. Connect it under **Settings > GitHub**.
 | Review hosts | A read token per registered repository | One hour |
 
 A host asks again every five minutes and receives a token with at least 25
-minutes left. Tokens are limited to one repository and to `contents`, `metadata`
-and, for write tokens, `workflows`. Without `workflows`, a delivery that touches
-`.github/workflows` cannot be pushed.
+minutes left. Tokens are limited to one repository, with Metadata read and the
+Contents access requested by the caller. Workflow permission is
+reserved for the [per-attempt publication path](#protected-repository-publication-sm-10).
 
 The gate needs no token: it receives its source as a bundle.
 
@@ -76,7 +76,14 @@ above to install a key with the required access.
 
 ## Give a host access in a networked profile
 
-Hosts present their service credential, so no key is needed.
+Enrol each service identity and bind its projects. The runner presents that
+identity to `POST /api/v1/runners/{runnerId}/repository-credentials`. The ID
+in the route must match the authenticated principal. The Task Server issues tokens
+only for the intersection of bound project repositories and App coverage, including
+when a registered GitHub remote uses SSH spelling. It returns 204 when that
+intersection is empty and 403 `write-access-denied` when a role or credential
+without publication authority requests write access. Coding and integration ask
+for write. Review asks for read.
 
 - Task Server: enrolment decides. A host-join token with the role `coding` grants
   the scope `repositories:write`, one with the role `review` does not, and
@@ -180,32 +187,9 @@ under the host's state directory, or `AgentStudio/github-app/git-credentials` un
 application data folder of the Studio host. Each role has its own folder, so a coding
 and a review role on one state directory keep their own access level. A second
 process with the same role on one state directory refuses to start; give it its own
-`RUNNER_STATE_DIR`. The shared files of older releases are removed on the first renewal. Beside it lies a generated Git config
-with one `[credential]` section per covered repository, which every platform Git
-process includes.
-
-A repository the App does not reach matches no section, so everything the host
-configured for it keeps working untouched. A covered repository uses only the
-token store, through a helper that only answers `get`: Git hands a used credential
-to all helpers afterwards, so a storing helper would copy a one-hour token into a
-long-lived store. A process that isolates its Git configuration, such as a proof of
-one specific token, is left alone.
-
-Review workspaces use a cleared environment and select their credential
-themselves; they read the same tokens from `github-app/review/review-credentials`. A
-review host that holds a token for the subject's repository fetches with it even
-when the plan calls the repository public, so a wrong setting costs nothing; the
-token still reaches only the clone and fetch processes.
-
-Coding CLIs do not get the settings, the host key's path or the token files' path.
-This is not a boundary against a determined agent: a CLI runs under the same
-operating-system user as the host service, so it could find the files, exactly as
-it could read `~/.git-credentials` before. Tokens at least expire within the hour.
-Running CLIs under their own user is the real fix and is still open.
-
-A scheduled coverage or post-merge run shares the tokens when its unit sets
-`RUNNER_STATE_DIR`. It reads the folder of `RUNNER_ROLE`, or of `coding` when the unit
-sets none.
+`RUNNER_STATE_DIR`. The runner leaves older shared files in place for rollback.
+The generated Git config selects a repository-specific credential helper that
+only answers `get`, so Git cannot copy the App token into an ambient credential store.
 
 A push the remote refuses for authorization asks the server for fresh tokens at once
 and pushes again, up to four times within two minutes, before the run escalates the
@@ -214,14 +198,53 @@ worktree. Every renewal that changes the files gives the host a new credential
 generation, and a failed project delivery preflight is run again as soon as the host
 reports one.
 
+### Enrolled Git transports
+
+Platform Git on enrolled workers allows `file`, `https`, `http`, and `git`.
+Git rejects SSH and other transports outside that allowlist. It ignores system
+and user Git configuration, clears inherited credential helpers, disables
+interactive prompts, and uses the role's current App store for matching GitHub
+HTTPS requests. The local profile retains `RUNNER_REPOSITORY_KEY_FILE`,
+`RUNNER_REVIEW_GIT_CREDENTIALS_FILE`, and first-run deploy-key and token setup.
+
+For GitHub clone, fetch, publish, and first-run repository proofs, the runner
+converts supported `github.com` HTTPS and SSH URLs to
+`https://github.com/<owner>/<repo>.git` in lowercase. This covers
+`git@github.com:<owner>/<repo>.git` and standard `ssh://` URLs on `github.com`.
+Managed coding checkouts repair both cached fetch and push URLs. When a probe or
+one-shot run uses a separate publication URL, that repository also needs its own
+project binding and App coverage. The proof reports the GitHub HTTPS URL, which
+Studio and Task Server accept for the same registered repository. Existing project
+registrations and result repository identities keep their original spelling.
+
+Replace SSH aliases, SSH endpoints on other hosts, and other unsupported
+transports with a supported remote before switching a service over. If Git reports
+`transport 'ssh' not allowed`, check the configured fetch and push URLs separately,
+including the selected remote in timer checkouts. Public repositories can be read
+anonymously. A private read or write without a matching token fails at Git.
+
+Enrolled review probes and detached workers load the current review role store.
+They use only HTTPS for credentialed GitHub fetches. An exact-result checkout can
+also use an eligible verified bundle. A private integration-base refresh uses the
+same repository's read token in a fresh runner-owned repository and imports the
+objects locally. Project command environments omit Git credentials. A pinned gate
+obtains the verified bundle with its gate identity and reads the objects locally.
+
+A standalone coverage or post-merge command requires the enrolled coding service's
+absolute `RUNNER_STATE_DIR`. Run the unit as the service user. It selects the
+coding store when `RUNNER_ROLE` is unset or `coding`, and rejects other roles.
+The coding daemon renews that store. Its built-in after-merge scheduler uses the
+same store directly. Git invoked by a declared post-work step is restricted to the
+local `file` transport and can use the files made available to that step.
+
 ## Moving away from personal tokens
 
-Existing credentials keep working: a repository the App does not reach falls back
-to what the host had configured. The settings page lists which repositories are
-covered. Once all are, remove the old entries from `~/.git-credentials` and
-`RUNNER_REVIEW_GIT_CREDENTIALS_FILE` on the hosts, and revoke the tokens on GitHub.
-A remote rewritten to SSH, such as by a deploy key's `url.*.insteadOf`, keeps using
-that key until you remove the rewrite.
+Before retiring a legacy grant, check App coverage and test each worker replacement
+with its enrolled identity. Drain before restarting or replacing one service at a
+time. Prove a cold clone or fetch, the private review result and baseline, and every
+publication and scheduled fetch used by that service. Keep the prior configuration
+and grants until all consumers pass and the rollback window closes. Reconcile
+remote refs after a failed push before retrying or rolling back.
 
 Check repository rules before relying on the App for protected branches: a ruleset
 that names people or teams in its bypass list needs the App added as well.
@@ -267,8 +290,8 @@ The API accepts no credential values, URLs with credentials, raw configuration,
 or command output.
 
 Task Server also records acknowledged ref updates for workspace export and
-result-ref garbage collection. These show the GitHub destination and time even
-when the effective host grant requires a separate owner attestation. A
+result-ref garbage collection. These show the GitHub destination and time.
+The owner receipt identifies the effective App installation. A
 workspace export receipt requires commits published and the resulting remote
 commit ID. Use an export with pending changes, verify the destination branch
 advanced to the expected commit, then record the effective grant from owner
@@ -281,3 +304,165 @@ commits. If writing to the reserved journal fails, Task Server tries SQLite
 directly and holds the observation for retry if that write fails too. If a
 push ends before Task Server can record its acknowledgement, verify the
 remote commit and grant through the owner receipt workflow.
+
+## Task Server workspace and result-ref writes
+
+Use the App connected on the Task Server and adopt an installation with the
+workspace repository selected. Set
+`TaskServer:WorkspaceRepositoryUrl` to its canonical GitHub HTTPS URL.
+The [checkout procedure](../workspace-repository-lifecycle.md#bootstrap-and-recover-the-export-checkout)
+uses `task-server workspace-git` with that binding for bootstrap and recovery.
+The export worker uses the same binding for push with a Contents write
+token. The remote URL and configuration contain public repository identity.
+The token is confined to the Git process and expires on GitHub.
+
+Result-ref GC uses the individual project's repository registration. The
+result handoff's repository ID and GitHub URL must match that registration.
+The adopted App installation must cover the project repository with Contents
+write. Ref, retention and review eligibility checks still apply. Refusals
+stay retryable in the GC ledger and audit. If a push fails after a prior
+attempt may have deleted the ref, GC uses a scoped read to confirm absence
+before marking the cleanup complete.
+
+For a cutover canary, retain the previous release, settings, keys and grants
+through the rollback window. Rehearse on an isolated checkout with the old
+SSH key and the host Git credential store outside its authorization path.
+
+1. Clone and fetch with the documented commands. Compare the configured
+   branch, history and fetched SHA with the workspace repository.
+2. Run an export with changed content. Compare the commit and remote branch
+   SHA and keep the export status and workspace write receipt.
+3. Sweep an eligible, superseded canary result ref on a registered project.
+   Verify the exact remote ref disappeared and the current ref survived.
+   Keep the deletion audit and write receipt. Verify an unauthorized
+   target is refused and its ref survives.
+4. Interrupt a canary export or sweep, then retry. Check the backlog or GC
+   ledger and audit. Compare the final ref with the expected commit or
+   confirmed absence.
+
+If rollback is required, stop the new writer before restoring the previous
+release and settings. Keep the existing checkout and Task Server store,
+including pending workspace observations and the GC ledger. At the end of
+the rollback window, the GitHub owner revokes the old workspace deploy-key
+registration and any superseded grant whose inventory shows no remaining
+consumers.
+
+## Protected repository publication (SM-10)
+
+### GitHub rules and the platform App
+
+Create a dedicated platform App with repository **Contents write** and
+**Workflows write**. Keep its private key on the trusted publication service.
+The App connected in Settings > GitHub supplies ordinary repository
+credentials and has a different App ID. Revoke superseded host credentials
+that carried Workflows write and refresh the host credential stores.
+
+Generate the GitHub ruleset API bodies from the checkout. The command prints
+four rulesets, with separate integrity and publication rules for branches and
+tags.
+
+```bash
+python3 scripts/security/repository-posture.py definitions \
+  --platform-app-id "$PLATFORM_APP_ID" --agent-app-id "$AGENT_APP_ID" > rulesets.json
+```
+
+As a repository administrator, install each object in the rehearsal repository
+through the repository ruleset API. For initial creation, use
+`POST /repos/{owner}/{repo}/rulesets` once per object. For later reconciliation,
+update the corresponding ruleset ID and rerun the drift check. Enable them
+with the generated `active` enforcement. Branch integrity blocks deletion and
+non-fast-forward updates. Tag integrity blocks updates and deletions. The
+publication rules permit only the dedicated platform App to create and update
+`develop` and `main`, and create tags under `release/` or matching `v*.*.*`. Repository
+administrators and agent Apps have no bypass. Bootstrapping the first protected
+branch is an installation step.
+
+Run the live read check with `GITHUB_API_URL`, `GITHUB_REPOSITORY`,
+`PLATFORM_APP_ID`, and `AGENT_APP_ID` set. Set `REPOSITORY_RULES_READ_TOKEN`
+to a repository-scoped read credential that can see the full ruleset details,
+including bypass actors. A hidden bypass list fails the check. The rollout
+rehearsal must demonstrate an ordinary ref update denied, a platform
+fast-forward accepted after the gate, and a platform non-fast-forward or
+deletion denied.
+
+```bash
+python3 scripts/security/repository-posture.py repository-rules
+bash scripts/release/promote-develop-to-main.test.sh
+```
+
+The shell test exercises the same publication commands with a local bare
+repository and synthetic identities. Record GitHub's own rejection and
+accepted fast-forward in the hosted rehearsal as well.
+
+### Authorize a workflow delivery
+
+Set `RepositorySecurity:PlatformRepository` to the canonical product repository
+URL and `RepositorySecurity:PlatformGitCommand` to the absolute path of the
+trusted installed [release Git helper](../../../scripts/release/release-git.sh).
+Set the project's integration branch to `develop`. Run this binding on the
+trusted publication host, with coding and review agents on separate execution
+hosts. Use the same dedicated App issuer described in the
+[promotion setup](../develop-main-promotion.md#release-git-authority).
+Its executable, App key, signing keys, and policy files must be outside
+agent-accessible directories and accounts. Non-protected repository paths
+continue to use their normal contents-only credential.
+
+A human reviewer confirms the `changing-ci` card tag and reviews the exact
+workflow history and attempt. The publication service reads the following
+trusted settings:
+
+| Setting | Value |
+|---|---|
+| `PROMOTION_CI_REVIEW_SIGNERS` | Absolute path to an OpenSSH allowed-signers file containing the human review public keys |
+| `PROMOTION_CI_REVIEW_PRINCIPAL` | Principal authorized to sign CI reviews |
+| `PROMOTION_CI_APPROVALS_DIR` | Absolute path to the platform-managed directory of detached review signatures |
+
+When the integration push reports `ci-review-required`, use the exact base,
+candidate, and ordered `card:attempt` subjects in its reason. Review every
+workflow-changing member of a batch. Sign the payload below with the human
+reviewer's private SSH key. Transfer the resulting signature to the platform
+directory as `$candidate.sig`, then retry publication through the normal
+integration path. The destination uses lowercase SHA strings and the canonical
+HTTPS URL with `.git`.
+
+```bash
+printf '%s\n' agent-studio-ci-review-v1 changing-ci "$repository_url" \
+  refs/heads/develop "$base" "$candidate" "${subjects[@]}" |
+  ssh-keygen -Y sign -f "$review_key" -n agent-studio-ci-review > "$candidate.sig"
+```
+
+A changed base, candidate, ordered subject list or run attempt requires new
+review. The helper obtains one short-lived token for the verified transaction,
+uses an exact expected ref, and revokes the token after the push. Existing
+result refs and the observed develop tip make repeated publication safe.
+
+### Recover a retained remote workflow result
+
+A runner with a contents-only token may retain an attempt before it can
+publish its fenced result. Use the runner's publication receipt to identify the
+exact retained commit, base, card, live attempt, and fence. An authorized platform
+operator imports the retained objects into an isolated control-plane checkout
+through the approved Git bundle transfer. The reviewer confirms the
+`changing-ci` marker on the card, inspects the exact retained history and signs
+the result receipt below. Use the exact two refs recorded for the fenced
+attempt. A retired or superseded attempt needs the normal recovery path for
+its current generation.
+
+```bash
+result="refs/heads/agent-studio/results/$attempt/fence-$fence/$candidate"
+salvage="refs/heads/agent-studio/salvage/$runner_slug/$task_slug/$attempt/fence-$fence/$candidate"
+printf '%s\n' agent-studio-ci-review-v1 changing-ci "$repository_url" \
+  result "$base" "$candidate" "$card:$attempt" "$result" "$salvage" |
+  ssh-keygen -Y sign -f "$review_key" -n agent-studio-ci-review > "$candidate.result.sig"
+```
+
+Place the signature in `PROMOTION_CI_APPROVALS_DIR` and invoke the trusted helper
+on the platform. This transaction creates only the two exact result refs.
+The runner's retained transfer verifies them and continues the settled attempt.
+Protected `develop` publication still requires its own gate and reviewed
+transaction.
+
+```bash
+"$platform_git_command" push-result "$checkout" "$repository_url" \
+  "$base" "$candidate" "$card" "$attempt" "$fence" "$runner_slug" "$task_slug"
+```

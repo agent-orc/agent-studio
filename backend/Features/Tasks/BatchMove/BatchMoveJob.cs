@@ -63,6 +63,7 @@ public sealed record BatchMoveJobResponse
 internal sealed class BatchMoveJob
 {
     private readonly object _gate = new();
+    private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly List<BatchMoveJobItemResult> _results = [];
     private string _status = BatchMoveJobStates.Queued;
     private int _succeeded;
@@ -98,6 +99,9 @@ internal sealed class BatchMoveJob
     public string Cause { get; }
     public string? IdempotencyKey { get; }
     public DateTimeOffset CreatedAt { get; }
+    public Task Completion => _completion.Task;
+
+    public void SignalCompletion() => _completion.TrySetResult();
 
     public void Start()
     {
@@ -178,25 +182,27 @@ public sealed class BatchMoveItemExecutor(
     RunLeaseService leases,
     AttemptAuthorityService authority,
     TimelineLog timeline,
-    AgentStudio.Pipeline.BatchIsolationGuard isolation) : IBatchMoveItemExecutor
+    AgentStudio.Gates.BatchIsolationGuard isolation) : IBatchMoveItemExecutor
 {
+    internal SemaphoreSlim ClaimGate { get; init; } = LeaseEndpoints.ClaimGate;
+
     public async Task<BatchMoveItemResult> ExecuteAsync(
         BatchMoveItem item,
         CancellationToken cancellationToken,
         string cause)
     {
-        await LeaseEndpoints.ClaimGate.WaitAsync(cancellationToken);
+        await ClaimGate.WaitAsync(cancellationToken);
         try
         {
             var card = scanner.FindJob(item.JobId, item.WatchPath);
             if (card is not null
-                && AgentStudio.Pipeline.BatchIsolationGuardPolicy.IsRequeue(card.State, item.TargetState)
+                && AgentStudio.Gates.BatchIsolationGuardPolicy.IsRequeue(card.State, item.TargetState)
                 && isolation.Find(card) is { } isolating)
                 return new BatchMoveItemResult
                 {
                     JobId = item.JobId,
                     Status = "rejected",
-                    Message = $"{AgentStudio.Pipeline.BatchIsolationGuardPolicy.Code}: flight {isolating.FlightId}",
+                    Message = $"{AgentStudio.Gates.BatchIsolationGuardPolicy.Code}: flight {isolating.FlightId}",
                 };
             var live = card is not null && item.TargetState != card.State
                 ? leases.Peek(card.TaskKey).Lease : null;
@@ -208,6 +214,9 @@ public sealed class BatchMoveItemExecutor(
                 return new BatchMoveItemResult { JobId = item.JobId, Status = "rejected", Message = "steer-follow-up-required" };
 
             var result = await transitions.MoveBatchItemAsync(item, cancellationToken, cause);
+            if (result.Status == "moved" && card is not null && item.TargetState == TaskStates.Ready
+                && scanner.FindJob(item.JobId, item.WatchPath) is { } readied)
+                TaskCrudEndpoints.WarnReadyWithPendingCompletion(leases, timeline, card.TaskKey, readied.FolderPath, cause);
             if (result.Status == "moved" && live?.AttemptId is { } attemptId
                 && intent == RunMoveIntent.Revoke
                 && authority.RevokeRunForOperatorMove(card!.TaskKey, attemptId,
@@ -229,7 +238,7 @@ public sealed class BatchMoveItemExecutor(
         }
         finally
         {
-            LeaseEndpoints.ClaimGate.Release();
+            ClaimGate.Release();
         }
     }
 }
@@ -316,6 +325,8 @@ public sealed class BatchMoveJobCoordinator : BackgroundService
         response = null;
         return false;
     }
+
+    internal Task GetCompletion(string id) => _jobs[id].Completion;
 
     public bool TryGetProjectNames(string id, out IReadOnlyList<string?> projectNames)
     {
@@ -436,6 +447,10 @@ public sealed class BatchMoveJobCoordinator : BackgroundService
             total.Stop();
             job.Fail(ex.Message, BuildMetrics(total, itemMoveMs));
             _logger.LogError(ex, "batch-move-failed batchId={BatchId}", job.Id);
+        }
+        finally
+        {
+            job.SignalCompletion();
         }
 
         BatchMoveJobMetrics BuildMetrics(Stopwatch timer, double moveMs)

@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Caching.Memory;
 using System.Text;
 using System.Text.Json;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Tasks;
 
@@ -84,10 +84,14 @@ public sealed class TimelineLog : IDisposable
 
     private readonly AgentStudio.Management.StructureHistoryBuffer? _structure;
 
-    public TimelineLog(ILogger<TimelineLog> logger, AgentStudio.Management.StructureHistoryBuffer? structure = null)
+    private readonly AppendOnlyLogCache _logCache;
+
+    public TimelineLog(ILogger<TimelineLog> logger, AgentStudio.Management.StructureHistoryBuffer? structure = null,
+        AppendOnlyLogCache? logCache = null)
     {
         _logger = logger;
         _structure = structure;
+        _logCache = logCache ?? new AppendOnlyLogCache();
     }
 
     /// <summary>
@@ -156,35 +160,92 @@ public sealed class TimelineLog : IDisposable
     /// timeline is a small fraction of that and is returned whole; a larger
     /// one yields its newest complete events and a warning.
     /// </para>
+    /// <para>
+    /// The parsed events and the read position are kept in the shared
+    /// <see cref="AppendOnlyLogCache"/>, so a repeated read of an unchanged
+    /// ledger reads no bytes and one after an append reads only the new bytes
+    /// (AGT-4796).
+    /// </para>
     /// </summary>
     public List<TimelineEvent> ReadAll(string jobFolderPath)
         => ReadRecent(jobFolderPath, BoundedFileRead.LedgerBytes);
 
     internal List<TimelineEvent> ReadRecent(string jobFolderPath, int maxBytes)
+        => ReadRecent(jobFolderPath, maxBytes, out _);
+
+    internal IEnumerable<TimelineEvent> ReadLaneHistory(string jobFolderPath)
     {
+        static bool IsLaneEvent(TimelineEvent row) =>
+            row.Kind is TimelineEventKinds.PromptCreated or TimelineEventKinds.LaneChanged;
+
+        try
+        {
+            var recent = ReadRecent(jobFolderPath, BoundedFileRead.LedgerBytes, out var truncated);
+            return truncated ? ReadFullHistory() : recent.Where(IsLaneEvent);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // A concurrent lane move can remove the indexed path while the report reads it.
+            return [];
+        }
+
+        IEnumerable<TimelineEvent> ReadFullHistory()
+        {
+            using var stream = OpenTimeline();
+            if (stream is null) yield break;
+            using var reader = new StreamReader(stream);
+            while (reader.ReadLine() is { } line)
+                if (ParseEvent(line) is { } row && IsLaneEvent(row))
+                    yield return row;
+        }
+
+        FileStream? OpenTimeline()
+        {
+            try
+            {
+                return new FileStream(TaskPaths.TimelineLog(jobFolderPath), FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // A concurrent lane move can remove the indexed path while the report reads it.
+                return null;
+            }
+        }
+    }
+
+    private List<TimelineEvent> ReadRecent(string jobFolderPath, int maxBytes, out bool truncated)
+    {
+        truncated = false;
         if (string.IsNullOrWhiteSpace(jobFolderPath)) return [];
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
         var path = TaskPaths.TimelineLog(jobFolderPath);
-        if (!File.Exists(path)) return [];
-        var result = new List<TimelineEvent>();
-        var lines = BoundedFileRead.ReadTailLines(path, maxBytes, out var truncated);
+        var key = "timeline:" + Path.GetFullPath(path);
+        if (!File.Exists(path))
+        {
+            _logCache.Forget(key);
+            return [];
+        }
+        var read = _logCache.Read(key, [new LogPart(path)], maxBytes, ParseEvent);
+        truncated = read.Truncated;
         if (truncated && maxBytes == BoundedFileRead.LedgerBytes)
             _logger.LogWarning(
                 "TimelineLog: {Path} exceeds {MaxBytes} bytes; reading the newest events only",
                 path, BoundedFileRead.LedgerBytes);
-        foreach (var line in lines)
+        return read.Rows;
+    }
+
+    private static TimelineEvent? ParseEvent(string line)
+    {
+        try
         {
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            try
-            {
-                var evt = JsonSerializer.Deserialize<TimelineEvent>(line, ReadOpts);
-                if (evt != null) result.Add(evt);
-            }
-            catch (Exception __ex)
-            {
-                SilentCatch.Note(__ex, "TimelineLog: Best-effort: skip torn / malformed lines.");
-                // Best-effort: skip torn / malformed lines.
-            }
+            return JsonSerializer.Deserialize<TimelineEvent>(line, ReadOpts);
         }
-        return result;
+        catch (Exception __ex)
+        {
+            SilentCatch.Note(__ex, "TimelineLog: Best-effort: skip torn / malformed lines.");
+            // Best-effort: skip torn / malformed lines.
+            return null;
+        }
     }
 }

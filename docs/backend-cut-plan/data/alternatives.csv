@@ -1,0 +1,4 @@
+alternative,steps,cards,type_changes,interfaces,projects,mean_backend_lines,mean_lines_with_tests_as_today,mean_lines_with_tests_mirrored
+A guard only,0,1,0,0,1,515623,1033887,953543
+B peel the edges,15,16,432,121,12,454199,972463,852345
+C layered core,20,23,1118,370,17,330243,848507,664617

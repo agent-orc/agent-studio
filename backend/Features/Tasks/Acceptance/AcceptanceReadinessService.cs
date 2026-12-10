@@ -201,6 +201,7 @@ public sealed class AcceptanceReadinessService(
         var options = configuration is null ? null : AcceptanceRailOptions.FromConfiguration(configuration);
         return card.State == TaskStates.HumanReview && verified && options?.Enabled != false
             && (options is null || !AcceptanceRailFacts.IsExplicitlyHeld(card, options.HoldList))
+            && !MonolithTransitionAdapter.IsSteeringCard(card.CreationSource)
             && MonolithTransitionAdapter.AutomaticAcceptancePermits(autonomy)
             ? TaskIntegrationRecoveryService.AcceptanceRailSource : "human-operator";
     }
@@ -255,7 +256,7 @@ public sealed class AcceptanceReadinessService(
         var key = card.Key ?? card.TaskKey;
         var projection = authority is null || string.IsNullOrWhiteSpace(key) ? null : authority.GetTaskProjection(key);
         var existingBase = ContinuationBaseStore.Read(card.FolderPath);
-        var refs = ContinueRoundBasePolicy.Collect(projection, AgentStudio.Pipeline.ReviewSubjectStore.Read(card.FolderPath),
+        var refs = ContinueRoundBasePolicy.Collect(projection, AgentStudio.Review.ReviewSubjectStore.Read(card.FolderPath),
             existingBase);
         return ContinueRoundBasePolicy.Decide(null, refs, existingBase, startsFromClaim: true,
             _time.GetUtcNow().UtcDateTime).Base?.Ref;

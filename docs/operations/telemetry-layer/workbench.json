@@ -5,6 +5,8 @@
   "summary": "Decision-ready dossier for a local-first telemetry layer across organization applications. It inventories current Agent Studio signals, defines a privacy-bounded event envelope and log-level mapping, compares file, push, and hybrid bus options, recommends durable per-app JSONL plus best-effort local push, maps clustered signals to bounded orchestrator actions, establishes Agent Studio as the CI/CD, telemetry, alarm, and orchestration hub, and proposes a Coding Agent Chat error-cluster pilot before broader rollout. [Curation 2026-08-17: stays decision-pending; no operator decision is recorded yet. The durable event contract is now also written up as architecture documentation in docs/concepts/platform-architecture/telemetry-layer.md, clearly marked as proposed.]",
   "entrypoint": "index.html",
   "status": "archived",
+  "kind": "plan",
+  "state": "archived",
   "statusReason": "Archived after consolidation into AGT-W58 Observation; the proposed cross-application event contract and pilot remain open in the absorbing Dossier.",
   "phase": "decision-ready",
   "updatedAt": "2026-08-17T00:00:00Z",
@@ -52,5 +54,10 @@
       "reviewedBy": "AGT-2896",
       "note": "AGT-W58 owns this proposal; develop still has no OrgTelemetryEvent contract or cross-app collector, and the absorbing Dossier now preserves transport, truth, authority, pilot, privacy, hub, and rollout choices."
     }
-  ]
+  ],
+  "tags": [
+    "observation",
+    "observability"
+  ],
+  "taggingStatus": "tagged"
 }

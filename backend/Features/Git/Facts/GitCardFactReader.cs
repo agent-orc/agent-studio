@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using AgentStudio.Shared;
 
 namespace AgentStudio.Git;
 
@@ -79,83 +80,232 @@ public static class GitCommitRangeKeys
 }
 
 /// <summary>
-/// The facts of one repository that only grow: commit facts by SHA, commit
-/// ranges, diff object manifests, and SHAs the repository does not have. Shared
-/// by every published generation of the repository; entries are immutable.
+/// The facts of one repository: commit facts by SHA, commit ranges, diff
+/// object manifests, and SHAs the repository does not have. Shared by every
+/// published generation of the repository; entries are immutable.
+/// AGT-4799: the facts only grow, so each kind is bounded. Commits, ranges,
+/// manifests and in-memory diff objects keep the least recently used entries
+/// within an estimated byte budget (<see cref="GitFactCatalogLimits"/>). A
+/// commit or range that left memory is read again from the fact store on the
+/// next lookup; a manifest is read again by <see cref="GitCardFactReader.DiffObject"/>
+/// and the producer. Without a store, the producer reads it from Git again.
 /// </summary>
 public sealed class GitRepositoryFactCatalog
 {
-    private readonly ConcurrentDictionary<string, GitCommitFact> _commits = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, string> _abbreviations = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, IReadOnlyList<string>> _ranges = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, GitDiffObjectManifest> _manifests = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, GitDiffObject> _memoryObjects = new(StringComparer.Ordinal);
+    /// <summary>Estimated cost of a small keyed entry (abbreviation, store miss).</summary>
+    private const long SmallEntryBytes = 160;
+
+    private readonly ByteBudgetLruCache<GitCommitFact> _commits;
+    private readonly ByteBudgetLruCache<string> _abbreviations;
+    private readonly ByteBudgetLruCache<IReadOnlyList<string>> _ranges;
+    private readonly ByteBudgetLruCache<GitDiffObjectManifest> _manifests;
+    private readonly ByteBudgetLruCache<GitDiffObject> _memoryObjects;
+    private readonly ByteBudgetLruCache<OpenWindowEntry> _openWindows;
+    // Keys the store did not have when a lookup asked: "c:" + SHA or "r:" + range key.
+    // The producer adds what it reads to this catalog before it writes the store,
+    // so an add clears the matching key.
+    private readonly ByteBudgetLruCache<string> _absentFromStore;
     private readonly ConcurrentDictionary<string, byte> _missing = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, (string? Head, IReadOnlyList<string> Shas)> _openWindows =
-        new(StringComparer.Ordinal);
+    private readonly Func<string, GitCommitFact?>? _readCommit;
+    private readonly Func<string, IReadOnlyList<string>?>? _readRange;
+    private readonly GitFactCatalogLimits _limits;
 
-    /// <summary>Diff objects kept in memory when the store is unavailable.</summary>
-    internal const int MaxMemoryObjects = 512;
+    /// <param name="readCommit">Reads a full or abbreviated SHA from the fact store; null without a store.</param>
+    /// <param name="readRange">Reads a range key from the fact store; null without a store.</param>
+    public GitRepositoryFactCatalog(
+        Func<string, GitCommitFact?>? readCommit = null,
+        Func<string, IReadOnlyList<string>?>? readRange = null,
+        GitFactCatalogLimits? limits = null)
+    {
+        _readCommit = readCommit;
+        _readRange = readRange;
+        _limits = limits ?? GitFactCatalogLimits.Default;
+        _commits = new(_limits.CommitBytes, StringComparer.OrdinalIgnoreCase);
+        _abbreviations = new(_limits.SmallEntries * SmallEntryBytes, StringComparer.OrdinalIgnoreCase);
+        _ranges = new(_limits.RangeBytes, StringComparer.Ordinal);
+        _manifests = new(_limits.ManifestBytes, StringComparer.Ordinal);
+        _memoryObjects = new(_limits.MemoryObjectBytes, StringComparer.Ordinal);
+        _openWindows = new(_limits.RangeBytes, StringComparer.Ordinal);
+        _absentFromStore = new(_limits.SmallEntries * SmallEntryBytes, StringComparer.OrdinalIgnoreCase);
+    }
 
-    internal int CommitCount => _commits.Count;
+    internal int CommitCount => _commits.Usage().Entries;
 
     /// <summary>The facts of a full or abbreviated SHA, or null.</summary>
     public GitCommitFact? Commit(string sha)
     {
         if (string.IsNullOrWhiteSpace(sha)) return null;
         sha = sha.Trim();
-        if (_commits.TryGetValue(sha, out var fact)) return fact;
-        return _abbreviations.TryGetValue(sha, out var full) && _commits.TryGetValue(full, out fact) ? fact : null;
+        if (_commits.TryGet(sha, Always, out var fact)) return fact;
+        if (_abbreviations.TryGet(sha, Always, out var full) && _commits.TryGet(full, Always, out fact)) return fact;
+        if (_readCommit is null || _absentFromStore.TryGet("c:" + sha, Always, out _)) return null;
+        var stored = _readCommit(sha);
+        if (stored is null)
+        {
+            _absentFromStore.Set("c:" + sha, sha, SmallEntryBytes);
+            return null;
+        }
+        _commits.Set(stored.Sha, stored, EstimatedBytes(stored));
+        if (!string.Equals(sha, stored.Sha, StringComparison.OrdinalIgnoreCase))
+            _abbreviations.Set(sha, stored.Sha, SmallEntryBytes);
+        return stored;
     }
 
-    public IReadOnlyList<string>? Range(string key) => _ranges.TryGetValue(key, out var shas) ? shas : null;
+    public IReadOnlyList<string>? Range(string key)
+    {
+        if (_ranges.TryGet(key, Always, out var shas)) return shas;
+        if (_readRange is null || _absentFromStore.TryGet("r:" + key, Always, out _)) return null;
+        var stored = _readRange(key);
+        if (stored is null)
+        {
+            _absentFromStore.Set("r:" + key, key, SmallEntryBytes);
+            return null;
+        }
+        _ranges.Set(key, stored, EstimatedBytes(stored));
+        return stored;
+    }
 
     /// <summary>True when the producer looked for this SHA and the repository does not have it.</summary>
     public bool IsMissing(string sha) => _missing.ContainsKey(sha.Trim());
 
     internal void AddCommit(GitCommitFact fact)
     {
-        _commits[fact.Sha] = fact;
+        _commits.Set(fact.Sha, fact, EstimatedBytes(fact));
+        _absentFromStore.Remove("c:" + fact.Sha);
         _missing.TryRemove(fact.Sha, out _);
     }
 
     internal void AddAbbreviation(string abbreviated, string full)
     {
-        if (!string.Equals(abbreviated, full, StringComparison.OrdinalIgnoreCase)) _abbreviations[abbreviated] = full;
+        if (!string.Equals(abbreviated, full, StringComparison.OrdinalIgnoreCase))
+            _abbreviations.Set(abbreviated, full, SmallEntryBytes);
+        _absentFromStore.Remove("c:" + abbreviated);
         _missing.TryRemove(abbreviated, out _);
     }
 
-    internal void AddRange(string key, IReadOnlyList<string> shas) => _ranges[key] = shas;
+    internal void AddRange(string key, IReadOnlyList<string> shas)
+    {
+        _ranges.Set(key, shas, EstimatedBytes(shas));
+        _absentFromStore.Remove("r:" + key);
+    }
 
     /// <summary>The commits of an open run window and the HEAD they were read at, or null.</summary>
     public (string? Head, IReadOnlyList<string> Shas)? OpenWindow(string key)
-        => _openWindows.TryGetValue(key, out var window) ? window : null;
+        => _openWindows.TryGet(key, Always, out var window) ? (window.Head, window.Shas) : null;
 
-    internal void AddOpenWindow(string key, string? head, IReadOnlyList<string> shas) => _openWindows[key] = (head, shas);
+    /// <summary>
+    /// An open window is never stored; one that left memory is read from Git
+    /// again by the producer, as when HEAD moved.
+    /// </summary>
+    internal void AddOpenWindow(string key, string? head, IReadOnlyList<string> shas)
+        => _openWindows.Set(key, new OpenWindowEntry(head, shas), EstimatedBytes(shas));
 
-    internal void MarkMissing(string sha) => _missing[sha.Trim()] = 0;
+    /// <summary>
+    /// SHAs the repository does not have. Bounded by count: past the limit
+    /// the set starts over, and the producer looks for a forgotten SHA again.
+    /// </summary>
+    internal void MarkMissing(string sha)
+    {
+        if (_missing.Count >= _limits.SmallEntries) _missing.Clear();
+        _missing[sha.Trim()] = 0;
+    }
 
     /// <summary>A moved ref can bring a once-missing object; the next read looks again.</summary>
     internal void ForgetMissing() => _missing.Clear();
 
-    internal bool HasRange(string key) => _ranges.ContainsKey(key);
+    internal bool HasRange(string key) => Range(key) is not null;
 
     internal GitDiffObjectManifest? Manifest(string objectId)
-        => _manifests.TryGetValue(objectId, out var manifest) ? manifest
-            : _memoryObjects.TryGetValue(objectId, out var memory) ? memory.Manifest : null;
+        => _manifests.TryGet(objectId, Always, out var manifest) ? manifest
+            : _memoryObjects.TryGet(objectId, Always, out var memory) ? memory.Manifest : null;
 
-    internal void AddManifest(GitDiffObjectManifest manifest) => _manifests[manifest.ObjectId] = manifest;
+    internal void AddManifest(GitDiffObjectManifest manifest)
+        => _manifests.Set(manifest.ObjectId, manifest, EstimatedBytes(manifest));
 
+    /// <summary>
+    /// A diff object the store could not take. It exists only here, so one
+    /// that leaves memory is built again by the producer on the next request.
+    /// </summary>
     internal void AddMemoryObject(GitDiffObject diff)
     {
-        if (_memoryObjects.Count >= MaxMemoryObjects)
-        {
-            foreach (var key in _memoryObjects.Keys.Take(MaxMemoryObjects / 4)) _memoryObjects.TryRemove(key, out _);
-        }
-        _memoryObjects[diff.Manifest.ObjectId] = diff;
+        var bytes = EstimatedBytes(diff.Manifest);
+        foreach (var patch in diff.Patches) bytes += 64 + 2L * (patch.Path.Length + patch.Patch.Length);
+        _memoryObjects.Set(diff.Manifest.ObjectId, diff, bytes);
     }
 
-    internal GitDiffObject? MemoryObject(string objectId) => _memoryObjects.TryGetValue(objectId, out var diff) ? diff : null;
+    internal GitDiffObject? MemoryObject(string objectId)
+        => _memoryObjects.TryGet(objectId, Always, out var diff) ? diff : null;
+
+    /// <summary>Entries, estimated bytes, limits and the read of an evicted entry per kind, for the memory monitor.</summary>
+    internal IEnumerable<(string Cache, int Entries, long Bytes, long? LimitBytes, long? LimitEntries, string OnMiss)> Usage()
+    {
+        var store = _readCommit is null ? "Git (producer pass)" : "git facts store";
+        yield return Usage("commits", _commits, store);
+        yield return Usage("abbreviations", _abbreviations, store);
+        yield return Usage("ranges", _ranges, store);
+        yield return Usage("open-windows", _openWindows, "Git (producer pass)");
+        yield return Usage("manifests", _manifests, "git facts store");
+        yield return Usage("memory-diff-objects", _memoryObjects, "rebuilt by the producer");
+        yield return Usage("store-misses", _absentFromStore, "git facts store");
+        yield return ("missing", _missing.Count, _missing.Count * SmallEntryBytes, null, _limits.SmallEntries,
+            "Git (producer pass)");
+    }
+
+    private static (string, int, long, long?, long?, string) Usage<T>(string cache, ByteBudgetLruCache<T> values,
+        string onMiss) where T : class
+    {
+        var (entries, bytes) = values.Usage();
+        return (cache, entries, bytes, values.BudgetBytes, null, onMiss);
+    }
+
+    private static bool Always<T>(T _) => true;
+
+    internal static long EstimatedBytes(GitCommitFact fact)
+    {
+        long chars = fact.Sha.Length + fact.ShortSha.Length + fact.Tree.Length + fact.Author.Length + fact.Subject.Length;
+        foreach (var parent in fact.Parents) chars += parent.Length;
+        foreach (var (key, value) in fact.Trailers) chars += key.Length + value.Length;
+        var bytes = 256 + 2 * chars + 48L * (fact.Parents.Count + fact.Trailers.Count);
+        foreach (var file in fact.Files) bytes += 96 + 2L * (file.Path.Length + (file.OldPath?.Length ?? 0));
+        return bytes;
+    }
+
+    private static long EstimatedBytes(IReadOnlyList<string> shas)
+    {
+        var bytes = 64L;
+        foreach (var sha in shas) bytes += 32 + 2L * sha.Length;
+        return bytes;
+    }
+
+    private static long EstimatedBytes(GitDiffObjectManifest manifest)
+    {
+        var bytes = 512L + 2L * (manifest.ObjectId.Length + manifest.BaseSha.Length + manifest.HeadSha.Length);
+        foreach (var file in manifest.Files) bytes += 96 + 2L * (file.Path.Length + (file.OldPath?.Length ?? 0));
+        bytes += 32L * manifest.Members.Count;
+        return bytes;
+    }
+
+    private sealed record OpenWindowEntry(string? Head, IReadOnlyList<string> Shas);
+}
+
+/// <summary>
+/// Bounds of one <see cref="GitRepositoryFactCatalog"/> (AGT-4799). Byte
+/// figures are estimates of the retained objects; <see cref="SmallEntries"/>
+/// bounds abbreviations, store misses and missing SHAs by count.
+/// </summary>
+public sealed record GitFactCatalogLimits(
+    long CommitBytes,
+    long RangeBytes,
+    long ManifestBytes,
+    long MemoryObjectBytes,
+    int SmallEntries)
+{
+    public static GitFactCatalogLimits Default { get; } = new(
+        CommitBytes: 64L * 1024 * 1024,
+        RangeBytes: 16L * 1024 * 1024,
+        ManifestBytes: 16L * 1024 * 1024,
+        MemoryObjectBytes: 64L * 1024 * 1024,
+        SmallEntries: 16_384);
 }
 
 /// <summary>
@@ -218,7 +368,7 @@ public readonly record struct GitFactsLookup(bool Known, GitPublishedFacts? Fact
 /// work and answers <c>warming</c>; the producer's next run, a short debounce
 /// later, fills it.
 /// </summary>
-public sealed class GitCardFactReader
+public sealed class GitCardFactReader : AgentStudio.Diagnostics.IBoundedCacheOwner
 {
     private readonly ConcurrentDictionary<string, Slot> _repos = new(FileSystemPathComparer.Instance);
     private readonly GitFactStore? _store;
@@ -281,6 +431,19 @@ public sealed class GitCardFactReader
         return _store?.ReadDiffObjectPatches(objectId, path) ?? [];
     }
 
+    /// <summary>The bounded fact catalog of each published repository (AGT-4799 memory monitor).</summary>
+    public IEnumerable<AgentStudio.Diagnostics.BoundedCacheReading> BoundedCaches()
+    {
+        var seen = new HashSet<GitRepositoryFactCatalog>(ReferenceEqualityComparer.Instance);
+        foreach (var slot in _repos.Values)
+        {
+            if (Volatile.Read(ref slot.Facts) is not { } facts || !seen.Add(facts.Catalog)) continue;
+            foreach (var (cache, entries, bytes, limitBytes, limitEntries, onMiss) in facts.Catalog.Usage())
+                yield return new AgentStudio.Diagnostics.BoundedCacheReading(nameof(GitRepositoryFactCatalog),
+                    $"{facts.RepoId}:{cache}", entries, bytes, limitBytes, limitEntries, onMiss);
+        }
+    }
+
     internal void Register(string watchPath, string repoId, Action<IReadOnlyCollection<GitFactWork>> requestWork)
         => _repos[Normalize(watchPath)] = new Slot(repoId, requestWork);
 
@@ -298,11 +461,17 @@ public sealed class GitCardFactReader
         }
     }
 
-    /// <summary>Stores a diff object the producer built: in the store, else in memory.</summary>
-    internal void Store(GitRepositoryFactCatalog catalog, GitDiffObject diff)
+    /// <summary>Returns true after a durable write, or keeps the object in memory if the store is unavailable.</summary>
+    internal bool Store(GitRepositoryFactCatalog catalog, GitDiffObject diff)
     {
-        if (_store is { IsAvailable: true } && _store.WriteDiffObject(diff)) catalog.AddManifest(diff.Manifest);
-        else catalog.AddMemoryObject(diff);
+        if (_store is { IsAvailable: true } && _store.WriteDiffObject(diff))
+        {
+            catalog.AddManifest(diff.Manifest);
+            return true;
+        }
+
+        catalog.AddMemoryObject(diff);
+        return false;
     }
 
     private static string Normalize(string path) => AgentStudio.Tasks.TaskListGitProjectionCache.NormalizePath(path);

@@ -19,6 +19,24 @@ const makeEntry = (id: string, title: string, roleId: string, allowance: number)
   descriptor: { charter: `Review ${roleId} evidence.`, cadence: { report: 'P1D' }, budget: { tokensPerWeek: allowance }, attributes },
   activation: { personaId: id, roleId, state: 'active', descriptorRevision: '1', activationRevision: 1, attributes,
     allowance: { tokensPerWeek: allowance }, history: [{ at: stamp, action: 'activate', state: 'active', descriptorRevision: '1' }] } });
+const qualityRole = {
+  ...makeEntry('quality-lead', 'Quality lead', 'quality-lead', 120),
+  source: 'catalogue',
+  descriptor: { ...makeEntry('quality-lead', 'Quality lead', 'quality-lead', 120).descriptor,
+    title: 'Quality lead', places: ['workspace', 'project'], maxPerPlace: 1 },
+  activation: null,
+};
+const qualityInstance = (placeId: string, placeName: string, allowance: number) => ({
+  ...makeEntry(`prs_${placeId.toLowerCase()}`, placeName, qualityRole.id, allowance).activation,
+  instanceId: `prs_${placeId.toLowerCase()}`,
+  place: { kind: 'project', id: placeId }, displayName: `Quality · ${placeName}`,
+  handle: `@quality-${placeName.toLowerCase()}`, descriptor: qualityRole.descriptor,
+});
+const qualityProjects = [
+  { ...project, displayName: 'AGT', shortCode: 'AGT' },
+  { ...project, id: 'PROJ-003', displayName: 'Website', shortCode: 'WEB' },
+  { ...project, id: 'PROJ-004', displayName: 'Tools', shortCode: 'TOOLS' },
+];
 const baseItem = { personaId: 'mira', roleId: 'security', createdAtUtc: stamp, impact: 4, urgency: 3, confidence: .8, floor: 0 };
 const initialItems = () => [
   { ...baseItem, id: 'item-critical', kind: 'finding', title: 'Backup gap', body: 'No scheduled off-host backup was found.',
@@ -154,9 +172,13 @@ const exportedHtml = existsSync(exportFixture) ? readFileSync(exportFixture, 'ut
 
 interface Fixture { releaseStop(): void; releaseDecision(): void; decisions: { itemId: string; outcome: string }[] }
 
-async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactivePersonas?: Set<string>; researchCatalogue?: boolean; reportIssues?: boolean; retiredPersona?: boolean; owner?: boolean; operator?: boolean } = {}): Promise<Fixture> {
+async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactivePersonas?: Set<string>; researchCatalogue?: boolean; reportIssues?: boolean; retiredPersona?: boolean; owner?: boolean; operator?: boolean; instanceTeam?: boolean } = {}): Promise<Fixture> {
   await page.route(url => url.pathname === '/healthz', route => route.fulfill({ status: 200, contentType: 'text/plain', body: 'Healthy' }));
-  let items = initialItems();
+  let instances = [qualityInstance('PROJ-002', 'AGT', 120), qualityInstance('PROJ-003', 'Website', 180)];
+  let items = options.instanceTeam ? [
+    { ...initialItems()[0], personaId: 'prs_proj-002', title: 'AGT review gap' },
+    { ...initialItems()[1], personaId: 'prs_proj-003', title: 'Website review gap' },
+  ] : initialItems();
   let ratings: { reportId: string; rating: string }[] = [];
   let releaseStop: (() => void) | undefined;
   let releaseDecision: (() => void) | undefined;
@@ -180,6 +202,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     const path = new URL(route.request().url()).pathname;
     const json = (body: unknown) => route.fulfill({ json: body });
     if (path === '/api/auth/iam/operator-agents') return json([]);
+    if (path === '/api/magazine/owner-notifications') return json({ notices: [] });
     if (path === '/api/v1/studio/auth/status') return json({ profile: 'local', bootstrapRequired: false, authenticated: true, user: options.owner ? { id: 'owner', role: 'owner', displayName: 'Studio Owner' } : null });
     if (path === '/api/v1/management/remote-hosts' || path === '/api/deploy/run-hosts' || path.startsWith('/api/bus/')) return json([]);
     if (/\/api\/(tags|clients|watch-paths)\/?$/.test(path) || /\/api\/(?:tasks|jobs)$/.test(path)) return json([]);
@@ -194,7 +217,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
         codingAllowed: true, hostingAllowed: true, limited: false } });
     return json({});
   });
-  const projects = options.researchCatalogue ? [project, { ...project, id: 'PROJ-003', displayName: 'Operations',
+  const projects = options.instanceTeam ? qualityProjects : options.researchCatalogue ? [project, { ...project, id: 'PROJ-003', displayName: 'Operations',
     shortCode: 'OPS', storageLocation: '/tmp/operations-project' }] : [project];
   await page.route(url => ['/api/v1/workspaces', '/api/workspaces'].includes(url.pathname),
     route => route.fulfill({ json: [{ ...workspace, projects }, ...(options.reportIssues ? [secondWorkspace] : [])] }));
@@ -204,6 +227,11 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
   security.descriptor.charter = 'Find security weaknesses in what the team builds: code, dependencies, permissions, '
     + 'review security findings and injection paths in prompts and tools. Report each weakness with evidence and a fix proposal. '
     + 'Never exploit a weakness, read a secret value or change a permission yourself.';
+  if (options.instanceTeam) {
+    await page.route('**/api/admin/instructions/personas/quality-lead', route => route.fulfill({
+      json: { personaId: 'quality-lead', title: 'Quality lead', owned: [], reads: [], history: { state: 'ready', refreshedAt: null, reason: null, releasesKnown: true } },
+    }));
+  }
   await page.route('**/api/workspaces/ws-demo/personas**', (route: Route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/issues/weekly-2026-11-09/export')) return route.fulfill({ contentType: 'text/html', body: exportedHtml });
@@ -246,6 +274,18 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
             medianResponseHours: null, p90ResponseHours: null,
             punctuality: { numerator: 0, denominator: 5, percent: 0 }, calibration: null, misses: 2,
             tooFewDecisions: false }] } });
+    if (options.instanceTeam && path.endsWith('/instances') && route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toEqual({ roleId: qualityRole.id, place: { kind: 'project', id: 'PROJ-004' } });
+      const instance = qualityInstance('PROJ-004', 'Tools', 120);
+      instances = [...instances, instance];
+      return route.fulfill({ status: 201, json: instance });
+    }
+    if (options.instanceTeam && path.endsWith('/instances/prs_proj-003/identity')) {
+      const identity = route.request().postDataJSON();
+      expect(identity).toEqual({ displayName: 'Quality · Website delivery', handle: '@quality-website' });
+      instances = instances.map(instance => instance.instanceId === 'prs_proj-003' ? { ...instance, ...identity } : instance);
+      return route.fulfill({ json: instances[1] });
+    }
     if (path.endsWith('/attributes') && route.request().method() === 'PUT') return route.fulfill({ json: {} });
     if (path.endsWith('/reports/ratings')) return route.fulfill({ json: ratings });
     if (path.endsWith('/reports/r1/rating') && route.request().method() === 'POST') {
@@ -261,7 +301,8 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
         openItems: [{ itemId: 'prior', title: 'Prior finding', importance: 70 }], sourcesRead: [],
         sourcesMissing: ['cadence'], tokensUsed: 0, sessionsUsed: 0 },
       { id: 'r1', personaId: 'mira', publishedAtUtc: stamp, state: 'published', template: 'security-v1',
-        reason: 'completed', openItems: [{ itemId: 'item-critical', title: 'Backup gap', importance: 97,
+        reason: 'completed', goalReports: [{ projectId: project.id, key: 'AGT-G2', state: 'healthy', trend: 'steady' }],
+        openItems: [{ itemId: 'item-critical', title: 'Backup gap', importance: 97,
           body: 'No scheduled off-host backup was found.' }], sourcesRead: ['audit'], sourcesMissing: [],
         tokensUsed: 30, sessionsUsed: 1 },
     ] });
@@ -279,6 +320,8 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     if (path.endsWith('/stop-all')) return new Promise<void>(resolve => {
       releaseStop = () => { void route.fulfill({ status: options.failStop ? 500 : 200, json: options.failStop ? { error: 'test' } : {} }).then(resolve); };
     });
+    if (options.instanceTeam)
+      return route.fulfill({ json: { workspaceId: workspace.id, personas: [qualityRole], instances } });
     if (options.researchCatalogue) return route.fulfill({ json: { workspaceId: 'ws-demo', personas: [
       { ...security, source: 'catalogue', activation: null },
       ...(options.retiredPersona ? [{ ...makeEntry('retired', 'Retired officer', 'security', 100), source: 'catalogue',
@@ -292,7 +335,9 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
   });
   if (options.reportIssues) await stubReportIssues(page);
   await page.goto('/#/workspace/team', { waitUntil: 'domcontentloaded', timeout: 60_000 });
-  if (options.retiredPersona) {
+  if (options.instanceTeam) {
+    await expect(page.getByTestId('team-card-prs_proj-002')).toBeVisible({ timeout: 60_000 });
+  } else if (options.retiredPersona) {
     await expect(page.getByTestId('team-card-retired')).toBeVisible({ timeout: 60_000 });
   } else if (options.researchCatalogue || options.reportIssues) {
     await expect(page.getByText('No personas are active in this workspace.')).toBeVisible({ timeout: 60_000 });
@@ -564,6 +609,78 @@ for (const width of [1440, 390]) {
   }
 }
 
+test('Steering previews the scoped mandate and confirms with Owner verification', async ({ page }) => {
+  let verified = false;
+  let activated = false;
+  const entry = makeEntry('steering', 'Steering', 'steering', 25000);
+  await page.route('**/api/auth/status', route => route.fulfill({ json: {
+    profile: 'networked', bootstrapRequired: false, authenticated: true,
+    user: { id: 'owner', role: 'owner', hasFactor: true, hasPasskey: false, projects: [] },
+  } }));
+  await setup(page, { owner: true });
+  await page.route('**/api/workspaces/ws-demo/personas', route => route.fulfill({ json: {
+    workspaceId: workspace.id,
+    personas: [{ ...entry, source: 'catalogue', activation: activated ? { ...entry.activation, state: 'shadow' } : null }],
+  } }));
+  await page.route('**/personas/steering/activation-preview', route => route.fulfill({ json: {
+    workspaceId: workspace.id, projectName: project.displayName, confirmation: 'scope-confirmation',
+    scope: { projectId: project.id, repository: 'git.example.test/team/builds', area: 'build.gates',
+      allowedPaths: ['.agent-studio/project.yml', '.agent-studio/build/canary.sh'],
+      allowance: { tokensPerWeek: 25000, sessionsPerWeek: 1, proposalsPerWeek: 1, draftCardsPerWeek: 1, minutesPerSession: 15 },
+      descriptorRevision: '2026.12.1', roleRevision: '2026.12.1', grantRevision: '2026.12.1' },
+    evidence: [
+      { source: 'gate-stage-receipts', status: 'retained-stage-receipts', retainedCount: 3, latestAtUtc: stamp },
+      { source: 'verification-receipts', status: 'retained-green-receipts', retainedCount: 2, latestAtUtc: stamp },
+      { source: 'fleet-operator-cases', status: 'retained-cases', retainedCount: 4, latestAtUtc: stamp },
+      { source: 'reliability-reports', status: 'retained-reports', retainedCount: 1, latestAtUtc: stamp },
+    ],
+  } }));
+  await page.route('**/api/auth/step-up', route => {
+    expect(route.request().postDataJSON()).toEqual({ code: '123456' });
+    verified = true;
+    return route.fulfill({ status: 204 });
+  });
+  await page.route('**/personas/steering/activate', route => {
+    expect(route.request().postDataJSON()).toEqual({ steeringConfirmation: 'scope-confirmation' });
+    if (!verified) return route.fulfill({ status: 403, json: { error: 'step-up-required' } });
+    verified = false;
+    activated = true;
+    return route.fulfill({ json: {} });
+  });
+
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.getByTestId('team-activate').click();
+  await page.getByRole('button', { name: 'Preview Steering activation' }).click();
+  const preview = page.getByRole('region', { name: 'Steering activation preview' });
+  await expect(preview).toContainText('Demo Project (PROJ-002)');
+  await expect(preview).toContainText('.agent-studio/project.yml');
+  await expect(preview).toContainText('25,000 tokens');
+  await expect(preview).toContainText('3 receipts in the last seven UTC dates');
+  await expect(preview).toContainText('2 retained green receipts');
+  await expect(preview).toContainText('4 gate cases');
+  await expect(preview).toContainText('1 report linked to this project');
+  expect(activated).toBe(false);
+
+  mkdirSync(resultDir, { recursive: true });
+  for (const [width, height] of [[1440, 1000], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await preview.screenshot({ path: join(resultDir, `steering-preview-${width}-${theme}--mocked.png`) });
+    }
+  }
+
+  const confirm = preview.getByRole('button', { name: 'Confirm Steering activation' });
+  await confirm.click();
+  await expect(page.getByRole('alert')).toContainText('Verify again');
+  await page.getByLabel('Authenticator or recovery code').fill('123456');
+  await page.getByRole('button', { name: 'Verify code' }).click();
+  await expect(page.getByLabel('Authenticator or recovery code')).toHaveCount(0);
+  await confirm.click();
+  await expect(page.getByTestId('team-card-steering')).toContainText(/shadow/i);
+  expect(verified).toBe(false);
+});
+
 test('Owner verification for persona activation follows the server response', async ({ page }) => {
   const inactive = new Set(['mira', 'aster']);
   let verified = false;
@@ -592,8 +709,8 @@ test('Owner verification for persona activation follows the server response', as
     return route.fulfill({ status: 200, json: {} });
   });
   await page.getByTestId('team-activate').click();
-  const catalogue = page.getByTestId('team-page').locator('section').filter({ has: page.getByRole('heading', { name: 'Persona catalogue' }) });
-  const activate = catalogue.getByRole('button', { name: 'Activate', exact: true });
+  const catalogue = page.getByTestId('team-page').locator('section').filter({ has: page.getByRole('heading', { name: 'Agent role catalogue' }) });
+  const activate = catalogue.getByRole('button', { name: 'Activate in workspace', exact: true });
   await expect(catalogue.getByRole('button', { name: 'Use passkey' })).toHaveCount(0);
   await expect(catalogue.getByRole('button', { name: 'Verify code' })).toBeDisabled();
   await activate.first().click();
@@ -708,6 +825,32 @@ test('Ask opens the in-app chat for the persona', async ({ page }) => {
   await expect(page.getByTestId('orch-side-sheet')).toBeVisible();
 });
 
+test('persona page shows the next wake and its cause', async ({ page }) => {
+  mkdirSync(resultDir, { recursive: true });
+  await setup(page);
+  const atUtc = '2026-12-10T12:00:00Z';
+  let cause = 'base-rhythm';
+  await page.route('**/api/workspaces/*/personas/*/sheet', route =>
+    route.fulfill({ json: { nextWake: { atUtc, cause } } }));
+  for (const [value, label] of [['base-rhythm', 'Base rhythm'], ['self-set', 'Self-set'], ['alarm', 'Alarm']]) {
+    cause = value;
+    if (value !== 'base-rhythm') await page.getByRole('button', { name: '← Team', exact: true }).click();
+    await openPersona(page);
+    const wake = page.getByTestId('persona-next-wake');
+    await expect(wake).toContainText(label);
+    await expect(wake.locator('time')).toHaveAttribute('datetime', atUtc);
+    if (value === 'alarm') {
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const theme of ['light', 'dark'] as const) {
+          await setTheme(page, theme);
+          await page.getByTestId('persona-page').screenshot({ path: join(resultDir, `persona-next-wake-${theme}-${width}.png`) });
+        }
+      }
+    }
+  }
+});
+
 test('character sheet shows distinct time-window and revision statistics in both themes', async ({ page }) => {
   mkdirSync(resultDir, { recursive: true });
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -779,6 +922,7 @@ test('value panel links misses and outcomes; one report rating stays a count', a
   const completed = page.getByTestId('persona-report-r1');
   const refusal = page.getByTestId('persona-report-r0');
   await expect(completed).toContainText('Published report');
+  await expect(completed.getByRole('list', { name: 'Owned goals' })).toContainText('AGT-G2 · healthy · steady');
   await expect(completed).toContainText('Backup gap');
   await expect(completed).toContainText('No scheduled off-host backup was found.');
   await expect(completed).toContainText('Sources read: audit');
@@ -809,6 +953,46 @@ test('monthly issue review shows each persona and Owner suggestions', async ({ p
   await expect(review).toContainText('Mira · security');
   await expect(review.getByRole('link', { name: 'Credential incident' })).toHaveAttribute('href', '#/tasks/INC-1');
   await expect(review).toContainText('Suggestions require an Owner decision.');
+});
+
+test('groups project Personas by Agent role and opens each instance feed', async ({ page }) => {
+  mkdirSync(resultDir, { recursive: true });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await setup(page, { owner: true, instanceTeam: true });
+  const group = page.locator('[data-agent-role="quality-lead"]');
+  await expect(group.getByRole('heading', { name: 'Quality lead' })).toBeVisible();
+  await expect(group.getByRole('button', { name: 'Quality · AGT' })).toBeVisible();
+  await expect(group.getByRole('button', { name: 'Quality · Website' })).toBeVisible();
+  await expect(group.getByTestId('team-card-prs_proj-002')).toContainText('@quality-agt');
+  await expect(group.getByTestId('team-card-prs_proj-003')).toContainText('@quality-website');
+
+  for (const [size, width] of [['desktop', 1280], ['phone', 390]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      const fits = await group.evaluate(element => element.scrollWidth <= element.clientWidth);
+      expect(fits).toBe(true);
+      await group.screenshot({ path: join(resultDir, `persona-instances-${size}-${theme}.png`) });
+    }
+  }
+
+  await group.getByRole('button', { name: 'Quality · Website' }).click();
+  await expect(page.getByText('Website review gap')).toBeVisible();
+  await expect(page.getByText('AGT review gap')).toHaveCount(0);
+  await openTab(page, 'Charter');
+  await page.getByLabel('Display name', { exact: true }).fill('Quality · Website delivery');
+  await page.getByRole('button', { name: 'Save identity' }).click();
+  await expect(page.getByRole('heading', { name: 'Quality · Website delivery', exact: true })).toBeVisible();
+  await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
+
+  await page.getByRole('button', { name: '← Team' }).click();
+  await page.getByTestId('team-activate').click();
+  const projectPicker = page.getByRole('combobox', { name: 'Project', exact: true });
+  await expect(projectPicker.getByRole('option', { name: 'Tools' })).toHaveCount(1);
+  await expect(projectPicker.getByRole('option', { name: 'Website' })).toHaveCount(0);
+  await projectPicker.selectOption('PROJ-004');
+  await page.getByRole('button', { name: 'Create project Persona' }).click();
+  await expect(group.getByRole('button', { name: 'Quality · Tools' })).toBeVisible();
 });
 
 test('team and persona pages render in light and dark', async ({ page }) => {
@@ -1049,7 +1233,7 @@ for (const theme of ['light', 'dark'] as const) {
 
 async function openResearchCard(page: Page, options: { id: string; displayName: string }[]) {
   await page.route('**/personas/research-card-projects', route => route.fulfill({ json: options }));
-  await page.getByRole('button', { name: 'Persona catalogue' }).click();
+  await page.getByRole('button', { name: 'Agent roles' }).click();
   const action = page.getByRole('button', { name: 'Run as research card' });
   await expect(action).toHaveCount(1);
   await action.focus();
@@ -1188,4 +1372,127 @@ test('non-operator persona detail has no brief link', async ({ page }) => {
   await setup(page);
   await openPersona(page);
   await expect(page.getByTestId('operator-brief-open')).toHaveCount(0);
+});
+
+test('persona memory shows decisions and pages the log in both themes', async ({ page }) => {
+  mkdirSync(resultDir, { recursive: true });
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await setup(page, { owner: true, instanceTeam: true });
+  const instance = 'prs_proj-003';
+  const base = `**/api/workspaces/ws-demo/personas/instances/${instance}`;
+  await page.route(base + '/decisions', route => route.fulfill({ json: [
+    { id: 'pit_rejected', kind: 'draft-card', title: 'Add a second review checklist',
+      text: 'Create a separate checklist for frontend changes.', state: 'rejected', createdAtUtc: stamp,
+      ownerDecision: { outcome: 'rejected', reason: 'The existing review checklist covers frontend changes.',
+        actor: 'owner', atUtc: stamp }, links: ['card:WEB-14', 'dossier:WEB-6'] },
+    { id: 'pit_open', kind: 'decision-request', title: 'Choose the review evidence window',
+      text: 'Use the last ten merged cards for the next quality report.', state: 'open', createdAtUtc: stamp,
+      ownerDecision: null, links: ['card:WEB-14'] },
+  ] }));
+  const event = { atUtc: stamp, occurrenceKey: 'ws-demo|prs_proj-003|2026-12-09|1',
+    triggers: ['manual.run'], triggerRefs: ['run-now:request-86'],
+    model: 'gpt-5.3-codex', inputTokens: 620, outputTokens: 240, cacheReadTokens: 100, cacheWriteTokens: 0 };
+  await page.route(url => url.pathname.endsWith(`/instances/${instance}/log`), route => {
+    const before = new URL(route.request().url()).searchParams.get('before');
+    const entry = before === '2'
+      ? { sequence: 1, digest: 'c'.repeat(64), previousDigest: null,
+        event: { ...event, kind: 'run-start', state: 'claimed', sourceIds: ['card:WEB-14', 'dossier:WEB-6'],
+          outputIds: [], memoryWrites: [] } }
+      : { sequence: 2, digest: 'd'.repeat(64), previousDigest: 'c'.repeat(64),
+        event: { ...event, kind: 'run-end', state: 'completed', sourceIds: [],
+          outputIds: ['report:quality-website-12', 'pit_open'], memoryWrites: ['pit_open'] } };
+    return route.fulfill({ json: { entries: [entry], nextBefore: before ? null : 2 } });
+  });
+
+  await page.getByRole('button', { name: 'Quality · Website' }).click();
+  await expect(page.getByText('Website review gap')).toBeVisible();
+  for (const [size, width] of [['desktop', 1280], ['phone', 390]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await openTab(page, 'Decisions');
+      const decisions = page.getByRole('region', { name: 'Persona decisions' });
+      await expect(decisions.getByRole('heading')).toHaveText([
+        'Add a second review checklist', 'Choose the review evidence window',
+      ]);
+      await expect(decisions.getByText('The existing review checklist covers frontend changes.')).toBeVisible();
+      expect(await decisions.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await page.getByTestId('persona-page').screenshot({ path: join(resultDir, `persona-decisions-${size}-${theme}.png`) });
+      await openTab(page, 'Log');
+      const log = page.getByRole('region', { name: 'Persona log' });
+      await expect(log.getByRole('heading')).toHaveText('Run end');
+      await expect(log.getByText('report:quality-website-12, pit_open')).toBeVisible();
+      await log.getByText('Chain details').click();
+      expect(await log.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await page.getByTestId('persona-page').screenshot({ path: join(resultDir, `persona-log-${size}-${theme}.png`) });
+      await log.getByRole('button', { name: 'Older entries' }).click();
+      await expect(log.getByRole('heading')).toHaveText('Run start');
+      await expect(log.getByText('card:WEB-14, dossier:WEB-6')).toBeVisible();
+      await log.getByRole('button', { name: 'Newest entries' }).click();
+      await expect(log.getByRole('heading')).toHaveText('Run end');
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
+test('owner can edit, draft a rule from, and delete a Persona note', async ({ page }) => {
+  mkdirSync(resultDir, { recursive: true });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await setup(page, { owner: true, instanceTeam: true });
+  const base = '**/api/workspaces/ws-demo/personas/instances/prs_proj-003/notes';
+  let row = {
+    note: {
+      id: 'N-12', kind: 'owner-preference', source: 'owner', created: '2026-12-09',
+      expires: null, areas: ['review.evidence'], text: 'Keep evidence summaries short and link the verification result.',
+    },
+    revision: 'original', useCount: 6, lastUsedAtUtc: stamp,
+  };
+  let deleted = false;
+  await page.route(base, route => route.fulfill({ json: deleted ? [] : [row] }));
+  await page.route(base + '/N-12*', async route => {
+    if (route.request().method() === 'PUT') {
+      const { revision, text }: { revision: string; text: string } = route.request().postDataJSON();
+      expect(revision).toBe('original');
+      row = { ...row, revision: 'updated', note: { ...row.note, text } };
+    } else {
+      expect(route.request().method()).toBe('DELETE');
+      expect(new URL(route.request().url()).searchParams.get('revision')).toBe('updated');
+      deleted = true;
+    }
+    await route.fulfill({ status: 204 });
+  });
+  await page.route(base + '/N-12/propose-rule', route => {
+    expect(route.request().postDataJSON()).toEqual({ revision: 'updated' });
+    return route.fulfill({ json: { id: 'evidence-summary', taskKey: 'WEB-38' } });
+  });
+
+  await page.getByRole('button', { name: 'Quality · Website' }).click();
+  await openTab(page, 'Memory');
+  const memory = page.getByRole('region', { name: 'Persona notes' });
+  await expect(memory.getByText('Owner preference')).toBeVisible();
+  await expect(memory.getByText(row.note.text)).toBeVisible();
+  await expect(memory.getByText('6', { exact: true })).toBeVisible();
+  await memory.getByRole('button', { name: 'Edit', exact: true }).click();
+  await memory.getByRole('textbox', { name: 'Note', exact: true }).fill('Link the original verification result in each evidence summary.');
+  await memory.getByRole('button', { name: 'Save note' }).click();
+  await expect(memory.getByRole('status')).toContainText('Edit queued');
+  await expect(memory.getByText(row.note.text)).toBeVisible();
+
+  for (const [size, width] of [['desktop', 1280], ['phone', 390]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      expect(await memory.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await page.getByTestId('persona-page').screenshot({ path: join(resultDir, `persona-notes-${size}-${theme}.png`) });
+    }
+  }
+
+  await memory.getByRole('button', { name: 'Propose as project rule' }).click();
+  await expect(memory.getByRole('status')).toContainText('Draft card WEB-38 created');
+  await memory.getByRole('button', { name: 'Delete', exact: true }).click();
+  await memory.getByRole('button', { name: 'Delete note' }).click();
+  await expect(memory.getByText('No notes recorded.')).toBeVisible();
 });

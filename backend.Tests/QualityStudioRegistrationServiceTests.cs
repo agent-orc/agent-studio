@@ -6,6 +6,7 @@ using AgentStudio.Shared;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using AgentStudio.QualityStudio;
 
 namespace AgentStudio.Tests;
 

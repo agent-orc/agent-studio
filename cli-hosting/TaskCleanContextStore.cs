@@ -264,6 +264,8 @@ public static class TaskCleanContextStore
         bool runnerManaged = false)
     {
         var recipe = ResolveRecipe(cliType);
+        var omitNativeClaude = runnerManaged && recipe.CliType == "claude";
+        var nativeCredentials = recipe.LinkedSeedFiles;
         var normalizedTaskIdentity = NormalizeTaskIdentity(taskIdentity);
         var resolvedUserHome = userHome ?? ResolveUserHome();
         var root = ResolveRoot(resolvedUserHome, rootOverride);
@@ -287,6 +289,9 @@ public static class TaskCleanContextStore
 
         TaskCleanContextLease AcquireHome()
         {
+            // Claude replaces its credential inode during refresh. A task-local
+            // link would then hold a different, independently rotating login.
+            if (omitNativeClaude) recipe = recipe with { LinkedSeedFiles = [] };
             lock (Gate)
             {
                 if (!runnerManaged) Cleanup(root, now, retention ?? DefaultRetention, keepHome: home);
@@ -302,6 +307,9 @@ public static class TaskCleanContextStore
                     var existing = ReadMarker(home);
                     if (MarkerMatches(existing, recipe.CliType, taskIdentityHash))
                     {
+                        if (omitNativeClaude)
+                            foreach (var credential in nativeCredentials)
+                                File.Delete(Path.Combine(home, credential));
                         WriteMarker(home, existing! with { LastUsedAtUtc = now });
                         var relinked = RelinkSharedCredentials(recipe, resolvedUserHome, home);
                         return BuildLease(recipe, root, home, taskIdentityHash, reused: true, resolvedUserHome, relinked);

@@ -1,23 +1,37 @@
 import { submitBatch } from './batches.mjs';
 import fs from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { evaluateAcceptance } from './accept-policy.mjs';
 import { positiveInteger, required, usage } from './args.mjs';
-import { describeToken, inspectCredential, isTokenShaped } from './credential.mjs';
+import { credentialStatus, describeToken, inspectCredential, isTokenShaped } from './credential.mjs';
 import { ARTICLE_KINDS, MAX_BODY_BYTES, articlePath, parseArticle, parseSource, scopeOf, slugOf } from './magazine.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { OperationError, failure } from './studio.mjs';
-import { login } from './login.mjs';
+import { ROLE_BINDING_HINT, login } from './login.mjs';
 import { serveAgent } from './agent.mjs';
 import { watchDecisions } from './watch.mjs';
+import { hostCommands } from './hosts.mjs';
+import { cardCommands } from './card-ops.mjs';
 
 const enc = encodeURIComponent;
 const MAX_TEXT_BYTES = 256 * 1024;
 const LOG_KINDS = ['observed', 'decided', 'did', 'handoff'];
 const CONTINUE_MODES = ['continue', 'steer', 'extend'];
-const CLI_TYPES = ['claude', 'codex', 'copilot', 'gemini'];
+export const CLI_TYPES = ['claude', 'codex', 'copilot', 'gemini'];
 const PREFLIGHTS = ['restart', 'deploy'];
 // Acceptance is its own operation (OA-D5), and archiving stays with the Owner.
-const ACCEPTED_LANES = ['6-completed', '7-archive', '5-completed', 'completed', 'done', 'accepted', 'rejected', 'archived'];
+const ACCEPTED_LANES = ['6-completed', '5-completed', 'completed', 'done', 'accepted', 'rejected'];
+// AGT-4743: archiving is routine for the operator role; it needs a one-line reason.
+const ARCHIVE_LANES = ['7-archive', 'archive', 'archived'];
+const ARCHIVE_REASON = { min: 8, max: 500 };
+
+function archiveReason(options) {
+  const reason = options.reason === undefined ? undefined : checkedText(options.reason, 'reason').trim();
+  if (!reason || reason.length < ARCHIVE_REASON.min || reason.length > ARCHIVE_REASON.max || /[\r\n]/.test(reason))
+    throw usage('archive-reason-required',
+      `Archiving needs --reason with one line of ${ARCHIVE_REASON.min} to ${ARCHIVE_REASON.max} characters; Studio records it on the card and in the operator log.`);
+  return reason;
+}
 
 /** Routes an operator credential never calls; Studio refuses them (security overview). */
 const REFUSED_ROUTES = [
@@ -28,16 +42,26 @@ const REFUSED_ROUTES = [
   'installation-wide settings writes',
 ];
 
-/** What stays with the Owner (Dossier "What stays with the owner", security model). */
+/** What stays with the Owner (Dossier "What stays with the owner", security model; Owner decision 06.12.2026). */
 const OWNER_KEEPS = [
   'credentials: CLI logins, provider keys, GitHub App, SSH keys, secret values',
   'consent clicks: device-code and OAuth approvals, provider terms',
-  'installation-wide settings: access, roles, tokens, grants, operation catalogue, retention',
-  'the second factor: step-up, T2 approvals, break-glass, kill switch',
+  'installation-wide settings: access, roles, tokens, confirmation levels, retention',
+  'confirmations: operations at level click or second-factor, break-glass, kill switch',
   'product decisions: decision cards, Dossier acceptance, cards whose evidence is not green',
 ];
 
-function readText(file, flag, maxBytes = MAX_TEXT_BYTES) {
+/** Where the Owner changes what an operation asks (AGT-4747). */
+const LEVEL_SWITCH = 'Settings > Access > Confirmation levels';
+
+/** The operations that wait for the Owner, by level, from GET /api/operator/access. */
+function askedOperations(access) {
+  const levels = Array.isArray(access?.levels) ? access.levels : [];
+  return ['click', 'second-factor'].map(level => ({ level,
+    operations: levels.filter(entry => entry.level === level).map(entry => entry.operation) }));
+}
+
+export function readText(file, flag, maxBytes = MAX_TEXT_BYTES) {
   let text;
   try {
     if (fs.statSync(file).size > maxBytes) throw usage('text-file-too-large', `--${flag} is larger than ${Math.round(maxBytes / 1024)} KB.`);
@@ -49,8 +73,14 @@ function readText(file, flag, maxBytes = MAX_TEXT_BYTES) {
   return checkedText(text, flag);
 }
 
+/** Parses JSON read from a file option; invalid JSON is a usage error (exit 2), not a failure. */
+function jsonText(text, flag) {
+  try { return JSON.parse(text); }
+  catch { throw usage('invalid-json', `--${flag} must hold valid JSON.`); }
+}
+
 /** Text studio-op sends is stored by Studio; a token-shaped value never leaves this machine. */
-function checkedText(text, flag) {
+export function checkedText(text, flag) {
   if (isTokenShaped(text))
     throw usage('token-in-content', `--${flag} contains a token-shaped value. Remove it; if it is a real token, ask the Owner to revoke it.`);
   return text;
@@ -65,9 +95,10 @@ function cardPath(card, rest = '') {
  * renews the card's attention lease and sends the revision it returned, so a
  * stale write is refused with 412 and an Owner action always wins.
  */
-export async function cardWrite(ctx, card, project, method, rest, body) {
+export async function cardWrite(ctx, card, project, method, rest, body, beforeWrite) {
   const query = { project };
   const attention = await ctx.client.request('POST', cardPath(card, '/attention'), { query });
+  await beforeWrite?.();
   return ctx.client.request(method, cardPath(card, rest), { query, body, headers: { 'If-Match': attention.revision } });
 }
 
@@ -79,20 +110,33 @@ const WARMING_DELAY_MS = 500;
  * `task-index-warming` without the card; that answer is never judged, the
  * read is repeated for a bounded time instead.
  */
-export async function readCard(ctx, card, project) {
+export async function readCard(ctx, card, project, { signal } = {}) {
   for (let attempt = 0; ; attempt++) {
-    const answer = await ctx.client.send('GET', cardPath(card), { query: { project } });
+    const answer = await ctx.client.send('GET', cardPath(card), { query: { project }, signal });
     if (answer.status === 202 && answer.body?.reason === 'task-index-warming') {
       if (attempt >= WARMING_RETRIES)
         throw new OperationError('task-index-warming', `Studio is still indexing cards; ${card} could not be read yet.`,
           { exitCode: EXIT.CONFLICT });
-      await new Promise(resolve => setTimeout(resolve, WARMING_DELAY_MS));
+      await delay(WARMING_DELAY_MS, undefined, { signal });
       continue;
     }
     // The detail route wraps the card as `info` beside its prompt and history.
     if (answer.status >= 200 && answer.status < 300) return answer.body?.info ?? answer.body;
     throw failure('GET', cardPath(card), answer);
   }
+}
+
+/**
+ * The stable key of a card the create route just made. Studio answers
+ * `taskKey` beside the folder id; an older Studio answers `{id, routing}`
+ * only, so the key is read from the card detail by that id.
+ */
+export async function createdKey(ctx, answer, project) {
+  const key = answer?.taskKey ?? answer?.key;
+  if (key) return key;
+  if (!answer?.id) return null;
+  const card = await readCard(ctx, answer.id, project);
+  return card?.key ?? card?.taskKey ?? null;
 }
 
 export async function watchPathFor(ctx, project) {
@@ -123,7 +167,8 @@ export const COMMANDS = {
     summary: 'Run the memory-only session signer under this OS user (login starts it automatically).',
     anonymous: true,
     spec: {},
-    run: async ctx => {
+    run: async (ctx, positionals) => {
+      if (positionals.length) throw usage('unexpected-argument', 'agent takes no arguments.');
       const agent = await serveAgent(ctx.configDir);
       return { data: { endpoint: agent.endpoint, keyThumbprint: agent.thumbprint }, text: `Signer listening at ${agent.endpoint}. Login starts its own session signer.` };
     },
@@ -144,9 +189,8 @@ export const COMMANDS = {
     local: true,
     async run(ctx) {
       const info = inspectCredential(ctx.home, ctx.config);
-      const credential = { file: info.file, name: info.name, kind: info.kind, exists: info.exists,
-        mode: info.mode ?? null, ownerOnly: info.ownerOnly ?? null,
-        ...(ctx.credential ? describeToken(ctx.credential.token) : { prefix: null, id: null }) };
+      const credential = { ...credentialStatus(info),
+        ...(ctx.credential ? describeToken(ctx.credential.token) : { prefix: null, id: null }), origin: ctx.credential?.origin ?? null };
       const server = { url: ctx.url, reachable: false, authenticated: false, status: null, projects: [] };
       let exitCode = EXIT.OK;
       if (ctx.clientError) {
@@ -162,10 +206,20 @@ export const COMMANDS = {
           try { server.projects = await readableProjects(ctx); }
           catch (error) { server.projectsError = error.code; }
         } else {
-          exitCode = probe.status === 401 ? EXIT.CREDENTIAL : probe.status === 403 ? EXIT.FORBIDDEN : EXIT.FAILURE;
+          exitCode = probe.status === 401 ? EXIT.UNAUTHENTICATED : probe.status === 403 ? EXIT.FORBIDDEN : EXIT.FAILURE;
           server.error = probe.body?.error ?? `http-${probe.status}`;
+          // An operator session without a role binding signs every request and is still refused (AGT-4734).
+          if (probe.status === 403 && credential.prefix === 'oas') server.hint = ROLE_BINDING_HINT;
         }
       }
+      // AGT-4747: the role decides what is possible, the Owner's level what is asked.
+      let access = null;
+      if (server.authenticated && ctx.client) {
+        const answer = await ctx.client.send('GET', '/api/operator/access');
+        if (answer.status === 200) access = answer.body;
+        else server.accessError = answer.body?.error ?? `http-${answer.status}`;
+      }
+      const asked = askedOperations(access);
       let session = null;
       if (credential.prefix === 'oas' && ctx.client) {
         const response = await ctx.client.send('GET', '/api/auth/operator-session/status');
@@ -174,15 +228,26 @@ export const COMMANDS = {
       const bindingKind = session?.device?.bindingKind ?? 'unbound';
       const bindingLabel = bindingKind === 'tpm' || bindingKind === 'secure-enclave'
         ? `${bindingKind} (not yet verified on real hardware)` : bindingKind;
-      const data = { credential, server, session, refusedRoutes: REFUSED_ROUTES, ownerKeeps: OWNER_KEEPS,
-        securityModel: 'docs/security-model/index.html' };
+      const permissions = credential.ownerOnly === null ? 'permissions unknown'
+        : credential.ownerOnly ? 'owner-only' : 'accessible to others';
+      const fileStatus = credential.exists
+        ? [credential.mode && `mode ${credential.mode}`, permissions,
+          credential.ownedByUser === false && 'owned by another user'].filter(Boolean).join(', ')
+        : 'missing';
+      const data = { credential, server, session, access, asksOwner: asked, levelSwitch: access?.switch ?? LEVEL_SWITCH,
+        refusedRoutes: REFUSED_ROUTES, ownerKeeps: OWNER_KEEPS, securityModel: 'docs/security-model/index.html' };
       return { exitCode, ok: exitCode === EXIT.OK, data, text: lines(
         `Studio:      ${ctx.url}`,
-        `Credential:  ${credential.file} (${credential.exists ? `mode ${credential.mode}${credential.ownerOnly ? ', owner-only' : ', NOT owner-only'}` : 'missing'})`,
-        credential.prefix ? `Token:       ${credential.kind}, prefix ${credential.prefix}${credential.id ? `, id ${credential.id}` : ''}` : null,
+        `Credential:  ${credential.file} (${fileStatus})`,
+        credential.prefix ? `Token:       ${credential.kind}, prefix ${credential.prefix}${credential.id ? `, id ${credential.id}` : ''}, bound to ${credential.origin}` : null,
         session ? `Chosen end:  ${session.chosenEnd ?? 'until revoked'}\nIdle end:    ${session.idleEnd ?? 'none'}\nBinding:     ${bindingLabel}` : null,
         `Server:      ${server.authenticated ? 'authenticated' : `not authenticated (${server.error ?? server.status})`}`,
+        server.hint ? `Hint:        ${server.hint}` : null,
         server.projects.length ? `Projects:    ${server.projects.join(', ')}` : null,
+        access ? `Actor:       ${access.actor} (${access.kind})` : null,
+        access ? `Role:        ${(access.roles ?? []).map(role => `${role.role} (${role.project ?? role.scope})`).join(', ') || 'none'}` : null,
+        access ? asked.map(group => `Waits for the Owner at ${group.level}: ${group.operations.join(', ') || 'none'}`) : null,
+        access ? `Everything else your role allows runs at once (level free). The Owner changes levels at ${access.switch ?? LEVEL_SWITCH}.` : null,
         'Refused to operator credentials:', REFUSED_ROUTES.map(item => `  - ${item}`),
         'Stays with the Owner:', OWNER_KEEPS.map(item => `  - ${item}`),
         'Security model: docs/security-model/index.html') };
@@ -264,36 +329,67 @@ export const COMMANDS = {
   },
 
   move: {
-    summary: 'Move a card to another lane (not to the accepted lane; use accept).',
-    spec: { project: 'string', runIntent: 'string' },
+    summary: 'Move a card to another lane (not to the accepted lane; use accept). Archive needs --reason.',
+    spec: { project: 'string', runIntent: 'string', reason: 'string' },
     async run(ctx, positionals, options) {
       const card = card1(positionals);
-      const lane = positionals[1];
+      let lane = positionals[1];
       if (!lane) throw usage('missing-argument', 'Name the target lane, for example 2-ready.');
       if (ACCEPTED_LANES.includes(lane.toLowerCase()))
-        throw usage('use-accept', 'Acceptance is its own operation: run studio-op accept, which checks the evidence first. Archiving stays with the Owner.');
+        throw usage('use-accept', 'Acceptance is its own operation: run studio-op accept, which checks the evidence first.');
+      const archive = ARCHIVE_LANES.includes(lane.toLowerCase());
+      if (archive) lane = '7-archive';
       if (options.runIntent && !['revoke', 'steer'].includes(options.runIntent))
         throw usage('invalid-option', '--run-intent must be revoke or steer.');
+      const reason = archive ? archiveReason(options)
+        : options.reason !== undefined ? checkedText(options.reason, 'reason') : undefined;
       const answer = await cardWrite(ctx, card, options.project, 'POST', '/move',
-        { targetState: lane, runIntent: options.runIntent });
+        { targetState: lane, runIntent: options.runIntent, reason });
       return { data: { card, lane, answer }, text: `Moved ${card} to ${lane}.` };
     },
   },
 
   archive: {
-    summary: 'Submit archive overrides for Owner confirmation in Studio and wait for results.',
-    spec: { batch: 'string', project: 'string', source: 'string' },
+    summary: 'Archive cards without unintegrated delivery with --reason; --batch submits protected cards for the Owner.',
+    spec: { batch: 'string', project: 'string', source: 'string', reason: 'string', noWait: 'boolean' },
     async run(ctx, positionals, options) {
-      if (!options.batch || positionals.length) throw usage('batch-required', 'Use studio-op archive --batch <items.json>.');
-      return submitBatch(ctx, options, 'archive');
+      if (options.batch) {
+        if (positionals.length) throw usage('batch-required', 'Name cards with --reason, or use --batch <items.json>; not both.');
+        return submitBatch(ctx, options, 'archive');
+      }
+      if (positionals.length === 0)
+        throw usage('missing-argument', 'Name the cards, for example studio-op archive DEMO-12 DEMO-13 --reason "Never ran; superseded".');
+      if (positionals.length > 100) throw usage('invalid-option', 'Archive up to 100 cards per command.');
+      if (options.noWait) throw usage('invalid-option', '--no-wait applies to --batch only.');
+      const reason = archiveReason(options);
+      const results = [];
+      for (const card of positionals) {
+        try {
+          await cardWrite(ctx, card, options.project, 'POST', '/move', { targetState: '7-archive', reason });
+          results.push({ card, archived: true });
+        } catch (error) {
+          if (!(error instanceof OperationError)) throw error;
+          results.push({ card, archived: false, error: error.code, exitCode: error.exitCode,
+            message: error.body?.message ?? error.message, ownerRequested: error.body?.requested === true });
+        }
+      }
+      const refused = results.filter(result => !result.archived);
+      const text = lines(results.map(result => result.archived ? `${result.card}: archived`
+        : `${result.card}: ${result.error}: ${result.message}`),
+        refused.length === 0 ? `Archived ${results.length} of ${results.length} cards.`
+          : `Archived ${results.length - refused.length} of ${results.length} cards; ${refused.length} not archived.`);
+      // One refused card decides the exit code; the others are still archived and reported.
+      return { data: { reason, results }, text, ok: refused.length === 0,
+        exitCode: refused.length === 0 ? EXIT.OK : refused[0].exitCode ?? EXIT.FAILURE };
     },
   },
 
   accept: {
     summary: 'Accept a green card, or submit override items with --batch for Owner confirmation.',
-    spec: { project: 'string', reason: 'string', batch: 'string', source: 'string' },
+    spec: { project: 'string', reason: 'string', batch: 'string', source: 'string', noWait: 'boolean' },
     async run(ctx, positionals, options) {
       if (options.batch) return submitBatch(ctx, options, 'accept');
+      if (options.noWait) throw usage('invalid-option', '--no-wait applies to --batch only.');
       const card = card1(positionals);
       const subject = await readCard(ctx, card, options.project);
       // The dedicated route reads the review artifacts fresh, not the board's cached projection.
@@ -335,30 +431,6 @@ export const COMMANDS = {
     },
   },
 
-  create: {
-    summary: 'Create a card, in Ready with --ready.',
-    spec: { ready: 'boolean', project: 'string', title: 'string', promptFile: 'string', type: 'string', cli: 'string',
-      id: 'string' },
-    async run(ctx, _positionals, options) {
-      const project = required(options, 'project');
-      const title = checkedText(required(options, 'title'), 'title');
-      const prompt = options.promptFile ? readText(options.promptFile, 'prompt-file') : undefined;
-      if (options.type && !['bug', 'feature', 'chore'].includes(options.type))
-        throw usage('invalid-option', '--type must be bug, feature or chore.');
-      if (options.cli && !CLI_TYPES.includes(options.cli)) throw usage('invalid-option', `--cli must be ${CLI_TYPES.join(', ')}.`);
-      const target = await watchPathFor(ctx, project);
-      const answer = await ctx.client.request('POST', '/api/tasks/', { body: {
-        // The create route's `project` takes an id, short code or path, not a display
-        // name, so the card goes to the readable project's resolved watch path.
-        id: options.id, title, watchPath: target.path,
-        targetState: options.ready ? '2-ready' : '0-backlog', promptMarkdown: prompt, taskType: options.type ?? 'chore',
-        ...(options.cli ? { agent: options.cli, cliType: options.cli } : {}),
-        creationSource: 'operator-agent', createdBy: 'studio-op' } });
-      return { data: { project: target.name, lane: options.ready ? '2-ready' : '0-backlog', answer },
-        text: `Created ${answer?.taskKey ?? answer?.key ?? answer?.id ?? 'card'} in ${options.ready ? '2-ready' : '0-backlog'} of ${target.name}.` };
-    },
-  },
-
   title: {
     summary: "Repair a card's title.",
     spec: { project: 'string', title: 'string' },
@@ -372,11 +444,13 @@ export const COMMANDS = {
   },
 
   capacity: {
-    summary: 'Quota per CLI, active fallbacks, cards waiting on quota and routing pins.',
+    summary: 'Claim holds, quota per CLI, active fallbacks, cards waiting on quota and routing pins.',
     spec: {},
     async run(ctx) {
       const capacity = await ctx.client.request('GET', '/api/operator/capacity');
       return { data: capacity, text: lines(
+        (capacity.pressure?.hosts ?? []).filter(host => host.claimHold).map(({ executorId, claimHold }) =>
+          `claim hold ${executorId} ${claimHold.code} since ${claimHold.since ?? claimHold.observedAt}: ${claimHold.reason}`),
         (capacity.quota ?? []).map(item =>
           `quota ${item.cliType}: ${item.exhausted ? 'EXHAUSTED' : 'available'}${item.fresh ? '' : ' (cached, not fresh)'}`),
         (capacity.activeFallbacks ?? []).map(item =>
@@ -429,7 +503,7 @@ export const COMMANDS = {
   },
 
   routing: {
-    summary: 'Show central model selection, or change a review step model for every project in scope (set-step).',
+    summary: 'Show the central model selection policy, the short-step reserve and the routing pins.',
     spec: {},
     async run(ctx) {
       const policy = await ctx.client.send('GET', '/api/model-selection/policy');
@@ -460,20 +534,6 @@ export const COMMANDS = {
     },
   },
 
-  'routing set-step': {
-    summary: 'Preview an Owner-confirmed route change for one future review step.',
-    spec: { step: 'string', cli: 'string', model: 'string', thinking: 'string', pinMode: 'string',
-      pipelineType: 'string', project: 'string', host: 'string' },
-    async run(ctx, positionals, options) {
-      if (positionals.length) throw usage('unexpected-argument', 'routing set-step takes options only.');
-      return previewRoute(ctx, required(options, 'project'), {
-        kind: 'review-step', target: required(options, 'step'), pipelineType: options.pipelineType ?? 'task',
-        cli: required(options, 'cli'), model: options.model, thinking: options.thinking,
-        pin: options.pinMode ?? 'preference', host: required(options, 'host'),
-      });
-    },
-  },
-
   'routing receipt': {
     summary: 'Read a scoped route request and its review usage receipt.',
     spec: { project: 'string', attempt: 'string' },
@@ -489,7 +549,7 @@ export const COMMANDS = {
   },
 
   ...Object.fromEntries(['apply', 'extend', 'undo'].map(operation => [`routing ${operation}`, {
-    summary: `Request or redeem exact Owner approval to ${operation} a scoped route.`,
+    summary: `${operation[0].toUpperCase()}${operation.slice(1)} a scoped route; at level click or second-factor redeem the Owner's approval with --approval.`,
     spec: { project: 'string', approval: 'string', attempt: 'string' },
     async run(ctx, [id, ...rest], options) {
       if (!id || rest.length || (operation === 'extend') !== Boolean(options.attempt))
@@ -508,6 +568,38 @@ export const COMMANDS = {
     },
   }])),
 
+  // AGT-4760: only the Owner lifts a develop stop (level at least click, AGT-4747). Without --approval
+  // Studio opens an approval request and prints its link; repeat with --approval APPROVAL, or use --wait.
+  'post-merge lift-stop': {
+    summary: 'Ask the Owner to lift a develop stop caused by an environment fault (redeem with --approval).',
+    spec: { project: 'string', reason: 'string', run: 'string', approval: 'string' },
+    async run(ctx, positionals, options) {
+      if (positionals.length) throw usage('unexpected-argument', 'post-merge lift-stop takes options only.');
+      const project = required(options, 'project');
+      const reason = checkedText(required(options, 'reason'), 'reason');
+      const data = await ctx.client.request('POST',
+        `/api/projects/${enc(project)}/develop-check/lift-environment-stop`, {
+          body: { reason, runId: options.run ?? null },
+          headers: options.approval ? { 'X-Operator-Approval': options.approval } : undefined,
+        });
+      return { data, text: lines(
+        `Develop stop of ${project} lifted: run ${data.runId} marked as an environment fault (approved by ${data.approvedBy ?? 'the Owner'}).`,
+        'A fresh post-merge run of the current tip was requested on an eligible host.') };
+    },
+  },
+
+  'post-merge run-again': {
+    summary: 'Request a fresh post-merge run of the current develop tip, even when it has a receipt.',
+    spec: { project: 'string', reason: 'string' },
+    async run(ctx, positionals, options) {
+      if (positionals.length) throw usage('unexpected-argument', 'post-merge run-again takes options only.');
+      const project = required(options, 'project');
+      const reason = checkedText(required(options, 'reason'), 'reason');
+      const data = await ctx.client.request('POST', `/api/projects/${enc(project)}/develop-check/fresh-run`, { body: { reason } });
+      return { data, text: `Fresh post-merge run of ${project} requested on ${String(data.tipSha ?? '').slice(0, 12)}.` };
+    },
+  },
+
   preflight: {
     summary: 'Check before a restart or deploy: pending pushes, publishing flights, cards mid-commit.',
     spec: {},
@@ -522,14 +614,30 @@ export const COMMANDS = {
     },
   },
 
+  'deploy integration-switch-window': {
+    summary: 'Hold speculative integration admission through a coordinator switch and report active integration.',
+    spec: { until: 'string' },
+    async run(ctx, _positionals, options) {
+      const untilUtc = required(options, 'until', 'until');
+      if (!Number.isFinite(Date.parse(untilUtc))) throw usage('invalid-switch-window', 'Provide a UTC timestamp for --until.');
+      const path = '/api/operator/deploy/integration-switch-window';
+      const answer = await ctx.client.send('POST', path, { body: { untilUtc } });
+      if (answer.status === 404)
+        return { data: { supported: false }, text: 'This coordinator uses the existing deploy preflight.' };
+      if (answer.status < 200 || answer.status >= 300 || typeof answer.body?.gateBusy !== 'boolean')
+        throw failure('POST', path, answer);
+      return { data: { supported: true, gateBusy: answer.body.gateBusy },
+        text: answer.body.gateBusy ? 'Waiting for integration to settle.' : 'Integration has settled.' };
+    },
+  },
+
   'deploy plan': {
     summary: 'An ordered, expiring server-first deploy plan: drain, Task Server, readiness, Engine, hosts.',
     spec: { targetVersion: 'string', window: 'string', operatorRequest: 'string' },
     async run(ctx, _positionals, options) {
       const targetVersion = required(options, 'targetVersion', 'target-version');
       const windowMinutes = options.window ? positiveInteger(options.window, 'window', { min: 5, max: 120 }) : 30;
-      const operatorRequest = options.operatorRequest
-        ? JSON.parse(readText(options.operatorRequest, 'operator-request')) : undefined;
+      const operatorRequest = options.operatorRequest ? jsonText(readText(options.operatorRequest, 'operator-request'), 'operator-request') : undefined;
       const answer = await ctx.client.send('POST', '/api/operator/deploy/plan', {
         body: { targetVersion, windowMinutes, operatorRequest },
       });
@@ -545,42 +653,11 @@ export const COMMANDS = {
     },
   },
 
-  // AGT-3647: the deploy drain of one runner identity (host.drain / host.resume).
-  'host drain': {
-    summary: 'Stop one runner identity from claiming new runs and reviews; running work finishes.',
-    spec: {},
-    async run(ctx, positionals) {
-      const client = positionals[0];
-      if (!client) throw usage('missing-argument', 'Name the runner identity: studio-op host drain <client-id>.');
-      const answer = await ctx.client.request('POST', `/api/clients/${enc(client)}/drain`);
-      return { data: { clientId: client, draining: true, identity: answer },
-        text: `${client} drains: no new claims; running work finishes. Poll studio-op host status ${client}.` };
-    },
-  },
+  // AGT-3647 drain and resume; AGT-4781 hosts, host set, host reprobe and runner names.
+  ...hostCommands,
 
-  'host status': {
-    summary: 'Drain state of one runner identity and the leased attempts it still runs.',
-    spec: {},
-    async run(ctx, positionals) {
-      const client = positionals[0];
-      if (!client) throw usage('missing-argument', 'Name the runner identity: studio-op host status <client-id>.');
-      const status = await ctx.client.request('GET', `/api/clients/${enc(client)}/drain-status`);
-      return { data: status, text: lines(
-        `${client}: ${status.drained ? 'drained' : status.draining ? 'draining' : 'admitting'}`,
-        (status.running ?? []).map(item => `  running ${item.kind} ${item.taskKey} ${item.attemptId} since ${item.acquiredAt}`)) };
-    },
-  },
-
-  'host resume': {
-    summary: 'Lift the drain of one runner identity so it claims again.',
-    spec: {},
-    async run(ctx, positionals) {
-      const client = positionals[0];
-      if (!client) throw usage('missing-argument', 'Name the runner identity: studio-op host resume <client-id>.');
-      const answer = await ctx.client.request('POST', `/api/clients/${enc(client)}/resume`);
-      return { data: { clientId: client, admitting: true, identity: answer }, text: `${client} admits new claims again.` };
-    },
-  },
+  // AGT-4782: attempts, park, unpark, brief, delete and summary of one card.
+  ...cardCommands,
 
   log: {
     summary: 'Read the operator log of a project.',
@@ -670,5 +747,5 @@ export async function previewRoute(ctx, project, body) {
   return { data, text: lines(
     `Route request ${request.id} for ${request.target} expires at ${request.expiresAt}.`,
     `${request.route.cli}/${request.route.model}/${request.route.thinking} on ${request.host.name}`,
-    `Owner confirmation required. Apply digest ${data.applyDigest}.`) };
+    `Apply it with studio-op routing apply ${request.id} --project ${project} (free by default; the Owner may set route-request.apply to click). Apply digest ${data.applyDigest}.`) };
 }

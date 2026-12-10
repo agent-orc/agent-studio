@@ -1,0 +1,66 @@
+namespace AgentStudio.Docs;
+
+internal static class DocsRegistration
+{
+    internal static void AddDocs(
+        this IServiceCollection registrations,
+        bool underTestHost,
+        bool publicDemoExecutionProfile,
+        StartupServiceRegistrationOrder registrationOrder)
+    {
+        registrations.AddSingleton<DecisionRecordService>();
+        registrations.AddSingleton<AgentStudio.Docs.FileGenerationIndex>();
+
+        // Hosted wiki publication (AGT-2278): the deployment checkout advances to the
+        // accepted documentation revision through a supervised fetch + atomic
+        // promotion instead of a manual file copy. Registered BEFORE ProjectDocsService
+        // so the docs surface resolves reads against the published commit.
+        registrations.AddSingleton<WikiPublicationService>();
+        registrations.AddSingleton<ProjectDocsService>();
+        registrations.AddSingleton<WikiContentCache>();
+        // Warms the central wiki cache off the startup path and logs the periodic
+        // hit/miss/fill rollup. See WikiCacheWarmupService for why this must not block
+        // StartAsync.
+        registrationOrder.Add(1540, () => registrations.AddHostedService<WikiCacheWarmupService>());
+        // Scheduled publication trigger. Off unless WikiPublication:Enabled is set, so
+        // a local dev seat and the stable supervisor seat never fetch for the wiki.
+        registrationOrder.Add(1550, () => registrations.AddHostedService<WikiPublicationSyncService>());
+        // Lexical wiki search (BM25 in-memory index, lazily rebuilt on a docs
+        // fingerprint change) with the fail-open semantic query-expansion layer.
+        registrations.AddSingleton<WikiSearchService>();
+        registrations.AddSingleton<ProjectStyleGuideService>();
+        registrations.AddSingleton<WorkbenchCatalogueService>();
+        registrations.AddSingleton<DossierCardsService>();
+        registrations.AddSingleton<DossierItemReferenceService>();
+        registrations.AddSingleton<DossierMaintenanceService>();
+        registrations.AddSingleton<WorkbenchChangeNotifier>();
+        registrations.AddSingleton<IWorkbenchSpawnedCardCleanup, WorkbenchSpawnedCardCleanup>();
+        registrations.AddSingleton<WorkbenchDecisionService>();
+        registrations.AddSingleton<WorkbenchRevisionRoundService>();
+        registrations.AddSingleton<WorkbenchPromotionService>();
+        registrations.AddSingleton<WorkbenchReviewService>();
+        registrations.AddSingleton<WorkbenchTagService>();
+        // AGT-4768: goal objects in docs/goals/ and the Dossier goals[] link.
+        registrations.AddSingleton<AgentStudio.Goals.GoalService>();
+        registrations.AddSingleton<WorkbenchGoalService>();
+        registrations.AddSingleton<WorkbenchLifecycleService>();
+        registrations.AddSingleton<DocumentStateService>();
+        registrations.AddSingleton<DossierAuthoringService>();
+        registrations.AddSingleton<DocumentDecisionAcceptance>();
+        if (!underTestHost && !publicDemoExecutionProfile)
+            registrationOrder.Add(1560, () => registrations.AddHostedService(services => services.GetRequiredService<DocumentDecisionAcceptance>()));
+
+        // Wiki-grading maintenance run (AGT-2051): the maintenance-model default (its own
+        // config class in the CLI-management area), the companion sidecar writer, the
+        // grader seam (production = the one-shot CLI rail), and the run orchestrator.
+        registrations.AddSingleton<AgentStudio.Docs.WikiMaintenanceModelService>();
+        registrations.AddSingleton<AgentStudio.Docs.WikiAgentReadStore>();
+        registrations.AddSingleton<AgentStudio.Docs.WikiCompanionStore>();
+        registrations.AddSingleton<AgentStudio.Docs.WikiAgentReadService>();
+        registrations.AddSingleton<AgentStudio.Docs.IWikiPageGrader, AgentStudio.Docs.CliWikiPageGrader>();
+        registrations.AddSingleton<AgentStudio.Docs.WikiGradingService>();
+        registrations.AddSingleton<ProjectSteeringDocsService>();
+        registrations.AddSingleton<AgentDocsReadAnalyticsService>();
+        registrations.AddSingleton<ConceptDocsService>();
+    }
+}

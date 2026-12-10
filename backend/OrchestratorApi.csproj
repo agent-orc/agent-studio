@@ -15,6 +15,14 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Using Include="AgentStudio.Concept" />
+    <Using Include="AgentStudio.Gates" />
+    <Using Include="AgentStudio.Integration" />
+    <Using Include="AgentStudio.ModelRouting" />
+    <Using Include="AgentStudio.TaskServer.Contracts.RunnerWire" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.9" />
     <PackageReference Include="Microsoft.OpenApi" Version="2.10.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
@@ -33,6 +41,7 @@
     <ProjectReference Include="..\task-server\TaskServer.csproj" />
     <ProjectReference Include="..\contracts\Operations.Contracts\Operations.Contracts.csproj" />
     <ProjectReference Include="..\cli-hosting\AgentStudio.CliHosting.csproj" />
+    <ProjectReference Include="..\gate-slots\AgentStudio.GateSlots.csproj" />
     <ProjectReference Include="..\retention\AgentStudio.Retention.csproj" />
   </ItemGroup>
 
@@ -108,27 +117,21 @@
     <Using Include="Microsoft.Extensions.Logging" />
     <Using Include="Microsoft.Extensions.Configuration" />
     <Using Include="AgentStudio.AdHoc" />
-    <Using Include="AgentStudio.Admin" />
     <Using Include="AgentStudio.Analysis" />
-    <Using Include="AgentStudio.Areas" />
     <Using Include="AgentStudio.Bus" />
     <Using Include="AgentStudio.Cli" />
     <Using Include="AgentStudio.Clients" />
-    <Using Include="AgentStudio.Companion" />
     <Using Include="AgentStudio.Configuration" />
-    <Using Include="AgentStudio.Conversation" />
-    <Using Include="AgentStudio.DemoReplay" />
     <Using Include="AgentStudio.Design" />
     <Using Include="AgentStudio.Diagnostics" />
     <Using Include="AgentStudio.Docs" />
     <Using Include="AgentStudio.Drift" />
-    <Using Include="AgentStudio.GeneratedFiles" />
     <Using Include="AgentStudio.Git" />
     <Using Include="AgentStudio.Host" />
     <Using Include="AgentStudio.Management" />
     <Using Include="AgentStudio.Operator" />
     <Using Include="AgentStudio.Orchestrator" />
-    <Using Include="AgentStudio.Persistence" />
+    <Using Include="AgentStudio.Infrastructure.Persistence" />
     <Using Include="AgentStudio.Pipeline" />
     <Using Include="AgentStudio.ProjectChat" />
     <Using Include="AgentStudio.Projection" />
@@ -137,14 +140,16 @@
     <Using Include="AgentStudio.Prompts" />
     <Using Include="AgentStudio.Publishing" />
     <Using Include="AgentStudio.Registry" />
-    <Using Include="AgentStudio.RegressionRadar" />
+    <Using Include="AgentStudio.ProjectPreview" />
     <Using Include="AgentStudio.Review" />
     <Using Include="AgentStudio.Runner" />
+    <Using Include="AgentStudio.RunnerProtocol" />
     <Using Include="AgentStudio.Runtime" />
     <Using Include="AgentStudio.Secrets" />
     <Using Include="AgentStudio.Security" />
+    <Using Include="AgentStudio.SecurityReview" />
     <Using Include="AgentStudio.Shared" />
-    <Using Include="AgentStudio.State" />
+    <Using Include="AgentStudio.Infrastructure.State" />
     <Using Include="AgentStudio.Supervisor" />
     <Using Include="AgentStudio.TaskServer.Contracts.ExecutionAdmissionPath" Alias="ExecutionAdmissionPath" />
     <Using Include="AgentStudio.Tags" />
@@ -152,6 +157,7 @@
     <Using Include="AgentStudio.Tasks" />
     <Using Include="AgentStudio.TestRuns" />
     <Using Include="AgentStudio.Tokens" />
+    <Using Include="AgentStudio.Wiki" />
     <Using Include="AgentStudio.Watcher" />
   </ItemGroup>
 
@@ -159,15 +165,22 @@
     <Content Include="..\prompts\runtime\*.md" Link="prompts\runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\prompts\runtime\*.md.meta.json" Link="prompts\runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\build-manifest.json" Link="build-manifest.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\build-manifest.json')" />
+    <EmbeddedResource Include="Policies/prompt-rules/*.md"
+                      LogicalName="backend/Policies/prompt-rules/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\model-routing-policy.v1.json" />
     <EmbeddedResource Include="Policies\model-migration-catalog.v1.json" />
+    <!-- AGT-4761: the one map of Dossier kinds, states and board columns. -->
+    <EmbeddedResource Include="Policies\dossier-kinds.v1.json" LogicalName="Policies.dossier-kinds.v1.json" />
     <!-- Persona team PT-1: the built-in persona catalogue (backend/Policies/personas/<id>.persona.json). -->
     <EmbeddedResource Include="Policies\personas\line-guardian.*.v1.json" LogicalName="Policies.personas.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Policies\personas\steering.*.v1.json" LogicalName="Policies.personas.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\personas\dispatcher.*.v1.json" LogicalName="Policies.personas.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\personas\*.persona.json" LogicalName="Policies.personas.%(Filename)%(Extension)" />
-    <EmbeddedResource Include="..\docs\app\templates\article-document-v2.html"
-                      Link="Templates\article-document-v2.html"
-                      LogicalName="AgentStudio.Templates.ArticleDocumentV2" />
+    <!-- Instructions family (AGT-4787): owner personas of skills, agent docs and charters. -->
+    <EmbeddedResource Include="Policies\instructions\instruction-owners.v1.json" LogicalName="Policies.instructions.instruction-owners.v1.json" />
+    <EmbeddedResource Include="..\docs\app\templates\article-document-v3.html"
+                      Link="Templates\article-document-v3.html"
+                      LogicalName="AgentStudio.Templates.ArticleDocumentV3" />
     <EmbeddedResource Include="..\docs\studio-route-ownership\routes.json"
                       Link="Connector\routes.json"
                       LogicalName="AgentStudio.Connector.Routes" />
@@ -179,8 +192,5 @@
 
   <ItemGroup>
     <ProjectReference Include="../orchestration-decisions/Orchestration.Decisions.csproj" />
-  </ItemGroup>
-  <ItemGroup>
-    <Compile Include="../cli-hosting/HostSources/ModelInvocationOutbox.cs" Link="ModelCalls/ModelInvocationOutbox.cs" />
   </ItemGroup>
 </Project>

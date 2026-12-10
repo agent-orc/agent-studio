@@ -21,7 +21,7 @@ describe('Operator batch sheet', () => {
     const fixture = TestBed.createComponent(OperatorBatchSheetComponent);
     fixture.componentInstance.open(batch);
     fixture.detectChanges();
-    const inputs = [...document.querySelectorAll('[data-testid=operator-batch-sheet] input[type=checkbox]')] as HTMLInputElement[];
+    const inputs = [...document.querySelectorAll('[data-testid=operator-batch-sheet] .batch-sheet__items input[type=checkbox]')] as HTMLInputElement[];
     expect(inputs.map(input => input.checked)).toEqual([true, true, false]);
     expect(inputs[2].disabled).toBe(true);
     const link = document.querySelector('[data-testid=operator-batch-sheet] a') as HTMLAnchorElement;
@@ -35,6 +35,37 @@ describe('Operator batch sheet', () => {
     expect(window.location.hash).toBe('#/workspace/settings/access');
     expect(fixture.componentInstance.focused()).toBeNull();
     expect(fixture.componentInstance.selected().size).toBe(0);
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('selects all selectable items, names why an item cannot be selected, and shows the agent source text (AGT-4743)', () => {
+    const refusal = 'The operator agent ops console has no role binding for project Agent Studio. Add one in Settings > Access > Role bindings.';
+    const batch: OperatorBatch = { id: 'opb_dialog', actor: 'operator-agent:ops/session:s1', principalName: 'ops console',
+      class: 'cards.archive-override', instructionSource: 'unstated', instructionSourceText: 'Owner chat 06.12.2026: archive the stale cards',
+      expiresAt: '2026-12-06T22:00:00Z', state: 'pending',
+      items: [0, 1, 2].map(index => ({ index, title: `Card ${index}`, request: { card: `AGT-${index}`, project: 'Agent Studio',
+        targetLane: '7-archive', reason: 'Unintegrated delivery the Owner asked to drop' }, reservation: null,
+        refusal: index === 1 ? refusal : null, state: 'pending', resultReason: null })) };
+    const service = { batches: signal([batch]), busy: signal(false), error: signal(null),
+      load: vi.fn(() => Promise.resolve()), decide: vi.fn(async () => true) };
+    TestBed.configureTestingModule({ imports: [OperatorBatchSheetComponent], providers: [provideHttpClient(),
+      provideHttpClientTesting(), provideRouter([]), { provide: OperatorBatchesService, useValue: service }] });
+    const fixture = TestBed.createComponent(OperatorBatchSheetComponent);
+    fixture.componentInstance.open(batch);
+    fixture.componentInstance.toggle(0, false);
+    fixture.detectChanges();
+    const root = document.querySelector('[data-testid=operator-batch-sheet]')!;
+    expect(root.querySelector('[data-testid=operator-batch-source-text]')?.textContent).toContain('Owner chat 06.12.2026: archive the stale cards');
+    expect(root.querySelector('[data-testid=operator-batch-refusal]')?.textContent).toContain(refusal);
+    const all = root.querySelector('[data-testid=operator-batch-select-all]') as HTMLInputElement;
+    expect(all.checked).toBe(false);
+    all.click();
+    fixture.detectChanges();
+    expect([...fixture.componentInstance.selected()].sort()).toEqual([0, 2]);
+    expect(all.checked).toBe(true);
+    all.click();
+    expect(fixture.componentInstance.selected().size).toBe(0);
+    fixture.componentInstance.close();
     window.history.replaceState(null, '', '/');
   });
 });

@@ -1,6 +1,5 @@
 using System.Text.Json;
 using AgentStudio.Git;
-using AgentStudio.Docs;
 
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -45,8 +44,11 @@ public sealed class ConceptPipelineTests : IDisposable
         Assert.True(File.Exists(Path.Combine(directory, "workbench.json")));
         Assert.True(File.Exists(Path.Combine(directory, "index.html")));
         var html = File.ReadAllText(Path.Combine(directory, "index.html"));
-        Assert.Contains("data-article-template=\"v2\"", html);
+        Assert.Contains("data-article-template=\"v3\"", html);
         Assert.Contains("data-document-section=\"evidence\"", html);
+        Assert.Contains("<b>Sources</b> AGT-2358", html);
+        Assert.Matches(@"<time datetime=""\d{4}-\d{2}-\d{2}"">", html);
+        Assert.DoesNotContain("{{", html);
         Assert.Contains(DossierImplementationContract.SectionStartMarker, html);
         Assert.Contains(DossierImplementationContract.LogStartMarker, html);
         var descriptor = JsonSerializer.Deserialize<ConceptWorkbenchDescriptor>(
@@ -75,51 +77,101 @@ public sealed class ConceptPipelineTests : IDisposable
 
         Assert.Equal("ui", descriptor.Pattern);
         Assert.Contains("data-document-pattern=\"ui\"", html);
-        Assert.Contains("data-article-template=\"v2\"", html);
-        Assert.Contains("width: min(70ch", html);
+        Assert.Contains("data-article-template=\"v3\"", html);
+        Assert.Contains("--article-band: #2c50d0;", html);
+        Assert.Contains("class=\"figures\"", html);
+        Assert.Contains("class=\"jump\"", html);
+        Assert.Contains("main > section:nth-of-type(even)", html);
         Assert.Contains("[data-document-pattern=\"ui\"] .variant-grid", html);
         Assert.Contains("[data-document-pattern=\"concept\"] .evidence-class", html);
         Assert.Contains("data-article-example=\"evidence-figure\"", html);
+        Assert.Contains("data-article-example=\"decision\"", html);
         Assert.Contains("docs/operations/&lt;slug&gt;/assets/", html);
         Assert.Contains("figure-as-of", html);
-        Assert.Contains("AOW-W1", html);
+        Assert.Contains("article-document-v3-example.html", html);
+        Assert.DoesNotContain("<link", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("<script src", html, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("@import", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("@font-face", html, StringComparison.Ordinal);
     }
 
     [Fact]
     public void ArticleTemplate_TextInksMeetAaContrastInBothThemes()
     {
-        // AGT-3835: the light faint ink (#7c7a74) measured 4.18:1 on the paper.
+        // AGT-3835 set the 4.5:1 floor; AGT-4770 moved the tokens to light-dark() pairs.
         var html = ConceptWorkbenchContract.RenderHouseStyleIndex(new ConceptWorkbenchDescriptor
         {
             Title = "Contrast", Summary = "Contrast", Status = "active", Phase = "shaping",
         });
-        var darkStart = html.IndexOf("@media (prefers-color-scheme: dark)", StringComparison.Ordinal);
-        Assert.True(darkStart > 0);
+        var pairs = System.Text.RegularExpressions.Regex.Matches(
+                html, @"--article-([\w-]+):\s*light-dark\((#[0-9a-fA-F]{6}),\s*(#[0-9a-fA-F]{6})\);")
+            .ToDictionary(m => m.Groups[1].Value, m => (Light: m.Groups[2].Value, Dark: m.Groups[3].Value));
         var themes = new Dictionary<string, Dictionary<string, string>>
         {
-            ["light"] = ArticlePalette(html[..darkStart]),
-            ["dark"] = ArticlePalette(html[darkStart..html.IndexOf("* { box-sizing", darkStart, StringComparison.Ordinal)]),
+            ["light"] = pairs.ToDictionary(p => p.Key, p => p.Value.Light),
+            ["dark"] = pairs.ToDictionary(p => p.Key, p => p.Value.Dark),
         };
-        var pairs = new List<(string Fg, string Bg)>();
+        var checks = new List<(string Fg, string Bg)>();
         foreach (var ink in new[] { "ink", "muted", "faint" })
-            foreach (var surface in new[] { "paper", "surface", "surface-strong" })
-                pairs.Add((ink, surface));
+            foreach (var surface in new[] { "paper", "band-soft", "surface", "surface-strong" })
+                checks.Add((ink, surface));
         foreach (var status in new[] { "link", "good", "warn", "bad" })
-            pairs.AddRange([(status, "paper"), (status, "surface"), (status, status + "-soft")]);
+            checks.AddRange([(status, "paper"), (status, "band-soft"), (status, "surface"), (status, status + "-soft")]);
 
         var failures = new List<string>();
         foreach (var (theme, palette) in themes)
-            foreach (var (fg, bg) in pairs)
+            foreach (var (fg, bg) in checks)
             {
                 var ratio = ContrastRatio(palette[fg], palette[bg]);
                 if (ratio < 4.5) failures.Add($"{theme} {fg} on {bg}: {ratio:0.00}");
             }
+
+        // The header band is solid royal blue in both themes and carries white text.
+        var band = Token(html, "article-band");
+        foreach (var ink in new[] { "article-on-band", "article-on-band-muted" })
+            if (ContrastRatio(Token(html, ink), band) is var ratio && ratio < 4.5)
+                failures.Add($"{ink} on article-band: {ratio:0.00}");
+
+        // Counts printed inside stacked-bar segments use the paired ink.
+        for (var i = 1; i <= 8; i++)
+            if (ContrastRatio(Token(html, $"cat-{i}-ink"), Token(html, $"cat-{i}")) is var ratio && ratio < 4.5)
+                failures.Add($"cat-{i}-ink on cat-{i}: {ratio:0.00}");
         Assert.Empty(failures);
     }
 
-    private static Dictionary<string, string> ArticlePalette(string css) =>
-        System.Text.RegularExpressions.Regex.Matches(css, @"--article-([\w-]+):\s*(#[0-9a-fA-F]{6});")
-            .ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value);
+    [Fact]
+    public void ArticleTemplateExample_CarriesTheCanonicalBlocksVerbatim()
+    {
+        var templates = Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "docs", "app", "templates");
+        var template = File.ReadAllText(Path.Combine(templates, "article-document-v3.html"));
+        var example = File.ReadAllText(Path.Combine(templates, "article-document-v3-example.html"));
+
+        foreach (var pattern in new[]
+                 {
+                     @"<style data-article-template=""v3"">.*?</style>",
+                     @"<script data-article-template=""v3"">.*?</script>",
+                 })
+        {
+            var canonical = System.Text.RegularExpressions.Regex.Match(
+                template, pattern, System.Text.RegularExpressions.RegexOptions.Singleline);
+            Assert.True(canonical.Success, pattern);
+            Assert.Contains(canonical.Value, example);
+        }
+        foreach (var section in new[] { "alternatives", "recommendation", "evidence", "open-decisions" })
+            Assert.Contains($"data-document-section=\"{section}\"", example);
+        foreach (var component in new[]
+                 {
+                     "class=\"doc-band\"", "class=\"figures\"", "class=\"jump\"", "class=\"seg c1\"",
+                     "class=\"matrix\"", "class=\"num heat\"", "<svg class=\"diagram\"", "data-edge=",
+                     "data-decision-kind=\"single\"", "data-ref=",
+                 })
+            Assert.Contains(component, example);
+        Assert.Contains(DossierImplementationContract.LogStartMarker, example);
+        Assert.DoesNotContain("{{", example);
+    }
+
+    private static string Token(string css, string name) =>
+        System.Text.RegularExpressions.Regex.Match(css, $@"--{name}:\s*(#[0-9a-fA-F]{{6}});").Groups[1].Value;
 
     private static double ContrastRatio(string foreground, string background)
     {

@@ -1,0 +1,4 @@
+shared_file,name,declared_in_feature_areas,added_line
+backend/Shared/Lease/RunLeaseWireModels.cs,TaskSummary,Analysis,"string? TaskSummary = null,"
+backend/Shared/Models/OperatorActorScope.cs,ServiceAccount,Security,public string Actor => ApiToken ? TimelineActors.ServiceAccount(OperatorAgentId)
+backend/Shared/Models/PromptEnrichmentReport.cs,Decision,Runner,"string Decision, string Reason);"

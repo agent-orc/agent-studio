@@ -233,8 +233,7 @@ public sealed class PersonaManagerService
             if (!_security.ListStandingGrants(principal.AccountId).Any(g => g.Id == grantId
                 && g.RevokedAt is null && g.ExpiresAt > _time.GetUtcNow().UtcDateTime))
                 throw new PersonaManagerRefusal("manager-grant-required");
-            var activation = _activations.List(workspaceId).Personas
-                .FirstOrDefault(p => p.Id == personaId)?.Activation;
+            var activation = _activations.FindInstance(workspaceId, personaId);
             if (activation is null || activation.State != PersonaStates.Active)
                 throw new PersonaManagerRefusal("manager-not-active");
             PersonaManagerPolicy.RequireRole(activation.RoleId ?? activation.Descriptor.Id, operation);
@@ -247,8 +246,7 @@ public sealed class PersonaManagerService
                 {
                     var old = _items.Find(workspaceId, request.ItemId ?? "")
                         ?? throw new PersonaManagerRefusal("item-not-found");
-                    if (_activations.List(workspaceId).Personas.FirstOrDefault(p => p.Id == old.PersonaId)
-                        ?.Activation?.State == PersonaStates.Retired)
+                    if (_activations.FindByRecordKey(workspaceId, old.PersonaId)?.State == PersonaStates.Retired)
                         throw new PersonaManagerRefusal("persona-retired");
                     RequireItemScope(activation, old);
                     var next = _items.Adjust(workspaceId, old.Id, request.Adjustment ?? 0,
@@ -265,7 +263,7 @@ public sealed class PersonaManagerService
                         prior.Count(r => r.Operation == operation && r.Outcome == "applied" &&
                             r.AtUtc.Date == now.Date && r.Actor.StartsWith("persona:" + personaId + "/", StringComparison.Ordinal)));
                     var accepted = _proposals.Decide(workspaceId, item.Id,
-                        new PersonaItemDecision(PersonaProposalLifecycle.Accepted, request.Reason), now);
+                        new PersonaItemDecision(PersonaProposalLifecycle.Accepted, request.Reason), now, actor);
                     receipt = receipt with { PromotedTaskKey = accepted.PromotedTaskKey };
                     break;
                 }
@@ -317,10 +315,8 @@ public sealed class PersonaManagerService
                 }
                 case "persona.budget.rebalance":
                 {
-                    var source = _activations.List(workspaceId).Personas
-                        .FirstOrDefault(p => p.Id == request.FromPersonaId)?.Activation;
-                    var to = _activations.List(workspaceId).Personas
-                        .FirstOrDefault(p => p.Id == request.ToPersonaId)?.Activation;
+                    var source = _activations.FindInstance(workspaceId, request.FromPersonaId ?? "");
+                    var to = _activations.FindInstance(workspaceId, request.ToPersonaId ?? "");
                     if (source is null || to is null) throw new PersonaManagerRefusal("persona-not-active");
                     var weekStart = now.Date.AddDays(-(((int)now.DayOfWeek + 6) % 7));
                     var movedFrom = prior.Where(r => r.Operation == operation && r.Outcome == "applied"
@@ -332,15 +328,14 @@ public sealed class PersonaManagerService
                     PersonaManagerPolicy.RequireRebalance(request.Tokens ?? 0,
                         source.Allowance.TokensPerWeek + movedFrom,
                         to.Allowance.TokensPerWeek - movedTo, movedFrom, movedTo);
-                    _activations.Rebalance(workspaceId, source.PersonaId, to.PersonaId,
+                    _activations.Rebalance(workspaceId, source.InstanceId ?? source.PersonaId, to.InstanceId ?? to.PersonaId,
                         request.Tokens!.Value, actor, now);
                     break;
                 }
                 case "persona.pause":
                 {
                     var target = request.ToPersonaId ?? "";
-                    var targetActivation = _activations.List(workspaceId).Personas
-                        .FirstOrDefault(p => p.Id == target)?.Activation
+                    var targetActivation = _activations.FindInstance(workspaceId, target)
                         ?? throw new PersonaManagerRefusal("persona-not-active");
                     var targetRole = targetActivation.RoleId ?? targetActivation.Descriptor.Id;
                     if (target == personaId || targetRole is "chief-of-staff" or "budget-steward")
@@ -441,7 +436,7 @@ public sealed class PersonaManagerService
     private string? PathFor(string workspaceId)
     {
         if (_root is null) return null;
-        if (!PersonaDescriptorValidator.Slug().IsMatch(workspaceId))
+        if (!PersonaSlug.Pattern().IsMatch(workspaceId))
             throw new ArgumentException("Invalid workspace id.");
         return Path.Combine(_root, ".metadata", "persona-manager", workspaceId + ".json");
     }

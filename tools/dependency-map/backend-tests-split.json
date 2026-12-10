@@ -1,0 +1,87 @@
+{
+  // The cut of backend.Tests into area test projects (AGT-4750). Read by
+  // tools/dependency-map and scripts/split-backend-tests.py. Every area under
+  // backend/Features and every referenced project needs a project here, so a
+  // new area fails the plan loudly instead of landing anywhere.
+  "schemaVersion": 1,
+  "solution": "agent-taskboard.sln",
+  "testsRoot": "backend.Tests",
+  "projectName": "OrchestratorApi.{0}.Tests",
+  "threshold": 0.4,
+  "featureRoots": ["backend/Features/"],
+  "subAreaRoots": ["backend/Features/Pipeline/"],
+  "productionRoot": "backend/",
+  "genericAreas": ["Shared", "Host", "Policies", "Properties", "Persistence", "contracts", "testsupport"],
+  "projects": [
+    {
+      "name": "Pipeline",
+      "areas": ["Pipeline", "Pipeline.StepCost", "Pipeline.QualityAnalysis", "Concept", "ModelRouting", "Wiki", "Review", "TestRuns", "QualityStudio", "RegressionRadar", "Design"],
+      "why": "Pipeline steps, concept promotion, model routing, wiki steps and review verdicts."
+    },
+    {
+      "name": "Gates",
+      "areas": ["Gates", "Integration"],
+      "why": "Local and remote gates, test selection, BatchGate, integration queues and post-merge verification."
+    },
+    {
+      "name": "Runner",
+      "areas": ["Runner", "runner", "Supervisor", "AdHoc"],
+      "why": "Pickup, the CLI run loop, outcome policy and supervisor loops (the Runner domain), with the standalone runner's end-to-end tests."
+    },
+    {
+      "name": "Orchestration",
+      "areas": ["orchestration-decisions", "orchestrator-engine", "task-server", "Orchestrator", "Operator", "Dispatch", "Watcher", "Bus"],
+      "why": "Transition decisions, the Orchestrator Engine and Task Server adapters, dispatch, the AI operator and the watcher that feeds it."
+    },
+    {
+      "name": "Tasks",
+      "areas": ["Tasks", "TaskAccess", "Tags", "Areas", "State", "Search"],
+      "why": "Job folders, lanes, task API mutations, access, tags and board state (the Tasks domain)."
+    },
+    {
+      "name": "Projects",
+      "areas": ["Projects", "Git", "GitHubApp", "Registry", "Configuration", "Deploy", "Publishing", "ProjectGraph", "ExecutionPreparation", "GeneratedFiles", "Proposals"],
+      "why": "Managed repositories: project settings and registry, git and worktrees, deploy and publishing."
+    },
+    {
+      "name": "Operations",
+      "areas": ["Security", "Secrets", "Management", "Admin", "Clients", "Connector", "Diagnostics", "Readiness", "Runtime", "Telemetry", "HostSetup", "operations-server", "update-service", "retention"],
+      "why": "Running the Studio: security and secrets, management and backups, diagnostics, telemetry, readiness, connector and update service."
+    },
+    {
+      "name": "Agents",
+      "areas": ["Cli", "cli-hosting", "Personas", "Prompts", "Tokens", "Quota", "ProjectChat", "Conversation", "Projection", "Companion", "DemoReplay", "Docs", "Drift", "Magazine", "Analysis"],
+      "why": "Coding-agent CLIs, prompts, personas, model quota and tokens, conversations, and the docs and analyses agents read."
+    },
+    {
+      "name": "Cross",
+      "areas": ["Shared", "Host", "Policies", "Properties", "Persistence", "contracts", "testsupport"],
+      "fallback": true,
+      "why": "Tests of the shared kernel, host and contracts, and files without a main area at the threshold."
+    },
+    {
+      "name": "Guards",
+      "guards": true,
+      "why": "Architecture tests and every file with a Category=Guard test, so `agent-check guards` runs one backend project."
+    },
+    {
+      "name": "Support",
+      "support": true,
+      "why": "Test helpers and fixtures that files of several projects use; every other backend test project references it."
+    }
+  ],
+  // Module initializers and global usings apply to one assembly, so every
+  // backend test project compiles these files.
+  "shared": [
+    "backend.Tests/Module/BackendTestModule.cs",
+    "backend.Tests/Module/OrchestrationDecisionUsings.cs",
+    "backend.Tests/Module/TokenPricingAliases.cs"
+  ],
+  "pins": [
+    {
+      "path": "backend.Tests/Fixtures/TestHost/OrderOverrideTestCaseOrderer.cs",
+      "project": "Support",
+      "reason": "every test assembly names this orderer in its TestCaseOrderer attribute, so it must be in the assembly they all reference"
+    }
+  ]
+}

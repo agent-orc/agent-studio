@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 
 
 namespace AgentStudio.Clients;
@@ -119,11 +120,16 @@ public static class ClientEndpoints
         clients.MapGet("/{id}/drain-status", (
             string id,
             ClientIdentityStore store,
-            AgentStudio.Runner.AttemptAuthorityService authority) =>
+            AgentStudio.Review.AttemptAuthorityService authority,
+            AgentStudio.Review.V1ReviewExecutorRegistry registry,
+            TimeProvider clock) =>
         {
             var record = store.Find(id);
             if (record is null) return Results.NotFound(new { error = "client-not-found" });
-            return Results.Ok(ClientDrainStatus.From(record, authority.ListActiveAttemptsOfExecutor(id)));
+            return Results.Ok(ClientDrainStatus.From(record, authority.ListActiveAttemptsOfExecutor(id)) with
+            {
+                ClaimHold = registry.CurrentClaimHold(record.Id, clock.GetUtcNow().UtcDateTime),
+            });
         });
 
         // AGT-3852: the guided review host update records the switch start on
@@ -131,7 +137,7 @@ public static class ClientEndpoints
         clients.MapPost("/{id}/deploy-switch", (
             string id,
             ClientIdentityStore store,
-            AgentStudio.Runner.AttemptAuthorityService authority) =>
+            AgentStudio.Review.AttemptAuthorityService authority) =>
         {
             var record = store.Find(id);
             if (record is null) return Results.NotFound(new { error = "client-not-found" });
@@ -149,7 +155,7 @@ public static class ClientEndpoints
         clients.MapPost("/{id}/deploy-cancel", (
             string id,
             ClientIdentityStore store,
-            AgentStudio.Runner.AttemptAuthorityService authority) =>
+            AgentStudio.Review.AttemptAuthorityService authority) =>
         {
             var result = store.CancelDrainBeforeSwitch(id);
             if (result is null) return Results.NotFound(new { error = "client-not-found-retired-or-retiring" });
@@ -325,6 +331,8 @@ public static class ClientEndpoints
                     effectiveMaxParallelism = record.RunnerEffectiveMaxParallelism,
                     effectiveMaxParallelismAppliedAt = record.RunnerEffectiveMaxParallelismAppliedAt,
                     updatedAt = record.RunnerCapacityUpdatedAt,
+                    claimMaxLoadPerCore = record.RunnerClaimMaxLoadPerCore,
+                    claimMaxLoadPerCoreUpdatedAt = record.RunnerClaimMaxLoadPerCoreUpdatedAt,
                 });
         });
 
@@ -357,12 +365,66 @@ public static class ClientEndpoints
                     allowed = RunnerRampStrategies.All,
                 });
             }
+            var clearThreshold = request.ClearClaimMaxLoadPerCore == true;
+            if (clearThreshold && request.ClaimMaxLoadPerCore is not null)
+                return Results.BadRequest(new
+                {
+                    error = "invalid-claim-max-load-per-core",
+                    message = "Set claimMaxLoadPerCore or clearClaimMaxLoadPerCore, not both.",
+                });
+            if (request.ClaimMaxLoadPerCore is { } threshold && !AgentStudio.TaskServer.Contracts.ClaimLoadThresholds.IsValid(threshold))
+            {
+                return Results.BadRequest(new
+                {
+                    error = "invalid-claim-max-load-per-core",
+                    message = $"claimMaxLoadPerCore must be between {AgentStudio.TaskServer.Contracts.ClaimLoadThresholds.Minimum} and {AgentStudio.TaskServer.Contracts.ClaimLoadThresholds.Maximum}",
+                });
+            }
 
-            var updated = store.SetRunnerCapacity(
-                id, request.MaxParallelism, request.TargetLoadPercent, request.RampStrategy);
+            // AGT-4781: the threshold shares this route and its permission with
+            // the capacity targets, but a threshold-only change does not touch
+            // the capacity revision that capacity trials compare against.
+            var changesThreshold = clearThreshold || request.ClaimMaxLoadPerCore is not null;
+            var changesCapacity = request.MaxParallelism is not null || request.TargetLoadPercent is not null
+                || request.RampStrategy is not null || !changesThreshold;
+            ClientIdentity? updated = null;
+            if (changesCapacity)
+            {
+                updated = store.SetRunnerCapacity(
+                    id, request.MaxParallelism, request.TargetLoadPercent, request.RampStrategy);
+                if (updated is null) return Results.NotFound(new { error = "client-not-found-or-retired" });
+            }
+            if (changesThreshold)
+                updated = store.SetRunnerClaimMaxLoadPerCore(id, clearThreshold ? null : request.ClaimMaxLoadPerCore);
             return updated is null
                 ? Results.NotFound(new { error = "client-not-found-or-retired" })
                 : Results.Ok(ClientSummary.From(updated));
+        });
+
+        // AGT-4781: re-probe one capability of one runner identity from an
+        // operator credential. The management route of AGT-3840 lives on the
+        // Task Server plane, which bearer credentials never reach; this is the
+        // same registry request. The runner refreshes the probe when its next
+        // claim answer carries the request.
+        clients.MapPost("/{id}/capabilities/reprobe", (
+            string id,
+            AgentStudio.TaskServer.Contracts.CapabilityReprobeRequest? request,
+            AgentStudio.Review.V1ReviewExecutorRegistry registry) =>
+        {
+            var capability = request?.Capability?.Trim();
+            if (string.IsNullOrEmpty(capability) || capability.Length > 200 || capability.Any(char.IsWhiteSpace))
+                return Results.BadRequest(new { error = "invalid-capability", message = "Name one capability key." });
+            return registry.RequestReprobe(id, capability) switch
+            {
+                AgentStudio.Review.V1ReviewExecutorRegistry.ReprobeRequestResult.Queued =>
+                    Results.Accepted(value: new { runnerId = id, capability, requested = true }),
+                AgentStudio.Review.V1ReviewExecutorRegistry.ReprobeRequestResult.RunnerNotRegistered =>
+                    Results.NotFound(new { error = "runner-not-registered" }),
+                AgentStudio.Review.V1ReviewExecutorRegistry.ReprobeRequestResult.QueueFull =>
+                    Results.Json(new { error = "reprobe-queue-full" }, statusCode: 429),
+                _ => Results.BadRequest(new { error = "unknown-capability",
+                    message = $"{id} does not advertise or hold {capability}." }),
+            };
         });
 
         clients.MapPost("/{id}/runner-project-preflights/invalidate", (string id, ClientIdentityStore store) =>
@@ -497,7 +559,8 @@ public sealed record ClientDrainStatus(
     DateTime? DrainRequestedAt,
     int ReportedActiveSlots,
     IReadOnlyList<AgentStudio.Shared.ExecutorActiveAttempt> Running,
-    DateTime? SwitchStartedAt = null)
+    DateTime? SwitchStartedAt = null,
+    RunnerClaimHoldDto? ClaimHold = null)
 {
     public static ClientDrainStatus From(
         ClientIdentity record, IReadOnlyList<AgentStudio.Shared.ExecutorActiveAttempt> running)

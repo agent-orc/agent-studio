@@ -14,6 +14,7 @@ import { DeliveryClaimPanelComponent } from '../../../delivery-claim-panel/deliv
 import { ContinueRoundPanelComponent } from '../../../continue-round-panel/continue-round-panel.component';
 import { HumanReviewDecisionPanelComponent } from '../../../human-review-decision-panel/human-review-decision-panel.component';
 import { OffStableGradeNoticeComponent } from '../../../off-stable-grade-notice/off-stable-grade-notice.component';
+import { ArchiveRequestNoticeComponent } from '../../../archive-request-notice/archive-request-notice.component';
 import { ReviewerSession } from '../../../../../../services/reviewer-session.service';
 import { CopyableTaskKeyComponent } from '../../../../../../components/copyable-task-key/copyable-task-key.component';
 import { ConceptPromotionComponent } from '../../../../../../components/concept-promotion/concept-promotion.component';
@@ -61,6 +62,7 @@ function makeAttachmentId(): string {
     ContinueRoundPanelComponent,
     HumanReviewDecisionPanelComponent,
     OffStableGradeNoticeComponent,
+    ArchiveRequestNoticeComponent,
     CopyableTaskKeyComponent,
     TaskPromptPopoverComponent,
     DisclosureMarkerComponent,

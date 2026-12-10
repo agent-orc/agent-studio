@@ -31,14 +31,15 @@ public sealed class DispatchRecutDraftingTests : IDisposable
             new("p", "wave", [], [], [], false), plan, originals, new Dictionary<string, DispatchRecutText>(),
             new Dictionary<string, string>(), []);
     }
-    private DispatchRecutDrafting Drafter(PersonaSchedulingService ledger, Model model, PersonaActivationV1 a)
+    private DispatchRecutDrafting Drafter(PersonaSchedulingService ledger, Model model, PersonaActivationV1 a,
+        PersonaItemStore? items = null)
     {
         Directory.CreateDirectory(_root);
         File.WriteAllText(Path.Combine(_root, "workspace.json"), JsonSerializer.Serialize(
             new PersonaWorkspaceStateV1(1, "workspace", [a], []), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         var activations = new PersonaActivationStore(_root, new(), null!, _ => "workspace", _clock);
         return new(ledger, activations, new CliOneShotRegistry([model]), new ConfigurationBuilder().Build(),
-            _clock, NullLogger<DispatchRecutDrafting>.Instance);
+            _clock, NullLogger<DispatchRecutDrafting>.Instance, items ?? new PersonaItemStore((string?)null));
     }
 
     [Fact]
@@ -47,8 +48,19 @@ public sealed class DispatchRecutDraftingTests : IDisposable
         var a = Activation();
         var ledger = new PersonaSchedulingService((string?)null);
         var model = new Model();
-        var draft = await Drafter(ledger, model, a).DraftAsync(Receipt(), default);
+        var items = new PersonaItemStore((string?)null);
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var proposal = items.Upsert("workspace", a.PersonaId, "packer", "previous",
+            new(PersonaItemKinds.Proposal, "Split by folder", "Use one folder per card.", "p", [],
+                2, 2, .5, "folder-cuts"), 0, now);
+        items.RecordDecision("workspace", proposal.Id, "rejected", "Keep shared files together.", now, actor: "owner");
+        var draft = await Drafter(ledger, model, a, items).DraftAsync(Receipt(), default);
         Assert.Equal(1, model.Calls);
+        Assert.Contains("Keep shared files together.", model.Prompt);
+        var log = ledger.ReadLog("workspace", PersonaActivationStore.InstanceKey("workspace", a.PersonaId), null, 50);
+        Assert.Equal(["run-end", "run-start"], log.Entries.Select(row => row.Event.Kind));
+        Assert.Equal(["package:0"], log.Entries[0].Event.OutputIds);
+        Assert.Contains(proposal.Id, log.Entries[1].Event.SourceIds);
         Assert.False(draft["package:0"].Stub);
         Assert.Equal("Shared fix", draft["package:0"].Title);
         Assert.Contains("Acceptance criteria for A", draft["package:0"].Prompt);
@@ -90,9 +102,11 @@ public sealed class DispatchRecutDraftingTests : IDisposable
     {
         public string CliType => "claude";
         public int Calls { get; private set; }
+        public string Prompt { get; private set; } = "";
         public Task<CliOneShotResult> RunAsync(CliOneShotRequest request, CancellationToken ct = default)
         {
             Calls++;
+            Prompt = request.Prompt;
             // Exercise the real host argument admission, so the fake cannot accept
             // an option that would force every networked call into its fallback.
             HostOneShotIsolation.AddClaudeArguments(new List<string>(), request.Model, request.ExtraArgs);

@@ -260,7 +260,8 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
     }
 
     /// <summary>A delivery the lane integrated through its own gate route, with its executed green gate receipt.</summary>
-    private void SeedLaneIntegration(Stack stack, string id)
+    private void SeedLaneIntegration(Stack stack, string id, string? executor = null,
+        GateVerdictSource source = GateVerdictSource.Executed)
     {
         var sha = SeedGateEnvironmentFailure(stack, id, 1, passedReview: false,
             failureCode: "merged", state: TaskStates.Completed, key: "AGT-4684");
@@ -270,6 +271,8 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             {
                 ExpectedSha = sha,
                 TestedSha = sha,
+                Executor = executor,
+                VerdictSource = source,
             });
         stack.Scanner.InvalidateCache();
     }
@@ -298,32 +301,106 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task CompletedRepairHoldsAndReplaysANewRunBudgetDelivery(bool alreadyParked)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task CompletedRepairHoldsAndReplaysANewRunBudgetDelivery(bool byOperator, bool alreadyParked)
     {
-        var stack = Build();
+        const string id = "returning-budget-fault";
+        const string hostName = "unidentified-gate-host";
+        const string fingerprint = "gate-environment:run-budget";
+        GateEnvironmentHostRepair? atExecution = null;
+        var stack = Build(onGateRun: () => atExecution = GateEnvironmentHostRepairs.Read(_watchPath, hostName, fingerprint));
         var repair = await ParkRunBudgetFailureAsync(stack);
         var original = stack.Scanner.FindJob("run-budget", _watchPath)!;
         TaskJsonFile.UpdateField(original.FolderPath, "state", TaskStates.Completed,
             NullLogger<GateEnvironmentRetryServiceTests>.Instance);
         CompleteRepair(stack, repair);
 
-        const string id = "returning-budget-fault";
         var delivery = SeedRunBudgetFailure(stack, id, "AGT-2816");
         var job = stack.Scanner.FindJob(id, _watchPath)!;
         if (alreadyParked)
             GateEnvironmentRetryReceipts.RecordParked(stack.Timeline, job.FolderPath, delivery, 3, "Legacy park.");
-        Assert.Equal(alreadyParked ? 0 : 1, (await stack.Retries.RunOnceAsync()).Parked);
+        var identity = $"AGT-2816:run-{id}:{delivery}";
+        Assert.DoesNotContain(identity, ReadHost(stack, job).HeldDeliveries);
 
-        var host = ReadHost(stack, job);
-        Assert.Contains($"AGT-2816:run-{id}:{delivery}", host.HeldDeliveries);
-        Assert.Contains(stack.Timeline.ReadAll(job.FolderPath),
-            entry => entry.Kind == TimelineEventKinds.IntegrationRecoveryQueued
-                && entry.Summary.Contains("the fault recurred", StringComparison.Ordinal));
-        var replay = await stack.Retries.RetryNowAsync(job);
-        Assert.True(replay.Integrated, replay.Reason);
+        if (byOperator)
+        {
+            var replay = await stack.Retries.RetryNowAsync(job);
+            Assert.True(replay.Integrated, replay.Reason);
+        }
+        else
+            Assert.Equal(1, (await stack.Retries.RunOnceAsync()).Retried);
+
         Assert.True(IsAncestor(delivery, "develop"));
+        Assert.NotNull(atExecution);
+        Assert.True(atExecution.Quarantined);
+        Assert.Contains(identity, atExecution.HeldDeliveries);
+        Assert.Contains(identity, atExecution.ReplayedDeliveries);
+        Assert.True(atExecution.ReplayReservations.ContainsKey(identity));
+        var released = GateEnvironmentHostRepairs.Read(_watchPath, hostName, fingerprint);
+        Assert.False(released.Quarantined);
+        Assert.Equal(0, released.AttemptsSpent);
+        Assert.Empty(released.ReplayReservations);
+        Assert.Equal(0, (await stack.Retries.RunOnceAsync()).Retried);
+        Assert.Equal(1, stack.Gate.Invocations);
+        Assert.Single(Receipts(stack, id));
+        Assert.Single(stack.Authority.GetTaskProjection("AGT-2816").ReviewAttempts);
+    }
+
+    [Theory]
+    [InlineData("same-host", true)]
+    [InlineData("claimed-host", true)]
+    [InlineData("pull-host", true)]
+    [InlineData("sharded-host", true)]
+    [InlineData("other-host", false)]
+    [InlineData("unknown-host", false)]
+    [InlineData("cache-hit", false)]
+    [InlineData("before-repair", false)]
+    [InlineData("shard-relocation", false)]
+    public async Task IndependentExecutedGateCanReleaseQuarantineWithoutAWaitingDelivery(string scenario, bool released)
+    {
+        const string hostName = "unidentified-gate-host";
+        const string fingerprint = "gate-environment:run-budget";
+        const string proofId = "independent-proof";
+        var stack = Build();
+        var repair = await ParkRunBudgetFailureAsync(stack);
+        var original = stack.Scanner.FindJob("run-budget", _watchPath)!;
+        TaskJsonFile.UpdateField(original.FolderPath, "state", TaskStates.Completed,
+            NullLogger<GateEnvironmentRetryServiceTests>.Instance);
+        var completedAt = new FakeTimeProvider().GetUtcNow().UtcDateTime;
+        CompleteRepair(stack, repair, completedAt);
+        var host = GateEnvironmentHostRepairs.Read(_watchPath, hostName, fingerprint);
+        Assert.True(host.Quarantined);
+        Assert.Empty(host.ReplayReservations);
+
+        var executor = scenario switch
+        {
+            "claimed-host" => $"gate:{hostName}/attempt#1",
+            "pull-host" => $"pull:{hostName}/run",
+            "sharded-host" => $"sharded:ssh:another-host/gate,ssh:{hostName}/gate",
+            "other-host" => "ssh:another-host/gate",
+            "unknown-host" => null,
+            _ => $"ssh:{hostName}/gate",
+        };
+        SeedLaneIntegration(stack, proofId, executor,
+            scenario == "cache-hit" ? GateVerdictSource.CacheHit : GateVerdictSource.Executed);
+        var proof = stack.Scanner.FindJob(proofId, _watchPath)!;
+        var receipt = Assert.Single(Directory.GetFiles(Path.Combine(proof.FolderPath, "post-steps"),
+            IntegrationGateJournal.PreDevelopBuildGateStep + "-*.log"));
+        File.SetLastWriteTimeUtc(receipt, completedAt.AddMinutes(scenario == "before-repair" ? -1 : 1));
+        if (scenario == "shard-relocation")
+            Assert.True(stack.Timeline.Append(proof.FolderPath, TimelineEventKinds.IntegrationRecoveryQueued,
+                TimelineActors.System, "Replay relocated to a shard host.",
+                details: new() { ["source"] = GateEnvironmentLaneRoute.ShardRelocationSource }));
+
+        var restarted = Build();
+        Assert.Equal(0, (await restarted.Retries.RunOnceAsync()).Retried);
+        var settled = GateEnvironmentHostRepairs.Read(_watchPath, hostName, fingerprint);
+        Assert.Equal(!released, settled.Quarantined);
+        Assert.Equal(released ? 0 : host.AttemptsSpent, settled.AttemptsSpent);
+        Assert.Equal(released ? host.RepairGeneration + 1 : host.RepairGeneration, settled.RepairGeneration);
+        Assert.Equal(0, restarted.Gate.Invocations);
     }
 
     [Fact]
@@ -434,8 +511,9 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         return stack.Retries.Evaluate(job, status, GateEnvironmentRetryOptions.Default).Host!;
     }
 
-    private static void CompleteRepair(Stack stack, TaskInfo repair)
+    private static void CompleteRepair(Stack stack, TaskInfo repair, DateTime? completedAt = null)
     {
+        TaskJsonFile.UpdateFieldOrThrow(repair.FolderPath, "enteredLaneAt", completedAt ?? new FakeTimeProvider().GetUtcNow().UtcDateTime);
         TaskJsonFile.UpdateField(repair.FolderPath, "state", TaskStates.Completed,
             NullLogger<GateEnvironmentRetryServiceTests>.Instance);
         stack.Scanner.InvalidateCache();
@@ -768,12 +846,46 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Admitted_pass_replays_with_only_the_journaled_settlement(bool byOperator)
+    {
+        const string id = "journal-only-admission";
+        var stack = Build();
+        var (delivery, decisionId) = await SeedRoutedFindingAsync(stack, id, "journal-only");
+        var job = stack.Scanner.FindJob(id, _watchPath)!;
+        Assert.False(File.Exists(RemoteDeliverySettlementStore.PathFor(job.FolderPath)));
+
+        if (byOperator)
+        {
+            using var factory = RetryEndpointFactory(stack);
+            using var client = CreateRetryEndpointClient(factory);
+            using var response = await client.PostAsync(
+                $"/api/tasks/{id}/integration/retry?watchPath={Uri.EscapeDataString(_watchPath)}", null);
+            response.EnsureSuccessStatusCode();
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("integrated", body.GetProperty("status").GetString());
+        }
+        else
+            Assert.Equal(1, (await stack.Retries.RunOnceAsync()).Retried);
+
+        Assert.True(IsAncestor(delivery, "develop"));
+        Assert.Equal(1, stack.Gate.Invocations);
+        var receipt = Assert.Single(Receipts(stack, id));
+        Assert.Equal(decisionId, receipt.Details!["admissionDecisionRunId"]);
+        Assert.Equal("AcceptAndIntegrate", receipt.Details["admissionDisposition"]);
+        Assert.Single(stack.Authority.GetTaskProjection(stack.TaskKey(id)).ReviewAttempts);
+    }
+
+    [Theory]
     [InlineData("blocking", "review-admission-refused")]
     [InlineData("changed-result", "review-admission-obsolete")]
     [InlineData("changed-target", "review-admission-obsolete")]
     [InlineData("newer-review", "review-admission-obsolete")]
     [InlineData("pending", "review-admission-pending")]
     [InlineData("missing-routing", "review-admission-follow-up-pending")]
+    [InlineData("missing-settlement", "review-admission-settlement-unavailable")]
+    [InlineData("missing-degraded-settlement", "review-admission-settlement-unavailable")]
     public async Task Both_retry_paths_refuse_an_admission_that_cannot_be_reused(string scenario, string code)
     {
         const string id = "refused-finding";
@@ -799,6 +911,11 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             Assert.Null(admission.FollowUpTaskKey);
         }
         Assert.NotEmpty(refusal.Reason);
+        if (code == "review-admission-settlement-unavailable")
+        {
+            Assert.Contains("decision admitted this delivery", refusal.Reason);
+            Assert.Contains("then retry integration", refusal.Reason);
+        }
         Assert.Empty(Receipts(stack, id));
         Assert.Equal(0, stack.Gate.Invocations);
         Assert.False(IsAncestor(delivery, "develop"));
@@ -836,6 +953,67 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
 
         Assert.Equal(GateEnvironmentRetryStatus.NotApplicable, result.Status);
         Assert.Equal(0, stack.Gate.Invocations);
+    }
+
+    /// <summary>
+    /// AGT-4802: a rolled-back rebase attribution write parks the passed
+    /// delivery in Escalated. Retry integration replays the same delivery with
+    /// the same review, for the typed park and for a park recorded before the
+    /// typed reason existed. A failed rollback still needs manual repair.
+    /// </summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task RetryNow_AfterARolledBackRebaseAttributionFailure_ReplaysTheParkedDelivery(
+        bool typedPark, bool rollbackFailed)
+    {
+        var stack = Build();
+        var reason = rollbackFailed
+            ? "Mechanical rebase attribution could not be persisted after 3 attempt(s) (commit-state-write-failed "
+              + "in task.json commits[]: IOException: sharing violation) and rollback failed (missing rollback anchor); "
+              + AcceptedIntegrationFailureCodes.RebaseAttributionManualRepair + "."
+            : "Mechanical rebase attribution could not be persisted after 3 attempt(s) (commit-state-write-failed "
+              + "in task.json commits[]: IOException: sharing violation); develop was rolled back and nothing was pushed.";
+        var delivery = SeedGateEnvironmentFailure(stack, "attribution", failedMinutesAgo: 1,
+            failureCode: AcceptedIntegrationFailureCodes.RebaseAttributionFailed,
+            state: TaskStates.Escalated, failureReason: reason);
+        var job = stack.Scanner.FindJob("attribution", _watchPath)!;
+        var status = stack.Integration.BuildLookup([job])[job.TaskKey];
+        Assert.Equal(AcceptedIntegrationFailureCodes.RebaseAttributionFailed, status.Failure?.Code);
+        Assert.Equal(!rollbackFailed, status.Failure?.ReplayAvailable);
+        var parkReason = RemoteDeliveryParkReason.ReplayableRebaseAttribution(reason);
+        Assert.Equal(rollbackFailed, parkReason is null);
+        ParkedBlockerMarker.Write(job.FolderPath, ParkedBlockerCatalog.Build(TaskStates.Escalated,
+            typedPark ? parkReason ?? reason : "The delivery could not be integrated: " + reason,
+            new DateTime(2026, 12, 7, 12, 40, 39, DateTimeKind.Utc), LaneChangeCauses.AcceptanceIntegrationFailed,
+            AcceptedIntegrationFailureCodes.RebaseAttributionFailed)!);
+        if (typedPark && !rollbackFailed)
+        {
+            var park = ParkedBlockerMarker.TryRead(job.FolderPath)!;
+            Assert.Equal(AcceptedIntegrationFailureCodes.RebaseAttributionFailed, park.BlockerType);
+            Assert.Contains("commit-state-write-failed in task.json commits[]: IOException", park.Reason);
+            Assert.Contains("Use Retry integration", park.Reason);
+        }
+        var reviews = stack.Authority.GetTaskProjection(job.Key ?? job.TaskKey).ReviewAttempts.Count;
+
+        var result = await stack.Retries.RetryNowAsync(job);
+
+        if (rollbackFailed)
+        {
+            Assert.Equal(GateEnvironmentRetryStatus.NotApplicable, result.Status);
+            Assert.NotEqual(GateEnvironmentRetryReasons.HumanHold, result.Code);
+            Assert.False(IsAncestor(delivery, "develop"));
+            return;
+        }
+        Assert.Equal(GateEnvironmentRetryStatus.Replayed, result.Status);
+        Assert.Equal(delivery, result.DeliverySha);
+        Assert.True(result.Outcome!.Value.IsSuccessfulIntegration());
+        Assert.True(IsAncestor(delivery, "develop"));
+        Assert.Equal(reviews, stack.Authority.GetTaskProjection(job.Key ?? job.TaskKey).ReviewAttempts.Count);
+        var receipt = Assert.Single(Receipts(stack, "attribution"));
+        Assert.Contains($"[{AcceptedIntegrationFailureCodes.RebaseAttributionFailed}]", receipt.Summary);
+        Assert.Contains("commit-state-write-failed", receipt.Summary);
     }
 
     [Theory]
@@ -1070,6 +1248,24 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Assert.NotNull(ledger.LastAttemptAt);
     }
 
+    [Fact]
+    public void Receipts_of_a_resume_after_another_deliverys_handoff_hold_spend_no_rung()
+    {
+        var stack = Build();
+        var folder = Path.Combine(_watchPath, TaskStates.AutoReview, "ledger-handoff-hold");
+        Directory.CreateDirectory(folder);
+        var delivery = new string('b', 40);
+        for (var hold = 0; hold < 4; hold++)
+            GateEnvironmentRetryReceipts.RecordRetry(
+                stack.Timeline, folder, delivery, GateEnvironmentRetrySources.HandoffHold, 0, "handoff hold");
+
+        var ledger = GateEnvironmentRetryReceipts.Read(stack.Timeline, folder, delivery);
+
+        Assert.Equal(0, ledger.AttemptsSpent);
+        Assert.False(ledger.Parked);
+        Assert.NotNull(ledger.LastAttemptAt);
+    }
+
     private IReadOnlyList<TimelineEvent> Receipts(Stack stack, string id)
     {
         var job = stack.Scanner.FindJob(id, _watchPath);
@@ -1183,7 +1379,8 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         var resultRef = $"refs/heads/results/{id}";
         Git(_repo, "push", "-q", "origin", "develop", $"task/{id}:{resultRef}");
 
-        SeedPassedReview(stack, id, delivery, ReviewTerminalOutcome.ProductFailure);
+        var passed = scenario is "journal-only" or "missing-settlement";
+        SeedPassedReview(stack, id, delivery, passed ? ReviewTerminalOutcome.Pass : ReviewTerminalOutcome.ProductFailure);
         var projection = stack.Authority.GetTaskProjection(stack.TaskKey(id));
         var review = projection.CurrentReviewAttempt!;
         var subject = ReviewSubjectStore.Read(job.FolderPath)!;
@@ -1193,14 +1390,16 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             ImmutableResultRef = resultRef,
         });
 
-        var action = scenario == "blocking" ? TransitionAction.FindingRound : TransitionAction.DegradeWithFollowUp;
+        var action = passed ? TransitionAction.AcceptAndIntegrate
+            : scenario == "blocking" ? TransitionAction.FindingRound : TransitionAction.DegradeWithFollowUp;
         var decisionId = await SeedDecisionAsync(review, action, "Frozen review decision.", scenario == "pending");
-        if (scenario is not ("blocking" or "pending" or "missing-routing"))
+        if (action == TransitionAction.DegradeWithFollowUp && scenario is not ("pending" or "missing-routing"))
             Assert.True(stack.Timeline.Append(job.FolderPath, TimelineEventKinds.ReviewFollowUpRouted, TimelineActors.System,
                 "Review findings routed to follow-up AGT-4366.", decisionId,
                 details: new() { ["orchestrationRunId"] = decisionId, ["followUpTaskKey"] = "AGT-4366" }));
-        if (scenario != "blocking")
-            RemoteDeliverySettlementStore.Write(job.FolderPath, new RemoteDeliverySettlementRecord
+        if (scenario is not ("blocking" or "missing-settlement" or "missing-degraded-settlement"))
+        {
+            var settlement = new RemoteDeliverySettlementRecord
             {
                 TaskKey = review.TaskKey,
                 ReviewAttemptId = review.AttemptId,
@@ -1210,10 +1409,32 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
                 BuildTestGate = "Passed",
                 GateReason = "Frozen review decision.",
                 IntegrationBranch = scenario == "changed-target" ? "previous-target" : "develop",
-                Stage = scenario == "pending" ? RemoteDeliverySettlementStage.IntegrationPending
+                Stage = scenario is "pending" or "journal-only" ? RemoteDeliverySettlementStage.IntegrationPending
                     : RemoteDeliverySettlementStage.LaneSettled,
-                IntegrationOutcome = scenario == "pending" ? null : nameof(MergeIntoIntegrationOutcome.GateEnvironmentFailure),
-            });
+                IntegrationOutcome = scenario is "pending" or "journal-only"
+                    ? null : nameof(MergeIntoIntegrationOutcome.GateEnvironmentFailure),
+            };
+            if (scenario == "journal-only")
+            {
+                var accepted = Assert.Single(review.Reports);
+                var report = new Contract.ReviewReportRequest("reviewer", "instance", "lease", review.LastFence,
+                    accepted.IdempotencyKey, "Pass", null, "Passed review",
+                    new("repository", delivery, delivery, delivery, false, false, "workspace", "resources"),
+                    new("review-host", "reviewer", "instance", "Linux", "x64", "runtime", new Dictionary<string, string>(),
+                        new Dictionary<string, string>()), [], [], [], review.AuthorityEpoch);
+                RemoteReviewSettlementJournal.Write(job.FolderPath, new RemoteReviewSettlementEntry
+                {
+                    AttemptId = review.AttemptId,
+                    TaskKey = review.TaskKey,
+                    IdempotencyKey = accepted.IdempotencyKey,
+                    Report = report,
+                    ReportSha256 = RemoteReviewSettlementJournal.Hash(report),
+                    Delivery = settlement,
+                });
+            }
+            else
+                RemoteDeliverySettlementStore.Write(job.FolderPath, settlement);
+        }
         if (scenario == "changed-result")
         {
             Git(_repo, "checkout", "-q", $"task/{id}");
@@ -1325,12 +1546,64 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Assert.Equal(AttemptWriteStatus.Accepted, settled.Status);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("runtime-catalog-waiting")]
+    [InlineData("runtime-catalog-timeout")]
+    public async Task RetryIntegration_ReplaysCatalogRefusalUsingTheSameReview(string? verdict)
+    {
+        var origin = Path.Combine(_root, "origin.git");
+        Git(_root, "init", "--bare", "-b", "develop", origin);
+        Git(_repo, "remote", "add", "origin", origin);
+        Git(_repo, "push", "-u", "origin", "develop");
+        var stack = Build(catalogReplay: true);
+        const string id = "catalog-retry";
+        var sha = SeedGateEnvironmentFailure(stack, id, failedMinutesAgo: 3, state: TaskStates.AutoReview,
+            failureCode: AcceptedIntegrationFailureCodes.IntegrationPushBlocked,
+            failureReason: "Publication failed (runtime-compatibility-unavailable); the catalog has no release row.");
+        var card = stack.Scanner.FindJob(id, _watchPath)!;
+        var review = stack.Authority.GetTaskProjection(stack.TaskKey(id)).CurrentReviewAttempt!;
+        var subject = ReviewSubjectStore.Read(card.FolderPath)!;
+        Git(_repo, "push", "origin", "task/" + id);
+        ReviewSubjectStore.Write(card.FolderPath, subject with
+        {
+            RunAttemptId = review.SourceRunAttemptId,
+            ImmutableResultRef = "refs/heads/task/" + id,
+        });
+        if (verdict is not null)
+        {
+            stack.Pipeline.RecordStep(card.FolderPath, new PipelineStepExecution
+            {
+                StepId = PipelineCatalogue.MergeIntoDevelopPushStepId,
+                Kind = StepKind.Tool,
+                Status = verdict == "runtime-catalog-waiting" ? PipelineStepStatus.Pending : PipelineStepStatus.Failed,
+                Verdict = verdict,
+                Reason = "Waiting for the catalog.",
+                StartedAt = stack.Pipeline.Read(card.FolderPath)!.StartedAt,
+                ReviewedResultSha = sha,
+            });
+        }
+
+        using var factory = RetryEndpointFactory(stack);
+        using var client = CreateRetryEndpointClient(factory);
+        using var response = await client.PostAsync(
+            $"/api/tasks/{id}/integration/retry?watchPath={Uri.EscapeDataString(_watchPath)}", null);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.True(response.IsSuccessStatusCode, body.ToString());
+        Assert.True(body.GetProperty("status").GetString() == "integrated", body.ToString());
+        Assert.Equal(sha, body.GetProperty("deliverySha").GetString());
+        Assert.Equal(review.AttemptId, body.GetProperty("latestAttempt").GetProperty("id").GetString());
+        Assert.Single(stack.Authority.GetTaskProjection(stack.TaskKey(id)).ReviewAttempts);
+        Assert.Equal(0, RunGit(origin, "merge-base", "--is-ancestor", sha, "develop"));
+    }
+
     private Stack Build(
         bool gateEnvironmentFails = false,
         Action? onGateRun = null,
         ILogger<GateEnvironmentRetryService>? logger = null,
         string? alternateHost = null,
-        string? secondAlternateHost = null)
+        string? secondAlternateHost = null, bool catalogReplay = false)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -1362,7 +1635,10 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             pipeline,
             NullLogger<MergeIntoDevelopRunner>.Instance,
             projectSettings: settings,
-            preDevelopBuildGate: new PreDevelopBuildGate(gate));
+            preDevelopBuildGate: new PreDevelopBuildGate(gate),
+            pushQueue: catalogReplay ? new IntegrationPushQueue() : null,
+            batchReservations: catalogReplay ? new BatchIntegrationReservationService() : null,
+            refMutationLeases: catalogReplay ? new RefMutationLeaseService(Path.Combine(_root, "leases")) : null);
         var mutations = new TaskMutationService(
             scanner,
             new ClientIdentityStore(configuration, NullLogger<ClientIdentityStore>.Instance),
@@ -1373,7 +1649,14 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             configuration, NullLogger<AttemptAuthorityService>.Instance);
         var orchestration = new MonolithOrchestrationStore(Path.Combine(_root, "orchestration"),
             new FakeTimeProvider(), new SeededApplication());
-        var services = new ServiceCollection().AddSingleton(orchestration).BuildServiceProvider();
+        var coordinator = new RemoteDeliveryIntegrationCoordinator(
+            request => runner.RunAsync(request.Project, request.JobId, request.JobFolderPath, request.WatchPath,
+                request.IntegrationBranch, CancellationToken.None, reviewedResultSha: request.ReviewedResultSha,
+                handoffDelivery: request,
+                publicationFence: action => authority.TryApplyForCurrentReviewedDelivery(request.ReviewAttemptId!, action)),
+            NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance,
+            isAdmissibleDelivery: request => RemoteDeliveryIntegrationCoordinator.IsReviewedDeliveryAdmissible(request, scanner, authority));
+        var services = new ServiceCollection().AddSingleton(orchestration).AddSingleton(coordinator).BuildServiceProvider();
         var retries = new GateEnvironmentRetryService(
             scanner,
             settings,

@@ -1,0 +1,44 @@
+@if (view(); as state) {
+  <section class="brief-check" data-testid="brief-check-panel" aria-label="Brief check">
+    <app-status-indicator [tone]="state.tone" [label]="state.label" testId="brief-check-state" />
+    @if (state.text) { <p class="brief-check__text">{{ state.text }}</p> }
+    @if (findings().length > 0) {
+      <ol class="brief-check__findings" data-testid="brief-check-findings">
+        @for (finding of findings(); track finding) {
+          <li class="brief-check__finding">
+            <span class="brief-check__item">{{ finding.personaInstanceId ? finding.item : 'Checklist item ' + finding.item }}</span>
+            @if (finding.reason) { <p class="brief-check__proposal">{{ finding.reason }}</p> }
+            @if (finding.quote) { <blockquote class="brief-check__quote">{{ finding.quote }}</blockquote> }
+            <p class="brief-check__proposal">{{ finding.proposal }}</p>
+            @if (finding.sources?.length) {
+              <p class="brief-check__meta">Sources: {{ finding.sources?.join(', ') }}</p>
+            }
+          </li>
+        }
+      </ol>
+    }
+    @if (meta(); as line) { <p class="brief-check__meta" data-testid="brief-check-meta">{{ line }}</p> }
+    @if (canRunAnyway() || canSkip()) {
+      <div class="brief-check__actions" role="group" aria-label="Brief check actions">
+        <input type="text" class="brief-check__reason" [placeholder]="canDisagree() ? 'Reason required to disagree' : 'Reason (optional)'" aria-label="Reason"
+               maxlength="500" [value]="reason()" (input)="onReason($event)" data-testid="brief-check-reason" />
+        @if (canRunAnyway()) {
+          <button type="button" class="studio-button studio-button--secondary" [disabled]="pending() !== null"
+                  [appPendingButton]="pending() === 'run-anyway'" pendingLabel="Releasing…"
+                  data-testid="brief-check-run-anyway" (click)="act('run-anyway')">Run anyway</button>
+        }
+        @if (canDisagree()) {
+          <button type="button" class="studio-button studio-button--secondary"
+                  [disabled]="pending() !== null || !reason().trim()"
+                  [appPendingButton]="pending() === 'disagree'" pendingLabel="Saving lesson…"
+                  data-testid="brief-check-disagree" (click)="act('disagree')">Disagree and release</button>
+        }
+        @if (canSkip()) {
+          <button type="button" class="studio-button studio-button--ghost" [disabled]="pending() !== null"
+                  [appPendingButton]="pending() === 'skip'" pendingLabel="Skipping…"
+                  data-testid="brief-check-skip" (click)="act('skip')">Skip check</button>
+        }
+      </div>
+    }
+  </section>
+}

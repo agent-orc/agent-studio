@@ -496,7 +496,7 @@ public sealed class TaskTransitionAutoCommitAttributionTests : IDisposable
         Assert.Equal(AttemptLifecycleState.Completed, projection.CurrentRunAttempt.State);
         Assert.Equal(acquired.AttemptId, projection.CurrentReviewAttempt!.SourceRunAttemptId);
         Assert.Single(projection.RunAttempts);
-        Assert.Equal(resultSha, AgentStudio.Pipeline.ReviewSubjectStore.Read(recovered.FolderPath)!.ResultSha);
+        Assert.Equal(resultSha, AgentStudio.Review.ReviewSubjectStore.Read(recovered.FolderPath)!.ResultSha);
         Assert.Single(queue.Requests);
         Assert.Contains(
             new TimelineLog(NullLogger<TimelineLog>.Instance).ReadAll(recovered.FolderPath),

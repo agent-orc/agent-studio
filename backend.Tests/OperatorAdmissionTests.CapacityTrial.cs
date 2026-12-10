@@ -110,9 +110,11 @@ public sealed partial class OperatorAdmissionTests
             f.Scope, competing.Id, new(competing.ApprovalDigest), f.StepUp(), default));
         Assert.Equal("target-revision-changed", conflict.Code);
 
+        var receipt = JsonSerializer.SerializeToElement(f.Capacity.Receipt(trial), OperatorAdmissionJournal.Json);
+        var restore = new CapacityTrialConfirmation(receipt.GetProperty("restoreDigest").GetString()!);
         f.CapacityClients.SetRunnerCapacity(trial.Plan.Host, 14, null, null);
         var refusal = await Assert.ThrowsAsync<OperatorAdmissionException>(() =>
-            f.Capacity.RestoreAsync(f.Scope, trial.Id, new(trial.RestoreDigest), f.StepUp(), default));
+            f.Capacity.RestoreAsync(f.Scope, trial.Id, restore, f.StepUp(), default));
         Assert.Equal("restore-target-revision-changed", refusal.Code);
         Assert.Equal(14, f.CapacityClients.Find(trial.Plan.Host)!.RunnerDesiredMaxParallelism);
 

@@ -104,6 +104,8 @@ public sealed class HostOrchestratorStoreTests
         var available = await first.AcceptHostReportAsync("runner-a", report1, "runner-a", default);
         var permit = Assert.Single(available.AvailableWork);
         await first.SetStatusCommandIntervalAsync(project.ProjectId, new(0), "test", default);
+        await first.SetCommitCoAuthorAsync(project.ProjectId,
+            new SetCommitCoAuthorRequest("Robin Owner", "4242+robin@users.noreply.github.com"), "test", default);
 
         var acceptance = await first.AcceptWorkPermitAsync(
             permit.PermitId,
@@ -119,6 +121,7 @@ public sealed class HostOrchestratorStoreTests
             default);
         Assert.Equal("accepted", acceptance.Status);
         Assert.Equal(0, acceptance.StatusCommandIntervalSeconds);
+        Assert.Equal(new CommitCoAuthor("Robin Owner", "4242+robin@users.noreply.github.com"), acceptance.CommitCoAuthor);
         Assert.Equal(delta.DeliverySha, acceptance.MechanicalDelta?.DeliverySha);
         Assert.Equal("pending-mechanical-continuation", acceptance.MechanicalFreshRoute?.Reason);
         Assert.Equal(CodexRoutingPolicy.StandardModel, acceptance.MechanicalFreshRoute?.Model);

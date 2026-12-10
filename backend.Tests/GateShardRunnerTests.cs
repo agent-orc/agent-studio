@@ -40,7 +40,7 @@ public sealed class GateShardRunnerTests : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); }
-        catch (IOException exception) { AgentStudio.Diagnostics.SilentCatch.Note(exception, "gate shard test temp dir"); }
+        catch (IOException exception) { AgentStudio.Shared.SilentCatch.Note(exception, "gate shard test temp dir"); }
     }
 
     private static GateShardPlan ExpectedPlan()

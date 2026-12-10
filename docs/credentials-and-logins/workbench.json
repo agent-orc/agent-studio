@@ -4,10 +4,12 @@
   "title": "Credentials and logins as a managed process",
   "summary": "Host-owned inventory, four evidence-based probe outcomes, guided renewal, controlled rotation, deployment custody and three typed incident runbooks.",
   "entrypoint": "index.html",
-  "status": "decision-pending",
+  "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-09-26T14:42:46.360847\u002B00:00",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-2968"
   ],
@@ -130,5 +132,31 @@
       }
     }
   ],
-  "key": "AGT-W67"
+  "key": "AGT-W67",
+  "statusReason": "D1 to D5 were decided on 26.09.2026 (option A each) and I1 to I9 were delivered in October 2026 (AGT-2971 to AGT-2977, AGT-2979, credential view); the Dossier stays the reference for the credential registry, probes and renewal (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "partially-superseded",
+    "supersededBy": [
+      "AGT-W3461"
+    ],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Per-host GitHub tokens and deploy keys (R4, R5) and hand-rotated administration SSH keys (R9) are superseded by the Owner decision of 28.11.2026 (no access by hand per host; host identity plus GitHub App, short-lived and revocable) and Workload identity AGT-W3461. Provider login custody, probes and the credential view remain current."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "partially-superseded",
+      "supersededBy": [
+        "AGT-W3461"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Per-host GitHub tokens and deploy keys (R4, R5) and hand-rotated administration SSH keys (R9) are superseded by the Owner decision of 28.11.2026 (no access by hand per host; host identity plus GitHub App, short-lived and revocable) and Workload identity AGT-W3461. Provider login custody, probes and the credential view remain current."
+    }
+  ],
+  "tags": [
+    "execution-and-runner",
+    "operations"
+  ],
+  "taggingStatus": "tagged"
 }

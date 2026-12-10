@@ -1,0 +1,509 @@
+{
+  "schemaVersion": 1,
+  "id": "frontend-layering",
+  "title": "Frontend layers and feature ownership",
+  "summary": "Current develop has a 29-feature strongly connected component. This Dossier proposes core navigation, workspace and timer primitives, capability clients and models, and six lazy detail features. The layout decision remains open with a recommendation to retain both hosts during the migration.",
+  "entrypoint": "index.html",
+  "pattern": "concept",
+  "status": "decision-pending",
+  "phase": "decision-ready",
+  "updatedAt": "2026-12-08T22:33:41Z",
+  "sourceTaskKeys": [
+    "AGT-4854"
+  ],
+  "implementationTasks": [
+    {
+      "id": "F01",
+      "title": "Baseline the frontend import guard",
+      "summary": "Add a TypeScript import graph and an exact baseline to the frontend lint path. The current graph has 177 edges between 51 feature folders. Subsequent cards use this guard to remove edges without introducing new ones.",
+      "promptMarkdown": "## Goal\n\nAdd a TypeScript import graph and an exact baseline to the frontend lint path.\n\n## Why\n\nThe headline component contains 29 folders and 126 internal edges. Shared product folders also have 54 direct imports of features. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. Under frontend/scripts, use the TypeScript compiler API and the app tsconfig resolver to inspect static imports, type imports, re-exports, import-equals and literal dynamic imports. Record normalized source file, target and edge kind.\n2. Add the rule to lint:structure in frontend/package.json. Run it on production files, prohibit new core-to-domain, core-to-feature, domain-to-feature and legacy-shared-to-feature imports, and permit root composition only through explicit root entries. Require cross-feature edges to use registered public entries with no new cycle edges. Allow existing direct edges only by an exact checked-in baseline with owners. Make stale entries fail.\n3. Report direct and feature-projected SCCs separately. Assert that an application alias, barrel and literal lazy load cannot hide a prohibited dependency.\n\n## Not in this card\n\nMove imports in the cards to be created beginning with Extract Studio navigation contracts. Enable the final strict policy in the card to be created Enforce strict frontend layer and timer rules.\n\n## Acceptance\n\n- The graph reports 51 features, 177 edges and the 29-folder SCC at the pinned revision using the Dossier counting scope.\n- Guard fixtures pass for allowed downward imports and reject forbidden relative, aliased, type, re-export and dynamic imports. Frontend lint invokes the guard.",
+      "dependsOn": [],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F01 \u00B7 Baseline the frontend import guard",
+        "criteria": [
+          "The graph reports 51 features, 177 edges and the 29-folder SCC at the pinned revision using the Dossier counting scope.",
+          "Guard fixtures pass for allowed downward imports and reject forbidden relative, aliased, type, re-export and dynamic imports. Frontend lint invokes the guard."
+        ]
+      }
+    },
+    {
+      "id": "F02",
+      "title": "Extract Studio navigation contracts",
+      "summary": "Move hash routing and persisted tab state into core navigation. Split shell presentation dependencies so navigation is available to callers without mounting either shell. The workspace extraction can then use the same routing primitives.",
+      "promptMarkdown": "## Goal\n\nMove hash routing and persisted tab state into core navigation.\n\n## Why\n\nStudio routes and tab state are consumed outside studio-shell, including by shared navigation services. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. L1 applies. Use the recorded layout choice if present and record the implemented option. The working choice is A, keep both hosts during this migration. With B, use the Studio host after F15 and retain compatible inbound links. Before F15 ships, preserve every reachable host under either choice.\n2. Move studio-route.ts, studio-tab-state.service.ts, task-tab-scope.ts, the tab unions and studioTabKey into core/navigation. Move url-hash.util.ts and studio-project-slug.util.ts there, and split StudioPanelStateService posture from activity-bar presentation types.\n3. Migrate direct and barrel consumers. Preserve storage keys, task scope, tab reuse, route aliases, hash query arguments and history semantics. Keep legacy entry points as composition adapters until F15 and retain them after F15 when A applies.\n\n## Not in this card\n\nUI composition and branch removal belong to the card to be created Apply the layout choice at the root.\n\n## Acceptance\n\n- The navigation files import no feature modules. Focused studio-route and studio-tab-state specs pass.\n- Deep-link, cold reload, history and tab restoration checks pass for the active host or hosts.",
+      "dependsOn": [
+        "F01"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F02 \u00B7 Extract Studio navigation contracts",
+        "criteria": [
+          "The navigation files import no feature modules. Focused studio-route and studio-tab-state specs pass.",
+          "Deep-link, cold reload, history and tab restoration checks pass for the active host or hosts."
+        ]
+      },
+      "decisionId": "legacy-layout"
+    },
+    {
+      "id": "F03",
+      "title": "Extract workspace state",
+      "summary": "Move workspace overlay intent, workspace selection and UI preferences to core workspace. Bind workspace queries and refresh at the application root. Both layouts can reuse these state contracts while the remaining shell components are separated.",
+      "promptMarkdown": "## Goal\n\nMove workspace overlay intent, workspace selection and UI preferences to core workspace.\n\n## Why\n\nWorkspaceManagerService injects TaskService and WorkspaceOverlaysService imports a scope parser from usage-cockpit. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. L1 applies. Use the recorded layout choice if present and record the implemented option. The working choice is A, keep both hosts during this migration. With B, use the Studio host after F15 and retain compatible inbound links. Before F15 ships, preserve every reachable host under either choice.\n2. Move the three services and owned state types from features/shell/state to core/workspace. Extract the usage-ledger hash codec needed by workspace into core/navigation and keep usage formatting in usage-cockpit.\n3. Declare a workspace directory lookup and refresh port in core/workspace. Supply it once at app.config.ts composition through the existing registry request and refresh operation. Leave overlay renderers and appearance controls in their UI owners for the composition card.\n4. Migrate shell barrel consumers to the narrow core entries. Preserve project identity, archive handling, local preferences and the overlay hash lifecycle.\n\n## Not in this card\n\nFinal registry transport ownership is in the card to be created Extract project registry and workspace clients.\n\n## Acceptance\n\n- Core workspace has zero domain or feature imports. Existing UI preferences and workspace overlay tests pass.\n- Workspace switching, onboarding and overlay open and close exercise the same singleton in each selected host.",
+      "dependsOn": [
+        "F02"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F03 \u00B7 Extract workspace state",
+        "criteria": [
+          "Core workspace has zero domain or feature imports. Existing UI preferences and workspace overlay tests pass.",
+          "Workspace switching, onboarding and overlay open and close exercise the same singleton in each selected host."
+        ]
+      },
+      "decisionId": "legacy-layout"
+    },
+    {
+      "id": "F04",
+      "title": "Extract token and run timeline contracts",
+      "summary": "Move token prices, tooltip formatting and run timeline wire types to domain tokens. Consumers can continue using the same cost and execution data through feature-free contracts. The token and timeline clients can subsequently use those contracts directly.",
+      "promptMarkdown": "## Goal\n\nMove token prices, tooltip formatting and run timeline wire types to domain tokens.\n\n## Why\n\nTaskService and task.model.ts import token or timeline contracts through feature entries, and RunRecord refers to both token and task types. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. Move model-prices.ts, ModelPriceStore and TokenPriceBasis, the token-cost-tooltip utilities, TaskTokenSummary, and the wire-only types in run-timeline.model.ts to domain/tokens. Keep the token dialogs and protocol timeline UI at their feature owners.\n2. Extract ContextUsageMetric and TaskExecutionLocation into the canonical task primitives in domain/tasks for the timeline model. Update cost-breakdown.service.ts and shared model-price, task-detail and pipeline consumers to use narrow domain files. Keep runtime HTTP for price lookup and its caching semantics intact.\n\n## Not in this card\n\nTaskService endpoint extraction belongs to the card to be created Extract execution and protocol clients.\n\n## Acceptance\n\n- The moved contracts have zero imports from features or from models/task.model.ts. Pricing, missing-price tooltip and timeline fixture specs pass.\n- The guard shows the run-timeline to tokens feature edge and the shared model-price to tokens feature edge removed.",
+      "dependsOn": [
+        "F03"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F04 \u00B7 Extract token and run timeline contracts",
+        "criteria": [
+          "The moved contracts have zero imports from features or from models/task.model.ts. Pricing, missing-price tooltip and timeline fixture specs pass.",
+          "The guard shows the run-timeline to tokens feature edge and the shared model-price to tokens feature edge removed."
+        ]
+      }
+    },
+    {
+      "id": "F05",
+      "title": "Invert task poller fetch dependencies",
+      "summary": "Give task pollers their endpoint functions at the owning provider boundary. The shared lifecycle can then operate independently of task clients and feature DTOs. The timer card will reuse that lifecycle and preserve the CLI output buffers.",
+      "promptMarkdown": "## Goal\n\nGive task pollers their endpoint functions at the owning provider boundary.\n\n## Why\n\nEight subclasses in polling and TaskArtifactsService in task-detail extend TaskBackgroundPoller. CliOutputPollService has its own request and elapsed-clock loop. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. L1 applies. Use the recorded layout choice if present and record the implemented option. The working choice is A, keep both hosts during this migration. With B, use the Studio host after F15 and retain compatible inbound links. Before F15 ships, preserve every reachable host under either choice.\n2. Replace the feature base dependency with a generic core/polling controller accepting fetch, key, eligibility, repeat, value, clear and error callbacks. Keep task state interpretation and fetch binding with each owner in task-detail, task-timeline or its endpoint domain. Bind through the current TaskService adapter until clients land.\n3. Move the eight concrete adapters to their data owners and wire task-detail and task-timeline through the appropriate per-task provider scope. Move TaskArtifactsService to the same controller. Route CLI output request scheduling through the controller or its generic scheduling primitive, keeping optimistic buffers, echo deduplication and elapsed-time updates local.\n4. Remove the old polling entry only after migrating production and spec consumers. Keep push invalidation, immediate snapshots, active-only recurrence, visibility behavior, same-key no-op, in-flight deduplication, stale-response rejection, failure handling and teardown.\n\n## Not in this card\n\nThe raw interval sweep is in the card to be created Move recurring timers to the visibility base.\n\n## Acceptance\n\n- The graph contains no features/polling hub. Core polling tests exercise visibility, selection changes, cancellation, errors and teardown.\n- Existing protocol, artifact, task timeline and CLI output tests pass. Each mounted task instance owns one subscription per resource.",
+      "dependsOn": [
+        "F04"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F05 \u00B7 Invert task poller fetch dependencies",
+        "criteria": [
+          "The graph contains no features/polling hub. Core polling tests exercise visibility, selection changes, cancellation, errors and teardown.",
+          "Existing protocol, artifact, task timeline and CLI output tests pass. Each mounted task instance owns one subscription per resource."
+        ]
+      },
+      "decisionId": "legacy-layout"
+    },
+    {
+      "id": "F06",
+      "title": "Separate persona assignments from orchestration",
+      "summary": "Give persona assignments a focused owner and bridge the Team view to chat through composition. The two features can share assignment behavior with a single dependency direction. The separation preserves the chat command and Team action contracts.",
+      "promptMarkdown": "## Goal\n\nGive persona assignments a focused owner and bridge the Team view to chat through composition.\n\n## Why\n\nPersonaTeamView injects OrchestratorPanelStateService for ask(), while OrchestratorSideSheet renders AssignmentPanelComponent and invokes command(). The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. Extract AssignmentPanelComponent and its assignment DTOs and HTTP adapter from persona-team into features/persona-assignments, with an explicit public entry. Both hosts import that leaf.\n2. Have PersonaTeamView emit Ask and bind it at the Team host to OrchestratorPanelStateService.setOpen(true). If the Team host already composes a shared overlay intent, use that existing neutral contract. Keep session persistence and width in the orchestrator owner.\n3. Keep the sheet viewChild command interception before send, exact handled versus unhandled branching, owner authorization and the shared assignment change signal.\n\n## Not in this card\n\nEndpoint families on TaskService move in the card to be created Extract orchestrator clients and models.\n\n## Acceptance\n\n- The graph has zero persona-team to orchestrator and orchestrator to persona-team edges.\n- Team Ask and handled and unhandled assignment commands pass focused tests, including no duplicate chat send and owner access.",
+      "dependsOn": [
+        "F05"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F06 \u00B7 Separate persona assignments from orchestration",
+        "criteria": [
+          "The graph has zero persona-team to orchestrator and orchestrator to persona-team edges.",
+          "Team Ask and handled and unhandled assignment commands pass focused tests, including no duplicate chat send and owner access."
+        ]
+      }
+    },
+    {
+      "id": "F07",
+      "title": "Establish the task model and API transport",
+      "summary": "Define the minimal shared task model and a feature-free API transport. The model captures task identity, lifecycle and the existing core read envelope. Endpoint cards can then migrate DTO families without duplicating request behavior.",
+      "promptMarkdown": "## Goal\n\nDefine the minimal shared task model and a feature-free API transport.\n\n## Why\n\nThe current model has 2,996 lines and the existing task-core.model.ts imports from it. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. Extract task identity, task and CLI vocabulary, resource envelopes and the minimal board and selection fields into domain/tasks. Classify TaskInfo fields by actual consumers, preserve server payload fields and keep UI or specialized wire types out of the minimal model.\n2. Break the task-core.model.ts reverse dependency and keep temporary exports at old entry points only where already grandfathered. Put the /api transport and reusable parameter and error mapping in core/http, using Angular HttpClient and the existing interceptor chain.\n3. Record the method, HTTP verb, route, serializer, response and state effects inventory for the TaskService migration. Keep feature-neutral auth, scope and errors on the transport path.\n\n## Not in this card\n\nMove endpoint families in the cards to be created starting with Extract task read and document clients.\n\n## Acceptance\n\n- Domain task primitives build without feature or legacy-model imports. Request helper tests cover URL, query, interceptors and errors.\n- The inventory classifies every current TaskService method as client, store, mapper or retirement candidate.",
+      "dependsOn": [
+        "F06"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F07 \u00B7 Establish the task model and API transport",
+        "criteria": [
+          "Domain task primitives build without feature or legacy-model imports. Request helper tests cover URL, query, interceptors and errors.",
+          "The inventory classifies every current TaskService method as client, store, mapper or retirement candidate."
+        ]
+      }
+    },
+    {
+      "id": "F08",
+      "title": "Extract task read and document clients",
+      "summary": "Split task read and document endpoints out of TaskService. Keep core, resource, and text DTOs at the owners that consume them. The detail shell can load independent resources without a new omnibus client.",
+      "promptMarkdown": "## Goal\n\nSplit task read and document endpoints out of TaskService.\n\n## Why\n\nTask detail already uses getCore and resource selection via TaskDetailPrefetchService and TaskSelectionService. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. Move getCore, detail resources, legacy detail fallback, file history, prompt and results reads to domain/tasks read and document clients with adjacent DTOs. Move TaskDetail to a task-detail-only view model or assembler as consumers migrate.\n2. Wire task detail prefetch, selection and document readers to the new clients. Retain the single in-flight cache, ETag and 304 handling, stable task identity, absent-resource fallback and shell access policy.\n3. If a transitional method remains, delegate to the new client and track the callers in the guard budget.\n\n## Not in this card\n\nBoard and lifecycle mutations belong to the card to be created Separate the task store from lifecycle clients.\n\n## Acceptance\n\n- Request fixture parity covers ETag, project and watchPath scope, compatibility fallback and errors.\n- Task prefetch, selection, stale response and resource-loading specs pass. Each migrated endpoint has one implementation.",
+      "dependsOn": [
+        "F07"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F08 \u00B7 Extract task read and document clients",
+        "criteria": [
+          "Request fixture parity covers ETag, project and watchPath scope, compatibility fallback and errors.",
+          "Task prefetch, selection, stale response and resource-loading specs pass. Each migrated endpoint has one implementation."
+        ]
+      }
+    },
+    {
+      "id": "F09",
+      "title": "Separate the task store from lifecycle clients",
+      "summary": "Separate grouped task state and invalidation from task lifecycle HTTP requests. Board and app callers keep one task store and one mutation path. This clears the way to retire the stateful parts of TaskService.",
+      "promptMarkdown": "## Goal\n\nSeparate grouped task state and invalidation from task lifecycle HTTP requests.\n\n## Why\n\nTaskService owns refresh queues, runner hints, task events and grouped board state as well as mutation methods. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. L1 applies. Use the recorded layout choice if present and record the implemented option. The working choice is A, keep both hosts during this migration. With B, use the Studio host after F15 and retain compatible inbound links. Before F15 ships, preserve every reachable host under either choice.\n2. Give grouped reads and create, move, batch move, continue and archive operations domain/tasks clients. Put grouped projections, refresh deduplication and JobsHub event handling in a domain task store. Map board-only filters and lane presentation into features/board or a domain projection when several features consume it.\n3. Migrate board, root application and task selection callers in one pass across the active host or hosts. Preserve concurrency, effective watchPath, mutation side effects, event ordering, fallback polling and optimistic reorder rollback.\n\n## Not in this card\n\nRun and project endpoint families move in the named client extraction cards.\n\n## Acceptance\n\n- One state store handles board refresh and JobsHub invalidation. Board movement, reorder rollback, continue and grouped refresh tests pass.\n- Migrated callers use the clients and store directly. No duplicate refresh loop is introduced.",
+      "dependsOn": [
+        "F08"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F09 \u00B7 Separate the task store from lifecycle clients",
+        "criteria": [
+          "One state store handles board refresh and JobsHub invalidation. Board movement, reorder rollback, continue and grouped refresh tests pass.",
+          "Migrated callers use the clients and store directly. No duplicate refresh loop is introduced."
+        ]
+      },
+      "decisionId": "legacy-layout"
+    },
+    {
+      "id": "F10",
+      "title": "Extract execution and protocol clients",
+      "summary": "Give execution data its own clients and models. Task protocol and Git consume endpoint-specific public contracts, and the poller callbacks bind these clients. The lazy detail cards can then load their own resources.",
+      "promptMarkdown": "## Goal\n\nGive execution data its own clients and models.\n\n## Why\n\nGit, CLI output, task and run timeline, pipeline, screenshots, session events, plan and summary types are used by TaskService and detail pollers. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. Move task Git and provenance requests to domain/git. Move CLI output, Claude telemetry, timeline, pipeline, session events, screenshot, plan and agent summary requests into separate capabilities under domain/execution. Move only cross-feature DTOs with those clients, keeping view models in the consumer feature.\n2. Replace old poller fetch providers with bound client functions. Keep Git warming retries, watchPath query behavior, output cursors, event pagination and empty and partial response defaults.\n\n## Not in this card\n\nMove UI hosts in the cards to be created Lazy-load task protocol and Lazy-load task Git.\n\n## Acceptance\n\n- Request contract specs cover route, parameters and response for each moved family. Git and protocol specs exercise paging, warming and cancellation.\n- No poller fetch provider calls TaskService for the moved families.",
+      "dependsOn": [
+        "F09"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F10 \u00B7 Extract execution and protocol clients",
+        "criteria": [
+          "Request contract specs cover route, parameters and response for each moved family. Git and protocol specs exercise paging, warming and cancellation.",
+          "No poller fetch provider calls TaskService for the moved families."
+        ]
+      }
+    },
+    {
+      "id": "F11",
+      "title": "Extract orchestrator clients and models",
+      "summary": "Move orchestrator endpoints and reusable wire types to domain orchestration. Chat and operator views keep their feature state and renderers. The service and shared model lose their orchestrator dependency.",
+      "promptMarkdown": "## Goal\n\nMove orchestrator endpoints and reusable wire types to domain orchestration.\n\n## Why\n\nEleven TaskService source references resolve to the orchestrator feature through direct and inline type imports. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. Inventory and move orchestrator chat, session, context, log, feed, settings and related TaskService methods into narrow domain/orchestration clients. Move the cross-feature wire DTOs and change models/task.model.ts imports of OrchestratorLogEntry and OrchestratorSession to their owning domain.\n2. Wire chat and operator callers to the new clients. Keep context, resume, watchPath and operator scope arguments, interceptor classification, cancellation and send error behavior.\n\n## Not in this card\n\nPersona composition is handled in the card to be created Separate persona assignments from orchestration.\n\n## Acceptance\n\n- TaskService and models/task.model.ts have zero orchestrator feature imports. Direct and inline type imports resolve to domain/orchestration.\n- Focused chat, context, feed and settings request and behavior specs pass.",
+      "dependsOn": [
+        "F10"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F11 \u00B7 Extract orchestrator clients and models",
+        "criteria": [
+          "TaskService and models/task.model.ts have zero orchestrator feature imports. Direct and inline type imports resolve to domain/orchestration.",
+          "Focused chat, context, feed and settings request and behavior specs pass."
+        ]
+      }
+    },
+    {
+      "id": "F12",
+      "title": "Extract project registry and workspace clients",
+      "summary": "Move project identity lookups and workspace registry transport into domain clients. Keep core workspace dependent on its own port. The application composition root can then drop the temporary TaskService bindings.",
+      "promptMarkdown": "## Goal\n\nMove project identity lookups and workspace registry transport into domain clients.\n\n## Why\n\nWorkspaceManagerService calls getRegistryWorkspaces and refreshes grouped tasks through TaskService. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. L1 applies. Use the recorded layout choice if present and record the implemented option. The working choice is A, keep both hosts during this migration. With B, use the Studio host after F15 and retain compatible inbound links. Before F15 ships, preserve every reachable host under either choice.\n2. Move registry workspace and project methods, watch paths, project creation, project configuration and URL process methods to domain/projects. Keep separate registry, settings and URL clients and preserve existing identity helpers.\n3. Rebind core/workspace ports in app.config.ts to the registry client and task store invalidation. Migrate project and workspace call sites, including the compatibility host while it remains reachable. Preserve archive semantics, registered project identity and watchPath fallback.\n\n## Not in this card\n\nDeployment and project evidence endpoints move in the card to be created Extract project delivery and usage clients.\n\n## Acceptance\n\n- Request specs cover project IDs, watch paths, archive flags, URL start rules and failure paths.\n- Workspace refresh ports and project registry callers no longer resolve to TaskService.",
+      "dependsOn": [
+        "F11"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F12 \u00B7 Extract project registry and workspace clients",
+        "criteria": [
+          "Request specs cover project IDs, watch paths, archive flags, URL start rules and failure paths.",
+          "Workspace refresh ports and project registry callers no longer resolve to TaskService."
+        ]
+      },
+      "decisionId": "legacy-layout"
+    },
+    {
+      "id": "F13",
+      "title": "Extract project delivery and usage clients",
+      "summary": "Move deployment, testing, project token usage and evidence queries to capability clients. Project detail keeps only its view state and composition. The app can migrate the remaining old service surface without changing the backend contract.",
+      "promptMarkdown": "## Goal\n\nMove deployment, testing, project token usage and evidence queries to capability clients.\n\n## Why\n\nTaskService mixes task APIs with project environments, deployment, testing, visual evidence and project-token usage responses. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. Move project deployments, environments, compiled prompts and publish workflows to domain/deployments. Move project testing, throughput and evidence projections to focused project clients, and token reports and review observations to domain/tokens. Move associated TaskService DTOs and preserve existing response defaults.\n2. Migrate project, release, usage and review callers, reusing existing narrow clients such as TokensApiService where they already own the same endpoint. Keep delivery authorization, idempotency, fallback requests and independent panel errors.\n\n## Not in this card\n\nLegacy service and model entry-point cleanup belongs to the card to be created Close legacy shared import paths.\n\n## Acceptance\n\n- Each listed endpoint family has one implementation and request fixtures preserve authorization, scoping and wire shape.\n- Project delivery, usage and evidence component or client specs pass.",
+      "dependsOn": [
+        "F12"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F13 \u00B7 Extract project delivery and usage clients",
+        "criteria": [
+          "Each listed endpoint family has one implementation and request fixtures preserve authorization, scoping and wire shape.",
+          "Project delivery, usage and evidence component or client specs pass."
+        ]
+      }
+    },
+    {
+      "id": "F14",
+      "title": "Close legacy shared import paths",
+      "summary": "Finish the TaskService and task.model.ts migration and remove reverse imports from shared folders. Domain-aware controls get an owning feature or accept inputs from their hosts. The remaining feature graph can then be reduced without paths through obsolete shared barrels.",
+      "promptMarkdown": "## Goal\n\nFinish the TaskService and task.model.ts migration and remove reverse imports from shared folders.\n\n## Why\n\nThe audit finds 36 feature references from services, four from models and 14 from components. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. L1 applies. Use the recorded layout choice if present and record the implemented option. The working choice is A, keep both hosts during this migration. With B, use the Studio host after F15 and retain compatible inbound links. Before F15 ships, preserve every reachable host under either choice.\n2. Use the F07 inventory to migrate remaining compatibility delegates to owners and remove TaskService, or reduce an intentional adapter to a composition-only file with no shared callers. Keep only the minimal task model at domain/tasks and remove the old model barrel once migrated. Move remaining DTOs by capability and keep task-detail render models local.\n3. Audit shared service callers including task-reference, remedy and dossier navigation, app host wiring and type-only imports. Move them to core contracts, domain clients, or composition as appropriate. Classify cli-model-selector, integration and migration badges, model-price, pickup-hold, project-basics-form and tag-filters as domain-backed adapters, neutral inputs or owned UI. Retire exact guard entries as each edge goes.\n\n## Not in this card\n\nPeer feature cycle cleanup is completed in the cards to be created Separate shell composition and route codecs, Separate board commands from task detail, and Remove remaining peer cycle edges.\n\n## Acceptance\n\n- Production core, domain, services, models, components, utils, pipes and directives have zero direct imports from features.\n- The migration inventory maps every old method and DTO to its destination or retirement. Focused request and consumer specs and frontend lint pass.",
+      "dependsOn": [
+        "F13"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F14 \u00B7 Close legacy shared import paths",
+        "criteria": [
+          "Production core, domain, services, models, components, utils, pipes and directives have zero direct imports from features.",
+          "The migration inventory maps every old method and DTO to its destination or retirement. Focused request and consumer specs and frontend lint pass."
+        ]
+      },
+      "decisionId": "legacy-layout"
+    },
+    {
+      "id": "F15",
+      "title": "Apply the layout choice at the root",
+      "summary": "Prepare the root application hosts for independent lazy feature extraction. The selected L1 option determines which hosts the extraction cards must support. Record the choice and its verification before moving detail views.",
+      "promptMarkdown": "## Goal\n\nPrepare the root application hosts for independent lazy feature extraction.\n\n## Why\n\nThe default-on vsCodeLayout flag still has an explicit off path in app.html and in several browser specs. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. L1 applies. Use the recorded layout choice if present and record the implemented option. The working choice is A, keep both hosts during this migration. With B, use the Studio host after F15 and retain compatible inbound links. Before F15 ships, preserve every reachable host under either choice.\n2. Inventory app.html, app.ts, app.scss, feature-flags.service.ts, selectors and fixtures for the flag, then exercise the inbound task and project route contracts.\n3. For A, keep flag-off routing, task modal and projected overlays. Put compatibility forwarding at the root or host boundary and share provider scope and lazy entry loaders. For B, remove the flag-off branch and dead wiring only once surviving Studio paths cover old inbound links and the feature-equivalent flows. Update targeted flag-off specs to equivalent supported routes and record any feature gap as a blocking regression in this slice.\n\n## Not in this card\n\nThe six view relocations belong to the cards to be created beginning with Lazy-load project Wiki.\n\n## Acceptance\n\n- The result records A or B and the affected files. For A, flag-on and flag-off host paths pass targeted tests. For B, stale flag-off storage cannot reach removed code and supported old links still resolve.\n- Focused board, task, project and workspace overlay navigation has browser evidence in the selected host configuration.",
+      "dependsOn": [
+        "F14"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F15 \u00B7 Apply the layout choice at the root",
+        "criteria": [
+          "The result records A or B and the affected files. For A, flag-on and flag-off host paths pass targeted tests. For B, stale flag-off storage cannot reach removed code and supported old links still resolve.",
+          "Focused board, task, project and workspace overlay navigation has browser evidence in the selected host configuration."
+        ]
+      },
+      "decisionId": "legacy-layout"
+    },
+    {
+      "id": "F16",
+      "title": "Separate shell composition and route codecs",
+      "summary": "Remove reverse imports from shell views and link builders into feature implementations. Keep route parsing with navigation and put view composition at the root. This gives the project split a one-way host boundary.",
+      "promptMarkdown": "## Goal\n\nRemove reverse imports from shell views and link builders into feature implementations.\n\n## Why\n\nShell and studio-shell still reference appearance, account and drag-and-drop UI after their state moves. Release Pages and Project Detail also have a two-way link dependency. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. L1 applies. Use the recorded layout choice if present and record the implemented option. The working choice is A, keep both hosts during this migration. With B, use the Studio host after F15 and retain compatible inbound links. Before F15 ships, preserve every reachable host under either choice.\n2. Move shell and studio-shell integration of AppearanceSettingsComponent, account controls, drag and drop, panel and overlay hosts into explicit composition. Move pure wiki-route building and project rail aliases out of Project Detail, using core/navigation and a composition registry for actual views.\n3. Migrate release-page-links.ts, studio-shell project-hub-url and route users to the shared codecs. Separate project-detail theme, panel and tab navigation dependencies from studio-shell UI owners. Cut shell-to-studio-shell and the release-pages-to-project-detail reverse edges without changing links.\n\n## Not in this card\n\nBoard and task detail coupling belongs to the card to be created Separate board commands from task detail.\n\n## Acceptance\n\n- The direct import graph has no shell to studio-shell edge and no Release Pages to Project Detail edge.\n- Project Hub aliases, Wiki URL fragments, release changed paths, overlay appearance and selected L1 hosts pass focused checks.",
+      "dependsOn": [
+        "F15"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F16 \u00B7 Separate shell composition and route codecs",
+        "criteria": [
+          "The direct import graph has no shell to studio-shell edge and no Release Pages to Project Detail edge.",
+          "Project Hub aliases, Wiki URL fragments, release changed paths, overlay appearance and selected L1 hosts pass focused checks."
+        ]
+      },
+      "decisionId": "legacy-layout"
+    },
+    {
+      "id": "F17",
+      "title": "Separate board commands from task detail",
+      "summary": "Move reused task selection commands and board projections behind neutral contracts. Board and Task Detail can each keep their own presentation. The task split can then compose the panes without depending on the board implementation.",
+      "promptMarkdown": "## Goal\n\nMove reused task selection commands and board projections behind neutral contracts.\n\n## Why\n\nBoard imports task-detail runtime and triage models, while task-detail imports BoardFiltersService, merge presentation and create form state. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. L1 applies. Use the recorded layout choice if present and record the implemented option. The working choice is A, keep both hosts during this migration. With B, use the Studio host after F15 and retain compatible inbound links. Before F15 ships, preserve every reachable host under either choice.\n2. Extract the shared task selection and triage command contracts and task state mapping to domain/tasks and application composition. Pass board scope through an input or core navigation context. Keep BoardFiltersService and bulk lane commands in their owning UI and compose create or attachment flows through a public callback.\n3. Remove circular imports involving board and task-detail for selection, triage, acceptance refusals and merge signals. Keep mutation and lane-policy behavior in the existing owners and rerun the SCC report.\n\n## Not in this card\n\nMove pane content in the cards to be created Lazy-load task Overview, Lazy-load task Protocol and Lazy-load task Git.\n\n## Acceptance\n\n- Neither board nor task-detail must import the other feature implementation. Triage, selection, acceptance refusal and filter behavior pass existing tests.\n- Task opening and lane actions work through every selected L1 host.",
+      "dependsOn": [
+        "F16"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F17 \u00B7 Separate board commands from task detail",
+        "criteria": [
+          "Neither board nor task-detail must import the other feature implementation. Triage, selection, acceptance refusal and filter behavior pass existing tests.",
+          "Task opening and lane actions work through every selected L1 host."
+        ]
+      },
+      "decisionId": "legacy-layout"
+    },
+    {
+      "id": "F18",
+      "title": "Lazy-load project Wiki",
+      "summary": "Extract project-wiki as a lazy feature with a single entry. Keep the shared route codec and any cross-feature Dossier and Wiki metadata contracts outside the lazy entry. The detail shell continues to own navigation and selected context. The following pane or section can reuse this composition pattern.",
+      "promptMarkdown": "## Goal\n\nExtract project-wiki as a lazy feature with a single entry.\n\n## Why\n\nproject-wiki-section, Wiki-only readers, grading, stewardship and metadata support sit in a detail feature and this extraction establishes an independently verifiable load boundary. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. L1 applies. Use the recorded layout choice if present and record the implemented option. The working choice is A, keep both hosts during this migration. With B, use the Studio host after F15 and retain compatible inbound links. Before F15 ships, preserve every reachable host under either choice.\n2. Move project-wiki-section, Wiki-only readers, grading, stewardship and metadata support and their colocated fixtures and specs into features/project-wiki. Expose one deferred standalone component or a literal import loader, use narrow domain clients, and give the host typed context and outputs. Remove eager imports through detail and runtime barrels.\n3. Activate on the Wiki rail or a Wiki deep link. Keep placeholders and error handling scoped to the feature, cancel stale selection work, and preserve Wiki path and hash restoration, folder switching and HTML and Markdown rendering. For A, wire the second host to the same entry and retain local view state semantics. For B, verify the Studio host and compatible inbound links.\n4. Run scripts/agent-check.sh frontend-e2e project/project-wiki-section.spec.ts project/wiki-page-stewardship.spec.ts project/project-hub-deep-links.spec.ts with targeted unit specs. Compare cold network or build chunk evidence and retain browser captures for review.\n\n## Not in this card\n\nOther panes and sections move in the card to be created Lazy-load project Deploy.\n\n## Acceptance\n\n- The cold shell does not fetch the project-wiki entry or its exclusive HTTP resources before activation. Activation requests its chunk and resources once per applicable context.\n- Browser and focused unit checks pass for Wiki path and hash restoration, folder switching and HTML and Markdown rendering, direct navigation and rapid context switches in the selected L1 host configuration.",
+      "dependsOn": [
+        "F17"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F18 \u00B7 Lazy-load project Wiki",
+        "criteria": [
+          "The cold shell does not fetch the project-wiki entry or its exclusive HTTP resources before activation. Activation requests its chunk and resources once per applicable context.",
+          "Browser and focused unit checks pass for Wiki path and hash restoration, folder switching and HTML and Markdown rendering, direct navigation and rapid context switches in the selected L1 host configuration."
+        ]
+      },
+      "decisionId": "legacy-layout"
+    },
+    {
+      "id": "F19",
+      "title": "Lazy-load project Deploy",
+      "summary": "Extract project-deploy as a lazy feature with a single entry. The release and route link codecs stay reusable by consumers outside Deploy. The detail shell continues to own navigation and selected context. The following pane or section can reuse this composition pattern.",
+      "promptMarkdown": "## Goal\n\nExtract project-deploy as a lazy feature with a single entry.\n\n## Why\n\nproject-deploy-area, project-deploy-releases, and Deploy-owned environment and step components sit in a detail feature and this extraction establishes an independently verifiable load boundary. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. L1 applies. Use the recorded layout choice if present and record the implemented option. The working choice is A, keep both hosts during this migration. With B, use the Studio host after F15 and retain compatible inbound links. Before F15 ships, preserve every reachable host under either choice.\n2. Move project-deploy-area, project-deploy-releases, and Deploy-owned environment and step components and their colocated fixtures and specs into features/project-deploy. Expose one deferred standalone component or a literal import loader, use narrow domain clients, and give the host typed context and outputs. Remove eager imports through detail and runtime barrels.\n3. Activate on Deploy, its deployment and pipeline aliases, or a deploy steps target. Keep placeholders and error handling scoped to the feature, cancel stale selection work, and preserve deployment, pipeline and steps aliases, staging retry, approval and release links. For A, wire the second host to the same entry and retain local view state semantics. For B, verify the Studio host and compatible inbound links.\n4. Run scripts/agent-check.sh frontend-e2e project/deploy-staging-retry-production-approval.spec.ts project/project-hub-deep-links.spec.ts with targeted unit specs. Compare cold network or build chunk evidence and retain browser captures for review.\n\n## Not in this card\n\nOther panes and sections move in the card to be created Lazy-load project Security.\n\n## Acceptance\n\n- The cold shell does not fetch the project-deploy entry or its exclusive HTTP resources before activation. Activation requests its chunk and resources once per applicable context.\n- Browser and focused unit checks pass for deployment, pipeline and steps aliases, staging retry, approval and release links, direct navigation and rapid context switches in the selected L1 host configuration.",
+      "dependsOn": [
+        "F18"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F19 \u00B7 Lazy-load project Deploy",
+        "criteria": [
+          "The cold shell does not fetch the project-deploy entry or its exclusive HTTP resources before activation. Activation requests its chunk and resources once per applicable context.",
+          "Browser and focused unit checks pass for deployment, pipeline and steps aliases, staging retry, approval and release links, direct navigation and rapid context switches in the selected L1 host configuration."
+        ]
+      },
+      "decisionId": "legacy-layout"
+    },
+    {
+      "id": "F20",
+      "title": "Lazy-load project Security",
+      "summary": "Extract project-security as a lazy feature with a single entry. Keep any cross-feature security projection in its domain client. The detail shell continues to own navigation and selected context. The following pane or section can reuse this composition pattern.",
+      "promptMarkdown": "## Goal\n\nExtract project-security as a lazy feature with a single entry.\n\n## Why\n\nproject-security-section, security-panel and their security posture state sit in a detail feature and this extraction establishes an independently verifiable load boundary. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. L1 applies. Use the recorded layout choice if present and record the implemented option. The working choice is A, keep both hosts during this migration. With B, use the Studio host after F15 and retain compatible inbound links. Before F15 ships, preserve every reachable host under either choice.\n2. Move project-security-section, security-panel and their security posture state and their colocated fixtures and specs into features/project-security. Expose one deferred standalone component or a literal import loader, use narrow domain clients, and give the host typed context and outputs. Remove eager imports through detail and runtime barrels.\n3. Activate on Security or its supported legacy entry. Keep placeholders and error handling scoped to the feature, cancel stale selection work, and preserve security baseline, history and independent loading and retry states. For A, wire the second host to the same entry and retain local view state semantics. For B, verify the Studio host and compatible inbound links.\n4. Run scripts/agent-check.sh frontend-e2e project/project-security-panel.spec.ts project/operations-security.spec.ts with targeted unit specs. Compare cold network or build chunk evidence and retain browser captures for review.\n\n## Not in this card\n\nOther panes and sections move in the card to be created Lazy-load task Overview.\n\n## Acceptance\n\n- The cold shell does not fetch the project-security entry or its exclusive HTTP resources before activation. Activation requests its chunk and resources once per applicable context.\n- Browser and focused unit checks pass for security baseline, history and independent loading and retry states, direct navigation and rapid context switches in the selected L1 host configuration.",
+      "dependsOn": [
+        "F19"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F20 \u00B7 Lazy-load project Security",
+        "criteria": [
+          "The cold shell does not fetch the project-security entry or its exclusive HTTP resources before activation. Activation requests its chunk and resources once per applicable context.",
+          "Browser and focused unit checks pass for security baseline, history and independent loading and retry states, direct navigation and rapid context switches in the selected L1 host configuration."
+        ]
+      },
+      "decisionId": "legacy-layout"
+    },
+    {
+      "id": "F21",
+      "title": "Lazy-load task Overview",
+      "summary": "Extract task-overview as a lazy feature with a single entry. Overview can start after task activation without pulling the other task panes into its chunk. The detail shell continues to own navigation and selected context. The following pane or section can reuse this composition pattern.",
+      "promptMarkdown": "## Goal\n\nExtract task-overview as a lazy feature with a single entry.\n\n## Why\n\ncomponents/prompt-pane/overview-pane and its title, reference and agent work children sit in a detail feature and this extraction establishes an independently verifiable load boundary. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. L1 applies. Use the recorded layout choice if present and record the implemented option. The working choice is A, keep both hosts during this migration. With B, use the Studio host after F15 and retain compatible inbound links. Before F15 ships, preserve every reachable host under either choice.\n2. Move components/prompt-pane/overview-pane and its title, reference and agent work children and their colocated fixtures and specs into features/task-overview. Expose one deferred standalone component or a literal import loader, use narrow domain clients, and give the host typed context and outputs. Remove eager imports through detail and runtime barrels.\n3. Activate on the default Overview on task selection or a restored Overview tab. Keep placeholders and error handling scoped to the feature, cancel stale selection work, and preserve the default tab, title editing, references, prompt popovers and stale task switch isolation. For A, wire the second host to the same entry and retain local view state semantics. For B, verify the Studio host and compatible inbound links.\n4. Run scripts/agent-check.sh frontend-e2e task-detail/overview-tab-is-default-on-task-switch.spec.ts task-detail/references-in-overview.spec.ts with targeted unit specs. Compare cold network or build chunk evidence and retain browser captures for review.\n\n## Not in this card\n\nOther panes and sections move in the card to be created Lazy-load task Protocol.\n\n## Acceptance\n\n- The cold shell does not fetch the task-overview entry or its exclusive HTTP resources before activation. Activation requests its chunk and resources once per applicable context.\n- Browser and focused unit checks pass for the default tab, title editing, references, prompt popovers and stale task switch isolation, direct navigation and rapid context switches in the selected L1 host configuration.",
+      "dependsOn": [
+        "F20"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F21 \u00B7 Lazy-load task Overview",
+        "criteria": [
+          "The cold shell does not fetch the task-overview entry or its exclusive HTTP resources before activation. Activation requests its chunk and resources once per applicable context.",
+          "Browser and focused unit checks pass for the default tab, title editing, references, prompt popovers and stale task switch isolation, direct navigation and rapid context switches in the selected L1 host configuration."
+        ]
+      },
+      "decisionId": "legacy-layout"
+    },
+    {
+      "id": "F22",
+      "title": "Lazy-load task Protocol",
+      "summary": "Extract task-protocol as a lazy feature with a single entry. The lifecycle controller and wire types remain available outside the Protocol entry. The detail shell continues to own navigation and selected context. The following pane or section can reuse this composition pattern.",
+      "promptMarkdown": "## Goal\n\nExtract task-protocol as a lazy feature with a single entry.\n\n## Why\n\ncomponents/protocol-pane, run timeline presentation and prompt and CLI execution telemetry widgets sit in a detail feature and this extraction establishes an independently verifiable load boundary. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. L1 applies. Use the recorded layout choice if present and record the implemented option. The working choice is A, keep both hosts during this migration. With B, use the Studio host after F15 and retain compatible inbound links. Before F15 ships, preserve every reachable host under either choice.\n2. Move components/protocol-pane, run timeline presentation and prompt and CLI execution telemetry widgets and their colocated fixtures and specs into features/task-protocol. Expose one deferred standalone component or a literal import loader, use narrow domain clients, and give the host typed context and outputs. Remove eager imports through detail and runtime barrels.\n3. Activate on Protocol, a restored inspector Protocol tab, or a visible split pane. Keep placeholders and error handling scoped to the feature, cancel stale selection work, and preserve run and task timeline, failure summary, screenshots, polling ownership and output cursor behavior. For A, wire the second host to the same entry and retain local view state semantics. For B, verify the Studio host and compatible inbound links.\n4. Run scripts/agent-check.sh frontend-e2e task-detail/protocol-summary-failure-banner.spec.ts task-detail/protocol-verdict-and-interim.spec.ts visual-evidence/job-screenshots-in-protocol.spec.ts with targeted unit specs. Compare cold network or build chunk evidence and retain browser captures for review.\n\n## Not in this card\n\nOther panes and sections move in the card to be created Lazy-load task Git.\n\n## Acceptance\n\n- The cold shell does not fetch the task-protocol entry or its exclusive HTTP resources before activation. Activation requests its chunk and resources once per applicable context.\n- Browser and focused unit checks pass for run and task timeline, failure summary, screenshots, polling ownership and output cursor behavior, direct navigation and rapid context switches in the selected L1 host configuration.",
+      "dependsOn": [
+        "F21"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F22 \u00B7 Lazy-load task Protocol",
+        "criteria": [
+          "The cold shell does not fetch the task-protocol entry or its exclusive HTTP resources before activation. Activation requests its chunk and resources once per applicable context.",
+          "Browser and focused unit checks pass for run and task timeline, failure summary, screenshots, polling ownership and output cursor behavior, direct navigation and rapid context switches in the selected L1 host configuration."
+        ]
+      },
+      "decisionId": "legacy-layout"
+    },
+    {
+      "id": "F23",
+      "title": "Lazy-load task Git",
+      "summary": "Extract task-git as a lazy feature with a single entry. Git uses the domain Git client and preserves per-task UI state. The detail shell continues to own navigation and selected context. The following pane or section can reuse this composition pattern.",
+      "promptMarkdown": "## Goal\n\nExtract task-git as a lazy feature with a single entry.\n\n## Why\n\ncomponents/git-pane and its Git tree, diff, status and provenance presentation sit in a detail feature and this extraction establishes an independently verifiable load boundary. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. L1 applies. Use the recorded layout choice if present and record the implemented option. The working choice is A, keep both hosts during this migration. With B, use the Studio host after F15 and retain compatible inbound links. Before F15 ships, preserve every reachable host under either choice.\n2. Move components/git-pane and its Git tree, diff, status and provenance presentation and their colocated fixtures and specs into features/task-git. Expose one deferred standalone component or a literal import loader, use narrow domain clients, and give the host typed context and outputs. Remove eager imports through detail and runtime barrels.\n3. Activate on Git or Diff with an eligible task, including a restored split. Keep placeholders and error handling scoped to the feature, cancel stale selection work, and preserve concept-task Git suppression, split and maximize behavior, and Git tree and diff selection. For A, wire the second host to the same entry and retain local view state semantics. For B, verify the Studio host and compatible inbound links.\n4. Run scripts/agent-check.sh frontend-e2e task-detail/detail-panes-and-git.spec.ts git/git-pane-preview-and-grouping.spec.ts with targeted unit specs. Compare cold network or build chunk evidence and retain browser captures for review.\n\n## Not in this card\n\nOther panes and sections move in the card to be created Remove board and orchestration cycle edges.\n\n## Acceptance\n\n- The cold shell does not fetch the task-git entry or its exclusive HTTP resources before activation. Activation requests its chunk and resources once per applicable context.\n- Browser and focused unit checks pass for concept-task Git suppression, split and maximize behavior, and Git tree and diff selection, direct navigation and rapid context switches in the selected L1 host configuration.",
+      "dependsOn": [
+        "F22"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F23 \u00B7 Lazy-load task Git",
+        "criteria": [
+          "The cold shell does not fetch the task-git entry or its exclusive HTTP resources before activation. Activation requests its chunk and resources once per applicable context.",
+          "Browser and focused unit checks pass for concept-task Git suppression, split and maximize behavior, and Git tree and diff selection, direct navigation and rapid context switches in the selected L1 host configuration."
+        ]
+      },
+      "decisionId": "legacy-layout"
+    },
+    {
+      "id": "F24",
+      "title": "Remove board and orchestration cycle edges",
+      "summary": "Remove reciprocal dependency paths around board and orchestrator. Move reusable decisions and data below both consumers and let the composition host open feature views. The graph report will identify the remaining workspace and usage cycles.",
+      "promptMarkdown": "## Goal\n\nRemove reciprocal dependency paths around board and orchestrator.\n\n## Why\n\nCurrent reciprocal pairs include board with acceptance-readiness, batch-gate, deployments and orchestrator, plus orchestrator with shell and project-detail. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. L1 applies. Use the recorded layout choice if present and record the implemented option. The working choice is A, keep both hosts during this migration. With B, use the Studio host after F15 and retain compatible inbound links. Before F15 ships, preserve every reachable host under either choice.\n2. Use the guard output to assign the remaining feedback edges involving board and orchestrator to their consumers. For these pairs move shared lane and task projections to domain/tasks, operational projections to domain/orchestration or domain/deployments, and UI calls to inputs, outputs or shared navigation intents.\n3. Replace chat or detail view deep imports with composition bindings. Inspect the remaining SCCs after each pair and remove this card\u2019s exact exceptions from the baseline.\n\n## Not in this card\n\nWorkspace, context and token peer cycles move in the card to be created Remove workspace and usage cycle edges.\n\n## Acceptance\n\n- The delivered graph has no cyclic edge incident on board or orchestrator. The removed import sites and replacement contracts are listed.\n- Focused board, batch, readiness, deployment and chat consumer specs pass.",
+      "dependsOn": [
+        "F23"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F24 \u00B7 Remove board and orchestration cycle edges",
+        "criteria": [
+          "The delivered graph has no cyclic edge incident on board or orchestrator. The removed import sites and replacement contracts are listed.",
+          "Focused board, batch, readiness, deployment and chat consumer specs pass."
+        ]
+      },
+      "decisionId": "legacy-layout"
+    },
+    {
+      "id": "F25",
+      "title": "Remove workspace and usage cycle edges",
+      "summary": "Resolve workspace, navigation and usage peer cycles left after the named cuts and pane splits. Keep route intents and neutral workspace contracts below UI consumers. The final lint card can then require an acyclic production feature graph.",
+      "promptMarkdown": "## Goal\n\nResolve workspace, navigation and usage peer cycles left after the named cuts and pane splits.\n\n## Why\n\nCurrent reciprocal pairs include credentials with shell and remote-hosts, server-checkout with shell, CLI with usage-cockpit, and tokens with token-analysis and usage-cockpit. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. L1 applies. Use the recorded layout choice if present and record the implemented option. The working choice is A, keep both hosts during this migration. With B, use the Studio host after F15 and retain compatible inbound links. Before F15 ships, preserve every reachable host under either choice.\n2. Inventory live SCCs after F24 and group feedback edges around shell and studio-shell consumers, workspace and host access, token and CLI usage, and feature tab contexts. Put shared host DTOs in domain/hosts, usage and token DTOs in their domains, and intent codecs or state below the relevant application hosts.\n3. Replace residual cross-pane implementation imports with typed public entries and compose UI at the host. Include current magazine, operator-attention, persona-team and structure round trips through studio-shell where they remain. Remove cyclic edges in the residual report with edge-specific changes and no aliases or exclusions that hide them.\n\n## Not in this card\n\nTurn the completed migration into a strict guard in the card to be created Enforce strict frontend layer and timer rules.\n\n## Acceptance\n\n- The production graph has zero multi-feature SCCs with type, re-export and literal dynamic edges included. The report names each resolved feedback edge and any remaining acyclic registered public entry.\n- Focused workspace, credentials, usage, navigation and detail consumer tests pass.",
+      "dependsOn": [
+        "F24"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F25 \u00B7 Remove workspace and usage cycle edges",
+        "criteria": [
+          "The production graph has zero multi-feature SCCs with type, re-export and literal dynamic edges included. The report names each resolved feedback edge and any remaining acyclic registered public entry.",
+          "Focused workspace, credentials, usage, navigation and detail consumer tests pass."
+        ]
+      },
+      "decisionId": "legacy-layout"
+    },
+    {
+      "id": "F26",
+      "title": "Centralize the visibility timer base",
+      "summary": "Move the recurring clock primitive into core timers and make the closest existing wrappers delegate to it. Consumers can choose a documented visibility policy while preserving cadence and cleanup. The timer sweep then has one API to adopt.",
+      "promptMarkdown": "## Goal\n\nMove the recurring clock primitive into core timers and make the closest existing wrappers delegate to it.\n\n## Why\n\nCurrent develop has 57 raw timer files including the primitive and 27 wrapper callers including the poller base. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. Move utils/visible-interval.ts to core/timers with a single native interval path and explicit visible or always policy. Keep compatibility exports for existing cadence, clear and delayed-first-tick semantics until the sweep. Support idempotent cleanup through the existing DestroyRef or disposable usage pattern.\n2. Connect core/polling scheduling and existing wrapper consumers to this base. Keep one-shot timeouts and event-driven sources separate. For hidden clocks derive elapsed time from the actual clock, and preserve first sample and repeat semantics.\n\n## Not in this card\n\nMigrate other recurring timers in the card to be created Move recurring timers to the visibility base.\n\n## Acceptance\n\n- Timer specs cover visible and hidden states, always mode, delayed start, resume, first tick and destroy. A single native interval path drives all wrapper consumers.\n- Poller specs retain no overlapping requests, and CLI elapsed UI still uses timestamp-based calculation.",
+      "dependsOn": [
+        "F25"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F26 \u00B7 Centralize the visibility timer base",
+        "criteria": [
+          "Timer specs cover visible and hidden states, always mode, delayed start, resume, first tick and destroy. A single native interval path drives all wrapper consumers.",
+          "Poller specs retain no overlapping requests, and CLI elapsed UI still uses timestamp-based calculation."
+        ]
+      }
+    },
+    {
+      "id": "F27",
+      "title": "Move recurring timers to the visibility base",
+      "summary": "Convert the remaining app intervals and recurring RxJS scheduling to the visibility timer base where they represent periodic work. Retain dedicated deadline and background semantics with an explicit policy. Lint can enforce one native recurring clock after the migration.",
+      "promptMarkdown": "## Goal\n\nConvert the remaining app intervals and recurring RxJS scheduling to the visibility timer base where they represent periodic work.\n\n## Why\n\nThe raw interval census finds 61 calls across 57 product files including the primitive. CLI output and the application root both have legacy call sites. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. L1 applies. Use the recorded layout choice if present and record the implemented option. The working choice is A, keep both hosts during this migration. With B, use the Studio host after F15 and retain compatible inbound links. Before F15 ships, preserve every reachable host under either choice.\n2. Classify each remaining recurring source by foreground HTTP, foreground clock, or required background work. Convert UI clocks and foreground polling to visible mode. Give required background operations an explicit always policy and record the reason with the caller. For time-sensitive access and confirmation, compare absolute deadlines when execution resumes.\n3. Sweep app.ts, services, features and the shipped Studio UI library by the inventory. Replace notification-stack toolbar dock polling with layout observation if equivalent or wire a scheduler port provided by the app. Cover including clocks, remote-host refresh, access sessions and project operations panels. Preserve transport fallbacks, re-entry and teardown. Remove the old wrapper shim after migration and review recurring RxJS interval and timer overloads for duplicate clock paths.\n\n## Not in this card\n\nAdd the final raw timer lint rule in the card to be created Enforce strict frontend layer and timer rules.\n\n## Acceptance\n\n- The app survey yields no raw native interval outside core/timers. Every remaining periodic RxJS source has a documented reason or uses the timer base.\n- Focused tests cover foreground pause and resume, timed access expiry, one background operation, task or project switches and destroyed views.",
+      "dependsOn": [
+        "F26"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F27 \u00B7 Move recurring timers to the visibility base",
+        "criteria": [
+          "The app survey yields no raw native interval outside core/timers. Every remaining periodic RxJS source has a documented reason or uses the timer base.",
+          "Focused tests cover foreground pause and resume, timed access expiry, one background operation, task or project switches and destroyed views."
+        ]
+      },
+      "decisionId": "legacy-layout"
+    },
+    {
+      "id": "F28",
+      "title": "Enforce strict frontend layer and timer rules",
+      "summary": "Turn the migration baselines into strict frontend lint rules. Shared layers can only import down the stack, and product recurring intervals use the core timer. These controls preserve the new boundaries after the implementation series.",
+      "promptMarkdown": "## Goal\n\nTurn the migration baselines into strict frontend lint rules.\n\n## Why\n\nBoth the import graph and native interval census have explicit zero-violation targets. The baseline is the AGT-4854 analysis of develop f71abd0f38 on 8 December 2026.\n\n## Do\n\n1. Remove retired exact import baseline entries and fail lint:structure for any core-to-domain, core-to-feature, domain-to-feature or legacy-shared-to-feature import. Fail on any new or unregistered public peer edge, deep peer import or multi-feature SCC, including type and lazy edges. Restrict explicit composition entries and prevent their import by lower layers.\n2. Add an AST guard for calls and references to the ambient setInterval binding in frontend application and shipped UI-library source, including window, self, globalThis, property access, element access and aliases. Permit the native binding only in core/timers, with a precise scope for nonshipping tests. Check any shipped library callers and use an injected scheduler contract where the library boundary requires it.\n3. Run the focused guard suite, scripts/agent-check.sh frontend-lint and frontend-build. Record the direct and projected graph and timer totals in the delivery.\n\n## Not in this card\n\nThe planned layout choice is applied by the card to be created Apply the layout choice at the root. Any later retirement after option A belongs to a separately created layout retirement card.\n\n## Acceptance\n\n- Lint fixtures reject the forbidden import forms, a feature cycle, raw global and qualified interval calls and aliases. Lint accepts a proper public acyclic import, the core timer and local test fakes.\n- Production has zero reverse-layer imports, zero multi-feature SCCs and one native timer implementation. The frontend build and lint pass.",
+      "dependsOn": [
+        "F27"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "F28 \u00B7 Enforce strict frontend layer and timer rules",
+        "criteria": [
+          "Lint fixtures reject the forbidden import forms, a feature cycle, raw global and qualified interval calls and aliases. Lint accepts a proper public acyclic import, the core timer and local test fakes.",
+          "Production has zero reverse-layer imports, zero multi-feature SCCs and one native timer implementation. The frontend build and lint pass."
+        ]
+      }
+    }
+  ],
+  "key": "AGT-W3490"
+}

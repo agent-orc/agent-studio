@@ -536,6 +536,53 @@ public sealed class GitWorkspaceTests : IDisposable
 
     [SkippableFact]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Retained_merge_with_staged_conflict_markers_is_moved_aside_before_pickup()
+    {
+        PlatformGate.LinuxOnly("the origin refuses through an executable POSIX pre-receive hook");
+        var ct = CancellationToken.None;
+        await SeedOriginAsync();
+        var first = CreateWorkspace(sourceRunAttemptId: "run_a", fencingToken: 51);
+        await first.PrepareAsync(ct);
+        await CommitFileAsync(first.RepoPath, "README.md", "delivered work", "prior delivery");
+        const string continuationRef = "refs/heads/reviewed-delivery";
+        var continuationSha = (await GitAsync(first.RepoPath, "rev-parse", "HEAD")).StdOut;
+        await GitAsync(first.RepoPath, "push", "origin", $"HEAD:{continuationRef}");
+        await CommitFileAsync(first.RepoPath, "local.txt", "retained work", "additional work");
+        var retainedHead = (await GitAsync(first.RepoPath, "rev-parse", "HEAD")).StdOut;
+        await GitAsync(_origin, "branch", "other", "main");
+        await PublishRemoteCommitAsync("other", "README.md", "conflicting work", "other delivery");
+        await FailPushesAsync(int.MaxValue, "remote: refused");
+        await Assert.ThrowsAsync<WorktreeSalvageException>(() => first.TeardownAsync("Done", "run_a", ct));
+        File.Delete(Path.Combine(_origin, "hooks", "pre-receive"));
+
+        await GitAsync(first.RepoPath, "fetch", "origin", "other");
+        var merge = await RunGitAsync(first.RepoPath, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "merge", "--no-commit", "FETCH_HEAD");
+        Assert.Equal(1, merge.ExitCode);
+        await GitAsync(first.RepoPath, "add", "README.md");
+        Assert.Empty((await GitAsync(first.RepoPath, "ls-files", "--unmerged")).StdOut);
+        Assert.Contains("<<<<<<< HEAD", (await GitAsync(first.RepoPath, "show", ":README.md")).StdOut);
+
+        var logs = new List<string>();
+        var next = CreateWorkspace(logs.Add, "run_b", 52, continuationRef, continuationSha,
+            ContinuationBaseReasons.ReviewFixRound);
+        await next.PrepareAsync(ct);
+
+        Assert.DoesNotContain(logs, line => line.StartsWith("worktree-retained-resumed ", StringComparison.Ordinal));
+        var preserved = Assert.Single(Directory.GetDirectories(
+            Path.Combine(next.ProjectCachePath, ".retained-worktrees", "AGT-2147")));
+        Assert.Equal(retainedHead, (await GitAsync(preserved, "rev-parse", "HEAD")).StdOut);
+        Assert.True((await RunGitAsync(preserved, "rev-parse", "--verify", "MERGE_HEAD")).Success);
+        Assert.Contains("<<<<<<< HEAD", (await GitAsync(preserved, "show", ":README.md")).StdOut);
+        Assert.Equal(continuationSha, (await GitAsync(next.RepoPath, "rev-parse", "HEAD")).StdOut);
+        Assert.Equal("delivered work", await File.ReadAllTextAsync(Path.Combine(next.RepoPath, "README.md"), ct));
+        Assert.False((await RunGitAsync(next.RepoPath, "rev-parse", "--verify", "MERGE_HEAD")).Success);
+        Assert.Contains(logs, line => line.StartsWith("worktree-retained-moved-aside ", StringComparison.Ordinal)
+            && line.Contains("reason=merge", StringComparison.Ordinal));
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
     public async Task Legacy_teardown_retains_worktree_when_a_terminal_result_receipt_cannot_be_preserved()
     {
         PlatformGate.LinuxOnly("the origin refuses through an executable POSIX pre-receive hook");
@@ -973,7 +1020,10 @@ public sealed class GitWorkspaceTests : IDisposable
 
         Assert.False(result.Succeeded);
         Assert.Contains("write probe failed", result.Detail, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("permission denied", result.Detail, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("remote: permission denied", result.Detail, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("! [remote rejected]", result.Detail);
+        Assert.Contains("pre-receive hook declined", result.Detail);
+        Assert.Contains("error: failed to push some refs", result.Detail);
         Assert.Empty(Directory.EnumerateFiles(Path.Combine(_workDir, "PROJ-042", ".git-probe-cleanup"),
             "*.pending", SearchOption.AllDirectories));
     }
@@ -1020,6 +1070,41 @@ public sealed class GitWorkspaceTests : IDisposable
         Assert.Contains("Agent-Studio-Run: unknown", message);
         Assert.Contains("Agent-Studio-Salvage: teardown", message);
         Assert.Contains("Agent-Studio-Outcome: Unknown", message);
+        Assert.DoesNotContain("Co-authored-by", message);
+    }
+
+    [Fact]
+    public async Task Teardown_commit_carries_the_claimed_human_co_author_once()
+    {
+        await SeedOriginAsync();
+        var workspace = CreateWorkspace(sourceRunAttemptId: "run_coauthor", fencingToken: 3,
+            commitCoAuthor: new CommitCoAuthor("Robin Owner", "4242+robin@users.noreply.github.com"));
+        await workspace.PrepareAsync(CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "work.txt"), "work");
+
+        var result = await workspace.TeardownAsync("Done", "run_coauthor", CancellationToken.None);
+        var branch = $"refs/heads/{result.Branch}";
+
+        Assert.Equal("Agent Studio Runner <runner@agent-studio.invalid>",
+            (await GitAsync(_origin, "log", "-1", "--format=%an <%ae>", branch)).StdOut);
+        Assert.Equal("Agent Studio Runner <runner@agent-studio.invalid>",
+            (await GitAsync(_origin, "log", "-1", "--format=%cn <%ce>", branch)).StdOut);
+        Assert.Equal("Robin Owner <4242+robin@users.noreply.github.com>",
+            (await GitAsync(_origin, "log", "-1", "--format=%(trailers:key=Co-authored-by,valueonly)", branch)).StdOut);
+        Assert.Equal("run_coauthor",
+            (await GitAsync(_origin, "log", "-1", "--format=%(trailers:key=Agent-Studio-Run,valueonly)", branch)).StdOut);
+    }
+
+    [Fact]
+    public void Runner_commit_messages_skip_the_trailer_when_the_runner_is_the_co_author()
+    {
+        var self = CreateWorkspace(commitCoAuthor: new CommitCoAuthor("Runner", "RUNNER@agent-studio.invalid"));
+        var other = CreateWorkspace(commitCoAuthor: new CommitCoAuthor("Robin", "1+robin@users.noreply.github.com"));
+
+        Assert.Equal("Merge", self.WithCommitCoAuthor("Merge"));
+        var once = other.WithCommitCoAuthor("Merge");
+        Assert.Equal("Merge\n\nCo-authored-by: Robin <1+robin@users.noreply.github.com>", once);
+        Assert.Equal(once, other.WithCommitCoAuthor(once));
     }
 
     [Fact]
@@ -1928,7 +2013,8 @@ public sealed class GitWorkspaceTests : IDisposable
         string? continuationBaseReason = null,
         RepositoryPushRecovery? pushRecovery = null,
         string? taskTitle = null,
-        string? pushRemote = null)
+        string? pushRemote = null,
+        CommitCoAuthor? commitCoAuthor = null)
         => new(new RunnerOptions
         {
             ServerUrl = "http://localhost",
@@ -1950,7 +2036,8 @@ public sealed class GitWorkspaceTests : IDisposable
             continuationBaseRef: continuationBaseRef,
             continuationBaseSha: continuationBaseSha,
             continuationBaseReason: continuationBaseReason,
-            taskTitle: taskTitle)
+            taskTitle: taskTitle,
+            commitCoAuthor: commitCoAuthor)
         {
             PushRecovery = pushRecovery ?? new RepositoryPushRecovery((_, _) => Task.CompletedTask),
         };

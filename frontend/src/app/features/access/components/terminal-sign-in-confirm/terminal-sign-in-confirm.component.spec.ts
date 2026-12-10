@@ -16,7 +16,7 @@ function lookup(overrides: Partial<TerminalSignInLookup> = {}): TerminalSignInLo
       { id: 'project.testing', title: 'Set the testing strategy', mode: 'direct-action' },
     ],
     requestedAddress: '198.51.100.7', browserAddress: '203.0.113.20', addressMatches: false,
-    createdAt: '2026-11-23T09:00:00Z', expiresAt: '2026-11-23T09:10:00Z', lifetimeHours: [1, 2, 3, 4, 5, 6, 7, 8],
+    createdAt: new Date(Date.now() - 60_000).toISOString(), expiresAt: new Date(Date.now() + 600_000).toISOString(), lifetimeHours: [1, 2, 3, 4, 5, 6, 7, 8],
     defaultLifetimeHours: 8, agents: [{ id: 'opa_ops', name: 'ops console' }, { id: 'opa_night', name: 'night shift' }],
     ...overrides,
   };
@@ -146,6 +146,69 @@ describe('TerminalSignInConfirmComponent', () => {
     expect(byTestId('terminal-sign-in-error')?.getAttribute('data-code')).toBe('signin-code-unknown');
     await click('terminal-sign-in-enter-code');
     expect(byTestId('terminal-sign-in-code-input')).not.toBeNull();
+  });
+
+  const reason = () => byTestId('terminal-sign-in-confirm-reason')?.textContent?.trim() ?? null;
+  const confirmDisabled = () => byTestId<HTMLButtonElement>('terminal-sign-in-confirm')!.disabled;
+  const tickCode = () => {
+    const tick = byTestId<HTMLInputElement>('terminal-sign-in-code-match')!;
+    tick.checked = true;
+    tick.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+  };
+
+  it('explains an empty operator agent list instead of offering an empty select', async () => {
+    await render('WDJBMJHT', lookup({ agents: [], requestedAgent: null, requestedAgentId: null }));
+    expect(byTestId('terminal-sign-in-no-agents')?.textContent).toContain('No operator agent is available. Create one first.');
+    expect(byTestId('terminal-sign-in-agent')).toBeNull();
+    expect(byTestId('terminal-sign-in-factor')).toBeNull();
+    expect(byTestId('terminal-sign-in-confirm')).toBeNull();
+    expect(element.textContent).not.toContain('Verification completed.');
+    expect(byTestId('terminal-sign-in-deny')).not.toBeNull();
+    expect(byTestId('terminal-sign-in-close')).not.toBeNull();
+
+    const section = document.createElement('section');
+    section.id = 'access-operators';
+    section.scrollIntoView = vi.fn();
+    document.body.appendChild(section);
+    window.location.hash = '#/terminal-sign-in?code=WDJBMJHT';
+    await click('terminal-sign-in-create-agent');
+    expect(window.location.hash).toBe('#/workspace/settings/access');
+    expect(section.scrollIntoView).toHaveBeenCalled();
+    section.remove();
+    expect(route.request()).toBeNull();
+    expect(service.reset).toHaveBeenCalled();
+  });
+
+  it('names the step that keeps Confirm grey in each state', async () => {
+    await render('WDJBMJHT', lookup({ requestedAgentId: null }));
+    expect(confirmDisabled()).toBe(true);
+    expect(reason()).toBe('Choose an operator agent.');
+
+    const agent = byTestId<HTMLSelectElement>('terminal-sign-in-agent')!;
+    agent.value = 'opa_night';
+    agent.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(confirmDisabled()).toBe(true);
+    expect(reason()).toContain('Compare the code with your terminal');
+
+    tickCode();
+    expect(confirmDisabled()).toBe(false);
+    expect(reason()).toBeNull();
+    expect(fixture.componentInstance.factorAcceptedText()).toBe('Second factor verified - now choose Confirm sign-in.');
+
+    service.busy.set(true);
+    fixture.detectChanges();
+    expect(confirmDisabled()).toBe(true);
+    expect(reason()).toBe('Waiting for Studio to answer.');
+  });
+
+  it('names an expired code as the reason and keeps Confirm grey', async () => {
+    await render('WDJBMJHT', lookup({ expiresAt: new Date(Date.now() - 1_000).toISOString() }));
+    tickCode();
+    expect(confirmDisabled()).toBe(true);
+    expect(reason()).toContain('The code has expired.');
+    expect(fixture.componentInstance.factorAcceptedText()).toBe(`Second factor verified. Still open: ${reason()}`);
   });
 
   it('denies without a second factor and closes back to the board', async () => {

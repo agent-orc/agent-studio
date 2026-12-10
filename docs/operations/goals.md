@@ -1,0 +1,292 @@
+# Goals
+
+A goal states what a project wants to achieve or to keep true. Goals give
+Dossiers and personas a shared reference: a Dossier names the goals it serves,
+and each goal names the persona that answers for it.
+
+Decision record: Owner decision of 07.12.2026 on the concept "Dokumente und
+Ziele", decisions E3 to E6 (AGT-4768), and the persona concept decision E7 of 09.12.2026 (AGT-4910).
+
+## Two types
+
+| Type | Meaning | Done when |
+|---|---|---|
+| Outcome | A result the project wants to reach, for example "Restore takes one hour". | It is achieved. |
+| Guardrail | A condition the project must keep, for example "The software is secure". | Never. It is held, checked again and again. |
+
+An achieved Outcome can continue as a Guardrail: the result is reached and
+must now stay true. The route `continue-as-guardrail` (or `studio-op goal
+continue`) creates a new Guardrail. The Outcome keeps the state `achieved`
+and records the new key in `heldAs`; the Guardrail records the Outcome in
+`continuesOutcome`.
+
+## Owner and contributors
+
+Every goal has exactly one owner Persona instance. Goal files reference the
+instance by its handle, for example `@quality-agt`. Contributors also use
+handles and cannot include the owner. Reads return the current handles, even
+after a rename, and the display labels in `ownerName` and `contributorNames`.
+A legacy role id resolves to the instance at the project, then to the
+workspace instance that covers the project. If the role has no instance there,
+the role id stays visible. Existing callers can still send role ids. Studio
+writes the current handle when it can resolve the instance.
+
+## Persona drafts and Owner decisions
+
+The Owner sets goals. An active Persona with the scoped `goal.draft` operation
+may include one optional `goalDraft` object in its occurrence response. It
+takes `project` (an exact name from the run's allowed projects), `title`
+(up to 200 characters), `type` (`outcome` or `guardrail`), `measure` and
+`threshold` (up to 500 characters each). Text fields are required single
+lines. Studio assigns the proposing Persona's handle as owner and writes a
+goal Document with state `draft` and threshold status `proposed`. Unknown
+response fields such as `state` or `owner` are refused by the occurrence
+schema. A missing grant, shadow run, excluded goal path or out-of-scope
+project prevents the proposal. Completion replay returns the same goal.
+
+The Goals page offers the Owner three choices. Adopt keeps the proposal,
+change and adopt permits edits, and reject leaves the document in
+`rejected`. Adoption starts an Outcome in `proposed` or a Guardrail in
+`defined`. A Guardrail adoption also needs its rank, check frequency and
+consequence. Studio uses the measure as the Guardrail check. To review a
+draft through the API, send `outcome` (`adopted`, `changed` or `rejected`),
+`reason` (one line, 1 to 500 characters) and the draft's `expectedRevision`.
+With `changed`, send optional edits to `title`, `owner`, `measure` and
+`threshold`. For Guardrail adoption send `rank`, `checkFrequency` and
+`consequence`. The response is the standard goal write result, with the
+updated document in `goal` and its latest `revision`. A repeated decision
+with the same original revision, actor, outcome and reason recovers an
+interrupted write. Ordinary goal mutations refuse Draft and Rejected goals.
+
+The proposal and Owner answer appear in the proposing instance's Decisions
+record. The answer includes the outcome, reason, actor and UTC time. The
+persona's next run reads them under the existing bounded decision grounds.
+Drafts and rejections do not participate in goal reports or Ready ordering.
+
+## Storage
+
+- One JSON file per goal in the project repository: `docs/goals/<KEY>.json`,
+  for example `docs/goals/AGT-G1.json`.
+- Keys read `<ShortCode>-G<n>`, for example `AGT-G1`. The project registry
+  issues them from a per-project counter, the same way it issues Dossier keys
+  (`AGT-W12`).
+- Studio writes every change as one managed, path-scoped commit. Do not edit
+  the files by hand.
+- Every goal read returns a `revision`. The writes to an existing goal
+  (`PUT .../goals/{key}`, `move`, `continue-as-guardrail`, `governance`)
+  accept it as the optional `expectedRevision`. When it is given and another
+  writer changed the goal since that read, Studio answers 409
+  `stale-revision`; read again and repeat. Without `expectedRevision` the
+  write applies to the goal as it is now. In both cases a change of the goal
+  file that lands while the write runs, for example a pull of the project
+  branch, is refused with 409 `stale-revision`. `studio-op` reads the goal
+  first and sends the revision.
+- `POST .../goals` and `continue-as-guardrail` issue a new key. When a file
+  with that key appears while the write runs, Studio answers 409
+  `stale-revision` and writes nothing; repeat the request.
+- `PUT /api/projects/{p}/workbenches/{id}/goals` takes no revision. It
+  replaces the list as a whole. It is refused with 409 `stale-revision` when
+  another write to the Dossier's `workbench.json` (tags, review, state) lands
+  while it runs; repeat the request.
+
+## States
+
+Outcome:
+
+| From | To |
+|---|---|
+| `proposed` (start) | `active`, `dropped` |
+| `active` | `achieved`, `dropped` |
+| `achieved` | `closed` |
+
+While an Outcome is `active` it also has a health: `on-track`, `at-risk` or
+`off-track`. In any other state the health is empty.
+
+Guardrail:
+
+| From | To |
+|---|---|
+| `defined` (start) | `healthy` |
+| `healthy` | `at-risk` |
+| `at-risk` | `healthy`, `breached` |
+| `breached` | `healthy` |
+
+Any other move is refused with 409 `invalid-transition`.
+
+## History
+
+Every state change appends an entry to `history`: actor, time (UTC), reason,
+previous state and new state. The reason is one line of 1 to 500 characters;
+the actor defaults to `Operator`. A governance change (rank, hard limit,
+threshold confirmation) also appends an entry; it carries `field` with
+`rank`, `hardLimit` or `threshold`. `lastStateChange` is the newest entry
+without `field`.
+
+## Rank
+
+Each Guardrail has a fixed rank: 1 is the most important. Ranks are unique
+among the Guardrails of a project; a taken rank is refused with 409
+`rank-taken`. The rank orders Guardrails when they conflict. The caller who
+creates a Guardrail (`POST .../goals` or `continue-as-guardrail`) must give
+its rank. After creation only the Owner changes the rank, through the
+governance route; `PUT .../goals/{key}` does not change it.
+
+## Hard limits
+
+A Guardrail with `hardLimit: true` protects security or recoverability. No
+persona weighs a hard limit against other goals. When work would break a hard
+limit, the conflict goes to the Owner. The caller who creates a Guardrail
+may mark it as a hard limit (`hardLimit`, default `false`). After creation
+only the Owner sets or clears `hardLimit`, through the governance route;
+`PUT .../goals/{key}` does not change it.
+
+## Thresholds
+
+A Guardrail has a threshold: the value that tells held from not held, for
+example "No open High finding older than 7 days". A new threshold starts with
+status `proposed`. Any edit of the threshold text makes it `proposed` again.
+The Owner confirms it through the governance route (`confirmThreshold`);
+then its status is `confirmed`.
+
+## Dossiers and goals
+
+A Dossier names the goals it serves in the `goals` field of its
+`workbench.json`, a list of goal keys. Set it through
+`PUT /api/projects/{p}/workbenches/{id}/goals` or with `studio-op doc set
+--goal`. The list is replaced as a whole; an empty list clears it. The goal
+read returns the Dossiers that name the goal as `documents`, and the Dossier
+list returns `goals` for each Dossier.
+
+## How personas use goals
+
+The Owner decided P1 to P5 on 07.12.2026 in "Dokumente und Ziele"
+(AGT-4769). Persona charters apply them within the persona's project scope.
+
+1. **Order Ready.** The active chief of staff uses the goals in each Ready
+   card's Dossier. Cards contributing to breached Guardrails come first,
+   followed by cards contributing to active Outcomes with a target date.
+   The rest follow. Existing lane order breaks ties. The existing persona
+   sweep applies the ordering without a model call and skips a lane with a
+   held run lease.
+2. **Write decisions against goals.** Proposals, objections and decision
+   requests name the affected goal keys, or explicitly say none. A
+   recommendation identifies the highest-ranked affected Guardrail when
+   there is one. Rank 1 wins. For unranked Outcomes, the persona explains
+   the contribution in the brief. The Fleet operator's receipt-based brief
+   reads affected goals from Dossiers cited directly or through a source
+   card and displays their rank priority.
+3. **Report state and trend.** The owner includes each owned goal in scope
+   in its regular report. Trend is improving, steady, worsening or
+   unknown. Older reports and refused occurrences without a goal entry
+   leave the last reported time as it was.
+4. **Record and act on a breach.** An active persona can report an observed
+   breach of a confirmed Guardrail threshold with a measured source and a
+   reason. Studio records the reason when moving the Guardrail to
+   `breached` from its current state, then opens one Backlog card with a
+   link to the goal file. Retries and repeated observations use the same
+   card for that breach. A later breach after recovery gets a new card.
+   The manual move route still follows the state table.
+5. **Escalate hard-limit conflicts.** When a brief identifies a conflict
+   with a hard-limit Guardrail, Studio turns it into a pending Owner
+   decision and recommends holding the limit. The regular proposal
+   promotion path cannot apply the choice.
+
+Goal context travels with existing persona occurrences. Cadences and
+allowances stay as configured.
+
+## Seeded Guardrails
+
+The project starts with eight Guardrails, all in state `defined` with a
+`proposed` threshold. The Owner confirms each threshold.
+
+| Key | Title | Rank | Hard limit | Threshold | Owner | Contributors |
+|---|---|---|---|---|---|---|
+| `AGT-G1` | The software is secure | 1 | yes | No open High finding older than 7 days | `security-officer` | `operations-warden`, `quality-lead` |
+| `AGT-G2` | The installation is recoverable | 2 | yes | Last successful restore test younger than 30 days | `operations-warden` | `reliability-engineer` |
+| `AGT-G3` | Work flows | 3 | no | No standstill longer than 2 hours | `reliability-engineer` | `chief-of-staff` |
+| `AGT-G4` | Cost stays in budget | 4 | no | Each model provider stays within its weekly budget | `cost-controller` | `budget-steward`, `operations-warden` |
+| `AGT-G5` | Delivery is good | 5 | no | At most 2 review rounds per card on average | `quality-lead` | `reliability-engineer` |
+| `AGT-G6` | The Studio is fast | 6 | no | Card switch under 100 ms | `reliability-engineer` | `design-lead` |
+| `AGT-G7` | The UI is consistent | 7 | no | No violation of the hard style rules | `design-lead` | `quality-lead` |
+| `AGT-G8` | The docs are accurate | 8 | no | No drift finding older than 14 days | `documentation-editor` | `product-manager` |
+
+Seeded thresholds start as proposals. Confirm a threshold to enable breach
+publication from measured persona evidence.
+
+## Permissions
+
+| Action | Needs |
+|---|---|
+| Read goals | `project.read` |
+| Create, change goal fields, continue as Guardrail, review Drafts | The Owner only. Draft review requires a human Owner session. |
+| Move a regular goal or set the goals of a Dossier | The operator role: permission `project.cards.write`, operator catalogue operation `goal.change`, tier T1 |
+| Change the rank or hard limit of an existing Guardrail, confirm a threshold (governance route) | The Owner only. Other callers get 403. |
+
+## API
+
+`{p}` accepts the project display name, registry id or short code (`AGT`).
+JSON is camelCase. Goal reads include `lastReport` (the current owner's
+latest goal report with `atUtc`, `state` and `trend`, or null) and the
+boolean `stale`. Persona report responses include `goalReports` entries
+with `projectId`, `key`, `state` and `trend`. Older persona reports have
+an empty list. A refusal of a goal route or of the Dossier goals route
+carries `errorCode` and an `error` sentence:
+
+| Status | `errorCode` | When |
+|---|---|---|
+| 400 | `validation` | A field, the reason or the actor is invalid; for the Dossier goals route also an unknown or malformed goal key. |
+| 404 | `not-found` | The project, goal or Dossier is unknown, the goal file does not parse, or the project has no writable checkout. Reads answer the same way. |
+| 409 | `stale-revision` | See [Storage](#storage). |
+| 409 | `invalid-transition` | The move is not allowed from the current state, or the Outcome is not achieved or already continues as a Guardrail. |
+| 409 | `rank-taken` | Another Guardrail holds the rank. |
+| 409 | `write-failed` | The goal folder or file could not be read or written, the commit failed, or no key could be issued. Read the goal again before you repeat the change. |
+
+A caller without the operator role or `project.cards.write`, or a caller
+other than the Owner on an Owner-only route, gets 403 from the access check.
+That body names the reason in `error`, for example `owner-required`, and has
+no `errorCode`. A request body that is not JSON gets 400 without
+`errorCode`.
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | `/api/projects/{p}/goals` | All goals: Guardrails by rank, then Outcomes by key number, and files that do not parse (`invalid`). |
+| GET | `/api/projects/{p}/goals/{key}` | One goal with history, `documents` and `revision`. |
+| POST | `/api/projects/{p}/goals` | Create a goal. An Outcome starts `proposed`, a Guardrail `defined`. |
+| PUT | `/api/projects/{p}/goals/{key}` | Change fields: title, owner, contributors, measure, target date, health, check, threshold, consequence, review date. |
+| POST | `/api/projects/{p}/goals/{key}/move` | Change the state with a reason. |
+| POST | `/api/projects/{p}/goals/{key}/continue-as-guardrail` | An achieved Outcome continues as a new Guardrail. |
+| POST | `/api/projects/{p}/goals/{key}/draft-decision` | Adopt, change and adopt, or reject a Draft with a reason and revision. Human Owner only. |
+| PUT | `/api/projects/{p}/goals/{key}/governance` | Rank, hard limit, threshold confirmation. Owner only. |
+| PUT | `/api/projects/{p}/workbenches/{id}/goals` | Replace the goals a Dossier serves. |
+
+## Goals page
+
+Studio shows the goals of a project in the Team view under "Goals by
+project", at `#/workspace/team/goals:<project>`. A grey Stale indicator
+appears when the last owner report, or the goal's creation time before its
+first report, is older than its check interval. Time-based checks accept
+hourly, daily, weekly, monthly (30 days) or an ISO 8601 duration. Outcomes
+use the owner's regular report period. Event-based checks have no elapsed
+time interval. The last report's state and trend appear beside the status,
+and the goal's current state stays visible.
+
+## studio-op
+
+The commands are listed with their routes in the
+[studio-op command table](setup/studio-op.md#commands); see also
+[Goals in studio-op](setup/studio-op.md#goals). Examples:
+
+```sh
+studio-op goal list --project AGT --type guardrail
+studio-op goal show AGT-G1
+studio-op goal new --project AGT --type outcome --title "Restore takes one hour" \
+  --owner operations-warden --measure "restore drill duration" --target-date 2027-03-31
+studio-op goal set AGT-G9 --health at-risk
+studio-op goal move AGT-G9 --to active --reason "Work on the restore drill starts"
+studio-op goal continue AGT-G9 --check "Restore drill duration" --frequency monthly \
+  --threshold "Restore in under one hour" --consequence "Plan a restore drill" --rank 9 \
+  --reason "Keep the restore time"
+studio-op goal set AGT-G1 --confirm-threshold --reason "Owner confirms the threshold"
+studio-op doc set AGT-W12 --project AGT --goal AGT-G1 --goal AGT-G2
+studio-op doc set AGT-W12 --project AGT --clear-goals
+```

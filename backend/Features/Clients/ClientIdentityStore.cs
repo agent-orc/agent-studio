@@ -573,6 +573,34 @@ public class ClientIdentityStore
     }
 
     /// <summary>
+    /// AGT-4781: operator write for the runner's claim load threshold. A null
+    /// <paramref name="maxLoadPerCore"/> clears the central value so the daemon
+    /// returns to its bootstrap <c>RUNNER_CLAIM_MAX_LOAD_PER_CORE</c>. The
+    /// daemon adopts the value from its next poll or capability answer.
+    /// </summary>
+    public ClientIdentity? SetRunnerClaimMaxLoadPerCore(string id, double? maxLoadPerCore)
+    {
+        EnsureLoaded();
+        lock (_lock)
+        {
+            if (!_byId.TryGetValue(id, out var existing)
+                || existing.Kind == ClientIdentityKind.Retired) return null;
+            var updated = existing with
+            {
+                RunnerClaimMaxLoadPerCore = maxLoadPerCore,
+                RunnerClaimMaxLoadPerCoreUpdatedAt = DateTime.UtcNow,
+            };
+            WriteLocked(updated);
+            SetRecordLocked(updated);
+            _logger.LogInformation(
+                "runner-claim-load-threshold-updated client={ClientId} previous={Previous} threshold={Threshold}",
+                id, existing.RunnerClaimMaxLoadPerCore?.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) ?? "bootstrap",
+                maxLoadPerCore?.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) ?? "bootstrap");
+            return updated;
+        }
+    }
+
+    /// <summary>
     /// Atomically changes the ceiling only while it still reads
     /// <paramref name="expected"/> and, when given, nobody saved the capacity
     /// since <paramref name="expectedUpdatedAt"/> (a person who set the same

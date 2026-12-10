@@ -18,9 +18,23 @@ function minutes(seconds: number): string {
   return `${Math.max(1, Math.round(seconds / 60))} min`;
 }
 
+function gibibytes(bytes: number): string {
+  return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+}
+
 export function claimLoadGateLabel(gate: ClaimLoadGate): string {
   const load = gate.loadPerCore.toFixed(1);
   const threshold = gate.threshold.toFixed(1);
+  if (gate.state === 'closed' && gate.reason === 'memory-available'
+    && gate.memoryAvailableBytes != null && gate.minimumMemoryAvailableBytes != null) {
+    return `Not claiming: ${gibibytes(gate.memoryAvailableBytes)} memory available, `
+      + `below ${gibibytes(gate.minimumMemoryAvailableBytes)}`;
+  }
+  if (gate.state === 'closed' && gate.reason === 'memory-pressure'
+    && gate.memoryPressureAvg10 != null && gate.maximumMemoryPressureAvg10 != null) {
+    return `Not claiming: memory pressure ${gate.memoryPressureAvg10.toFixed(1)}% `
+      + `at or above ${gate.maximumMemoryPressureAvg10.toFixed(0)}%`;
+  }
   if (gate.state === 'closed') {
     return `Not claiming: load ${load} per core above ${threshold} for ${minutes(gate.sustainedSeconds)}`;
   }

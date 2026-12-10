@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.Runner;
 
 public sealed record RemoteQueueStarvationItem
@@ -10,6 +12,16 @@ public sealed record RemoteQueueStarvationItem
     public RemoteDispatchRejection? LastRejection { get; init; }
     public string? BlockReasonCode { get; init; }
     public string? BlockReason { get; init; }
+    /// <summary>
+    /// AGT-4815: the claim skips this card for a refusal that holds on the next
+    /// poll while free slots exist and a claimable card waits.
+    /// </summary>
+    public bool ClaimSkipped { get; init; }
+    /// <summary>
+    /// AGT-4815: for a claimable card that waits while free slots exist, the
+    /// skipped cards of its project the claim passes over. Empty otherwise.
+    /// </summary>
+    public IReadOnlyList<string> WaitsBehind { get; init; } = [];
 }
 
 public sealed record RemoteQueueStarvationSnapshot
@@ -25,6 +37,8 @@ public sealed record RemoteQueueStarvationSnapshot
     public DateTime? OldestEnteredLaneAt { get; init; }
     public DateTime ObservedAt { get; init; }
     public IReadOnlyList<RemoteQueueStarvationItem> Items { get; init; } = [];
+    /// <summary>AGT-4815: keys of the returned cards the claim skips while a claimable card waits.</summary>
+    public IReadOnlyList<string> ClaimSkippedTaskKeys { get; init; } = [];
     /// <summary>Acute signal: <c>limited</c>, <c>paused</c>, <c>stalled</c>, or null.</summary>
     public string? Signal { get; init; }
     public IReadOnlyList<ProviderLimitStatus> ProviderLimits { get; init; } = [];
@@ -41,9 +55,36 @@ public sealed record RunnerPickupPause(
     DateTime? PausedAt,
     DateTime? AutoResumeAt);
 
+/// <summary>
+/// AGT-4815: claim refusals whose cause holds on the next poll of the same
+/// runner. The claim scan skips such a card and offers the next one; the
+/// watchdog names it when a claimable card waits while free slots exist.
+/// </summary>
+public static class RemoteClaimDurableRefusal
+{
+    public const string LinkedIntegrationConflict = "linked-integration-conflict";
+    public const string HostCapabilityMissing = "host-capability-missing";
+    public const string LeaseAcquireRefused = "lease-acquire-refused";
+    /// <summary>The reason prefix of a lease acquire the attempt authority or the conflict owner holds.</summary>
+    public const string HeldPrefix = "Lease acquire refused: Held:";
+
+    public static bool Is(RemoteDispatchRejection? rejection) => rejection is not null
+        && (rejection.Code is LinkedIntegrationConflict or HostCapabilityMissing
+            || rejection.Code == LeaseAcquireRefused
+            && rejection.Reason.StartsWith(HeldPrefix, StringComparison.Ordinal));
+}
+
 /// <summary>Pure policy for the ready-queue starvation watchdog.</summary>
 public static class RemoteQueueStarvationPolicy
 {
+    internal const string RunnerClaimHold = "runner-claim-hold";
+
+    /// <summary>
+    /// AGT-4815: how long an unrefused Ready card may wait beside skipped cards
+    /// before it counts as passed over. Runners poll every few seconds.
+    /// </summary>
+    public static readonly TimeSpan ClaimableGrace = TimeSpan.FromMinutes(2);
+
     public static RemoteQueueStarvationSnapshot Evaluate(
         DateTime now,
         TimeSpan threshold,
@@ -53,7 +94,8 @@ public static class RemoteQueueStarvationPolicy
         IEnumerable<ClientIdentity> runners,
         bool allowsLocalCoding = false,
         bool denyAllLocalRuns = false,
-        IReadOnlyDictionary<string, TaskIntegrationStatus>? integration = null)
+        IReadOnlyDictionary<string, TaskIntegrationStatus>? integration = null,
+        Func<string, RunnerClaimHoldDto?>? claimHoldForRunner = null)
     {
         var liveRunners = runners
             .Where(runner => string.Equals(
@@ -64,9 +106,22 @@ public static class RemoteQueueStarvationPolicy
             .Where(runner => runner.LastSeenAt is { } lastSeen
                              && now - lastSeen.ToUniversalTime() <= TimeSpan.FromMinutes(2))
             .ToList();
-        var availableSlots = liveRunners
-            .Where(runner => runner.DrainRequestedAt is null)
-            .Sum(runner => Math.Max(0, runner.RunnerAvailableSlots ?? 0));
+        var admittingRunners = liveRunners.Where(runner => runner.DrainRequestedAt is null)
+            .Select(runner => (Runner: runner, Hold: claimHoldForRunner?.Invoke(runner.Id)))
+            .ToArray();
+        var availableSlots = admittingRunners.Where(entry => entry.Hold is null)
+            .Sum(entry => Math.Max(0, entry.Runner.RunnerAvailableSlots ?? 0));
+        var heldRunners = admittingRunners.Where(entry => entry.Hold is not null).ToArray();
+
+        string? DescribeHostHolds(TaskInfo task)
+        {
+            var settings = projectSettings(task.ProjectName);
+            var held = heldRunners.Where(entry => ProjectExecutionPolicy.IsAssignedRemote(
+                settings, entry.Runner.Id, entry.Runner.DisplayName))
+                .Select(entry => $"{entry.Runner.DisplayName} {entry.Hold!.Code} since {entry.Hold.Since:O}: {entry.Hold.Reason}")
+                .ToArray();
+            return held.Length == 0 ? null : string.Join(", ", held);
+        }
         var lastSuccessfulClaimAt = liveRunners
             .Where(runner => runner.RunnerLastClaimAt is not null)
             .Select(runner => runner.RunnerLastClaimAt!.Value.ToUniversalTime())
@@ -75,7 +130,8 @@ public static class RemoteQueueStarvationPolicy
             .FirstOrDefault();
 
         var routedReadyTasks = tasks
-            .Where(task => task.State == TaskStates.Ready && !task.Fixture)
+            // AGT-4782: a parked card waits by the operator's choice, not for a runner.
+            .Where(task => task.State == TaskStates.Ready && !task.Fixture && task.OperatorPark is null)
             .Where(task =>
             {
                 var settings = projectSettings(task.ProjectName);
@@ -88,6 +144,7 @@ public static class RemoteQueueStarvationPolicy
                        && !TaskSlugs.IsHumanDecisionNeeded(task.Id)
                        && (!settings.IntakeEnabled.GetValueOrDefault()
                            || task.Phase == LifecyclePhases.IntakePassed)
+                       && !BriefCheckGate.Holds(task)
                        && !references.EvaluateWaitsOn(task, integration, settings.IntegrationBranch).Blocked;
             })
             .ToList();
@@ -100,33 +157,69 @@ public static class RemoteQueueStarvationPolicy
         var claimProgressStalled = progressReferenceAt is { } referenceAt
                                    && now - referenceAt >= threshold;
 
-        var items = routedReadyTasks
+        var candidates = routedReadyTasks
             .Select(task => (Task: task, Gate: BuildProfileGate.Evaluate(
                 projectSettings(task.ProjectName).BuildProfile),
                 LocalPlacementBlocked: ProjectExecutionPolicy.ResolveExecutionLocation(projectSettings(task.ProjectName))
                     == ExecutionLocations.Local && !allowsLocalCoding
                     && (denyAllLocalRuns || WorktreeRunPolicy.RequiresWorktree(task.Mode))))
+            .ToList();
+        // AGT-4815: a card the claim skips for a refusal that holds, beside a
+        // claimable card that has waited past the grace while slots are free,
+        // is acute before the age threshold: the claim should offer the card behind.
+        List<TaskInfo> skipped = availableSlots > 0
+            ? candidates.Where(candidate => RemoteClaimDurableRefusal.Is(candidate.Task.RemoteDispatchRejection))
+                .Select(candidate => candidate.Task).ToList()
+            : [];
+        var claimable = candidates
+            .Where(candidate => skipped.Count > 0
+                && candidate.Gate.AllowsPickup && !candidate.LocalPlacementBlocked
+                && candidate.Task.RemoteDispatchRejection is null
+                && now - candidate.Task.EnteredLaneAt.ToUniversalTime() >= ClaimableGrace)
+            .Select(candidate => candidate.Task.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        if (claimable.Count == 0) skipped = [];
+        var skippedIds = skipped.Select(task => task.Id).ToHashSet(StringComparer.Ordinal);
+        IReadOnlyList<string> SkippedIn(string project) => skipped
+            .Where(task => string.Equals(task.ProjectName, project, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(task => task.Order).ThenBy(task => task.EnteredLaneAt)
+            .Select(task => task.Key ?? task.TaskKey ?? task.Id)
+            .ToArray();
+
+        var items = candidates
             .Where(candidate => !candidate.Gate.AllowsPickup
                            || candidate.LocalPlacementBlocked
                            || candidate.Task.RemoteDispatchRejection is not null
+                           || claimable.Contains(candidate.Task.Id)
                            || (claimProgressStalled
                                && now - candidate.Task.EnteredLaneAt.ToUniversalTime() >= threshold))
             .OrderBy(candidate => candidate.Task.EnteredLaneAt)
-            .Select(candidate => new RemoteQueueStarvationItem
+            .Select(candidate =>
             {
-                TaskKey = candidate.Task.Key ?? candidate.Task.TaskKey ?? candidate.Task.Id,
-                TaskId = candidate.Task.Id,
-                ProjectName = candidate.Task.ProjectName,
-                Title = candidate.Task.Title,
-                EnteredLaneAt = candidate.Task.EnteredLaneAt,
-                LastRejection = candidate.Task.RemoteDispatchRejection,
-                BlockReasonCode = candidate.LocalPlacementBlocked ? RemoteExecutionRequirement.Code
-                    : !candidate.Gate.AllowsPickup ? "build-profile-gate"
-                    : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } disk ? disk.Code : null,
-                BlockReason = candidate.LocalPlacementBlocked
-                    ? $"Project {candidate.Task.ProjectName} is placed at local execution, but local agent execution is disabled on this orchestrator."
-                    : !candidate.Gate.AllowsPickup ? candidate.Gate.Reason
-                    : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } pressure ? pressure.Reason : null,
+                var item = new RemoteQueueStarvationItem
+                {
+                    TaskKey = candidate.Task.Key ?? candidate.Task.TaskKey ?? candidate.Task.Id,
+                    TaskId = candidate.Task.Id,
+                    ProjectName = candidate.Task.ProjectName,
+                    Title = candidate.Task.Title,
+                    EnteredLaneAt = candidate.Task.EnteredLaneAt,
+                    LastRejection = candidate.Task.RemoteDispatchRejection,
+                    BlockReasonCode = candidate.LocalPlacementBlocked ? RemoteExecutionRequirement.Code
+                        : !candidate.Gate.AllowsPickup ? "build-profile-gate"
+                        : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } disk ? disk.Code
+                        : candidate.Task.RemoteDispatchRejection is { IsCompletionPending: true } completion ? completion.Code : null,
+                    BlockReason = candidate.LocalPlacementBlocked
+                        ? $"Project {candidate.Task.ProjectName} is placed at local execution, but local agent execution is disabled on this orchestrator."
+                        : !candidate.Gate.AllowsPickup ? candidate.Gate.Reason
+                        : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } pressure ? pressure.Reason
+                        : candidate.Task.RemoteDispatchRejection is { IsCompletionPending: true } pending ? $"{pending.Code}: {pending.Reason}" : null,
+                    ClaimSkipped = skippedIds.Contains(candidate.Task.Id),
+                    WaitsBehind = claimable.Contains(candidate.Task.Id) ? SkippedIn(candidate.Task.ProjectName) : [],
+                };
+                if (item.BlockReason is null && item.LastRejection is null && item.WaitsBehind.Count == 0
+                    && DescribeHostHolds(candidate.Task) is { } reason)
+                    return item with { BlockReasonCode = RunnerClaimHold, BlockReason = reason };
+                return item;
             })
             .ToList();
         var hasRejections = items.Any(item => item.LastRejection is not null);
@@ -135,7 +228,7 @@ public static class RemoteQueueStarvationPolicy
         {
             Active = items.Count > 0
                      && (availableSlots > 0 || items.Any(item =>
-                         item.BlockReasonCode is "build-profile-gate" or RemoteExecutionRequirement.Code)),
+                         item.BlockReasonCode is "build-profile-gate" or RemoteExecutionRequirement.Code or RunnerClaimHold)),
             WaitingTaskCount = items.Count,
             AvailableSlots = availableSlots,
             ThresholdMinutes = Math.Max(1, (int)Math.Ceiling(threshold.TotalMinutes)),
@@ -147,9 +240,13 @@ public static class RemoteQueueStarvationPolicy
             OldestEnteredLaneAt = items.FirstOrDefault()?.EnteredLaneAt,
             ObservedAt = now,
             Items = items,
+            ClaimSkippedTaskKeys = SkippedTaskKeys(items),
             Signal = items.Count > 0 ? "stalled" : null,
         };
     }
+
+    internal static IReadOnlyList<string> SkippedTaskKeys(IEnumerable<RemoteQueueStarvationItem> items)
+        => items.Where(item => item.ClaimSkipped).Select(item => item.TaskKey).ToArray();
 }
 
 /// <summary>
@@ -236,6 +333,7 @@ public static class RemoteQueueStarvationVisibility
                 string.Equals(item.BlockReasonCode, "build-profile-gate", StringComparison.Ordinal)),
             OldestEnteredLaneAt = visibleItems.FirstOrDefault()?.EnteredLaneAt,
             Items = visibleItems,
+            ClaimSkippedTaskKeys = RemoteQueueStarvationPolicy.SkippedTaskKeys(visibleItems),
             Signal = signal,
             ProviderLimits = providerLimits,
             PickupPauses = pickupPauses,
@@ -261,6 +359,7 @@ public sealed class RemoteQueueStarvationWatchdog : BackgroundService
     private readonly TaskRunnerService? _runner;
     private readonly TaskListGitProjectionCache? _dependencyGitProjection;
     private readonly V1ReviewExecutorRegistry? _executors;
+    private readonly RemoteClaimDecisionLog? _claimDecisions;
     private readonly object _gate = new();
     private RemoteQueueStarvationSnapshot _current = new() { ObservedAt = DateTime.UtcNow };
     private string? _warningSignature;
@@ -274,9 +373,11 @@ public sealed class RemoteQueueStarvationWatchdog : BackgroundService
         ILogger<RemoteQueueStarvationWatchdog> logger,
         TaskRunnerService? runner = null,
         TaskListGitProjectionCache? dependencyGitProjection = null,
-        V1ReviewExecutorRegistry? executors = null)
+        V1ReviewExecutorRegistry? executors = null,
+        RemoteClaimDecisionLog? claimDecisions = null)
     {
         _executors = executors;
+        _claimDecisions = claimDecisions;
         _scanner = scanner;
         _settings = settings;
         _clients = clients;
@@ -311,7 +412,8 @@ public sealed class RemoteQueueStarvationWatchdog : BackgroundService
             _clients.ListAll(),
             _runner?.AllowsLocalCoding == true,
             SecurityProfiles.IsNetworked(_configuration),
-            integration);
+            integration,
+            id => _executors?.CurrentClaimHold(id, now));
         if (_executors is not null)
             next = RemoteQueueStarvationLatchOverlay.Apply(next,
                 ProviderAuthLatchPolicy.Detect(_executors.ListCapabilitySnapshots(), now));
@@ -365,26 +467,34 @@ public sealed class RemoteQueueStarvationWatchdog : BackgroundService
         if (!next.Active)
         {
             if (previous.Active)
+            {
                 _logger.LogInformation("remote-ready-starvation-recovered");
+                _claimDecisions?.StarvationRecovered();
+            }
             _warningSignature = null;
             _lastWarningAt = null;
             return;
         }
 
-        var signature = string.Join(',', next.Items.Select(item => $"{item.TaskKey}:{item.BlockReasonCode}:{item.BlockReason}"));
+        var signature = string.Join(',', next.Items.Select(item => item.BlockReasonCode == RemoteQueueStarvationPolicy.RunnerClaimHold
+            ? $"{item.TaskKey}:{item.BlockReasonCode}" : $"{item.TaskKey}:{item.BlockReasonCode}:{item.BlockReason}"));
         var repeatDue = _lastWarningAt is null || now - _lastWarningAt >= TimeSpan.FromMinutes(30);
         if (string.Equals(signature, _warningSignature, StringComparison.Ordinal) && !repeatDue)
             return;
 
         _logger.LogWarning(
-            "remote-ready-starvation waitingTasks={WaitingTaskCount} availableSlots={AvailableSlots} oldestEnteredLaneAt={OldestEnteredLaneAt} lastSuccessfulClaimAt={LastSuccessfulClaimAt} rejectedTasks={RejectedTaskCount} causes={Causes} operatorAction={OperatorAction}",
+            "remote-ready-starvation waitingTasks={WaitingTaskCount} availableSlots={AvailableSlots} oldestEnteredLaneAt={OldestEnteredLaneAt} lastSuccessfulClaimAt={LastSuccessfulClaimAt} rejectedTasks={RejectedTaskCount} skippedTasks={SkippedTasks} causes={Causes} operatorAction={OperatorAction}",
             next.WaitingTaskCount,
             next.AvailableSlots,
             next.OldestEnteredLaneAt,
             next.LastSuccessfulClaimAt,
             next.Items.Count(item => item.LastRejection is not null),
+            next.ClaimSkippedTaskKeys.Count == 0 ? "none" : string.Join(',', next.ClaimSkippedTaskKeys),
             RemoteQueueStarvationCauses.Describe(next.Items),
             next.OperatorAction ?? "none");
+        _claimDecisions?.Starvation(next.WaitingTaskCount, next.AvailableSlots,
+            next.Items.Select(item => new RemoteClaimStarvationCause(item.ProjectName, item.TaskKey,
+                RemoteQueueStarvationCauses.Cause(item))).ToArray(), next.OperatorAction);
         _warningSignature = signature;
         _lastWarningAt = now;
     }
@@ -405,10 +515,18 @@ public static class RemoteQueueStarvationCauses
 
     public static string Cause(RemoteQueueStarvationItem item)
     {
-        if (item.BlockReason is not null) return item.BlockReason;
-        if (item.LastRejection is not { } rejection) return NoRefusalRecorded;
-        return rejection.IsQuotaWait ? $"{rejection.Cause} ({rejection.Reason})" : $"{rejection.Code}: {rejection.Reason}";
+        if (item.BlockReason is not null)
+            return item.ClaimSkipped ? $"{SkippedByClaim}, {item.BlockReason}" : item.BlockReason;
+        if (item.LastRejection is not { } rejection)
+            return item.WaitsBehind.Count > 0
+                ? $"claimable, not offered while the claim skips {string.Join(", ", item.WaitsBehind)}"
+                : NoRefusalRecorded;
+        var cause = rejection.IsQuotaWait ? $"{rejection.Cause} ({rejection.Reason})" : $"{rejection.Code}: {rejection.Reason}";
+        return item.ClaimSkipped ? $"{SkippedByClaim}, {cause}" : cause;
     }
+
+    /// <summary>AGT-4815: prefix of the cause of a card the claim skips while a claimable card waits.</summary>
+    public const string SkippedByClaim = "skipped by the claim";
 }
 
 public static class RemoteQueueStarvationEndpoints

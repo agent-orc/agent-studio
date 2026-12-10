@@ -37,12 +37,12 @@ public static class RemoteDeliveryIntegrationPolicy
     {
         if (facts.DecisionPending) return "review-admission-pending";
         if (!facts.CurrentDelivery) return "review-admission-obsolete";
-        if (facts.HasDeliverySettlement && !facts.IntegrationAdmitted)
-            return "review-admission-refused";
         if (!facts.HasEngineDecision)
-            return facts.LiteralPass ? null : "review-admission-missing";
-        if (!facts.HasDeliverySettlement || !AdmitsEngineTransition(facts.EngineAction))
-            return "review-admission-refused";
+            return facts.HasDeliverySettlement && !facts.IntegrationAdmitted ? "review-admission-refused"
+                : facts.LiteralPass ? null : "review-admission-missing";
+        if (!AdmitsEngineTransition(facts.EngineAction)) return "review-admission-refused";
+        if (!facts.HasDeliverySettlement || (!facts.IntegrationAdmitted && !facts.HasJournaledSettlement))
+            return "review-admission-settlement-unavailable";
         return facts.EngineAction == nameof(TransitionAction.DegradeWithFollowUp) && !facts.FollowUpRouted
             ? "review-admission-follow-up-pending" : null;
     }
@@ -51,6 +51,7 @@ public static class RemoteDeliveryIntegrationPolicy
     {
         "review-admission-pending" => "The review or integration admission decision is still pending.",
         "review-admission-obsolete" => "The admission receipt no longer matches the current review, delivery or integration branch.",
+        "review-admission-settlement-unavailable" => "The recorded decision admitted this delivery, but its settlement could not be recovered. Restore the matching delivery settlement from task evidence, then retry integration.",
         "review-admission-refused" => "The settled decision did not admit this delivery to integration.",
         "review-admission-follow-up-pending" => "The admission still owes its linked follow-up routing receipt.",
         _ => "The current review has no settled integration admission to reuse.",
@@ -151,7 +152,8 @@ public sealed record RemoteDeliveryReplayAdmissionFacts(
     bool IntegrationAdmitted,
     bool HasEngineDecision,
     string? EngineAction,
-    bool FollowUpRouted);
+    bool FollowUpRouted,
+    bool HasJournaledSettlement = false);
 
 public enum ReviewMeasurementDisposition
 {
@@ -289,8 +291,14 @@ public static class ReviewMeasurementPolicy
     /// content-verdict definition the completion gate applies.
     /// </summary>
     public static Contract.ReviewReportRequest NormalizeReport(
-        Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan)
-        => Contract.ContentVerdictPolicy.RequirePlannedVerdict(NormalizeMeasuredReport(request, plan), plan);
+        Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan, bool replayInfrastructureOutcome = false)
+    {
+        // Plan skew stops before preparation and opens the existing merge round.
+        // Replays of accepted infrastructure reports still need their original normalized hash.
+        if (!replayInfrastructureOutcome && Contract.ReviewOutcomeKinds.IsPlanSkewReport(request, plan))
+            return request;
+        return Contract.ContentVerdictPolicy.RequirePlannedVerdict(NormalizeMeasuredReport(request, plan), plan);
+    }
 
     private static Contract.ReviewReportRequest NormalizeMeasuredReport(
         Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan)
@@ -325,6 +333,8 @@ public static class ReviewMeasurementPolicy
             var missing = incomplete.Select(item => new Contract.ReviewVerdictDto(item.Command.Aspect,
                 "concerns", Contract.ReviewRequiredTestPolicy.Incomplete, $"{item.Command.StepId}: {item.Reason}",
                 $"command:{item.Command.StepId}", "completed required tests")).ToArray();
+            // The evidence gap describes which measurement is missing. Keep the
+            // worker's own failure reason at the start of the report summary.
             var priorSummary = request.Outcome == "ReviewInfra" ? request.Summary : null;
             var details = missing.Select(verdict => verdict.Summary)
                 .Where(detail => priorSummary?.Contains(detail, StringComparison.Ordinal) != true);

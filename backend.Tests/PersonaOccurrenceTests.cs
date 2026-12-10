@@ -2,6 +2,7 @@ using AgentStudio.Personas;
 using AgentStudio.Shared;
 using AgentStudio.Watcher;
 using AgentStudio.Bus;
+using System.Text.Json;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -10,6 +11,123 @@ public sealed class PersonaOccurrenceTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "persona-occurrence-" + Guid.NewGuid().ToString("N"));
     private static readonly DateTime Now = new(2026, 11, 9, 12, 0, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void Legacy_refusal_copies_share_one_list_entry_and_keep_their_item_links()
+    {
+        const string occurrence = "deferred-run";
+        var activation = Warden();
+        var draft = new PersonaItemDraftV1(PersonaItemKinds.ReportLine, "Persona report unavailable",
+            "Runner slot unavailable.", null, [], 1, 1, 0, PersonaFingerprint.RefusalKey(occurrence));
+        var items = new PersonaItemStore(_root);
+        var first = items.Upsert("main", activation.PersonaId, activation.RoleId!, occurrence, draft, 0, Now);
+        var latest = first with { Id = "pit_legacy_latest", UpdatedAtUtc = Now.AddMinutes(1) };
+        File.WriteAllText(Path.Combine(_root, "main.json"),
+            JsonSerializer.Serialize(new[] { first, latest }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+
+        var reopened = new PersonaItemStore(_root);
+        Assert.Equal(latest.Id, Assert.Single(reopened.List("main")).Id);
+        Assert.Equal(first.Id, reopened.Find("main", first.Id)?.Id);
+        var updated = reopened.Upsert("main", activation.PersonaId, activation.RoleId!, occurrence,
+            draft with { Body = "Model route unavailable." }, 0, Now.AddMinutes(2));
+        Assert.Equal(latest.Id, updated.Id);
+        Assert.Equal("Model route unavailable.", Assert.Single(reopened.List("main")).Body);
+    }
+
+    [Fact]
+    public void A_hard_limit_conflict_becomes_an_owner_decision_even_from_a_draft_card()
+    {
+        var activation = Warden();
+        var grounds = new PersonaGroundsV1(1, "key", activation.PersonaId, activation.RoleId!, "main",
+            activation.DescriptorRevision, activation.DescriptorDigest,
+            [new("case:restore", "watcher-case", "Alpha", 0, "Restore test failed.", true)], [])
+        {
+            Goals =
+            [
+                new("PROJ-001", "Alpha", "AGT-G1", "Recoverability", "guardrail", "at-risk", "operations-warden",
+                    2, true, null, null, null, null, null, [], 2, null),
+                new("PROJ-001", "Alpha", "AGT-G2", "Ship this week", "outcome", "active", "product-manager",
+                    null, false, "2026-11-15", null, null, null, null, [], 2, null),
+            ],
+        };
+        var proposed = Draft("Alpha", "case:restore") with
+        {
+            Kind = PersonaItemKinds.Proposal,
+            DraftCard = true,
+            DraftPrompt = "Ship before restoring the backup.",
+            GoalKeys = ["AGT-G1", "AGT-G2"],
+            HardLimitConflict = true,
+        };
+        Assert.Null(PersonaGoals.PrepareDecisions(new([proposed]), grounds, Now, out var prepared));
+        Assert.Null(PersonaOutputValidator.Validate(prepared, grounds, activation, [], [], [], Now));
+
+        var draft = PersonaGoals.DescribeDecision(Assert.Single(prepared.Items), grounds);
+        var store = new PersonaItemStore(_root);
+        var item = store.Upsert("main", activation.PersonaId, activation.RoleId!, "occurrence", draft, 100, Now);
+        Assert.Equal((PersonaItemKinds.DecisionRequest, "open", false), (item.Kind, item.State, item.DraftCard));
+        Assert.Equal("Hold the hard limit", item.RecommendedOption);
+        Assert.Contains("AGT-G1, AGT-G2", item.Body);
+        Assert.Contains("AGT-G1 (rank 2)", item.Body);
+        Assert.Contains("The Owner must decide", item.Body);
+        Assert.Null(item.PromotedTaskKey);
+        Assert.Throws<PersonaManagerRefusal>(() => PersonaManagerPolicy.RequirePromotion(item, "chief-of-staff", 0));
+    }
+
+    [Fact]
+    public void Note_grounds_pack_matching_unexpired_notes_recent_use_first_within_a_fifth()
+    {
+        var today = DateOnly.FromDateTime(Now);
+        PersonaNoteView Row(string id, DateOnly? expiry, string[] areas, int textLength, int age)
+        {
+            var note = new PersonaNote(id, "lesson", "AGT-1", today.AddDays(-1), expiry, areas, new string('a', textLength));
+            return new(note, note.Revision, 1, Now.AddMinutes(-age));
+        }
+        var rows = new[]
+        {
+            Row("N-1", today, ["tests.gaps"], 40, 0),
+            Row("N-2", null, ["review.evidence"], 40, 0),
+            Row("N-3", null, ["tests.gaps"], 70, 5),
+            Row("N-4", today.AddDays(1), ["tests.gaps"], 70, 1),
+            Row("N-5", null, ["tests.gaps"], 1600, 9),
+        };
+        const int groundsBudget = 3_000;
+        var json = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var (notes, bytes) = PersonaGroundsPolicy.NoteGrounds(rows, ["tests.gaps"], today, groundsBudget, json);
+        Assert.Equal(["N-4", "N-3"], notes!.Select(entry => entry.Note.Id));
+        Assert.InRange(bytes, 1, groundsBudget / 5);
+        Assert.Null(PersonaGroundsPolicy.NoteGrounds(rows, ["tests.gaps"], today, 50, json).Notes);
+
+        var grounds = new PersonaGroundsV1(1, "key", "persona", "role", "workspace", "1", "digest", [], [])
+        {
+            Notes = notes,
+            NoteProject = "PROJ-001",
+        };
+        var evidence = PersonaGroundsPolicy.ReceiptEvidence(grounds, json);
+        Assert.Null(evidence.Notes);
+        Assert.StartsWith("sha256:", evidence.NoteEvidenceDigest);
+        Assert.Equal("PROJ-001", evidence.NoteProject);
+        var legacy = grounds with { Notes = null, NoteProject = null };
+        Assert.Same(legacy, PersonaGroundsPolicy.ReceiptEvidence(legacy, json));
+
+    }
+
+    [Fact]
+    public void Decision_memory_stays_within_its_serialized_budget_and_prioritizes_open_entries()
+    {
+        const int groundsBudget = 2_500;
+        var json = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var decided = Enumerable.Range(0, 200).Select(index => new PersonaDecisionV1(
+            $"decision-{index}", "prs_one", "proposal", $"Use queue {index}", "Proposal text", [], Now,
+            "rejected", new("rejected", "Use the existing queue.", "owner", Now.AddMinutes(index)))).ToArray();
+        var open = new PersonaDecisionV1("open", "prs_one", "decision-request", "Choose a queue", "Question", [],
+            Now, "open", null);
+        var (packed, bytes) = PersonaGroundsPolicy.DecisionGrounds([.. decided, open], groundsBudget, json);
+        Assert.Equal(["open", "decision-199"], packed!.Select(row => row.Id));
+        var serialized = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { decisions = packed }, json);
+        Assert.Equal(serialized.Length - 1, bytes);
+        Assert.InRange(bytes, 1, 250);
+        Assert.Equal(10, PersonaGroundsPolicy.DecisionGrounds(decided, 30_000, json).Decisions!.Count);
+    }
 
     [Fact]
     public void Unresolvable_reference_and_out_of_scope_project_fail_the_receipt()
@@ -34,8 +152,8 @@ public sealed class PersonaOccurrenceTests : IDisposable
         var receipt = Assert.Single(scheduling.Sweep("main", Now, null, [activation],
             new Dictionary<string, IReadOnlyList<PersonaTrigger>>
             {
-                [activation.PersonaId] = [new PersonaTrigger(Now, "deploy.completed", "event:one")],
-            }, _ => new PersonaAdmissionFacts("ok", true, ["runner-a"], false, true)));
+                [activation.PersonaId] = [new PersonaTrigger(Now, PersonaSchedulingService.ManualRunTrigger, "event:one")],
+            }, _ => new PersonaAdmissionFacts("ok", true, ["runner-a"], true)));
         var claim = scheduling.Claim("main", receipt.Key, "runner-a", Now, "sha256:grounds", "model")!;
         var failed = scheduling.Finish("main", receipt.Key, "runner-a", claim.ClaimToken!,
             false, "reference-unresolvable", 10, 1, null)!;
@@ -122,6 +240,50 @@ public sealed class PersonaOccurrenceTests : IDisposable
     }
 
     [Fact]
+    public void Replayed_observation_keeps_its_own_floor_after_a_later_update_raises_the_shared_floor()
+    {
+        var store = new PersonaItemStore(_root);
+        // Impact 1, urgency 1 and confidence 0 compute a score of 2, so the floors decide the scores.
+        var draft = Draft("Alpha", "card:one") with { Impact = 1, Urgency = 1, Confidence = 0 };
+        var observedA = store.Upsert("main", "prs_one", "operations-warden", "occ-a", draft, 2, Now,
+            replaySafe: true);
+        var updateB = store.Upsert("main", "prs_one", "operations-warden", "occ-b",
+            draft with { Title = "Later fact" }, 5, Now.AddHours(1), replaySafe: true);
+        Assert.Equal((2, 2), (observedA.Floor, observedA.Importance));
+        Assert.Equal((observedA.Id, 5, 5), (updateB.Id, updateB.Floor, updateB.Importance));
+
+        var replayA = store.Upsert("main", "prs_one", "operations-warden", "occ-a", draft, 2, Now,
+            replaySafe: true);
+
+        Assert.Equal((observedA.Id, 2, 2), (replayA.Id, replayA.Floor, replayA.Importance));
+        Assert.True(replayA.Importance >= replayA.Floor);
+        Assert.Equal("occ-a", Assert.Single(replayA.History).OccurrenceKey);
+        var stored = Assert.Single(new PersonaItemStore(_root).List("main"));
+        Assert.Equal((5, 5, "Later fact"), (stored.Floor, stored.Importance, stored.Title));
+        Assert.Equal(new[] { "occ-a", "occ-b" }, stored.History.Select(change => change.OccurrenceKey));
+    }
+
+    [Fact]
+    public void Replayed_legacy_observation_without_a_recorded_floor_stays_at_or_below_its_score()
+    {
+        var store = new PersonaItemStore(_root);
+        var draft = Draft("Alpha", "card:one") with { Impact = 1, Urgency = 1, Confidence = 0 };
+        store.Upsert("main", "prs_one", "operations-warden", "occ-a", draft, 2, Now);
+        store.Upsert("main", "prs_one", "operations-warden", "occ-b", draft, 5, Now.AddHours(1));
+        // Records written before the per-occurrence floor existed carry no floor in their history.
+        var file = Assert.Single(Directory.GetFiles(_root, "*.json", SearchOption.AllDirectories));
+        File.WriteAllText(file, System.Text.RegularExpressions.Regex.Replace(
+            File.ReadAllText(file), @",\s*""floor"":\s*\d+(?=\s*\})", ""));
+        var legacy = new PersonaItemStore(_root);
+        Assert.All(Assert.Single(legacy.List("main")).History, change => Assert.Null(change.Floor));
+
+        var replayA = legacy.Upsert("main", "prs_one", "operations-warden", "occ-a", draft, 2, Now,
+            replaySafe: true);
+
+        Assert.Equal((2, 2), (replayA.Floor, replayA.Importance));
+    }
+
+    [Fact]
     public void Exhausted_allowance_has_stub_and_model_free_fact_at_floor()
     {
         var activation = Warden();
@@ -201,7 +363,7 @@ public sealed class PersonaOccurrenceTests : IDisposable
         var catalogue = new PersonaCatalogue();
         var store = new PersonaReportStore(_root);
         foreach (var descriptor in catalogue.Entries.Select(e => e.Descriptor)
-                     .Where(d => (d.Kind is PersonaKinds.Persona or PersonaKinds.Presenter) && d.Id != "operations-warden"))
+                     .Where(d => (d.Kind is PersonaKinds.Persona or PersonaKinds.Presenter) && d.Id is not ("operations-warden" or SteeringPolicy.Id or CardStewardRole.Id)))
         {
             var template = PersonaReportTemplates.Find(descriptor.Report.Template)!;
             var activation = Warden() with { PersonaId = "prs_" + descriptor.Id,

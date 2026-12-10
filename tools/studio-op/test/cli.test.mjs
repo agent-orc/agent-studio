@@ -12,27 +12,33 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { card, fakeToken, remoteAttempt, reviewProjection, startFakeStudio } from './fake-studio.mjs';
+import { writePrivateFile } from '../src/login.mjs';
+import { grantReadToOthers } from './credential-fixtures.mjs';
+import { EXIT } from '../src/exit-codes.mjs';
 
 const bin = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'studio-op.mjs');
-const posix = process.platform !== 'win32';
 const token = fakeToken();
 const outputs = [];
+// Every temp folder this file creates; after() removes them (AGT-4734).
+const folders = [];
 let studio;
 
-function makeHome(value = token) {
+function makeHome(value = token, url = studio.url) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-op-home-'));
+  folders.push(home);
   const folder = path.join(home, '.config', 'agent-studio');
   fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+  // The config url is the origin the credential belongs to.
+  fs.writeFileSync(path.join(folder, 'studio-op.json'), JSON.stringify({ url }));
   if (value !== null) {
     const file = path.join(folder, 'operator-token');
-    fs.writeFileSync(file, value + '\n', { mode: 0o600 });
-    fs.chmodSync(file, 0o600);
+    writePrivateFile(file, value + '\n');
   }
   return home;
 }
 
 function environment(home, extra = {}) {
-  const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, STUDIO_OP_URL: studio.url, ...extra };
+  const env = { PATH: process.env.PATH, HOME: home, USERPROFILE: home, ...extra };
   if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
   return env;
 }
@@ -67,7 +73,9 @@ async function until(predicate, label, timeoutMs = 10_000) {
   }
 }
 
-const promptFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'studio-op-prompt-')), 'prompt.md');
+const promptFolder = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-op-prompt-'));
+folders.push(promptFolder);
+const promptFile = path.join(promptFolder, 'prompt.md');
 fs.writeFileSync(promptFile, 'Address the review finding on the parser.\n');
 
 before(async () => {
@@ -78,14 +86,21 @@ before(async () => {
         attempts: [remoteAttempt({ outcome: 'ProductFailure' })],
         blockingAspects: [{ aspect: 'code-quality', reason: 'Blocked.' }] }) },
       'DEMO-3': { card: card('DEMO-3'), projection: reviewProjection({ attempts: [] }) },
+      'DEMO-6': { card: card('DEMO-6', { state: '0-backlog' }) },
+      'DEMO-7': { card: card('DEMO-7', { state: '0-backlog' }) },
+      'DEMO-8': { card: card('DEMO-8'), archiveNeedsOwner: true },
+      'DEMO-9': { card: card('DEMO-9', { state: '2-ready' }) },
+      'DEMO-10': { card: card('DEMO-10', { state: '0-backlog' }) },
       'DEMO-4': { card: card('DEMO-4', { state: '2-ready' }) },
       'DEMO-5': { card: card('DEMO-5'), projection: reviewProjection(), contentGap: true },
+      'DEMO-11': { card: card('DEMO-11'), projection: reviewProjection() },
     },
   });
 });
 
 after(async () => {
   await studio.close();
+  for (const folder of folders) fs.rmSync(folder, { recursive: true, force: true });
   // No output of any command, success or refusal, carries the token.
   assert.ok(outputs.length > 15, 'the suite ran the commands it greps');
   for (const { args, stdout, stderr } of outputs) {
@@ -108,7 +123,7 @@ test('every working-set command answers with JSON and exit 0', async () => {
     ['backups'],
     ['security'],
     ['routing'],
-    ['routing', 'set-step', '--step', 'aspect-code-quality', '--cli', 'codex', '--model', 'demo-model', '--project', 'Demo App', '--host', 'agent-runner-01-review'],
+    ['routing', 'set-step', '--step', 'aspect-code-quality', '--cli', 'codex', '--model', 'demo-model', '--thinking', 'medium', '--project', 'Demo App'],
     ['preflight', 'restart'],
     ['preflight', 'deploy'],
     ['deploy', 'plan', '--target-version', '1.2.3'],
@@ -134,9 +149,80 @@ test('every working-set command answers with JSON and exit 0', async () => {
   assert.equal(create.body.watchPath, '/demo/app');
   assert.equal(create.body.targetState, '2-ready');
   assert.equal(create.body.project, undefined, 'a display name is not a project handle of the create route');
-  const step = studio.requests.filter(request => request.method === 'POST' && request.path.endsWith('/route-change/requests'));
-  assert.deepEqual(step.map(request => request.path), ['/api/projects/Demo%20App/operator-admission/route-change/requests']);
-  assert.equal(step[0].body.target, 'aspect-code-quality');
+  // AGT-4746: set-step applies directly through the step route change, not a canary preview.
+  const step = studio.requests.filter(request => request.method === 'POST' && request.path.endsWith('/step-routes'));
+  assert.deepEqual(step.map(request => request.path), ['/api/projects/Demo%20App/step-routes']);
+  assert.deepEqual(step[0].body.steps, ['aspect-code-quality']);
+});
+
+test('post-merge lift-stop needs the Owner\'s approval; run-again asks for a fresh run (AGT-4760)', async () => {
+  const home = makeHome();
+  const lift = ['post-merge', 'lift-stop', '--project', 'Demo App', '--reason', 'Envelope unavailable on the claiming host', '--json'];
+  const asked = await run(lift, { home });
+  assert.equal(asked.code, 12, `${asked.stdout}${asked.stderr}`);
+  const lifted = await run([...lift, '--approval', 'approval-1'], { home });
+  assert.equal(lifted.code, 0, `${lifted.stdout}${lifted.stderr}`);
+  assert.equal(lifted.json?.approvedBy, 'owner-1');
+  const requests = studio.requests.filter(request => request.path.endsWith('/develop-check/lift-environment-stop'));
+  assert.deepEqual(requests.map(request => request.approval), [null, 'approval-1']);
+  // The approval binds the exact request, so the redeeming request repeats the same body.
+  assert.deepEqual(requests[0].body, requests[1].body);
+  assert.deepEqual(requests[1].body, { reason: 'Envelope unavailable on the claiming host', runId: null });
+  const again = await run(['post-merge', 'run-again', '--project', 'Demo App', '--reason', 'Measure again', '--json'], { home });
+  assert.equal(again.code, 0, `${again.stdout}${again.stderr}`);
+  assert.ok(studio.requests.some(request => request.path === '/api/projects/Demo%20App/develop-check/fresh-run'
+    && request.body?.reason === 'Measure again'));
+});
+
+// AGT-4747: a request at level click or second-factor prints its confirmation link at once.
+test('a waiting request prints its confirmation link at once and --wait repeats it once the Owner approved', async () => {
+  const home = makeHome();
+  const lift = ['post-merge', 'lift-stop', '--project', 'Demo App', '--reason', 'Envelope gone on the claiming host'];
+  const asked = await run(lift, { home });
+  assert.equal(asked.code, 12, `${asked.stdout}${asked.stderr}`);
+  const first = asked.stderr.split('\n')[0];
+  assert.match(first, /^Waiting for the Owner: post-merge\.stop-lift at confirmation level click\. Confirm at https:\/\/studio\.example\/#\/workspace\/settings\/access\?approval=approval-1$/);
+  assert.match(asked.stderr, /Settings > Access > Confirmation levels/);
+
+  const before = studio.requests.length;
+  const waited = await run([...lift, '--wait', '--json'], { home });
+  assert.equal(waited.code, 0, `${waited.stdout}${waited.stderr}`);
+  assert.equal(waited.json?.approvedBy, 'owner-1');
+  const calls = studio.requests.slice(before)
+    .filter(request => request.path.endsWith('/lift-environment-stop') || request.path.startsWith('/api/operator/approvals/'));
+  assert.deepEqual(calls.map(request => [request.method, request.path.startsWith('/api/operator/approvals/') ? 'approval' : 'lift', request.approval]),
+    [['POST', 'lift', null], ['GET', 'approval', null], ['POST', 'lift', 'approval-1']]);
+  // The approval binds the exact request: the repeat sends the same body.
+  assert.deepEqual(calls[0].body, calls[2].body);
+});
+
+test('a rejected request names the decision, the level and the switch, and does not repeat', async () => {
+  const home = makeHome();
+  studio.approvalStates.set('approval-1', 'rejected');
+  try {
+    const before = studio.requests.length;
+    const refused = await run(['post-merge', 'lift-stop', '--project', 'Demo App', '--reason', 'Envelope gone again', '--wait'], { home });
+    assert.equal(refused.code, 4, `${refused.stdout}${refused.stderr}`);
+    assert.match(refused.stderr, /approval-rejected: .*rejected \(Not tonight\)\. Level click; the Owner changes it at Settings > Access > Confirmation levels\./);
+    assert.equal(studio.requests.slice(before).filter(request => request.approval === 'approval-1').length, 0);
+  } finally {
+    studio.approvalStates.delete('approval-1');
+  }
+});
+
+test('auth status names the role and what waits for the Owner', async () => {
+  const home = makeHome();
+  const status = await run(['auth', 'status'], { home });
+  assert.equal(status.code, 0, status.stderr);
+  assert.match(status.stdout, /Role: {8}operator-agent \(Demo App\)/);
+  assert.match(status.stdout, /Waits for the Owner at click: card\.accept-override, card\.archive-override/);
+  assert.match(status.stdout, /Waits for the Owner at second-factor: gate\.bypass, data\.delete/);
+  assert.match(status.stdout, /Settings > Access > Confirmation levels/);
+  const json = await run(['auth', 'status', '--json'], { home });
+  assert.deepEqual(json.json.asksOwner, [
+    { level: 'click', operations: ['card.accept-override', 'card.archive-override'] },
+    { level: 'second-factor', operations: ['gate.bypass', 'data.delete'] },
+  ]);
 });
 
 test('the human-readable output is redacted as well', async () => {
@@ -186,17 +272,17 @@ test('security lists ranked entries and narrows to what needs action soon', asyn
 test('accept refuses red and missing evidence and accepts a green card', async () => {
   const home = makeHome();
   const red = await run(['accept', 'DEMO-2', '--json'], { home });
-  assert.equal(red.code, 4);
+  assert.equal(red.code, 7);
   assert.equal(red.json.error, 'accept-refused');
   assert.deepEqual(red.json.reasons.map(reason => reason.code), ['evidence-red']);
   const missing = await run(['accept', 'DEMO-3'], { home });
-  assert.equal(missing.code, 4);
+  assert.equal(missing.code, 7);
   assert.match(missing.stderr, /evidence-missing/);
   assert.ok(!studio.requests.some(request => /DEMO-(2|3)\/move$/.test(request.path)), 'a refused accept moves nothing');
 
   // Studio's own completion check refuses a card without a current content verdict.
   const gap = await run(['accept', 'DEMO-5', '--json'], { home });
-  assert.equal(gap.code, 4);
+  assert.equal(gap.code, 7);
   assert.deepEqual(gap.json.reasons.map(reason => reason.code), ['evidence-missing']);
   assert.match(gap.json.reasons[0].detail, /content verdict/);
 
@@ -218,12 +304,43 @@ test('move refuses the accepted lane and points to accept', async () => {
   assert.equal(result.json.error, 'use-accept');
 });
 
+// AGT-4743: archiving is routine for the operator role; it needs a reason.
+test('move to the archive needs a reason and sends it', async () => {
+  const home = makeHome();
+  const missing = await run(['move', 'DEMO-6', '7-archive', '--json'], { home });
+  assert.equal(missing.code, 2);
+  assert.equal(missing.json.error, 'archive-reason-required');
+  const moved = await run(['move', 'DEMO-6', 'archive', '--reason', 'Never ran; superseded by DEMO-1.', '--json'], { home });
+  assert.equal(moved.code, 0, moved.stdout + moved.stderr);
+  const request = studio.requests.findLast(item => item.path === '/api/tasks/DEMO-6/move');
+  assert.deepEqual([request.body.targetState, request.body.reason], ['7-archive', 'Never ran; superseded by DEMO-1.']);
+  assert.ok(request.ifMatch);
+});
+
+test('archive moves every named card with the reason and reports the ones the Owner keeps', async () => {
+  const home = makeHome();
+  const reason = 'Never ran; stale backlog from 06.12.2026.';
+  const missing = await run(['archive', 'DEMO-7', '--json'], { home });
+  assert.equal(missing.json.error, 'archive-reason-required');
+  const result = await run(['archive', 'DEMO-7', 'DEMO-8', 'DEMO-9', '--reason', reason, '--json'], { home });
+  assert.equal(result.code, 6, result.stdout + result.stderr);
+  assert.deepEqual(result.json.results.map(item => [item.card, item.archived]),
+    [['DEMO-7', true], ['DEMO-8', false], ['DEMO-9', true]]);
+  assert.equal(result.json.results[1].error, 'archive-needs-owner');
+  assert.equal(result.json.results[1].ownerRequested, true);
+  for (const key of ['DEMO-7', 'DEMO-9'])
+    assert.equal(studio.requests.findLast(item => item.path === `/api/tasks/${key}/move`).body.reason, reason);
+  const text = await run(['archive', 'DEMO-10', '--reason', reason], { home });
+  assert.equal(text.code, 0, text.stdout + text.stderr);
+  assert.match(text.stdout, /DEMO-10: archived\nArchived 1 of 1 cards\./);
+});
+
 test('preflight names its blockers and exits with the preflight code', async () => {
   const blocked = await startFakeStudio({ preflightBlockers: [
     { code: 'pending-push', project: 'Demo App', subject: 'DEMO-7', detail: 'Push pending for 9 minutes.' }] });
   try {
-    const home = makeHome();
-    const result = await run(['preflight', 'restart'], { home, env: { STUDIO_OP_URL: blocked.url } });
+    const home = makeHome(token, blocked.url);
+    const result = await run(['preflight', 'restart'], { home });
     assert.equal(result.code, 8);
     assert.match(result.stdout + result.stderr, /pending-push.*DEMO-7/s);
   } finally { await blocked.close(); }
@@ -305,12 +422,47 @@ test('accepts the named environment token and refuses secret arguments before re
   assert.equal(studio.requests.length, afterEnvironment);
 });
 
-test('refuses a token file readable by others', { skip: !posix }, async () => {
+test('a credential goes only to its config origin: --url and STUDIO_OP_URL elsewhere are refused before any request', async () => {
+  const other = await startFakeStudio({});
+  try {
+    const before = studio.requests.length;
+    for (const [args, env] of [
+      [['triage', '--url', other.url, '--json'], {}],
+      [['snap', '--json'], { STUDIO_OP_URL: other.url }],
+      [['triage', '--url', other.url, '--json'], { STUDIO_OP_TOKEN: token }],
+    ]) {
+      const result = await run(args, { home: makeHome(env.STUDIO_OP_TOKEN ? null : token), env });
+      assert.equal(result.code, 3, result.stdout + result.stderr);
+      assert.equal(result.json.error, 'origin-mismatch');
+      assert.ok(result.json.message.includes(studio.url) && result.json.message.includes(other.url), result.json.message);
+    }
+    const status = await run(['auth', 'status', '--url', other.url, '--json'], { home: makeHome() });
+    assert.equal(status.code, 3);
+    assert.equal(status.json.server.error, 'origin-mismatch');
+    assert.equal(other.requests.length, 0, 'the other Studio received no request');
+    assert.equal(studio.requests.length, before, 'nothing was sent to the own Studio either');
+
+    const invalid = await run(['snap', '--url', 'https://example.invalid', '--json'], { home: makeHome() });
+    assert.equal(invalid.code, 3);
+    assert.equal(invalid.json.error, 'origin-mismatch');
+
+    // Repeating the config origin is still accepted.
+    const repeated = await run(['triage', '--url', `${studio.url}/`, '--json'], { home: makeHome(), env: { STUDIO_OP_URL: studio.url } });
+    assert.equal(repeated.code, 0, repeated.stdout + repeated.stderr);
+    assert.equal((await run(['auth', 'status', '--json'], { home: makeHome() })).json.credential.origin, studio.url);
+  } finally { await other.close(); }
+});
+
+test('refuses a token file readable by others', async () => {
   const home = makeHome();
-  fs.chmodSync(path.join(home, '.config', 'agent-studio', 'operator-token'), 0o644);
+  grantReadToOthers(path.join(home, '.config', 'agent-studio', 'operator-token'));
+  const before = studio.requests.length;
   const result = await run(['auth', 'status', '--json'], { home });
   assert.equal(result.code, 3);
   assert.equal(result.json.error, 'token-file-permissions');
+  assert.equal(result.json.credential.ownedByUser, true);
+  assert.equal(result.json.credential.ownerOnly, false);
+  assert.equal(studio.requests.length, before);
 });
 
 test('auth status reports a missing token file with ok false and exit 3', async () => {
@@ -343,6 +495,8 @@ test('usage errors and help', async () => {
   const help = await run(['--help'], { home });
   assert.equal(help.code, 0);
   assert.match(help.stdout, /studio-op watch/);
+  assert.match(help.stdout, /studio-op reoffer\s+reoffer KEY/);
+  assert.match(help.stdout, /studio-op top\s+.*Refuses cards outside Backlog or Ready.*live run lease.*pending completion/);
 });
 
 test('routing rejects an unknown subcommand before reading Studio', async () => {
@@ -426,4 +580,95 @@ test('magazine publish reports a stale revision as a conflict and refuses what S
 
   const foreign = await run(['magazine', 'publish', file, '--scope', 'project:FOREIGN', '--json'], { home });
   assert.equal(foreign.code, 4);
+});
+
+// AGT-4734 item 1: a global option before the command used to print the help text and exit 0.
+test('global options before the command parse like after it; another leading option is a usage error', async () => {
+  const home = makeHome();
+  const accepted = await run(['--json', 'accept', 'DEMO-11'], { home });
+  assert.equal(accepted.code, 0, accepted.stdout + accepted.stderr);
+  assert.equal(accepted.json.accepted, true);
+  assert.equal(studio.requests.findLast(request => request.path === '/api/tasks/DEMO-11/move').body.targetState, '6-completed');
+  const withUrl = await run(['--url', studio.url, '--json', 'triage'], { home });
+  assert.equal(withUrl.code, 0, withUrl.stdout + withUrl.stderr);
+  assert.equal(withUrl.json.command, 'triage');
+  const before = studio.requests.length;
+  for (const args of [['--frobnicate', 'accept', 'DEMO-11'], ['--project', 'Demo App', 'accept', 'DEMO-11', '--json']]) {
+    const refused = await run(args, { home });
+    assert.equal(refused.code, 2, refused.stdout + refused.stderr);
+    assert.doesNotMatch(refused.stdout, /Usage: studio-op/, 'a leading unknown option never prints the help text');
+  }
+  assert.equal(studio.requests.length, before, 'a usage error sends nothing');
+  assert.equal((await run(['--version'], { home })).stdout.trim(), '1.0.0');
+});
+
+// AGT-4734 item 2: one exit code table; a Studio 401 and a 404 no longer share a code with credential setup errors.
+test('a Studio 401 exits 15, a missing card 5, and only a local credential refusal exits 3', async () => {
+  const home = makeHome();
+  const ended = await run(['get', '/api/test/unauthenticated', '--json'], { home });
+  assert.equal(ended.code, 15, ended.stdout + ended.stderr);
+  assert.equal(ended.json.error, 'session-ended');
+  const missing = await run(['card', 'DEMO-404', '--json'], { home });
+  assert.equal(missing.code, 5, missing.stdout + missing.stderr);
+  const refused = await run(['card', 'DEMO-1', '--json'], { home: makeHome(null), env: { STUDIO_OP_URL: 'https://studio.example.test' } });
+  assert.equal(refused.code, 3);
+});
+
+test('deploy integration switch window sends its expiry and preserves the busy result', async () => {
+  const expiry = '2026-12-10T00:00:00Z';
+  const result = await run(['deploy', 'integration-switch-window', '--until', expiry, '--json'], { home: makeHome() });
+  assert.equal(result.code, 0, result.stdout + result.stderr);
+  assert.equal(result.json.supported, true);
+  assert.equal(result.json.gateBusy, true);
+  assert.deepEqual(studio.requests.findLast(request => request.path === '/api/operator/deploy/integration-switch-window').body,
+    { untilUtc: expiry });
+});
+
+// AGT-4734 item 7.
+test('deploy plan refuses an operator request file that is not JSON with a usage error', async () => {
+  const file = path.join(promptFolder, 'operator-request.json');
+  fs.writeFileSync(file, '{ not json');
+  const result = await run(['deploy', 'plan', '--target-version', '1.2.3', '--operator-request', file, '--json'], { home: makeHome() });
+  assert.equal(result.code, 2, result.stdout + result.stderr);
+  assert.equal(result.json.error, 'invalid-json');
+});
+
+// AGT-4734 item 4: 401 and 403 lose the lease at once; a 5xx is retried, then the watch gives the lease up.
+for (const [label, answers, reason] of [['401', [401], 'session-ended'], ['403', [403], 'permission-denied'],
+  ['repeated 5xx', [500, 500, 500, 500, 500], 'heartbeat-failed']]) test(`a heartbeat ${label} ends the decision watch with the lease code`, { timeout: 30_000 }, async () => {
+  const home = makeHome();
+  studio.heartbeats.push(...answers);
+  const result = await run(['watch', '--decisions', '--json'], { home });
+  assert.equal(result.code, 28, result.stdout + result.stderr);
+  assert.equal(result.json.reason, reason);
+  if (answers.length > 1) assert.equal((result.stderr.match(/Heartbeat failed/g) ?? []).length, answers.length - 1);
+  assert.equal(studio.heartbeats.length, 0);
+  assert.equal(studio.lease, null, 'the watch releases the lease it still holds');
+  assert.ok(!fs.existsSync(path.join(home, '.config', 'agent-studio', 'studio-op-watch.lock')));
+});
+
+test('a single heartbeat 5xx is retried and the decision watch goes on', { timeout: 30_000 }, async () => {
+  const home = makeHome();
+  studio.heartbeats.push(503);
+  const watcher = start(['watch', '--decisions', '--json'], { home });
+  await until(() => /Heartbeat failed \(http-503\)/.test(watcher.stderr()), 'the failed heartbeat');
+  await until(() => studio.heartbeats.length === 0 && studio.requests.filter(request => request.path.endsWith('/heartbeat')).length > 0, 'the retry');
+  await new Promise(resolve => setTimeout(resolve, 2500));
+  studio.publish('escalation.opened', { cardKey: 'DEMO-1' });
+  const result = await watcher.done;
+  assert.equal(result.code, 20, result.stdout + result.stderr);
+});
+
+// AGT-4734 acceptance: studio-op.md is the one place for usage; it names every command and every exit code.
+test('studio-op.md has a row for every command in --help and documents every exit code', async () => {
+  const doc = fs.readFileSync(new URL('../../../docs/operations/setup/studio-op.md', import.meta.url), 'utf8');
+  const help = await run(['--help'], { home: makeHome() });
+  const names = [...help.stdout.matchAll(/^ {2}studio-op (.+?) {2,}\S/gm)].map(match => match[1]);
+  assert.ok(names.length > 40, `help lists the commands (${names.length})`);
+  const firstCells = doc.split('\n').filter(line => line.startsWith('| `')).map(line => line.split(/(?<!\\)\|/)[1]);
+  for (const name of [...names, '--version'])
+    assert.ok(firstCells.some(cell => new RegExp('`' + name.replace(/[-]/g, '\\-') + '[ `]').test(cell)), `studio-op.md has no row for ${name}`);
+  const table = doc.slice(doc.indexOf('## Exit codes'), doc.indexOf('## Not included'));
+  for (const [name, code] of Object.entries(EXIT))
+    assert.match(table, new RegExp(`^\\| ${code} \\|`, 'm'), `exit code ${code} (${name}) is documented`);
 });

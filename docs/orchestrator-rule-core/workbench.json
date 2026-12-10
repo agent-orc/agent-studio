@@ -5,9 +5,11 @@
   "title": "Orchestrator decisions between steps",
   "summary": "A strong model chooses typed actions from bounded decision grounds at every transition and periodic intervention; guard rails signal, while mechanical checks preserve authority and finite execution. Replaces the deterministic AGT-3010 salvage framing.",
   "entrypoint": "index.html",
-  "status": "decided",
+  "status": "documented",
+  "kind": "plan",
+  "state": "current",
   "phase": "decision-ready",
-  "updatedAt": "2026-10-11T14:30:00Z",
+  "updatedAt": "2026-12-07T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3018"
   ],
@@ -67,6 +69,19 @@
       }
     }
   ],
-  "tags": [],
-  "taggingStatus": "tags-proposed"
+  "tags": [
+    "delivery-chain",
+    "decision"
+  ],
+  "taggingStatus": "tagged",
+  "editedBy": "operator-cleanup-2026-12-07",
+  "statusReason": "Decided and built (decision grounds, shadow receipts, policy signals, emergency limit); every referenced card is terminal (2026-12-07, AGT-4762)",
+  "lifecycleHistory": [
+    {
+      "state": "documented",
+      "editedBy": "operator-cleanup-2026-12-07",
+      "editedAt": "2026-12-07T12:00:00Z",
+      "note": "all implementation cards terminal"
+    }
+  ]
 }

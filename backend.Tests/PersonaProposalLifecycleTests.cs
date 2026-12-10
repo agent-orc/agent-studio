@@ -1,5 +1,4 @@
 using System.Text.Json;
-using AgentStudio.Docs;
 using AgentStudio.Git;
 using AgentStudio.Personas;
 using AgentStudio.Watcher;
@@ -44,6 +43,30 @@ public sealed class PersonaProposalLifecycleTests : IDisposable
     }
 
     [Fact]
+    public void Promoted_persona_proposal_and_concept_slice_carry_the_summary_and_the_guide_sections()
+    {
+        var fixture = Build(TaskStates.HumanReview);
+        var item = fixture.Items.Upsert("main", "warden-1", "operations-warden", "occ-1",
+            Draft() with
+            {
+                Kind = PersonaItemKinds.Proposal, DossierKey = fixture.Source.Key ?? fixture.Source.Id, DraftCard = true,
+                Summary = "Adds a scheduled off-host backup check. No backup left the host in the last week.",
+                DraftPrompt = SectionedBrief("Add a scheduled off-host backup check."),
+            }, 0, Now);
+
+        var accepted = fixture.Lifecycle.Decide("main", item.Id, new PersonaItemDecision("accepted"), Now);
+        var proposal = fixture.Scanner.FindJob(accepted.PromotedTaskKey!, fixture.TaskStore)!;
+        Assert.Equal(item.Summary, proposal.Summary);
+        CardBriefAssert.HasSummaryAndSections(proposal);
+
+        var plan = fixture.Scanner.BuildPromoteConceptPlan(fixture.Source.Id, fixture.Source.WatchPath)!;
+        var promoted = fixture.Promotion.Promote(fixture.Source, plan, new PromoteConceptRequest());
+        var slice = fixture.Scanner.FindJob(Assert.Single(promoted.Created).JobId, fixture.TaskStore)!;
+        Assert.Equal(SliceSummary, slice.Summary);
+        CardBriefAssert.HasSummaryAndSections(slice);
+    }
+
+    [Fact]
     public void Outcomes_follow_the_item_kind_and_reject_suppresses_the_fingerprint()
     {
         var fixture = Build(TaskStates.Completed);
@@ -60,6 +83,23 @@ public sealed class PersonaProposalLifecycleTests : IDisposable
         Assert.Equal("rejected", rejected.State);
         var suppression = Assert.Single(fixture.Suppressions.Active(_root, Now));
         Assert.Equal((proposal.Fingerprint, "Covered by AGT-9"), (suppression.Fingerprint, suppression.Reason));
+    }
+
+    [Theory]
+    [InlineData(PersonaItemKinds.DecisionRequest, "resolved")]
+    [InlineData(PersonaItemKinds.Objection, "changed")]
+    public void Answers_preserve_the_change_and_measured_result_in_the_item_record(string kind, string outcome)
+    {
+        var fixture = Build(TaskStates.Completed);
+        var item = fixture.Items.Upsert("main", "warden-1", "operations-warden", "occ-1",
+            Draft() with { Kind = kind }, 0, Now);
+        var decided = fixture.Lifecycle.Decide("main", item.Id,
+            new PersonaItemDecision(outcome, "Use a shorter restore window.", MeasuredResult: "Restored in 8 minutes."),
+            Now.AddMinutes(1), "owner-1");
+        var memory = PersonaDecisionV1.FromItem(fixture.Items.Find("main", decided.Id)!);
+        Assert.Equal(new PersonaDecisionOutcomeV1("changed", "Use a shorter restore window.", "owner-1", Now.AddMinutes(1)),
+            memory.OwnerDecision);
+        Assert.Equal("Restored in 8 minutes.", memory.MeasuredResult);
     }
 
     [Fact]
@@ -101,8 +141,15 @@ public sealed class PersonaProposalLifecycleTests : IDisposable
         4, 3, 0.8, "backup-gap", DossierSection: "plan", DraftTitle: "Add backup check",
         DraftPrompt: "Add a scheduled off-host backup check.");
 
+    private const string SliceSummary = "Adds the delivery API endpoint. The Dossier recommends it as the first slice.";
+
+    private static string SectionedBrief(string work) =>
+        $"## Goal\n\n{work}\n\n## Why\n\nThe Dossier found the gap.\n\n## Do\n\n1. {work}\n\n"
+        + "## Not in this card\n\nOther slices.\n\n## Acceptance\n\n- A test covers the change.";
+
     private sealed record Fixture(PersonaProposalLifecycle Lifecycle, PersonaItemStore Items,
-        WatcherSuppressionStore Suppressions, TaskScannerService Scanner, TaskInfo Source, string TaskStore)
+        WatcherSuppressionStore Suppressions, TaskScannerService Scanner, TaskInfo Source, string TaskStore,
+        ConceptPromotionService Promotion)
     {
         public PersonaItemV1 Proposal() => Items.Upsert("main", "warden-1", "operations-warden", "occ-1",
             Draft() with { Kind = PersonaItemKinds.Proposal, DossierKey = Source.Key ?? Source.Id, DraftCard = true }, 0, Now);
@@ -142,7 +189,10 @@ public sealed class PersonaProposalLifecycleTests : IDisposable
         var web = new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true };
         var descriptor = JsonSerializer.Deserialize<ConceptWorkbenchDescriptor>(File.ReadAllText(descriptorPath), web)! with
         {
-            ImplementationTasks = [new ConceptImplementationTask { Title = "Implement delivery API", PromptMarkdown = "Add the endpoint." }],
+            ImplementationTasks = [new ConceptImplementationTask
+            {
+                Title = "Implement delivery API", Summary = SliceSummary, PromptMarkdown = SectionedBrief("Add the endpoint."),
+            }],
         };
         File.WriteAllText(descriptorPath, JsonSerializer.Serialize(descriptor, web));
         Assert.True(ConceptWorkbenchStore.Write(source.FolderPath, new ConceptWorkbenchRecord
@@ -159,7 +209,7 @@ public sealed class PersonaProposalLifecycleTests : IDisposable
         var items = new PersonaItemStore(Path.Combine(_root, "persona-items"));
         var suppressions = new WatcherSuppressionStore(NullLogger<WatcherSuppressionStore>.Instance);
         return new Fixture(new PersonaProposalLifecycle(items, suppressions, scanner, promotion, config),
-            items, suppressions, scanner, source, taskStore);
+            items, suppressions, scanner, source, taskStore, promotion);
     }
 
     public void Dispose()

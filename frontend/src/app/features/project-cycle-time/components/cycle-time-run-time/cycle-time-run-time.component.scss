@@ -1,0 +1,81 @@
+@use 'run-time' as rt;
+
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.rt {
+  margin-top: var(--studio-spacing-6);
+  padding-top: var(--studio-spacing-4);
+  border-top: 1px solid var(--studio-border-strong);
+  color: var(--studio-fg);
+}
+
+.rt__title {
+  margin: 0 0 var(--studio-spacing-1);
+  font-size: var(--studio-font-size-lg);
+  font-weight: 700;
+  color: var(--studio-fg-strong);
+}
+
+.rt__lead,
+.rt__note {
+  margin: 0;
+  max-width: 76ch;
+  font-size: var(--studio-font-size-sm);
+  line-height: 1.45;
+  color: var(--studio-fg-dim);
+}
+
+.rt__note { margin-top: var(--studio-spacing-2); font-size: var(--studio-compat-type-6); }
+
+.rt__error {
+  margin-top: var(--studio-spacing-3);
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  background: var(--notify-error-tint);
+  color: var(--notify-error-icon-fg);
+  font-size: var(--studio-font-size-sm);
+}
+
+.rt__coverage {
+  margin: var(--studio-spacing-3) 0;
+  font-size: var(--studio-font-size-sm);
+  color: var(--studio-fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+.rt__coverage strong { color: var(--studio-fg-strong); }
+.rt__sep { margin: 0 var(--studio-spacing-1); color: var(--studio-fg-muted); }
+
+.rt__empty {
+  margin: 0;
+  padding: var(--studio-spacing-4) 0;
+  border-block: 1px solid var(--studio-border);
+  font-size: var(--studio-font-size-sm);
+  color: var(--studio-fg-dim);
+}
+
+.rt__metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--studio-spacing-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.rt__metric {
+  display: grid;
+  align-content: start;
+  gap: var(--studio-spacing-1);
+  padding-block: var(--studio-spacing-3);
+  border-block: 1px solid var(--studio-border);
+}
+.rt__metric span { color: var(--studio-fg-dim); font-size: var(--studio-compat-type-6); }
+.rt__metric strong { color: var(--studio-fg-strong); font-size: var(--studio-compat-type-66); line-height: 1.2; }
+.rt__metric small { color: var(--studio-fg-muted); font-size: var(--studio-compat-type-1); line-height: 1.35; }
+
+.rt__section { margin-top: var(--studio-spacing-5); }
+.rt__heading { @include rt.heading; }
+
+@include rt.table;
+
+.rt__groups { min-width: 48rem; }

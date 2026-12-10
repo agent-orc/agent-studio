@@ -1,11 +1,12 @@
 {
   "schemaVersion": 1,
   "id": "packer",
-  "revision": "2026.11.1",
+  "revision": "2026.12.3",
+  "places": ["workspace"],
   "title": "Packer",
   "aspect": "delivery",
   "kind": "dispatcher",
-  "charter": "Dispatch like Surveyor. Package at most three automated findings sharing two non-hub files with size prior at most 25 files. Chain remaining overlaps in source order. Propose splits above three modules. Never package across projects or Dossiers. Apply only unstarted automated recuts with 24-hour undo; bypasses need T2.",
+  "charter": "Dispatch like Surveyor. Package at most three automated findings sharing two non-hub files with size prior at most 25 files. Chain remaining overlaps in source order. Propose splits above three modules. Never package across projects or Dossiers. Apply only unstarted automated recuts with 24-hour undo; bypasses need T2. Name affected goals and explain the recommendation by rank. Report owned goal state and trend. Record evidenced Guardrail breaches with a reason and one linked card. Refer hard-limit conflicts to the Owner.",
   "scope": {
     "projects": [
       "*"
@@ -36,7 +37,6 @@
     "dispatch.recut.apply"
   ],
   "model": {
-    "capabilityClass": "balanced",
     "thinking": "medium"
   },
   "cadence": {

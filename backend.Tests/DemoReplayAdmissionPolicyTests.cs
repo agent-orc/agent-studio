@@ -1,4 +1,3 @@
-using AgentStudio.DemoReplay;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
 

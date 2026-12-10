@@ -271,6 +271,27 @@ public sealed class CodingCapacityServiceTests
         Assert.Contains("preflight", tracker.Observe(fact, [], Now.AddMinutes(21))!.Reason);
     }
 
+    // AGT-4734: the runner refreshes the preflight proof only while it claims, so with every Ready card
+    // waiting on a predecessor the proof goes stale; the cause names the dependency, not the proof.
+    [Fact]
+    public void A_stale_preflight_proof_ranks_after_the_dependency_every_ready_card_waits_on()
+    {
+        var repository = new RemoteProjectRepository("project", "repository", "https://example.invalid/repo.git", "develop", "registry");
+        var host = Assert.Single(CodingCapacityService.Hosts(Now, [], [Host()])) with { Identity = new ClientIdentity() };
+        var blocks = CapacityClaimability.HostBlocks(host, repository, Now);
+        var stale = Assert.Single(blocks, CapacityClaimability.IsStalePreflight);
+        Assert.EndsWith("refreshes on the next claim", stale.Reason);
+        var predecessor = new TaskInfo { Id = "P-1", Key = "P-1", State = TaskStates.Progress };
+        var cards = Enumerable.Range(0, 3).Select(i => new TaskInfo { Id = $"C-{i}", Key = $"C-{i}", State = TaskStates.Ready,
+            References = new() { DependsOn = [new("P-1")] } }).Prepend(predecessor).ToArray();
+
+        var fact = CodingCapacityProjection.Project("studio", cards, TaskReferenceIndex.Build(cards), 2, 0, _ => blocks);
+
+        Assert.Equal(0, fact.ClaimableNow);
+        Assert.StartsWith("No claimable card: dependency (waits for P-1)", fact.Cause);
+        Assert.DoesNotContain("preflight", fact.Cause);
+    }
+
     [Theory]
     [InlineData("running", false)]
     [InlineData("in-flight", false)]
@@ -329,7 +350,8 @@ public sealed class CodingCapacityServiceTests
             };
             var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
                 new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config));
-            var cards = new List<TaskInfo> { head, waiting, Card("OUTSIDE", "unwatched", TaskStates.Ready) };
+            var cards = new List<TaskInfo> { head, waiting, Card("OUTSIDE", "unwatched", TaskStates.Ready),
+                Card("RUNNING", "watched", TaskStates.Progress) };
             if (duplicateProject is not null)
                 cards.Add(Card("waiting", duplicateProject, TaskStates.Ready) with { Id = "stale-copy" });
             var cache = new TaskIndexCache(scanner, NullLogger<TaskIndexCache>.Instance, config,
@@ -367,11 +389,80 @@ public sealed class CodingCapacityServiceTests
             var watched = Assert.Single(report.Projects, project => project.Project == "watched");
             Assert.Equal(1, watched.Ready);
             Assert.Equal(0, watched.ClaimableNow);
+            // AGT-4780: the cards that count against the project limit; without class placement there is no limit.
+            Assert.Equal((1, (int?)null), (watched.ProjectLimit!.Used, watched.ProjectLimit.Limit));
+            Assert.Equal(["RUNNING"], watched.ProjectLimit.Cards);
+            Assert.Empty(watched.Runners);
             if (!scoped) Assert.Equal(0, Assert.Single(report.Projects, project => project.Project == "second").Ready);
             if (scoped) Assert.Empty(report.Fleet.Heads);
             else Assert.Equal("HEAD", Assert.Single(report.Fleet.Heads).CardKey);
         }
         finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public void Coding_capacity_builds_one_overlap_comparison_set_per_project_for_all_ready_cards()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "coding-capacity-overlap-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var builds = new System.Runtime.CompilerServices.StrongBox<int>();
+        OverlapComparisonSet.BuildProbe.Value = builds;
+        try
+        {
+            var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 26, 12, 0, 0, TimeSpan.Zero));
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskRepository"] = root,
+                ["WatchPaths:0:Name"] = "watched",
+                ["WatchPaths:0:Path"] = root,
+            }).Build();
+            TaskInfo Card(string key, string state, string title)
+            {
+                var folder = Path.Combine(root, "watched", state, key);
+                Directory.CreateDirectory(folder);
+                File.WriteAllText(Path.Combine(folder, "task.json"), $"{{\"state\":\"{state}\"}}");
+                return new() { Id = key, Key = key, TaskKey = key, ProjectName = "watched", State = state, Title = title,
+                    WatchPath = root, FolderPath = folder };
+            }
+            var cards = Enumerable.Range(0, 6)
+                .Select(i => Card($"READY-{i}", TaskStates.Ready, i % 2 == 0 ? "Change backend/Features/Runner/shared.cs" : $"Change docs/other-{i}.md"))
+                .Append(Card("RUNNING", TaskStates.Progress, "Change backend/Features/Runner/shared.cs")).ToList();
+            var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
+                new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config));
+            var cache = new TaskIndexCache(scanner, NullLogger<TaskIndexCache>.Instance, config,
+                () => cards, timeProvider: clock);
+            scanner.SetIndexCache(cache);
+            cache.GetSnapshot();
+            var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
+            settings.SetDispatchOverlapWindow("watched", OverlapWindows.InFlight);
+            var quota = new QuotaService(NullLogger<QuotaService>.Instance, [], config,
+                new QuotaCacheStore(config, NullLogger<QuotaCacheStore>.Instance), clock: clock);
+            var selection = new ModelSelectionService(quota,
+                new CliQuotaCapsService(NullLogger<CliQuotaCapsService>.Instance, config),
+                new CliQuotaFallbackService(config, NullLogger<CliQuotaFallbackService>.Instance),
+                new CliQuotaWaitPolicyService(NullLogger<CliQuotaWaitPolicyService>.Instance, config), settings, timeProvider: clock);
+            var clients = new ClientIdentityStore(config, NullLogger<ClientIdentityStore>.Instance);
+            clients.EnsureLoaded();
+            var service = new CodingCapacityService(scanner, settings,
+                clients, new V1ReviewExecutorRegistry(clock),
+                quota, selection, new OverlapDispatchGuard(clock,
+                    NullLogger<OverlapDispatchGuard>.Instance, new OverlapPredictionLedger(Path.Combine(root, "overlap"))),
+                new CapacityIdleTracker(), new TaskListGitProjectionCache());
+
+            var report = service.Read(clock.GetUtcNow().UtcDateTime, includeQuota: false)!;
+
+            Assert.Equal(1, builds.Value);
+            var watched = Assert.Single(report.Projects, project => project.Project == "watched");
+            Assert.Equal(6, watched.Ready);
+            // Each Ready card keeps its own overlap verdict against the shared set.
+            Assert.All(watched.Cards, card => Assert.Equal(card.CardKey is "READY-0" or "READY-2" or "READY-4",
+                card.Blocks.Any(block => block.Class == "admission" && block.Reason.Contains("scope conflict"))));
+        }
+        finally
+        {
+            OverlapComparisonSet.BuildProbe.Value = null;
+            Directory.Delete(root, recursive: true);
+        }
     }
 
     private static readonly RemoteProjectRepository Repository =

@@ -6,12 +6,24 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- Build output of projects in sub-folders (the area projects of the split
+         backend.Tests, AGT-4750) is never a source of a project above them. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);*/bin/**;*/obj/**</DefaultItemExcludes>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="AgentStudio.Concept" />
+    <Using Include="AgentStudio.Gates" />
+    <Using Include="AgentStudio.Integration" />
+    <Using Include="AgentStudio.ModelRouting" />
+    <Using Include="AgentStudio.TaskServer.Contracts.RunnerWire" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.2" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="9.7.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.25.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="Xunit.SkippableFact" Version="1.5.23" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5">
@@ -35,6 +47,7 @@
     <None Include="Fixtures\summary-assessment\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\otlp\*.pb;Fixtures\otlp\*.json;Fixtures\otlp\template\*.pb" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\batch-policy\*.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures\workload-identity\*.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
@@ -87,38 +100,35 @@
     <Using Include="Microsoft.Extensions.Logging" />
     <Using Include="Microsoft.Extensions.Configuration" />
     <Using Include="AgentStudio.AdHoc" />
-    <Using Include="AgentStudio.Admin" />
     <Using Include="AgentStudio.Analysis" />
-    <Using Include="AgentStudio.Areas" />
     <Using Include="AgentStudio.Bus" />
     <Using Include="AgentStudio.Cli" />
     <Using Include="AgentStudio.Clients" />
-    <Using Include="AgentStudio.Companion" />
     <Using Include="AgentStudio.Configuration" />
-    <Using Include="AgentStudio.Conversation" />
     <Using Include="AgentStudio.Design" />
     <Using Include="AgentStudio.Diagnostics" />
     <Using Include="AgentStudio.Docs" />
     <Using Include="AgentStudio.Drift" />
-    <Using Include="AgentStudio.GeneratedFiles" />
     <Using Include="AgentStudio.Git" />
     <Using Include="AgentStudio.Host" />
     <Using Include="AgentStudio.Management" />
     <Using Include="AgentStudio.Orchestrator" />
-    <Using Include="AgentStudio.Persistence" />
+    <Using Include="AgentStudio.Infrastructure.Persistence" />
     <Using Include="AgentStudio.Pipeline" />
     <Using Include="AgentStudio.ProjectChat" />
     <Using Include="AgentStudio.Projection" />
     <Using Include="AgentStudio.Projects" />
     <Using Include="AgentStudio.Prompts" />
     <Using Include="AgentStudio.Registry" />
-    <Using Include="AgentStudio.RegressionRadar" />
+    <Using Include="AgentStudio.ProjectPreview" />
     <Using Include="AgentStudio.Review" />
     <Using Include="AgentStudio.Runner" />
+    <Using Include="AgentStudio.RunnerProtocol" />
     <Using Include="AgentStudio.Runtime" />
     <Using Include="AgentStudio.Security" />
+    <Using Include="AgentStudio.SecurityReview" />
     <Using Include="AgentStudio.Shared" />
-    <Using Include="AgentStudio.State" />
+    <Using Include="AgentStudio.Infrastructure.State" />
     <Using Include="AgentStudio.Supervisor" />
     <Using Include="AgentStudio.Tags" />
     <Using Include="AgentStudio.TaskAccess" />
@@ -126,6 +136,7 @@
     <Using Include="AgentStudio.TestRuns" />
     <Using Include="AgentStudio.Tests" />
     <Using Include="AgentStudio.Tokens" />
+    <Using Include="AgentStudio.Wiki" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using AgentStudio.Pipeline;
 using AgentStudio.TestSupport;
 using Microsoft.Extensions.Time.Testing;
@@ -75,11 +76,21 @@ public sealed class RemoteGateRunRegistryConcurrentProcessTests
             CreateNoWindow = true,
         };
         info.ArgumentList.Add("test");
-        info.ArgumentList.Add("backend.Tests/OrchestratorApi.Tests.csproj");
+        info.ArgumentList.Add(OwnProject());
         info.ArgumentList.Add("--no-build");
         info.ArgumentList.Add("--filter");
         info.ArgumentList.Add("FullyQualifiedName~RemoteGateRunRegistryConcurrentProcessTests");
         info.Environment[ChildRootVariable] = root;
         return info;
+    }
+
+    /// <summary>The test project that compiles this file, so the child runs the same tests after the split of AGT-4750.</summary>
+    private static string OwnProject([CallerFilePath] string source = "")
+    {
+        for (var directory = Path.GetDirectoryName(source); !string.IsNullOrEmpty(directory); directory = Path.GetDirectoryName(directory))
+        {
+            if (Directory.EnumerateFiles(directory, "*.csproj").FirstOrDefault() is { } project) return project;
+        }
+        throw new InvalidOperationException($"No test project above {source}");
     }
 }

@@ -1,3 +1,5 @@
+import { GRAPH_QUERY_KEYS } from '../features/focus-graph/focus-graph.model';
+
 /**
  * Shared segment model for the URL hash.
  *
@@ -52,7 +54,7 @@ export function isRouteSegment(segment: string): boolean {
   return segment.startsWith('/');
 }
 
-const ROUTE_QUERY_KEYS = new Set(['view', 'level', 'overlay', 'env', 'focus', 'page', 'folder', 'host', 'link', 'node', 'workspace', 'issue']);
+const ROUTE_QUERY_KEYS = new Set(['view', 'level', 'overlay', 'env', 'focus', 'page', 'folder', 'host', 'link', 'node', 'workspace', 'issue', 'dossier', 'board']);
 
 function routeParts(segments: readonly string[]): { route: string; start: number; end: number } | null {
   const start = segments.findIndex(isRouteSegment);
@@ -60,8 +62,10 @@ function routeParts(segments: readonly string[]): { route: string; start: number
   let end = start + 1;
   let route = segments[start];
   if (route.includes('?')) {
+    const keys = route.split('?', 1)[0].endsWith('/graph')
+      ? new Set<string>(GRAPH_QUERY_KEYS) : ROUTE_QUERY_KEYS;
     while (end < segments.length && !isRouteSegment(segments[end]) &&
-      ROUTE_QUERY_KEYS.has(segments[end].split('=', 1)[0]) && segments[end].includes('=')) {
+      keys.has(segments[end].split('=', 1)[0]) && segments[end].includes('=')) {
       route += `&${segments[end]}`;
       end++;
     }

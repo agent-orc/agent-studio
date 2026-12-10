@@ -1,8 +1,67 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+
 namespace AgentStudio.Personas;
 
 /// <summary>Maps a bounded source summary to one area the role is allowed to inspect.</summary>
 public static class PersonaGroundsPolicy
 {
+    internal const int DecisionGroundsPercent = 10;
+    private const int RecentDecisionCount = 10;
+
+    internal static (IReadOnlyList<PersonaGroundDecisionV1>? Decisions, int Bytes) DecisionGrounds(
+        IEnumerable<PersonaDecisionV1> decisions, int groundsBudget, JsonSerializerOptions json)
+    {
+        var rows = decisions.ToArray();
+        var ordered = rows.Where(row => PersonaItemStates.IsDecidable(row.State))
+            .OrderByDescending(row => row.CreatedAtUtc)
+            .Concat(rows.Where(row => row.OwnerDecision is not null)
+                .OrderByDescending(row => row.OwnerDecision!.AtUtc).Take(RecentDecisionCount));
+        var selected = new List<PersonaGroundDecisionV1>();
+        // Include the property name, colon, separator and array brackets in the share.
+        var budget = (long)groundsBudget * DecisionGroundsPercent / 100;
+        var bytes = "\"decisions\":[],"u8.Length;
+        foreach (var row in ordered)
+        {
+            var entry = new PersonaGroundDecisionV1(row.Id, row.Kind, row.Title,
+                row.OwnerDecision?.Outcome ?? row.State, row.OwnerDecision?.Reason);
+            var cost = JsonSerializer.SerializeToUtf8Bytes(entry, json).Length + (selected.Count == 0 ? 0 : 1);
+            if (bytes + cost > budget) break;
+            selected.Add(entry);
+            bytes += cost;
+        }
+        return selected.Count == 0 ? (null, 0) : (selected, bytes);
+    }
+
+    internal static (IReadOnlyList<PersonaGroundNoteV1>? Notes, int Bytes) NoteGrounds(
+        IEnumerable<PersonaNoteView> notes, IReadOnlyList<string> areas, DateOnly today,
+        int groundsBudget, JsonSerializerOptions json)
+    {
+        var selected = new List<PersonaGroundNoteV1>();
+        var budget = (long)groundsBudget / 5;
+        var bytes = "\"notes\":[],"u8.Length;
+        foreach (var row in notes.Where(row => !row.Note.IsExpired(today) &&
+                     PersonaNotesService.MatchesAreas(row.Note, areas))
+                     .OrderByDescending(row => row.LastUsedAtUtc).ThenByDescending(row => row.Note.Created)
+                     .ThenBy(row => row.Note.Id, StringComparer.Ordinal))
+        {
+            var entry = new PersonaGroundNoteV1(row.Note, row.Revision);
+            var cost = JsonSerializer.SerializeToUtf8Bytes(entry, json).Length + (selected.Count == 0 ? 0 : 1);
+            if (bytes + cost > budget) break;
+            selected.Add(entry);
+            bytes += cost;
+        }
+        return selected.Count == 0 ? (null, 0) : (selected, bytes);
+    }
+
+    internal static PersonaGroundsV1 ReceiptEvidence(PersonaGroundsV1 grounds, JsonSerializerOptions json)
+        => grounds.Notes is { } notes ? grounds with
+        {
+            Notes = null,
+            NoteEvidenceDigest = "sha256:" + Convert.ToHexStringLower(
+                SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(notes, json))),
+        } : grounds;
+
     internal static bool AllowsProject(PersonaActivationV1 activation, string id, string name)
         => Covers(activation.Descriptor.Scope.Projects, id, name) && Covers(activation.Scope.Projects, id, name);
 

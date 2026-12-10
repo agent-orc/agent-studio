@@ -18,7 +18,7 @@ public sealed partial class DispatchStore
             }
             catch (Exception ex) when (ex is System.Text.Json.JsonException or IOException or UnauthorizedAccessException)
             {
-                AgentStudio.Diagnostics.SilentCatch.Note(ex, "Dispatch wave release is unreadable; pickup remains blocked");
+                AgentStudio.Shared.SilentCatch.Note(ex, "Dispatch wave release is unreadable; pickup remains blocked");
                 return null;
             }
         }

@@ -24,7 +24,9 @@ public sealed record DurableRunContextPayload(
     string? RepositoryUrl,
     string? DefaultBranch,
     string BaseSha,
-    string? TaskTitle = null);
+    string? TaskTitle = null,
+    // AGT-4784: absent in outboxes written before the co-author setting.
+    AgentStudio.TaskServer.Contracts.CommitCoAuthor? CommitCoAuthor = null);
 
 public sealed record DurableGitFactsPayload(
     string RepositoryId,

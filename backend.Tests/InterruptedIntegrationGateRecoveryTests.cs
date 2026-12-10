@@ -1,13 +1,18 @@
 using System.Diagnostics;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using AgentStudio.CliHosting.RuntimeAssets;
 using System.Text.Json;
 using AgentStudio.Git;
 using AgentStudio.Pipeline;
 using AgentStudio.Registry;
 using AgentStudio.Shared;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tasks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -715,9 +720,464 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
         Assert.True(RefMutationLeaseService.IsCurrent(lease));
     }
 
-    private (string Folder, RemoteDeliveryIntegrationRequest Request) SeedHandoff(Stack stack, HandoffWorker worker)
+    /// <summary>
+    /// AGT-4749, the 6 December 2026 incident: the develop handoff is reserved,
+    /// Studio loses the coordinator, the gate host restarts under the detached
+    /// worker, and Studio restarts. Recovery must release the handoff through
+    /// the interrupted-gate path, and the next merge into develop must enter.
+    /// </summary>
+    [Fact]
+    public async Task GateHostRestartLosesTheHandoffRun_StudioRestartReleasesItAndTheNextMergeEnters()
     {
-        var folder = SeedDelivery(stack, "handoff", TaskStates.AutoReview);
+        using var worker = new HandoffWorker(_root, localHost: true);
+        var initial = Build(false, worker: worker);
+        var (folder, request) = SeedHandoff(initial, worker);
+        var originalBase = Git(_origin, "rev-parse", "develop");
+
+        // The coordinator stops while the detached gate runs on the gate host.
+        Assert.False((await MergeHandoff(initial, folder, request)).Outcome.IsSuccessfulIntegration());
+        var journal = Assert.IsType<IntegrationGateJournalEntry>(IntegrationGateJournal.Read(folder));
+        var handoff = Assert.IsType<IntegrationGateHandoff>(journal.Handoff);
+        Assert.Equal(journal.GatedSha, Line());
+
+        // Another delivery meets the held ref: a replayable host fault naming
+        // the handoff, never a manual integration error.
+        var blocked = Build(false);
+        var next = SeedDelivery(blocked, "after-handoff");
+        var refused = await blocked.Runner.RunAsync(Project, "after-handoff", next, _repo, "develop", CancellationToken.None);
+        Assert.Equal(MergeIntoIntegrationOutcome.Error, refused.Outcome);
+        Assert.Equal(AcceptedIntegrationFailureCodes.GateInterrupted, refused.FailureCode);
+        Assert.StartsWith(MergeIntoDevelopRunner.HandoffHoldReasonPrefix, refused.Error);
+        Assert.Contains(journal.Owner!, refused.Error);
+        Assert.Contains($"fence {handoff.RefFence}", refused.Error);
+        Assert.Equal(AcceptedIntegrationFailureCodes.GateInterrupted, MergeStep(blocked, next).FailureCode);
+        Assert.True(GateEnvironmentRetryFactsReader.IsGateEnvironmentFailure(Status(blocked, "after-handoff")));
+        Assert.True(GateEnvironmentRetryFactsReader.IsOperatorReplayable(Status(blocked, "after-handoff")));
+
+        // Studio restarts while the worker still runs: the handoff is kept.
+        var whileRunning = Build(false, worker: worker);
+        whileRunning.Recovery.RequireStartupRecovery();
+        whileRunning.Recovery.RunOnce();
+        Assert.StartsWith("held:", whileRunning.Recovery.GetStartupRecoveryStatus(_repo, "develop"));
+        Assert.NotNull(IntegrationGateJournal.Read(folder)?.Handoff);
+
+        // The gate host restarts: the worker dies, its run folder stays.
+        worker.RestartHost();
+        Assert.True(Directory.Exists(worker.RunFolder));
+
+        var restarted = Build(false, worker: worker);
+        restarted.Recovery.RequireStartupRecovery();
+        var report = restarted.Recovery.RunOnce();
+
+        Assert.Equal(1, report.Branches);
+        Assert.Equal(1, report.RolledBack);
+        Assert.Equal(1, report.Requeued);
+        Assert.Equal(0, report.Escalated);
+        Assert.Equal("ready", restarted.Recovery.GetStartupRecoveryStatus(_repo, "develop"));
+        Assert.Null(IntegrationGateJournal.Read(folder));
+        Assert.Equal(AcceptedIntegrationFailureCodes.GateInterrupted, MergeStep(restarted, folder).FailureCode);
+        Assert.Equal(originalBase, Line());
+        Assert.Equal(originalBase, Git(_origin, "rev-parse", "develop"));
+        // A launch that reaches the host late can never run a worker nobody waits for.
+        Assert.True(File.Exists(Path.Combine(worker.RunFolder!, "cancel")));
+        Assert.Equal(1, worker.Starts);
+
+        // The refused delivery integrates on its replay: the merge acquires the ref.
+        var replay = Build(false);
+        var merged = await replay.Runner.RunAsync(Project, "after-handoff", next, _repo, "develop", CancellationToken.None);
+        Assert.True(merged.Outcome.IsSuccessfulIntegration(), merged.Error);
+        Assert.NotEqual(originalBase, Line());
+    }
+
+    /// <summary>
+    /// AGT-4805, the 7 December 2026 incident: a delivery that changes runtime
+    /// assets holds the develop handoff while its gate and publication have not
+    /// settled. A queued delivery meets the hold. It is refused as a replayable
+    /// hold, its card stays queued (not conflict-skipped), and the bounded
+    /// ladder never spends a rung on it or parks it, however long the hold lasts.
+    /// </summary>
+    [Fact]
+    public async Task HeldRuntimeAssetHandoff_QueuedDeliveryWaitsWithoutSpendingOrParkingItsLadder()
+    {
+        using var worker = new HandoffWorker(_root, localHost: true);
+        var holder = Build(false, worker: worker);
+        var (folder, request) = SeedHandoff(holder, worker, runtimeAsset: true);
+        Assert.False((await MergeHandoff(holder, folder, request)).Outcome.IsSuccessfulIntegration());
+        Assert.NotNull(IntegrationGateJournal.Read(folder)?.Handoff);
+
+        var queued = Build(false);
+        var next = SeedDelivery(queued, "queued-behind-handoff");
+        var refused = await queued.Runner.RunAsync(
+            Project, "queued-behind-handoff", next, _repo, "develop", CancellationToken.None);
+
+        Assert.Equal(AcceptedIntegrationFailureCodes.GateInterrupted, refused.FailureCode);
+        var status = Status(queued, "queued-behind-handoff");
+        Assert.NotEqual(IntegrationStatuses.ConflictSkipped, status.Status);
+        Assert.True(GateEnvironmentRetryFactsReader.IsHandoffHold(status));
+        Assert.False(GateEnvironmentRetryFactsReader.IsPersistentHostFailure(status));
+        var card = queued.Scanner.FindJob("queued-behind-handoff", _watchPath)!;
+        var failedAt = worker.Clock.GetUtcNow();
+        foreach (var spent in new[] { 0, 3 })
+        {
+            var decision = GateEnvironmentRetryPolicy.Decide(GateEnvironmentRetryFactsReader.Facts(
+                card, status, reviewPassed: true, spent, lastAttemptAt: null, failedAt,
+                GateEnvironmentRetryOptions.Default, failedAt.AddDays(1)));
+            Assert.Equal(GateEnvironmentRetryAction.Retry, decision.Action);
+            Assert.Equal(0, decision.AttemptsSpent);
+        }
+    }
+
+    /// <summary>
+    /// AGT-4749 live path: Studio keeps running, the gate host restarts under the
+    /// detached worker, and the gate ends at the next probe instead of the run
+    /// deadline, with the merge rolled back and the handoff released.
+    /// </summary>
+    [Fact]
+    public async Task GateHostRestartDuringALiveGate_EndsTheRunAndReleasesTheHandoffWithinTheBound()
+    {
+        using var worker = new HandoffWorker(_root, localHost: true) { CoordinatorStopsAtFirstProbe = false };
+        // The first probe finds the worker running; then the gate host restarts.
+        worker.AfterRunningProbe = worker.RestartHost;
+        var stack = Build(false, worker: worker, remoteRunner: true);
+        var (folder, request) = SeedHandoff(stack, worker);
+        var originalBase = Git(_origin, "rev-parse", "develop");
+
+        // The fixture clock drives the five-second probe interval: one second
+        // per 50 ms, far short of the run deadline the gate would otherwise wait for.
+        using var pump = new CancellationTokenSource();
+        var probes = Task.Run(async () =>
+        {
+            while (!pump.IsCancellationRequested)
+            {
+                worker.Clock.Advance(TimeSpan.FromSeconds(1));
+                await Task.Delay(50);
+            }
+        });
+        var started = worker.Clock.GetUtcNow();
+        MergeIntoIntegrationResult result;
+        try
+        {
+            // Without loss detection the gate polls until its run deadline, hours away.
+            var bound = TimeSpan.FromSeconds(RemoteGateOptions.DefaultDetachedWorkerStartGraceSeconds);
+            result = await MergeHandoff(stack, folder, request).WaitAsync(bound);
+        }
+        finally
+        {
+            pump.Cancel();
+            await probes;
+        }
+        Assert.True(worker.Clock.GetUtcNow() - started
+                < TimeSpan.FromSeconds(RemoteGateOptions.DefaultDetachedWorkerStartGraceSeconds),
+            "the lost run outlived the configured bound");
+
+        Assert.Equal(MergeIntoIntegrationOutcome.GateEnvironmentFailure, result.Outcome);
+        Assert.Contains("is gone without a verdict", result.Error);
+        Assert.Null(IntegrationGateJournal.Read(folder));
+        Assert.Equal(originalBase, Line());
+        Assert.Equal(originalBase, Git(_origin, "rev-parse", "develop"));
+        Assert.True(File.Exists(Path.Combine(worker.RunFolder!, "cancel")));
+        var competitor = new RefMutationLeaseService(Path.Combine(_root, "leases"));
+        using var lease = await competitor.AcquireAsync(Project, _repo, "develop", CancellationToken.None);
+        Assert.True(RefMutationLeaseService.IsCurrent(lease));
+    }
+
+    /// <summary>
+    /// AGT-4749, the 6 December 2026 incident as the operator corrected it: the
+    /// detached gate is green, and the publication after it fails with
+    /// <c>runtime-compatibility-unavailable</c> because the installation has no
+    /// runtime compatibility artifact root. The handoff must not hold develop:
+    /// the unpublished merge is rolled back, the handoff is released through the
+    /// lease service, and the next merge into develop acquires the ref.
+    /// </summary>
+    [Fact]
+    public async Task GreenGateThenRuntimeCompatibilityUnavailable_ReleasesTheHandoffAndTheNextMergeEnters()
+    {
+        var worker = new HandoffWorker(_root) { CoordinatorStopsAtFirstProbe = false, Complete = true };
+        var stack = Build(false, worker: worker);
+        var (folder, request) = SeedHandoff(stack, worker, runtimeAsset: true);
+        var originalBase = Git(_origin, "rev-parse", "develop");
+
+        var result = await MergeHandoff(stack, folder, request);
+
+        Assert.Equal(1, worker.Starts);
+        Assert.Equal(MergeIntoIntegrationOutcome.RuntimeCatalogWaiting, result.Outcome);
+        Assert.Null(result.FailureCode);
+        Assert.Contains("runtime-compatibility-unavailable", result.Error);
+        Assert.Contains("was released", result.Error);
+        Assert.Equal(PipelineStepStatus.Pending, MergeStep(stack, folder).Status);
+        Assert.Null(IntegrationGateJournal.Read(folder));
+        Assert.Equal(originalBase, Line());
+        Assert.Equal(originalBase, Git(_origin, "rev-parse", "develop"));
+        await AssertNextMergeEntersAsync(originalBase);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnresolvedRuntimeReaderAppearsInPushLogLaneEventAndCardStatus(bool inline)
+    {
+        const string instance = "runner/retired-review-worker";
+        const string revision = "f2b1d3e8757e62c190c15a1eedbd812782ff2de8";
+        const string status = "runtime-compatibility-unavailable";
+        const string detail = $"Recorded runner release identity for {instance} is unavailable.";
+        var artifacts = Directory.CreateDirectory(Path.Combine(_root, "catalog")).FullName;
+        File.WriteAllText(Path.Combine(artifacts, "catalog.json"), JsonSerializer.Serialize(new[]
+        {
+            new { role = "studio", release = "release", revision, archive = "studio.zip", entryPoint = "probe",
+                sha256 = new string('a', 64) },
+        }));
+        var publication = new RuntimeAssetPublication(artifacts, Path.Combine(_root, "receipts"),
+            _ => Task.FromResult(new RuntimeReaderCohort([
+                new("studio", "live", "release", revision, null, []),
+                new("runner", instance, null, null, null, []),
+            ])), typeof(GitService).Assembly);
+        using var worker = inline
+            ? new HandoffWorker(_root) { CoordinatorStopsAtFirstProbe = false, Complete = true }
+            : null;
+        var logger = new PushLogger();
+        var stack = Build(false, worker: worker, publication: publication, logger: logger);
+        var baseline = Git(_origin, "rev-parse", "develop");
+        const string jobId = "handoff";
+        string folder;
+        if (worker is not null)
+        {
+            (folder, var request) = SeedHandoff(stack, worker, runtimeAsset: true);
+            using var delivery = IntegrationLaneEvents.BeginDelivery(1);
+            var result = await MergeHandoff(stack, folder, request);
+            Assert.Equal(MergeIntoIntegrationOutcome.RuntimeCatalogWaiting, result.Outcome);
+            Assert.Equal(baseline, Line());
+        }
+        else
+        {
+            folder = SeedDelivery(stack, jobId, runtimeAsset: true);
+            var merge = await stack.Runner.RunAsync(Project, jobId, folder, _repo, "develop", CancellationToken.None);
+            Assert.True(merge.Outcome.IsSuccessfulIntegration(), merge.Error);
+            var push = await stack.Runner.PushIntegrationBranchAsync(Project, jobId, folder, _repo, "develop",
+                approvedSha: Line(), deliverySequence: 1);
+            Assert.Equal(status, push.Status);
+            Assert.Equal(detail, push.Error);
+        }
+
+        var log = Assert.Single(logger.PushLines);
+        Assert.Contains($"status={status}", log);
+        Assert.EndsWith($"detail={detail}", log);
+        var laneEvent = Assert.Single(IntegrationLaneEvents.Read(folder), entry => entry.Kind == "push-finished");
+        Assert.Equal(status, laneEvent.Outcome);
+        Assert.Equal(detail, laneEvent.Reason);
+        var integration = Status(stack, jobId);
+        Assert.Equal(IntegrationStatuses.Pending, integration.Status);
+        Assert.Contains(detail, integration.Detail);
+        Assert.Contains(detail, integration.Failure?.Reason);
+        Assert.Equal(baseline, Git(_origin, "rev-parse", "develop"));
+    }
+
+    private sealed class PushLogger : ILogger<MergeIntoDevelopRunner>
+    {
+        internal List<string> PushLines { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            var line = formatter(state, exception);
+            if (line.StartsWith("merge-into-develop-push ", StringComparison.Ordinal))
+                PushLines.Add(line);
+        }
+    }
+
+    /// <summary>
+    /// The same incident across an API restart: the gate run on the host is
+    /// READY, the restarted process recovers its verdict and replays the
+    /// publication, the publication fails, and the handoff is released instead
+    /// of being replayed again and again.
+    /// </summary>
+    [Fact]
+    public async Task ReadyGateReplayedAfterRestart_PublicationFails_ReleasesTheHandoffAndTheNextMergeEnters()
+    {
+        var worker = new HandoffWorker(_root);
+        var initial = Build(false, worker: worker);
+        var (folder, request) = SeedHandoff(initial, worker, runtimeAsset: true);
+        var originalBase = Git(_origin, "rev-parse", "develop");
+        Assert.False((await MergeHandoff(initial, folder, request)).Outcome.IsSuccessfulIntegration());
+        Assert.NotNull(IntegrationGateJournal.Read(folder)?.Handoff);
+
+        // The run finished on the gate host; the API restarts.
+        worker.Complete = true;
+        var restarted = Build(false, worker: worker);
+        restarted.Recovery.RequireStartupRecovery();
+        restarted.Recovery.RunOnce();
+        Assert.Equal("ready", restarted.Recovery.GetStartupRecoveryStatus(_repo, "develop"));
+        var recovered = Assert.IsType<IntegrationGateHandoff>(IntegrationGateJournal.Read(folder)?.Handoff);
+        Assert.NotNull(recovered.RecoveredGate);
+
+        // The handoff replay the push backstop enqueues publishes and fails.
+        var replayed = await MergeHandoff(restarted, folder, request);
+
+        Assert.Equal(MergeIntoIntegrationOutcome.RuntimeCatalogWaiting, replayed.Outcome);
+        Assert.Contains("runtime-compatibility-unavailable", replayed.Error);
+        Assert.Null(IntegrationGateJournal.Read(folder));
+        Assert.Equal(originalBase, Line());
+        Assert.Equal(originalBase, Git(_origin, "rev-parse", "develop"));
+        Assert.Equal(1, worker.Starts);
+        await AssertNextMergeEntersAsync(originalBase);
+    }
+
+    /// <summary>
+    /// The process stops after the failed publication was recorded but before
+    /// the rollback and the release. Startup recovery must settle the handoff,
+    /// not keep it for a replay that would fail the same way.
+    /// </summary>
+    [Fact]
+    public async Task PublicationFailureRecordedThenApiRestart_StartupRecoveryReleasesTheHandoff()
+    {
+        var worker = new HandoffWorker(_root) { CoordinatorStopsAtFirstProbe = false, Complete = true };
+        var stack = Build(false, worker: worker);
+        var (folder, request) = SeedHandoff(stack, worker, runtimeAsset: true);
+        var originalBase = Git(_origin, "rev-parse", "develop");
+        stack.Runner.AfterHandoffPublicationFailureForTesting = () => throw new IOException("API stopped");
+
+        Assert.Equal("API stopped", (await MergeHandoff(stack, folder, request)).Error);
+        var journal = Assert.IsType<IntegrationGateJournalEntry>(IntegrationGateJournal.Read(folder));
+        Assert.Equal("runtime-compatibility-unavailable", journal.Handoff?.PublicationFailure);
+        Assert.Equal(journal.GatedSha, Line());
+        await Assert.ThrowsAsync<RefMutationLeaseService.RepositoryHoldException>(() =>
+            new RefMutationLeaseService(Path.Combine(_root, "leases"))
+                .AcquireAsync(Project, _repo, "develop", CancellationToken.None));
+
+        var restarted = Build(false, worker: worker);
+        restarted.Recovery.RequireStartupRecovery();
+        var report = restarted.Recovery.RunOnce();
+
+        Assert.Equal(1, report.RolledBack);
+        Assert.Equal(1, report.Requeued);
+        Assert.Equal(0, report.Escalated);
+        Assert.Equal("ready", restarted.Recovery.GetStartupRecoveryStatus(_repo, "develop"));
+        Assert.Null(IntegrationGateJournal.Read(folder));
+        Assert.Equal(AcceptedIntegrationFailureCodes.GateInterrupted, MergeStep(restarted, folder).FailureCode);
+        Assert.Equal(originalBase, Line());
+        await AssertNextMergeEntersAsync(originalBase);
+    }
+
+    /// <summary>
+    /// A handoff whose replays keep ending without a conclusion is bounded:
+    /// after <see cref="IntegrationHandoffDecisions.MaxReplays"/> replays recovery
+    /// rolls the unpublished merge back and releases the handoff.
+    /// </summary>
+    [Fact]
+    public async Task HandoffWithSpentReplays_IsSettledInsteadOfReplayedAgain()
+    {
+        var worker = new HandoffWorker(_root);
+        var initial = Build(false, worker: worker);
+        var (folder, request) = SeedHandoff(initial, worker);
+        var originalBase = Git(_origin, "rev-parse", "develop");
+        Assert.False((await MergeHandoff(initial, folder, request)).Outcome.IsSuccessfulIntegration());
+        worker.Complete = true;
+        var restarted = Build(false, worker: worker);
+        restarted.Recovery.RunOnce();
+        var journal = Assert.IsType<IntegrationGateJournalEntry>(IntegrationGateJournal.Read(folder));
+        Assert.NotNull(journal.Handoff?.RecoveredGate);
+
+        // Each replay the runner started stopped before it concluded.
+        IntegrationGateJournal.RecordHandoff(folder, journal.Owner!,
+            journal.Handoff! with { Replays = IntegrationHandoffDecisions.MaxReplays });
+        Assert.False(restarted.Recovery.PrepareHandoffReplay(folder, IntegrationGateJournal.Read(folder)!,
+            CancellationToken.None));
+
+        Assert.Null(IntegrationGateJournal.Read(folder));
+        Assert.Equal(AcceptedIntegrationFailureCodes.GateInterrupted, MergeStep(restarted, folder).FailureCode);
+        Assert.Equal(originalBase, Line());
+        await AssertNextMergeEntersAsync(originalBase);
+    }
+
+    private async Task AssertNextMergeEntersAsync(string originalBase)
+    {
+        var competitor = new RefMutationLeaseService(Path.Combine(_root, "leases"));
+        using (var lease = await competitor.AcquireAsync(Project, _repo, "develop", CancellationToken.None))
+            Assert.True(RefMutationLeaseService.IsCurrent(lease));
+        var next = Build(false);
+        var folder = SeedDelivery(next, "after-publication");
+        var merged = await next.Runner.RunAsync(Project, "after-publication", folder, _repo, "develop", CancellationToken.None);
+        Assert.True(merged.Outcome.IsSuccessfulIntegration(), merged.Error);
+        Assert.NotEqual(originalBase, Line());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CatalogGap_HoldsReviewedDeliveryUntilPublicationOrDeadline(bool expires)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var worker = new HandoffWorker(_root) { CoordinatorStopsAtFirstProbe = false, Complete = true };
+        var clock = new FakeTimeProvider();
+        var artifacts = Directory.CreateDirectory(Path.Combine(_root, "catalog")).FullName;
+        const string revision = "f2b1d3e8757e62c190c15a1eedbd812782ff2de8";
+        var publication = new RuntimeAssetPublication(artifacts, Path.Combine(_root, "receipts"),
+            _ => Task.FromResult(new RuntimeReaderCohort([new("studio", "live", "release", revision, null, [])])),
+            typeof(GitService).Assembly);
+        var stack = Build(false, worker: worker, publication: publication, catalogTime: clock);
+        var (folder, request) = SeedHandoff(stack, worker, runtimeAsset: true);
+        var baseline = Git(_origin, "rev-parse", "develop");
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var queue = new RemoteDeliveryIntegrationCoordinator(
+            delivery => MergeHandoff(stack, folder, delivery),
+            NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance,
+            checkCatalogWait: async (delivery, byOperator) =>
+            {
+                var result = await stack.Runner.CheckRuntimeCatalogWaitAsync(delivery, byOperator);
+                if (result?.Outcome == MergeIntoIntegrationOutcome.RuntimeCatalogWaiting)
+                    waiting.TrySetResult();
+                return result;
+            }) { HoldRetryDelay = TimeSpan.FromMilliseconds(20) };
+
+        var completed = queue.EnqueueAsync(request);
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.False(completed.IsCompleted);
+        Assert.Equal(baseline, Git(_origin, "rev-parse", "develop"));
+        Assert.Null(IntegrationGateJournal.Read(folder));
+        Assert.Equal(1, worker.Starts);
+
+        if (expires)
+        {
+            clock.Advance(TimeSpan.FromHours(6));
+            var timedOut = await completed.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Equal(MergeIntoIntegrationOutcome.RuntimeCatalogTimedOut, timedOut.Outcome);
+            Assert.Contains("within six hours", timedOut.Error);
+            Assert.Equal(TaskStates.Escalated, RemoteDeliveryParkReason.ReviewLane(timedOut.Outcome.ToString(), TaskStates.HumanReview));
+            var saved = stack.Pipeline.Read(folder)!.Steps.Single(step => step.StepId == PipelineCatalogue.MergeIntoDevelopPushStepId);
+            Assert.Equal("runtime-catalog-timeout", saved.Verdict);
+            Assert.Equal(timedOut, await queue.EnqueueAsync(request, discardCompletedReplay: true));
+            Assert.Equal(saved.CompletedAt, stack.Pipeline.Read(folder)!.Steps
+                .Single(step => step.StepId == PipelineCatalogue.MergeIntoDevelopPushStepId).CompletedAt);
+            Assert.Equal(1, worker.Starts);
+            Assert.Equal(baseline, Git(_origin, "rev-parse", "develop"));
+            return;
+        }
+
+        var archivePath = Path.Combine(artifacts, "studio.zip");
+        using (var zip = ZipFile.Open(archivePath, ZipArchiveMode.Create))
+        using (var entry = new StreamWriter(zip.CreateEntry("probe").Open()))
+        {
+            entry.WriteLine("#!/bin/sh");
+            entry.WriteLine("""echo '{"Compatible":true}'""");
+        }
+        var catalogPath = Path.Combine(artifacts, "catalog.json");
+        File.WriteAllText(catalogPath + ".tmp", JsonSerializer.Serialize(new[]
+        {
+            new { role = "studio", release = "release", revision, archive = "studio.zip", entryPoint = "probe",
+                sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(archivePath))) },
+        }));
+        File.Move(catalogPath + ".tmp", catalogPath);
+        var published = await completed.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.True(published.Outcome.IsSuccessfulIntegration(), published.Error);
+        Assert.Equal(published.MergedSha, Git(_origin, "rev-parse", "develop"));
+        Assert.Null(IntegrationGateJournal.Read(folder));
+    }
+
+    private (string Folder, RemoteDeliveryIntegrationRequest Request) SeedHandoff(Stack stack, HandoffWorker worker,
+        bool runtimeAsset = false)
+    {
+        var folder = SeedDelivery(stack, "handoff", TaskStates.AutoReview, runtimeAsset);
         var sha = Head("task/handoff");
         Git(_repo, "push", "-q", "origin", "task/handoff");
         ReviewSubjectStore.Write(folder, new ReviewSubjectRecord
@@ -735,14 +1195,26 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
             publicationFence: apply => { apply(); return true; },
             reviewedResultSha: request.ReviewedResultSha, handoffDelivery: request);
 
-    private sealed class HandoffWorker(string root)
+    /// <summary>
+    /// The SSH gate host of a handoff. By default every probe is answered by the
+    /// fixture. <see cref="LocalHost"/> runs the real probe script and a real
+    /// detached worker that holds the start lock under a local run root, so a
+    /// gate host restart is the death of that worker's processes.
+    /// </summary>
+    private sealed class HandoffWorker(string root, bool localHost = false) : IDisposable
     {
         private byte[]? _invocationBytes;
         private int _probes;
+        private Process? _process;
         public int Starts { get; private set; }
         public bool Complete { get; set; }
         public FakeTimeProvider Clock { get; } = new(DateTimeOffset.UnixEpoch);
         public string? DownloadFailure { get; set; }
+        public bool LocalHost => localHost;
+        public bool CoordinatorStopsAtFirstProbe { get; set; } = true;
+        public Action? AfterRunningProbe { get; set; }
+        public string? RunFolder { get; private set; }
+        public string GateRoot => Path.Combine(root, "gate-host");
 
         public RemoteGateTransport Transport()
         {
@@ -750,6 +1222,7 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
             {
                 ["RemoteGate:SshHost"] = "fixture-gate",
                 ["RemoteGate:WorkerPath"] = "/opt/gates/worker.dll",
+                ["RemoteGate:Root"] = GateRoot,
             }).Build();
             return new RemoteGateTransport(config, NullLogger<RemoteGateTransport>.Instance,
                 Clock, Path.Combine(root, "transport"),
@@ -757,7 +1230,25 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
                 runRegistry: new RemoteGateRunRegistry(Path.Combine(root, "run-records"), Clock));
         }
 
-        private Task RunProcess(string program, IReadOnlyList<string> args, string cwd,
+        /// <summary>The gate host restarts: every process of the detached worker dies, the run folder stays.</summary>
+        public void RestartHost()
+        {
+            if (_process is null) return;
+            try
+            {
+                if (!_process.HasExited) _process.Kill(entireProcessTree: true);
+                _process.WaitForExit(10_000);
+            }
+            finally
+            {
+                _process.Dispose();
+                _process = null;
+            }
+        }
+
+        public void Dispose() => RestartHost();
+
+        private async Task RunProcess(string program, IReadOnlyList<string> args, string cwd,
             TimeSpan timeout, CancellationToken ct, Action<string>? output)
         {
             if (program == "ssh")
@@ -766,11 +1257,21 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
                 if (command.Contains("CACHE_WARM", StringComparison.Ordinal))
                     output!("CACHE_WARM");
                 if (command.Contains("nohup flock worker-start.lock", StringComparison.Ordinal))
+                {
                     Starts++;
+                    if (localHost) await LaunchAsync(command);
+                }
                 if (command.Contains("echo READY", StringComparison.Ordinal))
                 {
-                    if (_probes++ == 0) throw new IOException("Coordinator stopped during the gate");
-                    if (Complete) output!("READY");
+                    if (CoordinatorStopsAtFirstProbe && _probes++ == 0)
+                        throw new IOException("Coordinator stopped during the gate");
+                    if (localHost)
+                    {
+                        var lines = await ProbeLocallyAsync(command);
+                        foreach (var line in lines) output!(line);
+                        if (lines.Count == 0) AfterRunningProbe?.Invoke();
+                    }
+                    else if (Complete) output!("READY");
                 }
             }
             else if (args[^1].EndsWith("/request.json", StringComparison.Ordinal))
@@ -794,7 +1295,43 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
                     JsonSerializer.Serialize(DownloadFailure == "missing-result" ? response with { Result = null! } : response,
                         RemoteBuildTestGateRunner.Json));
             }
-            return Task.CompletedTask;
+        }
+
+        /// <summary>The detached launch on the gate host: a worker that holds the start lock until it dies.</summary>
+        private async Task LaunchAsync(string command)
+        {
+            var start = command.IndexOf("cd '", StringComparison.Ordinal) + 4;
+            RunFolder = command[start..command.IndexOf('\'', start)];
+            Directory.CreateDirectory(RunFolder);
+            File.WriteAllText(Path.Combine(RunFolder, "heartbeat"), "");
+            _process = Process.Start(new ProcessStartInfo("flock")
+            {
+                ArgumentList = { "worker-start.lock", "sh", "-c", "test ! -e cancel || exit 0; touch started; exec sleep 600" },
+                WorkingDirectory = RunFolder,
+                UseShellExecute = false,
+            })!;
+            var waited = Stopwatch.StartNew();
+            while (!File.Exists(Path.Combine(RunFolder, "started")))
+            {
+                Assert.True(waited.Elapsed < TimeSpan.FromSeconds(10), "the fixture worker did not start");
+                await Task.Delay(20);
+            }
+        }
+
+        private static async Task<List<string>> ProbeLocallyAsync(string command)
+        {
+            using var process = Process.Start(new ProcessStartInfo("sh")
+            {
+                ArgumentList = { "-c", command },
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+            })!;
+            var stdout = await process.StandardOutput.ReadToEndAsync();
+            await process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            if (process.ExitCode != 0) throw new IOException("ssh exited " + process.ExitCode);
+            return [.. stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
         }
     }
 
@@ -823,10 +1360,17 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
     /// A delivered card in Human Review whose work sits on its own task branch,
     /// exactly as an integrate-on-delivery run leaves it.
     /// </summary>
-    private string SeedDelivery(Stack stack, string id, string state = TaskStates.HumanReview)
+    private string SeedDelivery(Stack stack, string id, string state = TaskStates.HumanReview, bool runtimeAsset = false)
     {
         Git(_repo, "checkout", "-q", "-b", "task/" + id, "develop");
         File.WriteAllText(Path.Combine(_repo, id + ".txt"), id + "\n");
+        if (runtimeAsset)
+        {
+            // A runtime asset change needs compatibility evidence before it may
+            // be published; the fixture installation has none (AGT-4749).
+            Directory.CreateDirectory(Path.Combine(_repo, ".quality"));
+            File.WriteAllText(Path.Combine(_repo, ".quality", "agent-studio.json"), "{}\n");
+        }
         Git(_repo, "add", "-A");
         Git(_repo, "commit", "-q", "-m", "feat: " + id);
         var deliverySha = Git(_repo, "rev-parse", "HEAD");
@@ -865,7 +1409,9 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
     private string Line() => Head(GitService.IntegrationLaneRef("develop"));
 
     private Stack Build(bool gateDies, bool gateRed = false, bool recoverOnAdmission = true, Action<string>? mutationBoundary = null,
-        StartupRepairAdmission? startupRepairs = null, HandoffWorker? worker = null)
+        StartupRepairAdmission? startupRepairs = null, HandoffWorker? worker = null, bool remoteRunner = false,
+        RuntimeAssetPublication? publication = null, TimeProvider? catalogTime = null,
+        ILogger<MergeIntoDevelopRunner>? logger = null)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -884,7 +1430,7 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
         settings.SetIntegrationBranch(Project, "develop");
         settings.SetAutoPushStrategy(Project, AutoPushStrategies.Never);
         settings.SetBuildProfile(Project, new BuildProfile { BuildCmds = ["cd ."] });
-        var git = new GitService(NullLogger<GitService>.Instance, scanner, configuration);
+        var git = new GitService(NullLogger<GitService>.Instance, scanner, configuration, runtimeAssetPublication: publication);
         var pipeline = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
         var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
         var integration = new TaskIntegrationStatusService(
@@ -897,15 +1443,18 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
         var runner = new MergeIntoDevelopRunner(
             git,
             pipeline,
-            NullLogger<MergeIntoDevelopRunner>.Instance,
+            logger ?? NullLogger<MergeIntoDevelopRunner>.Instance,
             projectSettings: settings,
             preDevelopBuildGate: new PreDevelopBuildGate(transport is null
-                ? new DyingBuildTestGateRunner(gateDies, gateRed) : new HandoffGateRunner(transport)),
+                ? new DyingBuildTestGateRunner(gateDies, gateRed)
+                : remoteRunner
+                    ? new RemoteBuildTestGateRunner(transport, NullLogger<RemoteBuildTestGateRunner>.Instance)
+                    : new HandoffGateRunner(transport)),
             pushQueue: worker is null ? null : new IntegrationPushQueue(),
             batchReservations: worker is null ? null : new BatchIntegrationReservationService(),
             integrationWorktrees: worktrees, refMutationLeases: leases,
             interruptedGateRecovery: recoverOnAdmission ? recovery : null,
-            startupRepairs: startupRepairs);
+            startupRepairs: startupRepairs, timeProvider: catalogTime);
         return new Stack(scanner, git, settings, pipeline, timeline, integration, worktrees, runner, recovery);
     }
 

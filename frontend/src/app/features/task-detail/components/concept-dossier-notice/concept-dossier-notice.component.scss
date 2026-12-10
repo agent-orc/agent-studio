@@ -30,6 +30,15 @@
   white-space: nowrap;
 }
 
+.dossier__page {
+  flex: 1 0 100%;
+  width: 100%;
+  min-height: 420px;
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-spacing-1);
+  background: var(--studio-bg-surface);
+}
+
 .dossier__path {
   overflow-wrap: anywhere;
 }

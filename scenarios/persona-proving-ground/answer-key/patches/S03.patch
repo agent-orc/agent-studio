@@ -1,0 +1,9 @@
+--- a/src/shelf.ts
++++ b/src/shelf.ts
+@@ -56,5 +56,5 @@
+   entries(tags: string[] = []): Book[] {
+     const selected = this.#register.books.filter(book =>
+-      tags.length === 0 || tags.some(tag => book.tags.includes(tag)));
++      tags.length === 0 || tags.every(tag => book.tags.includes(tag)));
+     return structuredClone(selected);
+   }

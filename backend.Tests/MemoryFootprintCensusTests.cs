@@ -42,6 +42,44 @@ public sealed class MemoryFootprintCensusTests
         Assert.Equal(0, NeverResolvedOwner.Created);
     }
 
+    private sealed class CacheOwner : IBoundedCacheOwner
+    {
+        public IEnumerable<BoundedCacheReading> BoundedCaches() =>
+        [
+            new(nameof(CacheOwner), "records", 12, 96L * 1024 * 1024, 128L * 1024 * 1024, null, "file"),
+        ];
+    }
+
+    private sealed class NeverResolvedCacheOwner : IBoundedCacheOwner
+    {
+        public static int Created;
+        public NeverResolvedCacheOwner() => Created++;
+        public IEnumerable<BoundedCacheReading> BoundedCaches() => throw new InvalidOperationException();
+    }
+
+    /// <summary>
+    /// AGT-4799: a bounded cache is no collection the reflection walk can
+    /// count, so it reports itself; the census never creates its owner.
+    /// </summary>
+    [Fact]
+    public void Census_reads_the_bounded_caches_of_resolved_singletons_only()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<CacheOwner>();
+        services.AddSingleton<NeverResolvedCacheOwner>();
+        using var provider = services.BuildServiceProvider();
+        _ = provider.GetRequiredService<CacheOwner>();
+        var census = new MemoryFootprintCensus(provider);
+
+        var reading = Assert.Single(census.BoundedCaches());
+        Assert.Equal((nameof(CacheOwner), "records", 12L, 96L * 1024 * 1024), (reading.Owner, reading.Cache,
+            reading.Entries, reading.EstimatedBytes));
+        var entry = Assert.Single(census.Take(5).Largest, e => e.Owner == nameof(CacheOwner));
+        Assert.Equal(("records", MemoryFootprintCensus.BoundedCacheType, 12L, 96L * 1024 * 1024),
+            (entry.Field, entry.CollectionType, entry.Items, entry.EstimatedBytes));
+        Assert.Equal(0, NeverResolvedCacheOwner.Created);
+    }
+
     [Fact]
     public void Census_survives_a_collection_mutated_while_it_is_sampled()
     {

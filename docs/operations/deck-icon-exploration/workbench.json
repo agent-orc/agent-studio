@@ -4,10 +4,12 @@
   "title": "Deck Icon Exploration",
   "summary": "Documented decision and delivery record for the Deck navigation icon. The operator confirmed Round 2 option A, Project facets, on 11 August 2026; AGT-2619 implemented the 24 by 24 currentColor icon at the identified Explorer seam with light and dark proof.",
   "entrypoint": "index.html",
-  "status": "documented",
+  "status": "archived",
+  "kind": "story",
+  "state": "done",
   "phase": "decision-ready",
   "pattern": "ui",
-  "updatedAt": "2026-08-11T13:43:47Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "editedBy": "AGT-2619",
   "sourceTaskKeys": [
     "AGT-2355"
@@ -37,5 +39,12 @@
       "reviewedBy": "Operator",
       "note": "AGT-W53 matrix approved by the operator on 2026-09-13; consolidation, archiving with artefacts and area tags follow AGT-W55."
     }
-  ]
+  ],
+  "statusReason": "Finished: Round 2 option A chosen on 2026-08-11 and the icon delivered by AGT-2619 (2026-12-06, AGT-4757)",
+  "tags": [
+    "task-and-board-ui",
+    "ui-ux",
+    "decision"
+  ],
+  "taggingStatus": "tagged"
 }

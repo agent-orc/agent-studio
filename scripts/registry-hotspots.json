@@ -3,6 +3,13 @@
   "baseline": "AGT-4078: measured hotspots explicitly tracked; measured-backlog rows are chosen follow-up strategies, not converted files.",
   "handled": [
     {
+      "path": ".agents/skills/operator/SKILL.md",
+      "status": "measured-backlog",
+      "strategy": "Split feature runbooks into linked files for role changes, batch recovery, deployment, and routing. Keep authentication, shared guardrails, and the watch loop in SKILL.md, with links to the runbooks from their existing headings.",
+      "lines": 598,
+      "bytes": 37002
+    },
+    {
       "path": "runner/TaskServerClient.cs",
       "status": "measured-backlog",
       "strategy": "Keep model invocation delivery in TaskServerClient.ModelInvocations.cs. Extract coding claim translation and other feature routes into partials while sharing transport and preserving claim defaults.",
@@ -52,6 +59,13 @@
       "bytes": 37353
     },
     {
+      "path": "backend.Tests/PersonaEndpointsTests.cs",
+      "status": "split-by-feature",
+      "strategy": "Keep Steering activation and grant admission tests in PersonaEndpointsTests.Steering.cs. Put future persona-specific scenarios in feature partials and share the existing workspace, Owner session and host fixtures.",
+      "lines": 1831,
+      "bytes": 119854
+    },
+    {
       "path": "backend/Features/Dispatch/DispatchRegistration.cs",
       "status": "measured-backlog",
       "strategy": "Extract ordered registration partials per dispatch feature.",
@@ -80,42 +94,42 @@
       "bytes": 27561
     },
     {
-      "path": "backend/Features/Pipeline/MergeIntoDevelopRunner.cs",
+      "path": "backend/Features/Integration/MergeIntoDevelopRunner.cs",
       "status": "measured-backlog",
       "strategy": "Move integration verification, develop-to-main promotion, and push and supersession recovery into partial files. Keep RunSerializedAsync as the coordinator.",
       "lines": 3094,
       "bytes": 164309
     },
     {
-      "path": "backend/Features/Pipeline/PostMerge/PostMergeIncidentService.Triage.cs",
+      "path": "backend/Features/Integration/PostMerge/PostMergeIncidentService.Triage.cs",
       "status": "measured-backlog",
       "strategy": "Extract partial files for guardian observations and owner requests, per-test triage facts and repair actions, and quarantine preparation and covering-run evidence.",
       "lines": 498,
       "bytes": 34422
     },
     {
-      "path": "backend/Features/Pipeline/PostMerge/PostMergeRunEndpoints.cs",
+      "path": "backend/Features/Integration/PostMerge/PostMergeRunEndpoints.cs",
       "status": "measured-backlog",
       "strategy": "Extract ordered endpoint mappings for develop-state and project reads, placement and window observation and control, and run receipts with their evidence validators. Preserve route mapping and authorization.",
       "lines": 244,
       "bytes": 16766
     },
     {
-      "path": "backend/Features/Pipeline/PostMerge/PostMergeRunStore.cs",
+      "path": "backend/Features/Integration/PostMerge/PostMergeRunStore.cs",
       "status": "measured-backlog",
       "strategy": "Separate window and incident updates, run receipt and command coverage validation, and custody renewal into partial files. Share the locked state reader, atomic writer and acceptance evidence cache.",
       "lines": 379,
       "bytes": 20109
     },
     {
-      "path": "backend/Features/Projects/ProjectSettingsEndpoints.cs",
+      "path": "backend/Features/Projects/Settings/ProjectSettingsEndpoints.cs",
       "status": "measured-backlog",
       "strategy": "Extract endpoint mapping partials per settings feature; preserve mapping order.",
       "lines": 2141,
       "bytes": 125741
     },
     {
-      "path": "backend/Features/Runner/AttemptAuthorityService.cs",
+      "path": "backend/Features/Review/AttemptAuthorityService.cs",
       "status": "measured-backlog",
       "strategy": "Extract review planning alongside ReviewPlanReader. Split review claim and lease operations, review report settlement, run attempt lifecycle, and journal checkpoint and migration code into responsibility-specific partials. Preserve the shared authority lock, persistence ordering, receipt replay, and public API.",
       "lines": 5095,
@@ -129,21 +143,21 @@
       "bytes": 42747
     },
     {
-      "path": "backend/Features/Runner/RemoteReviewPlanBuilder.cs",
+      "path": "backend/Features/Review/RemoteReviewPlanBuilder.cs",
       "status": "measured-backlog",
       "strategy": "Extract partial files for verification command selection and deferral, equivalent-delivery and scoped review diffs, and aspect inputs and deep-review admission. Keep Build as the plan entry point.",
       "lines": 1399,
       "bytes": 76114
     },
     {
-      "path": "backend/Features/Runner/ReviewDecisionOrchestrator.cs",
+      "path": "backend/Features/Review/ReviewDecisionOrchestrator.cs",
       "status": "measured-backlog",
       "strategy": "Extract partial files for review candidate admission, post-processing execution, and verdict settlement and recovery. Preserve the hosted loop, decision adapter calls, and gate ownership in the coordinator.",
       "lines": 9453,
       "bytes": 475617
     },
     {
-      "path": "backend/Features/Runner/V1ReviewPlaneEndpoints.cs",
+      "path": "backend/Features/Review/V1ReviewPlaneEndpoints.cs",
       "status": "measured-backlog",
       "strategy": "Move V1ReviewExecutorRegistry into its own file. Split endpoint mapping by runner registration and quota, review claims and leases, and report intake, cleanup and handoff. Preserve the v1 routes.",
       "lines": 5462,
@@ -164,7 +178,7 @@
       "bytes": 38464
     },
     {
-      "path": "backend/Features/Tasks/LeaseEndpoints.cs",
+      "path": "backend/Features/RunnerProtocol/LeaseEndpoints.cs",
       "status": "measured-backlog",
       "strategy": "Extract ordered route mappings by claim and admission, lease lifecycle, and completion and recovery. Keep runner authorization and run-spec construction shared.",
       "lines": 4031,
@@ -183,6 +197,13 @@
       "strategy": "Extract mutation groups into feature-owned partials for routing, delivery attribution and token receipts; preserve the existing lock ownership and write ordering.",
       "lines": 3458,
       "bytes": 170051
+    },
+    {
+      "path": "backend/Host/EndpointMapping.cs",
+      "status": "measured-backlog",
+      "strategy": "Extract ordered registration blocks into feature-owned extensions for task routes, project content routes, and operator routes. Keep MapAllEndpoints as the composition root and preserve task group filters, route order, and the local and proxied v1 ownership checks.",
+      "lines": 243,
+      "bytes": 10690
     },
     {
       "path": "backend/Host/Program.cs",
@@ -248,6 +269,13 @@
       "bytes": 130924
     },
     {
+      "path": "docs/global-personas/index.html",
+      "status": "bounded-union",
+      "strategy": "Register add/add-only union inside the existing implementation log's comment bounds. Recommendation, evidence and decision edits outside the log use normal merge handling.",
+      "lines": 798,
+      "bytes": 93000
+    },
+    {
       "path": "docs/operations/security/overview.md",
       "status": "bounded-union",
       "strategy": "Registered add/add-only union inside comment bounds.",
@@ -267,6 +295,13 @@
       "strategy": "Registered add/add-only union inside comment bounds.",
       "lines": 657,
       "bytes": 37421
+    },
+    {
+      "path": "docs/operations/setup/studio-op.md",
+      "status": "measured-backlog",
+      "strategy": "Move each command reference section under Commands (working set, hosts, login, watcher, accept, archive, overrides, magazine, routing, provider preference) into its own page under docs/operations/setup/studio-op/. Keep install, token setup, confirmation levels, exit codes and the command table in this page and preserve existing anchor targets.",
+      "lines": 994,
+      "bytes": 69220
     },
     {
       "path": "docs/operator-elevated-session/index.html",
@@ -365,6 +400,20 @@
       "strategy": "Extract route mappings for project and task intake, runner and permit lifecycle, and run completion into feature-owned extensions. Preserve the shared API group, route order, and per-endpoint authorization and protocol metadata.",
       "lines": 1708,
       "bytes": 109418
+    },
+    {
+      "path": "docs/operations/setup/studio-op.md",
+      "status": "measured-backlog",
+      "strategy": "Split the command reference by feature into pages beside it (board working set, single-card operations, login and session, decision watcher, batches, routing, hosts), linked from this page. Keep install, credentials and the one exit code table here as the single entry point that tools/studio-op/README.md points to.",
+      "lines": 975,
+      "bytes": 67649
+    },
+    {
+      "path": "CHANGELOG.md",
+      "status": "measured-backlog",
+      "strategy": "Released sections are already generated from the release record (AGT-4788, scripts/release/changelog-section.sh). Move the hand-written [Unreleased] entries into the Studio's release notes so that section is generated the same way. Until then each card adds its own bullet at the top of its subsection and never rewrites another card's bullet, so integration conflicts stay add/add.",
+      "lines": 663,
+      "bytes": 58166
     }
   ]
 }

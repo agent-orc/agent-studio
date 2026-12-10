@@ -73,6 +73,13 @@
             }
           </details>
         </header>
+        @if (memoryEndpoint()) {
+          <app-segmented-control [options]="sections" [value]="section()" ariaLabel="Persona sections" (valueChange)="section.set($event)" />
+        }
+        @let activeSection = section();
+        @if (activeSection !== 'overview' && memoryEndpoint(); as memoryUrl) {
+          <app-persona-memory [endpoint]="memoryUrl" [section]="activeSection" />
+        } @else {
 
         <section aria-labelledby="installation-goals">
           <h3 id="installation-goals">Goals</h3>
@@ -205,6 +212,7 @@
           <div class="cost-total"><ng-container *ngTemplateOutlet="costRow; context: { $implicit: detail.total }" /></div>
           <p class="section-context">Remaining uses the persona or duty ceiling. Missing price and unreconciled usage are shown separately.</p>
         </section>
+        }
       </article>
     }
   </div>

@@ -110,6 +110,112 @@ public sealed class RemoteCommitAttributionGuardTests
         Assert.Contains("not integration merges", result.Warning);
     }
 
+    /// <summary>
+    /// AGT-4812 (AGT-4810 on 8 December): a repair round that changed nothing
+    /// delivers the repaired card's commits and the runner's develop merge.
+    /// The orphan continuation range is attributable through the repair link.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OrphanContinuation_LinkedRepair_AttributesTheRepairedCardsCommits(bool ownCommit)
+    {
+        var range = RepairRange(ownCommit ? ["AGT-4810: resolve the conflict"] : []);
+
+        var result = RemoteCommitAttributionGuard.Attribute("AGT-4810",
+            "runner/test/AGT-4810", range,
+            referencedKeys: ["AGT-4746"],
+            mergeParentOnIntegration: sha => sha == DevelopTip,
+            continuationRange: true,
+            linkedSourceKey: "AGT-4746");
+
+        Assert.True(result.Accepted, result.Warning);
+        Assert.Equal(range.Select(commit => commit.Sha), result.Commits.Select(commit => commit.Sha));
+    }
+
+    /// <summary>A normal card, or a repair without its link, carrying another card's commits stays rejected.</summary>
+    [Fact]
+    public void OrphanContinuation_WithoutTheRepairLink_StillRejectsTheSourceCommits()
+    {
+        var range = RepairRange([]);
+
+        var result = RemoteCommitAttributionGuard.Attribute("AGT-4810",
+            "runner/test/AGT-4810", range,
+            referencedKeys: ["AGT-4746"],
+            mergeParentOnIntegration: sha => sha == DevelopTip,
+            continuationRange: true);
+
+        Assert.False(result.Accepted);
+        Assert.Contains("commits lacking task attribution", result.Warning);
+        Assert.Contains(range[0].ShortSha, result.Warning);
+    }
+
+    [Fact]
+    public void OrphanContinuation_LinkedRepair_StillRejectsAThirdCardsCommit()
+    {
+        var range = RepairRange(["AGT-9999: unrelated work"]);
+        var third = range.Single(commit => commit.Subject.StartsWith("AGT-9999", StringComparison.Ordinal));
+
+        var result = RemoteCommitAttributionGuard.Attribute("AGT-4810",
+            "runner/test/AGT-4810", range,
+            referencedKeys: ["AGT-4746"],
+            mergeParentOnIntegration: sha => sha == DevelopTip,
+            continuationRange: true,
+            linkedSourceKey: "AGT-4746");
+
+        Assert.False(result.Accepted);
+        Assert.Contains(third.ShortSha, result.Warning);
+        Assert.DoesNotContain(range[0].ShortSha, result.Warning);
+    }
+
+    [Fact]
+    public void LinkedRepair_ForeignKeyOutsideTheLink_IsStillRejectedOnTheExactRange()
+    {
+        var source = Commit(new string('5', 40), "AGT-4746: studio-op: route cards");
+        var foreign = Commit(new string('6', 40), "AGT-9999: unrelated work");
+
+        var result = RemoteCommitAttributionGuard.Attribute("AGT-4810",
+            "runner/test/AGT-4810", [source, foreign],
+            linkedSourceKey: "AGT-4746");
+
+        Assert.False(result.Accepted);
+        Assert.Contains("foreign task 'AGT-9999'", result.Warning);
+    }
+
+    [Fact]
+    public void LinkedRepair_MergeFromOutsideTheIntegrationBranch_IsStillRejected()
+    {
+        var range = RepairRange([]);
+
+        var result = RemoteCommitAttributionGuard.Attribute("AGT-4810",
+            "runner/test/AGT-4810", range,
+            mergeParentOnIntegration: _ => false,
+            continuationRange: true,
+            linkedSourceKey: "AGT-4746");
+
+        Assert.False(result.Accepted);
+        Assert.Contains("merge parent is not on the integration branch", result.Warning);
+    }
+
+    private static readonly string DevelopTip = new('3', 40);
+
+    // AGT-4746's two commits, optional further commits, then the runner's develop merge.
+    private static List<GitCommitInfo> RepairRange(IReadOnlyList<string> more)
+    {
+        var range = new List<GitCommitInfo>
+        {
+            Commit("57b19ade9a" + new string('1', 30), "AGT-4746: studio-op: route cards"),
+            Commit("36df17c89b" + new string('1', 30), "AGT-4746: studio-op: follow-up"),
+        };
+        range.AddRange(more.Select((subject, index) => Commit(new string((char)('7' + index), 40), subject)));
+        range.Add(Commit(new string('2', 40), "Merge origin/develop into delivery") with
+        {
+            IsMerge = true,
+            ParentShas = [range[^1].Sha, DevelopTip],
+        });
+        return range;
+    }
+
     [Fact]
     public void CoversDelivery_AcceptsTheResultCommitRecordedInTheAttemptsGeneration()
     {

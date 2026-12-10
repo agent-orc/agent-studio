@@ -5,7 +5,7 @@ using AgentStudio.TaskServer.Contracts;
 namespace AgentStudio.Operator;
 
 /// <summary>Projects the host disk monitor's current pressure into Needs you.</summary>
-public sealed class OperatorHostDiskFactSource(V1ReviewExecutorRegistry registry, HostTelemetryStore telemetry, AgentStudio.Pipeline.SshGateHostProbe? gateProbe = null)
+public sealed class OperatorHostDiskFactSource(V1ReviewExecutorRegistry registry, HostTelemetryStore telemetry, AgentStudio.Gates.SshGateHostProbe? gateProbe = null)
     : IOperatorDecisionFactSource
 {
     public IReadOnlyList<string> Types { get; } = [OperatorDecisionTypes.HostDiskPressure];
@@ -14,11 +14,10 @@ public sealed class OperatorHostDiskFactSource(V1ReviewExecutorRegistry registry
         => registry.ListCapabilitySnapshots().Select(host => host.RunnerId).Append("api-host")
             .Concat(gateProbe?.LatestDisk is { } gate ? [gate.Id] : Array.Empty<string>())
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .SelectMany(id => Project(id, telemetry.Query(id, "1h"), nowUtc)).ToArray();
+            .SelectMany(id => Project(id, telemetry.Latest(id), nowUtc)).ToArray();
 
-    internal IReadOnlyList<OperatorDecisionFact> Project(string id, HostTelemetryResponse series, DateTime nowUtc)
+    internal IReadOnlyList<OperatorDecisionFact> Project(string id, HostTelemetrySample? latest, DateTime nowUtc)
     {
-        var latest = series.Points.LastOrDefault();
         if (latest is null || !IsFresh(latest.Timestamp, nowUtc)) return [];
         var pressure = telemetry.DiskPressure(id, latest.Filesystems);
         if (pressure.Level == HostDiskPressureLevel.Healthy) return [];

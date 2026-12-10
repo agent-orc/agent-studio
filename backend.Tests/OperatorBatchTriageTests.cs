@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -207,6 +208,277 @@ public sealed class OperatorBatchTriageTests : IDisposable
     private DateTimeOffset _clock = new(2026, 11, 4, 9, 0, 0, TimeSpan.Zero);
     private string? _reservationRoot;
 
+    private const string StateRoute = "/api/projects/alpha/batch-gate/state";
+    private const string TriageRoute = "/api/operator/batch-triage";
+
+    [Theory]
+    [InlineData(StateRoute)]
+    [InlineData(TriageRoute)]
+    public async Task Repeated_batch_reads_reuse_the_gate_store_and_ledger(string route)
+    {
+        var ledger = FixtureLedger();
+        using var factory = BuildFactory(ledger: ledger);
+        var store = factory.Services.GetRequiredService<BatchGateStore>();
+        var manifest = Manifest("alpha", ["alpha-cache"]);
+        store.CloseManifest(manifest);
+        Assert.NotNull(store.TryClaimFlight("alpha", manifest.BatchId, "fixture-owner", 10, _clock).Claim);
+        ledger.Append(LedgerRow("first", _clock));
+        MarkPush(factory);
+        using var client = BearerClient(factory, CreateToken(factory, StudioRoles.Operator, ["*"]));
+
+        var first = await client.GetByteArrayAsync(route);
+        var counts = (store.ManifestListings, ledger.FileReads);
+        Assert.True(counts.ManifestListings > 0);
+        Assert.Equal(route == StateRoute ? 1 : 2, counts.FileReads);
+        Assert.Equal(first, await client.GetByteArrayAsync(route));
+        Assert.Equal(counts, (store.ManifestListings, ledger.FileReads));
+
+        _clock = _clock.AddDays(1);
+        using var tomorrow = await GetJsonAsync(client, route);
+        var root = tomorrow.RootElement;
+        if (route == StateRoute)
+        {
+            Assert.Equal(1440, root.GetProperty("oldestFormed").GetProperty("ageMinutes").GetDouble(), 2);
+            Assert.False(root.GetProperty("batches")[0].GetProperty("liveFlight").GetBoolean());
+            Assert.Equal(1440, root.GetProperty("batches")[0].GetProperty("claimAgeMinutes").GetDouble());
+            var daily = root.GetProperty("dailySummary");
+            Assert.Equal("2026-11-05", daily.GetProperty("day").GetString());
+            Assert.Empty(daily.GetProperty("gateMinutesByType").EnumerateObject());
+            Assert.True(root.GetProperty("pushWait").GetProperty("ageAlert").GetBoolean());
+        }
+        else
+        {
+            Assert.Equal(_clock, root.GetProperty("generatedAtUtc").GetDateTimeOffset());
+            var push = root.GetProperty("projects")[0].GetProperty("pendingPushes")[0];
+            Assert.Equal(1440, push.GetProperty("ageMinutes").GetDouble());
+            Assert.True(push.GetProperty("overdue").GetBoolean());
+        }
+        Assert.Equal(counts, (store.ManifestListings, ledger.FileReads));
+    }
+
+    [Fact]
+    public async Task Forming_a_batch_refreshes_both_routes()
+    {
+        using var factory = BuildFactory(ledger: FixtureLedger());
+        var store = factory.Services.GetRequiredService<BatchGateStore>();
+        using var client = BearerClient(factory, CreateToken(factory, StudioRoles.Operator, ["*"]));
+        await WarmBothRoutes(client);
+
+        var manifest = Manifest("alpha", ["alpha-formed"]);
+        store.CloseManifest(manifest);
+
+        using var state = await GetJsonAsync(client, StateRoute);
+        using var triage = await GetJsonAsync(client, TriageRoute);
+        Assert.Equal(manifest.BatchId, state.RootElement.GetProperty("batches")[0].GetProperty("batchId").GetString());
+        Assert.Equal(manifest.BatchId, triage.RootElement.GetProperty("projects")[0]
+            .GetProperty("flights")[0].GetProperty("batchId").GetString());
+    }
+
+    [Fact]
+    public async Task Adding_a_pending_member_refreshes_both_routes()
+    {
+        using var factory = BuildFactory(ledger: FixtureLedger());
+        var store = factory.Services.GetRequiredService<BatchGateStore>();
+        using var client = BearerClient(factory, CreateToken(factory, StudioRoles.Operator, ["*"]));
+        await WarmBothRoutes(client);
+
+        var member = Manifest("alpha", ["alpha-pending"]).Members[0];
+        store.Enqueue(new BatchGatePendingRecord("first-review", member, _workspace, ProjectPath("alpha"),
+            ProjectPath("alpha"), "rebase", "review", _clock));
+
+        using var state = await GetJsonAsync(client, StateRoute);
+        using var triage = await GetJsonAsync(client, TriageRoute);
+        Assert.Equal(member.TaskKey, state.RootElement.GetProperty("pending")[0].GetProperty("taskKey").GetString());
+        Assert.Equal(member.TaskKey, triage.RootElement.GetProperty("projects")[0]
+            .GetProperty("members")[0].GetProperty("taskKey").GetString());
+    }
+
+    [Fact]
+    public async Task Ejecting_a_member_refreshes_both_routes()
+    {
+        using var factory = BuildFactory(ledger: FixtureLedger());
+        var store = factory.Services.GetRequiredService<BatchGateStore>();
+        var manifest = Manifest("alpha", ["alpha-ejected"]);
+        store.CloseManifest(manifest);
+        var member = manifest.Members[0];
+        using var client = BearerClient(factory, CreateToken(factory, StudioRoles.Operator, ["*"]));
+        await WarmBothRoutes(client);
+
+        store.RecordReplay(new BatchGateReplayRecord(manifest.BatchId, manifest.MembershipDigest, member.TaskKey,
+            member.ResultSha, manifest.BaseSha, null, [], [], "unattributable", _clock));
+
+        using var state = await GetJsonAsync(client, StateRoute);
+        using var triage = await GetJsonAsync(client, TriageRoute);
+        Assert.Equal("fallback", state.RootElement.GetProperty("members").GetProperty(member.TaskKey).GetProperty("status").GetString());
+        Assert.Equal("fallback", triage.RootElement.GetProperty("projects")[0]
+            .GetProperty("members")[0].GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Recording_a_run_result_refreshes_both_routes()
+    {
+        using var factory = BuildFactory(ledger: FixtureLedger());
+        var store = factory.Services.GetRequiredService<BatchGateStore>();
+        var manifest = Manifest("alpha", ["alpha-run"]);
+        store.CloseManifest(manifest);
+        BatchGateStates.Reach(store, new BatchGateState(manifest.BatchId, manifest.MembershipDigest, BatchPhase.Assembled,
+            CandidateSha, 1, _clock));
+        var evidence = Path.Combine(_workspace, "evidence.jsonl");
+        store.RecordRun(new BatchGateRunRecord("test-run", manifest.BatchId, manifest.MembershipDigest,
+            BaseSha, CandidateSha, "full", "digest", "test-host", 1, ["echo test"], _clock, evidence));
+        using var client = BearerClient(factory, CreateToken(factory, StudioRoles.Operator, ["*"]));
+        await WarmBothRoutes(client);
+
+        File.WriteAllText(evidence, "");
+        store.RecordVerdict(new BatchGateRunVerdict("test-run", manifest.BatchId, manifest.MembershipDigest,
+            CandidateSha, "digest", "red", "DeterministicSuiteRed", evidence, _clock));
+
+        using var state = await GetJsonAsync(client, StateRoute);
+        using var triage = await GetJsonAsync(client, TriageRoute);
+        Assert.Equal("DeterministicSuiteRed", state.RootElement.GetProperty("batches")[0]
+            .GetProperty("runs")[0].GetProperty("classification").GetString());
+        Assert.Equal("DeterministicSuiteRed", triage.RootElement.GetProperty("projects")[0]
+            .GetProperty("flights")[0].GetProperty("state").GetProperty("runs")[0].GetProperty("classification").GetString());
+    }
+
+    [Fact]
+    public async Task Appending_a_ledger_row_refreshes_both_routes()
+    {
+        var ledger = FixtureLedger();
+        using var factory = BuildFactory(ledger: ledger);
+        var store = factory.Services.GetRequiredService<BatchGateStore>();
+        var manifest = Manifest("alpha", ["alpha-ledger"]);
+        store.CloseManifest(manifest);
+        BatchGateStates.Reach(store, new BatchGateState(manifest.BatchId, manifest.MembershipDigest, BatchPhase.Assembled,
+            CandidateSha, 1, _clock));
+        store.RecordRun(new BatchGateRunRecord("ledger-run", manifest.BatchId, manifest.MembershipDigest,
+            BaseSha, CandidateSha, "full", "digest", "test-host", 1, ["echo test"], _clock, Path.Combine(_workspace, "ledger-evidence.jsonl")));
+        using var client = BearerClient(factory, CreateToken(factory, StudioRoles.Operator, ["*"]));
+        await WarmBothRoutes(client);
+
+        ledger.Append(LedgerRow("ledger-run", _clock.AddMinutes(2)) with { BatchId = manifest.BatchId });
+
+        using var state = await GetJsonAsync(client, StateRoute);
+        using var triage = await GetJsonAsync(client, TriageRoute);
+        Assert.Equal(1, state.RootElement.GetProperty("dailySummary").GetProperty("gateMinutesByType")
+            .GetProperty("batch-gate").GetDouble());
+        var timeline = triage.RootElement.GetProperty("projects")[0]
+            .GetProperty("members")[0].GetProperty("state").GetProperty("timeline");
+        Assert.Equal(_clock.AddMinutes(2), timeline.GetProperty("batchStartedAtUtc").GetDateTimeOffset());
+    }
+
+    [Fact]
+    public async Task State_and_triage_share_the_sixty_four_entry_limit()
+    {
+        using var factory = BuildFactory(ledger: FixtureLedger());
+        var store = factory.Services.GetRequiredService<BatchGateStore>();
+        using var client = BearerClient(factory, CreateToken(factory, StudioRoles.Operator, ["*"]));
+        var first = await client.GetByteArrayAsync(StateRoute);
+
+        // Triage uses two entries because this token reads both projects.
+        await client.GetByteArrayAsync(TriageRoute);
+        for (var history = 200; history < 261; history++)
+            await client.GetByteArrayAsync($"{StateRoute}?history={history}");
+
+        var listings = store.ManifestListings;
+        await client.GetByteArrayAsync(TriageRoute);
+        Assert.Equal(listings, store.ManifestListings);
+        await client.GetByteArrayAsync($"{StateRoute}?history=261");
+        Assert.Equal(listings + 1, store.ManifestListings);
+        Assert.Equal(first, await client.GetByteArrayAsync(StateRoute));
+        Assert.Equal(listings + 2, store.ManifestListings);
+    }
+
+    private GateRunLedger FixtureLedger() => new(Path.Combine(_workspace, "gate-run-ledger"),
+        new FixtureTimeProvider(() => _clock));
+
+    private static GateRunLedgerRow LedgerRow(string runId, DateTimeOffset at)
+        => new(runId, "batch-gate", "alpha", [], BaseSha, "full", at, at, at, at, at.AddMinutes(1),
+            "Ok", 60000, 0, [], null, 0, null, null, null);
+
+    private static async Task WarmBothRoutes(HttpClient client)
+    {
+        await client.GetByteArrayAsync(StateRoute);
+        await client.GetByteArrayAsync(TriageRoute);
+    }
+
+    [Fact]
+    public async Task Measure_batch_read_routes()
+    {
+        var ledgerRoot = Path.Combine(_workspace, "gate-run-ledger");
+        var storeRoot = Path.Combine(_workspace, "batch-gates");
+        var ledger = new GateRunLedger(ledgerRoot, new FixtureTimeProvider(() => _clock));
+        using var factory = BuildFactory(new BatchGateStore(storeRoot), ledger);
+        var store = factory.Services.GetRequiredService<BatchGateStore>();
+        var formed = Manifest("alpha", ["alpha-fixture"]) with { BatchId = "fixture-open" };
+        CloseFixtureBatch(store, formed);
+        MarkPush(factory);
+        for (var index = 0; index < 200; index++)
+        {
+            var manifest = Manifest(index % 2 == 0 ? "alpha" : "beta", [$"history-{index}"])
+                with { BatchId = $"fixture-batch-{index}", ClosedAtUtc = _clock.AddDays(-1).AddMinutes(-index) };
+            CloseFixtureBatch(store, manifest);
+            store.AppendState(new BatchGateState(manifest.BatchId, manifest.MembershipDigest, BatchPhase.Abandoned,
+                null, 1, manifest.ClosedAtUtc));
+        }
+        for (var index = 0; index < 1000; index++)
+        {
+            var at = _clock.AddMinutes(-index * 2);
+            ledger.Append(new GateRunLedgerRow($"fixture-run-{index}", "batch-gate",
+                index % 2 == 0 ? "alpha" : "beta", [$"history-{index % 200}"], BaseSha, "full",
+                at, at, at, at, at.AddMinutes(1), "Ok", 60000, 0, [], null, 0, null, null, null));
+        }
+        var output = Environment.GetEnvironmentVariable("BATCH_READ_MEASUREMENT_DIR");
+        using var client = BearerClient(factory, CreateToken(factory, StudioRoles.Operator, ["*"]));
+        using var health = await client.GetAsync("/api/health");
+        foreach (var (name, route, expectedSha) in new[]
+        {
+            ("state", StateRoute, "0187557ef8864f793549aab8bdb738f4539ae7b002f1e55c78efdd5e169663a6"),
+            ("triage", TriageRoute, "1d1d0af0456630c2618741e12307cf147eff2296d6d0bfe9f8874d651cfe2baa"),
+        })
+        {
+            for (var attempt = 0; attempt < (output is null ? 2 : 16); attempt++)
+            {
+                var marker = Path.Combine(_workspace, $"measurement-{name}-{attempt}");
+                if (output is not null) File.WriteAllText(marker + "-start", "");
+                var timer = Stopwatch.StartNew();
+                using var response = await client.GetAsync(route);
+                response.EnsureSuccessStatusCode();
+                var body = await response.Content.ReadAsByteArrayAsync();
+                timer.Stop();
+                Assert.Equal(expectedSha, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(body)));
+                if (output is not null)
+                {
+                    File.WriteAllText(marker + "-end", "");
+                    var metrics = new[] { storeRoot, ledgerRoot }.Select(root =>
+                    {
+                        var files = new DirectoryInfo(root).GetFiles("*", SearchOption.AllDirectories);
+                        return $"{files.Length} files / {files.Sum(file => file.Length)} bytes";
+                    });
+                    File.WriteAllText(Path.Combine(output, $"{name}-{attempt}.txt"),
+                        $"{timer.Elapsed.TotalMilliseconds:F3} ms; {string.Join("; ", metrics)}");
+                    File.WriteAllBytes(Path.Combine(output, $"{name}-{attempt}.json"), body);
+                }
+            }
+        }
+    }
+
+    private static void CloseFixtureBatch(BatchGateStore store, BatchGateManifest manifest)
+    {
+        store.CloseManifest(manifest);
+        // CloseManifest uses the system clock. Pin only the generated formation timestamps
+        // so the same fixture has byte-identical route bodies across separate test processes.
+        var directory = store.BatchDirectory(manifest.BatchId);
+        var history = Assert.Single(Directory.GetFiles(Path.Combine(directory, "state"), "*.json"));
+        var historyJson = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(history))!;
+        historyJson["recordedAtUtc"] = manifest.ClosedAtUtc;
+        File.WriteAllText(history, historyJson.ToJsonString());
+        var phase = Path.Combine(directory, "phase.json");
+        var phaseJson = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(phase))!;
+        phaseJson["state"]!["recordedAtUtc"] = manifest.ClosedAtUtc;
+        File.WriteAllText(phase, phaseJson.ToJsonString());
+    }
+
     [Fact]
     public async Task Triage_matches_the_per_project_state_routes_field_by_field()
     {
@@ -288,6 +560,69 @@ public sealed class OperatorBatchTriageTests : IDisposable
         Assert.All(beta.GetProperty("members").EnumerateArray(), member =>
             Assert.Equal("eject", member.GetProperty("nextOperation").GetProperty("operation").GetString()));
     }
+
+    [Fact]
+    public async Task Repeated_triage_reads_reuse_completed_evidence_until_its_metadata_changes()
+    {
+        var contentReads = 0;
+        var reader = new BatchGateEvidenceReader(path =>
+        {
+            contentReads++;
+            return File.ReadLines(path);
+        });
+        using var factory = BuildFactory(new BatchGateStore(Path.Combine(_workspace, "batch-gates"), reader.Read));
+        SeedFlights(factory);
+        var store = factory.Services.GetRequiredService<BatchGateStore>();
+        var fact = Assert.Single(store.ListExecutions("beta"));
+        using var client = BearerClient(factory, CreateToken(factory, StudioRoles.Operator, ["*"]));
+
+        using var first = await GetJsonAsync(client, "/api/operator/batch-triage");
+        Assert.Equal(1, contentReads);
+        using var second = await GetJsonAsync(client, "/api/operator/batch-triage");
+        AssertSame(first.RootElement, second.RootElement, "triage with unchanged evidence");
+        Assert.Equal(1, contentReads);
+        await AssertStateFailureAsync(client, "Product.Tests.First");
+        Assert.Equal(1, contentReads);
+
+        var stamp = new FileInfo(fact.EvidencePath);
+        var originalLength = stamp.Length;
+        var originalWriteTime = stamp.LastWriteTimeUtc;
+        var sameLength = Evidence(fact.EvidenceGateRunId!, "Product.Tests.Other");
+        File.WriteAllText(fact.EvidencePath, sameLength);
+        Assert.Equal(originalLength, new FileInfo(fact.EvidencePath).Length);
+        File.SetLastWriteTimeUtc(fact.EvidencePath, originalWriteTime.AddSeconds(10));
+        using var rewritten = await GetJsonAsync(client, "/api/operator/batch-triage");
+        Assert.Equal(2, contentReads);
+        await AssertStateFailureAsync(client, "Product.Tests.Other");
+
+        var written = File.GetLastWriteTimeUtc(fact.EvidencePath);
+        File.AppendAllText(fact.EvidencePath, Evidence(fact.EvidenceGateRunId!, "Product.Tests.Latest"));
+        File.SetLastWriteTimeUtc(fact.EvidencePath, written);
+        Assert.Equal(written, File.GetLastWriteTimeUtc(fact.EvidencePath));
+        using var appended = await GetJsonAsync(client, "/api/operator/batch-triage");
+        Assert.Equal(3, contentReads);
+        await AssertStateFailureAsync(client, "Product.Tests.Latest");
+        Assert.Equal(3, contentReads);
+    }
+
+    private static async Task AssertStateFailureAsync(HttpClient client, string testName)
+    {
+        using var state = await GetJsonAsync(client, "/api/projects/beta/batch-gate/state");
+        var finding = Assert.Single(state.RootElement.GetProperty("isolationFindings").EnumerateArray());
+        var failure = Assert.Single(finding.GetProperty("failures").EnumerateArray());
+        Assert.Equal(testName, failure.GetProperty("testName").GetString());
+        Assert.Equal("Error Message: fixture", failure.GetProperty("errorExcerpt").GetString());
+    }
+
+    private string Evidence(string gateRunId, string name)
+        => JsonSerializer.Serialize(new
+        {
+            gateRunId,
+            testedSha = CandidateSha,
+            gateCompletedAtUtc = _clock,
+            recordedFailedTests = Array.Empty<string>(),
+            output = $"Failed {name} [1 ms]\nError Message: fixture",
+        }) + "\n";
 
     [Fact]
     public async Task A_pending_push_older_than_the_alert_minutes_is_overdue()
@@ -375,7 +710,9 @@ public sealed class OperatorBatchTriageTests : IDisposable
         store.CloseManifest(solo);
         var runId = Guid.NewGuid().ToString("N");
         var evidence = Path.Combine(_workspace, runId + ".jsonl");
-        File.WriteAllText(evidence, "deterministic test failure");
+        File.WriteAllText(evidence, Evidence(runId, "Product.Tests.First"));
+        store.RecordExecution(new BatchGateExecutionFact("beta", solo.BatchId, runId, CandidateSha, "fail",
+            "fixture", _clock, _clock, 0, 0, evidence, MemberKeys: ["beta-3"], EvidenceGateRunId: runId));
         BatchGateStates.Reach(store, new BatchGateState(solo.BatchId, solo.MembershipDigest,
             BatchPhase.Assembled, CandidateSha, 1, _clock));
         store.RecordRun(new BatchGateRunRecord(runId, solo.BatchId, solo.MembershipDigest,
@@ -415,7 +752,7 @@ public sealed class OperatorBatchTriageTests : IDisposable
             _clock.UtcDateTime.AddDays(30)), ownerId).Secret;
     }
 
-    private WebApplicationFactory<Program> BuildFactory()
+    private WebApplicationFactory<Program> BuildFactory(BatchGateStore? batchStore = null, GateRunLedger? ledger = null)
     {
         foreach (var project in new[] { "alpha", "beta" })
             foreach (var state in TaskStates.All)
@@ -443,7 +780,12 @@ public sealed class OperatorBatchTriageTests : IDisposable
             builder.ConfigureTestServices(services =>
             {
                 services.RemoveAll<BatchGateStore>();
-                services.AddSingleton(new BatchGateStore(Path.Combine(_workspace, "batch-gates")));
+                services.AddSingleton(batchStore ?? new BatchGateStore(Path.Combine(_workspace, "batch-gates")));
+                if (ledger is not null)
+                {
+                    services.RemoveAll<GateRunLedger>();
+                    services.AddSingleton(ledger);
+                }
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(new FixtureTimeProvider(() => _clock));
                 // The seeded flights stay as written: no planner tick or recovery loop runs.
