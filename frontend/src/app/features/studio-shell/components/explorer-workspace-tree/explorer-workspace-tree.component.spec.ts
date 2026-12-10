@@ -62,21 +62,21 @@ function mount() {
 
 const noop = (): void => { return; };
 
-describe('ExplorerWorkspaceTreeComponent', () => {
-  beforeEach(async () => {
-    // Start with expanded workspace branches independently of test order.
-    localStorage.removeItem('atp.studio.explorerSections');
-    await TestBed.configureTestingModule({
-      imports: [ExplorerWorkspaceTreeComponent],
-      providers: [
-        provideZonelessChangeDetection(),
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        provideRouter([]),
-      ],
-    }).compileComponents();
-  });
+beforeEach(async () => {
+  // Start with expanded workspace branches independently of test order.
+  localStorage.removeItem('atp.studio.explorerSections');
+  await TestBed.configureTestingModule({
+    imports: [ExplorerWorkspaceTreeComponent],
+    providers: [
+      provideZonelessChangeDetection(),
+      provideHttpClient(),
+      provideHttpClientTesting(),
+      provideRouter([]),
+    ],
+  }).compileComponents();
+});
 
+describe('ExplorerWorkspaceTreeComponent', () => {
   it('constructs and wires its injected services', () => {
     const fixture = mount();
     expect(fixture.componentInstance).toBeTruthy();

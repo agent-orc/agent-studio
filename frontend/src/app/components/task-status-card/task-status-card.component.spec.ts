@@ -3,7 +3,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TaskStatusCardComponent, runStatusTone } from './task-status-card.component';
 import { TaskStatusCardPopover } from './task-status-card-popover.service';
 import type { TaskInfo } from '../../models/task.model';
@@ -34,16 +34,19 @@ function fixtureJob(overrides: Partial<TaskInfo> = {}): TaskInfo {
 }
 
 describe('TaskStatusCardComponent', () => {
-  it('renders chips, facts, and the title for a job', () => {
-    TestBed.configureTestingModule({
+  beforeEach(async () => {
+    await TestBed.configureTestingModule({
+      imports: [TaskStatusCardComponent],
       providers: [
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
         provideRouter([]),
       ],
-    });
+    }).compileComponents();
+  });
 
+  it('renders chips, facts, and the title for a job', () => {
     const fixture = TestBed.createComponent(TaskStatusCardComponent);
     fixture.componentRef.setInput('job', fixtureJob());
     fixture.detectChanges();
@@ -64,15 +67,6 @@ describe('TaskStatusCardComponent', () => {
   });
 
   it('falls back to "CLI default" when no model is set', () => {
-    TestBed.configureTestingModule({
-      providers: [
-        provideZonelessChangeDetection(),
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        provideRouter([]),
-      ],
-    });
-
     const fixture = TestBed.createComponent(TaskStatusCardComponent);
     fixture.componentRef.setInput('job', fixtureJob({ model: null }));
     fixture.detectChanges();
@@ -84,15 +78,6 @@ describe('TaskStatusCardComponent', () => {
   });
 
   it('hides the run line when no execution is recorded', () => {
-    TestBed.configureTestingModule({
-      providers: [
-        provideZonelessChangeDetection(),
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        provideRouter([]),
-      ],
-    });
-
     const fixture = TestBed.createComponent(TaskStatusCardComponent);
     fixture.componentRef.setInput('job', fixtureJob({ execution: null }));
     fixture.detectChanges();
