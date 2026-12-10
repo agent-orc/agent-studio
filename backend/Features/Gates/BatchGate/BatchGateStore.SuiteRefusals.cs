@@ -32,7 +32,7 @@ public sealed partial class BatchGateStore
             WriteOnce(Path.Combine(folder, $"{refusal.RefusedAtUtc.UtcTicks:D19}{suffix}"), refusal);
             foreach (var stale in Directory.EnumerateFiles(folder, "*.json")
                          .Order(StringComparer.Ordinal).SkipLast(RetainedSuiteRefusals).ToArray())
-                File.Delete(stale);
+                DeleteRecord(stale);
             return true;
         }
     }

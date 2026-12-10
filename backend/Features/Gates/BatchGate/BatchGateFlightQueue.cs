@@ -19,12 +19,17 @@ public static class BatchGateFlightQueue
     /// </summary>
     public static IReadOnlyList<BatchGateManifest> Order(BatchGateStore store,
         IEnumerable<BatchGateManifest> formed, Func<string, string?> deferred,
+        DateTimeOffset nowUtc, Func<string, int> maximumWait) =>
+        Order(manifest => QueuedSince(store, manifest), formed, deferred, nowUtc, maximumWait);
+
+    private static IReadOnlyList<BatchGateManifest> Order(Func<BatchGateManifest, DateTimeOffset> queuedSince,
+        IEnumerable<BatchGateManifest> formed, Func<string, string?> deferred,
         DateTimeOffset nowUtc, Func<string, int> maximumWait)
     {
         var byId = formed.DistinctBy(manifest => manifest.BatchId, StringComparer.Ordinal)
             .ToDictionary(manifest => manifest.BatchId, StringComparer.Ordinal);
         var order = MonolithTransitionAdapter.BatchStartOrder(byId.Values.Select(manifest =>
-            new BatchGateStartCandidate(manifest.BatchId, QueuedSince(store, manifest),
+            new BatchGateStartCandidate(manifest.BatchId, queuedSince(manifest),
                 manifest.Members.Count == 0 ? long.MaxValue
                     : manifest.Members.Min(member => member.EnqueueSequence),
                 manifest.StackedOnBatchId is not null,
@@ -39,10 +44,15 @@ public static class BatchGateFlightQueue
     /// </summary>
     public static IReadOnlyDictionary<string, int> Positions(BatchGateStore store,
         IEnumerable<BatchGateManifest> formed, Func<string, string?> deferred,
+        DateTimeOffset nowUtc, Func<string, int> maximumWait) =>
+        Positions(manifest => QueuedSince(store, manifest), formed, deferred, nowUtc, maximumWait);
+
+    internal static IReadOnlyDictionary<string, int> Positions(Func<BatchGateManifest, DateTimeOffset> queuedSince,
+        IEnumerable<BatchGateManifest> formed, Func<string, string?> deferred,
         DateTimeOffset nowUtc, Func<string, int> maximumWait)
     {
         var positions = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var project in Order(store, formed, deferred, nowUtc, maximumWait)
+        foreach (var project in Order(queuedSince, formed, deferred, nowUtc, maximumWait)
                      .GroupBy(manifest => manifest.Scope.Project, StringComparer.OrdinalIgnoreCase))
         {
             var position = 0;

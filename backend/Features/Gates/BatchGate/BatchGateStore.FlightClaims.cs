@@ -181,7 +181,7 @@ public sealed partial class BatchGateStore
     private string FlightClaimFolder(string project)
         => Path.Combine(_root, "flight-claims", SafeName(project.ToLowerInvariant()));
 
-    private static void WriteAtomic<T>(string path, T value)
+    private void WriteAtomic<T>(string path, T value)
     {
         BatchGateDurableWrites.Starting(path);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -192,7 +192,7 @@ public sealed partial class BatchGateStore
                 JsonSerializer.Serialize(stream, value, Json);
                 stream.Flush(flushToDisk: true);
             }
-            File.Move(temporary, path, overwrite: true);
+            MoveRecord(temporary, path, overwrite: true);
         }
         finally
         {

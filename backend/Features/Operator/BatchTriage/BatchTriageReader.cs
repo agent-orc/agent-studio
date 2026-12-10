@@ -58,7 +58,8 @@ public sealed class BatchTriageReader(
 
     private BatchTriageProject ReadProject(string project, double alertMinutes)
     {
-        var state = JsonSerializer.SerializeToElement(pilot.State(project, FlightHistory), json.Value.SerializerOptions);
+        var (snapshot, queueStalls) = pilot.ReadState(project, FlightHistory, triage: true);
+        var state = JsonSerializer.SerializeToElement(snapshot, json.Value.SerializerOptions);
         var plan = state.GetProperty("plan");
         var batches = state.GetProperty("batches").EnumerateArray().ToArray();
         var facts = batches.Select(batch => new BatchTriageFlightFacts(
@@ -113,7 +114,7 @@ public sealed class BatchTriageReader(
         return new BatchTriageProject(project, projectFacts.GateEnabled, plan, flights, members,
             members.Where(member => member.Red).Select(member => member.TaskKey).ToArray(),
             members.Where(member => member.Isolating).Select(member => member.TaskKey).ToArray(),
-            pushes, pilot.QueueStallReport(project));
+            pushes, queueStalls!);
     }
 
     private sealed record Finding(string TaskKey, string ParentBatchId, string? ResultSha, string Status, DateTimeOffset At);

@@ -44,7 +44,38 @@ public static class BatchGateStateSnapshotReader
         int? configuredGateSlots = null,
         BatchReservationWait? reservationWait = null,
         BatchLaneAdmissionSnapshot? laneAdmission = null,
-        bool postMerge = false, Func<BatchGateSubject, bool>? settledMember = null)
+        bool postMerge = false, Func<BatchGateSubject, bool>? settledMember = null) =>
+        Read(new BatchGateReadData(store), project, settings, history, risks, pushWait, gateSlots,
+            pushWaits, now, ledger is null ? null : day => ledger.ReadAll(project, day),
+            reviewFixWaits, gateCapacity, detachedFlights, liveFlight, recoveryStatus, laneIdle,
+            activeIsolationFlights, leaseDeadlineDeferredBatchId, fallbackWaits, activePerTaskFlights,
+            invariants, diskPauseReason, configuredGateSlots, reservationWait, laneAdmission,
+            postMerge, settledMember);
+
+    internal static object Read(BatchGateReadData store, string project,
+        BatchGateFormationOptions settings, int history = 10,
+        IReadOnlyDictionary<string, BatchGateCachedRisk>? risks = null,
+        PendingIntegrationPushWait? pushWait = null,
+        GateSlotUsage? gateSlots = null,
+        IReadOnlyList<PendingIntegrationPushWait>? pushWaits = null,
+        DateTimeOffset? now = null,
+        Func<DateOnly, IReadOnlyList<GateRunLedgerRow>>? readLedgerDay = null,
+        IReadOnlyList<BatchGateReviewFixWait>? reviewFixWaits = null,
+        GateCapacity? gateCapacity = null,
+        IReadOnlyList<BatchGateDetachedFlight>? detachedFlights = null,
+        Func<string, bool>? liveFlight = null,
+        Func<string, BatchGatePilotService.RecoveryDelay>? recoveryStatus = null,
+        BatchLaneIdleSummary? laneIdle = null,
+        IReadOnlySet<string>? activeIsolationFlights = null,
+        string? leaseDeadlineDeferredBatchId = null,
+        IReadOnlyList<BatchGateFallbackWait>? fallbackWaits = null,
+        IReadOnlySet<string>? activePerTaskFlights = null,
+        BatchGateInvariantReport? invariants = null,
+        string? diskPauseReason = null,
+        int? configuredGateSlots = null,
+        BatchReservationWait? reservationWait = null,
+        BatchLaneAdmissionSnapshot? laneAdmission = null,
+        bool postMerge = false, Func<BatchGateSubject, bool>? settledMember = null, bool triage = false)
     {
         // AGT-3569: the durable claim on the project's flight slot, live or last ended.
         var flightClaim = store.ReadFlightClaim(project);
@@ -108,15 +139,17 @@ public static class BatchGateStateSnapshotReader
             .Concat(pending.Select(item => item.Subject)).ToArray();
         var relevantChecks = preChecks.Where(check => DateOnly.FromDateTime(check.CompletedAtUtc.UtcDateTime) == today
             || relevantKeys.Any(member => member.TaskKey == check.TaskKey && member.ResultSha == check.ResultSha));
-        var gateRows = BatchMemberTimelineProjection.Rows(ledger, project,
+        var gateDays =
             new[] { today, today.AddDays(-1) }
                 .Concat(relevantChecks.SelectMany(check => new[] {
                     DateOnly.FromDateTime(check.StartedAtUtc.UtcDateTime),
                     DateOnly.FromDateTime(check.StartedAtUtc.UtcDateTime).AddDays(-1) }))
                 .Concat(relevantManifests.SelectMany(manifest => BatchMemberTimelineProjection.Days(
                     manifest.Members.Min(member => member.ReviewCompletedAtUtc),
-                    store.ReadPublication(manifest.BatchId)?.VerifiedAtUtc ?? at))));
-        var dailySummary = ledger?.Summary(store, project, today, gateRows);
+                    store.ReadPublication(manifest.BatchId)?.VerifiedAtUtc ?? at)));
+        var gateRows = readLedgerDay is null ? [] : gateDays.Distinct().SelectMany(readLedgerDay).ToArray();
+        var timelineRows = new BatchMemberTimelineProjection.RunRows(gateRows);
+        var dailySummary = triage || readLedgerDay is null ? null : GateRunLedger.Summary(store, project, today, readLedgerDay, gateRows);
         var plan = !settings.Enabled
             ? new BatchPlanDecision("disabled", "batch gate disabled", null, [], 0, [])
             : store.LatestPlanDecision(project)
@@ -141,11 +174,11 @@ public static class BatchGateStateSnapshotReader
         var formedBatches = recoverable.Where(manifest =>
                 store.LatestState(manifest.BatchId).Phase == BatchPhase.Formed)
             .DistinctBy(manifest => manifest.BatchId, StringComparer.Ordinal).ToArray();
-        var queuePositions = BatchGateFlightQueue.Positions(store, formedBatches,
+        var queuePositions = BatchGateFlightQueue.Positions(store.QueuedSince, formedBatches,
             _ => leaseDeadlineDeferredBatchId, at, _ => settings.MaximumWaitMinutes);
         var flightQueue = formedBatches.OrderBy(manifest => queuePositions[manifest.BatchId]).ToArray();
         var oldestFormed = nonterminalManifests.Where(item => StateOf(store, item).Phase == BatchPhase.Formed)
-            .MinBy(manifest => BatchGateFlightQueue.QueuedSince(store, manifest));
+            .MinBy(manifest => store.QueuedSince(manifest));
         var planDeadlinePassed = plan.CloseAtUtc is { } closeAt && closeAt <= at;
         bool OwnDeadlinePassed(BatchGatePendingRecord item) =>
             item.Subject.ReviewCompletedAtUtc.AddMinutes(settings.DeadlineMinutes) <= at;
@@ -232,9 +265,15 @@ public static class BatchGateStateSnapshotReader
         {
             var phase = StateOf(store, manifest);
             var hasLiveFlight = liveFlight?.Invoke(manifest.BatchId) ?? false;
+            if (triage && phase.Phase is BatchPhase.Published or BatchPhase.Abandoned)
+                return (object)new
+                {
+                    manifest.BatchId, manifest.ParentBatchId,
+                    phase = phase.Phase.ToString().ToLowerInvariant(), liveFlight = hasLiveFlight,
+                };
             var claim = flightClaim?.BatchId == manifest.BatchId && flightClaim.End is null
                 ? flightClaim : null;
-            store.TryReadPhaseRecord(manifest.BatchId, out var phaseRecord);
+            var phaseRecord = store.PhaseRecord(manifest.BatchId);
             var progressAt = claim is null || claim.StageStartedAtUtc <= phase.RecordedAtUtc
                 ? phase.RecordedAtUtc : claim.StageStartedAtUtc;
             var isolationActive = phase.Phase == BatchPhase.Red
@@ -408,7 +447,7 @@ public static class BatchGateStateSnapshotReader
                 preCheck = check,
                 timeline = pendingByAttempt.TryGetValue(check.ReviewAttemptId, out var checkedPending)
                     ? BatchMemberTimelineProjection.Build(store, checkedPending.Subject, null,
-                        gateRows, preChecks, fallbackCauses, allPending) : null });
+                        timelineRows, preChecks, fallbackCauses, allPending) : null });
         foreach (var cause in fallbackCauses)
         {
             if (!pendingByAttempt.TryGetValue(cause.ReviewAttemptId, out var origin)) continue;
@@ -417,7 +456,7 @@ public static class BatchGateStateSnapshotReader
                 reason = cause.Rule, reasonDetail = cause.Event,
                 fallbackRule = cause.Rule, fallbackEvent = cause.Event,
                 timeline = BatchMemberTimelineProjection.Build(store, origin.Subject, null,
-                    gateRows, preChecks, fallbackCauses, allPending) };
+                    timelineRows, preChecks, fallbackCauses, allPending) };
         }
         foreach (var item in pending)
         {
@@ -435,7 +474,7 @@ public static class BatchGateStateSnapshotReader
                 preCheck = preChecks.FirstOrDefault(check => check.ResultSha == item.Subject.ResultSha
                     && check.GateProfileDigest == item.Subject.GateProfileDigest),
                 timeline = BatchMemberTimelineProjection.Build(store, item.Subject, null,
-                    gateRows, preChecks, fallbackCauses, allPending) };
+                    timelineRows, preChecks, fallbackCauses, allPending) };
         }
         foreach (var manifest in manifests.Reverse())
         {
@@ -495,7 +534,7 @@ public static class BatchGateStateSnapshotReader
                         && check.BaseSha == manifest.BaseSha
                         && check.GateProfileDigest == member.GateProfileDigest),
                     timeline = BatchMemberTimelineProjection.Build(store, member, manifest,
-                        gateRows, preChecks, fallbackCauses, allPending),
+                        timelineRows, preChecks, fallbackCauses, allPending),
                 };
             }
         }
@@ -512,35 +551,43 @@ public static class BatchGateStateSnapshotReader
         foreach (var member in allPending.Select(item => item.Subject)
                      .Where(member => Settled(member) && !pendingKeys.Contains(member.TaskKey)))
             members.Remove(member.TaskKey);
+        var pendingResponse = pending.Select(item =>
+        {
+            // A card the planner tick has not read yet keeps the lane estimate.
+            var cached = risks?.GetValueOrDefault(item.Subject.TaskKey);
+            return new
+            {
+                item.Subject.TaskKey,
+                item.ReviewAttemptId,
+                item.Subject.ResultSha,
+                preCheck = preChecks.FirstOrDefault(check => check.ResultSha == item.Subject.ResultSha
+                    && check.GateProfileDigest == item.Subject.GateProfileDigest),
+                waitMinutes = Math.Max(0, (at - item.EnqueuedAtUtc).TotalMinutes),
+                risk = cached?.Risk ?? (item.Subject.DocumentationOnly ? .08 : .2),
+                paths = cached?.Paths ?? [],
+                riskAgeMinutes = cached is null
+                    ? (double?)null : Math.Max(0, (at - cached.ReadAtUtc).TotalMinutes),
+                exclusion = (string?)null,
+            };
+        }).ToArray();
+        var isolationFindings = store.ListIsolationFindings(project)
+            .Where(finding => finding.Status != "proven-red"
+                || DeterministicIsolationFinding(store, projectManifests, finding))
+            .Select(finding => IsolationFinding(store, projectManifests, finding)).ToArray();
+        if (triage)
+            return new { plan, pending = pendingResponse, batches, members, isolationFindings,
+                pushWaits = pushWaits ?? (pushWait is null ? [] : [pushWait]) };
         return new
         {
             diskPauseReason,
             plan,
-            pending = pending.Select(item =>
-            {
-                // A card the planner tick has not read yet keeps the lane estimate.
-                var cached = risks?.GetValueOrDefault(item.Subject.TaskKey);
-                return new
-                {
-                    item.Subject.TaskKey,
-                    item.ReviewAttemptId,
-                    item.Subject.ResultSha,
-                    preCheck = preChecks.FirstOrDefault(check => check.ResultSha == item.Subject.ResultSha
-                        && check.GateProfileDigest == item.Subject.GateProfileDigest),
-                    waitMinutes = Math.Max(0, (at - item.EnqueuedAtUtc).TotalMinutes),
-                    risk = cached?.Risk ?? (item.Subject.DocumentationOnly ? .08 : .2),
-                    paths = cached?.Paths ?? [],
-                    riskAgeMinutes = cached is null
-                        ? (double?)null : Math.Max(0, (at - cached.ReadAtUtc).TotalMinutes),
-                    exclusion = (string?)null,
-                };
-            }).ToArray(),
+            pending = pendingResponse,
             batches,
             oldestFormed = oldestFormed is null ? null : new
             {
                 oldestFormed.BatchId,
-                formedAtUtc = BatchGateFlightQueue.QueuedSince(store, oldestFormed),
-                ageMinutes = Math.Max(0, (at - BatchGateFlightQueue.QueuedSince(store, oldestFormed)).TotalMinutes),
+                formedAtUtc = store.QueuedSince(oldestFormed),
+                ageMinutes = Math.Max(0, (at - store.QueuedSince(oldestFormed)).TotalMinutes),
             },
             // AGT-3857: time a formed batch waited with no batch gate running, by cause.
             laneIdle,
@@ -549,7 +596,7 @@ public static class BatchGateStateSnapshotReader
             {
                 manifest.BatchId,
                 position = queuePositions[manifest.BatchId],
-                queuedSinceUtc = BatchGateFlightQueue.QueuedSince(store, manifest),
+                queuedSinceUtc = store.QueuedSince(manifest),
                 size = manifest.Members.Count,
                 taskKeys = manifest.Members.Select(member => member.TaskKey).ToArray(),
             }).ToArray(),
@@ -581,10 +628,7 @@ public static class BatchGateStateSnapshotReader
                 // Host-wide: a suite of any project waits for this batch lane.
                 laneAdmission.Waiting,
             },
-            isolationFindings = store.ListIsolationFindings(project)
-                .Where(finding => finding.Status != "proven-red"
-                    || DeterministicIsolationFinding(store, projectManifests, finding))
-                .Select(finding => IsolationFinding(store, projectManifests, finding)).ToArray(),
+            isolationFindings,
             // AGT-3563: the last invariant check of the pilot tick; null before the first tick.
             invariants = invariants is null ? null : new
             {
@@ -654,7 +698,7 @@ public static class BatchGateStateSnapshotReader
     /// reads so it lists what they met. A record whose project cannot be read
     /// may belong to any project, so every project lists it.
     /// </summary>
-    private static object[] Quarantined(BatchGateStore store, string project)
+    private static object[] Quarantined(BatchGateReadData store, string project)
         => store.ListQuarantined()
             .Where(record => record.Project is null
                 || string.Equals(record.Project, project, StringComparison.OrdinalIgnoreCase))
@@ -668,7 +712,7 @@ public static class BatchGateStateSnapshotReader
     /// A manifest the snapshot reads between the manifest write and its first
     /// phase record is formed; the next tick writes that record (AGT-3563).
     /// </summary>
-    private static BatchGateState StateOf(BatchGateStore store, BatchGateManifest manifest)
+    private static BatchGateState StateOf(BatchGateReadData store, BatchGateManifest manifest)
         => store.HasState(manifest.BatchId) ? store.LatestState(manifest.BatchId)
             : new BatchGateState(manifest.BatchId, manifest.MembershipDigest, BatchPhase.Formed,
                 null, 0, manifest.ClosedAtUtc);
@@ -678,7 +722,7 @@ public static class BatchGateStateSnapshotReader
     /// also carries that run's failed tests with their error excerpts and
     /// whether its evidence file can be opened.
     /// </summary>
-    private static object IsolationFinding(BatchGateStore store,
+    private static object IsolationFinding(BatchGateReadData store,
         IReadOnlyList<BatchGateManifest> manifests, BatchGateIsolationFinding finding)
     {
         var proving = finding.Status == "proven-red" ? ProvingRun(store, manifests, finding) : null;
@@ -702,7 +746,7 @@ public static class BatchGateStateSnapshotReader
         };
     }
 
-    private static bool DeterministicIsolationFinding(BatchGateStore store,
+    private static bool DeterministicIsolationFinding(BatchGateReadData store,
         IReadOnlyList<BatchGateManifest> manifests, BatchGateIsolationFinding finding)
     {
         var proving = ProvingRun(store, manifests, finding);
@@ -714,7 +758,7 @@ public static class BatchGateStateSnapshotReader
 
     // Findings written before AGT-3577 name only the evidence path: the proving
     // run is the last run of a red child holding the member with that evidence.
-    private static (string BatchId, string RunId)? ProvingRun(BatchGateStore store,
+    private static (string BatchId, string RunId)? ProvingRun(BatchGateReadData store,
         IReadOnlyList<BatchGateManifest> manifests, BatchGateIsolationFinding finding)
     {
         if (finding.ProvingBatchId is not null && finding.ProvingRunId is not null) return null;

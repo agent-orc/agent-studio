@@ -28,7 +28,7 @@ public sealed partial class BatchGatePilotService
 {
     public const string QueueStallTopic = "gate-queue-stall";
     internal const string QueueReleaseDetail = "gate-queue-release";
-    private const int RecentQueueStalls = 10;
+    internal const int RecentQueueStalls = 10;
 
     public GateQueueStallMonitor QueueStalls => _queueStalls;
 
@@ -334,12 +334,15 @@ public sealed partial class BatchGatePilotService
     private static long Minutes(long milliseconds) => (long)Math.Ceiling(milliseconds / 60_000d);
 
     public GateQueueStallReport QueueStallReport(string project)
+        => QueueStallReport(project, new BatchGateReadData(_store));
+
+    private GateQueueStallReport QueueStallReport(string project, BatchGateReadData store)
         => new(project, QueueStalledEscalations(project).Where(item => item.Refusal is null)
                 .Select(item => item.Task.Key ?? item.Task.Id).ToArray(),
-            _queueStalls.OpenEpisode(project),
-            _store.ListQueueStalls(project, RecentQueueStalls),
+            store.ReadQueueStallEpisode(project)?.Latest,
+            store.ListQueueStalls(project, RecentQueueStalls),
             // AGT-3694: per-task fallback waits past their bound.
-            _store.ListFallbackStalls(project, RecentQueueStalls));
+            store.ListFallbackStalls(project, RecentQueueStalls));
 
     /// <summary>
     /// Returns every card of the project that was escalated for a machine gate

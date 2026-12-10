@@ -111,8 +111,12 @@ public sealed class BatchGateSnapshotBuilder
     /// </summary>
     public IReadOnlyDictionary<string, BatchGateCachedRisk> Cached(string project,
         IReadOnlyList<BatchGatePendingRecord> waiting)
+        => Cached(project, waiting, new BatchGateReadData(_store));
+
+    internal IReadOnlyDictionary<string, BatchGateCachedRisk> Cached(string project,
+        IReadOnlyList<BatchGatePendingRecord> waiting, BatchGateReadData store)
     {
-        var history = History(project, _scanner.FindJob);
+        var history = History(project, _scanner.FindJob, store);
         var cached = new Dictionary<string, BatchGateCachedRisk>(StringComparer.Ordinal);
         foreach (var item in waiting.Where(item => PendingExclusion(item) is null))
         {
@@ -198,18 +202,20 @@ public sealed class BatchGateSnapshotBuilder
         => string.Join('\n', repo ?? string.Empty, branch, sha);
 
     /// <summary>Gate history of the project's cards; store and scanner reads only.</summary>
-    private RiskHistory History(string project, Func<string, string?, TaskInfo?> findTask)
+    private RiskHistory History(string project, Func<string, string?, TaskInfo?> findTask,
+        BatchGateReadData? readData = null)
     {
-        var redKeys = _store.ListManifests()
+        var store = readData ?? new BatchGateReadData(_store);
+        var redKeys = store.ListManifests()
             .Where(manifest => manifest.Scope.Project == project
-                && _store.ListRuns(manifest.BatchId).Any(run =>
-                    _store.ReadVerdict(manifest.BatchId, run.BatchRunId)?.Outcome == "fail"))
+                && store.ListRuns(manifest.BatchId).Any(run =>
+                    store.ReadVerdict(manifest.BatchId, run.BatchRunId)?.Outcome == "fail"))
             .SelectMany(manifest => manifest.Members.Select(member => member.TaskKey))
             .ToHashSet(StringComparer.Ordinal);
-        var flakyKeys = _store.ListManifests()
+        var flakyKeys = store.ListManifests()
             .Where(manifest => manifest.Scope.Project == project
-                && _store.ListRuns(manifest.BatchId).Any(run =>
-                    _store.ReadVerdict(manifest.BatchId, run.BatchRunId)?.Classification
+                && store.ListRuns(manifest.BatchId).Any(run =>
+                    store.ReadVerdict(manifest.BatchId, run.BatchRunId)?.Classification
                         is "flaky-red" or "flaky-quarantined-pass"))
             .SelectMany(manifest => manifest.Members.Select(member => member.TaskKey))
             .ToHashSet(StringComparer.Ordinal);

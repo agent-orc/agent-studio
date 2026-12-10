@@ -174,6 +174,41 @@ The first delivery's after build served almost twice the requests in the same ti
 why its CPU and allocation per second are higher; per request it allocates a
 third less, and the process no longer pauses for more than four seconds.
 
+## Batch state and triage reads (AGT-4942)
+
+On 10 December 2026, managed CPU samples on Deploy 80 attributed up to 6,245
+samples to `BatchTriageReader.ReadProject` and 5,919 samples to the batch gate
+state handler. Both routes now use one 64-entry least-recently-used cache of
+parsed records. Store writes or ledger appends invalidate captured records.
+The projections evaluate age, claim expiry and UTC-day windows at request
+time.
+
+The runner could resolve the live layout under
+`<data>/home/.local/share/agentstudio/instances/<installation-id>/`, but
+could not read the mounted state directory or the Docker socket. The
+synthetic fixture used the same storage layout and writers, with 250 closed
+batches under `batch-gates` (1,250 files, about 874 KB) and 2,000 rows under
+`gate-run-ledger` (2,000 files, 1,190,890 bytes). The live file and byte
+counts are unknown.
+
+| Authenticated TestServer request for one project | Before wall time, traced | After wall time, traced | Gate store opens before / after | Ledger opens before / after | After median, untraced |
+|---|---:|---:|---:|---:|---:|
+| `GET /api/projects/{project}/batch-gate/state` | 1,207.245 ms | 24.086 ms | 1,320 / 0 | 4,002 / 0 | 15.965 ms |
+| `GET /api/operator/batch-triage` | 1,595.633 ms | 16.747 ms | 1,950 / 0 | 4,002 / 0 | 12.766 ms |
+
+Each traced number is the second request to its route. Before counts come
+from successful `openat` calls under the two roots. The after trace also
+checked `open`, `openat2` and `getdents64` and found no access to either
+root. The untraced medians cover 11 cached requests per route. Both exceeded
+the 5 ms end-to-end target on the shared runner. Each authenticated read
+still appended security audit records. A separate trace measured about
+2.4 ms in the control-plane audit `fsync` on each route.
+
+The fixture is
+[`OperatorBatchTriageTests.Measure_batch_read_endpoints`](../../backend.Tests/OperatorBatchTriageTests.Cache.cs).
+The class also exercises fixed-clock response parity, clock changes, write
+invalidation and shared-capacity eviction over HTTP.
+
 ## The stall alarm
 
 `ApiStallDetector` (hosted service, every API host) waits 500 ms on a timer in

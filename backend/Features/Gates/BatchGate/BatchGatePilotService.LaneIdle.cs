@@ -120,6 +120,11 @@ public sealed partial class BatchGatePilotService
     }
 
     /// <summary>The lane idle measure of <paramref name="project"/> for the state response.</summary>
+    private BatchLaneIdleSummary LaneIdle(string project, BatchGateReadData store, DateTimeOffset now)
+        => BatchLaneIdleSummary.From(store.LaneIdleIntervals(project)
+                .Where(interval => (interval.EndedAtUtc ?? interval.LastObservedAtUtc) >= now - TimeSpan.FromDays(7)).ToArray(),
+            store.ReadOpenLaneIdle(project), _claimOwner, now);
+
     public BatchLaneIdleSummary LaneIdle(string project)
     {
         var now = _time.GetUtcNow();

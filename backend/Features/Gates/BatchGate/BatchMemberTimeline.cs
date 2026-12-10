@@ -26,8 +26,38 @@ public static class BatchMemberTimelineProjection
         => ledger is null ? [] : days is null ? ledger.ReadAll(project)
             : days.Distinct().SelectMany(day => ledger.ReadAll(project, day)).ToArray();
 
+    internal sealed class RunRows(IReadOnlyList<GateRunLedgerRow> rows)
+    {
+        private readonly ILookup<string, GateRunLedgerRow> _preChecks = rows
+            .Where(row => row.Type == "batch-pre-check" && row.TriggerEvent is not null)
+            .ToLookup(row => row.TriggerEvent!, StringComparer.Ordinal);
+        private readonly ILookup<(string?, string), GateRunLedgerRow> _batchRuns = rows
+            .Where(row => row.Type == "batch-gate").ToLookup(row => (row.BatchId, row.RunId));
+        private readonly ILookup<string, GateRunLedgerRow> _diagnostics = rows
+            .Where(row => row.Type == "clean-diagnostic-rerun")
+            .SelectMany(row => row.Cards.Select(card => (Card: card, Row: row)))
+            .ToLookup(item => item.Card, item => item.Row, StringComparer.Ordinal);
+
+        internal GateRunLedgerRow? PreCheck(string trigger)
+            => _preChecks[trigger].MaxBy(row => row.FinishedAtUtc);
+
+        internal GateRunLedgerRow? BatchRun(string batchId, string runId)
+            => _batchRuns[(batchId, runId)].MaxBy(row => row.RequestedAtUtc);
+
+        internal bool HasDiagnostic(BatchGateSubject subject, BatchGatePublication? publication)
+            => _diagnostics[subject.TaskKey].Any(row => row.RequestedAtUtc >= subject.ReviewCompletedAtUtc
+                && (publication is null || row.RequestedAtUtc <= publication.VerifiedAtUtc));
+    }
+
     public static BatchMemberTimeline Build(BatchGateStore store, BatchGateSubject subject,
         BatchGateManifest? manifest, IReadOnlyList<GateRunLedgerRow> rows,
+        IReadOnlyList<BatchGatePreCheckVerdict> checks,
+        IReadOnlyList<BatchGateFallbackCause> causes,
+        IReadOnlyList<BatchGatePendingRecord>? allPending = null) =>
+        Build(new BatchGateReadData(store), subject, manifest, new RunRows(rows), checks, causes, allPending);
+
+    internal static BatchMemberTimeline Build(BatchGateReadData store, BatchGateSubject subject,
+        BatchGateManifest? manifest, RunRows rows,
         IReadOnlyList<BatchGatePreCheckVerdict> checks,
         IReadOnlyList<BatchGateFallbackCause> causes,
         IReadOnlyList<BatchGatePendingRecord>? allPending = null)
@@ -41,9 +71,7 @@ public static class BatchMemberTimelineProjection
                 && item.ResultSha == subject.ResultSha
                 && (pending is null || item.ReviewAttemptId == pending.ReviewAttemptId))
             .OrderByDescending(item => item.CompletedAtUtc).FirstOrDefault();
-        var checkRow = rows.Where(item => item.Type == "batch-pre-check"
-                && item.TriggerEvent == "pending:" + (check?.ReviewAttemptId ?? pending?.ReviewAttemptId))
-            .OrderByDescending(item => item.FinishedAtUtc).FirstOrDefault();
+        var checkRow = rows.PreCheck("pending:" + (check?.ReviewAttemptId ?? pending?.ReviewAttemptId));
         var fallback = causes.LastOrDefault(item => item.TaskKey == subject.TaskKey
             && item.RunAttempt == subject.RunAttempt
             && (pending is null || item.ReviewAttemptId == pending.ReviewAttemptId));
@@ -53,9 +81,7 @@ public static class BatchMemberTimelineProjection
         var run = publication is null ? runs.LastOrDefault()
             : runs.FirstOrDefault(item => item.BatchRunId == publication.BatchRunId);
         var verdict = run is null ? null : store.ReadVerdict(run.BatchId, run.BatchRunId);
-        var runRow = run is null ? null : rows.Where(item => item.Type == "batch-gate"
-                && item.BatchId == run.BatchId && item.RunId == run.BatchRunId)
-            .OrderByDescending(item => item.RequestedAtUtc).FirstOrDefault();
+        var runRow = run is null ? null : rows.BatchRun(run.BatchId, run.BatchRunId);
         var replay = manifest is null ? null : store.TryReadReplay(manifest.BatchId, subject.TaskKey);
         var released = publication is not null && run is not null
             && store.TryReadMember(manifest!.BatchId, subject.TaskKey, run.BatchRunId) is not null;
@@ -80,10 +106,7 @@ public static class BatchMemberTimelineProjection
             manifest?.ClosedAtUtc, runRow?.StartedAtUtc ?? run?.StartedAtUtc,
             verdict?.CompletedAtUtc,
             released ? publication!.VerifiedAtUtc : null, terminal, outcome,
-            rows.Any(item => item.Type == "clean-diagnostic-rerun"
-                && item.Cards.Contains(subject.TaskKey)
-                && item.RequestedAtUtc >= subject.ReviewCompletedAtUtc
-                && (publication is null || item.RequestedAtUtc <= publication.VerifiedAtUtc)));
+            rows.HasDiagnostic(subject, publication));
     }
 
     public static IReadOnlyDictionary<string, BatchPhasePercentiles> Phases(

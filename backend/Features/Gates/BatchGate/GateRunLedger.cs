@@ -95,6 +95,18 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
     /// <summary>Days after a green per-card suite in which a batch gate of the same card counts as its follow-up.</summary>
     public const int FollowUpDays = 2;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private long _readVersion;
+    internal long ReadVersion => Interlocked.Read(ref _readVersion);
+
+    private long _rowFileReads;
+    internal long RowFileReads => Interlocked.Read(ref _rowFileReads);
+
+    private GateRunLedgerRow? ReadRow(string path)
+    {
+        Interlocked.Increment(ref _rowFileReads);
+        return JsonSerializer.Deserialize<GateRunLedgerRow>(File.ReadAllText(path), Json);
+    }
+
     private readonly object _writeLock = new();
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly ILogger<GateRunLedger> _logger = logger ?? NullLogger<GateRunLedger>.Instance;
@@ -124,7 +136,11 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
                     JsonSerializer.Serialize(file, row, Json);
                     file.Flush(true);
                 }
-                try { File.Move(temporary, path, false); }
+                try
+                {
+                    File.Move(temporary, path, false);
+                    Interlocked.Increment(ref _readVersion);
+                }
                 catch (IOException) when (File.Exists(path))
                 {
                     if (!File.ReadAllBytes(temporary).AsSpan().SequenceEqual(File.ReadAllBytes(path)))
@@ -151,7 +167,7 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
             : Directory.Exists(root) ? Directory.GetDirectories(root) : [];
         var rows = directories.Where(Directory.Exists)
             .SelectMany(directory => Directory.EnumerateFiles(directory, "*.json"))
-            .Select(path => JsonSerializer.Deserialize<GateRunLedgerRow>(File.ReadAllText(path), Json))
+            .Select(ReadRow)
             .OfType<GateRunLedgerRow>()
             .Where(row => string.Equals(row.Project, project, StringComparison.OrdinalIgnoreCase)
                 && (type is null || string.Equals(row.Type, type, StringComparison.OrdinalIgnoreCase)))
@@ -167,29 +183,52 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
             : Directory.Exists(root) ? Directory.GetDirectories(root) : [];
         return directories.Where(Directory.Exists)
             .SelectMany(directory => Directory.EnumerateFiles(directory, "*.json"))
-            .Select(path => JsonSerializer.Deserialize<GateRunLedgerRow>(File.ReadAllText(path), Json))
+            .Select(ReadRow)
             .OfType<GateRunLedgerRow>()
             .Where(row => string.Equals(row.Project, project, StringComparison.OrdinalIgnoreCase))
             .ToArray();
     }
 
+    internal IReadOnlyDictionary<DateOnly, Lazy<IReadOnlyList<GateRunLedgerRow>>> CaptureDays(string project)
+    {
+        var days = new Dictionary<DateOnly, Lazy<IReadOnlyList<GateRunLedgerRow>>>();
+        foreach (var directory in Directory.Exists(root) ? Directory.GetDirectories(root) : [])
+        {
+            if (!DateOnly.TryParseExact(Path.GetFileName(directory), "yyyy-MM-dd",
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)) continue;
+            // Keep a read failure associated with its day, as on the direct read path.
+            var rows = new Lazy<IReadOnlyList<GateRunLedgerRow>>(() => ReadAll(project, day));
+            try { _ = rows.Value; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                SilentCatch.Note(ex, "Gate run ledger day could not be cached");
+            }
+            days.Add(day, rows);
+        }
+        return days;
+    }
+
     public GateRunDailySummary Summary(BatchGateStore store, string project, DateOnly day,
-        IReadOnlyList<GateRunLedgerRow>? allRows = null)
+        IReadOnlyList<GateRunLedgerRow>? allRows = null) =>
+        Summary(new BatchGateReadData(store), project, day, date => ReadAll(project, date), allRows);
+
+    internal static GateRunDailySummary Summary(BatchGateReadData store, string project, DateOnly day,
+        Func<DateOnly, IReadOnlyList<GateRunLedgerRow>> readDay, IReadOnlyList<GateRunLedgerRow>? allRows)
     {
         var checks = store.ListPreChecks(project);
         var todayManifests = store.ListManifests().Where(manifest =>
             string.Equals(manifest.Scope.Project, project, StringComparison.OrdinalIgnoreCase)
             && store.ReadPublication(manifest.BatchId) is { } publication
             && DateOnly.FromDateTime(publication.VerifiedAtUtc.UtcDateTime) == day).ToArray();
-        allRows ??= BatchMemberTimelineProjection.Rows(this, project,
-            new[] { day, day.AddDays(-1) }
+        allRows ??= new[] { day, day.AddDays(-1) }
                 .Concat(todayManifests.SelectMany(manifest => BatchMemberTimelineProjection.Days(
                     manifest.Members.Min(member => member.ReviewCompletedAtUtc),
                     store.ReadPublication(manifest.BatchId)!.VerifiedAtUtc)))
                 .Concat(checks.Where(check => todayManifests.Any(manifest => manifest.Members.Any(member =>
                     member.TaskKey == check.TaskKey && member.ResultSha == check.ResultSha)))
                     .SelectMany(check => new[] { DateOnly.FromDateTime(check.StartedAtUtc.UtcDateTime),
-                        DateOnly.FromDateTime(check.StartedAtUtc.UtcDateTime).AddDays(-1) })));
+                        DateOnly.FromDateTime(check.StartedAtUtc.UtcDateTime).AddDays(-1) }))
+            .Distinct().SelectMany(readDay).ToArray();
         var rows = allRows.Where(row => DateOnly.FromDateTime(row.RequestedAtUtc.UtcDateTime) == day).ToArray();
         var minutes = rows.GroupBy(row => row.Type).ToDictionary(group => group.Key,
             group => group.Sum(row => row.DurationMs) / 60_000d);
@@ -200,12 +239,7 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
             : (durations[durations.Length / 2 - 1] + durations[durations.Length / 2]) / 2;
         var p90 = durations.Length == 0 ? (double?)null
             : durations[(int)Math.Ceiling(.9 * durations.Length) - 1];
-        var batchPublished = store.ListManifests().Where(manifest =>
-                string.Equals(manifest.Scope.Project, project, StringComparison.OrdinalIgnoreCase))
-            .Select(manifest => (manifest, publication: store.ReadPublication(manifest.BatchId)))
-            .Where(item => item.publication is not null
-                && DateOnly.FromDateTime(item.publication.VerifiedAtUtc.UtcDateTime) == day)
-            .Sum(item => item.manifest.Members.Count);
+        var batchPublished = todayManifests.Sum(manifest => manifest.Members.Count);
         var fallbackPublished = store.ListFallbackSuites(project).Count(fact =>
             fact.Outcome == "published"
             && DateOnly.FromDateTime(fact.RecordedAtUtc.UtcDateTime) == day);
@@ -216,9 +250,10 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
         var sum = minutes.Values.Sum();
         var causes = store.ListFallbackCauses(project);
         var allPending = store.ListAllPending();
+        var timelineRows = new BatchMemberTimelineProjection.RunRows(allRows);
         var timelines = todayManifests
             .SelectMany(manifest => manifest.Members.Select(member =>
-                BatchMemberTimelineProjection.Build(store, member, manifest, allRows, checks, causes, allPending)))
+                BatchMemberTimelineProjection.Build(store, member, manifest, timelineRows, checks, causes, allPending)))
             .Where(item => item.Outcome == "published").ToArray();
         var todayPreChecks = rows.Where(row => row.Type == "batch-pre-check").ToArray();
         var todayChecks = checks.Where(check => todayPreChecks.Any(row =>
@@ -234,12 +269,12 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
             BatchMemberTimelineProjection.Phases(timelines),
             timelines.Length == 0 ? null : (double)timelines.Count(item => item.DiagnosticRerun) / timelines.Length,
             yield,
-            rows.SelectMany(row => row.SameCodeRerunMs ?? new Dictionary<string, long>())
+            rows.Where(row => row.SameCodeRerunMs is not null).SelectMany(row => row.SameCodeRerunMs!)
                 .GroupBy(item => item.Key, StringComparer.Ordinal)
                 .ToDictionary(group => group.Key, group => group.Sum(item => item.Value) / 60_000d,
                     StringComparer.Ordinal),
             PerCardSuites(rows, Enumerable.Range(0, FollowUpDays + 1)
-                .SelectMany(offset => ReadAll(project, day.AddDays(offset))).ToArray()))
+                .SelectMany(offset => readDay(day.AddDays(offset))).ToArray()))
         {
             SelectionEfficiency = SelectionEfficiency(rows),
         };
@@ -281,7 +316,10 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
         foreach (var directory in Directory.Exists(root) ? Directory.GetDirectories(root) : [])
             if (DateTime.TryParseExact(Path.GetFileName(directory), "yyyy-MM-dd",
                     CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) && day < before)
-                Directory.Delete(directory, true);
+            {
+                try { Directory.Delete(directory, true); }
+                finally { Interlocked.Increment(ref _readVersion); }
+            }
     }
 
     public static double? HostLoad()

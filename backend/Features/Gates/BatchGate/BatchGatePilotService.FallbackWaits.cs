@@ -323,10 +323,11 @@ public sealed partial class BatchGatePilotService
     /// fallback: a flight stage of this process, an open or failed engine
     /// decision, or a durable marker that the next tick resumes. Starts no Git.
     /// </summary>
-    internal IReadOnlyList<BatchGateFallbackWait> FallbackWaits(string project)
+    internal IReadOnlyList<BatchGateFallbackWait> FallbackWaits(string project,
+        IReadOnlyList<BatchGatePendingRecord>? pending = null)
     {
         var waits = new List<BatchGateFallbackWait>();
-        foreach (var item in _store.ListPending().Where(item =>
+        foreach (var item in (pending ?? _store.ListPending()).Where(item =>
                      string.Equals(item.Subject.Project, project, StringComparison.OrdinalIgnoreCase)))
         {
             FallbackFlight? flight;

@@ -165,13 +165,13 @@ public sealed partial class BatchGateStore
         var path = Path.Combine(PlannerDirectory(project), "successor-ticks", SafeName(batchId) + ".json");
         if (!File.Exists(path)) return false;
         var claimed = path + "." + Guid.NewGuid().ToString("N") + ".consumed";
-        try { File.Move(path, claimed); }
+        try { MoveRecord(path, claimed); }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or IOException)
         {
             AgentStudio.Shared.SilentCatch.Note(ex, "Another host consumed the successor tick first");
             return false;
         }
-        File.Delete(claimed);
+        DeleteRecord(claimed);
         return true;
     }
 

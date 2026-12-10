@@ -178,7 +178,7 @@ public sealed partial class BatchGateStore
             .Where(item => item.Replay is not null)
             .ToDictionary(item => item.TaskKey, item => item.Replay!.Outcome, StringComparer.Ordinal);
 
-    private static bool WriteMissingHistory(string directory, BatchPhaseRecord record)
+    private bool WriteMissingHistory(string directory, BatchPhaseRecord record)
     {
         var path = HistoryPath(directory, record.Version);
         if (File.Exists(path)) return false;
@@ -200,7 +200,7 @@ public sealed partial class BatchGateStore
             .DefaultIfEmpty(0).Max();
     }
 
-    private static void WriteRecord(string path, BatchPhaseRecord record)
+    private void WriteRecord(string path, BatchPhaseRecord record)
     {
         BatchGateDurableWrites.Starting(path);
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -211,7 +211,7 @@ public sealed partial class BatchGateStore
                 JsonSerializer.Serialize(stream, record, Json);
                 stream.Flush(flushToDisk: true);
             }
-            File.Move(temporary, path, overwrite: true);
+            MoveRecord(temporary, path, overwrite: true);
         }
         finally
         {

@@ -26,7 +26,7 @@ namespace AgentStudio.Tests;
 /// flag the push once it is older than <c>BatchGate:PendingPushAlertMinutes</c>,
 /// and show a project-scoped token only its own projects.
 /// </summary>
-public sealed class OperatorBatchTriageTests : IDisposable
+public sealed partial class OperatorBatchTriageTests : IDisposable
 {
     [Fact]
     public async Task Capacity_reads_cached_quota_and_redacts_scoped_tokens()
@@ -444,6 +444,9 @@ public sealed class OperatorBatchTriageTests : IDisposable
             {
                 services.RemoveAll<BatchGateStore>();
                 services.AddSingleton(new BatchGateStore(Path.Combine(_workspace, "batch-gates")));
+                services.RemoveAll<GateRunLedger>();
+                services.AddSingleton(sp => new GateRunLedger(Path.Combine(_workspace, "gate-run-ledger"),
+                    sp.GetRequiredService<TimeProvider>()));
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(new FixtureTimeProvider(() => _clock));
                 // The seeded flights stay as written: no planner tick or recovery loop runs.
