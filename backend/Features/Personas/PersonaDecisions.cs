@@ -1,0 +1,28 @@
+namespace AgentStudio.Personas;
+
+public sealed record PersonaDecisionOutcomeV1(string Outcome, string Reason, string? Actor, DateTime AtUtc);
+
+public sealed record PersonaDecisionV1(string Id, string InstanceId, string Kind, string Title,
+    string Text, IReadOnlyList<string> Links, DateTime CreatedAtUtc, string State,
+    PersonaDecisionOutcomeV1? OwnerDecision, string? MeasuredResult = null)
+{
+    internal static bool Includes(PersonaItemV1 item) => item.Kind is
+        PersonaItemKinds.Proposal or PersonaItemKinds.DecisionRequest or PersonaItemKinds.Objection;
+
+    internal static PersonaDecisionV1 FromItem(PersonaItemV1 item)
+    {
+        var recorded = item.DecisionOutcome;
+        if (recorded is null && item.State is "accepted" or "rejected" or "resolved" &&
+            item.History.LastOrDefault(change => change.Reason == "owner-" + item.State) is { } legacy)
+        {
+            // Previous item revisions stored the reason in the occurrence field and did not store an actor.
+            recorded = new(item.State == "resolved" ? "changed" : item.State,
+                legacy.OccurrenceKey, null, legacy.AtUtc);
+        }
+        var links = item.Evidence.Select(e => e.Ref)
+            .Concat(new[] { item.DossierKey, item.PromotedTaskKey }.OfType<string>())
+            .Distinct(StringComparer.Ordinal).ToArray();
+        return new(item.Id, item.InstanceId!, item.DraftCard ? "draft-card" : item.Kind,
+            item.Title, item.Body, links, item.CreatedAtUtc, item.State, recorded, item.MeasuredResult);
+    }
+}

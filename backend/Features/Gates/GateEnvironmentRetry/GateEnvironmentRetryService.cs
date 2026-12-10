@@ -648,14 +648,16 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                     && triage.DeliverySha == deliverySha ? triage.Triage?.Fingerprint : null)
                 ?? GateFailureTriagePolicy.ItemFingerprint([mergeStep?.Reason ?? status?.Failure?.Reason ?? "gate environment"]);
             host = GateEnvironmentHostRepairs.Read(job.WatchPath, identity, fingerprint);
+            var repairTask = host.RepairTaskId is null ? null : _scanner.FindJob(host.RepairTaskId, job.WatchPath);
+            host = ReleaseProvenHost(job.ProjectName, job.WatchPath, host, repairTask, job.Id);
             var deliveryIdentity = DeliveryIdentity(job, subject);
             // Import legacy delivery rungs once, without treating a new SHA as a
             // new host budget. New receipts spend the host budget before execution.
             host = host with { AttemptsSpent = Math.Max(host.AttemptsSpent, ledger.AttemptsSpent) };
-            repair = host.RepairTaskId is null ? null : _scanner.FindJob(host.RepairTaskId, job.WatchPath);
+            repair = repairTask;
             var held = host.HeldDeliveries.Contains(deliveryIdentity, StringComparer.Ordinal);
             needsHostCustody = host.Quarantined && !held;
-            var hostRepairSucceeded = repair?.State == TaskStates.Completed && held;
+            var hostRepairSucceeded = repair?.State == TaskStates.Completed && (host.Quarantined || held);
             if (host.ReplayReservations.TryGetValue(deliveryIdentity, out var existing)
                 && (existing.Quarantined
                     ? existing.RelocationSection is null ? hostRepairSucceeded : host.Quarantined
@@ -767,24 +769,58 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
     /// that host, not the lane route, so it does not count.
     /// </summary>
     private bool LaneRoutePassedSince(TaskInfo job, DateTimeOffset? since)
+        => since is { } from && ProjectGatePassedSince(job.ProjectName, job.WatchPath, from,
+            card => card.Id != job.Id);
+
+    private bool ProjectGatePassedSince(string project, string watchPath, DateTimeOffset since,
+        Func<TaskInfo, bool> eligible, string? host = null)
     {
-        if (since is not { } from) return false;
         try
         {
             return _scanner.ScanAllAutomationJobs().Any(card =>
-                card.Id != job.Id
-                && string.Equals(card.ProjectName, job.ProjectName, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(card.WatchPath, job.WatchPath, StringComparison.Ordinal)
-                && IntegrationGateReceipts.PassedSince(card.FolderPath, IntegrationGateJournal.PreDevelopBuildGateStep, from)
+                string.Equals(card.ProjectName, project, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(card.WatchPath, watchPath, StringComparison.Ordinal)
+                && IntegrationGateReceipts.PassedSince(card.FolderPath,
+                    IntegrationGateJournal.PreDevelopBuildGateStep, since, host)
+                && eligible(card)
                 && !_timeline.ReadAll(card.FolderPath).Any(entry =>
                     entry.Details?.GetValueOrDefault("source") == GateEnvironmentLaneRoute.ShardRelocationSource
-                    && Utc(entry.Ts) > from.UtcDateTime));
+                    && Utc(entry.Ts) > since.UtcDateTime));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _logger.LogWarning(ex, "gate-lane-route proof unreadable project={Project} job={JobId}",
-                job.ProjectName, job.Id);
+            _logger.LogWarning(ex, "Gate route proof unreadable for {Project} at {WatchPath}", project, watchPath);
             return false;
+        }
+    }
+
+    private GateEnvironmentHostRepair ReleaseProvenHost(string project, string watchPath,
+        GateEnvironmentHostRepair host, TaskInfo? repair, string? failingTaskId = null)
+    {
+        if (!host.Quarantined || repair is not { State: TaskStates.Completed }
+            || repair.EnteredLaneAt == default || AsOffset(repair.EnteredLaneAt) is not { } completedAt)
+            return host;
+
+        // A later failure ladder can quarantine a repaired host again. Its
+        // latest attempt keeps the prior generation's pass from clearing it.
+        var since = host.LastAttemptAt is { } attemptAt && attemptAt > completedAt ? attemptAt : completedAt;
+        if (!ProjectGatePassedSince(project, watchPath, since,
+                card => card.Id != repair.Id && card.Id != failingTaskId
+                    && !host.HeldDeliveries.Contains(DeliveryIdentity(card, ReviewSubjectStore.Read(card.FolderPath)),
+                        StringComparer.Ordinal), host.Host))
+            return host;
+
+        try
+        {
+            var released = ReleaseQuarantine(host);
+            return GateEnvironmentHostRepairs.TryWrite(watchPath, host, released)
+                ? released with { Version = host.Version + 1 }
+                : GateEnvironmentHostRepairs.Read(watchPath, host.Host, host.Fingerprint);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Could not release gate host {Host} for {Project}", host.Host, project);
+            return host;
         }
     }
 
@@ -800,26 +836,31 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             var projection = _authority.GetTaskProjection(taskKey, includeArchived: true);
             var review = LatestReview(projection, deliverySha!);
             var literal = DescribeReview(review);
-            var settlement = RemoteDeliverySettlementStore.Read(job.FolderPath);
-            if (settlement is null && File.Exists(RemoteDeliverySettlementStore.PathFor(job.FolderPath)))
-                return new(false, literal.LatestAttempt, "The delivery admission receipt is unreadable.",
-                    RefusalCode: "review-admission-unreadable");
+            var recorded = RemoteDeliverySettlementStore.Read(job.FolderPath);
             var store = _services?.GetService<MonolithOrchestrationStore>();
             var occurrences = review is null ? [] : store?.ForAuthorityAttempt(job.ProjectName, review.AttemptId)
-                .Where(item => item.Run.TaskId == job.Id
+                .Where(item => (item.Run.TaskId == job.Id || item.Run.TaskId == job.TaskKey)
                     && item.Run.CurrentStage == Contract.OrchestrationStage.ReviewDecision
-                    && item.Run.Status != "cancelled").ToArray() ?? [];
+                    && !item.Shadow && item.Run.Status != "cancelled").ToArray() ?? [];
             var occurrence = occurrences.LastOrDefault(item => IsPending(item.Run.Status))
                 ?? occurrences.LastOrDefault();
+            var action = occurrence?.EngineReceipt?.Action;
+            var journaled = review is not null && !RemoteDeliverySettlementStore.MatchesAttempt(recorded, review.AttemptId)
+                ? RemoteReviewSettlementPolicy.AcceptedDelivery(
+                    RemoteReviewSettlementPolicy.ReadAcceptedEntry(job.FolderPath, review), review) : null;
+            var settlement = journaled ?? recorded;
+            if (settlement is null && action is null && File.Exists(RemoteDeliverySettlementStore.PathFor(job.FolderPath)))
+                return new(false, literal.LatestAttempt, "The delivery admission receipt is unreadable.",
+                    RefusalCode: "review-admission-unreadable");
             var waitRunId = EngineDecisionWaitMarker.Read(job.FolderPath);
             var decisionPending = IsPending(occurrence?.Run.Status)
                 || (waitRunId is not null && IsPending(store?.Get(waitRunId)?.Status ?? "pending"))
                 || settlement?.Stage == RemoteDeliverySettlementStage.IntegrationPending
+                    && (journaled is null || action is null)
                 || review is { TerminalAt: null };
             if (settlement is null && occurrence is null && !decisionPending)
                 return literal;
 
-            var action = occurrence?.EngineReceipt?.Action;
             var followUp = occurrence is null ? null : _timeline.ReadAll(job.FolderPath)
                 .LastOrDefault(entry => entry.Kind == TimelineEventKinds.ReviewFollowUpRouted
                     && entry.Details?.GetValueOrDefault("orchestrationRunId") == occurrence.Run.RunId)
@@ -848,7 +889,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                     && settlement.ReviewAttemptId == review.AttemptId
                     && settlement.Outcome == review.Outcome?.ToString()
                     && settlement.IntegrationBranch == integrationBranch));
-            if (current && occurrence is not null && occurrence.Run.Status == "completed")
+            if (current && occurrence is not null && action is not null)
             {
                 var payload = JsonSerializer.Deserialize<StagePayload>(occurrence.Run.PayloadJson, AdmissionJson);
                 current = payload?.ReviewAttemptId == review!.AttemptId
@@ -860,9 +901,9 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             }
 
             var refusal = MonolithTransitionAdapter.RemoteDeliveryReplayRefusal(new(
-                literal.Passed, current, decisionPending, settlement is not null, settlement?.ShouldIntegrate == true,
-                occurrence is not null, occurrence?.Run.Status == "completed" ? action : null,
-                !string.IsNullOrWhiteSpace(followUp)));
+                literal.Passed, current, decisionPending, settlement is not null,
+                settlement?.ShouldIntegrate == true, occurrence is not null, action,
+                !string.IsNullOrWhiteSpace(followUp), journaled is not null));
             return new(literal.Passed && refusal is null, literal.LatestAttempt,
                 refusal is null ? null : MonolithTransitionAdapter.ExplainRemoteDeliveryReplayRefusal(refusal),
                 receipt, refusal);
@@ -1004,7 +1045,12 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             var next = reservation.Quarantined
                 ? relocationSection is not null
                     ? host with { RelocatedDeliveries = [.. host.RelocatedDeliveries, deliveryIdentity] }
-                    : host with { ReplayedDeliveries = [.. host.ReplayedDeliveries, deliveryIdentity] }
+                    : host with
+                    {
+                        HeldDeliveries = evaluation.NeedsHostCustody
+                            ? [.. host.HeldDeliveries, deliveryIdentity] : host.HeldDeliveries,
+                        ReplayedDeliveries = [.. host.ReplayedDeliveries, deliveryIdentity],
+                    }
                 : host with { AttemptsSpent = host.AttemptsSpent + 1, LastAttemptAt = _time.GetUtcNow() };
             if (!GateEnvironmentHostRepairs.TryWrite(job.WatchPath, host, next with
                 {
@@ -1159,17 +1205,23 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             {
                 // A settled timeline receipt can outlive a failed host ledger write or restart.
                 foreach (var host in GateEnvironmentHostRepairs.ReadQuarantined(project.Path))
-                foreach (var (identity, reservation) in host.ReplayReservations)
                 {
-                    if (!reservation.Quarantined || reservation.RelocationSection is not null
-                        || reservation.RepairGeneration != host.RepairGeneration || reservation.TaskId is null)
-                        continue;
-                    var job = _scanner.FindJob(reservation.TaskId, project.Path);
-                    if (job is not null && _timeline.ReadAll(job.FolderPath).Any(entry =>
-                            entry.Kind == TimelineEventKinds.IntegrationSucceeded
-                            && entry.Details?.GetValueOrDefault(VerifiedHostRepairKey) == "true"
-                            && entry.Details.GetValueOrDefault(GateEnvironmentRetryReceipts.ReplayIdKey) == reservation.Id))
-                        FinishReservation(job, host, identity, reservation, verifiedRepair: true);
+                    foreach (var (identity, reservation) in host.ReplayReservations)
+                    {
+                        if (!reservation.Quarantined || reservation.RelocationSection is not null
+                            || reservation.RepairGeneration != host.RepairGeneration || reservation.TaskId is null)
+                            continue;
+                        var job = _scanner.FindJob(reservation.TaskId, project.Path);
+                        if (job is not null && _timeline.ReadAll(job.FolderPath).Any(entry =>
+                                entry.Kind == TimelineEventKinds.IntegrationSucceeded
+                                && entry.Details?.GetValueOrDefault(VerifiedHostRepairKey) == "true"
+                                && entry.Details.GetValueOrDefault(GateEnvironmentRetryReceipts.ReplayIdKey) == reservation.Id))
+                            FinishReservation(job, host, identity, reservation, verifiedRepair: true);
+                    }
+                    var latest = GateEnvironmentHostRepairs.Read(project.Path, host.Host, host.Fingerprint);
+                    if (latest.Quarantined && latest.RepairTaskId is { } repairId
+                        && _scanner.FindJob(repairId, project.Path) is { } repair)
+                        ReleaseProvenHost(repair.ProjectName, project.Path, latest, repair);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -1192,15 +1244,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                 reservations.Remove(deliveryIdentity);
                 var next = latest with { ReplayReservations = reservations };
                 if (verifiedRepair && latest.Quarantined && latest.RepairGeneration == reservation.RepairGeneration)
-                {
-                    next = next with
-                    {
-                        Quarantined = false,
-                        AttemptsSpent = 0,
-                        LastAttemptAt = null,
-                        RepairGeneration = latest.RepairGeneration + 1,
-                    };
-                }
+                    next = ReleaseQuarantine(next);
                 GateEnvironmentHostRepairs.TryWrite(job.WatchPath, latest, next);
             }
         }
@@ -1209,6 +1253,15 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             _logger.LogWarning(ex, "Could not close gate replay reservation {ReplayId} for {JobId}", reservation.Id, job.Id);
         }
     }
+
+    private static GateEnvironmentHostRepair ReleaseQuarantine(GateEnvironmentHostRepair host)
+        => host with
+        {
+            Quarantined = false,
+            AttemptsSpent = 0,
+            LastAttemptAt = null,
+            RepairGeneration = host.RepairGeneration + 1,
+        };
 
     private void RecordOutcome(
         TaskInfo job,

@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4939-reviewed-delivery-retry">
+          <td>2026-12-10</td>
+          <td><code>AGT-4939</code><br><span class="small">reviewed-delivery-retry</span></td>
+          <td>No coding CLI crashed. AGT-4906 and AGT-4768 reached Remote Review Pass, then their integration gates exceeded environment budgets and left integration pending in Auto Review.</td>
+          <td>Replay checked only the delivery sidecar and reported missing admission evidence as a negative decision. The host quarantine depended on a verified replay of a delivery already held in custody.</td>
+          <td>The operator sent fresh rounds for both original cards. The retry paths can now reuse an accepted journal settlement, reserve one verification replay for a newly held delivery, and release a completed repair from an independent executed pass on the same host.</td>
+        </tr>
         <tr id="case-agt-4931-project-preflight-outage">
           <td>2026-12-10</td>
           <td><code>AGT-4931</code><br><span class="small">project-preflight-outage</span></td>

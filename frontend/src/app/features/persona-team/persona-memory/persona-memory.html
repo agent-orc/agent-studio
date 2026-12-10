@@ -1,0 +1,74 @@
+<section class="memory" [attr.aria-label]="section() === 'log' ? 'Persona log' : 'Persona decisions'">
+  @if (unavailable()) {
+    <p role="alert">The {{ section() === 'log' ? 'log' : 'decisions' }} could not be loaded.</p>
+    <button class="memory-button" type="button" (click)="retryLoad()">Retry</button>
+  } @else if (decisions(); as rows) {
+    <ol class="memory-list">
+      @for (row of rows; track row.id) {
+        <li class="memory-row">
+          <div class="memory-meta">
+            <span>{{ label(row.kind) }}</span>
+            <time [attr.datetime]="row.createdAtUtc">{{ row.createdAtUtc | date:'medium' }}</time>
+          </div>
+          <div class="memory-heading">
+            <h2>{{ row.title }}</h2>
+            <app-status-indicator tone="neutral" [label]="(row.ownerDecision?.outcome ?? row.state) | titlecase" />
+          </div>
+          <p>{{ row.text }}</p>
+          @if (row.ownerDecision; as decision) {
+            <dl class="memory-facts">
+              <dt>Reason</dt><dd>{{ decision.reason }}</dd>
+              @if (decision.actor) { <dt>Decided by</dt><dd>{{ decision.actor }}</dd> }
+              <dt>Decided at</dt><dd><time [attr.datetime]="decision.atUtc">{{ decision.atUtc | date:'medium' }}</time></dd>
+              @if (row.measuredResult) { <dt>Measured result</dt><dd>{{ row.measuredResult }}</dd> }
+            </dl>
+          }
+          @if (row.links.length) { <small>References · {{ row.links.join(', ') }}</small> }
+        </li>
+      }
+    </ol>
+    @if (!rows.length) { <p>No decisions recorded.</p> }
+  } @else if (log(); as page) {
+    <ol class="memory-list">
+      @for (row of page.entries; track row.sequence) {
+        @let event = row.event;
+        <li class="memory-row">
+          <div class="memory-meta">
+            <time [attr.datetime]="event.atUtc">{{ event.atUtc | date:'medium' }}</time>
+            <span>Entry {{ row.sequence }}</span>
+          </div>
+          <div class="memory-heading">
+            <h2>{{ label(event.kind) }}</h2>
+            <app-status-indicator tone="neutral" [label]="event.state | titlecase" />
+          </div>
+          <dl class="memory-facts">
+            <dt>Trigger</dt><dd>{{ event.triggers.join(', ') || event.triggerRefs.join(', ') || 'Unavailable' }}</dd>
+            @if (event.model) { <dt>Model</dt><dd>{{ event.model }}</dd> }
+            @if (event.kind !== 'run-start') {
+              <dt>Tokens</dt><dd>{{ event.inputTokens | number }} in · {{ event.outputTokens | number }} out · {{ event.cacheReadTokens | number }} cache read · {{ event.cacheWriteTokens | number }} cache write</dd>
+            }
+            @if (event.sourceIds.length) { <dt>Sources</dt><dd>{{ event.sourceIds.join(', ') }}</dd> }
+            @if (event.outputIds.length) { <dt>Outputs</dt><dd>{{ event.outputIds.join(', ') }}</dd> }
+            @if (event.memoryWrites.length) { <dt>Memory writes</dt><dd>{{ event.memoryWrites.join(', ') }}</dd> }
+          </dl>
+          <details>
+            <summary>Chain details</summary>
+            <dl class="memory-facts">
+              <dt>Occurrence</dt><dd>{{ event.occurrenceKey }}</dd>
+              <dt>Trigger references</dt><dd>{{ event.triggerRefs.join(', ') || 'None' }}</dd>
+              <dt>Digest</dt><dd><code>{{ row.digest }}</code></dd>
+              <dt>Previous digest</dt><dd>@if (row.previousDigest; as digest) { <code>{{ digest }}</code> } @else { First entry }</dd>
+            </dl>
+          </details>
+        </li>
+      }
+    </ol>
+    @if (!page.entries.length) { <p>No log entries recorded.</p> }
+    <div class="memory-actions">
+      @if (before() !== null) { <button class="memory-button" type="button" (click)="before.set(null)">Newest entries</button> }
+      @if (page.nextBefore; as cursor) { <button class="memory-button" type="button" (click)="before.set(cursor)">Older entries</button> }
+    </div>
+  } @else {
+    <app-loading-surface kind="list" label="Loading persona memory" />
+  }
+</section>

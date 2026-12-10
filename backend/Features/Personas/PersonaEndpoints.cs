@@ -55,7 +55,7 @@ public static class PersonaEndpoints
                     return Results.Conflict(new { error = "persona-retired", message = "A retired persona is read-only." });
                 try
                 {
-                    var item = lifecycle.Decide(id, itemId, request, DateTime.UtcNow);
+                    var item = lifecycle.Decide(id, itemId, request, DateTime.UtcNow, owner.User.Id);
                     security.AppendPersonaAudit(owner.User.Id, "persona.item.decide", id, itemId, request);
                     return Results.Ok(item);
                 }
@@ -373,6 +373,8 @@ public static class PersonaEndpoints
                 if (installation) Owner(context, security);
                 return Results.Ok(store.RequireInstance(Team(context), instanceId));
             })).RequirePermission(installation ? IamPermissions.WorkspaceAdminister : IamPermissions.WorkspaceRead);
+
+        PersonaMemoryEndpoints.Map(group, Team, Owner);
 
         group.MapPost("", (PersonaCreateRequest request, HttpContext context, AccessSecurityStore security,
             PersonaActivationStore store, InstallationModelWatch modelWatch) => AccessSecurityEndpoints.Execute(() =>
