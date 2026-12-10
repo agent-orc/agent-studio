@@ -122,7 +122,7 @@ public sealed partial class PersonaActivationStore
             var updated = current with
             {
                 DisplayName = name, Handle = handle,
-                PreviousHandles = handle == current.Handle || current.Place?.Kind != PersonaPlaces.Project
+                PreviousHandles = handle == current.Handle
                     ? current.PreviousHandles
                     : new[] { current.Handle! }.Concat(current.PreviousHandles).Where(old => old != handle)
                         .Distinct(StringComparer.Ordinal).ToArray(),

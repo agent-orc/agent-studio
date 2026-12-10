@@ -5,7 +5,7 @@ Dossiers and personas a shared reference: a Dossier names the goals it serves,
 and each goal names the persona that answers for it.
 
 Decision record: Owner decision of 07.12.2026 on the concept "Dokumente und
-Ziele", decisions E3 to E6. Card: AGT-4768.
+Ziele", decisions E3 to E6 (AGT-4768), and the persona concept decision E7 of 09.12.2026 (AGT-4910).
 
 ## Two types
 
@@ -22,11 +22,46 @@ and records the new key in `heldAs`; the Guardrail records the Outcome in
 
 ## Owner and contributors
 
-Every goal has exactly one owner persona (`owner`, a persona id such as
-`security-officer`). The owner answers for the goal. Other personas that work
-toward it are `contributors`; there may be none. Owner and contributors must
-be personas of the installation catalogue (`backend/Policies/personas/`), and
-the owner is never also a contributor.
+Every goal has exactly one owner Persona instance. Goal files reference the
+instance by its handle, for example `@quality-agt`. Contributors also use
+handles and cannot include the owner. Reads return the current handles, even
+after a rename, and the display labels in `ownerName` and `contributorNames`.
+A legacy role id resolves to the instance at the project, then to the
+workspace instance that covers the project. If the role has no instance there,
+the role id stays visible. Existing callers can still send role ids. Studio
+writes the current handle when it can resolve the instance.
+
+## Persona drafts and Owner decisions
+
+The Owner sets goals. An active Persona with the scoped `goal.draft` operation
+may include one optional `goalDraft` object in its occurrence response. It
+takes `project` (an exact name from the run's allowed projects), `title`
+(up to 200 characters), `type` (`outcome` or `guardrail`), `measure` and
+`threshold` (up to 500 characters each). Text fields are required single
+lines. Studio assigns the proposing Persona's handle as owner and writes a
+goal Document with state `draft` and threshold status `proposed`. Unknown
+response fields such as `state` or `owner` are refused by the occurrence
+schema. A missing grant, shadow run, excluded goal path or out-of-scope
+project prevents the proposal. Completion replay returns the same goal.
+
+The Goals page offers the Owner three choices. Adopt keeps the proposal,
+change and adopt permits edits, and reject leaves the document in
+`rejected`. Adoption starts an Outcome in `proposed` or a Guardrail in
+`defined`. A Guardrail adoption also needs its rank, check frequency and
+consequence. Studio uses the measure as the Guardrail check. To review a
+draft through the API, send `outcome` (`adopted`, `changed` or `rejected`),
+`reason` (one line, 1 to 500 characters) and the draft's `expectedRevision`.
+With `changed`, send optional edits to `title`, `owner`, `measure` and
+`threshold`. For Guardrail adoption send `rank`, `checkFrequency` and
+`consequence`. The response is the standard goal write result, with the
+updated document in `goal` and its latest `revision`. A repeated decision
+with the same original revision, actor, outcome and reason recovers an
+interrupted write. Ordinary goal mutations refuse Draft and Rejected goals.
+
+The proposal and Owner answer appear in the proposing instance's Decisions
+record. The answer includes the outcome, reason, actor and UTC time. The
+persona's next run reads them under the existing bounded decision grounds.
+Drafts and rejections do not participate in goal reports or Ready ordering.
 
 ## Storage
 
@@ -183,7 +218,8 @@ publication from measured persona evidence.
 | Action | Needs |
 |---|---|
 | Read goals | `project.read` |
-| Create (including the initial rank and hard limit of a Guardrail), change fields, move, continue as Guardrail, set the goals of a Dossier | The operator role: permission `project.cards.write`, operator catalogue operation `goal.change`, tier T1 |
+| Create, change goal fields, continue as Guardrail, review Drafts | The Owner only. Draft review requires a human Owner session. |
+| Move a regular goal or set the goals of a Dossier | The operator role: permission `project.cards.write`, operator catalogue operation `goal.change`, tier T1 |
 | Change the rank or hard limit of an existing Guardrail, confirm a threshold (governance route) | The Owner only. Other callers get 403. |
 
 ## API
@@ -206,7 +242,7 @@ carries `errorCode` and an `error` sentence:
 | 409 | `write-failed` | The goal folder or file could not be read or written, the commit failed, or no key could be issued. Read the goal again before you repeat the change. |
 
 A caller without the operator role or `project.cards.write`, or a caller
-other than the Owner on the governance route, gets 403 from the access check.
+other than the Owner on an Owner-only route, gets 403 from the access check.
 That body names the reason in `error`, for example `owner-required`, and has
 no `errorCode`. A request body that is not JSON gets 400 without
 `errorCode`.
@@ -219,6 +255,7 @@ no `errorCode`. A request body that is not JSON gets 400 without
 | PUT | `/api/projects/{p}/goals/{key}` | Change fields: title, owner, contributors, measure, target date, health, check, threshold, consequence, review date. |
 | POST | `/api/projects/{p}/goals/{key}/move` | Change the state with a reason. |
 | POST | `/api/projects/{p}/goals/{key}/continue-as-guardrail` | An achieved Outcome continues as a new Guardrail. |
+| POST | `/api/projects/{p}/goals/{key}/draft-decision` | Adopt, change and adopt, or reject a Draft with a reason and revision. Human Owner only. |
 | PUT | `/api/projects/{p}/goals/{key}/governance` | Rank, hard limit, threshold confirmation. Owner only. |
 | PUT | `/api/projects/{p}/workbenches/{id}/goals` | Replace the goals a Dossier serves. |
 

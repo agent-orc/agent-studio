@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "cost-controller",
-  "revision": "2026.12.3",
+  "revision": "2026.12.4",
   "places": ["installation", "workspace"],
   "title": "Cost controller",
   "aspect": "cost",
@@ -33,7 +33,8 @@
   "operations": [
     "observe",
     "persona.item.publish",
-    "persona.report.publish"
+    "persona.report.publish",
+    "goal.draft"
   ],
   "model": {
     "thinking": "low"

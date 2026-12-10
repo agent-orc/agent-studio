@@ -5,6 +5,7 @@ using AgentStudio.Goals;
 using AgentStudio.Registry;
 using AgentStudio.RunnerProtocol;
 using AgentStudio.Shared;
+using AgentStudio.Security;
 using AgentStudio.Tasks;
 
 namespace AgentStudio.Personas;
@@ -12,7 +13,11 @@ namespace AgentStudio.Personas;
 public sealed record PersonaGoalGround(string ProjectId, string Project, string Key, string Title,
     string Type, string State, string Owner, int? Rank, bool HardLimit, string? TargetDate,
     GoalCheck? Check, GoalThreshold? Threshold, string? Measure, string? Health, string[] Documents,
-    int StateChanges, GoalReportView? PriorReport);
+    int StateChanges, GoalReportView? PriorReport)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? OwnerInstanceId { get; init; }
+}
 
 public sealed record PersonaGoalReport(string Key, string State, string Trend);
 public sealed record PersonaGuardrailBreach(string Key, string Reason, string EvidenceRef);
@@ -21,6 +26,41 @@ public sealed class PersonaGoals(GoalService goals, TaskScannerService cards, Ta
     TaskMutationService tasks, ProjectRegistry projects, RunLeaseService leases)
 {
     internal const string BreachSourcePrefix = "persona-goal-breach:";
+
+    internal const string DraftPrompt = "You may propose one goal for Owner review with goalDraft " +
+        "{project,title,type,measure,threshold}. Use the exact project name and type outcome or guardrail. " +
+        "The proposed owner is your Persona. Studio creates the goal as a Draft.\n";
+
+    internal string? ValidateDraft(GoalDraftRequest draft, PersonaGroundsV1 grounds, PersonaActivationV1 activation,
+        out GoalDraftRequest? validated)
+    {
+        validated = null;
+        if (!CanDraft(activation)) return "goal-draft-not-granted";
+        if (!PersonaGroundsPolicy.PathAllowed(activation, GoalService.Folder + "/"))
+            return "goal-draft-path-excluded";
+        if (GoalService.DraftError(draft) is not null) return "goal-draft-invalid";
+        var project = projects.List().Where(project => project.DisplayName == draft.Project
+            && project.WorkspaceId == grounds.WorkspaceId && !project.Archived
+            && PersonaGroundsPolicy.AllowsProject(activation, project.Id, project.DisplayName)
+            && (activation.Place is not { Kind: PersonaPlaces.Project } place || place.Id == project.Id)).Take(2).ToArray();
+        if (project.Length != 1 || !grounds.AllowedProjects.Contains(project[0].DisplayName))
+            return "goal-draft-project-out-of-scope";
+        validated = draft with { Project = project[0].Id };
+        return null;
+    }
+
+    internal IEnumerable<PersonaDecisionV1> DraftDecisions(PersonaActivationV1 persona,
+        IReadOnlyList<ProjectRecord> projects) => goals.DraftDecisions(persona, projects);
+
+    internal static bool CanDraft(PersonaActivationV1 activation) =>
+        activation.State == PersonaStates.Active && activation.Operations.Contains(OperatorOperationIds.GoalDraft);
+
+    internal string PublishDraft(PersonaActivationV1 activation, string workspace, string occurrence, GoalDraftRequest draft)
+    {
+        var result = goals.Draft(workspace, draft.Project!, activation, occurrence, draft);
+        if (!result.Success) throw new IOException(result.Error);
+        return $"{draft.Project}-{result.Goal!.Key}";
+    }
 
     internal static string Prompt(string role, bool hasGoals, bool canReport)
     {
@@ -46,16 +86,19 @@ public sealed class PersonaGoals(GoalService goals, TaskScannerService cards, Ta
         PersonaActivationV1 activation, string role, int byteBudget, JsonSerializerOptions json)
     {
         var facts = allowed.SelectMany(project => (goals.List(project.Id)?.Items ?? [])
-            .Where(goal => PersonaGroundsPolicy.PathAllowed(activation, goal.Path))
+            .Where(goal => !GoalService.IsProposalOnly(goal) && PersonaGroundsPolicy.PathAllowed(activation, goal.Path))
             .Select(goal => new PersonaGoalGround(project.Id, project.DisplayName, goal.Key,
                 goal.Title, goal.Type, goal.State, goal.Owner, goal.Rank, goal.HardLimit, goal.TargetDate,
                 goal.Check, goal.Threshold, goal.Measure, goal.Health,
                 goal.Documents.Where(doc => PersonaGroundsPolicy.PathAllowed(activation, doc.EntryPath))
                     .Select(doc => doc.Key ?? doc.Id).Take(20).ToArray(),
-                goal.History.Count(entry => entry.Field is null), goal.LastReport)))
+                goal.History.Count(entry => entry.Field is null), goal.LastReport)
+            {
+                OwnerInstanceId = goal.OwnerInstanceId,
+            }))
             .GroupBy(goal => goal.Key, StringComparer.Ordinal).Where(group => group.Count() == 1)
             .Select(group => group.Single())
-            .OrderByDescending(goal => goal.Owner == role).ThenByDescending(goal => goal.HardLimit);
+            .OrderByDescending(goal => Owns(goal, activation, role)).ThenByDescending(goal => goal.HardLimit);
         var selected = new List<PersonaGoalGround>();
         foreach (var fact in facts)
         {
@@ -67,6 +110,10 @@ public sealed class PersonaGoals(GoalService goals, TaskScannerService cards, Ta
         return selected;
     }
 
+    private static bool Owns(PersonaGoalGround goal, PersonaActivationV1 activation, string role) =>
+        goal.OwnerInstanceId is { } instance ? instance == activation.InstanceId
+            : goal.Owner == activation.Handle || goal.Owner == role && activation.Place?.Kind != PersonaPlaces.Project;
+
     internal static string? ValidateSignals(PersonaOccurrenceResponseV1 response, PersonaGroundsV1 grounds,
         PersonaActivationV1 activation)
     {
@@ -74,7 +121,7 @@ public sealed class PersonaGoals(GoalService goals, TaskScannerService cards, Ta
         var breaches = response.GuardrailBreaches ?? [];
         var available = grounds.Goals ?? [];
         var canReport = activation.Operations.Contains("persona.report.publish", StringComparer.Ordinal);
-        var owned = canReport ? available.Where(goal => goal.Owner == grounds.RoleId).ToArray() : [];
+        var owned = canReport ? available.Where(goal => Owns(goal, activation, grounds.RoleId)).ToArray() : [];
         if (reports.Count > owned.Length || breaches.Count > available.Count || !canReport && breaches.Count > 0)
             return "goal-report-out-of-scope";
         if (reports.Count != owned.Length || reports.Any(report => report is null ||
@@ -151,7 +198,7 @@ public sealed class PersonaGoals(GoalService goals, TaskScannerService cards, Ta
                 paths.Add(dossier.Path);
         if (paths.Count == 0) return [];
         return (goals.ListForOrdering(projectId)?.Items ?? []).Where(goal =>
-            goal.Documents.Any(doc => paths.Contains(doc.EntryPath) || doc.Key is not null && paths.Contains(doc.Key)))
+            !GoalService.IsProposalOnly(goal) && goal.Documents.Any(doc => paths.Contains(doc.EntryPath) || doc.Key is not null && paths.Contains(doc.Key)))
             .ToArray();
     }
 
@@ -228,7 +275,7 @@ public sealed class PersonaGoals(GoalService goals, TaskScannerService cards, Ta
         {
             var available = goals.ListForOrdering(project.Id)?.Items;
             if (available is not { Count: > 0 }) continue;
-            var visible = available.Where(goal => PersonaGroundsPolicy.PathAllowed(activation, goal.Path))
+            var visible = available.Where(goal => !GoalService.IsProposalOnly(goal) && PersonaGroundsPolicy.PathAllowed(activation, goal.Path))
                 .Select(goal => goal with { Documents = goal.Documents
                     .Where(doc => PersonaGroundsPolicy.PathAllowed(activation, doc.EntryPath)).ToArray() })
                 .ToArray();

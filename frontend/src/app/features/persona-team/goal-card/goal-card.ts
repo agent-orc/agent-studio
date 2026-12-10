@@ -17,5 +17,8 @@ export class GoalCardComponent {
   readonly stateLabel = computed(() => goalStateLabel(this.goal().state));
   readonly stateTone = computed(() => goalStateTone(this.goal()));
   readonly lastChange = computed(() => lastStateChange(this.goal()));
-  readonly contributors = computed(() => this.goal().contributors.map(personaLabel).join(', '));
+  readonly contributors = computed(() => this.goal().contributors.map((id, index) => {
+    const name = this.goal().contributorNames?.[index];
+    return name && name !== id ? name : personaLabel(id);
+  }).join(', '));
 }

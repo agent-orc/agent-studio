@@ -21,8 +21,10 @@ export interface GoalView {
   key: string;
   type: GoalType;
   title: string;
-  state: OutcomeState | GuardrailState;
+  state: OutcomeState | GuardrailState | 'draft' | 'rejected';
   owner: string;
+  ownerName?: string | null;
+  contributorNames?: string[];
   contributors: string[];
   measure: string | null;
   targetDate: string | null;
@@ -81,7 +83,7 @@ function goalNumber(key: string): number {
 }
 
 const STATE_LABELS: Record<string, string> = {
-  proposed: 'Proposed', active: 'Active', achieved: 'Achieved', closed: 'Closed', dropped: 'Dropped',
+  draft: 'Draft', rejected: 'Rejected', proposed: 'Proposed', active: 'Active', achieved: 'Achieved', closed: 'Closed', dropped: 'Dropped',
   defined: 'Defined', healthy: 'Healthy', 'at-risk': 'At risk', breached: 'Breached',
 };
 const STATE_TONES: Record<GoalType, Record<string, StatusTone>> = {
@@ -97,7 +99,7 @@ export function healthLabel(health: OutcomeHealth): string { return HEALTH_LABEL
 export function healthTone(health: OutcomeHealth): StatusTone { return HEALTH_TONES[health] ?? 'neutral'; }
 
 /** 'security-officer' -> 'Security officer'. */
-export function personaLabel(id: string): string { return sentenceCase(id); }
+export function personaLabel(id: string): string { return id.startsWith('@') || id.includes(' · ') ? id : sentenceCase(id); }
 
 function sentenceCase(value: string): string {
   const words = value.replace(/[-_]+/g, ' ').trim();

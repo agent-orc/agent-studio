@@ -3,15 +3,7 @@ using AgentStudio.Security;
 
 namespace AgentStudio.Goals;
 
-/// <summary>
-/// Goal API (AGT-4768). Reads need <c>project.read</c>. Writes need the
-/// operator role and <c>project.cards.write</c>, the permission an operator
-/// API token holds, and are catalogued as operator operation
-/// <see cref="OperatorOperationIds.GoalChange"/>. The governance write (rank,
-/// hard limit, threshold confirmation) is the Owner's. Goal files and Dossier
-/// descriptors live under docs/, so every successful write drops the warm
-/// Wiki cache of the project.
-/// </summary>
+/// <summary>Project goal reads and writes. Successful writes refresh the published Wiki content.</summary>
 public static class GoalEndpoints
 {
     public static void MapGoalEndpoints(this WebApplication app)
@@ -35,12 +27,12 @@ public static class GoalEndpoints
         app.MapPost("/api/projects/{projectName}/goals",
             (string projectName, CreateGoalRequest body, GoalService goals, ProjectDocsService docs) =>
                 Written(goals.Create(projectName, body), projectName, docs))
-            .RequireStudioRole(StudioRoles.Operator).RequirePermission(IamPermissions.ProjectCardsWrite);
+            .RequireStudioRole(StudioRoles.Owner);
 
         app.MapPut("/api/projects/{projectName}/goals/{key}",
             (string projectName, string key, SetGoalFieldsRequest body, GoalService goals, ProjectDocsService docs) =>
                 Written(goals.Set(projectName, key, body), projectName, docs))
-            .RequireStudioRole(StudioRoles.Operator).RequirePermission(IamPermissions.ProjectCardsWrite);
+            .RequireStudioRole(StudioRoles.Owner);
 
         app.MapPost("/api/projects/{projectName}/goals/{key}/move",
             (string projectName, string key, MoveGoalRequest body, GoalService goals, ProjectDocsService docs) =>
@@ -50,13 +42,23 @@ public static class GoalEndpoints
         app.MapPost("/api/projects/{projectName}/goals/{key}/continue-as-guardrail",
             (string projectName, string key, ContinueAsGuardrailRequest body, GoalService goals, ProjectDocsService docs) =>
                 Written(goals.ContinueAsGuardrail(projectName, key, body), projectName, docs))
-            .RequireStudioRole(StudioRoles.Operator).RequirePermission(IamPermissions.ProjectCardsWrite);
+            .RequireStudioRole(StudioRoles.Owner);
 
         // Rank, hard limits and threshold confirmation: no persona weighs a
         // hard limit against other goals, so only the Owner changes them.
         app.MapPut("/api/projects/{projectName}/goals/{key}/governance",
             (string projectName, string key, SetGoalGovernanceRequest body, GoalService goals, ProjectDocsService docs) =>
                 Written(goals.SetGovernance(projectName, key, body), projectName, docs))
+            .RequireStudioRole(StudioRoles.Owner);
+
+        app.MapPost("/api/projects/{projectName}/goals/{key}/draft-decision",
+            (string projectName, string key, DecideGoalDraftRequest body, GoalService goals, ProjectDocsService docs,
+                HttpContext context, AccessSecurityStore security) => AccessSecurityEndpoints.Execute(() =>
+            {
+                var owner = AccessSecurityEndpoints.RequireHuman(context, security);
+                security.RequirePersonaOwner(owner);
+                return Written(goals.DecideDraft(projectName, key, body, owner.User.Id), projectName, docs);
+            }))
             .RequireStudioRole(StudioRoles.Owner);
 
         // The Dossier side of the link: replace-all of workbench.json goals[].
