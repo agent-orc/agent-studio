@@ -131,6 +131,7 @@ AgentStudio.Docs.WikiSearchService | Singleton | AgentStudio.Docs.WikiSearchServ
 AgentStudio.Docs.WorkbenchCatalogueService | Singleton | AgentStudio.Docs.WorkbenchCatalogueService
 AgentStudio.Docs.WorkbenchChangeNotifier | Singleton | AgentStudio.Docs.WorkbenchChangeNotifier
 AgentStudio.Docs.WorkbenchDecisionService | Singleton | AgentStudio.Docs.WorkbenchDecisionService
+AgentStudio.Docs.WorkbenchGoalService | Singleton | AgentStudio.Docs.WorkbenchGoalService
 AgentStudio.Docs.WorkbenchLifecycleService | Singleton | AgentStudio.Docs.WorkbenchLifecycleService
 AgentStudio.Docs.WorkbenchPromotionService | Singleton | AgentStudio.Docs.WorkbenchPromotionService
 AgentStudio.Docs.WorkbenchReviewService | Singleton | AgentStudio.Docs.WorkbenchReviewService
@@ -212,6 +213,7 @@ AgentStudio.GitHubApp.GitHubAppHostCredentialReadiness | Singleton | AgentStudio
 AgentStudio.GitHubApp.GitHubAppHostKeys | Singleton | factory -> AgentStudio.GitHubApp.GitHubAppHostKeys
 AgentStudio.GitHubApp.GitHubOperationReceiptStore | Singleton | factory -> AgentStudio.GitHubApp.GitHubOperationReceiptStore
 AgentStudio.GitHubApp.ICredentialLifecycleNotifier | Singleton | AgentStudio.GitHubApp.CredentialLifecycleNotifier
+AgentStudio.Goals.GoalService | Singleton | AgentStudio.Goals.GoalService
 AgentStudio.Host.GitStateHubBroadcaster | Singleton | AgentStudio.Host.GitStateHubBroadcaster
 AgentStudio.Host.OrchestratorContextHubBroadcaster | Singleton | AgentStudio.Host.OrchestratorContextHubBroadcaster
 AgentStudio.Host.StructureHubBroadcaster | Singleton | AgentStudio.Host.StructureHubBroadcaster
@@ -385,6 +387,8 @@ AgentStudio.Personas.ModelWatchSources | Singleton | AgentStudio.Personas.ModelW
 AgentStudio.Personas.OpsPostureSnapshotStore | Singleton | AgentStudio.Personas.OpsPostureSnapshotStore
 AgentStudio.Personas.PersonaActivationStore | Singleton | AgentStudio.Personas.PersonaActivationStore
 AgentStudio.Personas.PersonaCatalogue | Singleton | factory -> AgentStudio.Personas.PersonaCatalogue
+AgentStudio.Personas.PersonaGoalDecisionStore | Singleton | AgentStudio.Personas.PersonaGoalDecisionStore
+AgentStudio.Personas.PersonaGoals | Singleton | AgentStudio.Personas.PersonaGoals
 AgentStudio.Personas.PersonaItemStore | Singleton | AgentStudio.Personas.PersonaItemStore
 AgentStudio.Personas.PersonaManagerService | Singleton | AgentStudio.Personas.PersonaManagerService
 AgentStudio.Personas.PersonaNotesService | Singleton | AgentStudio.Personas.PersonaNotesService
@@ -730,6 +734,7 @@ AgentStudio.Tasks.BoardSummaryStore | Singleton | AgentStudio.Tasks.BoardSummary
 AgentStudio.Tasks.BriefCheckEntry | Singleton | AgentStudio.Tasks.BriefCheckEntry
 AgentStudio.Tasks.BriefCheckRunner | Singleton | AgentStudio.Tasks.BriefCheckRunner
 AgentStudio.Tasks.BriefCheckService | Singleton | AgentStudio.Tasks.BriefCheckService
+AgentStudio.Tasks.CardStewardCheck | Singleton | AgentStudio.Tasks.CardStewardCheck
 AgentStudio.Tasks.CliOutputLogMaintenanceService | Singleton | AgentStudio.Tasks.CliOutputLogMaintenanceService
 AgentStudio.Tasks.CompletedLaneAuditService | Singleton | AgentStudio.Tasks.CompletedLaneAuditService
 AgentStudio.Tasks.DecisionApplyService | Singleton | AgentStudio.Tasks.DecisionApplyService
@@ -813,6 +818,7 @@ AgentStudio.Tokens.TokenAnalysisService | Singleton | AgentStudio.Tokens.TokenAn
 AgentStudio.Tokens.TokenEndpointReads | Singleton | AgentStudio.Tokens.TokenEndpointReads
 AgentStudio.Tokens.TokenPricingDriftMonitor | Singleton | AgentStudio.Tokens.TokenPricingDriftMonitor
 AgentStudio.Tokens.TokenSummaryCacheStore | Singleton | AgentStudio.Tokens.TokenSummaryCacheStore
+AgentStudio.Tokens.UsageCostInputCache | Singleton | AgentStudio.Tokens.UsageCostInputCache
 AgentStudio.Tokens.WorkspaceTokensCacheStore | Singleton | AgentStudio.Tokens.WorkspaceTokensCacheStore
 AgentStudio.Watcher.IBatchGateControl | Singleton | AgentStudio.Watcher.BatchGateInterventionControl
 AgentStudio.Watcher.IContinuationControl | Singleton | AgentStudio.Watcher.DeliveryContinuationControl

@@ -4,6 +4,37 @@ What made the Studio API stop answering for tens of seconds on a real
 workspace, what was changed, the numbers before and after, and how a stall
 shows up now (AGT-3369).
 
+## Usage cockpit polls (10 December 2026, AGT-4952)
+
+On Deploy 80 (`c003204c1`), a 40-second sample at 19:39 UTC attributed
+10.6% of managed CPU to `GET /api/usage/cockpit`, including 10.2% in
+`TokenLedgerMerge.WithoutDuplicates`. One live request took 568 ms. Every
+visible Studio tab polls this route every 30 seconds.
+
+The cockpit now retains one merged entry per project for the workspace's
+current week. A changed project ledger, receipt summary, or attributed
+workspace usage rebuilds that project's input. The first request of a new
+week replaces the prior week's entries. The handler still computes time
+windows, prices, freshness and the unattributed row on each request.
+
+The runner could not read the live bus files or access the Docker socket, so
+the production counts are unverified. The synthetic HTTP fixture uses
+25,000 historical ledger entries, 24 workspace events attributed to one
+project and one unattributed event. It uses the real store and reader. The
+test host runs with hosted services disabled and a fixed clock. Each
+measurement includes HTTP handling and serialization. Managed allocations
+are process-wide deltas from `GC.GetTotalAllocatedBytes`.
+
+| Warm request | Before wall time | After wall time | Before allocated bytes | After allocated bytes |
+|---|---:|---:|---:|---:|
+| First repeat | 347.090 ms | 27.201 ms | 109,075,344 | 94,920 |
+| Median of 15 repeats | 217.506 ms | 3.010 ms | 109,064,096 | 94,160 |
+
+The fixed-clock response matched byte for byte before and after the cache
+change. The first repeat used 7.84% of baseline wall time and 0.087% of
+baseline allocated bytes. The fixture and optional measurement output are in
+[UsageCockpitEndpointTests](../../backend.Tests/UsageCockpitEndpointTests.cs).
+
 ## Batch gate read endpoints (10 December 2026, AGT-4942)
 
 Deploy 80 CPU samples attributed substantial work to batch triage and batch

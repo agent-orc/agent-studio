@@ -58,7 +58,7 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
     };
 
-    private readonly ConcurrentDictionary<ProjectionKey, Projection> _projections = new();
+    private readonly ConcurrentDictionary<ProjectionKey, Lazy<Projection>> _projections = new();
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _fileLocks = new(StringComparer.OrdinalIgnoreCase);
     private readonly int _windowDays;
     private readonly int _windowMessages;
@@ -86,9 +86,10 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
     {
         foreach (var (key, projection) in _projections)
         {
-            var (messages, bytes) = projection.Window.Usage();
+            if (!projection.IsValueCreated) continue;
+            var (messages, bytes) = projection.Value.Window.Usage();
             yield return new BoundedCacheReading(nameof(AgentMessageBusStore),
-                "window:" + (key.Project ?? AgentMessageBusPaths.WorkspaceScope), messages, bytes, null,
+                "window:" + key.Project, messages, bytes, null,
                 _windowMessages, "older day files under logs/bus/<project>/");
         }
         var (days, historyBytes) = _history.Usage();
@@ -105,7 +106,7 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
 
     public void InvalidateProjection(string workspaceRoot, string? project)
     {
-        _projections.TryRemove(new ProjectionKey(workspaceRoot, project), out _);
+        _projections.TryRemove(ProjectionKey.For(workspaceRoot, project), out _);
         var dir = Path.TrimEndingDirectorySeparator(AgentMessageBusPaths.ProjectDir(workspaceRoot, project));
         _history.RemoveWhere((path, _) =>
             string.Equals(Path.GetDirectoryName(path), dir, StringComparison.OrdinalIgnoreCase));
@@ -163,10 +164,20 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
             sem.Release();
         }
 
-        var key = new ProjectionKey(workspaceRoot, message.Project);
+        var key = ProjectionKey.For(workspaceRoot, message.Project);
         if (_projections.TryGetValue(key, out var existing))
         {
-            existing.Window.Append(message, DateOnly.FromDateTime(day), EstimatedBytes(bytes.Length), Today());
+            try
+            {
+                var projection = Resolve(key, existing);
+                projection.Window.Append(message, DateOnly.FromDateTime(day), EstimatedBytes(bytes.Length), Today());
+                if (message.Kind == "token-usage") projection.AdvanceTokenUsage();
+            }
+            catch (Exception ex)
+            {
+                // A failed cold read is evicted by Resolve. A retry loads the durable append.
+                SilentCatch.Note(ex, "AgentMessageBusStore: update projection after append");
+            }
         }
 
         // Notify observers (aggregation cache, SignalR push, ...). Observer
@@ -326,7 +337,7 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
         {
             if (string.Equals(kv.Key.WorkspaceRoot, workspaceRoot, StringComparison.OrdinalIgnoreCase))
             {
-                kv.Value.UpsertParticipant(participant);
+                if (kv.Value.IsValueCreated) kv.Value.Value.UpsertParticipant(participant);
             }
         }
     }
@@ -349,10 +360,33 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
         return list;
     }
 
+    /// <summary>Identity of the project token stream version visible to Query.</summary>
+    internal object TokenUsageVersion(string workspaceRoot, string project)
+        => GetOrLoad(workspaceRoot, project, CancellationToken.None).TokenUsageVersion;
+
     private Projection GetOrLoad(string workspaceRoot, string? project, CancellationToken ct)
     {
-        var key = new ProjectionKey(workspaceRoot, project);
-        return _projections.GetOrAdd(key, k => LoadFromDisk(k, ct));
+        var key = ProjectionKey.For(workspaceRoot, project);
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var loading = _projections.GetOrAdd(key, k => new Lazy<Projection>(() => LoadFromDisk(k, ct)));
+            try { return Resolve(key, loading); }
+            catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+            {
+                SilentCatch.Note(ex, "AgentMessageBusStore: retry a cancelled shared load");
+            }
+        }
+    }
+
+    private Projection Resolve(ProjectionKey key, Lazy<Projection> loading)
+    {
+        try { return loading.Value; }
+        catch
+        {
+            _projections.TryRemove(new KeyValuePair<ProjectionKey, Lazy<Projection>>(key, loading));
+            throw;
+        }
     }
 
     private Projection LoadFromDisk(ProjectionKey key, CancellationToken ct)
@@ -503,14 +537,21 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
         public static readonly HistoryDay Empty = new(-1, 0, []);
     }
 
-    private readonly record struct ProjectionKey(string WorkspaceRoot, string? Project);
+    private readonly record struct ProjectionKey(string WorkspaceRoot, string Project)
+    {
+        public static ProjectionKey For(string workspaceRoot, string? project)
+            => new(workspaceRoot, string.IsNullOrWhiteSpace(project) ? AgentMessageBusPaths.WorkspaceScope : project);
+    }
 
     private sealed class Projection(AgentMessageWindow window)
     {
         private readonly object _lock = new();
         private Dictionary<string, AgentParticipant> _participants = new(StringComparer.Ordinal);
 
+        private object _tokenUsageVersion = new();
         public AgentMessageWindow Window { get; } = window;
+        public object TokenUsageVersion => Volatile.Read(ref _tokenUsageVersion);
+        public void AdvanceTokenUsage() => Volatile.Write(ref _tokenUsageVersion, new object());
 
         public IReadOnlyDictionary<string, AgentParticipant> Participants
         {
