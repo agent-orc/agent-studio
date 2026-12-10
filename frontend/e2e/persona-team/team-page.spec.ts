@@ -301,7 +301,8 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
         openItems: [{ itemId: 'prior', title: 'Prior finding', importance: 70 }], sourcesRead: [],
         sourcesMissing: ['cadence'], tokensUsed: 0, sessionsUsed: 0 },
       { id: 'r1', personaId: 'mira', publishedAtUtc: stamp, state: 'published', template: 'security-v1',
-        reason: 'completed', openItems: [{ itemId: 'item-critical', title: 'Backup gap', importance: 97,
+        reason: 'completed', goalReports: [{ projectId: project.id, key: 'AGT-G2', state: 'healthy', trend: 'steady' }],
+        openItems: [{ itemId: 'item-critical', title: 'Backup gap', importance: 97,
           body: 'No scheduled off-host backup was found.' }], sourcesRead: ['audit'], sourcesMissing: [],
         tokensUsed: 30, sessionsUsed: 1 },
     ] });
@@ -895,6 +896,7 @@ test('value panel links misses and outcomes; one report rating stays a count', a
   const completed = page.getByTestId('persona-report-r1');
   const refusal = page.getByTestId('persona-report-r0');
   await expect(completed).toContainText('Published report');
+  await expect(completed.getByRole('list', { name: 'Owned goals' })).toContainText('AGT-G2 · healthy · steady');
   await expect(completed).toContainText('Backup gap');
   await expect(completed).toContainText('No scheduled off-host backup was found.');
   await expect(completed).toContainText('Sources read: audit');

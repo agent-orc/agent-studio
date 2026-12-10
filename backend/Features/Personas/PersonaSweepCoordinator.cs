@@ -36,6 +36,7 @@ public sealed class PersonaSweepCoordinator
     private readonly IHttpClientFactory _httpClients;
     private readonly V1ReviewExecutorRegistry _executionHosts;
     private readonly FleetDiagnosisGrounds? _fleetGrounds;
+    private readonly PersonaGoals? _goals;
 
     public PersonaSweepCoordinator(PersonaActivationStore activations, PersonaSchedulingService scheduling,
         WorkspaceRegistry workspaces, ProjectRegistry projects, WorkspaceQuotaService quotas,
@@ -44,7 +45,7 @@ public sealed class PersonaSweepCoordinator
         WorkspaceSettingsService workspaceSettings, StudioBackupService backups,
         ControlPlaneAuditMonitor audit, WeeklyIssueStore issues,
         IConfiguration configuration, IHttpClientFactory httpClients, V1ReviewExecutorRegistry executionHosts,
-        ILogger<PersonaSweepCoordinator> logger, FleetDiagnosisGrounds? fleetGrounds = null)
+        ILogger<PersonaSweepCoordinator> logger, FleetDiagnosisGrounds? fleetGrounds = null, PersonaGoals? goals = null)
     {
         _activations = activations;
         _scheduling = scheduling;
@@ -65,6 +66,7 @@ public sealed class PersonaSweepCoordinator
         _executionHosts = executionHosts;
         _logger = logger;
         _fleetGrounds = fleetGrounds;
+        _goals = goals;
     }
 
     /// <summary>
@@ -106,6 +108,19 @@ public sealed class PersonaSweepCoordinator
             var activations = _activations.Instances(workspace.Id).Where(a => a.Steering is null
                 && (a.Place?.Kind != PersonaPlaces.Project || projects.Any(p => p.Id == a.Place.Id))).ToArray();
             if (activations.Length == 0) continue;
+            if (_goals is not null && !_security.OperatorKillRequested)
+            {
+                foreach (var chief in activations.Where(a => a.RoleId == "chief-of-staff" &&
+                    a.State == PersonaStates.Active && a.Operations.Contains("card.requeue", StringComparer.Ordinal) &&
+                    _security.HasLivePersonaGrant(workspace.Id, a.InstanceId ?? a.PersonaId)))
+                {
+                    try { await _goals.OrderReadyAsync(chief, workspace.Id, ct); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        _logger.LogWarning(ex, "Chief of staff could not order Ready by goals in {Workspace}", workspace.Id);
+                    }
+                }
+            }
             var quota = _quotas.Snapshot(workspace.Id);
             var personaQuotaStatus = WorkspaceQuotaPolicy.Status(
                 new QuotaLimits(quota.Limits?.ModelTokensPerWeek,

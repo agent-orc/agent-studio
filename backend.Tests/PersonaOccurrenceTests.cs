@@ -12,6 +12,45 @@ public sealed class PersonaOccurrenceTests : IDisposable
     private static readonly DateTime Now = new(2026, 11, 9, 12, 0, 0, DateTimeKind.Utc);
 
     [Fact]
+    public void A_hard_limit_conflict_becomes_an_owner_decision_even_from_a_draft_card()
+    {
+        var activation = Warden();
+        var grounds = new PersonaGroundsV1(1, "key", activation.PersonaId, activation.RoleId!, "main",
+            activation.DescriptorRevision, activation.DescriptorDigest,
+            [new("case:restore", "watcher-case", "Alpha", 0, "Restore test failed.", true)], [])
+        {
+            Goals =
+            [
+                new("PROJ-001", "Alpha", "AGT-G1", "Recoverability", "guardrail", "at-risk", "operations-warden",
+                    2, true, null, null, null, null, null, [], 2, null),
+                new("PROJ-001", "Alpha", "AGT-G2", "Ship this week", "outcome", "active", "product-manager",
+                    null, false, "2026-11-15", null, null, null, null, [], 2, null),
+            ],
+        };
+        var proposed = Draft("Alpha", "case:restore") with
+        {
+            Kind = PersonaItemKinds.Proposal,
+            DraftCard = true,
+            DraftPrompt = "Ship before restoring the backup.",
+            GoalKeys = ["AGT-G1", "AGT-G2"],
+            HardLimitConflict = true,
+        };
+        Assert.Null(PersonaGoals.PrepareDecisions(new([proposed]), grounds, Now, out var prepared));
+        Assert.Null(PersonaOutputValidator.Validate(prepared, grounds, activation, [], [], [], Now));
+
+        var draft = PersonaGoals.DescribeDecision(Assert.Single(prepared.Items), grounds);
+        var store = new PersonaItemStore(_root);
+        var item = store.Upsert("main", activation.PersonaId, activation.RoleId!, "occurrence", draft, 100, Now);
+        Assert.Equal((PersonaItemKinds.DecisionRequest, "open", false), (item.Kind, item.State, item.DraftCard));
+        Assert.Equal("Hold the hard limit", item.RecommendedOption);
+        Assert.Contains("AGT-G1, AGT-G2", item.Body);
+        Assert.Contains("AGT-G1 (rank 2)", item.Body);
+        Assert.Contains("The Owner must decide", item.Body);
+        Assert.Null(item.PromotedTaskKey);
+        Assert.Throws<PersonaManagerRefusal>(() => PersonaManagerPolicy.RequirePromotion(item, "chief-of-staff", 0));
+    }
+
+    [Fact]
     public void Note_grounds_pack_matching_unexpired_notes_recent_use_first_within_a_fifth()
     {
         var today = DateOnly.FromDateTime(Now);

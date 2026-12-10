@@ -2698,6 +2698,9 @@ public partial class TaskMutationService
             ? CreateJob(req, initialReferences: null, authenticatedPersona: true)
             : null;
 
+    internal string? CreateGoalBreachCard(CreateTaskRequest request) =>
+        CreateJob(request, initialReferences: null, authenticatedPersona: true);
+
     internal string? CreatePostMergeTestRepair(string projectId, CreateTaskRequest req) =>
         CreateJob(req with
         {
@@ -2738,6 +2741,7 @@ public partial class TaskMutationService
         var entry = destination ?? ResolveCreationProject(req);
         if (entry == null) return null;
         if (!authenticatedPersona && (req.CreationSource?.Trim().StartsWith("installation-persona:", StringComparison.OrdinalIgnoreCase) == true
+            || req.CreationSource?.Trim().StartsWith(AgentStudio.Personas.PersonaGoals.BreachSourcePrefix, StringComparison.OrdinalIgnoreCase) == true
             || AgentStudio.Runner.MonolithTransitionAdapter.IsSteeringCard(req.CreationSource?.Trim())
             || TimelineActors.IsPersona(req.CreatedBy))) return null;
         if (!AgentStudio.Dispatch.DispatchSourceMetadata.Valid(req)) return null;

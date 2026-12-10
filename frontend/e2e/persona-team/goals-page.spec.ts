@@ -31,6 +31,7 @@ const items = [
     title, state: 'defined', owner, contributors, rank: index + 1, hardLimit,
     check: { what: `Check that ${title.toLowerCase()}`, frequency: 'weekly' },
     threshold: { value: 'To be agreed with the Owner', status: 'proposed' },
+    ...(index === 0 ? { stale: true, lastReport: { atUtc: stamp, state: 'healthy', trend: 'steady' } } : {}),
     consequence: 'Work that breaks it stops until it holds again.', reviewDate: '2027-03-01',
     path: `docs/goals/AGT-G${index + 1}.json` })),
   { ...base, key: 'AGT-G9', type: 'outcome', title: 'Goals are visible in the Studio', state: 'active', health: 'on-track',
@@ -105,6 +106,9 @@ for (const [device, viewport] of [
     await expect(goals.getByTestId('goal-AGT-G1').getByTestId('goal-owner')).toHaveText('Security officer');
     await expect(goals.getByTestId('goal-AGT-G1').getByTestId('goal-contributors')).toHaveText('Operations warden, Quality lead');
     await expect(goals.getByTestId('goal-state-AGT-G1')).toContainText('Defined');
+    await expect(goals.getByTestId('goal-stale-AGT-G1')).toHaveAttribute('data-tone', 'neutral');
+    await expect(goals.getByTestId('goal-AGT-G1').getByTestId('goal-report-summary')).toContainText('healthy · steady');
+    await expect(goals.getByTestId('goal-stale-AGT-G2')).toHaveCount(0);
 
     await expect(outcomeLane.locator('article')).toHaveCount(1);
     await expect(goals.getByTestId('goal-state-AGT-G9')).toContainText('Active');

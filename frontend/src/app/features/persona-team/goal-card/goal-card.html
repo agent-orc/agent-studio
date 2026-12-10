@@ -23,6 +23,19 @@
   <dl class="goal__facts">
     <div><dt>Owner</dt><dd data-testid="goal-owner">{{ personaLabel(item.owner) }}</dd></div>
     <div><dt>Contributors</dt><dd data-testid="goal-contributors">{{ contributors() || 'None' }}</dd></div>
+    @if (item.stale || item.lastReport) {
+      <div class="goal__wide">
+        <dt>Owner report</dt>
+        <dd class="goal__marks">
+          @if (item.stale) {
+            <app-status-indicator tone="neutral" label="Stale" [compact]="true" [testId]="'goal-stale-' + item.key" />
+          }
+          @if (item.lastReport; as report) {
+            <span data-testid="goal-report-summary">{{ report.state }} · {{ report.trend }} · {{ report.atUtc | date: 'mediumDate' }}</span>
+          } @else { No report yet }
+        </dd>
+      </div>
+    }
     @if (guardrail()) {
       @if (item.check; as check) { <div><dt>Check</dt><dd>{{ check.what }} <span class="goal__muted">· {{ check.frequency }}</span></dd></div> }
       @if (item.threshold; as threshold) {

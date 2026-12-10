@@ -24,6 +24,7 @@ internal static class PersonasRegistration
         registrations.AddSingleton<PersonaManagerService>();
         registrations.AddSingleton<PersonaProposalLifecycle>();
         registrations.AddSingleton<PersonaReportStore>();
+        registrations.AddSingleton<PersonaGoals>();
         registrations.AddSingleton<PersonaReportRatingStore>();
         registrations.AddSingleton<OpsPostureSnapshotStore>();
         registrations.AddSingleton<PersonaOccurrenceService>();
