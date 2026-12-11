@@ -305,6 +305,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [InlineData("GET", "/api/adhoc-usage", IamPermissions.WorkspaceOperate)]
     [InlineData("GET", "/api/admin/config/orchestrator", IamPermissions.WorkspaceOperate)]
     [InlineData("GET", "/api/admin/git-telemetry", IamPermissions.WorkspaceOperate)]
+    [InlineData("GET", "/api/admin/git-telemetry/maintenance", IamPermissions.WorkspaceOperate)]
     [InlineData("GET", "/api/projects/{projectName}/environments/{environmentId}/volumes", IamPermissions.ProjectRead)]
     [InlineData("PUT", "/api/projects/{projectName}/environments/{environmentId}/volumes/{volume}/schedule", IamPermissions.EnvironmentProductionDeploy)]
     [InlineData("POST", "/api/projects/{projectName}/environments/{environmentId}/volumes/{volume}/backups", IamPermissions.EnvironmentProductionDeploy)]

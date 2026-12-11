@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using AgentStudio.Gates;
 using AgentStudio.Git;
 using Xunit;
 
@@ -8,6 +9,28 @@ namespace AgentStudio.Tests.Architecture;
 [Trait("Category", "Guard")]
 public sealed class HostGitInvocationGuardTests
 {
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData("maintenance.auto", "false")]
+    [InlineData("gc.auto", "0")]
+    public async Task Async_and_streaming_starts_both_disable_automatic_maintenance(string key, string expected)
+    {
+        string[] args = ["config", "--get", key];
+        var start = new ProcessStartInfo("git")
+        {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
+        };
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        var timeout = TimeSpan.FromSeconds(10);
+        var result = await GitProcessBoundary.RunAsync(start, null, timeout, CancellationToken.None);
+        Assert.True(result.Success, result.StandardError);
+        Assert.Equal(expected, result.StandardOutput.Trim());
+
+        var lines = new List<string>();
+        await RemoteGateProcess.RunAsync("git", args, Environment.CurrentDirectory, timeout, CancellationToken.None, lines.Add);
+        Assert.Equal(expected, Assert.Single(lines));
+    }
+
     [Fact]
     public void EveryBackendGitLaunchUsesTheSharedRunnerOrDirectHardening()
     {
@@ -38,6 +61,8 @@ public sealed class HostGitInvocationGuardTests
     [InlineData("core.fsmonitor", "true")]
     [InlineData("core.symlinks", "true")]
     [InlineData("safe.bareRepository", "all")]
+    [InlineData("maintenance.auto", "true")]
+    [InlineData("gc.auto", "1")]
     public void HostGitInvocationOverridesInheritedUnsafeConfiguration(string key, string unsafeValue)
     {
         var start = new ProcessStartInfo("git")
@@ -59,11 +84,12 @@ public sealed class HostGitInvocationGuardTests
         Assert.Equal(key switch
         {
             "core.hooksPath" => OperatingSystem.IsWindows() ? "NUL" : "/dev/null",
-            "core.fsmonitor" or "core.symlinks" => "false",
+            "core.fsmonitor" or "core.symlinks" or "maintenance.auto" => "false",
+            "gc.auto" => "0",
             _ => "explicit",
         }, result.StandardOutput.Trim());
-        Assert.Equal("5", start.Environment["GIT_CONFIG_COUNT"]);
+        Assert.Equal("7", start.Environment["GIT_CONFIG_COUNT"]);
         HostGitProcessHardening.Apply(start);
-        Assert.Equal("5", start.Environment["GIT_CONFIG_COUNT"]);
+        Assert.Equal("7", start.Environment["GIT_CONFIG_COUNT"]);
     }
 }

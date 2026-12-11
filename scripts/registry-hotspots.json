@@ -271,9 +271,9 @@
     {
       "path": "docs/operations/production-configuration.md",
       "status": "generated",
-      "strategy": "Regenerate from source and deployment declarations with node tools/configuration-inventory/generate.mjs --write. Frontend lint checks the generated inventory for drift.",
-      "lines": 978,
-      "bytes": 215273
+      "strategy": "Regenerate the inventory from source defaults and deployment configuration with node tools/configuration-inventory/generate.mjs --write after merging source changes. Frontend lint checks the generated output with --check.",
+      "lines": 984,
+      "bytes": 216979
     },
     {
       "path": "docs/dispatcher-personas/index.html",
@@ -295,13 +295,6 @@
       "strategy": "Registered add/add-only union inside comment bounds.",
       "lines": 1981,
       "bytes": 136051
-    },
-    {
-      "path": "docs/operations/production-configuration.md",
-      "status": "generated",
-      "strategy": "Regenerate the inventory from source defaults and deployment configuration with node tools/configuration-inventory/generate.mjs --write after merging source changes. Frontend lint checks the generated output with --check.",
-      "lines": 973,
-      "bytes": 214332
     },
     {
       "path": "docs/operations/setup/linux-runner-host.md",

@@ -132,6 +132,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Runtime prompt registry, review companions, call telemetry, and costs | [contracts/runtime-prompts.md](../system/contracts/runtime-prompts.md) |
 | Instructions catalogue: prompts, skills, agent docs and team member charters with owner team member, owner map, release history and the team member link (AGT-4787) | [contracts/instructions.md](../system/contracts/instructions.md) |
 | Workspace repository lifecycle and backlog recovery | [operations/workspace-repository-lifecycle.md](../operations/workspace-repository-lifecycle.md) |
+| Studio API Git garbage collection, stale reflog lock cleanup, and repository diagnostics | [operations/git/repository-maintenance.md](../operations/git/repository-maintenance.md) |
 | Solution project placement and Compose stack roles for production, execution hosts, development, and the distributed target (AGT-4863) | [operations/runtime-inventory.md](../operations/runtime-inventory.md) |
 | Board read model on the Task Server: `Board:Source` shadow and cutover, change feed, differences card and 7-day gate (pipeline delivery target M1 and M2, AGT-3317) | [operations/board-source-cutover.md](../operations/board-source-cutover.md) |
 | Board card window: generated 20, 830 and 3,000-card browser measurements and comparison limits (AGT-3534) | [operations/board-window-performance-2026-11-05.md](../operations/board-window-performance-2026-11-05.md) |

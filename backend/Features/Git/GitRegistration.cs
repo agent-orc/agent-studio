@@ -24,6 +24,9 @@ internal static class GitRegistration
         // AGT-3337: removes ref locks a killed fetch left behind, before a fetch and after a timeout.
         registrations.AddSingleton<GitRefLockJanitor>();
         registrations.AddSingleton<GitService>();
+        registrations.AddSingleton<GitMaintenanceService>();
+        if (!publicDemoExecutionProfile)
+            registrationOrder.Add(955, () => registrations.AddHostedService(sp => sp.GetRequiredService<GitMaintenanceService>()));
         // AGT-2832: the Studio-owned worktree every delivery is merged in, so a dirty
         // developer checkout can no longer refuse an integration.
         registrations.AddSingleton<IntegrationWorktreeProvider>();
