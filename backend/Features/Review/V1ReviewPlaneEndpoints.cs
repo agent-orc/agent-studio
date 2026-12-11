@@ -605,7 +605,8 @@ public static class V1ReviewPlaneEndpoints
                     var verifiedCommit = prepared.Subject.Plan?.PlanCommitSha;
                     if (PreparePlanSkewReview(recoveryTask, prepared, authority, timeline, commit =>
                     {
-                        if (!git.IsObservedDeliveryPublished(repository!, commit, published!, exactCommit: true))
+                        if (!git.IsObservedDeliveryPublished(repository!, commit, published!, exactCommit: true,
+                                publicationBranch: TaskIntegrationBranch.Name(integrationRef)))
                         {
                             wait = $"Pinned review plan commit {commit} is unavailable on {integrationRef}.";
                             return prepared.Subject.Plan! with { PlanCommitSha = null };
@@ -3276,7 +3277,8 @@ public static class V1ReviewPlaneEndpoints
         // developer-checkout commit that was never pushed) would never become
         // claimable; replan at the newest published commit instead of waiting.
         if (previous?.PlanCommitSha is { } commit
-            && git.IsObservedDeliveryPublished(repository, commit, published, exactCommit: true))
+            && git.IsObservedDeliveryPublished(repository, commit, published, exactCommit: true,
+                publicationBranch: TaskIntegrationBranch.Name(integrationRef)))
             return null;
 
         // A plan reader hold is checked against the same inventory bytes the plan reads.

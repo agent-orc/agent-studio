@@ -1,3 +1,4 @@
+import { RelatedLayoutComponent } from '../../focus-graph/related-layout/related-layout';
 import { NgTemplateOutlet } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, afterRenderEffect, computed, effect, ElementRef, inject, input, signal, untracked } from '@angular/core';
@@ -13,7 +14,7 @@ import { GoalDocument, GoalList, GoalView, sortGuardrails, sortOutcomes } from '
  * `projectId` may be a registry id, display name or short code; a project
  * missing from the workspace list still loads, the server resolves it.
  */
-@Component({ selector: 'app-goals-view', standalone: true, imports: [GoalCardComponent, LoadingSurfaceComponent, NgTemplateOutlet],
+@Component({ selector: 'app-goals-view', standalone: true, imports: [RelatedLayoutComponent, GoalCardComponent, LoadingSurfaceComponent, NgTemplateOutlet],
   templateUrl: './goals-view.html', styleUrl: './goals-view.scss', changeDetection: ChangeDetectionStrategy.OnPush })
 export class GoalsViewComponent {
   readonly projectId = input.required<string>();
@@ -39,6 +40,7 @@ export class GoalsViewComponent {
   readonly projectName = computed(() => this.list()?.projectName ?? this.project()?.displayName ?? this.projectId());
   readonly guardrails = computed(() => sortGuardrails(this.list()?.items ?? []));
   readonly outcomes = computed(() => sortOutcomes(this.list()?.items ?? []));
+  readonly focusedGoal = computed(() => this.list()?.items.find(goal => goal.key === this.goalKey()) ?? null);
   readonly invalid = computed(() => this.list()?.invalid ?? []);
   private request = 0;
 
@@ -65,6 +67,11 @@ export class GoalsViewComponent {
         this.list.set(null); this.error.set('Goals could not be loaded.'); this.loading.set(false);
       },
     });
+  }
+
+  openGoal(key: string): void {
+    this.tabs.open({ kind: 'team', personaId: `goals:${this.projectId()}`, goalKey: key,
+      workspaceId: this.project()?.workspaceId });
   }
 
   showInGraph(key: string): void {

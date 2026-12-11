@@ -125,8 +125,14 @@ async function installRoutes(page: Page): Promise<void> {
   });
   await page.route('**/api/**', route => json(route, []));
   await page.route('**/api/v1/studio/auth/status', route => json(route, {
-    profile: 'local', bootstrapRequired: false, authenticated: false, user: null,
+    profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   }));
+  await page.route('**/api/workspaces/*/quota/admission', route => json(route, {
+    workspaceId: 'ws-default', projects: [],
+    workspace: { status: 'ok', message: null, overrideActive: false, codingAllowed: true, hostingAllowed: true },
+  }));
+  await page.route('**/api/v1/management/credential-inventory', route => json(route, { items: [] }));
+  await page.route('**/api/workspaces/*/usage/cockpit', route => json(route, { workspaceId: 'ws-default', clis: [], cost: null }));
   await page.route('**/api/crash-recovery/pending', route => json(route, { pending: [] }));
   await page.route('**/api/v1/studio/board**', route => json(route, grouped()));
   await page.route('**/api/watch-paths**', route => json(route, [

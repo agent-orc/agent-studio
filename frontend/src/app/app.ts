@@ -38,6 +38,8 @@ import {
   projectAutoInfo,
   projectRunnerIndicator,
 } from './features/board';
+import { BoardDocumentFocusDirective } from './features/board/document-focus/board-document-focus';
+import { BoardDocumentSummaryComponent } from './features/board/document-focus/board-document-summary/board-document-summary';
 import { CreateTaskDialogComponent, FiltersDropdownComponent, ProjectTabsComponent, DossierGroupBoardComponent, KanbanFilterSidesheetComponent, DeliverySectionComponent } from './features/board/lazy';
 import { projectRunnerMode } from './features/studio-shell/studio-shell.auto-pickup';
 import {
@@ -194,6 +196,8 @@ const SHELL_PANES_FALLBACK: ShellPanesVisible = {
     StatusBarComponent, StatusBarUsageHostComponent, AccountControlComponent,
     CreateTaskDialogComponent,
     DossierGroupBoardComponent,
+    BoardDocumentFocusDirective,
+    BoardDocumentSummaryComponent,
     ErrorDialogComponent,
     ConfirmDialogComponent,
     NotificationStackComponent,
@@ -867,9 +871,9 @@ export class App implements OnInit, OnDestroy {
 
     effect(() => {
       if (!this.projectLookup.loaded() || this.studioRouteReady()) return;
-      if (parseStudioRoute(window.location.hash)?.kind === 'graph') {
+      const kind = parseStudioRoute(window.location.hash)?.kind;
+      if (kind === 'graph' || kind === 'workbench' || kind === 'workbenches')
         untracked(() => this.syncStudioRouteFromHash());
-      }
     });
 
     // Cycle 10a: refresh the kanban after a successful create — the
@@ -1987,7 +1991,7 @@ export class App implements OnInit, OnDestroy {
     const projectName = registryProject?.displayName
       ?? this.watchPaths().find(entry => studioProjectSlug(entry.name) === handle)?.name ?? null;
     if (handle && !projectName) {
-      if (this.watchPathsLoaded() && (route.kind !== 'graph' || this.projectLookup.loaded())) {
+      if (this.watchPathsLoaded() && this.projectLookup.loaded()) {
         this.studioTabState.activateAllProjectsBoard();
         this.notifications.info('This project is unavailable or archived. Restore an archived project in Workspace Settings.',
           'Project unavailable');
@@ -2032,11 +2036,11 @@ export class App implements OnInit, OnDestroy {
       case 'workbench':
         if (fromHistory) {
           this.studioTabState.restoreDocumentRoute({
-            kind: 'workbench', projectName: projectName!, workbenchId: route.workbenchId,
+            kind: 'workbench', projectName: projectName!, workbenchId: route.workbenchId, objectFocus: route.objectFocus,
           });
         } else {
           this.studioTabState.open({
-            kind: 'workbench', projectName: projectName!, workbenchId: route.workbenchId,
+            kind: 'workbench', projectName: projectName!, workbenchId: route.workbenchId, objectFocus: route.objectFocus,
           }, 'new');
         }
         break;

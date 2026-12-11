@@ -211,6 +211,7 @@ public static class EndpointMapping
         app.MapSupervisorEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapDiagnosticsEndpoints();
         app.MapApiStallEndpoints();
+        app.MapApiLatencyEndpoints();
         app.MapApiMemoryEndpoints();
         app.MapCpuSampleEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapInternalProbeEndpoints();

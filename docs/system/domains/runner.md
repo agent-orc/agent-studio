@@ -375,6 +375,97 @@ with `response-schema-invalid`. The scheduler clamps the request to completion p
 uses the clamped time when it precedes the next base-rhythm time. An event in `alarms` makes its occurrence due on observation.
 All three causes use the same runner admission and weekly allowance checks.
 
+### Department reports and history reads
+
+[Owner decisions E24, E26 and E27](../../persona-team/index.html#department-owner-decisions)
+apply to reports that use `department-v1`. The built-in Cost, Quality,
+Reliability, Security, Design, Documentation, Product, Production and Review
+roles select this template and allow a project place. Existing instances keep
+their descriptor revision until the Owner adopts a new one. Project instances
+on the earlier topic templates already use `department-v1`.
+
+The standard completion JSON begins with `status`
+(`good`, `watch` or `bad`), a one-sentence `statusReason` and 3 to 5
+`figures`. Each figure has a distinct case-sensitive `name`, a finite
+numeric `value`, a `unit` and a `source` reference. Supply the usual
+`items` array. The server rejects an invalid heading or figure set at
+completion with HTTP 422 and `department-status-invalid` or
+`department-figures-invalid`. The output schema has no model-provided trend.
+The report store supplies `trend` with `direction` (`up`, `flat` or
+`down`), `previousValue` and `previousAt` from the closest prior published
+point of the same name and unit to seven days before publication. Ties use the
+earlier point. Without a comparable point, `trend` is null.
+
+Production grounds use the project's environment-health projection. They
+count declared production environments, coverage of seven-day uptime, and
+open production incidents, and include the lowest observed seven-day uptime
+and highest observed 24-hour p95 latency when available. With no declared
+production environment, the completion publishes `watch` with that gap as
+the reason. The Watcher reads durable incident openings as the project-scoped
+`environment.incident-opened` alarm, keyed by project and incident ID. The
+alarm time is the recorded opening time, falling back to the incident start
+for older records. A recovery between sweeps preserves the opening.
+
+Quality grounds use [daily project bug counts](../contracts/project-bugs.md).
+They report open bug cards on the last UTC date and sum new bug cards, live
+app incidents, post-acceptance revokes, and gate regressions across the seven
+UTC dates ending on that date. Review grounds use the project card review
+projection and timeline. They count human send-backs after auto acceptance,
+changes between comparable pass and block verdicts in the same plane on the
+same reviewed SHA, and blocking aspects currently parked in Human Review or
+Escalated. Where evidence exists, they include mean rounds per reviewed card
+in the window and median elapsed time from the last matched remote claim to
+its verdict. These measurements do not grant any review decision authority.
+
+For these roles, when the lease grounds include `measuredFigures`, the
+completion handler publishes that saved figure set in place of figures in
+the model response. When grounds include `departmentWatchReason`, the
+handler uses it with status `watch`. The model can use the grounds,
+published history and goals to explain the report in its own words.
+
+Published reports and their figures share one atomic occurrence write.
+A repeat completion returns the same report. Existing reports retain their
+shape, and an in-flight claim issued before this contract can complete under
+its saved template. Admission stubs and shadow reports do not add series
+points. Published samples keep their UTC publication time and source
+indefinitely. The [series read API](tasks.md#persona-figure-series) serves
+workspace readers.
+
+A runner advertises `historySupported: true` in the claim. Standard observing
+leases that return this flag expose `historyFrom` and `historyTo` in their
+grounds, using `cadence.window` through the occurrence window end. The
+persona can return `{"operation":"history.read","query":{...}}` in place of
+its report to request one read. The runner sends `runnerId`, `workspaceId`,
+`key`, `claimToken` and `query` to `POST /api/runner/personas/history`
+with its claim credential. The server checks the current claim, activation
+revision, persona scope and live grant. A stale claim returns 409 and a
+revoked or unsupported operation returns 403. The runner supplies the data
+as evidence in the next model turn. It supports two reads before the final
+report, shares the lease timeout across turns and totals their token usage.
+A response too large for the run context asks for a coarser or narrower read.
+Runners that omit the flag keep the single-turn protocol.
+
+The query requires exactly one `figure` name or `source` reference.
+Optional `from` and `to` are inclusive ISO 8601 timestamps that default to
+the claim's window boundaries and may reach arbitrarily far back. Figure
+reads always use the lease's own instance. Sources are
+`health:<projectId>/<environmentId>/<checkId>` for an in-scope environment
+health or API latency area, `quota:<cli>` for workspace-wide quota scope,
+and `card:<cardId>` for an in-scope card and source area. Card history
+supplies timeline event kinds from active and archived cards. Health serves
+retained raw samples, with hourly records where raw days have expired.
+Provider quota serves retained window readings. Each source keeps its own
+retention. An invalid query returns `400 history-query-invalid` and an
+unavailable or out-of-scope source returns `404 history-source-unavailable`.
+
+Both history and the series API return `{ points, truncated }`. Each point
+has `at` and `data` plus a `series` identifier for figures and quota
+windows. Use `granularity` of `raw` (the default), `hour`, `day`, `week`
+or `month`. Coarser reads select the latest point in each UTC bucket per
+series, with weeks starting Monday. The response includes up to the newest
+500 selected points in ascending time order. When `truncated` is true,
+choose a coarser granularity or a smaller range for the omitted points.
+
 Weekly investigation leases require thoroughness 4 or 5, one in-scope local
 repository checkout and a 15-minute cap. The runner clones into a fresh
 read-only directory, disables MCP and removes runner and deploy credential

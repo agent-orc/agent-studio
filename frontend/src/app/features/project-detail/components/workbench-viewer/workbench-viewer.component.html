@@ -12,6 +12,8 @@
       {{ message }}
     </div>
   } @else if (document(); as doc) {
+    <app-related-layout class="workbench-viewer__relations" [project]="projectName()"
+      [focus]="objectFocus() ?? 'document:' + doc.workbench.id" [revision]="doc" [fill]="true">
     <div class="workbench-viewer__head">
       @defer (on immediate) {
         <app-workbench-viewer-header
@@ -59,21 +61,24 @@
       }
     </div>
     <div class="workbench-viewer__views">
+      @if (objectFocus()) {
+        <button type="button" class="studio-button studio-button--ghost" (click)="showDocument()">Open document</button>
+      }
       <button type="button" class="studio-button studio-button--ghost" (click)="showInGraph(doc.workbench.id)">
         Show in graph
       </button>
-      @if (doc.workbench.decisionEntries?.length) {
+      @if (doc.workbench.decisionEntries?.length && !decisionFocus()) {
         <button type="button" class="studio-button studio-button--ghost"
           (click)="showingDecisions.set(!showingDecisions())">
           {{ showingDecisions() ? 'Show document' : 'View decisions' }}
         </button>
       }
     </div>
-    @if (doc.workbench.decisionEntries?.length && showingDecisions()) {
-        <app-document-decisions [documents]="decisionDocuments()"
+    @if (doc.workbench.decisionEntries?.length && (decisionFocus() || showingDecisions())) {
+        <app-document-decisions [documents]="decisionDocuments()" [decisionId]="decisionFocus()"
           [readOnly]="readOnly() || doc.workingTreeModified" (changed)="refreshDecision()" />
     }
-    <div class="workbench-viewer__content" [hidden]="showingDecisions() && !!doc.workbench.decisionEntries?.length">
+    <div class="workbench-viewer__content" [hidden]="(decisionFocus() || showingDecisions()) && !!doc.workbench.decisionEntries?.length">
     @if (doc.cards) {
       <app-dossier-card-list [list]="doc.cards" />
     }
@@ -156,5 +161,6 @@
       }
     </div>
     </div>
+    </app-related-layout>
   }
 </section>

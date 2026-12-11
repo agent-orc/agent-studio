@@ -739,7 +739,7 @@
 <tr><td>Credential expiring or expired, audit chain broken</td><td>Credential inventory (14-day mark), audit verification</td><td>Operations warden, security officer</td></tr>
 <tr><td>Magazine issue published</td><td>Magazine composer</td><td>Presenter, chief of staff</td></tr>
 </tbody></table>
-<p id="wake-contract"><a href="#department-owner-decisions">E22 and E23</a> govern department wakes. The base rhythm still uses <code>cadence.report</code>, <code>days</code> and <code>dueAtLocal</code> in the workspace time zone. <code>cadence.window</code> is the analysis window. A successful lease response may return <code>nextWakeAt</code>, an ISO 8601 UTC timestamp ending in <code>Z</code>. The scheduler raises earlier requests to completion time plus <code>cadence.minGap</code> (default <code>PT30M</code>) and uses the resulting time only when it precedes the next base-rhythm occurrence.</p>
+<p id="wake-contract"><a href="#department-owner-decisions">E22 and E23</a> govern department wakes. The base rhythm still uses <code>cadence.report</code>, <code>days</code> and <code>dueAtLocal</code> in the workspace time zone. <code>cadence.window</code> is the default analysis window. A persona can choose an earlier range with <code>history.read</code>. A successful lease response may return <code>nextWakeAt</code>, an ISO 8601 UTC timestamp ending in <code>Z</code>. The scheduler raises earlier requests to completion time plus <code>cadence.minGap</code> (default <code>PT30M</code>) and uses the resulting time only when it precedes the next base-rhythm occurrence.</p>
 <p>The Watcher stores matching <code>triggers</code> as unread input for the next run. Matching <code>alarms</code> make an occurrence due as soon as the Watcher observes them. Run now remains an explicit owner action. All wakes use the normal admission checks and allowance. Existing descriptors can omit both new fields. Live activations keep their pinned subscription lists until their Owner adopts a newer descriptor revision.</p>
 <h3>Concurrency and placement</h3>
 <ul>
@@ -2130,6 +2130,8 @@ decidable states       = open | draft | deferred</pre>
 </tbody></table>
 <h3 id="department-owner-decisions">Department owner decisions</h3>
 <p>The Owner chose E21 to E27 on 09.12.2026. A department is an agent role that watches one topic and reports how it is going. AGT-4917 implements E21. The remaining decisions guide AGT-4918 to AGT-4922.</p>
+<p>AGT-4919 implements the <a href="../system/domains/runner.md#department-reports-and-history-reads">department report and history contracts</a> for E24 and the reporting part of E27.</p>
+<p>AGT-4920 implements the <a href="../system/domains/tasks.md#departments-overview">shared Departments overview</a> for E26 and E27.</p>
 <table class="persona-decisions">
 <thead><tr><th scope="col">Decision</th><th scope="col">Topic</th><th scope="col">Owner choice</th><th scope="col">Resolved</th></tr></thead>
 <tbody>

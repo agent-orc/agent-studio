@@ -1,3 +1,4 @@
+import { workbenchItemFocus } from '../../focus-graph/focus-graph.model';
 import { routeSegmentOf, withRouteSegment } from '../../../services/url-hash.util';
 import {
   DEFAULT_PROJECT_RAIL_KEY,
@@ -22,6 +23,7 @@ export interface ProjectHubRouteTarget {
   query: string;
   /** Exact Dossier detail when the route extends the workbenches rail. */
   workbenchId: string | null;
+  objectFocus?: string;
   /**
    * Retired section (`deployment`, `pipeline`, `observability`) or a path form
    * such as `/releases/<version>`; writers emit the canonical route.
@@ -62,7 +64,8 @@ export function parseProjectHubRoute(
   const path = queryIndex >= 0 ? route.slice(0, queryIndex) : route;
   const query = queryIndex >= 0 ? route.slice(queryIndex) : '';
   const parts = path.slice(PROJECTS_PREFIX.length).split('/');
-  if (parts.length < 1 || parts.length > 3 || !parts[0]) return null;
+  const embedded = parts.length === 5 && parts[1] === 'workbenches' && parts[3] === 'items';
+  if (!parts[0] || (!embedded && parts.length > 3)) return null;
 
   let reference: string;
   try {
@@ -85,8 +88,10 @@ export function parseProjectHubRoute(
     return { project, section: 'releases', legacySlug: byId == null, query: `?${params}`, workbenchId: null, legacySection: true };
   }
   if (parts.length === 3 && (parts[1] !== 'workbenches' || !parts[2])) return null;
-  const workbenchId = parts.length === 3 ? safeDecode(parts[2]) : null;
-  if (parts.length === 3 && !workbenchId) return null;
+  const workbenchId = parts.length >= 3 ? safeDecode(parts[2]) : null;
+  if (parts.length >= 3 && !workbenchId) return null;
+  const objectFocus = embedded && workbenchId ? workbenchItemFocus(workbenchId, safeDecode(parts[4])) : undefined;
+  if (embedded && !objectFocus) return null;
   // Retired Deployment, Pipeline, and Observability bookmarks land on the
   // Deploy and Operations areas; Pipeline opens Deploy on its Run steps view.
   const requested = parts[1] || DEFAULT_PROJECT_RAIL_KEY;
@@ -99,6 +104,7 @@ export function parseProjectHubRoute(
     legacySlug: byId == null,
     query: retired ? (retired.deployView === 'steps' ? DEPLOY_STEPS_QUERY : '') : query,
     workbenchId,
+    ...(objectFocus ? { objectFocus } : {}),
     ...(retired ? { legacySection: true as const } : {}),
   };
 }

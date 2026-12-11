@@ -1080,7 +1080,7 @@ internal static class RemoteGateProcess
         foreach (var arg in args) start.ArgumentList.Add(arg);
         // Git output is streamed line by line, so this helper owns the process
         // and opens a boundary span around it instead of using the runner.
-        using var gitSpan = fileName == "git" ? AgentStudio.Git.GitProcessBoundary.Begin(start) : null;
+        using var gitSpan = GitProcessBoundary.BeginIfGit(start);
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct);
         bounded.CancelAfter(timeout);
         using var process = Process.Start(start) ?? throw new IOException(fileName + " did not start.");

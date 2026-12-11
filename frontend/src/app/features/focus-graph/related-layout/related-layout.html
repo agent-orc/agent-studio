@@ -1,0 +1,112 @@
+@if (hasScope() && page() !== 'persona') {
+  <nav class="lineage" aria-label="Lineage" data-testid="page-lineage">
+    @for (step of trail(); track step.node.id; let last = $last; let first = $first) {
+      @if (!first) { <span aria-hidden="true" class="lineage-separator">›</span> }
+      <ng-container *ngTemplateOutlet="chip; context: { $implicit: step.node, project: project(), current: last }" />
+      @if (step.alternatives.length) {
+        <details class="other-parents">
+          <summary [attr.aria-label]="step.alternatives.length + ' other parents of ' + step.node.title">
+            +{{ step.alternatives.length }}
+          </summary>
+          <ul>
+            @for (node of step.alternatives; track node.id) {
+              <li><ng-container *ngTemplateOutlet="chip; context: { $implicit: node, project: project() }" /></li>
+            }
+          </ul>
+        </details>
+      }
+    }
+  </nav>
+}
+
+<div class="related-layout" [class.related-layout--scoped]="hasScope()" [class.related-layout--fill]="fill() && hasScope()">
+  <div class="page-content">
+    @if (focus()?.startsWith('planned:')) {
+      <div class="planned-heading">
+        @if (object(); as planned) {
+          <h2>{{ planned.title }}</h2>
+          <p>{{ stateLabel(planned) }}@if (planned.section) { · {{ planned.section }} }</p>
+        }
+      </div>
+    }
+    <ng-content />
+  </div>
+  @if (hasScope()) {
+    <div class="rail">
+      @for (section of sections(); track section.graph.project) {
+        @if (section.groups.length || (page() === 'card' && trail().length > 1) || object()?.health || section.graph.budgetExceeded) {
+          <aside class="related-panel" aria-label="Related" data-testid="related-panel">
+            <header>
+              <h2>Related</h2>
+              @let graph = graphTarget(section.graph);
+              <a class="graph-link" [href]="client.href(graph)" (click)="client.open(graph, $event)">Open graph</a>
+            </header>
+            @if (projects().length > 1) { <p class="project-name">{{ section.graph.project }}</p> }
+            @if (page() === 'card' && trail().length > 1) {
+              <section class="relation-group">
+                <h3>Why this card</h3>
+                <ol class="why">
+                  @for (step of trail(); track step.node.id; let last = $last) {
+                    <li><ng-container *ngTemplateOutlet="chip; context: { $implicit: step.node, project: section.graph.project, current: last }" /></li>
+                  }
+                </ol>
+              </section>
+            }
+            @if (page() === 'goal' ? object()?.health : null; as health) {
+              <section class="relation-group">
+                <h3>Health</h3>
+                <p class="item-meta">{{ health }}</p>
+              </section>
+            }
+            @for (group of section.groups; track group.title) {
+              <section class="relation-group" [attr.aria-label]="group.title">
+                <div class="group-heading">
+                  <h3>{{ group.title }}</h3>
+                  <app-count-badge [value]="group.count" />
+                  @let target = graphTarget(section.graph, group.relation);
+                  <a class="graph-link" [href]="client.href(target)" (click)="client.open(target, $event)"
+                    [attr.aria-label]="'Show ' + group.title.toLowerCase() + ' in graph'">Graph</a>
+                </div>
+                @for (lane of group.lanes; track lane[0]) {
+                  @if (lane[0]) { <h4>{{ lane[0] }}</h4> }
+                  <ul>
+                    @for (node of lane[1]; track node.id) {
+                      <li>
+                        <ng-container *ngTemplateOutlet="chip; context: { $implicit: node, project: section.graph.project }" />
+                        @if (group.partition !== 'lane' ? stateLabel(node) : ''; as state) {
+                          <span class="item-meta">{{ state }}</span>
+                        }
+                        @if (node.totalCards; as total) {
+                          <span class="item-meta">{{ node.completedCards }} of {{ total }} cards completed</span>
+                        }
+                        @if (node.type === 'report' && node.activity) {
+                          <time class="item-meta" [attr.datetime]="node.activity">{{ node.activity | date:'mediumDate' }}</time>
+                        }
+                      </li>
+                    }
+                  </ul>
+                }
+              </section>
+            }
+            @if (section.graph.budgetExceeded) {
+              <p class="item-meta">More results are available in the graph.</p>
+            }
+          </aside>
+        }
+      }
+    </div>
+  }
+</div>
+
+<ng-template #chip let-node let-project="project" let-current="current">
+  @if (client.target(project, node); as target) {
+    <a class="relation-chip" [attr.data-type]="node.type" [attr.aria-current]="current ? 'page' : null"
+      [href]="client.href(target, node)" [appGraphPreview]="{ project, focus: node.id, title: node.title }" (click)="client.open(target, $event)">
+      <span class="type-dot" aria-hidden="true"></span>
+      @if (node.key && node.type !== 'persona' && node.key !== node.title && node.title !== 'North Star') {
+        <span class="reference">{{ node.key }}</span>
+      }
+      {{ node.title }}
+    </a>
+  }
+</ng-template>

@@ -2401,7 +2401,9 @@ records the Owner's decisions for PT-14.
   and returns the instance URL in `Location`. Defaults are the short Agent
   role title and place label, joined by ` · `, and an `@role-place` handle.
   Automatic handles get a numeric suffix on collision. A role that disallows
-  the kind returns `400 persona-place-not-allowed`. A full place returns
+  the kind returns `400 persona-place-not-allowed`. Production and Review
+  accept only a project place. Cost, Quality, Reliability, Security, Design,
+  Documentation and Product also accept project places. A full place returns
   `409 persona-place-limit`. Inactive Personas retain their slot and retired
   Personas free it. `PUT {collection}/{instanceId}/identity` changes the name
   or handle for the Owner, returns the updated instance, and rejects an
@@ -2440,13 +2442,19 @@ records the Owner's decisions for PT-14.
   manager operations belong to managers only. `places` accepts a non-empty
   set of `installation`, `workspace` and `project`, defaulting to
   `["workspace"]`. `maxPerPlace` is a positive integer and defaults to 1.
-- **Catalogue.** The 19 starter Agent role descriptors live in
+- **Catalogue.** The starter Agent role descriptors live in
   `backend/Policies/personas/<id>.persona.json` and are embedded in the
   backend (`PersonaCatalogue`). `revisions.lock.json` beside them records the
   digest of every published revision; `PersonaCatalogueTests` validates every
   file against the schema and fails when a file changed without a new
   revision. The operations warden and the cost controller carry
   `startsActive: true`; activation still needs the Owner.
+- **Department reports.** `GET /api/workspaces/{id}/personas/reports` serves
+  workspace readers, including the Owner and the Team overview. The overview
+  associates the latest report with each Persona using `instanceId`.
+  Completed [department reports](runner.md#department-reports-and-history-reads)
+  include `status`, `statusReason` and `figures` with platform-computed trends.
+  Readers can pass the same `instanceId` to the figure series route below.
 - **Digest.** `PersonaDescriptorDigest`: `sha256:` over the descriptor as
   compact JSON with keys sorted ordinally. Formatting never changes it.
 - **Activation store.** `PersonaActivationStore` keeps activations and forks
@@ -2685,6 +2693,49 @@ records the Owner's decisions for PT-14.
   Experience uses
   accepted importance with a 90-day half-life. Rank is eligibility for Owner
   review only and never changes grants or allowances.
+
+### Departments overview
+
+Open **Departments** from Team at `#/workspace/team/departments` to see the
+projects across the workspaces you can read. Each project lists its department
+personas. The row opens the latest department report and its figure history.
+The view starts with 90 days of history and offers 30 and 365 days. The view
+reads the existing series API once per figure, with inclusive UTC bounds and
+its default raw granularity. Shadow reports can appear as the latest report.
+The series still contains published samples only.
+
+`GET /api/workspaces/{id}/personas/departments` requires workspace read access.
+It takes only the workspace ID. An unknown workspace returns 404. The response
+is an array with one row per project persona whose role uses the department
+report template, including personas with no report. A workspace without
+departments returns an empty array. Each row has `projectId` for grouping,
+`instanceId` for the [series request](#persona-figure-series), and `name` for
+display. `report` is the latest published or shadow report with department
+status and figures, or null. Earlier report formats stay readable through
+the reports feed. When `report` is null, `stubReason` is the reason from the
+most recent admission stub, if present. `lastRunAtUtc` is the most recent
+recorded lease claim time, or null. A stub is a no-call receipt and does not
+count as a run. `nextWake` uses the sheet contract above, including the same
+cause values and null for an unscheduled persona.
+
+### Persona figure series
+
+`GET /api/workspaces/{id}/personas/instances/{instanceId}/series` requires
+workspace read access and resolves the instance in that workspace. It accepts
+optional `figure` (case-sensitive name, all figures by default), `from` and
+`to` (inclusive ISO 8601 timestamps), and `granularity` (default `raw`).
+`to` defaults to the current time and `from` to seven days before `to`.
+An unknown instance returns 404. An invalid range, figure name or granularity
+returns `400 history-query-invalid`. A valid query without matching points
+returns an empty page.
+
+The response uses the [persona history page contract](runner.md#department-reports-and-history-reads).
+Each point has a UTC publication time `at`, the figure name in `series`,
+and `data` with `name`, `value`, `unit`, `source` and the platform's
+weekly `trend`. Use the figure name from a point as the `figure` query
+parameter to follow that series across reports. The route reads published
+department reports from the same atomic store as the workspace reports feed.
+Legacy reports have no figure points.
 
 ## Dossier links and retired parent fields
 

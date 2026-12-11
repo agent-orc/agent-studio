@@ -54,7 +54,7 @@ export function isRouteSegment(segment: string): boolean {
   return segment.startsWith('/');
 }
 
-const ROUTE_QUERY_KEYS = new Set(['view', 'level', 'overlay', 'env', 'focus', 'page', 'folder', 'host', 'link', 'node', 'workspace', 'issue', 'dossier', 'board']);
+const ROUTE_QUERY_KEYS = new Set(['view', 'level', 'overlay', 'env', 'focus', 'page', 'folder', 'host', 'link', 'node', 'workspace', 'issue', 'report', 'dossier', 'board']);
 
 function routeParts(segments: readonly string[]): { route: string; start: number; end: number } | null {
   const start = segments.findIndex(isRouteSegment);

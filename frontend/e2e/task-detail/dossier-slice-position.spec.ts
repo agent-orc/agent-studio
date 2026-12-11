@@ -11,7 +11,7 @@ import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
  * `dossier` provenance and the `dependsOn` edges concept promotion writes:
  * slice 2 depends on slice 1, slice 3 on slices 1 and 2. Only the Dossier
  * catalogue is mocked, because the stack's repository carries no Dossier.
- * The board card and the detail view show `Slice n of m · Dossier NOTE-W4` as
+ * The board card and the detail view show `Planned card n of m · Dossier NOTE-W4` as
  * a link into the Dossier view, the detail view lists the predecessor under
  * Depends on, and the Dossier board lists the slices in slice order although
  * the newest card was created first.
@@ -108,7 +108,7 @@ test.describe.serial('Dossier slice position (AGT-3702)', () => {
     }
   });
 
-  test('the board card names the slice position and links into the Dossier', async ({ page }) => {
+  test('the board chip names the planned card and highlights the Dossier', async ({ page }) => {
     await routeCatalogue(page);
     await page.goto(projectBoardUrl(watchPath.name));
     await dismissDevErrorDialog(page);
@@ -116,8 +116,10 @@ test.describe.serial('Dossier slice position (AGT-3702)', () => {
     const card = page.getByTestId('task-card').filter({ hasText: slices[1].title }).first();
     await expect(card).toBeVisible({ timeout: 15_000 });
     const link = card.getByTestId('task-card-dossier-link');
-    await expect(link).toHaveText(`Slice 2 of 3 · Dossier ${DOSSIER_KEY}`);
-    await expect(link).toHaveAttribute('href', /\/workbenches\/sliced-flow$/);
+    await expect(link).toHaveText(`Planned card 2 of 3 · Dossier ${DOSSIER_KEY}`);
+    await link.click();
+    await expect(link).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('board-document-summary')).toContainText('3 cards here');
 
     await expectNoAppError(page);
     for (const theme of ['light', 'dark'] as const) {
@@ -131,7 +133,7 @@ test.describe.serial('Dossier slice position (AGT-3702)', () => {
     await openDetail(page, 1);
 
     const link = page.getByTestId('overview-title-subline').getByTestId('overview-title-dossier');
-    await expect(link).toHaveText(`Slice 2 of 3 · Dossier ${DOSSIER_KEY}`);
+    await expect(link).toHaveText(`Planned card 2 of 3 · Dossier ${DOSSIER_KEY}`);
     await expect(link).toHaveAttribute('href', /\/workbenches\/sliced-flow$/);
 
     const dependsOn = page.getByTestId('references-row-dependsOn');
@@ -156,7 +158,7 @@ test.describe.serial('Dossier slice position (AGT-3702)', () => {
     await openDetail(page, 2);
 
     const link = page.getByTestId('overview-title-dossier');
-    await expect(link).toHaveText(`Slice 3 of 3 · Dossier ${DOSSIER_KEY}`);
+    await expect(link).toHaveText(`Planned card 3 of 3 · Dossier ${DOSSIER_KEY}`);
     await link.scrollIntoViewIfNeeded();
     const box = await link.boundingBox();
     expect(box).not.toBeNull();
@@ -179,7 +181,7 @@ test.describe.serial('Dossier slice position (AGT-3702)', () => {
     const group = page.locator(`[data-dossier-path="${DOSSIER_PATH}"]`);
     await expect(group.getByRole('heading', { name: 'Sliced flow' })).toBeVisible({ timeout: 15_000 });
     await expect(group.getByTestId('dossier-board-slice')).toHaveText([
-      'Slice 1 of 3', 'Slice 2 of 3', 'Slice 3 of 3',
+      'Planned card 1 of 3', 'Planned card 2 of 3', 'Planned card 3 of 3',
     ]);
     await expect(group.locator('li strong')).toHaveText(slices.map(slice => slice.key));
 

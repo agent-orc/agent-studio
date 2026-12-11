@@ -21,6 +21,8 @@ public static class GitTelemetryAdminEndpoints
         app.MapGet("/api/admin/git-telemetry", (GitStateIndexService indexer, TaskScannerService scanner,
                 GitFactStore factStore) =>
             Results.Ok(BuildSnapshot(indexer, TimeProvider.System, scanner, factStore)));
+        app.MapGet("/api/admin/git-telemetry/maintenance", (GitMaintenanceService maintenance) =>
+            Results.Ok(new { repositories = maintenance.Snapshot() }));
     }
 
     internal static GitTelemetrySnapshot BuildSnapshot(GitStateIndexService indexer, TimeProvider timeProvider,

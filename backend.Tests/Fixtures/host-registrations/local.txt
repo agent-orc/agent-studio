@@ -197,6 +197,7 @@ AgentStudio.Git.GitBranchRetentionService | Singleton | AgentStudio.Git.GitBranc
 AgentStudio.Git.GitCardFactReader | Singleton | AgentStudio.Git.GitCardFactReader
 AgentStudio.Git.GitCleanupService | Singleton | AgentStudio.Git.GitCleanupService
 AgentStudio.Git.GitFactStore | Singleton | AgentStudio.Git.GitFactStore
+AgentStudio.Git.GitMaintenanceService | Singleton | AgentStudio.Git.GitMaintenanceService
 AgentStudio.Git.GitOriginStore | Singleton | AgentStudio.Git.GitOriginStore
 AgentStudio.Git.GitReachabilityIndex | Singleton | AgentStudio.Git.GitReachabilityIndex
 AgentStudio.Git.GitRefLockJanitor | Singleton | AgentStudio.Git.GitRefLockJanitor
@@ -367,6 +368,7 @@ AgentStudio.Orchestrator.OrchestratorTaskPromptContextComposer | Singleton | Age
 AgentStudio.Orchestrator.OrchestratorTurnService | Singleton | AgentStudio.Orchestrator.OrchestratorTurnService
 AgentStudio.Orchestrator.OrchestratorWorkbenchPromptContextComposer | Singleton | AgentStudio.Orchestrator.OrchestratorWorkbenchPromptContextComposer
 AgentStudio.Orchestrator.TaskServerOrchestratorChatPersistence | Singleton | AgentStudio.Orchestrator.TaskServerOrchestratorChatPersistence
+AgentStudio.Personas.DepartmentSources | Singleton | AgentStudio.Personas.DepartmentSources
 AgentStudio.Personas.FleetDiagnosisGrounds | Singleton | AgentStudio.Personas.FleetDiagnosisGrounds
 AgentStudio.Personas.FleetOperatorJournal | Singleton | AgentStudio.Personas.FleetOperatorJournal
 AgentStudio.Personas.FleetOperatorScope | Singleton | AgentStudio.Personas.FleetOperatorScope
@@ -394,6 +396,7 @@ AgentStudio.Personas.PersonaActivationStore | Singleton | AgentStudio.Personas.P
 AgentStudio.Personas.PersonaCatalogue | Singleton | factory -> AgentStudio.Personas.PersonaCatalogue
 AgentStudio.Personas.PersonaGoalDecisionStore | Singleton | AgentStudio.Personas.PersonaGoalDecisionStore
 AgentStudio.Personas.PersonaGoals | Singleton | AgentStudio.Personas.PersonaGoals
+AgentStudio.Personas.PersonaHistory | Singleton | AgentStudio.Personas.PersonaHistory
 AgentStudio.Personas.PersonaItemStore | Singleton | AgentStudio.Personas.PersonaItemStore
 AgentStudio.Personas.PersonaManagerService | Singleton | AgentStudio.Personas.PersonaManagerService
 AgentStudio.Personas.PersonaNotesService | Singleton | AgentStudio.Personas.PersonaNotesService
@@ -1034,6 +1037,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Integration.RuntimeCompatibilityStartupCheck
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Git.GitInventoryRefreshHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Git.GitStateIndexService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Git.GitMaintenanceService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.QualityStudio.QualityStudioRegistrationReconciler
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.QualityStudio.QualityStudioRevokeOutbox
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.QualityStudio.QualityChangeReviewOutbox

@@ -22,7 +22,7 @@ namespace AgentStudio.Git;
 ///   process can hold (AGT-3409).</item>
 /// </list>
 /// A caller that must own the <see cref="Process"/> itself (line streaming)
-/// opens a <see cref="Begin"/> span around its own start instead.
+/// opens a <see cref="BeginIfGit"/> span around its own start instead.
 /// <c>GitProcessBoundaryGuardTests</c> rejects any other Git start.
 /// </summary>
 internal static class GitProcessBoundary
@@ -78,7 +78,8 @@ internal static class GitProcessBoundary
         string? stdin,
         TimeSpan timeout,
         CancellationToken cancellationToken,
-        Func<ProcessStartInfo, Process?>? startProcess = null)
+        Func<ProcessStartInfo, Process?>? startProcess = null,
+        bool lowPriority = false)
     {
         var started = DateTime.UtcNow;
         GitProcessResult result;
@@ -86,7 +87,7 @@ internal static class GitProcessBoundary
         using (await GitProcessBudget.AcquireAsync().ConfigureAwait(false))
         using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, GitProcessBudget.Token))
         {
-            result = await GitNetworkProcessRunner.RunAsync(startInfo, stdin, timeout, linked.Token, startProcess)
+            result = await GitNetworkProcessRunner.RunAsync(startInfo, stdin, timeout, linked.Token, startProcess, lowPriority)
                 .ConfigureAwait(false);
             span.Complete(result.ExitCode, result.FailureKind, result.StandardError);
         }
@@ -142,13 +143,18 @@ internal static class GitProcessBoundary
     }
 
     /// <summary>
-    /// Opens a span for a Git process the caller starts itself. The span hardens
+    /// Opens a span if the caller is about to start a Git executable. The span hardens
     /// <paramref name="startInfo"/>, applies the read-request guard, registers the
     /// child and records telemetry on <see cref="GitProcessSpan.Complete"/> or
     /// dispose. Start the process only after this returns.
     /// </summary>
-    internal static GitProcessSpan Begin(ProcessStartInfo startInfo)
+    internal static GitProcessSpan? BeginIfGit(ProcessStartInfo startInfo)
     {
+        var executable = Path.GetFileName(startInfo.FileName);
+        if (!string.Equals(executable, "git", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(executable, "git.exe", StringComparison.OrdinalIgnoreCase))
+            return null;
+
         HostGitProcessHardening.Apply(startInfo);
         return Open(startInfo);
     }

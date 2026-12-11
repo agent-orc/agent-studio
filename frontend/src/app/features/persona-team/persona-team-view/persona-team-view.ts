@@ -1,3 +1,4 @@
+import { RelatedLayoutComponent } from '../../focus-graph/related-layout/related-layout';
 import { DatePipe, DecimalPipe, KeyValuePipe, NgTemplateOutlet } from '@angular/common';
 import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -13,7 +14,7 @@ import { stepUpErrorCode, stepUpMessage } from '../../../services/step-up-error'
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { OrchestratorPanelStateService } from '../../orchestrator/state/orchestrator-panel-state.service';
-import { PersonaAttributes, PersonaBudget, PersonaEntry, PersonaInstance, PersonaItem, PersonaReport, PersonaReportRating, PersonaSheet, type PersonaStatsWindow, type SteeringActivationPreview, belongsToPersona, isOpenPersonaItem, personaCards, poolTotals } from './persona-team.model';
+import { PersonaAttributes, PersonaBudget, PersonaEntry, PersonaInstance, PersonaItem, PersonaReport, PersonaReportRating, PersonaSheet, type PersonaStatsWindow, type SteeringActivationPreview, belongsToPersona, isOpenPersonaItem, personaCards, personaWakeLabels, poolTotals } from './persona-team.model';
 import { GuardianReviewComponent } from '../guardian-review/guardian-review';
 import { DispatchReviewComponent } from '../dispatch-review/dispatch-review';
 import { dispatchRoute } from '../dispatch-review/dispatch-review.model';
@@ -24,6 +25,7 @@ import { PersonaReportCardComponent } from '../persona-report-card/persona-repor
 import { AgentRoleCatalogueComponent } from '../agent-role-catalogue/agent-role-catalogue';
 import { WeeklyIssueViewComponent } from '../weekly-issue-view/weekly-issue-view';
 import { PersonaMemoryComponent } from '../persona-memory/persona-memory';
+import { DepartmentsViewComponent } from '../departments-view/departments-view';
 import { PersonaInstructionsComponent } from '../persona-instructions/persona-instructions';
 
 interface PersonaStatsContext {
@@ -40,9 +42,10 @@ export class PersonaStatsTemplateDirective {
 }
 
 @Component({ selector: 'app-persona-team-view', standalone: true,
-  imports: [AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent, PersonaReportContentComponent, AgentRoleCatalogueComponent, PersonaInstructionsComponent, GoalsViewComponent, PersonaMemoryComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
+  imports: [RelatedLayoutComponent, AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent, PersonaReportContentComponent, AgentRoleCatalogueComponent, PersonaInstructionsComponent, GoalsViewComponent, PersonaMemoryComponent, DepartmentsViewComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class PersonaTeamViewComponent {
+  readonly departments = computed(() => this.personaId() === 'departments');
   readonly dispatchRoute = dispatchRoute;
   readonly goalsRoute = goalsRoute;
   readonly goalsProject = computed(() => goalsProjectOf(this.personaId()));
@@ -54,6 +57,7 @@ export class PersonaTeamViewComponent {
   });
   readonly selectedWorkspaces = computed(() => this.workspaces().filter(w => w.id === this.workspaceId()));
   readonly personaId = input<string | null>(null);
+  readonly reportId = input<string>();
   readonly goalKey = input<string | null>(null);
   readonly requestedWorkspaceId = input<string>();
   readonly issueId = input<string>();
@@ -83,7 +87,7 @@ export class PersonaTeamViewComponent {
   readonly reportRatings = signal<PersonaReportRating[]>([]);
   readonly budget = signal<PersonaBudget | null>(null);
   readonly sheet = signal<PersonaSheet | null>(null);
-  readonly wakeLabels = { 'base-rhythm': 'Base rhythm', 'self-set': 'Self-set', alarm: 'Alarm' };
+  readonly wakeLabels = personaWakeLabels;
   readonly editedAttributes = signal<PersonaAttributes | null>(null);
   readonly memoryEndpoint = computed(() => {
     const id = this.current()?.activation?.instanceId;
@@ -115,6 +119,7 @@ export class PersonaTeamViewComponent {
   readonly guardianProjects = computed(() => this.workspaces().find(w => w.id === this.workspaceId())?.projects ?? []);
   readonly current = computed(() => this.entries().find(entry => entry.id === this.personaId() || entry.activation?.instanceId === this.personaId()) ?? null);
   readonly pageTitle = computed(() => {
+    if (this.departments()) return 'Departments';
     if (this.personaId() === 'line-guardian') return 'Line guardian';
     if (this.dispatchProject()) return 'Dispatch review';
     if (this.goalsProject()) return 'Goals';
@@ -146,7 +151,13 @@ export class PersonaTeamViewComponent {
         ?? cards[0].entry.activation?.descriptor?.title ?? this.roleLabel(role),
     }));
   });
+  readonly relationProjects = computed(() => {
+    const place = this.current()?.activation?.place;
+    return this.guardianProjects().filter(project => !project.archived
+      && (place?.kind !== 'project' || project.id === place.id)).map(project => project.displayName);
+  });
   constructor() {
+    effect(() => { if (this.reportId()) this.tab.set('reports'); });
     effect(() => {
       const workspaces = this.workspaces();
       const requested = this.requestedWorkspaceId();
@@ -155,13 +166,13 @@ export class PersonaTeamViewComponent {
       this.workspaceId.set(workspaces.some(entry => entry.id === workspace) ? workspace : fallback);
     });
     effect(onCleanup => {
-      if (this.workspaceId() && !this.installationRole() && this.personaId() !== 'magazine') {
+      if (this.workspaceId() && !this.installationRole() && !this.departments() && this.personaId() !== 'magazine') {
         const request = untracked(() => this.load());
         onCleanup(() => request?.unsubscribe());
       }
     });
     effect(() => { const id = this.personaId(); const workspace = this.workspaceId(); this.sheet.set(null);
-      if (id && workspace && !this.installationRole() && id !== 'magazine' && id !== 'line-guardian' && !id.startsWith('dispatch:') && !id.startsWith('goals:')) this.loadSheet(workspace, id); });
+      if (id && workspace && !this.installationRole() && !this.departments() && id !== 'magazine' && id !== 'line-guardian' && !id.startsWith('dispatch:') && !id.startsWith('goals:')) this.loadSheet(workspace, id); });
     effect(() => { const active = this.current()?.activation;
       this.editedAttributes.set(active ? structuredClone(active.attributes) : null); });
   }
@@ -296,6 +307,8 @@ export class PersonaTeamViewComponent {
     const start = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
     this.tabs.open({ kind: 'magazine', scope: `workspace:${this.workspaceId()}`, slug: `operator-night-${start}`, label: 'Operator brief' });
   }
+  openDepartments(): void { this.tabs.open({ kind: 'team', personaId: 'departments' }); }
+
   open(id: string | null): void { this.tabs.open({ kind: 'team', personaId: id, workspaceId: this.workspaceId() }); this.tab.set('feed'); }
   async action(path: string, key: string, rollback?: () => void): Promise<void> {
     if (!this.workspaceId()) return;

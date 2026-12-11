@@ -433,8 +433,12 @@
       }
     },
     {
-      "comment": "Environment surfaces enforce spacing and type tokens.",
-      "files": ["src/app/features/remote-hosts/**/*.scss"],
+      "comment": "Environment and Departments surfaces enforce spacing and type tokens.",
+      "files": [
+        "src/app/features/remote-hosts/**/*.scss",
+        "src/app/features/persona-team/departments-view/departments-view.scss",
+        "src/app/features/persona-team/department-series/department-series.scss"
+      ],
       "rules": {
         "declaration-property-value-allowed-list": {
           "font-size": ["/^var\\(--studio-font-size-(sm|md|lg|xl|2xl)\\)$/"]

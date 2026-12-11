@@ -37,7 +37,7 @@ public sealed partial class PersonaEndpointsTests
         var choices = await client.GetFromJsonAsync<WorkspaceListItem[]>("/api/workspaces");
         Assert.Equal(workspace.Id, Assert.Single(choices!, row => row.IsDefault).Id);
         var list = await client.GetFromJsonAsync<PersonaListResponse>(path);
-        Assert.Equal(20, list!.Personas.Count);
+        Assert.Equal(22, list!.Personas.Count);
         Assert.Null(Assert.Single(list.Personas, row => row.Id == role).Activation);
         Assert.Empty((await client.GetFromJsonAsync<PersonaReportRecordV1[]>($"{path}/reports"))!);
         using (var original = await client.PostAsJsonAsync($"{path}/{role}/activate", new { }))

@@ -6,6 +6,7 @@
 /api/admin/board-source	free	-	-	-
 /api/admin/config/orchestrator	free	-	-	-
 /api/admin/git-telemetry	free	-	-	-
+/api/admin/git-telemetry/maintenance	free	-	-	-
 /api/admin/instructions/	reachable	measured-zero	-	-
 /api/admin/instructions/detail	reachable	measured-zero	-	-
 /api/admin/instructions/personas/{personaId}	reachable	measured-zero	-	-
@@ -97,6 +98,7 @@
 /api/devtools/e2e-jobs	free	-	-	-
 /api/devtools/fixtures/scan	free	-	-	-
 /api/devtools/update-stable/stream	free	-	-	-
+/api/diagnostics/api-latency	free	-	-	-
 /api/diagnostics/api-memory	free	-	-	-
 /api/diagnostics/api-stalls	free	-	-	-
 /api/diagnostics/last-crash	free	-	-	-
@@ -602,12 +604,14 @@
 /api/workspaces/{id}/personas/decks	free	-	-	-
 /api/workspaces/{id}/personas/decks/{deckId}	free	-	-	-
 /api/workspaces/{id}/personas/decks/{deckId}/export	free	-	-	-
+/api/workspaces/{id}/personas/departments	free	-	-	-
 /api/workspaces/{id}/personas/instances/	free	-	-	-
 /api/workspaces/{id}/personas/instances/{instanceId}	free	-	-	-
 /api/workspaces/{id}/personas/instances/{instanceId}/decisions	free	-	-	-
 /api/workspaces/{id}/personas/instances/{instanceId}/log	free	-	-	-
 /api/workspaces/{id}/personas/instances/{instanceId}/log/verify	free	-	-	-
 /api/workspaces/{id}/personas/instances/{instanceId}/notes	free	-	-	-
+/api/workspaces/{id}/personas/instances/{instanceId}/series	free	-	-	-
 /api/workspaces/{id}/personas/items	free	-	-	-
 /api/workspaces/{id}/personas/items/{itemId}	free	-	-	-
 /api/workspaces/{id}/personas/manager-actions	free	-	-	-
