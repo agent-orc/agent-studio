@@ -1,6 +1,6 @@
 using System.Text.Json;
 using AgentStudio.Pipeline;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Registry;
 using AgentStudio.Review;
 using AgentStudio.Runner;
@@ -92,7 +92,7 @@ internal sealed partial class DecisionDeskReadModel(
             ? detail : null;
     }
 
-    // Called only for a live installation persona with the Owner-granted observation duty.
+    // Called only for a live installation team member with the Owner-granted observation duty.
     internal async Task<InstallationDecisions> ReadInstallationAsync(DateTime now,
         InstallationDecisions? previous, IReadOnlySet<string> reminded, CancellationToken ct)
     {

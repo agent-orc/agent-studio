@@ -1,33 +1,33 @@
 // Shell of the prototype: filters with their state in the URL, cross-filter,
-// persona assessments as validated view specifications, the virtualised card
+// team member assessments as validated view specifications, the virtualised card
 // list, and the two lazy chunks (2D charts, 3D view). No chart code is imported
 // statically: the shell is what the Studio's initial bundle would carry.
 import { synth, installation, aggregate, landscape, ENVS, GROUPS, OUTCOME_LABEL, STAGE_LABEL, DAY } from './data.js';
 import { readTheme } from './theme.js';
 import { validate, factsOf } from './spec.js';
-import { PERSONAS, specsFor } from './assess.js';
+import { TEAM_MEMBERS, specsFor } from './assess.js';
 
 const $ = (s, r = document) => r.querySelector(s), stage = $('#dd'), el = (tag, cls, text, parent) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; if (parent) parent.appendChild(n); return n; };
 const KEYS = { group: 'g', project: 'p', env: 'e', tenant: 't', outcome: 'o', stage: 's' };
-const state = { group: -1, project: -1, env: -1, tenant: -1, outcome: -1, stage: -1, days: 90, from: null, to: null, persona: 'facts', set: 'large', split: false, view3d: false, theme: 'auto', table: false };
+const state = { group: -1, project: -1, env: -1, tenant: -1, outcome: -1, stage: -1, days: 90, from: null, to: null, teamMember: 'facts', set: 'large', split: false, view3d: false, theme: 'auto', table: false };
 let ds, vm, charts, view3d, specs, spec, problems = [], perf = { first: null, all: null, filter: [] };
 const fmt = (v, d) => (v == null ? 'n/a' : v.toLocaleString('en-GB', { maximumFractionDigits: d, minimumFractionDigits: d }));
 const day = t => new Date(t * 1000).toISOString().slice(0, 10);
 
-// ---- URL state: every filter, the persona and the 3D switch survive a reload and a pasted link
+// ---- URL state: every filter, the team member and the 3D switch survive a reload and a pasted link
 function readUrl() {
   const q = new URLSearchParams((location.hash || '').slice(1));
   for (const k in KEYS) if (q.has(KEYS[k])) state[k] = +q.get(KEYS[k]);
   if (q.has('d')) state.days = +q.get('d') || 90;
   if (q.has('from')) { state.from = Date.parse(q.get('from')) / 1000; state.to = Date.parse(q.get('to')) / 1000 + DAY; }
-  for (const k of ['persona', 'set', 'theme']) if (q.has(k)) state[k] = q.get(k);
+  for (const k of ['team-member', 'set', 'theme']) if (q.has(k)) state[k] = q.get(k);
   state.split = q.has('split'); state.view3d = q.has('v3d'); state.table = q.has('table');
 }
 function writeUrl() {
   const q = new URLSearchParams();
   for (const k in KEYS) if (state[k] >= 0) q.set(KEYS[k], state[k]);
   if (state.from) { q.set('from', day(state.from)); q.set('to', day(state.to - DAY)); } else if (state.days !== 90) q.set('d', state.days);
-  for (const [k, d] of [['persona', 'facts'], ['set', 'large'], ['theme', 'auto']]) if (state[k] !== d) q.set(k, state[k]);
+  for (const [k, d] of [['team-member', 'facts'], ['set', 'large'], ['theme', 'auto']]) if (state[k] !== d) q.set(k, state[k]);
   if (state.split) q.set('split', 1); if (state.view3d) q.set('v3d', 1); if (state.table) q.set('table', 1);
   const hash = '#' + q.toString();
   try { history.replaceState(null, '', hash); } catch { /* the Dossier viewer's sandbox has no history */ }
@@ -49,7 +49,7 @@ function fillControls() {
   for (const b of stage.querySelectorAll('[data-days]')) b.setAttribute('aria-pressed', String(!state.from && +b.dataset.days === state.days));
   for (const b of stage.querySelectorAll('[data-set]')) b.setAttribute('aria-pressed', String(b.dataset.set === state.set));
   for (const b of stage.querySelectorAll('[data-theme]')) b.setAttribute('aria-pressed', String(b.dataset.theme === state.theme));
-  for (const b of stage.querySelectorAll('[data-persona]')) b.setAttribute('aria-pressed', String(b.dataset.persona === state.persona));
+  for (const b of stage.querySelectorAll('[data-team-member]')) b.setAttribute('aria-pressed', String(b.dataset.teamMember === state.teamMember));
   $('#f-split').setAttribute('aria-pressed', String(state.split)); $('#t-table').setAttribute('aria-pressed', String(state.table));
   const chips = $('#dd-chips'); chips.replaceChildren();
   const chip = (text, clear) => { const b = el('button', 'dd-chip', text + ' ×', chips); b.type = 'button'; b.setAttribute('aria-label', 'Remove filter ' + text); b.addEventListener('click', () => { clear(); change(); }); };
@@ -117,17 +117,17 @@ function marks() {
   return out;
 }
 function drawAssessment() {
-  const raw = state.persona === 'facts' ? null : specs[state.persona]; spec = null; problems = [];
+  const raw = state.teamMember === 'facts' ? null : specs[state.teamMember]; spec = null; problems = [];
   if (raw) { const r = validate(raw, factsOf(ds)); if (r.ok) spec = raw; else problems = r.errors; }
   const box = $('#dd-assess'); box.replaceChildren(); box.dataset.state = spec ? 'ok' : raw ? 'rejected' : 'facts';
-  if (!raw) el('p', 'dd-note', 'Facts only: every mark below comes from the deploy records, the structure facts and the backup overview. Pick a persona to see its assessment on top.', box);
+  if (!raw) el('p', 'dd-note', 'Facts only: every mark below comes from the deploy records, the structure facts and the backup overview. Pick a team member to see its assessment on top.', box);
   else if (!spec) {
     el('h3', '', 'Assessment rejected, showing facts only', box); el('p', 'dd-note', 'The specification did not pass validation, so nothing of it is drawn. Reasons:', box);
     const ul = el('ul', '', null, box); problems.slice(0, 6).forEach(p => el('li', '', p, ul));
   } else {
     el('h3', '', spec.headline, box); if (spec.judgement) el('p', '', spec.judgement, box);
     const age = Math.round((ds.asOf - Date.parse(spec.createdAt) / 1000) / 60);
-    el('p', 'dd-prov', `${spec.persona.title} · assessed ${spec.createdAt.slice(0, 16).replace('T', ' ')} UTC, ${age} minutes before these facts · revision ${spec.revision} · model ${spec.model.id} (${spec.model.capabilityClass}) · confidence ${Math.round(spec.confidence * 100)} % · ${spec.tokens ? spec.tokens.input + ' in, ' + spec.tokens.output + ' out tokens' : ''}`, box);
+    el('p', 'dd-prov', `${spec.teamMember.title} · assessed ${spec.createdAt.slice(0, 16).replace('T', ' ')} UTC, ${age} minutes before these facts · revision ${spec.revision} · model ${spec.model.id} (${spec.model.capabilityClass}) · confidence ${Math.round(spec.confidence * 100)} % · ${spec.tokens ? spec.tokens.input + ' in, ' + spec.tokens.output + ' out tokens' : ''}`, box);
     const fu = el('details', '', null, box); el('summary', '', `Facts used (${spec.factsUsed.length})`, fu); const ful = el('ul', '', null, fu); spec.factsUsed.forEach(f => el('li', '', f, ful));
     const ol = el('ol', 'dd-callouts', null, box);
     (spec.annotations || []).forEach(a => { const li = el('li', 'tone-' + a.tone, null, ol); el('b', '', a.title, li); el('span', '', ' ' + a.text, li); if (a.blocks) el('span', 'x', ' Blocks: ' + a.blocks, li); if (a.next) el('span', 'x', ' Next: ' + a.next, li); el('span', 'where', ` (${a.target.view}${a.target.project ? ': ' + a.target.project + ' · ' + a.target.env : a.target.node ? ': ' + a.target.node : a.target.figure ? ': ' + a.target.figure : ''})`, li); });
@@ -138,7 +138,7 @@ function drawAssessment() {
     }
     const det = el('details', '', null, box); el('summary', '', 'Raw specification', det); el('pre', '', JSON.stringify(spec, null, 1), det);
   }
-  // The persona may reorder the views; without one the order is the default.
+  // The team member may reorder the views; without one the order is the default.
   const order = (spec && spec.order && spec.order.views) || ['figures', 'overview', 'flow', 'timeline'];
   for (const s of stage.querySelectorAll('[data-view]')) s.style.order = String(10 + (order.indexOf(s.dataset.view) < 0 ? 9 : order.indexOf(s.dataset.view)));
 }
@@ -197,7 +197,7 @@ for (const id of ['from', 'to']) $('#f-' + id).addEventListener('change', () => 
 stage.addEventListener('click', ev => {
   const b = ev.target.closest('button'); if (!b) return;
   if (b.dataset.days) { state.days = +b.dataset.days; state.from = state.to = null; change(); }
-  else if (b.dataset.persona) { state.persona = b.dataset.persona; change(); }
+  else if (b.dataset.teamMember) { state.teamMember = b.dataset.teamMember; change(); }
   else if (b.dataset.set) { state.set = b.dataset.set; Object.assign(state, { group: -1, project: -1, env: -1, tenant: -1, stage: -1 }); load(); }
   else if (b.dataset.theme) { state.theme = b.dataset.theme; applyTheme(); fillControls(); writeUrl(); }
   else if (b.id === 'f-split') { state.split = !state.split; change(); if (charts) charts.retheme(readTheme(stage)); }

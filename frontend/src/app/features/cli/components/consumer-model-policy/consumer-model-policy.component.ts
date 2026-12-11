@@ -23,7 +23,7 @@ export class ConsumerModelPolicyComponent implements OnInit {
   readonly previews = signal<Record<string, RoutingCostEstimate | null>>({});
   readonly policy = signal<ModelSelectionPolicy | null>(null);
   readonly effectiveRoutes = signal<EffectiveModelSelection[]>([]);
-  readonly personaCategories = signal<string[]>([]);
+  readonly teamMemberCategories = signal<string[]>([]);
   readonly saving = signal<string | null>(null);
   readonly error = signal<string | null>(null);
   readonly rows = computed(() => Object.entries(this.policy()?.consumers ?? {})
@@ -147,7 +147,7 @@ export class ConsumerModelPolicyComponent implements OnInit {
     this.api.getEffectiveModelSelection().subscribe({
       next: (response) => {
         this.effectiveRoutes.set(response.routes);
-        this.personaCategories.set(response.personaCategories ?? []);
+        this.teamMemberCategories.set(response.teamMemberCategories ?? []);
       },
     });
   }

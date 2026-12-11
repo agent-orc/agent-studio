@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Magazine;
@@ -15,7 +15,7 @@ namespace AgentStudio.Magazine;
 public sealed class AcceptedResearchArticlePublisher(
     MagazineStore store, TaskFileHistoryService history, TaskScannerService scanner, TaskStateMachine states,
     LaneMutexRegistry lanes, TaskChangeNotifier notifier, AccessSecurityStore security, ProjectRegistry projects,
-    WorkspaceRegistry workspaces, PersonaCatalogue catalogue, ControlPlaneAuditLog audit,
+    WorkspaceRegistry workspaces, TeamMemberCatalogue catalogue, ControlPlaneAuditLog audit,
     IAtomicJsonFileWriter writer, IConfiguration configuration, TimeProvider clock,
     ILogger<AcceptedResearchArticlePublisher> logger)
 {
@@ -28,6 +28,7 @@ public sealed class AcceptedResearchArticlePublisher(
 
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
+        TypeInfoResolver = TeamMemberDataNames.StorageResolver,
         NumberHandling = JsonNumberHandling.Strict,
     };
     private static readonly UTF8Encoding Utf8 = new(false, true);
@@ -35,9 +36,9 @@ public sealed class AcceptedResearchArticlePublisher(
 
     private sealed record ReviewCheckpoint(string? Subject, string? Digest, string? Error);
     private sealed record ArticleMetadata(
-        string? Title, string? Summary, string? Kind, string? Persona, IReadOnlyList<MagazineSource>? Sources)
+        string? Title, string? Summary, string? Kind, string? TeamMember, IReadOnlyList<MagazineSource>? Sources)
     {
-        public string? PersonaId { get; init; }
+        public string? TeamMemberId { get; init; }
         public string? RoleId { get; init; }
     }
 
@@ -376,17 +377,17 @@ public sealed class AcceptedResearchArticlePublisher(
         if (meta.Summary is null || meta.Sources is null)
             throw Invalid("results/article.json must supply a summary and a sources array.");
         var items = Parse<MagazineEditorialItem[]>(files, "results/items.json");
-        var persona = declaration.PersonaId is { } id ? catalogue.Find(id)?.Descriptor : null;
-        if (declaration.PersonaId is not null && persona is null
+        var teamMember = declaration.TeamMemberId is { } id ? catalogue.Find(id)?.Descriptor : null;
+        if (declaration.TeamMemberId is not null && teamMember is null
             || declaration.RoleId is { } role && catalogue.Find(role) is null
-            || meta.PersonaId is not null && meta.PersonaId != declaration.PersonaId
+            || meta.TeamMemberId is not null && meta.TeamMemberId != declaration.TeamMemberId
             || meta.RoleId is not null && meta.RoleId != declaration.RoleId
-            || !string.IsNullOrWhiteSpace(meta.Persona)
-                && (persona is null || (meta.Persona != persona.Id && meta.Persona != persona.Title)))
-            throw Invalid("results/article.json byline conflicts with the declared Magazine persona or role.");
+            || !string.IsNullOrWhiteSpace(meta.TeamMember)
+                && (teamMember is null || (meta.TeamMember != teamMember.Id && meta.TeamMember != teamMember.Title)))
+            throw Invalid("results/article.json byline conflicts with the declared Magazine team member or role.");
 
-        return new(meta.Title, meta.Summary, body, meta.Kind, persona?.Title,
-            [.. meta.Sources, new MagazineSource("card", key)], declaration.PersonaId, declaration.RoleId, items);
+        return new(meta.Title, meta.Summary, body, meta.Kind, teamMember?.Title,
+            [.. meta.Sources, new MagazineSource("card", key)], declaration.TeamMemberId, declaration.RoleId, items);
     }
 
     private static T Parse<T>(IReadOnlyDictionary<string, string> files, string file) where T : class

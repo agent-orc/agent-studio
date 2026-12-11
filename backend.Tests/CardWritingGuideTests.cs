@@ -13,7 +13,7 @@ namespace AgentStudio.Tests;
 
 /// <summary>
 /// The card-writing guide (AGT-4726): one rule block for authoring task
-/// launches, persona and one-shot author prompts and the read endpoint, with an
+/// launches, team member and one-shot author prompts and the read endpoint, with an
 /// optional project addition appended after the platform default.
 /// </summary>
 public sealed class CardWritingGuideTests : IDisposable
@@ -82,7 +82,7 @@ public sealed class CardWritingGuideTests : IDisposable
         Assert.EndsWith("Name the Studio area of every slice.", first.Markdown, StringComparison.Ordinal);
         Assert.NotEqual(platform.Hash, first.Hash);
 
-        WriteAddition("1.1.0", "Name the Studio area and the owning persona of every slice.");
+        WriteAddition("1.1.0", "Name the Studio area and the owning team member of every slice.");
         var second = CardWritingGuide.Read(PromptRuleCatalogue.Default, Repository);
         Assert.Equal("1.0.0+project.1.1.0", second.Version);
         Assert.NotEqual(first.Hash, second.Hash);

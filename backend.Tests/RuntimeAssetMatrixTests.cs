@@ -1,6 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Pipeline;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
@@ -77,22 +77,22 @@ public sealed class RuntimeAssetMatrixTests : IDisposable
     [InlineData(true)]
     public void Catalogue_admission_preserves_installed_authority(bool extended)
     {
-        var installed = new PersonaCatalogue().Find("operations-warden")!;
-        var json = JsonNode.Parse(File.ReadAllText(Path.Combine(_fixtures, "operations-warden.persona.json")))!.AsObject();
-        var original = PersonaDescriptorJson.Parse(json.ToJsonString());
+        var installed = new TeamMemberCatalogue().Find("operations-warden")!;
+        var json = JsonNode.Parse(File.ReadAllText(Path.Combine(_fixtures, "operations-warden.team-member.json")))!.AsObject();
+        var original = TeamMemberDescriptorJson.Parse(json.ToJsonString());
         if (extended)
         {
-            json["requiredCapabilities"] = new JsonArray("persona.operations");
+            json["requiredCapabilities"] = new JsonArray("team-member.operations");
             json["extensions"] = new JsonObject { ["operations"] = new JsonArray("additional.grant") };
         }
-        PersonaCatalogue Read() => new([PersonaDescriptorJson.Parse(json.ToJsonString())]);
+        TeamMemberCatalogue Read() => new([TeamMemberDescriptorJson.Parse(json.ToJsonString())]);
         if (Historical && extended) Assert.Throws<JsonException>(Read);
         else
         {
             var entry = Read().Find("operations-warden")!;
             Assert.Equal(original.Operations, entry.Descriptor.Operations);
-            Assert.Equal(installed.Digest, new PersonaCatalogue().Find("operations-warden")!.Digest);
-            Assert.Equal(extended, entry.Digest != PersonaDescriptorDigest.Compute(original));
+            Assert.Equal(installed.Digest, new TeamMemberCatalogue().Find("operations-warden")!.Digest);
+            Assert.Equal(extended, entry.Digest != TeamMemberDescriptorDigest.Compute(original));
         }
     }
 

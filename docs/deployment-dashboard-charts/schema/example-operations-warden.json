@@ -2,7 +2,7 @@
  "schemaVersion": "deploy-view-spec/v1",
  "id": "operations-warden-deploy",
  "revision": 4,
- "persona": {
+ "teamMember": {
   "id": "operations-warden",
   "role": "operations",
   "title": "Operations warden"

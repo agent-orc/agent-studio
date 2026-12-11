@@ -7,7 +7,7 @@ public static class ReleaseChangeGroups
 {
     public const string Document = "document";
     public const string Instruction = "instruction";
-    public const string Persona = "persona";
+    public const string TeamMember = "team-member";
 }
 
 /// <summary>
@@ -34,7 +34,7 @@ public static class ReleaseChangeKinds
 /// <summary>
 /// Where the Studio shows a changed path: <c>wiki</c> (a page under docs/, by
 /// its docs-relative path), <c>steering</c> (Agent Docs), <c>prompts</c>,
-/// <c>persona</c> (the persona sheet, by id) or <c>none</c> when the Studio
+/// <c>team member</c> (the team member sheet, by id) or <c>none</c> when the Studio
 /// has no page for it.
 /// </summary>
 public static class ReleaseChangeLinks
@@ -42,22 +42,22 @@ public static class ReleaseChangeLinks
     public const string Wiki = "wiki";
     public const string Steering = "steering";
     public const string Prompts = "prompts";
-    public const string Persona = "persona";
+    public const string TeamMember = "team-member";
     public const string None = "none";
 }
 
 /// <param name="Status"><c>added</c>, <c>changed</c>, <c>removed</c> or <c>renamed</c>.</param>
-/// <param name="Link">One of <see cref="ReleaseChangeLinks"/>; <see cref="LinkTarget"/> is the wiki path or persona id.</param>
+/// <param name="Link">One of <see cref="ReleaseChangeLinks"/>; <see cref="LinkTarget"/> is the wiki path or team member id.</param>
 public sealed record ReleaseChangedPath(string Group, string Kind, string Path, string Status, string? OldPath,
     string Link, string? LinkTarget);
 
-/// <summary>Sorts the paths of a release diff into documents, instructions and personas. Pure.</summary>
+/// <summary>Sorts the paths of a release diff into documents, instructions and team members. Pure.</summary>
 public static class ReleaseChangeClassifier
 {
     /// <summary>The pathspecs a release diff reads; everything else is product code.</summary>
     public static readonly IReadOnlyList<string> Pathspecs =
     [
-        "docs", "prompts", ".agents/skills", "agent-rules", "backend/Policies/personas",
+        "docs", "prompts", ".agents/skills", "agent-rules", "backend/Policies/team-members",
         "backend/Policies/prompt-rules", ".agent-studio/prompt-rules", ".github/copilot-instructions.md",
         ":(glob)**/AGENTS.md", ":(glob)**/CLAUDE.md", ":(glob)**/GEMINI.md",
     ];
@@ -69,8 +69,8 @@ public static class ReleaseChangeClassifier
 
     private static readonly HashSet<string> PageExtensions = new(StringComparer.OrdinalIgnoreCase) { ".md", ".html", ".htm" };
 
-    private const string PersonaFolder = "backend/Policies/personas/";
-    public const string PersonaSuffix = ".persona.json";
+    private const string TeamMemberFolder = "backend/Policies/team-members/";
+    public const string TeamMemberSuffix = ".team-member.json";
     private const string RoleSuffix = ".role.v1.json";
 
     /// <summary>The page entry for one diff line, or null for a path the page does not list (assets, sidecars, locks).</summary>
@@ -81,13 +81,13 @@ public static class ReleaseChangeClassifier
         var name = System.IO.Path.GetFileName(path);
         var extension = System.IO.Path.GetExtension(path);
 
-        if (path.StartsWith(PersonaFolder, StringComparison.Ordinal) && !path[PersonaFolder.Length..].Contains('/'))
+        if (path.StartsWith(TeamMemberFolder, StringComparison.Ordinal) && !path[TeamMemberFolder.Length..].Contains('/'))
         {
-            if (name.EndsWith(PersonaSuffix, StringComparison.Ordinal))
+            if (name.EndsWith(TeamMemberSuffix, StringComparison.Ordinal))
             {
-                var id = name[..^PersonaSuffix.Length];
-                return new(ReleaseChangeGroups.Persona, ReleaseChangeGroups.Persona, path, status, change.OldPath,
-                    ReleaseChangeLinks.Persona, id);
+                var id = name[..^TeamMemberSuffix.Length];
+                return new(ReleaseChangeGroups.TeamMember, ReleaseChangeGroups.TeamMember, path, status, change.OldPath,
+                    ReleaseChangeLinks.TeamMember, id);
             }
             if (name.EndsWith(RoleSuffix, StringComparison.Ordinal))
                 return Instruction(ReleaseChangeKinds.Charter, ReleaseChangeLinks.None);

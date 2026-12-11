@@ -188,14 +188,14 @@ It holds consumer-class primary and ordered fallback routes, cap values, the
 cost-guard factor, and hysteresis parameters. `GET /api/model-selection/policy`
 returns the policy and the one-time migration count. The CLI Management editor
 updates one consumer row with `PUT /api/model-selection/policy/consumers/{consumer}`.
-On the first read of a stored policy, Studio adds the `persona` consumer if
+On the first read of a stored policy, Studio adds the `teamMember` consumer if
 missing. That write preserves saved consumers, compatibility profiles, migration
-counts and project routes. The `persona` consumer uses a Token Economy category.
+counts and project routes. The `teamMember` consumer uses a Token Economy category.
 An activation override takes precedence over its descriptor category and the
 workspace default. Studio selects a model at the descriptor's thinking level,
 using fresh host acceptance and provider quota at assignment and again at claim.
 New runners include their instance ID in the claim. See the
-[persona category routing contract](../contracts/model-selection-api.md#persona-category-routing)
+[team member category routing contract](../contracts/model-selection-api.md#team-member-category-routing)
 for the selection order, configuration and routing evidence.
 
 `ProjectSettings.ModelSelectionOverrides` can replace the route for a consumer,
@@ -222,12 +222,12 @@ instead. `fallbacks` in a consumer policy is either `"catalogue"` or an
 ordered array of policy routes. A consumer can use `route: "qualification"`
 instead of a fixed `primary`. Consumer keys include `coding`, `review-aspect`,
 `review-deep`, `review-grade`, `concept-fit`, `chat`, `one-shot`,
-`merge-resolver`, `persona`, and `card-creation`.
+`merge-resolver`, `teamMember`, and `card-creation`.
 
 | Method and route | Request | Successful response and effect |
 |---|---|---|
 | `GET /api/model-selection/policy` | None. | The full `ModelSelectionPolicy`: `version`, `consumers`, `caps`, `costGuardFactor`, `hysteresis`, `modelFallbacks`, `legacyProfiles`, `migration`, and `providerPreference` when one is set. The first read creates the file and performs the one-time migration. `migration` contains `inheritedSteps`, `explicitSteps`, `projects`, and `applied`. |
-| `PUT /api/model-selection/policy/consumers/{consumer}` | One complete `ConsumerModelPolicy` with optional `primary`, `route`, `fallbacks`, `sameClassOnly`, `stickyWithinCard`, and per-consumer `costGuardFactor`. The `persona` consumer takes a [category](../contracts/model-selection-api.md#persona-category-routing). | The full updated policy. The consumer must exist; route CLI ids must be valid and a supplied cost factor must be positive. |
+| `PUT /api/model-selection/policy/consumers/{consumer}` | One complete `ConsumerModelPolicy` with optional `primary`, `route`, `fallbacks`, `sameClassOnly`, `stickyWithinCard`, and per-consumer `costGuardFactor`. The `teamMember` consumer takes a [category](../contracts/model-selection-api.md#team-member-category-routing). | The full updated policy. The consumer must exist; route CLI ids must be valid and a supplied cost factor must be positive. |
 | `GET /api/model-selection/effective?project={projectName}&pipelineType={pipelineType}` | Both query parameters are optional; `pipelineType` must be valid when supplied. | `{ "project": ..., "pipelineType": ..., "routes": [...] }`. Each route has `consumer`, nullable `stepId`, `configured`, nullable `effective`, `rule`, and nullable `reason`. `configured` and `effective` use `cliType`, `model`, and `thinkingLevel`; a null `effective` means admission would wait. The preview does not launch a model. |
 | `GET /api/model-selection/active` | None. | `ModelSelectionEvent[]` lists open switch and unexpired health entries. A `returned` event with `closesId` removes the matching switch from this projection. |
 | `GET /api/model-selection/events` | Optional `provider`, `project`, `consumer`, `rule`, model `from` and `to`, `taskKey`, `eventId`, ISO timestamps `since` and `until`, and page `cursor`. | `{ "events": [...], "nextCursor": ... }`, newest first. The CLI Management view keeps its provider, project, consumer, rule, period, card, and event filters in the URL query. A card timeline receipt links to the view using `msCard` and `msEvent`; an event link ignores the default period so older receipts remain reachable. |

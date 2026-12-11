@@ -146,38 +146,38 @@ from the Studio that refused publication. The runtime asset contract describes
 the permission, response fields and catalog match rules.
 [Operator catalog diagnostics](runtime-assets.md#operator-catalog-diagnostics)
 
-### List and change workspace personas
+### List and change workspace team members
 
 `GET /api/workspaces` returns workspace rows with `id` and `isDefault`.
-`GET /api/workspaces/{id}/personas` returns `workspaceId` and `personas`.
+`GET /api/workspaces/{id}/team-members` returns `workspaceId` and `teamMembers`.
 Each entry includes `id`, `title`, the catalogue or custom `descriptor` and
 its optional `activation`. Read effective state, autonomy and weekly tokens
 from `activation.state`, `activation.attributes.autonomy` and
 `activation.allowance.tokensPerWeek`. With no activation, use `inactive`,
 `descriptor.attributes.autonomy` and `descriptor.budget.tokensPerWeek`.
-`GET /api/workspaces/{id}/personas/reports` returns report rows. The latest
-`publishedAtUtc` for the matching `personaId` is the last report. These reads
+`GET /api/workspaces/{id}/team-members/reports` returns report rows. The latest
+`publishedAtUtc` for the matching `teamMemberId` is the last report. These reads
 use `workspace.read`.
 
-`POST /api/workspaces/{id}/personas/{personaId}/change-requests` accepts a
+`POST /api/workspaces/{id}/team-members/{teamMemberId}/change-requests` accepts a
 workspace-bound operator token or session with `workspace.operate`. Send an
 `action` of `activate`, `pause`, `resume`, `deactivate` or `attributes`.
 `reason` is optional and limited to 500 characters. For `attributes`, send
 exactly one field in the `attributes` object: `autonomy`, `riskAppetite`,
 `thoroughness`, `signalThreshold` or `focus`. The server validates the
-result with the persona descriptor rules and retains the other overrides.
+result with the team member descriptor rules and retains the other overrides.
 
 For catalogue Steering activation, first read
-`GET /api/workspaces/{id}/personas/steering/operator-activation-preview`
+`GET /api/workspaces/{id}/team-members/steering/operator-activation-preview`
 with `workspace.operate`. Copy the returned `steering` object
 (`projectId`, `area`, `confirmation`) into the activation request. This read
 returns `409 steering-preview-unavailable` without an eligible scope and
-`steering: null` for a custom persona using the Steering ID. A changed scope
+`steering: null` for a custom team member using the Steering ID. A changed scope
 at execution yields `409 steering-preview-required`.
 
 Without `X-Operator-Approval`, a request from an eligible credential returns
 `403 approval-required` with `approvalId`, `link` and the fixed
-`second-factor` level for `persona.change-request`. The Owner sees the path
+`second-factor` level for `team-member.change-request`. The Owner sees the path
 and parameters in Needs you and decides through the existing operator
 approvals surface. To apply, resend the same method, path, query and body
 under the same credential and put the returned `approvalId` in
@@ -221,6 +221,6 @@ An Owner activates `fleet-operator` through the existing Team activation route w
 
 The subscriber uses decision cursor events to read current delivery waits, pressure and quota, and acceptance readiness. It also reconciles at startup, after a gap and once per active minute. Cases freeze the source, observation time, evidence and revision. Stable subject and evidence identities coalesce repeats. The advice detail carries `disposition` as `wait`, `specialist-handoff` or `owner-request`, with the receiving owner and reason. To acknowledge a request, append a review annotation with `annotationType` set to `acknowledgement` and `targetRevision` set to the advice revision. A known actual action linked to that advice also acknowledges the request. The subscriber checks the scoped case journal each active minute, independent of current fact reads, and appends one `owner-reminder` annotation when a request remains unresolved and unacknowledged for 30 minutes.
 
-Scheduled diagnosis uses currently unresolved cases. The UTC schedule allows one five-minute ordinary session per day (6,000 input and 1,000 output tokens) and one 15-minute investigation per week (8,000 input and 2,000 output tokens). The role's weekly ceiling is 60,000 tokens in the existing persona pool. Input includes cached and uncached input. Admission reserves the full envelope before a lease is issued, and an unconfirmed charge keeps the reservation. Card work, a missing meter, pause and stop-all close model admission. Diagnosis produces cited report lines from case evidence. Refused admission leaves a report stub, and the scoped case journal continues to record available facts while the persona is active.
+Scheduled diagnosis uses currently unresolved cases. The UTC schedule allows one five-minute ordinary session per day (6,000 input and 1,000 output tokens) and one 15-minute investigation per week (8,000 input and 2,000 output tokens). The role's weekly ceiling is 60,000 tokens in the existing team member pool. Input includes cached and uncached input. Admission reserves the full envelope before a lease is issued, and an unconfirmed charge keeps the reservation. Card work, a missing meter, pause and stop-all close model admission. Diagnosis produces cited report lines from case evidence. Refused admission leaves a report stub, and the scoped case journal continues to record available facts while the team member is active.
 
 See the [fleet diagnosis runner contract](../domains/runner.md#fleet-operator-diagnosis-leases) for lease negotiation, meter fields and publication recovery.

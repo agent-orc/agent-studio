@@ -52,7 +52,7 @@ export class BriefCheckPanelComponent {
   readonly canRunAnyway = computed(() => this.record()?.status === 'findings'
     && (this.task().state === TaskState.Preparation || this.task().state === TaskState.Ready));
   readonly canDisagree = computed(() => this.canRunAnyway() && this.auth.status()?.user?.role === 'owner'
-    && this.findings().some(finding => !!finding.personaInstanceId));
+    && this.findings().some(finding => !!finding.teamMemberInstanceId));
   readonly canSkip = computed(() => {
     const status = this.record()?.status;
     return (status === 'pending' || status === 'running' || status === 'findings')

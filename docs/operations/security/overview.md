@@ -978,7 +978,7 @@ This supersedes, for operator API tokens and operator agent sessions, the
 parts of the security model that gated routine work: SM-4 standing grants as
 the gate for T1, SM-5 per-request approvals for operations the Owner sets to
 `free` or `click`, and ES-3 terminal login as the only path to an operator
-principal. The SM-4 and SM-5 sections below stay valid for persona
+principal. The SM-4 and SM-5 sections below stay valid for team member
 principals, for the optional terminal session, and for every operation at
 `second-factor`.
 
@@ -1005,8 +1005,8 @@ principals, for the optional terminal session, and for every operation at
   - `second-factor`: opens an approval request; the Owner approves it after a
     fresh step-up (SM-5 below).
 
-  The operation list stays code. Persona and Steering operations are not
-  level-gated; they keep their persona grants.
+  The operation list stays code. Team member and Steering operations are not
+  level-gated; they keep their team member grants.
 - **Defaults** (the Owner can change them):
 
   | Level | Operations |
@@ -1088,7 +1088,7 @@ principals, for the optional terminal session, and for every operation at
 - **Migration.** Existing operator tokens already bind the Operator agent
   role (AGT-3186, OP-1) and need no change. Existing standing grants, the
   terminal session path, and elevated classes keep working until they are
-  removed: grants can still be issued, renewed, and revoked, and persona
+  removed: grants can still be issued, renewed, and revoked, and team member
   principals still need them, but an operator token or session at level
   `free` needs none. Approval records written before the levels are decided
   with a second factor. Note the change in the deploy record of the release
@@ -1100,7 +1100,7 @@ principals, for the optional terminal session, and for every operation at
 > an operator token or operator session, the role and the confirmation level
 > decide; a standing grant no longer gates T1, and T2 waits for the Owner only
 > at `click` or `second-factor`. The tiers stay as the catalogue's risk
-> weight. The rules below still apply to persona principals.
+> weight. The rules below still apply to team member principals.
 
 Every operator session request passes the policy step in
 `AccessSecurityMiddleware` (security model SM-4, decisions SM-D2 option A,
@@ -1190,31 +1190,31 @@ refused before any role binding is read.
   rules, a rule that matches no mapped route, or a typed operation without a
   catalogue entry.
 
-### Persona principals and team stop (PT-2)
+### Team member principals and team stop (PT-2)
 
-Persona principals (PT-2, PT-D10 option B) use the same identity store and
-operator policy step. Each activated persona has an `opa_persona_*` service
-account of origin `persona`, linked to its role descriptor and workspace.
+Team member principals (PT-2, PT-D10 option B) use the same identity store and
+operator policy step. Each activated team member has an `opa_teamMember_*` service
+account of origin `teamMember`, linked to its role descriptor and workspace.
 Activation issues one T1 standing grant for its descriptor operations and
 project scope for seven days; deactivation revokes the grant and every
 occurrence session.
 The platform mints an `oas.*` session for one occurrence id, valid for at most
-30 minutes. Calls must carry the matching `X-Persona-Occurrence-Id`; the actor
-is `persona:<id>/session:<sid>` and `delegatedBy` names the activating Owner.
+30 minutes. Calls must carry the matching `X-TeamMember-Occurrence-Id`; the actor
+is `team member:<id>/session:<sid>` and `delegatedBy` names the activating Owner.
 The catalogue has four T1 publication operations and four T1 manager
 operations. The latter can only enter a manager descriptor's activation
 grant. Card, repository file and log instruction sources are admitted only
 for publication; manager actions reject them. PT-4 and PT-10 own the
 publication and manager handlers, which currently answer 501 after admission.
 
-`POST /api/workspaces/{id}/personas/stop-all` is an Owner action without
-step-up. It disables every persona principal in that workspace, revokes all
+`POST /api/workspaces/{id}/team-members/stop-all` is an Owner action without
+step-up. It disables every team member principal in that workspace, revokes all
 their sessions and grants in one access-state save, marks activations inactive
 while keeping their history, and writes a
-`persona.stop-all` IAM audit entry. `POST .../renew-grants` takes one fresh
-Owner step-up and renews the live grants of every active persona for seven
+`team-member.stop-all` IAM audit entry. `POST .../renew-grants` takes one fresh
+Owner step-up and renews the live grants of every active team member for seven
 days; an expired grant is replaced. The SM-2 End all operator access action
-also disables persona principals and revokes their sessions and grants.
+also disables team member principals and revokes their sessions and grants.
 
 ### Operator kill switch (security model SM-2)
 

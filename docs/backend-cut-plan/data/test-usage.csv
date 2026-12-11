@@ -18,7 +18,7 @@ backend.Tests,Docs,57,3358
 backend.Tests,Persistence,55,296
 backend.Tests,Tokens,52,2025
 backend.Tests,Bus,40,587
-backend.Tests,Personas,36,3539
+backend.Tests,Team members,36,3539
 backend.Tests,TaskAccess,36,228
 backend.Tests,Deploy,31,5284
 backend.Tests,Secrets,24,1792

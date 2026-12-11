@@ -44,7 +44,7 @@ internal sealed record GraphNode(string Id, string Type, string Title, string? K
     string? State = null, string? StateLabel = null, string? Kind = null, string? Owner = null,
     string[]? Areas = null, DateTime? Activity = null, string? Open = null, string? Section = null,
     int Ring = 0, decimal? Value = null, bool Partial = false, int HiddenCards = 0, int? NextPage = null, int? Rank = null, string? Health = null,
-    int? CompletedCards = null, int? TotalCards = null, string? ReportPersona = null, string? PlanGroup = null,
+    int? CompletedCards = null, int? TotalCards = null, string? ReportTeamMember = null, string? PlanGroup = null,
     int? PlannedCards = null, int? OpenDecisions = null, int? AssumedDecisions = null, string? PlannedKey = null)
 {
     internal string? StateScope => Type switch

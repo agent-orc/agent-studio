@@ -16,7 +16,7 @@ namespace AgentStudio.TaskServer;
 /// </summary>
 public sealed partial class TaskServerStore
 {
-    private static readonly JsonSerializerOptions ExtrasJson = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions ExtrasJson = new(JsonSerializerDefaults.Web) { TypeInfoResolver = TeamMemberDataNames.StorageResolver };
 
     /// <summary>
     /// Additive schema for this bundle. Wired into <c>ApplyMigrationsAsync</c>
@@ -95,10 +95,13 @@ public sealed partial class TaskServerStore
             actorId, ct, mode, request.MagazineDeliverable, scope);
     }
 
+    private const string MagazineResourcePrefix = "MagazineCatalogue.";
+    private const string MagazineResourceSuffix = ".team-member";
+
     private static readonly HashSet<string> MagazineCatalogueIds = typeof(TaskServerStore).Assembly.GetManifestResourceNames()
-        .Where(name => name.StartsWith("MagazineCatalogue.", StringComparison.Ordinal)
-                       && name.EndsWith(".persona", StringComparison.Ordinal))
-        .Select(name => name["MagazineCatalogue.".Length..^".persona".Length])
+        .Where(name => name.StartsWith(MagazineResourcePrefix, StringComparison.Ordinal)
+                       && name.EndsWith(MagazineResourceSuffix, StringComparison.Ordinal))
+        .Select(name => name[MagazineResourcePrefix.Length..^MagazineResourceSuffix.Length])
         .ToHashSet(StringComparer.Ordinal);
 
     private static async Task<string> ResolveMagazineScopeAsync(SqliteConnection connection,

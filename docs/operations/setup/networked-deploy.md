@@ -290,10 +290,10 @@ exit statuses](../studio-host-tools.md#release-preflight).
 
 ## Prepare and approve one plan
 
-The operator persona can prepare the request and observe the outcome. The
+The operator team member can prepare the request and observe the outcome. The
 installation operator supplies the human confirmation from the private account
 that holds the deployment SSH access. Keep the manifest, plan, approval, and
-journal outside the persona's write scope.
+journal outside the team member's write scope.
 
 Capture the exact live release identities with the read-only snapshot command.
 
@@ -688,7 +688,7 @@ external build inputs such as package-source and builder configuration files).
 Use the repository-owned build commands and a dedicated mode-0700 directory on
 a local Linux filesystem. Point the backend's `OperatorArtifactRetry:Directory`
 at the same directory under the same trusted account. Keep this directory out of
-persona write access. Name the journal using the lowercase SHA-256 of the UTF-8
+team member write access. Name the journal using the lowercase SHA-256 of the UTF-8
 request ID, followed by `.json`.
 
 The journal offers a retry only after exactly one build returns affirmative

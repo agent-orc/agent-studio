@@ -27,7 +27,7 @@ The product area `security` has no Guide yet.
 
 - **Kind and owner.** The folder rule `areas` in
   [`docs/app/wiki-page-rules.json`](../app/wiki-page-rules.json) gives every page
-  here the kind `guide`; the rule `areas/<area-id>` names the area persona as
+  here the kind `guide`; the rule `areas/<area-id>` names the area team member as
   owner. Each `guide.md.meta.json` sidecar repeats kind and owner and lists
   contributors. The Wiki's kind filter lists the Guides under Guide.
 - **Product state.** The Wiki shows the product state of each Guide with the

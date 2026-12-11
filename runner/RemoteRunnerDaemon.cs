@@ -190,11 +190,11 @@ public sealed class RemoteRunnerDaemon
 
         var inventory = new RunnerProcessInventoryTracker();
         var active = new List<ActiveSlot>();
-        var personas = new PersonaLeaseRunner(_options, _client, _log);
-        var personaSlots = 0;
+        var teamMembers = new TeamMemberLeaseRunner(_options, _client, _log);
+        var teamMemberSlots = 0;
         var recoveredHostWork = _client.UsesHostOrchestrator ? journalAtStartup : [];
         int OccupiedCodingSlots()
-            => active.Count + personaSlots + (_client.UsesHostOrchestrator
+            => active.Count + teamMemberSlots + (_client.UsesHostOrchestrator
                 ? hostJournal.Snapshot().Count(item => item.Phase == "running"
                     && !active.Any(slot => slot.Permit is { } permit && item.Matches(permit)))
                 : 0);
@@ -633,9 +633,9 @@ public sealed class RemoteRunnerDaemon
         while (!shutdown.IsCancellationRequested)
         {
             // Release completed slots at the poll boundary, before choosing
-            // between a persona and the next card.
-            personaSlots = personas.OccupiedSlots;
-            idleWatchdog.RecordActiveSlots(active.Count + personaSlots);
+            // between a team member and the next card.
+            teamMemberSlots = teamMembers.OccupiedSlots;
+            idleWatchdog.RecordActiveSlots(active.Count + teamMemberSlots);
             for (var i = active.Count - 1; i >= 0; i--)
             {
                 if (!active[i].Execution.IsCompleted) continue;
@@ -646,7 +646,7 @@ public sealed class RemoteRunnerDaemon
                     admittedCardKeys.TryRemove(completedKey, out _);
                 active.RemoveAt(i);
             }
-            idleWatchdog.RecordActiveSlots(active.Count + personaSlots);
+            idleWatchdog.RecordActiveSlots(active.Count + teamMemberSlots);
             Volatile.Write(ref codingOccupancy, OccupiedCodingSlots());
 
             try
@@ -671,7 +671,7 @@ public sealed class RemoteRunnerDaemon
                         && item.HoldReason is null && slotsForRedrive.Any(item.Matches))?.Acceptance;
                     active.Add(new ActiveSlot(redrive.TaskKey, redrive.Execution, permit));
                     admittedCardKeys.TryAdd(redrive.TaskKey, 0);
-                    idleWatchdog.RecordActiveSlots(active.Count + personaSlots);
+                    idleWatchdog.RecordActiveSlots(active.Count + teamMemberSlots);
                 }
                 // AGT-4545: a run whose finalization left this host's authority
                 // frees its permit. Pending, held and attached permits stay with
@@ -693,7 +693,7 @@ public sealed class RemoteRunnerDaemon
                 {
                     auxiliaryStop.Cancel();
                     var persisted = state.LoadAll();
-                    var occupied = Math.Max(active.Count, persisted.Count) + personaSlots
+                    var occupied = Math.Max(active.Count, persisted.Count) + teamMemberSlots
                                    + hostJournal.RecoverAcceptedWork().Count + (postMergePoll.IsCompleted ? 0 : 1);
                     if (drain is not null)
                         CodingDrainGuard.Acknowledge(_options.StateDir, drain, occupied);
@@ -858,16 +858,16 @@ public sealed class RemoteRunnerDaemon
                         "claim-resumed",
                         $"Sustained load gate reopened after {loadDecision.SustainedFor.TotalSeconds:0}s closed; load/core {loadDecision.LoadPerCore:0.00} is below {loadGate.Threshold:0.00}."));
                 }
-                // The persona claim owns the free slot before a card can
+                // The team member claim owns the free slot before a card can
                 // claim it or start from an accepted host permit.
-                if (!draining && !loadDecision.Throttle && personaSlots == 0 && personas.CanPoll
+                if (!draining && !loadDecision.Throttle && teamMemberSlots == 0 && teamMembers.CanPoll
                     && CheckCodingCapacity(OccupiedCodingSlots()).Decision.Admitted)
                 {
-                    claimedAny = await claimAcknowledgement.WaitAsync("persona claim",
-                        ct => personas.TryStartAsync(ct, auxiliaryStop.Token));
-                    if (claimedAny) personaSlots = 1;
+                    claimedAny = await claimAcknowledgement.WaitAsync("team member claim",
+                        ct => teamMembers.TryStartAsync(ct, auxiliaryStop.Token));
+                    if (claimedAny) teamMemberSlots = 1;
                     Volatile.Write(ref codingOccupancy, OccupiedCodingSlots());
-                    idleWatchdog.RecordActiveSlots(active.Count + personaSlots);
+                    idleWatchdog.RecordActiveSlots(active.Count + teamMemberSlots);
                 }
                 if (_client.UsesHostOrchestrator)
                 {
@@ -978,7 +978,7 @@ public sealed class RemoteRunnerDaemon
                             Environment.ProcessId, _options.BackendName, _options.TtlSeconds,
                             latestTelemetry,
                             AvailableSlots: 0,
-                            ActiveSlots: active.Count + personaSlots,
+                            ActiveSlots: active.Count + teamMemberSlots,
                             IdempotencyKey: $"load-gate:{_options.RunnerId}:{Guid.NewGuid():N}",
                             ActiveTaskKeys: ActiveTaskKeys(inventorySnapshot, state),
                             Inventory: inventorySnapshot), shutdown);
@@ -1007,7 +1007,7 @@ public sealed class RemoteRunnerDaemon
                         _log($"host permit {acceptance.PermitId} admitted for start, {admission.Reason}");
                         active.Add(StartHostPermit(hostJournal, state, inventory, acceptance, shutdown));
                         Volatile.Write(ref codingOccupancy, OccupiedCodingSlots());
-                        idleWatchdog.RecordActiveSlots(active.Count + personaSlots);
+                        idleWatchdog.RecordActiveSlots(active.Count + teamMemberSlots);
                         continue;
                     }
 
@@ -1023,7 +1023,7 @@ public sealed class RemoteRunnerDaemon
                             Environment.ProcessId, _options.BackendName, _options.TtlSeconds,
                             sample,
                             AvailableSlots: admission.AvailableSlots,
-                            ActiveSlots: active.Count + personaSlots,
+                            ActiveSlots: active.Count + teamMemberSlots,
                             IdempotencyKey: $"claim:{_options.RunnerId}:{Guid.NewGuid():N}",
                             ActiveTaskKeys: activeTaskKeys,
                             Inventory: inventorySnapshot);
@@ -1114,7 +1114,7 @@ public sealed class RemoteRunnerDaemon
                                 claim.ContinuationBaseReason,
                                 claimSubjectId: claim.JobId, physicalGrant: claim.PhysicalGrant)));
                         admittedCardKeys.TryAdd(claim.TaskKey, 0);
-                        idleWatchdog.RecordActiveSlots(active.Count + personaSlots);
+                        idleWatchdog.RecordActiveSlots(active.Count + teamMemberSlots);
                     }
                     finally
                     {
@@ -1178,7 +1178,7 @@ public sealed class RemoteRunnerDaemon
             ("interactive chat poll", interactivePoll),
             ("orchestrator decision poll", decisionPoll),
             ("model-call invocation delivery", invocationPoll),
-            ("persona run", personas.Completion),
+            ("team member run", teamMembers.Completion),
             ("one-shot poll", oneShotPoll),
             ("repository probe", repositoryProbePoll),
             ("Git setup poll", gitSetupPoll),

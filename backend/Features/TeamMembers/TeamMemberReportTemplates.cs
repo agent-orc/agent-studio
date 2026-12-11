@@ -1,0 +1,30 @@
+namespace AgentStudio.TeamMembers;
+
+/// <summary>Fixed report obligations for the starter roles. Anchors name the facts a report must cover, not model scores.</summary>
+public sealed record TeamMemberReportTemplateV1(string Id, IReadOnlyList<string> Anchors,
+    IReadOnlyList<string> SourceKinds);
+
+public static class TeamMemberReportTemplates
+{
+    private static readonly IReadOnlyDictionary<string, TeamMemberReportTemplateV1> Templates =
+        new Dictionary<string, TeamMemberReportTemplateV1>(StringComparer.Ordinal)
+        {
+            [DepartmentReport.Template] = new(DepartmentReport.Template, [], []),
+            ["guardian-v1"] = new("guardian-v1", ["false-blames", "unusable-minutes", "escapes", "isolation-minutes", "repair-cost", "held-wait", "shadow-disagreements"], ["incident-log", "post-merge-receipt", "integration-refusal", "repair-receipt"]),
+            ["steering-v1"] = new("steering-v1", ["build-gates", "coverage"], SteeringPolicy.Role.Value.Evidence),
+            ["dispatcher-v1"] = new("dispatcher-v1", ["cards", "conflicts", "attribution", "holds", "chains", "recuts", "forecast-accuracy", "parallelism", "own-cost"], ["dispatch-decision", "dispatch-wave", "dispatch-conflict"]),
+            ["security-v1"] = new("security-v1", ["code", "dependencies", "permissions", "prompts"], ["watcher-case", "card", "dossier"]),
+            ["reliability-v1"] = new("reliability-v1", ["runs", "batches", "latency", "hosts"], ["watcher-case", "card"]),
+            ["quality-v1"] = new("quality-v1", ["review", "tests", "evidence"], ["watcher-case", "card"]),
+            ["design-v1"] = new("design-v1", ["hard-rules", "themes", "consistency"], ["watcher-case", "card"]),
+            ["product-v1"] = new("product-v1", ["decisions", "roadmap", "backlog"], ["dossier", "card"]),
+            ["cost-v1"] = new("cost-v1", ["quota", "cost-per-card", "team-members"], ["workspace-quota", "card-cost", "team-member-budget"]),
+            ["docs-v1"] = new("docs-v1", ["drift", "links", "index"], ["dossier", "card"]),
+            ["deck-v1"] = new("deck-v1", ["claims", "numbers", "coverage"], ["magazine-issue"]),
+            ["improvement-v1"] = new("improvement-v1", ["delivery-integrity", "review-quality", "capacity-economics", "credentials-operations"], ["watcher-case", "dossier", "card"]),
+            [FleetOperatorPolicy.ReportTemplate] = new(FleetOperatorPolicy.ReportTemplate,
+                ["unresolved-cases", "evidence-gaps", "owner-requests"], ["operator-case"]),
+        };
+
+    public static TeamMemberReportTemplateV1? Find(string id) => Templates.GetValueOrDefault(id);
+}

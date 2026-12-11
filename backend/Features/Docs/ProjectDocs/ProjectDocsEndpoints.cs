@@ -288,8 +288,8 @@ public static class ProjectDocsEndpoints
                 return DocumentStateHttpResult(result);
             });
 
-        // Replace-all write of the owner persona and the contributor personas,
-        // validated against the persona catalogue (Owner decision E8).
+        // Replace-all write of the owner team member and the contributor team members,
+        // validated against the team member catalogue (Owner decision E8).
         app.MapPut("/api/projects/{projectName}/workbenches/{id}/people",
             (string projectName, string id, SetDocumentPeopleRequest body,
                 DocumentStateService states, ProjectDocsService docs) =>

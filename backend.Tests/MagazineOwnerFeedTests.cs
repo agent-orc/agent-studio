@@ -262,7 +262,7 @@ public sealed class MagazineOwnerFeedTests(MagazineEndpointTests.Host host) : IC
 
     private static object Put(string title, string kind, IReadOnlyList<MagazineEditorialItem> items) => new
     {
-        title, summary = "Synthetic report.", body = "## Findings\n", kind, persona = "Editor",
+        title, summary = "Synthetic report.", body = "## Findings\n", kind, teamMember = "Editor",
         sources = new[] { new { kind = "card", @ref = "AGT-0001" } }, items,
     };
 }

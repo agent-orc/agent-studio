@@ -13,11 +13,11 @@ commit and image clears the attention fact.
 
 Studio's installation assignment runner consumes one linked Backlog card at a
 time. Configure the Studio server secret
-`InstallationPersonas__AssignmentOpenAiApiKey` with access to the approved
+`InstallationTeamMembers__AssignmentOpenAiApiKey` with access to the approved
 GPT-6.2 Sol route to enable claims. Without it, linked cards can still receive
 independently produced reports through external completion.
 
-The claim carries the Owner-confirmed research scope, persona project scope,
+The claim carries the Owner-confirmed research scope, team member project scope,
 card identity, and original token and USD limits. The runner sends redacted
 retained facts for the approved area to the Responses API without tools.
 It counts prompt tokens and sets the provider's output limit before dispatch.
@@ -26,7 +26,7 @@ measured usage on reply. An interrupted request with no usage receipt keeps its
 maximum charge reserved. The Assignments API exposes measured and unreconciled
 usage separately.
 
-The runner checks the confirming Owner, admitted persona activation and live
+The runner checks the confirming Owner, admitted team member activation and live
 grant, scope, and linked card before each step and before report publication.
 It checks those conditions once a second during provider work and cancels the
 request when authority is withdrawn. Pausing an assignment stops new claims.
@@ -279,21 +279,21 @@ was available for AGT-4037; explicit operator selection is required to enforce a
 window while the default collects advisory evidence. The setting does not
 rewrite existing explicit `running` or `in-flight` choices.
 
-## Persona occurrences, PT-4
+## Team member occurrences, PT-4
 
 PT-D4, PT-D5 and PT-D8 use the Dossier's recommended option B. The Watcher
 sweep admits an occurrence through PT-3's workspace-week ledger. A runner host
-claims its fenced persona lease, receives a bounded `PersonaGroundsV1` pack and
+claims its fenced team member lease, receives a bounded `TeamMemberGroundsV1` pack and
 runs one read-only digest call. The grounds pack contains only in-scope project
 references, Watcher cases, cards and prior item outcomes; it is capped at
 12,000 input tokens. Completion validates every reference and scope before
 writing a completed or failed receipt. Valid items enter the application-owned
-persona item store, then the Agent Message Bus as `Persona` messages. The
+team member item store, then the Agent Message Bus as `Team member` messages. The
 importance service owns factor scoring, confidence caps, floors and urgency
 history. Admission refusals publish an immutable stub report with coverage,
 budget use and open items plus typed fact floors without a model call. The
 deferred occurrence has one unavailable item with a stable item ID. Each
-retry updates its reason and timestamp in the persona item store. The bus
+retry updates its reason and timestamp in the team member item store. The bus
 publishes the item once. The item collection shows the latest copy for a
 legacy occurrence with duplicate items. Old item IDs remain addressable.
 The stub keeps its own report ID and rating when a later sweep admits the same
@@ -302,9 +302,9 @@ publishes a separate report with its own findings, sources and rating. Pending
 publication resumes on the Watcher sweep or a repeat delivery of the same
 lease. Team Reports shows both records. Only completed reports count toward
 punctuality, and the weekly issue keeps refusal notices in the colophon.
-The persona instance id and role id remain separate in the lease,
+The team member instance id and role id remain separate in the lease,
 receipt, item and bus participant. The claim rechecks the host's provider and
-model acceptance and current quota. Persona category routing includes Studio's
+model acceptance and current quota. Team member category routing includes Studio's
 current Codex standard and strong routes in the Balanced and Frontier
 categories respectively. The receipt records the selected `cliType`,
 `model`, `thinkingLevel` and `modelRouting` evidence (tier, release date, list
@@ -312,7 +312,7 @@ price and reason) in the same write as the claim token. Older receipts can
 load with these evidence fields absent.
 
 PT-18 adds `decisions` to runner grounds when entries fit. The builder
-selects open decisions belonging to this persona and within its scope first,
+selects open decisions belonging to this team member and within its scope first,
 then up to ten decided entries in descending decision time. Each entry
 contains its ID, kind, title, state or outcome, and the reason when decided.
 The field and its entries are charged by serialized UTF-8 bytes against a
@@ -321,7 +321,7 @@ recut drafting uses the same decision share and keeps its full-wave size limit. 
 evidence references or grant actions. Older saved grounds omit the field and
 retain their original digest when read.
 
-AGT-4769 adds bounded project `goals` to standard persona grounds. The
+AGT-4769 adds bounded project `goals` to standard team member grounds. The
 existing completion object accepts `goalReports` (owned goal key, recorded
 state and trend) and `guardrailBreaches` (goal key, reason and measured
 evidence ref). Decision briefs carry `goalKeys` and can flag
@@ -330,10 +330,10 @@ grounds, converts flagged conflicts to Owner decision requests, and uses the
 pending report ledger to finish breach publication. Older grounds and
 completions can omit these fields. The active chief of staff orders Ready
 in the existing sweep, independently of model admission. See the
-[five persona rules](../../operations/goals.md#how-personas-use-goals).
+[five team member rules](../../operations/goals.md#how-team-members-use-goals).
 
-The application appends `PersonaLogEntryV1` events to the persona instance's
-chain in `TaskRepository/.metadata/persona-scheduling/{scope}.json`. A claim
+The application appends `TeamMemberLogEntryV1` events to the team member instance's
+chain in `TaskRepository/.metadata/team-member-scheduling/{scope}.json`. A claim
 and its start entry commit together. Successful runner ends include report
 and item IDs and any decision record IDs written by the run, and commit when
 the pending publication clears. Failures and expiry record an end with the
@@ -341,7 +341,16 @@ receipt. Model-free duties and recut drafting also record run events. The log
 holds source and output references, trigger metadata, model and token counts.
 A SHA-256 digest covers each entry's sequence, instance, event and previous
 digest, with the chain length and head stored alongside it. Older scheduler
-files open with an empty chain. See the [Owner read API](tasks.md#persona-catalogue-and-workspace-activation-pt-1).
+files open with an empty chain. See the [Owner read API](tasks.md#team-member-catalogue-and-workspace-activation-pt-1).
+
+The runner uses `POST /api/runner/team-members/claim`,
+`POST /api/runner/team-members/history` and
+`POST /api/runner/team-members/complete`. The corresponding
+`/api/runner/personas/` paths use the same runner identity, scopes,
+fenced claim token and lease key. Each legacy response carries the
+`Deprecation: @1796860800` header and keeps its earlier JSON field names.
+The canonical claim returns `teamMemberId` alongside the existing `roleId`.
+History and completion still send the `key` and `claimToken` from the claim.
 
 Provider-aware hosts advertise `executor:persona-routed` and send
 `routedProviderSupported: true` in the claim. New leases carry `cliType`.
@@ -351,12 +360,12 @@ can read leases from an older server without `cliType`.
 [Owner decision E21](../../persona-team/index.html#department-owner-decisions)
 gives a due occurrence priority for the next free coding slot, including
 run-now occurrences. The runner offers locally admitted capacity through
-`POST /api/runner/personas/claim` with `slotAvailable: true` before it claims
-a Ready card or starts a queued card permit. It counts the leased persona
+`POST /api/runner/team-members/claim` with `slotAvailable: true` before it claims
+a Ready card or starts a queued card permit. It counts the leased team member
 against its coding capacity until the run ends. Existing runs keep their slots.
 The claim handler can recheck a due occurrence that waited for capacity and
-admit it using the offered slot. Workspace quota, persona allowance, pool and
-grant checks still apply. The handler issues at most one active persona lease
+admit it using the offered slot. Workspace quota, team member allowance, pool and
+grant checks still apply. The handler issues at most one active team member lease
 per execution host across workspaces. Omit `slotAvailable` to poll only
 previously admitted occurrences, as older runners do. New claim receipts
 record the physical `executionHostId`. For older claims, the server resolves
@@ -364,7 +373,7 @@ the recorded runner ID against the host registry.
 
 [Owner decisions E22 and E23](../../persona-team/index.html#wake-contract)
 set the standard workspace lease wake contract. The Watcher records matching
-descriptor `triggers` in the persona's inbox in the scheduling ledger.
+descriptor `triggers` in the team member's inbox in the scheduling ledger.
 Claim grounds include the oldest 50 in-scope unread events when present, as
 `unreadEvents` entries with `at`, `type`, `ref`, `floor` and an optional
 `project`. A successful completion consumes the events sent in that claim.
@@ -428,17 +437,17 @@ A repeat completion returns the same report. Existing reports retain their
 shape, and an in-flight claim issued before this contract can complete under
 its saved template. Admission stubs and shadow reports do not add series
 points. Published samples keep their UTC publication time and source
-indefinitely. The [series read API](tasks.md#persona-figure-series) serves
+indefinitely. The [series read API](tasks.md#team-member-figure-series) serves
 workspace readers.
 
 A runner advertises `historySupported: true` in the claim. Standard observing
 leases that return this flag expose `historyFrom` and `historyTo` in their
 grounds, using `cadence.window` through the occurrence window end. The
-persona can return `{"operation":"history.read","query":{...}}` in place of
+team member can return `{"operation":"history.read","query":{...}}` in place of
 its report to request one read. The runner sends `runnerId`, `workspaceId`,
-`key`, `claimToken` and `query` to `POST /api/runner/personas/history`
+`key`, `claimToken` and `query` to `POST /api/runner/team-members/history`
 with its claim credential. The server checks the current claim, activation
-revision, persona scope and live grant. A stale claim returns 409 and a
+revision, team member scope and live grant. A stale claim returns 409 and a
 revoked or unsupported operation returns 403. The runner supplies the data
 as evidence in the next model turn. It supports two reads before the final
 report, shares the lease timeout across turns and totals their token usage.
@@ -474,14 +483,14 @@ permissions profile with read access to the prepared checkout and minimal
 system paths. The profile disables tool network access. A missing
 local repository ends the lease with a failed receipt.
 Standalone Task Server runner hosts use `RUNNER_POST_MERGE_STATE_URL` as the Studio
-API authority for persona claim and completion, with the same service identity
+API authority for team member claim and completion, with the same service identity
 used by the existing post-merge state read. Hosts without that route wait.
-An idle persona claim returns HTTP 204. Hosts also accept an empty HTTP 200
+An idle team member claim returns HTTP 204. Hosts also accept an empty HTTP 200
 from older servers as idle, and back off after failed polls.
 
 ### Fleet operator diagnosis leases
 
-The runner advertises `fleetDiagnosisSupported: true` in `POST /api/runner/personas/claim`.
+The runner advertises `fleetDiagnosisSupported: true` in `POST /api/runner/team-members/claim`.
 The Studio offers fleet leases only to runners that advertise this capability.
 Fleet leases set `evidenceOnly: true`, carry scoped case excerpts and have empty
 `repositoryPaths`. The runner makes one bounded turn on the provider selected
@@ -497,7 +506,7 @@ The Studio holds the token reservation before issuing the lease. Ordinary
 leases allow five minutes, 6,000 input tokens and 1,000 output tokens.
 Investigations allow 15 minutes, 8,000 input tokens and 2,000 output tokens.
 The input envelope covers uncached input, cache reads and cache writes.
-Completion posts to `/api/runner/personas/complete` with the runner ID, workspace,
+Completion posts to `/api/runner/team-members/complete` with the runner ID, workspace,
 occurrence key and claim token. The runner sets `usageMetered: true` when the
 provider supplies complete nonnegative counts. It maps Claude's four usage
 counts directly. For Codex it subtracts `cached_input_tokens` from total
@@ -517,8 +526,8 @@ covers activation, case scope and the UTC budget.
 
 The installation [Cost controller model watch](../../global-personas/index.html#implementation)
 uses the same occurrence ledger for six-hour, fact-only observations. The
-Owner activates it through `POST /api/personas/installation/model-watch/activate`
-with a fresh single-use step-up. `GET /api/personas/installation/model-watch/`
+Owner activates it through `POST /api/team-members/installation/model-watch/activate`
+with a fresh single-use step-up. `GET /api/team-members/installation/model-watch/`
 is the Owner's receipt surface. It includes coverage, proposals and a link key
 for the corresponding installation Magazine article. The stop operation revokes
 the instance grant. Workspace Cost controllers keep their existing activation
@@ -557,7 +566,7 @@ fields beside it. A successful request resets the sequence.
    `state: "shadow"` and an activation revision.
 
    ```js
-   const modelWatchPath = '/api/personas/installation/model-watch';
+   const modelWatchPath = '/api/team-members/installation/model-watch';
    async function modelWatchRequest(path, body = {}) {
      const cookie = document.cookie.split('; ').find(
        value => /^(?:__Host-)?agentstudio-csrf=/.test(value)
@@ -586,7 +595,7 @@ fields beside it. A successful request resets the sequence.
    }
    ```
 
-3. Open `/api/personas/installation/model-watch` on the same Studio origin
+3. Open `/api/team-members/installation/model-watch` on the same Studio origin
    to read the Owner receipt. Check `authority` is `shadow` and use
    `nextDueUtc` for the next six-hour UTC boundary. Refresh after Watcher
    has processed that boundary. Before the first real occurrence, the
@@ -621,7 +630,7 @@ The remaining work belongs to the following cards or slices.
   any authorized live change, verification of the first five eligible new
   attempts within 24 hours.
 - **AGT-4421 (GP-2)** owns budgeted research cards for meaningful findings.
-  The later global-personas work owns installation persona admission and
+  The later global-team-members work owns installation team member admission and
   reservation through the qualified GPT-6.2 Sol `medium` invocation path.
 - A **later GP-1 source follow-up** owns official provider price feeds.
   The current receipt labels the gap and uses the historical catalogue.
@@ -629,12 +638,12 @@ The remaining work belongs to the following cards or slices.
 ### Installation Quality lead controls
 
 The installation Owner reads Quality lead receipts with
-`GET /api/personas/installation/duties/integration-tests`. Use the
+`GET /api/team-members/installation/duties/integration-tests`. Use the
 signed-in console helper above with a fresh step-up to send
-`POST /api/personas/installation/duties/integration-tests/activate`.
+`POST /api/team-members/installation/duties/integration-tests/activate`.
 
 To stop the duty, run
-`await modelWatchRequest('/api/personas/installation/duties/integration-tests/stop')`.
+`await modelWatchRequest('/api/team-members/installation/duties/integration-tests/stop')`.
 This `POST` requires the installation Owner session and CSRF token. A
 fresh step-up is unnecessary. The status read then shows
 `state: "inactive"` and a null `nextRunUtc`. Prior receipts and existing

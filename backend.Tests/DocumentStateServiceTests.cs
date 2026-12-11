@@ -1,6 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -294,11 +294,11 @@ public sealed class DocumentStateServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData("not-a-persona", new string[0], "Unknown persona 'not-a-persona'")]
-    [InlineData("product-manager", new[] { "ghost" }, "Unknown persona 'ghost'")]
+    [InlineData("not-a-team-member", new string[0], "Unknown team member 'not-a-team-member'")]
+    [InlineData("product-manager", new[] { "ghost" }, "Unknown team member 'ghost'")]
     [InlineData("product-manager", new[] { "product-manager" }, "must not repeat the owner")]
     [InlineData(null, new[] { "quality-lead", "quality-lead" }, "must be unique")]
-    public void SetPeople_RefusesPersonasThatAreNotInTheCatalogue(
+    public void SetPeople_RefusesTeamMembersThatAreNotInTheCatalogue(
         string? owner, string[] contributors, string expected)
     {
         WriteDocument("delivery", "decided", kind: "plan");
@@ -416,9 +416,9 @@ public sealed class DocumentStateServiceTests : IDisposable
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
         var registry = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
         var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
-        var personas = new PersonaCatalogue();
-        var catalogue = new WorkbenchCatalogueService(scanner, registry, git, personas: personas);
-        return (catalogue, new DocumentStateService(catalogue, personas, git, writer));
+        var teamMembers = new TeamMemberCatalogue();
+        var catalogue = new WorkbenchCatalogueService(scanner, registry, git, teamMembers: teamMembers);
+        return (catalogue, new DocumentStateService(catalogue, teamMembers, git, writer));
     }
 
     private sealed class FailingWriter : IAtomicJsonFileWriter

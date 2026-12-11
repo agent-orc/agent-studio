@@ -192,8 +192,8 @@ public static class MonolithTransitionAdapter
     public static string? DispatchLaterCard(IReadOnlyList<(string Card, DateTimeOffset At)> admissions)
         => DispatchLeasePolicy.LaterCard(admissions);
 
-    public static bool DispatchDependencyRemoval(string persona, string? origin, bool redeemedT2)
-        => DispatcherAuthorityPolicy.MayRemoveDependency(persona, origin, redeemedT2);
+    public static bool DispatchDependencyRemoval(string teamMember, string? origin, bool redeemedT2)
+        => DispatcherAuthorityPolicy.MayRemoveDependency(teamMember, origin, redeemedT2);
 
     public static bool GuardianShadowWeekComplete(DateTimeOffset? since, DateTimeOffset now)
         => LineGuardianPolicy.ShadowWeekComplete(since, now);
@@ -205,9 +205,9 @@ public static class MonolithTransitionAdapter
     public static bool DispatcherOperation(DispatcherOperationFacts facts)
         => DispatcherAuthorityPolicy.Admits(facts);
 
-    public static bool DispatcherLease(string persona, bool active, bool grants, bool shadowGate,
+    public static bool DispatcherLease(string teamMember, bool active, bool grants, bool shadowGate,
         bool expired, long expectedFence, long fence)
-        => DispatcherAuthorityPolicy.MayAcquireLease(persona, active, grants, shadowGate, expired, expectedFence, fence);
+        => DispatcherAuthorityPolicy.MayAcquireLease(teamMember, active, grants, shadowGate, expired, expectedFence, fence);
 
     public static DispatchPlan DispatchExclusive(DispatchPlan plan, IReadOnlyList<DispatchExclusiveMark> prior,
         IReadOnlySet<string> present) => DispatchPickupPolicy.PreserveExclusive(plan, prior, present);

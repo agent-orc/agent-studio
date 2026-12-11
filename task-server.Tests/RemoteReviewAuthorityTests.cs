@@ -2704,7 +2704,7 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         using var temp = _fixture.CreateDirectory();
         var store = Store(temp.Path, new ManualTimeProvider(CheckoutFixtureAt));
         await store.InitializeAsync();
-        const string authored = "Deliver the persona team Dossier.";
+        const string authored = "Deliver the team member team Dossier.";
         var version = Hash(authored);
         var fullPrompt = authored + "\nFollow-up round one.\nFollow-up round two.";
         var plan = new ReviewPlanDto(
@@ -2745,7 +2745,7 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         using var temp = _fixture.CreateDirectory();
         var store = Store(temp.Path, new ManualTimeProvider(CheckoutFixtureAt));
         await store.InitializeAsync();
-        const string brief = "Review the persona team Dossier.";
+        const string brief = "Review the team member team Dossier.";
         var conceptFit = new ReviewCommandDto("aspect-concept-fit", "concept-fit", "codex", [],
             ExecutionKind: ReviewCommandKinds.AgentAspect, Prompt: brief, CliType: "codex", Model: "gpt-5.6-sol");
         var documentation = conceptFit with { StepId = "aspect-documentation", Aspect = "documentation" };

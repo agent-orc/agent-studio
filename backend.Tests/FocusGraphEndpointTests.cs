@@ -4,8 +4,9 @@ using System.Text.Json;
 using AgentStudio.Docs;
 using AgentStudio.FocusGraph;
 using AgentStudio.Host;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Security;
+using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tasks;
 using Microsoft.AspNetCore.Hosting;
@@ -188,15 +189,15 @@ public sealed class FocusGraphEndpointTests : IDisposable
         Write(".orchestrator/jobs/6-completed/first/task.json", new
         {
             id = "first", key = "GRP-1", title = "Run the first drill", state = TaskStates.Completed, createdAt = Day,
-            createdBy = TimelineActors.Persona("operations-warden", "test-occurrence"),
+            createdBy = TimelineActors.TeamMember("operations-warden", "test-occurrence"),
             dossier = new { path = Entry, implementationIndex = 0 },
             references = new { dependsOn = new[] { "GRP-2" } },
         });
         await using var factory = Factory();
         using var client = await OwnerClient(factory);
         var project = factory.Services.GetRequiredService<ProjectRegistry>().FindByStorageLocation(Jobs)!;
-        factory.Services.GetRequiredService<PersonaReportStore>().SaveCompleted(project.WorkspaceId,
-            new PersonaReportRecordV1("report-1", "operations-warden", "operations-warden", "run-1", "weekly",
+        factory.Services.GetRequiredService<TeamMemberReportStore>().SaveCompleted(project.WorkspaceId,
+            new TeamMemberReportRecordV1("report-1", "operations-warden", "operations-warden", "run-1", "weekly",
                 "published", "", Day, [], [], [], 0, 0)
             { InstanceId = "operations-warden", GoalReports = [new(project.Id, "GRP-G2", "healthy", "steady")] });
 
@@ -219,10 +220,12 @@ public sealed class FocusGraphEndpointTests : IDisposable
         var goal = await Get(client, "focus=goal:GRP-G2&depth=1&lineage=true");
         Assert.Contains(new GraphEdge(Decision, "goal:GRP-G2", "uses as criterion"), goal.Edges);
         Assert.Contains(new GraphEdge("report:report-1", "goal:GRP-G2", "measures"), goal.Edges);
-        var persona = await Get(client, "focus=persona:operations-warden&depth=1&lineage=true");
-        Assert.Contains(persona.Edges, edge => edge is { To: Decision, Label: "awaits confirmation" });
-        Assert.Contains(persona.Edges, edge => edge is { To: Card, Label: "opened" });
-        Assert.Contains(persona.Edges, edge => edge is { To: "report:report-1", Label: "published last" });
+        var teamMember = await Get(client, "focus=team-member:operations-warden&depth=1&lineage=true");
+        var bookmarked = await Get(client, $"focus={TimelineActors.TeamMemberPrefix}operations-warden&depth=1&lineage=true");
+        Assert.Equal(teamMember.Focus, bookmarked.Focus);
+        Assert.Contains(teamMember.Edges, edge => edge is { To: Decision, Label: "awaits confirmation" });
+        Assert.Contains(teamMember.Edges, edge => edge is { To: Card, Label: "opened" });
+        Assert.Contains(teamMember.Edges, edge => edge is { To: "report:report-1", Label: "published last" });
         var unlinked = await Get(client, "focus=card:GRP-2&depth=1&lineage=true");
         Assert.Equal("card:GRP-2", Assert.Single(unlinked.Lineage!).Node.Id);
     }
@@ -280,7 +283,7 @@ public sealed class FocusGraphEndpointTests : IDisposable
                 ["TaskRepository"] = _root,
                 ["Security:Profile"] = SecurityProfiles.Local,
                 ["AllowedHosts"] = "*",
-                ["InstallationPersonas:ModelCallLedgerUrl"] = useLedger ? "http://ledger.invalid" : null,
+                ["InstallationTeamMembers:ModelCallLedgerUrl"] = useLedger ? "http://ledger.invalid" : null,
                 ["WatchPaths:0:Name"] = "Graph Project",
                 ["WatchPaths:0:RootPath"] = _root,
                 ["WatchPaths:0:Path"] = Jobs,

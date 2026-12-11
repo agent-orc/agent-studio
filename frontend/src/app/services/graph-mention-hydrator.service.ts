@@ -21,7 +21,7 @@ export class GraphMentionHydratorService extends RenderedReferenceHydrator {
         if (!match || !anchor.isConnected || anchor.closest(HOST)) continue;
         const params = new URLSearchParams(match[2]);
         const focus = params.get('focus');
-        if (params.get('mention') !== '1' || !focus || !/^(document|report|decision|planned|card|goal|persona):/.test(focus)) continue;
+        if (params.get('mention') !== '1' || !focus || !/^(document|report|decision|planned|card|goal|teamMember):/.test(focus)) continue;
         let project: string;
         try { project = decodeURIComponent(match[1]); }
         catch { continue; }

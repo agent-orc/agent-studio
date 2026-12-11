@@ -6,7 +6,7 @@ using AgentStudio.Tasks;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentStudio.Goals;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Security;
 using AgentStudio.TestSupport;
 using Microsoft.Extensions.Configuration;
@@ -57,8 +57,8 @@ public sealed class GoalServiceTests : IDisposable
             Assert.Equal("defined", goal.State);
             Assert.Equal(GoalContracts.ThresholdProposed, goal.Threshold!.Status);
             Assert.Equal(GoalContracts.KeyNumber(goal.Key), goal.Rank);
-            Assert.NotNull(new PersonaCatalogue().Find(goal.Owner));
-            Assert.All(goal.Contributors, id => Assert.NotNull(new PersonaCatalogue().Find(id)));
+            Assert.NotNull(new TeamMemberCatalogue().Find(goal.Owner));
+            Assert.All(goal.Contributors, id => Assert.NotNull(new TeamMemberCatalogue().Find(id)));
             Assert.Equal("defined", goal.LastStateChange!.To);
         });
         Assert.Equal(["AGT-G1", "AGT-G2"], list.Items.Where(goal => goal.HardLimit).Select(goal => goal.Key));
@@ -154,7 +154,7 @@ public sealed class GoalServiceTests : IDisposable
     }
 
     [Fact]
-    public void Fields_are_validated_against_the_goal_type_and_the_persona_catalogue()
+    public void Fields_are_validated_against_the_goal_type_and_the_teamMember_catalogue()
     {
         var (goals, _, _) = Services();
 
@@ -295,7 +295,7 @@ public sealed class GoalServiceTests : IDisposable
         var (registry, _, scanner, _) = Core();
         var project = registry.FindByIdOrDisplayName("Project")!;
         var mutations = Mutations(registry, scanner);
-        var personaGoals = Runtime(goals, registry, scanner, mutations);
+        var teamMemberGoals = Runtime(goals, registry, scanner, mutations);
         var breached = CreateGuardrail(goals, 1);
         Assert.True(goals.SetGovernance("Project", breached, new()
             { ConfirmThreshold = true, Reason = "Threshold confirmed." }).Success);
@@ -324,7 +324,7 @@ public sealed class GoalServiceTests : IDisposable
         var secondOrdinary = Card("ordinary-second");
         Assert.Equal([ordinary, dated, restoration, secondOrdinary], Ready());
 
-        await personaGoals.OrderReadyAsync(Activation("chief-of-staff"), project.WorkspaceId, CancellationToken.None);
+        await teamMemberGoals.OrderReadyAsync(Activation("chief-of-staff"), project.WorkspaceId, CancellationToken.None);
         Assert.Equal([restoration, dated, ordinary, secondOrdinary], Ready());
 
         string[] Ready() => scanner.ScanAllJobs().Where(card => card.State == TaskStates.Ready)
@@ -344,12 +344,12 @@ public sealed class GoalServiceTests : IDisposable
         var reporting = Activation("quality-lead");
         var runtime = Runtime(goals, registry, scanner, mutations);
         var grounds = Grounds();
-        var response = new PersonaOccurrenceResponseV1([])
+        var response = new TeamMemberOccurrenceResponseV1([])
         {
             GuardrailBreaches = [new(key, "Four rounds observed.", "case:review")],
             GoalReports = [new(key, "defined", "worsening")],
         };
-        Assert.Null(PersonaGoals.ValidateSignals(response, grounds, reporting));
+        Assert.Null(TeamMemberGoals.ValidateSignals(response, grounds, reporting));
         Assert.Contains(key, runtime.ApplyBreaches(response, grounds, reporting, "first"));
         var card = Assert.Single(scanner.ScanAllJobs());
         Assert.Equal(TaskStates.Backlog, card.State);
@@ -372,11 +372,11 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Equal("breached", goals.Get("Project", key)!.State);
         Assert.Equal(2, scanner.ScanAllJobs().Count);
 
-        PersonaGroundsV1 Grounds() => new(1, "key", reporting.PersonaId, reporting.RoleId!, project.WorkspaceId,
+        TeamMemberGroundsV1 Grounds() => new(1, "key", reporting.TeamMemberId, reporting.RoleId!, project.WorkspaceId,
             reporting.DescriptorRevision, reporting.DescriptorDigest,
             [new("case:review", "watcher-case", "Project", 0, "Four review rounds.", true)], [])
         {
-            Goals = runtime.Grounds([project], reporting, reporting.RoleId!, 6_000, PersonaDescriptorJson.Options),
+            Goals = runtime.Grounds([project], reporting, reporting.RoleId!, 6_000, TeamMemberDescriptorJson.Options),
         };
     }
 
@@ -384,20 +384,20 @@ public sealed class GoalServiceTests : IDisposable
     public void Owner_reports_expire_after_the_check_interval_including_a_goal_that_has_never_been_reported()
     {
         var clock = new FakeTimeProvider(Now);
-        var reports = new PersonaReportStore(Path.Combine(_root, "reports"));
+        var reports = new TeamMemberReportStore(Path.Combine(_root, "reports"));
         var (goals, _, _, _) = ServicesWithDocs(clock, reports);
         var (registry, _, _, _) = Core();
         var project = registry.FindByIdOrDisplayName("Project")!;
         var key = CreateGuardrail(goals, 1);
         var unreported = CreateGuardrail(goals, 2);
         var activation = Activation("quality-lead");
-        var receipt = new PersonaOccurrenceReceipt("goal-occurrence", project.WorkspaceId, activation.PersonaId,
+        var receipt = new TeamMemberOccurrenceReceipt("goal-occurrence", project.WorkspaceId, activation.TeamMemberId,
             activation.RoleId!, activation.DescriptorRevision, Now.UtcDateTime, Now.UtcDateTime,
-            PersonaOccurrenceStates.Completed, null, [], "runner", 50);
-        var grounds = new PersonaGroundsV1(1, receipt.Key, activation.PersonaId, activation.RoleId!,
+            TeamMemberOccurrenceStates.Completed, null, [], "runner", 50);
+        var grounds = new TeamMemberGroundsV1(1, receipt.Key, activation.TeamMemberId, activation.RoleId!,
             project.WorkspaceId, activation.DescriptorRevision, activation.DescriptorDigest, [], []);
         reports.SaveCompleted(project.WorkspaceId, receipt, activation, grounds, [], [], Now.AddDays(1).UtcDateTime,
-            [new(project.Id, key, "defined", "steady")], new PersonaOccurrenceResponseV1([])
+            [new(project.Id, key, "defined", "steady")], new TeamMemberOccurrenceResponseV1([])
             {
                 Status = "good", StatusReason = "The guardrail is steady.",
                 Figures = [new("Open bugs", 0, "cards", "fixture"), new("New bugs", 0, "cards", "fixture"),
@@ -414,7 +414,7 @@ public sealed class GoalServiceTests : IDisposable
         Assert.True(goals.Get("Project", key)!.Stale);
     }
 
-    private PersonaGoals Runtime(GoalService goals, ProjectRegistry registry, TaskScannerService scanner,
+    private TeamMemberGoals Runtime(GoalService goals, ProjectRegistry registry, TaskScannerService scanner,
         TaskMutationService mutations) => new(goals, scanner,
             new TaskStateMachine(scanner, NullLogger<TaskStateMachine>.Instance), mutations, registry,
             new RunLeaseService(NullLogger<RunLeaseService>.Instance));
@@ -424,11 +424,11 @@ public sealed class GoalServiceTests : IDisposable
                 new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build(), NullLogger<ClientIdentityStore>.Instance),
             registry, new TaskChangeNotifier(NullLogger<TaskChangeNotifier>.Instance), NullLogger<TaskMutationService>.Instance);
 
-    private static PersonaActivationV1 Activation(string role)
+    private static TeamMemberActivationV1 Activation(string role)
     {
-        var entry = new PersonaCatalogue().Find(role)!;
+        var entry = new TeamMemberCatalogue().Find(role)!;
         var descriptor = entry.Descriptor;
-        return new PersonaActivationV1(role, PersonaSources.Catalogue, PersonaStates.Active, 1,
+        return new TeamMemberActivationV1(role, TeamMemberSources.Catalogue, TeamMemberStates.Active, 1,
             descriptor.Revision, entry.Digest, descriptor, new(null, null, null), descriptor.Attributes,
             descriptor.Budget, descriptor.Scope, descriptor.Operations, Now.AddDays(-2).UtcDateTime, "owner",
             Now.AddDays(-1).UtcDateTime, null, null, []) { RoleId = role };
@@ -508,11 +508,11 @@ public sealed class GoalServiceTests : IDisposable
     }
 
     private (GoalService Goals, WorkbenchGoalService Links, string ShortCode, ProjectDocsService Docs) ServicesWithDocs(
-        TimeProvider? clock = null, PersonaReportStore? reports = null)
+        TimeProvider? clock = null, TeamMemberReportStore? reports = null)
     {
         var (registry, catalogue, scanner, git) = Core();
         var docs = new ProjectDocsService(scanner, registry, NullLogger<ProjectDocsService>.Instance, git, catalogue);
-        var goals = new GoalService(scanner, registry, git, docs, new PersonaCatalogue(), clock ?? new FakeTimeProvider(Now), reports: reports);
+        var goals = new GoalService(scanner, registry, git, docs, new TeamMemberCatalogue(), clock ?? new FakeTimeProvider(Now), reports: reports);
         var shortCode = registry.FindByIdOrDisplayName("Project")!.ShortCode;
         return (goals, new WorkbenchGoalService(catalogue, goals, git), shortCode, docs);
     }

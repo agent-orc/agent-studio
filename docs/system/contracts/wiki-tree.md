@@ -286,8 +286,8 @@ node and folder row:
 | Field | Meaning |
 |---|---|
 | `kind` | `plan`, `decision`, `research`, `guide` or `story` (the document board's kinds); `null` when unset. A Guide is a page with kind `guide` and an owner. |
-| `owner` | Owner persona id; `ownerTitle` is its persona title when the Studio knows the persona. |
-| `contributors` | Further persona ids. |
+| `owner` | Owner team member id; `ownerTitle` is its team member title when the Studio knows the team member. |
+| `contributors` | Further team member ids. |
 | `kindSource`, `ownerSource` | `dossier`, `sidecar`, `folder-rule` or `default` (owner only). |
 
 Resolution order, first value wins:

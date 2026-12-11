@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Deploy;
 
@@ -16,6 +17,11 @@ public sealed class DeployStore
     private readonly IConfiguration _configuration;
     private readonly object _auditGate = new();
     private readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions ReleaseChangesJson = new(JsonSerializerDefaults.Web)
+    {
+        TypeInfoResolver = TeamMemberDataNames.StorageResolver,
+        WriteIndented = true,
+    };
     private readonly JsonSerializerOptions _line = new(JsonSerializerDefaults.Web);
 
     public DeployStore(IConfiguration configuration) => _configuration = configuration;
@@ -228,7 +234,7 @@ public sealed class DeployStore
     }
 
     /// <summary>
-    /// The documents, instructions and personas that differ between two release
+    /// The documents, instructions and team members that differ between two release
     /// commits (AGT-4788). Commits are immutable, so a stored set is final.
     /// </summary>
     public ReleaseChangeSet? ReadReleaseChanges(string project, string fromCommit, string toCommit)
@@ -237,7 +243,7 @@ public sealed class DeployStore
         if (!File.Exists(path)) return null;
         try
         {
-            return JsonSerializer.Deserialize<ReleaseChangeSet>(File.ReadAllText(path), _json);
+            return JsonSerializer.Deserialize<ReleaseChangeSet>(File.ReadAllText(path), ReleaseChangesJson);
         }
         catch (JsonException)
         {
@@ -251,7 +257,7 @@ public sealed class DeployStore
         var path = ReleaseChangesPath(project, changes.FromCommit, changes.ToCommit);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         if (File.Exists(path)) return;
-        var temporary = WriteFlushed(path, changes);
+        var temporary = WriteFlushed(path, changes, ReleaseChangesJson);
         try
         {
             File.Move(temporary, path, overwrite: false);
@@ -283,12 +289,12 @@ public sealed class DeployStore
             ? record with { Environments = record.Environments ?? [] }
             : throw new JsonException($"Release file {Path.GetFileName(path)} has no release.");
 
-    private string WriteFlushed<T>(string path, T value)
+    private string WriteFlushed<T>(string path, T value, JsonSerializerOptions? options = null)
     {
         var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
         {
-            JsonSerializer.Serialize(stream, value, _json);
+            JsonSerializer.Serialize(stream, value, options ?? _json);
             stream.Flush(flushToDisk: true);
         }
         return temporary;

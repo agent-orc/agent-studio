@@ -59,16 +59,16 @@
       "bytes": 37353
     },
     {
-      "path": "backend.Tests/PersonaEndpointsTests.cs",
+      "path": "backend.Tests/TeamMemberEndpointsTests.cs",
       "status": "split-by-feature",
-      "strategy": "Keep Steering activation and grant admission tests in PersonaEndpointsTests.Steering.cs. Put future persona-specific scenarios in feature partials and share the existing workspace, Owner session and host fixtures.",
+      "strategy": "Keep Steering activation and grant admission tests in TeamMemberEndpointsTests.Steering.cs. Put future team-member-specific scenarios in feature partials and share the existing workspace, Owner session and host fixtures.",
       "lines": 1831,
       "bytes": 119854
     },
     {
-      "path": "backend.Tests/PersonaOccurrenceTests.cs",
+      "path": "backend.Tests/TeamMemberOccurrenceTests.cs",
       "status": "split-by-feature",
-      "strategy": "Keep report coverage, publication replay, and allowance stubs in PersonaOccurrenceTests.Reports.cs. Put future report scenarios in that partial and share the occurrence fixture.",
+      "strategy": "Keep report coverage, publication replay, and allowance stubs in TeamMemberOccurrenceTests.Reports.cs. Put future report scenarios in that partial and share the occurrence fixture.",
       "lines": 365,
       "bytes": 21096
     },

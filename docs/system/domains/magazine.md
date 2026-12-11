@@ -5,15 +5,15 @@ Studio, such as the orchestrator's decision notes ("29 cards wait for you:
 24 can be accepted, 4 need your decision, 1 gets rework"). There is one
 magazine for the installation, one per workspace, and one per project
 (MAG-1, AGT-3714). MAG-2 builds the views on this store and API. PT-8
-(AGT-3601) composes immutable workspace issues from persona items and cites
+(AGT-3601) composes immutable workspace issues from team member items and cites
 workspace article revisions.
 
 PT-11 adds a monthly team review to the first weekly issue of each month.
-Its immutable snapshot covers the previous calendar month per persona, with
+Its immutable snapshot covers the previous calendar month per team member, with
 importance-weighted accepted value per 100,000 tokens, cost per accepted
 finding, noise, Owner rating counts, linked misses and rule-based suggestions.
-The issue keeps persona and role separate, so several personas can share a
-role. Suggestions require an Owner decision; publication never retires a persona.
+The issue keeps team member and role separate, so several team members can share a
+role. Suggestions require an Owner decision; publication never retires a team member.
 
 Code: `backend/Features/Magazine/`. CLI: `studio-op magazine publish`
 ([studio-op](../../operations/setup/studio-op.md#magazine)).
@@ -32,7 +32,7 @@ instead of creating a new article.
 | `summary` | One short paragraph, at most 600 characters, no blank line. |
 | `body` | Markdown text, at most 256 KiB in UTF-8 (`magazine-body-too-large`, 413). |
 | `kind` | `digest`, `decision-brief`, `report` or `note`. |
-| `author`, `authors` | The principal of a revision, set by Studio from the authenticated caller, an optional persona name, persona id and role id. `authors` lists every distinct author. Old articles without ids remain readable. The orchestrator may publish with a persona name and no role id until persona records exist. |
+| `author`, `authors` | The principal of a revision, set by Studio from the authenticated caller, an optional team member name, team member id and role id. `authors` lists every distinct author. Old articles without ids remain readable. The orchestrator may publish with a team member name and no role id until team member records exist. |
 | `sources` | Up to 100 `{ kind, ref }` entries with kind `card`, `dossier` or `batch`. |
 | `items` | Up to eight scored editorial findings, stored with each revision. |
 | `dailyContributions` | Optional workspace-public evidence for the daily lead, stored with the revision. |
@@ -47,13 +47,13 @@ A title, summary, or body holding a credential-shaped value is refused
 Each editorial finding has `id`, `headline`, `importance`, `howDerived`,
 `evidence`, `proposal` and `needsOwner`. The article keeps the editor's
 integer importance (0 to 100), rationale and boolean Owner flag. PT-4
-continues to compute importance for scheduled persona items.
+continues to compute importance for scheduled team member items.
 
 - IDs are unique within an article, case-sensitive, and at most 80 characters
   with no whitespace or control characters. Findings are stored in descending
   importance, with IDs compared ordinally to break ties.
 - An optional `origin` (same limits as an ID) names a shared source of the
-  finding, such as a persona item id; a weekly issue counts one origin once.
+  finding, such as a team member item id; a weekly issue counts one origin once.
 - Headlines hold up to 200 characters. The rationale and proposal each hold
   up to 2,000 characters. Text fields contain nonblank text without NUL
   characters. Limits count UTF-16 code units.
@@ -99,7 +99,7 @@ The store is not proxied to a standalone Task Server.
 | `GET /api/magazine/{scope}/{slug}[?revision=n]` | `magazine.read` | The article with `body`, `bodyFormat: "markdown"`, `items`, `leadImportance`, `revision` (the one shown) and `currentRevision`. `ETag` is the current revision. |
 | `GET /api/magazine/{scope}/{slug}/history` | `magazine.read` | `{ scope, slug, currentRevision, revisions }`, newest first, without bodies. |
 | `GET /api/magazine/installation/{slug}/issue-evidence[?revision=n]` | Installation `magazine.read` and an authenticated human Owner with a full session | Structured snapshot for a committed [installation issue revision](#installation-issue-evidence-gp-6). |
-| `PUT /api/magazine/{scope}/{slug}` | `magazine.write` | Upsert. The body is `{ title, summary, body, kind, persona?, personaId?, roleId?, sources?, items?, dailyContributions? }`. 201 on create, 200 on update. |
+| `PUT /api/magazine/{scope}/{slug}` | `magazine.write` | Upsert. The body is `{ title, summary, body, kind, teamMember?, teamMemberId?, roleId?, sources?, items?, dailyContributions? }`. 201 on create, 200 on update. |
 | `POST /api/magazine/owner-notifications` | `magazine.read` and an authenticated Owner | Synchronize a browser with a batch of up to five in-app notices. The body is `{ clientId, displayed?, dismissed? }`. The response is `{ notices: [{ eventId, scope, slug, revision, title }] }`. |
 | `POST /api/magazine/{scope}/{slug}/pin` | `magazine.write` | `{ pinned }`, default `true`. |
 | `POST /api/magazine/{scope}/{slug}/archive` | `magazine.write` | `{ archived }`, default `true`. `false` restores the article. |
@@ -123,7 +123,7 @@ Errors are `{ error, message }` with stable codes: `magazine-scope-invalid`,
 `magazine-slug-invalid`, `magazine-title-invalid`,
 `magazine-summary-too-long`, `magazine-summary-paragraphs`,
 `magazine-kind-invalid`, `magazine-source-invalid`,
-`magazine-sources-too-many`, `magazine-persona-invalid`,
+`magazine-sources-too-many`, `magazine-team-member-invalid`,
 `magazine-body-invalid`, `magazine-request-invalid`.
 
 Item validation returns 400 with `magazine-item-invalid` for invalid values,
@@ -140,7 +140,7 @@ frontend's sanitizing renderer.
 ## Accepted research articles
 
 A Studio research card can declare a canonical Magazine scope, slug, catalogue
-persona and role, and an inclusive reporting window. The Human Review entry
+team member and role, and an inclusive reporting window. The Human Review entry
 binds the three fixed deliverables to that review generation. Studio checks
 the same UTF-8 Markdown and JSON bytes at acceptance. It validates the full
 bundle with Magazine rules and adds the originating card to the sources. The
@@ -302,7 +302,7 @@ brief after 07:00. A second composition returns the existing file. The issue
 stores sorted item snapshots, fifteen operations watch rows from the latest
 warden fact snapshot, eight trend weeks, corrections, colophon entries and
 `{ scope, slug, revision }` article references. Each article reference keeps
-its persona and role byline, title and summary. Article revisions remain in
+its team member and role byline, title and summary. Article revisions remain in
 the MAG-1 store and can be read at `GET /api/magazine/{scope}/{slug}?revision=n`.
 Trend pool-use percentages use the current workspace pool as their denominator;
 the issue records that snapshot and does not change after publication.
@@ -310,7 +310,7 @@ the issue records that snapshot and does not change after publication.
 ### Report articles in a weekly issue (AGT-4318)
 
 A weekly issue carries the accepted workspace report revisions of its interval
-in `articles`, even when no persona is activated. A revision is eligible when
+in `articles`, even when no team member is activated. A revision is eligible when
 it was written with a `published` research receipt, or a `published` receipt
 on its head names it (a matched manual revision). The interval runs from the
 previous Monday 07:00 workspace cutoff, exclusive, to the current one,
@@ -328,7 +328,7 @@ previous edition), revision author byline and `storyIds`. Every finding joins
 the role section of its revision author as a story with id
 `art:<scope>/<slug>#<item id>`, its frozen importance, `evidence`, `reason`,
 `proposal`, `needsOwner` and `articleRef`, so the masthead count and the
-presenter deck include it. An item `origin` already used by a persona item or
+presenter deck include it. An item `origin` already used by a team member item or
 an earlier article is counted once; items without an origin never merge.
 Findings stay snapshots: they create no activation, grant, schedule or
 decision records, and they do not take the front-page lead or side stories.
@@ -338,25 +338,25 @@ still load.
 
 The item count in the masthead equals the sum of visible role section counts.
 The highest open item leads. Side stories follow importance order with at
-most two per persona, while every open Critical item reaches the front page.
+most two per team member, while every open Critical item reaches the front page.
 The Operations watch follows Decisions needed and includes passing, failing
 and unknown rows. A missing or stale fact is unknown at importance 70 or more.
 
 One editor CLI call may write the lead paragraph and item teasers when the
 presenter allowance and pool have room. Every editor sentence must cite a
 known item id; rejected or unavailable output leaves titles only. The issue
-routes are `GET /api/workspaces/{id}/personas/issues`,
-`GET /api/workspaces/{id}/personas/issues/{issueId}` and
-`GET /api/workspaces/{id}/personas/issues/{issueId}/export`. The Owner-only
-`POST /api/workspaces/{id}/personas/issues/compose?daily=true` creates a due
+routes are `GET /api/workspaces/{id}/team-members/issues`,
+`GET /api/workspaces/{id}/team-members/issues/{issueId}` and
+`GET /api/workspaces/{id}/team-members/issues/{issueId}/export`. The Owner-only
+`POST /api/workspaces/{id}/team-members/issues/compose?daily=true` creates a due
 brief. The Studio viewer uses `#/workspace/team/magazine?workspace=<id>&issue=<issueId>`.
 Team and the workspace Magazine link the newest three weekly editions using
 the issue's report and finding counts. Team shows the list even when the
-workspace has no active personas. The archive also includes daily editions.
+workspace has no active team members. The archive also includes daily editions.
 
 For a report-led weekly snapshot, the backend supplies the lead and article
 order. The cover shows up to three reports, followed by ordered contents,
-owner requests, Critical overflow, and persona sections. The article reader
+owner requests, Critical overflow, and team member sections. The article reader
 opens the cited revision and can return to the same edition. Earlier item-led
 issues keep their original layout. Export is standalone article HTML with
 light, dark and print styles for browser PDF output. Sending is disabled; the summary
@@ -393,7 +393,7 @@ history when citing the snapshot.
 | `routes`, `articles` | Model-watch observations `{ receipt, disposition, atUtc }` and pinned Magazine references `{ scope, slug, revision }`. |
 
 Fields ending in `Utc` use ISO 8601 UTC timestamps. Follow a goal's
-`receiptKey` through `GET /api/personas/installation/team/{role}/receipt?key=<receipt>`
+`receiptKey` through `GET /api/team-members/installation/team/{role}/receipt?key=<receipt>`
 using the row's role. The desk receipt belongs to `chief-of-staff`. Resolve
 pinned articles through the Magazine article route using their own scope,
 slug and revision. Source readers apply their own authorization checks.
@@ -410,7 +410,7 @@ numeric revision parameter, unavailable evidence returns 404
 `magazine-revision-not-found`, including for an out-of-range revision.
 A non-integer revision is rejected as a bad request.
 
-The Watcher composes each snapshot from retained persona receipts, decision
+The Watcher composes each snapshot from retained team member receipts, decision
 journal evidence and pinned article revisions. It stores the snapshot with
 the Markdown in the same Magazine revision. Repeating the same snapshot
 keeps the existing head. Late evidence appends a dated correction and
@@ -459,14 +459,14 @@ number without a source field, or a value that differs from the immutable
 issue. One optional presenter model call supplies slide titles and cited
 speaker notes. Invalid or unavailable output leaves the deterministic titles.
 The role remains a catalogue entry; the deck records the selected active
-presenter persona id separately from the presenter role id. When several
-presenter personas are active, the lowest stable persona id supplies the call.
+presenter team member id separately from the presenter role id. When several
+presenter team members are active, the lowest stable team member id supplies the call.
 The deck records editor tokens; admission includes prior issue and deck editor
 tokens in the current budget week. Historical backfills use deterministic
 titles without a model call.
 
 The Studio magazine view opens the deck at 16:9 in both themes. Read routes are
-`GET /api/workspaces/{id}/personas/decks` and `GET .../decks/{deckId}`.
+`GET /api/workspaces/{id}/team-members/decks` and `GET .../decks/{deckId}`.
 `GET .../decks/{deckId}/export?format=html|pdf&audience=owner|stakeholder`
 returns standalone slide HTML with arrow-key navigation and print styling, or
 a 16:9 PDF with one page per slide. The stakeholder export uses generic item
@@ -475,11 +475,11 @@ this slice.
 
 ## Workspace daily lead (ED-09)
 
-The existing issue sweep and `POST /api/workspaces/{id}/personas/issues/compose?daily=true`
+The existing issue sweep and `POST /api/workspaces/{id}/team-members/issues/compose?daily=true`
 use the workspace usage timezone. The `daily-yyyy-MM-dd` issue becomes due at
 07:00 local time. Each cutoff is converted separately to UTC, so the daily
 interval can span 23 or 25 hours. The interval excludes the previous cutoff
-and includes the current cutoff. Persona activation is optional.
+and includes the current cutoff. Team member activation is optional.
 
 Composition creates `workspace:<id>/daily-lead-yyyy-MM-dd@1` as a
 `decision-brief` and stores that exact citation on the daily issue. The dated

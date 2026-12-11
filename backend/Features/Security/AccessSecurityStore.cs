@@ -23,6 +23,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
     public const string InsecureSessionCookieName = "agentstudio-session";
     private static readonly JsonSerializerOptions Json = new()
     {
+        TypeInfoResolver = TeamMemberDataNames.StorageResolver,
         WriteIndented = true,
         PropertyNameCaseInsensitive = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull

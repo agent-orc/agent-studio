@@ -6,7 +6,7 @@ import {
 import { InstructionReleaseHistoryComponent } from '../instruction-release-history/instruction-release-history.component';
 
 /**
- * Read-only detail of a skill, agent doc or persona charter (AGT-4787):
+ * Read-only detail of a skill, agent doc or team member charter (AGT-4787):
  * owner, history by release and content. Runtime prompts open the prompt
  * detail instead, which embeds the same release history.
  */

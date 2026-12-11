@@ -143,11 +143,11 @@ public sealed record TaskLifecycleActionStatusDto(
 public sealed record MagazineReportingWindow(DateOnly Start, DateOnly End);
 
 public sealed record MagazineDeliverableRequest(
-    string Scope, string? Slug = null, string? PersonaId = null, string? RoleId = null,
+    string Scope, string? Slug = null, string? TeamMemberId = null, string? RoleId = null,
     MagazineReportingWindow? ReportingWindow = null, int? ExpectedRevision = null, int? MatchRevision = null);
 
 public sealed record MagazineDeliverableDeclaration(
-    string Scope, string Slug, string? PersonaId, string? RoleId, MagazineReportingWindow? ReportingWindow,
+    string Scope, string Slug, string? TeamMemberId, string? RoleId, MagazineReportingWindow? ReportingWindow,
     string AuthorizedBy, DateTimeOffset AuthorizedAt, string? AcceptedResultVersion = null)
 {
     public int? ExpectedRevision { get; init; }
@@ -204,9 +204,9 @@ public static partial class MagazineDeliverableContract
         if (request.ReportingWindow is { } window &&
             (window.Start == default || window.End == default || window.Start > window.End))
             return "Supply both reporting dates with the start on or before the end.";
-        if (request.PersonaId is { } persona && !isCatalogueId(persona)
+        if (request.TeamMemberId is { } teamMember && !isCatalogueId(teamMember)
             || request.RoleId is { } role && !isCatalogueId(role))
-            return "Select persona and role IDs from the built-in catalogue.";
+            return "Select team member and role IDs from the built-in catalogue.";
         if (request.ExpectedRevision is <= 0 || request.MatchRevision is <= 0
             || request.ExpectedRevision.HasValue && request.MatchRevision.HasValue)
             return "Supply either a positive expected revision or a positive manual match revision.";
@@ -220,7 +220,7 @@ public static partial class MagazineDeliverableContract
         var slug = request.Slug ?? taskKey.ToLowerInvariant();
         if (!SlugPattern().IsMatch(slug))
             throw new ArgumentException("Supply an explicit article slug for this task key.");
-        return new(scope, slug, request.PersonaId, request.RoleId, request.ReportingWindow, actor, at, acceptedResultVersion)
+        return new(scope, slug, request.TeamMemberId, request.RoleId, request.ReportingWindow, actor, at, acceptedResultVersion)
         {
             ExpectedRevision = request.ExpectedRevision, MatchRevision = request.MatchRevision,
         };
@@ -230,7 +230,7 @@ public static partial class MagazineDeliverableContract
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            taskKey, declaration.Scope, declaration.Slug, declaration.PersonaId, declaration.RoleId,
+            taskKey, declaration.Scope, declaration.Slug, declaration.TeamMemberId, declaration.RoleId,
             declaration.ReportingWindow, declaration.AuthorizedBy, declaration.AcceptedResultVersion,
             declaration.ExpectedRevision, declaration.MatchRevision,
         });
@@ -248,12 +248,12 @@ public static partial class MagazineDeliverableContract
         Keep `results/report.html` as the primary research report. Also write these files:
 
         - `results/article.md` contains the article in Markdown.
-        - `results/article.json` contains an object with `title`, `summary`, `kind`, `persona`, and `sources`.
+        - `results/article.json` contains an object with `title`, `summary`, `kind`, `teamMember`, and `sources`.
           Use `digest`, `decision-brief`, `report`, or `note` for `kind`. Each source has a `kind` and `ref`.
         - `results/items.json` contains an array of up to eight scored items. Each item has `id`, `headline`,
           integer `importance` (0 to 100), `howDerived`, `evidence`, `proposal`, and Boolean `needsOwner`.
         """
-        + (declaration.PersonaId is { } persona ? $"\n\nUse catalogue persona `{persona}` for the byline." : "")
+        + (declaration.TeamMemberId is { } teamMember ? $"\n\nUse catalogue team member `{teamMember}` for the byline." : "")
         + (declaration.RoleId is { } role ? $"\n\nThe catalogue role is `{role}`." : "")
         + (declaration.ReportingWindow is { } window
             ? FormattableString.Invariant($"\n\nCover {window.Start:yyyy-MM-dd} to {window.End:yyyy-MM-dd}, inclusive.")

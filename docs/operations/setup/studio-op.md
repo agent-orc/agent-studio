@@ -556,9 +556,9 @@ The existing advanced operator commands remain available:
 | `role resume ROLE [--workspace ID] [--reason TEXT] [--approval ID]` | Role change request | Resumes scheduling after approval in [Needs you](#roles). |
 | `role deactivate ROLE [--workspace ID] [--reason TEXT] [--approval ID]` | Role change request | Revokes grants and keeps history after approval in [Needs you](#roles). |
 | `role set ROLE ATTRIBUTE=VALUE [--workspace ID] [--reason TEXT] [--approval ID]` | Role change request | Changes one attribute after Owner approval. See [Roles](#roles). |
-| `persona list [--project P] [--role R]`, `persona show @handle` | Instance collections and detail | Reads persona instances. See [Personas](#personas). |
-| `persona create`, `persona rename`, `persona pause`, `persona resume`, `persona retire` | Instance create, identity and lifecycle | Uses an active Owner browser session. See [Personas](#personas). |
-| `persona memory`, `persona memory forget`, `persona memory promote`, `persona decisions`, `persona log` | Instance notes, decision and log routes | Reads memory, queues a note deletion or drafts a project rule card. See [Personas](#personas). |
+| `member list [--project P] [--role R]`, `member show @handle` | Instance collections and detail | Reads team member instances. See [Team members](#team-members). |
+| `member create`, `member rename`, `member pause`, `member resume`, `member retire` | Instance create, identity and lifecycle | Uses an active Owner browser session. See [Team members](#team-members). |
+| `member memory`, `member memory forget`, `member memory promote`, `member decisions`, `member log` | Instance notes, decision and log routes | Reads memory, queues a note deletion or drafts a project rule card. See [Team members](#team-members). |
 | `routing drill [--project <p>] [--pipeline-type <type>] [--dry-run]` | `GET /api/model-selection/drill` | Dry run of model switching with fake quotas; invokes no model and writes no receipt. Lists missing Token Economy equivalents and the short-step reserve. Exits 1 when the drill fails. |
 | `routing set-step --project <p> (--step <id>... \| --match <regex>) --cli <cli> --model <model> --thinking <level> [--category <type>]... [--pin-mode <mode>] [--dry-run] [--reason <text>]` | `POST /api/projects/{p}/step-routes`, `POST /api/operator/log` | Set the model of review steps in one project at once and record it in the operator log with its undo id. See [Routing](#routing). |
 | `routing changes --project <p>` | `GET /api/projects/{p}/step-routes` | The project's last 50 step route changes, newest first, with id, time, actor, route, steps and undo state. |
@@ -589,11 +589,11 @@ The existing advanced operator commands remain available:
 | `doc list [--project <p>] [--kind <k>] [--area <a>] [--tag <t>]... [--status <s>]` | `GET /api/workbenches` | One line per Dossier: key, kind and state (or status), title, tags. |
 | `doc show <id> --project <p> [--page]` | `GET /api/projects/{p}/dossiers/{id}` (with `--page` `?page=true`) | Fields, revision, cards done of total, Open and Assumed counts, decisions and history; `--page` prints the page. |
 | `doc board [--project <p>] [--kind <k>] [--area <a>] [--tag <t>]... [--status <s>]` | `GET /api/dossiers/kinds`, `GET /api/workbenches` | The Dossiers grouped by the five board columns, each with its count, cards done of total and open decisions. |
-| `magazine publish <file.md> [--scope <scope>] [--slug <slug>] [--persona <name>]` | `GET` and `PUT /api/magazine/{scope}/{slug}` | See [Magazine](#magazine). Needs `magazine.write`, which the `operator-agent` role holds. |
+| `magazine publish <file.md> [--scope <scope>] [--slug <slug>] [--team-member <name>]` | `GET` and `PUT /api/magazine/{scope}/{slug}` | See [Magazine](#magazine). Needs `magazine.write`, which the `operator-agent` role holds. |
 | `goal list --project <p> [--type outcome\|guardrail]` | `GET /api/projects/{p}/goals` | Guardrails by rank, then Outcomes: key, type, state, rank and hard limit or health, owner, title; then the goal files that do not parse. See [Goals](#goals). |
 | `goal show <key> [--project <p>]` | `GET /api/projects/{p}/goals/{key}` | Fields, history and the Dossiers that serve the goal. Without `--project` the short code before `-G` names the project. |
-| `goal new --project <p> --type outcome\|guardrail --title <t> --owner <persona> [--contributor <persona>]... [--reason <text>]` | `POST /api/projects/{p}/goals` | Outcome: `[--measure <m>] [--target-date yyyy-MM-dd]`, starts `proposed`. Guardrail: `--check <what> --frequency <f> --threshold <t> --consequence <c> --rank <n> [--hard-limit] [--review-date yyyy-MM-dd]`, starts `defined`. A flag of the other type exits 2. Owner only. |
-| `goal set <key> [--title <t>] [--owner <persona>] [--contributor <persona>]... [--clear-contributors] [--measure <m>] [--target-date <d>] [--health on-track\|at-risk\|off-track] [--check <what>] [--frequency <f>] [--threshold <t>] [--consequence <c>] [--review-date <d>] [--rank <n>] [--hard-limit\|--no-hard-limit] [--confirm-threshold] [--reason <text>]` | `GET /api/projects/{p}/goals/{key}`, `PUT /api/projects/{p}/goals/{key}`, `PUT /api/projects/{p}/goals/{key}/governance` | Owner only. Reads the goal and sends its revision. `--rank`, `--hard-limit`, `--no-hard-limit` and `--confirm-threshold` go to the governance route and need `--reason`. With both kinds the fields go first. A 403 from the governance route exits 4 with `owner-only`. |
+| `goal new --project <p> --type outcome\|guardrail --title <t> --owner <team member> [--contributor <team member>]... [--reason <text>]` | `POST /api/projects/{p}/goals` | Outcome: `[--measure <m>] [--target-date yyyy-MM-dd]`, starts `proposed`. Guardrail: `--check <what> --frequency <f> --threshold <t> --consequence <c> --rank <n> [--hard-limit] [--review-date yyyy-MM-dd]`, starts `defined`. A flag of the other type exits 2. Owner only. |
+| `goal set <key> [--title <t>] [--owner <team member>] [--contributor <team member>]... [--clear-contributors] [--measure <m>] [--target-date <d>] [--health on-track\|at-risk\|off-track] [--check <what>] [--frequency <f>] [--threshold <t>] [--consequence <c>] [--review-date <d>] [--rank <n>] [--hard-limit\|--no-hard-limit] [--confirm-threshold] [--reason <text>]` | `GET /api/projects/{p}/goals/{key}`, `PUT /api/projects/{p}/goals/{key}`, `PUT /api/projects/{p}/goals/{key}/governance` | Owner only. Reads the goal and sends its revision. `--rank`, `--hard-limit`, `--no-hard-limit` and `--confirm-threshold` go to the governance route and need `--reason`. With both kinds the fields go first. A 403 from the governance route exits 4 with `owner-only`. |
 | `goal move <key> --to <state> --reason <text>` | `GET /api/projects/{p}/goals/{key}`, `POST /api/projects/{p}/goals/{key}/move` | The reason is one line of 1 to 500 characters. A move the state machine does not allow exits 6 (`invalid-transition`). |
 | `goal continue <key> --check <what> --frequency <f> --threshold <t> --consequence <c> --rank <n> [--hard-limit] [--title <t>] [--review-date <d>] --reason <text>` | `GET /api/projects/{p}/goals/{key}`, `POST /api/projects/{p}/goals/{key}/continue-as-guardrail` | Owner only. Continues an achieved Outcome as a new Guardrail and prints both keys. |
 | `doc set <dossier> [--project <p>] (--goal <key>... \| --clear-goals)` | `GET /api/projects/{p}/workbenches`, `PUT /api/projects/{p}/workbenches/{id}/goals` | Replaces the goals a Dossier serves. `<dossier>` is the folder id or the key (`AGT-W12`); a key is looked up in the Dossier list and also names the project. Without `--goal` or `--clear-goals`, `doc set` changes the Dossier fields (row above); goal flags and field flags in one call exit 2 (`invalid-option`). |
@@ -1142,7 +1142,7 @@ slug: decision-notes
 title: "Decision notes: 10 November"
 summary: 29 cards wait for you; 24 can be accepted, 4 need your decision, 1 gets rework.
 kind: decision-brief
-persona: Editor
+teamMember: Editor
 sources:
   - card:AGT-3714
   - dossier:docs/dossiers/magazine.md
@@ -1157,8 +1157,8 @@ sources:
   `slug`, `title`, `summary` (one paragraph; `summary: >` folds indented
   lines), `kind` (`digest`, `decision-brief`, `report`, `note`), `sources`
   (`card:`, `dossier:` or `batch:` entries, as a `-` list or `[a, b]`) and
-  the optional `persona`.
-- `--scope`, `--slug` and `--persona` override the front matter. An unknown
+  the optional `teamMember`.
+- `--scope`, `--slug` and `--team-member` override the front matter. An unknown
   key is a usage error (`front-matter-invalid`).
 - The rest of the file is the Markdown body, at most 256 KiB
   (`magazine-body-too-large` before any request).
@@ -1211,29 +1211,33 @@ overrides. Reasons are optional and limited to 500 characters. Steering
 activation previews the configured build scope and binds it to the request.
 If the scope changes before redemption, request a new approval.
 
-See the [Operator API role operations](../../system/contracts/operator-api.md#list-and-change-workspace-personas)
+See the [Operator API role operations](../../system/contracts/operator-api.md#list-and-change-workspace-team-members)
 for the wire contract.
 
-### Personas
+### Team members
 
-An Agent role is a versioned template. A persona is an instance at one
-installation, workspace or project. Every persona command accepts
+Use `studio-op member` for the commands below. During rollout
+`studio-op persona` forwards to the same commands with the same arguments,
+stdout and exit status, and prints one deprecation line on stderr.
+
+An Agent role is a versioned template. A team member is an instance at one
+installation, workspace or project. Every team member command accepts
 `--owner-session-file FILE` and `--json`.
 
 | Command | Behavior |
 |---|---|
-| `persona list [--project P] [--role R]` | Prints one row per readable instance, including retired instances. A project filter accepts a project name, ID or short code and selects only instances placed at that project. The role filter takes an Agent role ID. The row includes handle, display name, Agent role and descriptor revision, place kind and ID, state, goals owned, note count, open decision count and budget used. Open decisions include open, draft and deferred records. Goals owned and budget used show `Unavailable` because the instance and memory routes do not supply them. Protected or unavailable note and decision counts also show `Unavailable`. JSON uses `null` for unavailable counts and lists any refused collections under `inaccessibleCollections`. |
-| `persona show @handle` | Resolves the handle across readable collections, reads the instance by its stable ID and shows its identity, settings and history. |
-| `persona create --role R (--project P \| --workspace \| --installation) [--name N] [--from @handle]` | Creates at exactly one place. `--workspace` uses the default or sole workspace. Studio generates the default name and handle. The copy source must be in the destination collection and have the selected Agent role. Studio copies its settings and eligible owner-preference notes. |
-| `persona rename @handle [--name N] [--handle @new-handle]` | Changes either or both identity fields. Studio validates handle uniqueness. |
-| `persona pause @handle [--reason R]`, `persona resume @handle [--reason R]`, `persona retire @handle [--reason R]` | Sends the lifecycle request and shows the state returned by Studio. |
-| `persona memory @handle [--kind K]` | Lists project notes with their ID, kind, source, dates and text. Kinds are `owner-preference`, `observation` and `lesson`. |
-| `persona memory forget @handle N-<n> --reason R` | Reads the note revision and queues a deletion after Studio accepts it. The CLI requires a reason and returns it in JSON. The deletion route accepts the revision and records the deletion in the persona log. The reason stays in the CLI invocation. |
-| `persona memory promote @handle N-<n>` | Sends the current note revision and prints the Backlog project-rule card key. Repeating the proposal for the same revision returns the existing draft. |
-| `persona decisions @handle` | Reads decisions and their recorded Owner outcomes, including reasons, actors and links. |
-| `persona log @handle [--since ISO-DATE-OR-TIMESTAMP]` | Reads the newest page by default. JSON includes the event records and `nextBefore` cursor. With `--since`, the CLI follows Studio's cursors and returns entries at or after the given time. A date starts at midnight UTC. A timestamp must include a time zone. |
+| `member list [--project P] [--role R]` | Prints one row per readable instance, including retired instances. A project filter accepts a project name, ID or short code and selects only instances placed at that project. The role filter takes an Agent role ID. The row includes handle, display name, Agent role and descriptor revision, place kind and ID, state, goals owned, note count, open decision count and budget used. Open decisions include open, draft and deferred records. Goals owned and budget used show `Unavailable` because the instance and memory routes do not supply them. Protected or unavailable note and decision counts also show `Unavailable`. JSON uses `null` for unavailable counts and lists any refused collections under `inaccessibleCollections`. |
+| `member show @handle` | Resolves the handle across readable collections, reads the instance by its stable ID and shows its identity, settings and history. |
+| `member create --role R (--project P \| --workspace \| --installation) [--name N] [--from @handle]` | Creates at exactly one place. `--workspace` uses the default or sole workspace. Studio generates the default name and handle. The copy source must be in the destination collection and have the selected Agent role. Studio copies its settings and eligible owner-preference notes. |
+| `member rename @handle [--name N] [--handle @new-handle]` | Changes either or both identity fields. Studio validates handle uniqueness. |
+| `member pause @handle [--reason R]`, `member resume @handle [--reason R]`, `member retire @handle [--reason R]` | Sends the lifecycle request and shows the state returned by Studio. |
+| `member memory @handle [--kind K]` | Lists project notes with their ID, kind, source, dates and text. Kinds are `owner-preference`, `observation` and `lesson`. |
+| `member memory forget @handle N-<n> --reason R` | Reads the note revision and queues a deletion after Studio accepts it. The CLI requires a reason and returns it in JSON. The deletion route accepts the revision and records the deletion in the team member log. The reason stays in the CLI invocation. |
+| `member memory promote @handle N-<n>` | Sends the current note revision and prints the Backlog project-rule card key. Repeating the proposal for the same revision returns the existing draft. |
+| `member decisions @handle` | Reads decisions and their recorded Owner outcomes, including reasons, actors and links. |
+| `member log @handle [--since ISO-DATE-OR-TIMESTAMP]` | Reads the newest page by default. JSON includes the event records and `nextBefore` cursor. With `--since`, the CLI follows Studio's cursors and returns entries at or after the given time. A date starts at midnight UTC. A timestamp must include a time zone. |
 
-`studio-op persona list --project "Agent Studio"` can run with a credential
+`studio-op member list --project "Agent Studio"` can run with a credential
 that has workspace read permission. Changes, installation instance reads and
 note, decision and log reads require an active Owner browser session. Studio
 returns its refusal if a service-account token lacks authority. Owner session
@@ -1253,9 +1257,9 @@ Keep the file outside the repository and remove it when finished. The CLI
 sends the session cookie and CSRF header only to the recorded origin.
 
 For the API fields and permission rules, see the
-[instance and memory contract](../../system/domains/tasks.md#persona-catalogue-and-workspace-activation-pt-1),
-the [Owner notes API](../../system/contracts/persona-notes.md#owner-api) and
-the [Owner's persona decisions](../../persona-team/index.html#persona-owner-decisions).
+[instance and memory contract](../../system/domains/tasks.md#team-member-catalogue-and-workspace-activation-pt-1),
+the [Owner notes API](../../system/contracts/team-member-notes.md#owner-api) and
+the [Owner's team member decisions](../../persona-team/index.html#team-member-owner-decisions).
 
 ### Goals
 

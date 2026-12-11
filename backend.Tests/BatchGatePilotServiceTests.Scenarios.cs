@@ -22,8 +22,8 @@ public abstract partial class BatchGatePilotServiceTests
                 NullLogger<AttemptAuthorityService>.Instance, () => _clock.UtcDateTime));
             services.RemoveAll<PostMergeRunStore>();
             services.AddSingleton(new PostMergeRunStore(Path.Combine(_workspace, "post-merge")));
-            services.RemoveAll<AgentStudio.Personas.LineGuardianStore>();
-            services.AddSingleton(new AgentStudio.Personas.LineGuardianStore(Path.Combine(_workspace, "line-guardian")));
+            services.RemoveAll<AgentStudio.TeamMembers.LineGuardianStore>();
+            services.AddSingleton(new AgentStudio.TeamMembers.LineGuardianStore(Path.Combine(_workspace, "line-guardian")));
             services.RemoveAll<OverlapPredictionLedger>();
             services.AddSingleton(new OverlapPredictionLedger(Path.Combine(_workspace, "overlap")));
         });

@@ -2,14 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent-studio.local/schemas/structure-view-spec.v1.schema.json",
   "title": "Structure view specification v1",
-  "description": "Declarative assessment a persona returns for the live structure canvas. Plain text only; no code, markup or styles.",
+  "description": "Declarative assessment a team member returns for the live structure canvas. Plain text only; no code, markup or styles.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "schemaVersion",
     "id",
     "revision",
-    "persona",
+    "team-member",
     "createdAt",
     "model",
     "confidence",
@@ -28,7 +28,7 @@
       "type": "integer",
       "minimum": 1
     },
-    "persona": {
+    "teamMember": {
       "type": "object",
       "additionalProperties": false,
       "required": [

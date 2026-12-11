@@ -1263,7 +1263,7 @@ executor holds non-repair publication during a line stop. Explicit permissions
 continue to require an owner decision. RT-5 applies covering-folder integration
 holds and the shared union readers described below.
 
-Every applied decision records the PersonaLogEntryV1 decision fields: id,
+Every applied decision records the TeamMemberLogEntryV1 decision fields: id,
 rule/revision, frozen-facts digest, class/confidence, actions, held cards, lift
 condition and a reason capped at 280 characters. The log is retained with the
 quarantine store. Replayed receipts do not create duplicate repair cards or
@@ -5495,8 +5495,8 @@ and sync commits observed at delivery produce separate evidence kinds.
 Deterministic red-batch isolation records a semantic pair when isolation names two members with overlapping forecasts within the same immutable parent batch admission window. A failing two-card
 isolation child names a pair; for a two-card parent, both members must pass
 separately before the parent is treated as an interaction. Transport failures and failing singletons do not count.
-Decision ids and persona identity remain null until DS-6 supplies admission
-receipts. No persona selection or pickup behavior changes in DS-2.
+Decision ids and team member identity remain null until DS-6 supplies admission
+receipts. No team member selection or pickup behavior changes in DS-2.
 
 `GET /api/projects/{project}/dispatch/conflicts?from=&to=` requires project read
 access and returns a UTC half-open interval. Reads skip malformed, null or
@@ -5526,14 +5526,14 @@ Working decisions are RT-D8 B and RT-D13 B (shadow portion). The separate
 `line-guardian` role has kind `guardian`, aspect `delivery` and project scope.
 It starts in shadow with a recommended seven-day comparison period; only an
 owner changes authority. No timer promotes it. The DS-5 role and rights files
-live in `backend/Policies/personas/` with an append-only revision lock.
+live in `backend/Policies/team-members/` with an append-only revision lock.
 
 `LineGuardianStore` persists per-project authority, immutable decision
 comparisons, model reservations, receipt compute and expiring, use-capped
 owner requests beside `post-merge/` in `line-guardian/`. Each receipt records
 its proposed guardian decision beside the applied system decision. Shadow
 writes only this journal. Once live, per-test quarantine audit and repair
-creation use `persona:line-guardian:<project-id>`. RT-4 retains the mutation
+creation use `team member:line-guardian:<project-id>`. RT-4 retains the mutation
 path, evidence requirements and review-lane protections. Legacy receipts keep
 their compatibility repair path and also get a guardian observation.
 
@@ -5957,7 +5957,7 @@ filename without `.md` and use lowercase letters, digits and hyphens. Use a
 `MAJOR.MINOR.PATCH` version. The `appliesTo.cli` and `appliesTo.mode` arrays
 both have to match. Use `["*"]` for all values, or list the lowercase CLI or
 mode ids. An optional `appliesTo.role` array (value `card-author`) selects the
-rule for prompts outside a task launch, such as persona runs and the task
+rule for prompts outside a task launch, such as team member runs and the task
 spawner; task launches ignore it. The file limit is 16,384 UTF-8 bytes.
 
 A platform rule with `"projectAddition": true` accepts a project file with

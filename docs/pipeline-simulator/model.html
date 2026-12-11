@@ -514,8 +514,8 @@
     <p>The simulation uses no model tokens. The engine is plain code over recorded facts and the decision library's pure policies. A replay reads records. Dispatcher strategies are model-free in the decision path (<code>docs/dispatcher-personas/</code>). The wave model in this Dossier ran 4 strategies with 200 seeded runs each, a total of 45,600 card journeys, in about 2.5 seconds of processor time in Python on one core. An engine in .NET will be at least as fast, so a what-if run can be repeated after every slider move.</p>
     <p>Three things would use tokens, and none is proposed as part of the simulator:</p>
     <ul>
-      <li>A narrated explanation of a run written by a model ("why did the gate fill at 14:00"). The headline statement and the bottleneck reading are computed, not written by a model. A narration can be added later as a persona action on the persona budget (decision PS-D10).</li>
-      <li>Replaying a persona that has a model step, such as the line guardian's bounded classification call or the Packer's recut. A replay uses that step's recorded output and never calls the model again.</li>
+      <li>A narrated explanation of a run written by a model ("why did the gate fill at 14:00"). The headline statement and the bottleneck reading are computed, not written by a model. A narration can be added later as a team member action on the team member budget (decision PS-D10).</li>
+      <li>Replaying a team member that has a model step, such as the line guardian's bounded classification call or the Packer's recut. A replay uses that step's recorded output and never calls the model again.</li>
       <li>Building the simulator. At the starting values each implementation card costs about one point of the weekly Claude window (a first run of 9 to 19 USD plus reviews and rounds, at about 18 USD a point).</li>
     </ul>
   </section>

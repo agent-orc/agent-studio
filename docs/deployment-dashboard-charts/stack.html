@@ -85,7 +85,7 @@
 <tr><td>DOM</td><td>No element per card outside a virtualised list</td><td>297 elements in the whole view with 2,000 runs and 5,000 cards; 17 row elements in the list of 4,019 cards</td></tr>
 <tr><td>Requests</td><td>At most one a view; one aggregate for all</td><td>Prototype: one aggregate function feeds every view. Product: <code>GET /api/deploy/dashboard</code> plus the paged card list, instead of 1 + N requests today</td></tr>
 <tr><td>Animation</td><td>Off above a data threshold and with <code>prefers-reduced-motion</code></td><td>Motion is off on the large set (threshold 1,000 runs), on on the installation set, off with reduced motion; the 3D view drew 0 frames in 3 idle seconds</td></tr>
-<tr><td>Assessments</td><td>Within each persona's weekly allowance</td><td>About 6,200 tokens an assessment; see <a href="assessments.html#cost">Cost and freshness</a></td></tr>
+<tr><td>Assessments</td><td>Within each team member's weekly allowance</td><td>About 6,200 tokens an assessment; see <a href="assessments.html#cost">Cost and freshness</a></td></tr>
 </tbody></table></div><!--/g-->
 <!--g:CHUNKS_TABLE--><div class="tablewrap"><table><thead><tr><th>Chunk of the prototype (split build)</th><th>Holds</th><th>Raw</th><th>gzip</th><th>brotli</th><th>Loaded</th></tr></thead><tbody>
 <tr><td>Shell</td><td>filters, URL state, figures tiles, card list, assessment panel, specification validator</td><td>28.0 kB</td><td>10.5 kB</td><td>9.3 kB</td><td>with the page (in the product: with the route, not the initial bundle)</td></tr>
@@ -123,7 +123,7 @@ GET /api/deploy/dashboard/cards?stage=&amp;offset=&amp;limit=   (same filters; l
 <tr><td>Deploy timeline</td><td><code>runs</code></td><td><code>Deployment</code> records of all projects (start, finish, state, <code>FailedStep</code>, tenant, trigger for rolled back), instance runs overlaid; as columns with times as epoch seconds: 62 kB of JSON, 18.5 kB gzip for the 2,000 runs of the synthetic set</td><td>DDC-3</td></tr>
 <tr><td>Delivery figures</td><td><code>figures</code></td><td>The same records plus the integration time of each card</td><td>DDC-4</td></tr>
 <tr><td>Landscape</td><td><code>landscape</code></td><td>Counts of <code>runs</code> by week and project</td><td>DDC-7</td></tr>
-<tr><td>Assessment</td><td><code>GET /api/deploy/dashboard/assessments?persona=</code></td><td>The cached view specification of a persona occurrence</td><td>DDC-6</td></tr>
+<tr><td>Assessment</td><td><code>GET /api/deploy/dashboard/assessments?team member=</code></td><td>The cached view specification of a team member occurrence</td><td>DDC-6</td></tr>
 </tbody></table></div>
 <p>Facts the endpoints do not carry today: a run's duration (computed from start and finish), the release version on a deployment (joined from the release), and a list of earlier instance runs (the instance view returns the latest only, the overlay into deployments has all).</p>
 <h3>Covered elsewhere</h3>
@@ -132,8 +132,8 @@ GET /api/deploy/dashboard/cards?stage=&amp;offset=&amp;limit=   (same filters; l
 <tr><td>Dashboard data: the instance's Production in /api/deploy/matrix and /api/deploy/cards, projects without environments, delivery lanes for watched projects</td><td>AGT-3949 (on develop)</td></tr>
 <tr><td>Structure facts, data locations with backup coverage, facts for warnings, live deltas</td><td>AGT-3954 (on develop)</td></tr>
 <tr><td>Topology of hosts, containers and services as the live structure canvas; canvas renderer and chart library for the hosting area</td><td>AGT-3955 (docs/live-structure-canvas/, LSC-1 to LSC-10)</td></tr>
-<tr><td>Persona scheduling, admission, budget ledger, items and importance</td><td>PT-3, PT-4 (docs/persona-team/, delivered)</td></tr>
-<tr><td>Persona view specifications for the structure canvas, sharing the occurrence with DDC-6</td><td>LSC-8</td></tr>
+<tr><td>Team member scheduling, admission, budget ledger, items and importance</td><td>PT-3, PT-4 (docs/persona-team/, delivered)</td></tr>
+<tr><td>Team member view specifications for the structure canvas, sharing the occurrence with DDC-6</td><td>LSC-8</td></tr>
 </tbody></table></div><!--/g-->
 </section>
 

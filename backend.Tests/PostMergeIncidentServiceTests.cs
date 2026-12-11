@@ -230,7 +230,7 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
     public void Guardian_receipts_are_shadow_by_default_and_owner_live_switch_attributes_mutations(bool live)
     {
         var (project, clock, scanner, mutations, states, store, service) = Setup();
-        var guardian = new AgentStudio.Personas.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
+        var guardian = new AgentStudio.TeamMembers.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
         if (live)
         {
             EnableLiveGuardian(guardian, project.Id, clock.GetUtcNow());
@@ -239,12 +239,12 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
                 Project = project.Id,
                 Title = "Untrusted repair request",
                 CreationSource = HumanReviewEscalationCategories.PostMergeRepairCreationSource,
-                CreatedBy = AgentStudio.Personas.LineGuardianStore.Principal(project.Id),
+                CreatedBy = AgentStudio.TeamMembers.LineGuardianStore.Principal(project.Id),
             }));
         }
         Record(store, service, project, TypedRed());
         var entry = Assert.Single(service.ActiveQuarantines(project));
-        var expected = live ? AgentStudio.Personas.LineGuardianStore.Principal(project.Id) : "system:post-merge";
+        var expected = live ? AgentStudio.TeamMembers.LineGuardianStore.Principal(project.Id) : "system:post-merge";
         Assert.Equal(expected, entry.StartedBy);
         Assert.Equal(expected, scanner.FindJob(entry.Card, project.StorageLocation)!.CreatedBy);
         Assert.Equal(expected, Assert.Single(Quarantines(store).Read(project.Id).Audit).Actor);
@@ -279,7 +279,7 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         var green = Green("green", clock.GetUtcNow());
         service.Apply(project, green with { Status = "running", FinishedAtUtc = null });
         service.Apply(project, green with { Status = terminalStatus });
-        var guardian = new AgentStudio.Personas.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
+        var guardian = new AgentStudio.TeamMembers.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
         Assert.Equal(2, guardian.Read(project.Id).Decisions.Count);
         Assert.Equal(2, guardian.Read(project.Id).Decisions.Select(d => d.Log.DecisionId).Distinct().Count());
     }
@@ -338,7 +338,7 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         var (project, clock, scanner, mutations, states, store, service) = Setup(containsRepair);
         if (live)
         {
-            var guardian = new AgentStudio.Personas.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
+            var guardian = new AgentStudio.TeamMembers.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
             EnableLiveGuardian(guardian, project.Id, clock.GetUtcNow());
         }
         Record(store, service, project, TypedRed());
@@ -366,7 +366,7 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.Empty(incident.OwnerQuestions);
     }
 
-    private static void EnableLiveGuardian(AgentStudio.Personas.LineGuardianStore guardian, string projectId, DateTimeOffset now)
+    private static void EnableLiveGuardian(AgentStudio.TeamMembers.LineGuardianStore guardian, string projectId, DateTimeOffset now)
     {
         guardian.SetLive(projectId, false, "owner", true, now.AddDays(-7));
         guardian.SetLive(projectId, true, "owner", true, now);
@@ -591,7 +591,7 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Record(store, service, project, environment);
         Assert.Equal("environment", store.Read(project.Id).InconclusiveRunId);
         Assert.Null(store.Read(project.Id).LineStop);
-        var guardian = new AgentStudio.Personas.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
+        var guardian = new AgentStudio.TeamMembers.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
         var comparison = Assert.Single(guardian.Read(project.Id).Decisions, item => item.Log.RunId == environment.Id
             && item.Log.Test == "Environment.Fail");
         Assert.Equal(RedTestClassification.Environment, comparison.Applied.Classification);

@@ -556,7 +556,7 @@ test('magazine publish creates an article once, then refreshes it with the revis
 
 test('magazine publish reports a stale revision as a conflict and refuses what Studio would refuse', async () => {
   const home = makeHome();
-  const file = articleFile('race.md', { extra: 'persona: Editor' });
+  const file = articleFile('race.md', { extra: 'team member: Editor' });
   assert.equal((await run(['magazine', 'publish', file, '--slug', 'race-notes'], { home })).code, 0);
   // A writer that lands between the read and the write makes Studio answer 409.
   studio.articleRaces.add('project:PROJ-002/race-notes');

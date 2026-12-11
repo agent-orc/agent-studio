@@ -1,7 +1,7 @@
 {
   "$schema": "./schemas/wiki-page-rules.schema.json",
   "schemaVersion": 1,
-  "description": "Owner and kind of Wiki pages by folder (Owner decision E16, AGT-4786). Paths are relative to docs/; '*' stands for one folder. The rule with the most segments wins. A page's .meta.json sidecar overrides both, and a Dossier entry page reads its workbench.json first. Pages no kind rule matches stay unset; pages no owner rule matches take defaultOwner. Owners are persona ids of backend/Policies/personas. The areas/<area-id> owners are the area persona that owns the area's Guide (Owner decision E18, AGT-4789).",
+  "description": "Owner and kind of Wiki pages by folder (Owner decision E16, AGT-4786). Paths are relative to docs/; '*' stands for one folder. The rule with the most segments wins. A page's .meta.json sidecar overrides both, and a Dossier entry page reads its workbench.json first. Pages no kind rule matches stay unset; pages no owner rule matches take defaultOwner. Owners are team member ids of backend/Policies/team-members. The areas/<area-id> owners are the area team member that owns the area's Guide (Owner decision E18, AGT-4789).",
   "defaultOwner": "documentation-editor",
   "owners": [
     { "path": "operations", "owner": "operations-warden" },

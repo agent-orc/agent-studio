@@ -73,7 +73,7 @@ public static partial class MagazineLimits
     public const int MaxSummaryLength = 600;
     public const int MaxSources = 100;
     public const int MaxSourceRefLength = 300;
-    public const int MaxPersonaLength = 80;
+    public const int MaxTeamMemberLength = 80;
 
     public static readonly IReadOnlyList<string> Kinds = ["digest", "decision-brief", "report", "note"];
     public static readonly IReadOnlyList<string> SourceKinds = ["card", "dossier", "batch"];
@@ -85,8 +85,8 @@ public static partial class MagazineLimits
 /// <summary>A source an article is drawn from: a card key, a Dossier path or a batch id.</summary>
 public sealed record MagazineSource(string Kind, string Ref);
 
-/// <summary>Who wrote a revision: the authenticated principal and an optional persona name.</summary>
-public sealed record MagazineAuthor(string Principal, string? Persona, string? PersonaId = null, string? RoleId = null);
+/// <summary>Who wrote a revision: the authenticated principal and an optional team member name.</summary>
+public sealed record MagazineAuthor(string Principal, string? TeamMember, string? TeamMemberId = null, string? RoleId = null);
 
 /// <summary>Body of <c>PUT /api/magazine/{scope}/{slug}</c>.</summary>
 public sealed record MagazineUpsertRequest(
@@ -94,9 +94,9 @@ public sealed record MagazineUpsertRequest(
     string? Summary,
     string? Body,
     string? Kind,
-    string? Persona,
+    string? TeamMember,
     IReadOnlyList<MagazineSource>? Sources,
-    string? PersonaId = null,
+    string? TeamMemberId = null,
     string? RoleId = null,
     IReadOnlyList<MagazineEditorialItem>? Items = null,
     IReadOnlyList<DailyLeadContribution>? DailyContributions = null);

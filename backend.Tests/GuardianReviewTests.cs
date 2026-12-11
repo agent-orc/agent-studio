@@ -1,4 +1,4 @@
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
@@ -29,7 +29,7 @@ public sealed class GuardianReviewTests
         Assert.True(report.ShadowWeekComplete);
         Assert.Equal(Monday.AddDays(7), report.To);
         Assert.Equal("guardian-v1", report.Template);
-        Assert.NotNull(PersonaReportTemplates.Find(report.Template));
+        Assert.NotNull(TeamMemberReportTemplates.Find(report.Template));
         if (Environment.GetEnvironmentVariable("JOB_RESULTS_DIR") is { Length: > 0 } results)
         {
             Directory.CreateDirectory(results);

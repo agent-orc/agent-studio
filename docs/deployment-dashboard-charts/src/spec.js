@@ -1,4 +1,4 @@
-// The view specification a persona returns for the deployment dashboard, and
+// The view specification a team member returns for the deployment dashboard, and
 // its validator. A specification is data: it names marks that exist in the
 // facts (a tile, a flow node, a time range, a figure) and says what to stress
 // and what to write next to them. It cannot carry code, markup, styles,
@@ -28,11 +28,11 @@ export const schema = {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   $id: 'deploy-view-spec/v1',
   title: 'Deployment dashboard view specification',
-  ...obj(['schemaVersion', 'id', 'revision', 'persona', 'createdAt', 'model', 'confidence', 'factsUsed', 'headline'], {
+  ...obj(['schemaVersion', 'id', 'revision', 'team-member', 'createdAt', 'model', 'confidence', 'factsUsed', 'headline'], {
     schemaVersion: { const: 'deploy-view-spec/v1' },
     id: slug,
     revision: { type: 'integer', minimum: 1, maximum: 1000000 },
-    persona: obj(['id', 'role', 'title'], { id: slug, role: one('operations', 'reliability', 'cost', 'security', 'quality'), title: text(60) }),
+    teamMember: obj(['id', 'role', 'title'], { id: slug, role: one('operations', 'reliability', 'cost', 'security', 'quality'), title: text(60) }),
     createdAt: { type: 'string', maxLength: 30, pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$' },
     model: obj(['capabilityClass', 'id'], { capabilityClass: one('balanced', 'frontier'), id: text(64) }),
     confidence: { type: 'number', minimum: 0, maximum: 1 },

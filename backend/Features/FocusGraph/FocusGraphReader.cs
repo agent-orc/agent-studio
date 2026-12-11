@@ -1,6 +1,6 @@
 using AgentStudio.Docs;
 using AgentStudio.Goals;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Pipeline;
 using AgentStudio.Registry;
 using AgentStudio.Tags;
@@ -9,8 +9,8 @@ using AgentStudio.Tasks;
 namespace AgentStudio.FocusGraph;
 
 internal sealed class FocusGraphReader(ProjectDocsService docs, GoalService goals, TaskScannerService scanner,
-    ProjectRegistry projects, PersonaCatalogue personas, AreaRegistryService areas, FocusGraphMetrics metrics,
-    PersonaReportStore reports, TimeProvider clock)
+    ProjectRegistry projects, TeamMemberCatalogue teamMembers, AreaRegistryService areas, FocusGraphMetrics metrics,
+    TeamMemberReportStore reports, TimeProvider clock)
 {
     internal async Task<GraphNeighbourhood?> ReadAsync(string projectName, FocusGraphQuery query, bool includeReports, CancellationToken ct)
     {
@@ -29,13 +29,13 @@ internal sealed class FocusGraphReader(ProjectDocsService docs, GoalService goal
             .ToDictionary(tag => tag.Id, tag => tag.Label, StringComparer.OrdinalIgnoreCase);
         var ledgers = new Dictionary<TaskInfo, IReadOnlyList<SpawnedTaskRecord>>(ReferenceEqualityComparer.Instance);
         var published = includeReports && project is not null ? reports.List(project.WorkspaceId).Where(report => report.State == "published").ToArray() : [];
-        var instances = goals.GoalPersonas(project);
-        PersonaActivationV1? ResolvePersona(string reference) =>
+        var instances = goals.GoalTeamMembers(project);
+        TeamMemberActivationV1? ResolveTeamMember(string reference) =>
             instances.FirstOrDefault(instance => instance.InstanceId == reference)
-            ?? GoalService.ResolvePersona(reference, instances, project);
-        var graph = new FocusGraphProjection(name, documents, goalItems, tasks, personas, areaLabels,
+            ?? GoalService.ResolveTeamMember(reference, instances, project);
+        var graph = new FocusGraphProjection(name, documents, goalItems, tasks, teamMembers, areaLabels,
             task => ledgers.TryGetValue(task, out var ledger) ? ledger : ledgers[task] = SpawnedTaskLedger.Read(task.FolderPath),
-            published, project?.Id, clock.GetUtcNow().UtcDateTime, ResolvePersona);
+            published, project?.Id, clock.GetUtcNow().UtcDateTime, ResolveTeamMember);
         if (query.Mentions == true) return SearchMentions(name, graph, query);
         var selection = Select(name, graph, query);
         return selection is null ? null : await metrics.MeasureAsync(project?.Id, graph, selection, query, ct);
@@ -157,7 +157,7 @@ internal sealed class FocusGraphReader(ProjectDocsService docs, GoalService goal
         if (types.Count > 0 && !types.Contains(node.Type)) return false;
         if (query.Kind != null && node.Kind != null && !Same(query.Kind, node.Kind)) return false;
         if (query.Area != null && node.Areas?.Contains(query.Area, StringComparer.OrdinalIgnoreCase) != true) return false;
-        if (query.Owner != null && !Same(query.Owner, node.Type == "persona" ? node.Key : node.Owner)) return false;
+        if (query.Owner != null && !Same(query.Owner, node.Type == "team-member" ? node.Key : node.Owner)) return false;
         if (query.State?.StartsWith($"{node.StateScope}:", StringComparison.OrdinalIgnoreCase) == true
             && !Same(query.State, $"{node.StateScope}:{node.State}")) return false;
         if (query.From == null && query.Until == null) return true;
@@ -182,6 +182,6 @@ internal sealed class FocusGraphReader(ProjectDocsService docs, GoalService goal
             Options(nodes.Where(node => node.StateScope != null && node.State != null).Select(node =>
                 new GraphOption($"{node.StateScope}:{node.State}", node.StateLabel ?? node.State!))),
             Options(nodes.Select(node => node.Owner).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase)
-                .Select(owner => new GraphOption(owner, graph.Nodes.GetValueOrDefault($"persona:{owner}")?.Title ?? owner))));
+                .Select(owner => new GraphOption(owner, graph.Nodes.GetValueOrDefault($"team-member:{owner}")?.Title ?? owner))));
     }
 }

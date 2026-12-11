@@ -106,8 +106,8 @@ async function bootBoard(page: Page, viewport: { width: number; height: number }
   await page.route('**/api/workspaces/ws-default/quota/admission', route => json(route, {
     projects: [], workspace: { status: 'ok', codingAllowed: true, hostingAllowed: true, limited: false },
   }));
-  await page.route('**/api/workspaces/ws-default/personas', route => json(route, { personas: [] }));
-  await page.route('**/api/workspaces/ws-default/personas/budget', route => json(route, { poolTokens: 0, usedTokens: 0, personas: {} }));
+  await page.route('**/api/workspaces/ws-default/team-members', route => json(route, { teamMembers: [] }));
+  await page.route('**/api/workspaces/ws-default/team-members/budget', route => json(route, { poolTokens: 0, usedTokens: 0, teamMembers: {} }));
   await page.goto('/?includeFixtures=true');
   await expect(page.getByTestId('studio-board')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('task-card').first()).toBeVisible({ timeout: 15_000 });

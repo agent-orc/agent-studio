@@ -393,7 +393,7 @@ public sealed class OperatorPostMergeCoverageFactSource(Func<IReadOnlyList<PostM
 public sealed class OperatorPostMergeRedIncidentFactSource(
     Func<IEnumerable<(string Project, AgentStudio.TaskServer.Contracts.PostMergeProjectState State)>> states,
     Func<string, string, string?>? cardKey = null,
-    Func<IEnumerable<(string Project, AgentStudio.Personas.GuardianProjectState State)>>? guardianStates = null,
+    Func<IEnumerable<(string Project, AgentStudio.TeamMembers.GuardianProjectState State)>>? guardianStates = null,
     Func<string, string, string?>? cardState = null) : IOperatorDecisionFactSource
 {
     public IReadOnlyList<string> Types { get; } = [OperatorDecisionTypes.PostMergeRedIncident];

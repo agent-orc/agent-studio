@@ -5,9 +5,9 @@ namespace AgentStudio.Goals;
 /// <summary>
 /// Goal objects (AGT-4768, Owner decision 07.12.2026, concept "Dokumente und
 /// Ziele" E3 to E6). An Outcome is achieved, a Guardrail is held. Every goal
-/// has exactly one owner persona; further personas contribute. Guardrails
+/// has exactly one owner team member; further team members contribute. Guardrails
 /// carry a fixed rank, and security and recoverability are hard limits that no
-/// persona weighs against other goals.
+/// team member weighs against other goals.
 /// </summary>
 public static partial class GoalContracts
 {
@@ -60,7 +60,7 @@ public static partial class GoalContracts
     private static partial Regex KeyPattern();
 
     [GeneratedRegex("^[a-z][a-z0-9-]{1,63}$", RegexOptions.CultureInvariant)]
-    private static partial Regex PersonaIdPattern();
+    private static partial Regex TeamMemberIdPattern();
 
     [GeneratedRegex("^[A-Za-z][A-Za-z0-9._:-]{0,79}$", RegexOptions.CultureInvariant)]
     private static partial Regex ActorPattern();
@@ -90,12 +90,12 @@ public static partial class GoalContracts
     }
 
     [GeneratedRegex("^@[a-z0-9]+(?:-[a-z0-9]+)*$", RegexOptions.CultureInvariant)]
-    private static partial Regex PersonaHandlePattern();
+    private static partial Regex TeamMemberHandlePattern();
 
-    public static bool IsPersonaHandle(string? handle) =>
-        handle is { Length: <= 64 } && PersonaHandlePattern().IsMatch(handle);
+    public static bool IsTeamMemberHandle(string? handle) =>
+        handle is { Length: <= 64 } && TeamMemberHandlePattern().IsMatch(handle);
 
-    public static bool IsPersonaId(string? id) => id != null && PersonaIdPattern().IsMatch(id);
+    public static bool IsTeamMemberId(string? id) => id != null && TeamMemberIdPattern().IsMatch(id);
 
     public static string? NormalizeActor(string? actor)
     {

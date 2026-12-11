@@ -109,7 +109,7 @@
     }
     @if (busy()) { <sui-loading-surface kind="list" label="Loading articles…" /> }
     @else if (error()) { <p>Magazine could not be loaded.</p> }
-    @else if (!articles().length) { <div class="magazine__empty" data-testid="magazine-empty"><h2>No articles yet</h2><p>This magazine gathers living summaries and decisions. Agents and personas write and refresh its articles as work changes.</p></div> }
+    @else if (!articles().length) { <div class="magazine__empty" data-testid="magazine-empty"><h2>No articles yet</h2><p>This magazine gathers living summaries and decisions. Agents and team members write and refresh its articles as work changes.</p></div> }
     @else {
       <p class="magazine__scale magazine__list-scale">Lead importance is the highest finding score. Scores range from 0 to 100.</p>
       <div class="magazine__list" data-testid="magazine-list">

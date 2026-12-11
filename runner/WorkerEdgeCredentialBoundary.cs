@@ -88,7 +88,7 @@ internal static class WorkerEdgeCredentialBoundary
                 environment.Remove(key);
     }
 
-    public static void RemovePersonaDeploymentCredentials<T>(IDictionary<string, T> environment)
+    public static void RemoveTeamMemberDeploymentCredentials<T>(IDictionary<string, T> environment)
     {
         foreach (var key in environment.Keys.ToArray())
             if (key.StartsWith("AWS_", StringComparison.OrdinalIgnoreCase) ||

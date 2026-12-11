@@ -12,7 +12,7 @@ const observedAt = '2026-11-27T19:10:00Z';
 const unavailable = { state: 'unavailable' };
 const cards = [
   { id: 'delivery', key: 'FIX-12', title: 'Validate the published delivery', type: 'human-review.ready' },
-  { id: 'persona', key: 'FIX-13', title: 'Request Fleet Operator activation', type: 'escalation.opened' },
+  { id: 'team-member', key: 'FIX-13', title: 'Request Fleet Operator activation', type: 'escalation.opened' },
   { id: 'coding-host', key: 'FIX-14', title: 'Onboard the second coding host', type: 'escalation.opened' },
   { id: 'approval', key: null, title: 'Confirm the protected request', type: 'operator-approval.pending' },
 ];
@@ -31,12 +31,12 @@ const publication: DecisionPersonStep = {
   recheck: 'Studio re-reads acceptance readiness and covering proof for the affected deliveries.',
 };
 
-const persona: DecisionPersonStep = {
-  kind: 'persona-activation', status: 'required', title: 'Activate a persona', subject: 'Fleet Operator (fleet-operator) · Fixture workspace',
+const teamMember: DecisionPersonStep = {
+  kind: 'team-member-activation', status: 'required', title: 'Activate a team member', subject: 'Fleet Operator (fleet-operator) · Fixture workspace',
   actor: 'Owner', canAct: true, surface: { label: 'Open Team', href: '/workspace/team' },
-  instruction: 'In Team, select Fixture workspace, open Activate a persona, select Fleet Operator, complete Owner verification by verification code or passkey, and select Activate.',
+  instruction: 'In Team, select Fixture workspace, open Activate a team member, select Fleet Operator, complete Owner verification by verification code or passkey, and select Activate.',
   evidence: [{ label: 'Catalogue revision', value: '1' }], success: 'Team shows the new activation in its reported state.',
-  recheck: 'Studio re-reads /api/workspaces/fixture/personas for this persona.',
+  recheck: 'Studio re-reads /api/workspaces/fixture/team-members for this team member.',
 };
 
 const approval: DecisionPersonStep = {
@@ -69,14 +69,14 @@ const provider: DecisionPersonStep = {
 
 test('shows only the live protected step and re-reads its owning state', async ({ context, page }) => {
   const steps = new Map<string, DecisionPersonStep>([
-    ['delivery', publication], ['persona', persona], ['coding-host', host], ['approval', approval],
+    ['delivery', publication], ['team-member', teamMember], ['coding-host', host], ['approval', approval],
   ]);
   const errors: string[] = [];
   const writes: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
-    if (request.method() !== 'GET' && /operator-candidate-verifications|\/cards\/FIX-12\/accept|\/personas\/.+\/activate|\/enrolment$/.test(path)) {
+    if (request.method() !== 'GET' && /operator-candidate-verifications|\/cards\/FIX-12\/accept|\/team-members\/.+\/activate|\/enrolment$/.test(path)) {
       writes.push(path);
     }
   });
@@ -160,9 +160,9 @@ test('shows only the live protected step and re-reads its owning state', async (
   await team.waitForURL('**/#/workspace/team');
   await expect(team.getByTestId('team-page')).toBeVisible();
   await team.close();
-  steps.set('persona', { ...persona, title: 'Persona shadow', status: 'observed', actor: null, instruction: null });
+  steps.set('team-member', { ...teamMember, title: 'Team member shadow', status: 'observed', actor: null, instruction: null });
   await recheck.press('Enter');
-  await expect(panel.getByRole('heading', { name: 'Persona shadow' })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: 'Team member shadow' })).toBeVisible();
   await expect(panel).not.toContainText('verification code or passkey');
 
   await select('Confirm the protected request');

@@ -69,9 +69,9 @@ export interface EffectiveModelSelection {
   stepId: string | null;
   configured: { cliType: string; model: string | null; thinkingLevel: string | null };
   effective: { cliType: string; model: string | null; thinkingLevel: string | null } | null;
-  rule: 'consumer-default' | 'operator-switch' | 'quota-cap' | 'pin' | 'persona-category';
+  rule: 'consumer-default' | 'operator-switch' | 'quota-cap' | 'pin' | 'team-member-category';
   reason: string | null;
-  personaRouting?: { category: string; releaseDate: string | null; pricePerMillion: number | null; reason: string };
+  teamMemberRouting?: { category: string; releaseDate: string | null; pricePerMillion: number | null; reason: string };
 }
 
 export interface SelectionRoute { cliType: string; model: string | null; thinkingLevel: string | null }
@@ -268,7 +268,7 @@ export class QuotaApiService {
     const params: Record<string, string> = {};
     if (scope.project) params['project'] = scope.project;
     if (scope.pipelineType) params['pipelineType'] = scope.pipelineType;
-    return this.http.get<{ routes: EffectiveModelSelection[]; personaCategories?: string[] }>(
+    return this.http.get<{ routes: EffectiveModelSelection[]; teamMemberCategories?: string[] }>(
       `${this.baseUrl}/model-selection/effective`, { params },
     );
   }

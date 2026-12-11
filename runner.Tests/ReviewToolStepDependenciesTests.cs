@@ -45,7 +45,7 @@ public sealed class ReviewToolStepDependenciesTests
         Shell("verify-6", "build-tests", Test("runner.Tests/AgentRunner.Tests.csproj",
             "(Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard)")),
         Shell("verify-7", "build-tests", Test("backend.Tests/OrchestratorApi.Tests.csproj",
-            "((Category!=MachineBound)&(FullyQualifiedName~PersonaEndpointsTests))&(Category!=Guard&FullyQualifiedName!~.Architecture.&Category!=ReviewBase)")),
+            "((Category!=MachineBound)&(FullyQualifiedName~TeamMemberEndpointsTests))&(Category!=Guard&FullyQualifiedName!~.Architecture.&Category!=ReviewBase)")),
         Shell("verify-8", "build-tests", "bash scripts/npm-frontend.sh run test:ci -- --include src/app/app.spec.ts"),
         new ReviewCommandDto("code-quality", "code-quality", "claude", ["-p"], ExecutionKind: ReviewCommandKinds.AgentAspect,
             Prompt: "review"),

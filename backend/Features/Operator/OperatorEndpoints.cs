@@ -43,7 +43,7 @@ public static class OperatorEndpoints
         // The attention list (AGT-3576): the facts the stream currently sees,
         // in the reader's project scope, as one current list instead of events.
         group.MapGet("/attention", async (HttpContext context, OperatorAttentionReadModel attention,
-            AgentStudio.Personas.InstallationChiefOfStaff chief, CancellationToken ct) =>
+            AgentStudio.TeamMembers.InstallationChiefOfStaff chief, CancellationToken ct) =>
         {
             var current = await attention.Read(context, ct);
             if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal { User.Role: StudioRoles.Owner })

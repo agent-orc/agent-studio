@@ -10,20 +10,20 @@ import {
   teamHref,
 } from './studio-route';
 
-describe('persona team routes', () => {
-  it('parses team and persona routes', () => {
-    expect(parseStudioRoute('#/workspace/team')).toEqual({ kind: 'team', personaId: null });
-    expect(parseStudioRoute('#/workspace/team/prs_one')).toEqual({ kind: 'team', personaId: 'prs_one' });
-    expect(studioRouteForTab({ kind: 'team', personaId: 'prs_one' })).toBe('/workspace/team/prs_one');
+describe('team member team routes', () => {
+  it('parses team and team member routes', () => {
+    expect(parseStudioRoute('#/workspace/team')).toEqual({ kind: 'team', teamMemberId: null });
+    expect(parseStudioRoute('#/workspace/team/prs_one')).toEqual({ kind: 'team', teamMemberId: 'prs_one' });
+    expect(studioRouteForTab({ kind: 'team', teamMemberId: 'prs_one' })).toBe('/workspace/team/prs_one');
   });
 
   it('round-trips a focused Goal and accepts the existing Goals page link', () => {
-    const tab = { kind: 'team', personaId: 'goals:PROJ-002', goalKey: 'AGT-G1', workspaceId: 'ws-one' } as const;
+    const tab = { kind: 'team', teamMemberId: 'goals:PROJ-002', goalKey: 'AGT-G1', workspaceId: 'ws-one' } as const;
     const path = '/workspace/team/goals%3APROJ-002';
     const focused = `${path}?workspace=ws-one&focus=AGT-G1`;
     expect(studioRouteForTab(tab)).toBe(focused);
     expect(parseStudioRoute(`#${focused}`)).toEqual(tab);
-    expect(parseStudioRoute(`#${path}`)).toEqual({ kind: 'team', personaId: 'goals:PROJ-002' });
+    expect(parseStudioRoute(`#${path}`)).toEqual({ kind: 'team', teamMemberId: 'goals:PROJ-002' });
     expect(parseStudioRoute(`#${path}?focus=%20`)).toEqual(parseStudioRoute(`#${path}`));
   });
 });
@@ -58,7 +58,7 @@ describe('Studio route contract', () => {
 
   it('updates dated issue routes and round-trips the return link of a frozen article', () => {
     const fromIssue = { workspaceId: 'ws & review', issueId: 'weekly-2026-11-30' };
-    const team = { kind: 'team', personaId: 'magazine', ...fromIssue } as const;
+    const team = { kind: 'team', teamMemberId: 'magazine', ...fromIssue } as const;
     history.replaceState(null, '', '/#/workspace/team/magazine?workspace=other&issue=weekly-2026-11-23&filters=type%3Abug');
     navigateStudioRoute(studioRouteForTab(team)!);
     expect(parseStudioRoute(location.hash)).toEqual(team);

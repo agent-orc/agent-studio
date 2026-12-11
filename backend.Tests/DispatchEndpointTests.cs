@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.Dispatch;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -69,10 +69,10 @@ public sealed class DispatchEndpointTests : IDisposable
         var baseline = AgentStudio.OrchestrationDecisions.DispatchPlanPolicy.Plan(new(project, at,
             cards.Select((c, i) => new AgentStudio.OrchestrationDecisions.DispatchReadyCard(c.Key ?? c.TaskKey, 999, at,
                 [], true, new(["file-" + i + ".cs"], ["file-" + i], AgentStudio.OrchestrationDecisions.DispatchForecastConfidence.High), [])).ToArray(),
-            [], 1, AgentStudio.OrchestrationDecisions.DispatchLedgerSummary.Empty, [], Persona: "queue-keeper"),
+            [], 1, AgentStudio.OrchestrationDecisions.DispatchLedgerSummary.Empty, [], TeamMember: "queue-keeper"),
             AgentStudio.OrchestrationDecisions.DispatchStrategies.Starter(AgentStudio.OrchestrationDecisions.DispatchStrategies.LaneEntry));
         store.AppendShadow(new("shadow", "baseline", "digest", at, "local", baseline));
-        store.AppendShadow(new("live", "area", "digest", at, "remote-claim", baseline with { Persona = "area-warden" }, false));
+        store.AppendShadow(new("live", "area", "digest", at, "remote-claim", baseline with { TeamMember = "area-warden" }, false));
         for (var i = 0; i < cards.Count; i++)
         {
             var card = cards[i]; var key = card.Key ?? card.TaskKey;
@@ -91,11 +91,11 @@ public sealed class DispatchEndpointTests : IDisposable
         Assert.NotNull(store.AcquireLease(project, "area-warden", 0, clock.GetUtcNow(), TimeSpan.FromHours(1), true, true, true));
         var scheduler = services.GetRequiredService<DispatchLeaseScheduler>();
         var lease = scheduler.Refresh(project, "guard-wave")!;
-        Assert.Equal("queue-keeper", lease.Persona);
+        Assert.Equal("queue-keeper", lease.TeamMember);
         Assert.Equal("guard-fallback", lease.Reason);
         Assert.NotNull(lease.Rollout!.Guard);
         var registered = services.GetRequiredService<AgentStudio.Registry.ProjectRegistry>().FindByIdOrDisplayName(project)!;
-        var items = services.GetRequiredService<AgentStudio.Personas.PersonaItemStore>();
+        var items = services.GetRequiredService<AgentStudio.TeamMembers.TeamMemberItemStore>();
         Assert.Equal(70, Assert.Single(items.List(registered.WorkspaceId)).Importance);
         clock.Advance(TimeSpan.FromMinutes(2));
         Assert.Equal(lease.Rollout.Guard.Id, scheduler.Refresh(project, "guard-wave")!.Rollout!.Guard!.Id);
@@ -117,7 +117,7 @@ public sealed class DispatchEndpointTests : IDisposable
         services.GetRequiredService<ProjectSettingsService>().SetDispatchMode(card.ProjectName, "live");
         var scheduler = services.GetRequiredService<DispatchLeaseScheduler>();
         var lease = scheduler.Refresh(card.ProjectName, "wave-one")!;
-        Assert.Equal("queue-keeper", lease.Persona);
+        Assert.Equal("queue-keeper", lease.TeamMember);
         Assert.Equal("wave:wave-one", lease.Window);
         Assert.NotNull(lease.Rollout);
         var dispatcher = services.GetRequiredService<DispatcherShadowService>();
@@ -125,14 +125,14 @@ public sealed class DispatchEndpointTests : IDisposable
         {
             var plan = dispatcher.RecordPick(card with { WaveId = "wave-one" }, [], [], path);
             Assert.NotNull(plan);
-            Assert.Equal("queue-keeper", plan.Plan.Persona);
+            Assert.Equal("queue-keeper", plan.Plan.TeamMember);
             Assert.Equal("wave:wave-one", plan.Window);
             // This card is not a completed source wave; the wave gate remains hard.
             Assert.Equal("source-wave-releasing", dispatcher.Pickup(card with { WaveId = "wave-one" }, plan).Reason);
         }
         var store = services.GetRequiredService<DispatchStore>();
         Assert.True(store.VerifyDispatcherLog(card.ProjectName));
-        Assert.Contains(store.ReadShadow(card.ProjectName), p => p.Shadow && p.Plan.Persona == "queue-keeper");
+        Assert.Contains(store.ReadShadow(card.ProjectName), p => p.Shadow && p.Plan.TeamMember == "queue-keeper");
         Assert.NotNull(scheduler.Refresh(card.ProjectName, action: "stop", expectedFence: store.ReadLease(card.ProjectName)!.Fence, actor: "test-owner"));
         Assert.True(store.ReadLease(card.ProjectName)!.Rollout!.Stopped);
     }
@@ -147,7 +147,7 @@ public sealed class DispatchEndpointTests : IDisposable
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
         var response = await client.PutAsJsonAsync("/api/projects/Forecast%20Project/dispatch/review/lease", new
-            { action, fence = 0, persona = "queue-keeper" });
+            { action, fence = 0, teamMember = "queue-keeper" });
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
@@ -234,7 +234,7 @@ public sealed class DispatchEndpointTests : IDisposable
             Assert.All(cards, c => Assert.Contains(c.Key!, release.Cards));
             var justReleased = api.Cards.Values.First(c => c.Info.State == TaskStates.Ready).Info;
             Assert.Equal("source-wave-releasing", dispatchers.Pickup(justReleased, store.ReadLive(project.DisplayName)!.Record).Reason);
-            if (loseLease) store.ReleaseLease(project.DisplayName, lease.Persona, lease.Fence, clock.GetUtcNow());
+            if (loseLease) store.ReleaseLease(project.DisplayName, lease.TeamMember, lease.Fence, clock.GetUtcNow());
         };
         var service = new DispatchWaveService(scanner, settings, store, dispatchers, null!, projects, clock);
         var result = await service.PlanAsync(project.Id, "complete-wave", api, default);
@@ -250,7 +250,7 @@ public sealed class DispatchEndpointTests : IDisposable
         Assert.All(cards, c => Assert.Equal(999, c.Order));
     }
 
-    private (FakeTimeProvider Clock, PersonaActivationStore Activations, HumanPrincipal Owner) ActivateWarden(string workspace)
+    private (FakeTimeProvider Clock, TeamMemberActivationStore Activations, HumanPrincipal Owner) ActivateWarden(string workspace)
     {
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 1, 12, 0, 0, TimeSpan.Zero));
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -263,7 +263,7 @@ public sealed class DispatchEndpointTests : IDisposable
         security.ConfirmTotpEnrollment(owner, SecondFactorCodes.CurrentTotp(secret, clock.GetUtcNow().UtcDateTime));
         clock.Advance(TimeSpan.FromSeconds(30));
         security.VerifyStepUp(owner, SecondFactorCodes.CurrentTotp(secret, clock.GetUtcNow().UtcDateTime));
-        var activations = new PersonaActivationStore(null, new(), security, _ => workspace, clock);
+        var activations = new TeamMemberActivationStore(null, new(), security, _ => workspace, clock);
         var activation = activations.Activate(workspace, "area-warden", new(), owner);
         clock.SetUtcNow(new DateTimeOffset(activation.ShadowUntil, TimeSpan.Zero).AddMinutes(1));
         return (clock, activations, owner);
@@ -283,22 +283,22 @@ public sealed class DispatchEndpointTests : IDisposable
         store.AcquireLease(project, "area-warden", 0, clock.GetUtcNow(), TimeSpan.FromHours(1), true, true, true);
         var scheduler = ActivatorUtilities.CreateInstance<DispatchLeaseScheduler>(services, clock, activations);
         var first = scheduler.Refresh(project, "wave")!;
-        Assert.Equal("area-warden", first.Persona);
-        activations.Pause(workspace, first.Persona, new(), owner);
+        Assert.Equal("area-warden", first.TeamMember);
+        activations.Pause(workspace, first.TeamMember, new(), owner);
         var handoffs = await Task.WhenAll(Enumerable.Range(0, 2)
             .Select(_ => Task.Run(() => scheduler.Refresh(project, "wave")!)));
         var fallback = handoffs[0];
-        Assert.All(handoffs, lease => Assert.Equal((fallback.Fence, "queue-keeper"), (lease.Fence, lease.Persona)));
+        Assert.All(handoffs, lease => Assert.Equal((fallback.Fence, "queue-keeper"), (lease.Fence, lease.TeamMember)));
         Assert.Null(store.AcquireLease(project, "area-warden", fallback.Fence, clock.GetUtcNow(),
             TimeSpan.FromHours(1), true, true, true));
         Assert.Equal(first.Fence + 1, fallback.Fence);
-        Assert.False(store.ReleaseLease(project, first.Persona, first.Fence, clock.GetUtcNow()));
+        Assert.False(store.ReleaseLease(project, first.TeamMember, first.Fence, clock.GetUtcNow()));
         Assert.Equal(fallback.Fence, scheduler.Refresh(project, "wave")!.Fence);
-        activations.Resume(workspace, first.Persona, new(), owner);
+        activations.Resume(workspace, first.TeamMember, new(), owner);
         var restored = scheduler.Refresh(project, "wave")!;
-        Assert.Equal(first.Persona, restored.Persona);
+        Assert.Equal(first.TeamMember, restored.TeamMember);
         Assert.Equal(fallback.Fence + 1, restored.Fence);
-        Assert.False(store.ReleaseLease(project, fallback.Persona, fallback.Fence, clock.GetUtcNow()));
+        Assert.False(store.ReleaseLease(project, fallback.TeamMember, fallback.Fence, clock.GetUtcNow()));
         Assert.Equal(restored.Fence, store.ReadLease(project)!.Fence);
     }
 
@@ -351,14 +351,14 @@ public sealed class DispatchEndpointTests : IDisposable
         var scheduler = ActivatorUtilities.CreateInstance<DispatchLeaseScheduler>(services, clock, activations, review);
         store.AcquireLease(project, "area-warden", 0, clock.GetUtcNow(), TimeSpan.FromHours(1), true, true, true);
         var holder = scheduler.Refresh(project, "wave")!;
-        activations.Pause(workspace, holder.Persona, new(), owner);
+        activations.Pause(workspace, holder.TeamMember, new(), owner);
 
         await reviewClock.InterleaveResume(() =>
         {
             Assert.Null(scheduler.Refresh(project, "wave"));
             return Task.CompletedTask;
-        }, () => activations.Resume(workspace, holder.Persona, new(), owner));
-        Assert.Equal(holder.Persona, store.ReadLease(project)!.Persona);
+        }, () => activations.Resume(workspace, holder.TeamMember, new(), owner));
+        Assert.Equal(holder.TeamMember, store.ReadLease(project)!.TeamMember);
         Assert.Equal(holder.Fence, scheduler.Refresh(project, "wave")!.Fence);
     }
 
@@ -382,8 +382,8 @@ public sealed class DispatchEndpointTests : IDisposable
         var scheduler = ActivatorUtilities.CreateInstance<DispatchLeaseScheduler>(services, receiptClock, activations, gateway);
         store.AcquireLease(project, "area-warden", 0, clock.GetUtcNow(), TimeSpan.FromHours(1), true, true, true);
         var holder = scheduler.Refresh(project, "wave")!;
-        Assert.Equal("area-warden", holder.Persona);
-        activations.Pause(workspace, holder.Persona, new(), owner);
+        Assert.Equal("area-warden", holder.TeamMember);
+        activations.Pause(workspace, holder.TeamMember, new(), owner);
 
         mode["Orchestration:Transitions:OperatorDecision"] = "Engine";
         Assert.Null(scheduler.Refresh(project, "wave"));
@@ -391,13 +391,13 @@ public sealed class DispatchEndpointTests : IDisposable
         var occurrence = runs.GetOccurrence(run.RunId)!;
         var payload = AiOperatorDecisionGateway.ReadPayload(run.PayloadJson);
         var output = AgentStudio.OrchestrationDecisions.AiOperatorDecisionPolicy.Decide(payload);
-        Assert.Equal("assigned-persona-unavailable", output.DispatchLease!.Reason);
+        Assert.Equal("assigned-team-member-unavailable", output.DispatchLease!.Reason);
         var receipt = AiOperatorDecisionGateway.ReadDecision(
             JsonSerializer.Serialize(new { operatorDecision = output }, JsonSerializerOptions.Web));
         var application = new AiOperatorApplication(run.RunId, run.ProjectId, run.TaskId, occurrence.ExpectedSourceState,
             "apply", payload, receipt, occurrence.AuthorityAttemptId, occurrence.AuthorityFence, occurrence.AuthorityEpoch);
 
-        void Resume() => activations.Resume(workspace, holder.Persona, new(), owner);
+        void Resume() => activations.Resume(workspace, holder.TeamMember, new(), owner);
         if (state == "resumed-before-receipt")
         {
             Resume();
@@ -409,7 +409,7 @@ public sealed class DispatchEndpointTests : IDisposable
             await scheduler.ApplyAsync(application, default);
         await scheduler.ApplyAsync(application, default);
         var lease = store.ReadLease(project)!;
-        Assert.Equal(state == "paused" ? "queue-keeper" : holder.Persona, lease.Persona);
+        Assert.Equal(state == "paused" ? "queue-keeper" : holder.TeamMember, lease.TeamMember);
         Assert.Equal(state == "paused" ? holder.Fence + 1 : holder.Fence, lease.Fence);
     }
 
@@ -503,7 +503,7 @@ public sealed class DispatchEndpointTests : IDisposable
             ExclusiveMarks = [new(card.Key ?? card.TaskKey, "over-module-limit", "four modules")] } } }, clock.GetUtcNow()));
         Assert.True(guard.Predict(card).Exclusive);
         var lease = store.ReadLease(card.ProjectName)!;
-        store.ReleaseLease(card.ProjectName, lease.Persona, lease.Fence, clock.GetUtcNow());
+        store.ReleaseLease(card.ProjectName, lease.TeamMember, lease.Fence, clock.GetUtcNow());
         Assert.False(guard.ValidateLive(card));
         settings.SetDispatchMode(card.ProjectName, "shadow");
         Assert.True(guard.Decide(card, [], [exposed], 1, "off", path, "develop").Admitted);
@@ -623,14 +623,14 @@ public sealed class DispatchEndpointTests : IDisposable
         service.Record(new AgentStudio.OrchestrationDecisions.DispatchFacts("Forecast Project",
             new(2026, 11, 26, 12, 0, 0, TimeSpan.Zero), [], [], 1,
             AgentStudio.OrchestrationDecisions.DispatchLedgerSummary.Empty, []),
-            factory.Services.GetRequiredService<AgentStudio.Personas.PersonaCatalogue>().Entries
+            factory.Services.GetRequiredService<AgentStudio.TeamMembers.TeamMemberCatalogue>().Entries
                 .Select(e => e.Descriptor).Where(d => d.Kind == "dispatcher"), "remote-claim");
-        using var body = JsonDocument.Parse(await client.GetStringAsync("/api/projects/Forecast%20Project/dispatch/personas"));
+        using var body = JsonDocument.Parse(await client.GetStringAsync("/api/projects/Forecast%20Project/dispatch/team-members"));
         Assert.Equal(5, body.RootElement.GetProperty("shadow").GetArrayLength());
         Assert.Equal(5, body.RootElement.GetProperty("log").GetArrayLength());
         Assert.True(body.RootElement.GetProperty("chainIntact").GetBoolean());
         Assert.Equal(JsonValueKind.Null, body.RootElement.GetProperty("lease").ValueKind);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/projects/missing/dispatch/personas")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/projects/missing/dispatch/team-members")).StatusCode);
     }
 
     [Theory]
@@ -814,9 +814,9 @@ public sealed class DispatchEndpointTests : IDisposable
             });
         const string route = "/api/projects/Forecast%20Project/dispatch/review";
         var result = (await client.GetFromJsonAsync<DispatchReviewProjection>(route + "?window=2026-11-20/2026-11-21&weights=w1"))!;
-        Assert.Equal(5, result.Personas.Count);
-        Assert.Contains(result.Personas, r => r.Raw.Persona == "queue-keeper");
-        Assert.All(result.Personas, r =>
+        Assert.Equal(5, result.TeamMembers.Count);
+        Assert.Contains(result.TeamMembers, r => r.Raw.TeamMember == "queue-keeper");
+        Assert.All(result.TeamMembers, r =>
         {
             Assert.Equal(1, r.Raw.IntegratedCards);
             Assert.Equal("too few cards", r.Status);
@@ -830,7 +830,7 @@ public sealed class DispatchEndpointTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(route + "?window=invalid")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/projects/missing/dispatch/review")).StatusCode);
         var outside = (await client.GetFromJsonAsync<DispatchReviewProjection>(route + "?window=2026-11-21/2026-11-22"))!;
-        Assert.All(outside.Personas, r => Assert.Equal(0, r.Raw.IntegratedCards));
+        Assert.All(outside.TeamMembers, r => Assert.Equal(0, r.Raw.IntegratedCards));
     }
 
     [Fact]
@@ -922,8 +922,8 @@ public sealed class DispatchEndpointTests : IDisposable
             new OrchestratorTokenUsage { Model = "test-model", InputTokens = 200, OutputTokens = 20 }, createdAt: at.AddHours(-1).UtcDateTime);
         var result = (await client.GetFromJsonAsync<DispatchReviewProjection>(
             "/api/projects/Forecast%20Project/dispatch/review?window=2026-11-20/2026-11-21"))!;
-        var observed = Assert.Single(result.ObservedPersonas);
-        Assert.Equal("queue-keeper", observed.Persona);
+        var observed = Assert.Single(result.ObservedTeamMembers);
+        Assert.Equal("queue-keeper", observed.TeamMember);
         Assert.Equal(1, observed.AcceptedCards);
         Assert.Equal(330, observed.Criteria["tokens"]);
         Assert.Equal(0, observed.Criteria["conflicts"]);

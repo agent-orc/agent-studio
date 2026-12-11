@@ -9,7 +9,7 @@ namespace AgentStudio.Dispatch;
 /// <summary>Dated project indexes and per-card forecasts, separate from platform-owned task folders.</summary>
 public sealed partial class DispatchStore
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { TypeInfoResolver = TeamMemberDataNames.StorageResolver };
     private readonly string _root;
     private readonly object _indexLock = new();
     private static readonly TimeSpan IndexRetention = TimeSpan.FromDays(60);

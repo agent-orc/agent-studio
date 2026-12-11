@@ -1,13 +1,13 @@
 using AgentStudio.Operator;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 
 namespace AgentStudio.Security;
 
-internal sealed class OperatorFamilyAuthority(AccessSecurityStore security, PersonaActivationStore personas)
+internal sealed class OperatorFamilyAuthority(AccessSecurityStore security, TeamMemberActivationStore teamMembers)
 {
-    internal void RequireOwner(HumanPrincipal owner) => security.RequirePersonaOwner(owner);
+    internal void RequireOwner(HumanPrincipal owner) => security.RequireTeamMemberOwner(owner);
 
-    internal void ConfirmIssue(HumanPrincipal owner) => security.ConsumePersonaActivationStepUp(owner);
+    internal void ConfirmIssue(HumanPrincipal owner) => security.ConsumeTeamMemberActivationStepUp(owner);
 
     internal void ConfirmCapacityTrial(HumanPrincipal owner) =>
         security.ConsumeOwnerStepUp(owner, "Verify a second factor before changing runner capacity.");
@@ -16,10 +16,10 @@ internal sealed class OperatorFamilyAuthority(AccessSecurityStore security, Pers
         string? issuer = null)
     {
         var activation = FleetActivation(scope);
-        if (activation is not { State: PersonaStates.Active } ||
-            !PersonaGroundsPolicy.AllowsProject(activation, scope.Project, scope.Project) ||
-            !PersonaGroundsPolicy.AllowsArea(activation, family.CaseFamily) ||
-            host is not null && !PersonaGroundsPolicy.AllowsHost(activation, host)) return null;
+        if (activation is not { State: TeamMemberStates.Active } ||
+            !TeamMemberGroundsPolicy.AllowsProject(activation, scope.Project, scope.Project) ||
+            !TeamMemberGroundsPolicy.AllowsArea(activation, family.CaseFamily) ||
+            host is not null && !TeamMemberGroundsPolicy.AllowsHost(activation, host)) return null;
         return security.CurrentFleetFamilyGrant(scope, pinnedGrant, issuer);
     }
 
@@ -27,26 +27,26 @@ internal sealed class OperatorFamilyAuthority(AccessSecurityStore security, Pers
         where T : class => security.CommitUnderAuthorityAsync(refusal, commit, changed, ct);
 
     internal bool CanRequestHost(OperatorFamilyScope scope, string host)
-        => FleetActivation(scope) is { } activation && PersonaGroundsPolicy.AllowsHost(activation, host);
+        => FleetActivation(scope) is { } activation && TeamMemberGroundsPolicy.AllowsHost(activation, host);
 
-    private PersonaActivationV1? FleetActivation(OperatorFamilyScope scope) =>
-        personas.List(scope.Workspace).Personas.SingleOrDefault(row => row.Id == FleetOperatorPolicy.RoleId)?.Activation;
+    private TeamMemberActivationV1? FleetActivation(OperatorFamilyScope scope) =>
+        teamMembers.List(scope.Workspace).TeamMembers.SingleOrDefault(row => row.Id == FleetOperatorPolicy.RoleId)?.Activation;
 
     internal bool CanRequest(OperatorFamilyScope scope, string familyId, ServiceAccountPrincipal actor)
     {
-        if (actor.Origin != ServiceAccountOrigins.Persona
-            || actor.PersonaWorkspaceId != scope.Workspace || actor.OccurrenceId is null
-            || !security.PersonaProjectsCover(actor.AccountId, [scope.Project], StringComparer.Ordinal.Equals)) return false;
+        if (actor.Origin != ServiceAccountOrigins.TeamMember
+            || actor.TeamMemberWorkspaceId != scope.Workspace || actor.OccurrenceId is null
+            || !security.TeamMemberProjectsCover(actor.AccountId, [scope.Project], StringComparer.Ordinal.Equals)) return false;
         var activation = FleetActivation(scope);
-        return activation is not null && actor.PersonaId == activation.PersonaId && FleetOperatorPolicy.Observes(activation)
+        return activation is not null && actor.TeamMemberId == activation.TeamMemberId && FleetOperatorPolicy.Observes(activation)
             && (OperatorFamilyCatalog.Find(familyId) is not { } family
-                || PersonaGroundsPolicy.AllowsArea(activation, family.CaseFamily));
+                || TeamMemberGroundsPolicy.AllowsArea(activation, family.CaseFamily));
     }
 }
 
 public sealed partial class AccessSecurityStore
 {
-    // Every saved IAM or persona change, revocation included, passes this
+    // Every saved IAM or team member change, revocation included, passes this
     // fence. An admitted operator effect holds it from its final authority
     // check until the keyed receiver has committed, so a revocation either
     // lands before that check or waits until the effect is settled.
@@ -73,7 +73,7 @@ public sealed partial class AccessSecurityStore
 
     /// <summary>
     /// Runs <paramref name="refusal"/> (the authority check, which may take
-    /// the IAM and persona locks) and then <paramref name="commit"/> while no
+    /// the IAM and team member locks) and then <paramref name="commit"/> while no
     /// authority change can be saved. The check runs outside the fence so a
     /// change waiting on the fence while holding a store lock cannot deadlock;
     /// an epoch change between check and fence repeats the check.
@@ -104,9 +104,9 @@ public sealed partial class AccessSecurityStore
         {
             var state = StateLocked();
             var account = state.ServiceAccounts.SingleOrDefault(candidate =>
-                candidate.Origin == ServiceAccountOrigins.Persona && candidate.DisabledAt is null
-                && candidate.PersonaWorkspaceId == scope.Workspace && candidate.PersonaRoleId == FleetOperatorPolicy.RoleId);
-            if (account is null || account.PersonaProjects is not { } projects
+                candidate.Origin == ServiceAccountOrigins.TeamMember && candidate.DisabledAt is null
+                && candidate.TeamMemberWorkspaceId == scope.Workspace && candidate.TeamMemberRoleId == FleetOperatorPolicy.RoleId);
+            if (account is null || account.TeamMemberProjects is not { } projects
                 || !(projects.Contains("*") || projects.Contains(scope.Project))) return null;
             var owners = ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups);
             if (!owners.Contains(account.CreatedBy!) || issuer is not null && !owners.Contains(issuer)) return null;
@@ -116,7 +116,7 @@ public sealed partial class AccessSecurityStore
             return state.StandingGrants.FirstOrDefault(grant =>
                 grant.PrincipalId == account.Id && (pinnedGrant is null || grant.Id == pinnedGrant)
                 && grant.Tier == OperatorTier.T1 && OperatorPolicy.IsLive(grant, now) && OperatorPolicy.InWindow(grant.Window, now)
-                && grant.Operations.Contains(OperatorOperationIds.PersonaReportPublish)
+                && grant.Operations.Contains(OperatorOperationIds.TeamMemberReportPublish)
                 && OperatorPolicy.Covers(grant.Scope, target, StringComparer.Ordinal.Equals));
         }
     }

@@ -91,7 +91,7 @@ public class ProjectDocsService
         new(StringComparer.OrdinalIgnoreCase);
 
     private readonly IAtomicJsonFileWriter _fileWriter;
-    private readonly AgentStudio.Personas.PersonaCatalogue? _personas;
+    private readonly AgentStudio.TeamMembers.TeamMemberCatalogue? _teamMembers;
 
     public ProjectDocsService(
         TaskScannerService scanner,
@@ -102,9 +102,9 @@ public class ProjectDocsService
         WikiAgentReadStore? agentReads = null,
         WikiPublicationService? publication = null,
         IAtomicJsonFileWriter? fileWriter = null,
-        AgentStudio.Personas.PersonaCatalogue? personas = null)
+        AgentStudio.TeamMembers.TeamMemberCatalogue? teamMembers = null)
     {
-        _personas = personas;
+        _teamMembers = teamMembers;
         _fileWriter = fileWriter ?? new AtomicJsonFileWriter();
         _scanner = scanner;
         _registry = registry;
@@ -1936,7 +1936,7 @@ public class ProjectDocsService
                     Kind: JsonString(root, "kind"),
                     Owner: JsonString(root, "owner"),
                     Contributors: root.TryGetProperty("contributors", out var contributors)
-                        ? WikiPageStewardshipResolver.PersonaIds(contributors)
+                        ? WikiPageStewardshipResolver.TeamMemberIds(contributors)
                         : null);
                 index[sourceRel] = metadata;
             }
@@ -1973,7 +1973,7 @@ public class ProjectDocsService
     {
         var resolver = new WikiPageStewardshipResolver(
             WikiPageRules.Load(wikiDir),
-            id => _personas?.Find(id)?.Descriptor.Title);
+            id => _teamMembers?.Find(id)?.Descriptor.Title);
         var resolved = new Dictionary<string, WikiPageStewardship>(StringComparer.OrdinalIgnoreCase);
         return relPath =>
         {

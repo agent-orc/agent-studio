@@ -57,10 +57,10 @@ export class FocusGraphService {
     const workspaceId = registered?.workspaceId;
     if (node.type === 'card' && node.state !== 'planned') return { kind: 'task', taskKey: node.open };
     if (node.type === 'outcome' || node.type === 'guardrail')
-      return { kind: 'team', personaId: `goals:${registered?.id ?? project}`, goalKey: node.open, workspaceId };
-    if (node.type === 'persona') return { kind: 'team', personaId: node.open, workspaceId };
-    if (node.type === 'report' && node.reportPersona)
-      return { kind: 'team', personaId: node.reportPersona, reportId: node.open, workspaceId };
+      return { kind: 'team', teamMemberId: `goals:${registered?.id ?? project}`, goalKey: node.open, workspaceId };
+    if (node.type === 'team-member') return { kind: 'team', teamMemberId: node.open, workspaceId };
+    if (node.type === 'report' && node.reportTeamMember)
+      return { kind: 'team', teamMemberId: node.reportTeamMember, reportId: node.open, workspaceId };
     return { kind: 'workbench', projectName, projectId: registered?.id, workbenchId: node.open,
       objectFocus: node.type === 'document' ? undefined : node.id };
   }

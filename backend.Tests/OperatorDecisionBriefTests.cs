@@ -1,5 +1,5 @@
 using AgentStudio.Magazine;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Security;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -44,7 +44,7 @@ public sealed class OperatorDecisionBriefTests : IDisposable
         "72% of weekly allowance", 4, 5));
 
     private static OperatorBriefAuthorization Allowed => new("owner@local",
-        new HashSet<string> { OperatorOperationIds.PersonaReportPublish }, true);
+        new HashSet<string> { OperatorOperationIds.TeamMemberReportPublish }, true);
 
     [Fact]
     public void Render_names_affected_goals_and_reports_the_highest_priority_rank()
@@ -174,10 +174,10 @@ public sealed class OperatorDecisionBriefTests : IDisposable
     public void ReportContribution_CarriesItemsAndArticleRef()
     {
         var brief = OperatorDecisionBrief.Render(Night(), Audience);
-        var receipt = new PersonaOccurrenceReceipt("occ-1", "ws-demo", "fleet-operator", "fleet-operator", "1", End, End,
+        var receipt = new TeamMemberOccurrenceReceipt("occ-1", "ws-demo", "fleet-operator", "fleet-operator", "1", End, End,
             "completed", null, [], null);
         var reference = OperatorDecisionBrief.ReportRef(Workspace, brief.Slug, 1);
-        var report = PersonaReportStore.BuildOperatorBrief(receipt, brief, reference, End);
+        var report = TeamMemberReportStore.BuildOperatorBrief(receipt, brief, reference, End);
         Assert.Equal(["magazine:workspace:ws-demo/operator-night-2026-11-27@1"], report.ReportRefs);
         Assert.Equal(brief.Items.Count, report.OpenItems.Count);
     }
@@ -218,8 +218,8 @@ public sealed class OperatorDecisionBriefTests : IDisposable
     public void PublishAndRecord_PublishesArticleAndFeedsTeamIssueOnceAcrossReplays()
     {
         var magazine = new MagazineStore(Path.Combine(_root, "magazine"), _clock);
-        var reports = new PersonaReportStore(Path.Combine(_root, "reports"));
-        var principal = new ServiceAccountPrincipal("sa-op", "fleet-operator", "tok", PersonaId: "fleet-operator");
+        var reports = new TeamMemberReportStore(Path.Combine(_root, "reports"));
+        var principal = new ServiceAccountPrincipal("sa-op", "fleet-operator", "tok", TeamMemberId: "fleet-operator");
         var input = Night();
         var brief = OperatorDecisionBrief.Render(input, Audience);
 
@@ -229,7 +229,7 @@ public sealed class OperatorDecisionBriefTests : IDisposable
         Assert.Equal("created", first.Outcome);
         Assert.Equal("unchanged", replay.Outcome);
         Assert.NotNull(magazine.Get(Workspace, OperatorDecisionBrief.Slug(Start)));
-        var report = Assert.Single(new PersonaReportStore(Path.Combine(_root, "reports")).List("ws-demo"));
+        var report = Assert.Single(new TeamMemberReportStore(Path.Combine(_root, "reports")).List("ws-demo"));
         Assert.Equal(["magazine:workspace:ws-demo/operator-night-2026-11-27@1"], report.ReportRefs);
         var week = Assert.Single(reports.FoldOperatorWeek("ws-demo", weeks => weeks));
         Assert.Equal(["magazine:workspace:ws-demo/operator-night-2026-11-27@1"], week.ReportRefs);

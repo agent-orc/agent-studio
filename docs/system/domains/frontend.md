@@ -1858,7 +1858,7 @@ new owner mutation routes are introduced.
 
 ## Line guardian weekly review (RT-9)
 
-Team opens the project-scoped Line guardian persona section. It shows the six
+Team opens the project-scoped Line guardian team member section. It shows the six
 Dossier criteria in table order, applied and guardian values, normalized scores,
 editable Owner weights, targets, half-open UTC windows and provenance. The
 latest completed UTC week is the default; a Monday date selects another week.

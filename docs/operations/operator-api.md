@@ -541,9 +541,9 @@ workspace operation scope can record independent passing proof at
 reports whether proof was recorded for each named card. A covering pass
 restores the delivery to the normal acceptance authority.
 
-For a combined networked Studio, configure `DecisionDesk:PersonaActivations`
+For a combined networked Studio, configure `DecisionDesk:TeamMemberActivations`
 with `Project` (the registered project ID), `Card` (the escalated card key)
-and `PersonaId` (the Team catalogue ID). Studio reads the persona in the
+and `TeamMemberId` (the Team catalogue ID). Studio reads the team member in the
 card's workspace. Configure `DecisionDesk:CodingHosts` with `Project`,
 `Card`, `HostId`, and `Provider` (`claude` or `codex`). `RunnerId`
 optionally pins a known principal's public runner ID. Set

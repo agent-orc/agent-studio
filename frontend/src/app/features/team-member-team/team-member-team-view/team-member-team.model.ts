@@ -1,0 +1,124 @@
+export interface TeamMemberEntry {
+  id: string; title: string; aspect: string; kind: string; revision: string;
+  source?: 'catalogue' | 'fork';
+  adoptableRevision: string | null;
+  descriptor: TeamMemberRoleDescriptor;
+  activation: TeamMemberInstance | null;
+}
+interface TeamMemberRoleDescriptor {
+  title?: string; charter: string; cadence: { report: string }; budget: { tokensPerWeek: number };
+  attributes: TeamMemberAttributes; places?: ('installation' | 'workspace' | 'project')[]; maxPerPlace?: number;
+  dispatch?: { strategy: { id: string; revision: string }; mode: string; parameters: Record<string, unknown> };
+}
+export interface TeamMemberInstance {
+  teamMemberId: string; instanceId?: string; roleId?: string; displayName?: string; handle?: string;
+  place?: { kind: 'installation' | 'workspace' | 'project'; id: string };
+  descriptor?: TeamMemberRoleDescriptor; state: string; descriptorRevision: string;
+  activationRevision: number; attributes: TeamMemberAttributes; allowance: { tokensPerWeek: number };
+  history: { at: string; action: string; state: string; descriptorRevision: string }[];
+}
+
+export interface TeamMemberAttributes { focus: Record<string, number> | null; autonomy: string; riskAppetite: string;
+  thoroughness: number; signalThreshold: number }
+interface TeamMemberRate { numerator: number; denominator: number; percent: number | null }
+export interface TeamMemberStatsWindow { window: string; activationRevision: number | null; raised: number;
+  accepted: number; rejected: number; duplicate: number; open: number; acceptance: TeamMemberRate;
+  cards: { promoted: number; completed: number; open: number; rejectedInReview: number; archivedWithoutDelivery: number };
+  tokens: number; pricedCostUsd: number; unknownPriceSessions: number; costPerAcceptedUsd: number | null;
+  medianResponseHours: number | null; p90ResponseHours: number | null; punctuality: TeamMemberRate;
+  calibration: number | null; misses: number; tooFewDecisions: boolean }
+export interface TeamMemberSheet { experience: number; rank: string; eligibility: string;
+  windows: TeamMemberStatsWindow[]; revisions: TeamMemberStatsWindow[]; value: TeamMemberValue | null;
+  nextWake?: TeamMemberWake | null }
+export const teamMemberWakeLabels = { 'base-rhythm': 'Base rhythm', 'self-set': 'Self-set', alarm: 'Alarm' } as const;
+export interface TeamMemberWake { atUtc: string; cause: keyof typeof teamMemberWakeLabels }
+export type DepartmentStatus = 'good' | 'watch' | 'bad';
+export interface TeamMemberFigure {
+  name: string; value: number; unit: string; source: string;
+  trend: { direction: 'up' | 'flat' | 'down'; previousValue: number; previousAt: string } | null;
+}
+interface TeamMemberValue { weightedAcceptedPer100kTokens: number | null; costPerAcceptedUsd: number | null;
+  teamMedianWeightedPer100kTokens: number | null; teamMedianCostPerAcceptedUsd: number | null;
+  noisePercent: number | null; noiseNumerator: number; raised: number; useful: number; notUseful: number;
+  misses: { name: string; source: string; sourceId: string; url: string; importance: number }[];
+  outcomes: { itemId: string; taskKey: string; title: string; outcome: string; url: string }[];
+  suggestions: { kind: string; reason: string }[]; showRevisionComparison: boolean }
+export interface TeamMemberReportRating { reportId: string; rating: 'useful' | 'not-useful' }
+export interface TeamMemberItem { id: string; teamMemberId: string; instanceId?: string; roleId: string; kind: string; title: string;
+  body: string; importance: number; state: string; createdAtUtc: string; deadlineUtc?: string | null;
+  impact: number; urgency: number; confidence: number; floor: number; draftCard?: boolean;
+  dossierKey?: string | null; dossierSection?: string | null; draftTitle?: string | null; draftPrompt?: string | null;
+  deferredUntilUtc?: string | null; promotedTaskKey?: string | null }
+export interface TeamMemberReport { id: string; teamMemberId: string; instanceId?: string; publishedAtUtc: string; state: string;
+  status?: DepartmentStatus; statusReason?: string; figures?: TeamMemberFigure[];
+  goalReports?: { projectId: string; key: string; state: string; trend: string }[];
+  template: string; reason: string; openItems: { itemId: string; title: string; importance: number; body?: string | null }[];
+  sourcesRead: string[]; sourcesMissing: string[]; tokensUsed: number; sessionsUsed?: number }
+export interface SteeringActivationPreview {
+  workspaceId: string;
+  projectName: string | null;
+  confirmation: string | null;
+  unavailableReason: string | null;
+  scope: {
+    projectId: string;
+    repository: string;
+    area: string;
+    allowedPaths: string[];
+    allowance: {
+      tokensPerWeek: number;
+      sessionsPerWeek: number;
+      proposalsPerWeek: number;
+      draftCardsPerWeek: number;
+      minutesPerSession: number;
+    };
+    descriptorRevision: string;
+    roleRevision: string;
+    grantRevision: string;
+  } | null;
+  evidence: {
+    source: string;
+    status: 'retained-green-receipts' | 'retained-stage-receipts' | 'retained-cases' | 'retained-reports'
+      | 'linked-after-activation' | 'missing' | 'unavailable';
+    retainedCount: number | null;
+    latestAtUtc: string | null;
+  }[];
+}
+
+export interface TeamMemberBudget { poolTokens: number; usedTokens: number; startUtc: string; endUtc: string;
+  teamMembers: Record<string, { allowanceTokens: number; usedTokens: number }>;
+  instances?: Record<string, { allowanceTokens: number; usedTokens: number }> }
+export interface TeamMemberCard { entry: TeamMemberEntry; used: number; allowance: number; report: TeamMemberReport | null;
+  highest: number | null; overdue: boolean }
+/** Open, draft and deferred items still take an owner decision; a deferred proposal stays decidable. */
+export const isOpenTeamMemberItem = (item: TeamMemberItem): boolean =>
+  item.state === 'open' || item.state === 'draft' || item.state === 'deferred';
+export function belongsToTeamMember(entry: TeamMemberEntry, record: { teamMemberId: string; instanceId?: string }): boolean {
+  const instance = entry.activation;
+  return instance?.instanceId && record.instanceId
+    ? instance.instanceId === record.instanceId
+    : (instance?.teamMemberId ?? entry.id) === record.teamMemberId;
+}
+
+export function teamMemberCards(entries: TeamMemberEntry[], budget: TeamMemberBudget | null,
+  items: TeamMemberItem[], reports: TeamMemberReport[], now = new Date()): TeamMemberCard[] {
+  return entries.filter(entry => !!entry.activation).map(entry => {
+    const active = entry.activation!;
+    const report = reports.filter(row => belongsToTeamMember(entry, row))
+      .sort((a, b) => b.publishedAtUtc.localeCompare(a.publishedAtUtc))[0] ?? null;
+    const highest = items.filter(row => belongsToTeamMember(entry, row) && isOpenTeamMemberItem(row))
+      .reduce<number | null>((max, row) => Math.max(max ?? 0, row.importance), null);
+    const balance = (active.instanceId ? budget?.instances?.[active.instanceId] : undefined)
+      ?? budget?.teamMembers[active.teamMemberId];
+    const allowance = balance?.allowanceTokens ?? active.allowance.tokensPerWeek;
+    const used = balance?.usedTokens ?? 0;
+    const period = Number(entry.descriptor.cadence.report.match(/^P(\d+)D$/)?.[1] ?? 7);
+    const overdue = active.state !== 'inactive' && active.state !== 'paused' && active.state !== 'retired'
+      && (!report || now.getTime() - Date.parse(report.publishedAtUtc) > period * 86_400_000);
+    return { entry, report, highest, allowance, used, overdue };
+  });
+}
+export function poolTotals(cards: TeamMemberCard[], pool: number) {
+  const allocated = cards.reduce((sum, card) => sum + card.allowance, 0);
+  const used = cards.reduce((sum, card) => sum + card.used, 0);
+  return { used, allocated, unallocated: Math.max(0, pool - allocated), pool };
+}

@@ -35,7 +35,7 @@ public sealed record BriefCheckFinding(string Item, string Quote, string Proposa
 {
     public string? Reason { get; init; }
     public IReadOnlyList<string>? Sources { get; init; }
-    public string? PersonaInstanceId { get; init; }
+    public string? TeamMemberInstanceId { get; init; }
 }
 
 /// <summary>

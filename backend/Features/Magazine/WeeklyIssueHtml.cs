@@ -73,7 +73,7 @@ public static class WeeklyIssueHtml
                 foreach (var article in articles)
                 {
                     html.Append("<article><h3>").Append(H(article.Title)).Append("</h3><p class=\"byline\">By ")
-                        .Append(H(article.Persona)).Append(" · ").Append(H(article.Role))
+                        .Append(H(article.TeamMember)).Append(" · ").Append(H(article.Role))
                         .Append(" · revision ").Append(article.Revision);
                     if (article.ReportingWindow is { } window)
                         html.Append(" · reporting window ").Append(window.Start.ToString("yyyy-MM-dd"))
@@ -94,11 +94,11 @@ public static class WeeklyIssueHtml
             html.Append("</tbody></table></section>");
             if (issue.ReviewMonth is not null)
             {
-                html.Append("<section><h2>Monthly team review · ").Append(H(issue.ReviewMonth)).Append("</h2><table><thead><tr><th>Persona and role</th><th>Weighted value per 100k tokens</th><th>Cost per accepted finding</th><th>Noise</th><th>Misses</th><th>Owner ratings</th><th>Suggestions</th></tr></thead><tbody>");
+                html.Append("<section><h2>Monthly team review · ").Append(H(issue.ReviewMonth)).Append("</h2><table><thead><tr><th>Team member and role</th><th>Weighted value per 100k tokens</th><th>Cost per accepted finding</th><th>Noise</th><th>Misses</th><th>Owner ratings</th><th>Suggestions</th></tr></thead><tbody>");
                 foreach (var row in issue.MonthlyReview)
                 {
                     var value = row.Value;
-                    html.Append("<tr><td>").Append(H(row.Persona)).Append(" · ").Append(H(row.RoleId))
+                    html.Append("<tr><td>").Append(H(row.TeamMember)).Append(" · ").Append(H(row.RoleId))
                         .Append("</td><td>").Append(value.WeightedAcceptedPer100kTokens?.ToString("0.##") ?? "n/a")
                         .Append("</td><td>").Append(value.CostPerAcceptedUsd?.ToString("0.######") ?? "n/a")
                         .Append("</td><td>").Append(value.NoisePercent?.ToString("0.#") ?? "n/a")
@@ -139,7 +139,7 @@ public static class WeeklyIssueHtml
     {
         html.Append(lead ? "<h3>" : "<h3>").Append(H(story.Title)).Append(" <span class=\"number\">")
             .Append(story.Importance).Append("</span></h3><p class=\"byline\">By ")
-            .Append(H(story.Persona)).Append(" · ").Append(H(story.Role)).Append(" · ")
+            .Append(H(story.TeamMember)).Append(" · ").Append(H(story.Role)).Append(" · ")
             .Append(H(story.Id)).Append("</p>");
         if (!string.IsNullOrWhiteSpace(story.Teaser)) html.Append("<p>").Append(H(story.Teaser)).Append("</p>");
     }

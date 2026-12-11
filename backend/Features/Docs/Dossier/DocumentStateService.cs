@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Docs;
@@ -25,7 +25,7 @@ public sealed record SetDocumentKindRequest
 /// <summary>Body of <c>PUT /api/projects/{project}/workbenches/{id}/people</c>: replace-all.</summary>
 public sealed record SetDocumentPeopleRequest
 {
-    /// <summary>One persona id, or null to clear the owner.</summary>
+    /// <summary>One team member id, or null to clear the owner.</summary>
     public string? Owner { get; init; }
     public List<string> Contributors { get; init; } = [];
 }
@@ -45,7 +45,7 @@ public sealed record DocumentStateResult(
 
 /// <summary>
 /// The hand-set document facts (Owner decisions E2, E4, E8, E14): the state of
-/// record with its reason, the kind, and the owner persona with its
+/// record with its reason, the kind, and the owner team member with its
 /// contributors. Every write takes the descriptor's gate, re-reads it, swaps
 /// the whole JSON atomically and commits the one path, like the tag and review
 /// writes. A state move writes the kind's state and the system status of its
@@ -58,19 +58,19 @@ public sealed class DocumentStateService
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> Gates = new(StringComparer.Ordinal);
 
     private readonly WorkbenchCatalogueService _catalogue;
-    private readonly PersonaCatalogue _personas;
+    private readonly TeamMemberCatalogue _teamMembers;
     private readonly ManagedRepositoryMutationService _mutations;
     private readonly IAtomicJsonFileWriter _writer;
 
     public DocumentStateService(
         WorkbenchCatalogueService catalogue,
-        PersonaCatalogue personas,
+        TeamMemberCatalogue teamMembers,
         GitService git,
         IAtomicJsonFileWriter? writer = null,
         ManagedRepositoryMutationService? mutations = null)
     {
         _catalogue = catalogue;
-        _personas = personas;
+        _teamMembers = teamMembers;
         _writer = writer ?? new AtomicJsonFileWriter();
         _mutations = mutations ?? new ManagedRepositoryMutationService(git);
     }
@@ -124,11 +124,11 @@ public sealed class DocumentStateService
             .Select(contributor => contributor?.Trim() ?? "")
             .ToList();
         var unknown = contributors.Prepend(owner)
-            .Where(persona => persona != null && _personas.Find(persona) == null)
+            .Where(teamMember => teamMember != null && _teamMembers.Find(teamMember) == null)
             .ToList();
         if (unknown.Count > 0)
-            return Failure(id, $"Unknown persona {string.Join(", ", unknown.Select(persona => $"'{persona}'"))}. "
-                + "Use a persona id from backend/Policies/personas.");
+            return Failure(id, $"Unknown team member {string.Join(", ", unknown.Select(teamMember => $"'{teamMember}'"))}. "
+                + "Use a team member id from backend/Policies/team-members.");
         if (contributors.Count > MaxContributors)
             return Failure(id, $"A document has at most {MaxContributors} contributors.");
         if (contributors.Distinct(StringComparer.Ordinal).Count() != contributors.Count

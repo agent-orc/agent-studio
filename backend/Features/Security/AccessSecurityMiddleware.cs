@@ -856,7 +856,7 @@ public sealed class AccessSecurityMiddleware
             ? _store.ActiveBreakGlassWindow(emergencyActor.SessionId) : null;
         // AGT-4747 (Owner decision 06.12.2026): an operator API token and an
         // operator agent session ask by the Owner's confirmation level of the
-        // catalogued operation; a persona keeps the tier path. The role still
+        // catalogued operation; a team member keeps the tier path. The role still
         // decides what is possible: the level only decides what is asked.
         var levelGated = LevelGated(account);
         string? level = null;
@@ -866,51 +866,51 @@ public sealed class AccessSecurityMiddleware
             operation = await OperatorRequestClassifier.ClassifyAsync(context, IsSafe(context.Request.Method, path),
                 context.RequestServices?.GetService<IOperatorGateEvidence>(), OperatorEnvironmentKind,
                 key => RouteValue(context, path, context.GetEndpoint(), key));
-            if (operation?.Id == OperatorOperationIds.PersonaChangeRequest)
+            if (operation?.Id == OperatorOperationIds.TeamMemberChangeRequest)
                 breakGlass = null; // Only an exact Owner approval can authorize this workspace change.
             if (account.Operator is not null && operation is not null && OperatorHardRefusals.Operations.Contains(operation.Id))
             {
                 await Reject(context, 403, "operator-route-denied", "Operator sessions cannot reach this reserved operation.");
                 return;
             }
-            if (operation is not null && OperatorOperationIds.PersonaAll.Contains(operation.Id)
-                && account.Origin != ServiceAccountOrigins.Persona)
+            if (operation is not null && OperatorOperationIds.TeamMemberAll.Contains(operation.Id)
+                && account.Origin != ServiceAccountOrigins.TeamMember)
             {
-                await Reject(context, 403, "persona-principal-required", "This operation requires a persona principal.");
+                await Reject(context, 403, "team-member-principal-required", "This operation requires a team member principal.");
                 return;
             }
-            if (account.Origin == ServiceAccountOrigins.Persona)
+            if (account.Origin == ServiceAccountOrigins.TeamMember)
             {
-                var occurrence = context.Request.Headers["X-Persona-Occurrence-Id"].ToString();
+                var occurrence = context.Request.Headers["X-TeamMember-Occurrence-Id"].ToString();
                 if (string.IsNullOrWhiteSpace(account.OccurrenceId) || occurrence != account.OccurrenceId)
                 {
-                    await Reject(context, 403, "occurrence-required", "This persona session is bound to one occurrence.");
+                    await Reject(context, 403, "occurrence-required", "This team member session is bound to one occurrence.");
                     return;
                 }
                 var workspaceId = RouteValue(context, path, context.GetEndpoint(), "id");
-                var personaId = RouteValue(context, path, context.GetEndpoint(), "personaId");
+                var teamMemberId = RouteValue(context, path, context.GetEndpoint(), "teamMemberId");
                 if ((path.StartsWith("/api/workspaces/", StringComparison.OrdinalIgnoreCase)
-                        && workspaceId != account.PersonaWorkspaceId)
-                    || (personaId is not null && personaId != account.PersonaId))
+                        && workspaceId != account.TeamMemberWorkspaceId)
+                    || (teamMemberId is not null && teamMemberId != account.TeamMemberId))
                 {
-                    await Reject(context, 403, "persona-scope-denied", "This persona session does not cover this workspace or persona.");
+                    await Reject(context, 403, "team-member-scope-denied", "This team member session does not cover this workspace or team member.");
                     return;
                 }
                 var statedSource = context.Request.Headers[OperatorApprovalHeaders.InstructionSource].ToString();
                 var source = OperatorInstructionSources.Normalize(statedSource);
                 if ((source is OperatorInstructionSources.Card or OperatorInstructionSources.RepositoryFile or OperatorInstructionSources.Log
-                        && (operation is null || !OperatorOperationIds.PersonaPublish.Contains(operation.Id)))
+                        && (operation is null || !OperatorOperationIds.TeamMemberPublish.Contains(operation.Id)))
                     || source == OperatorInstructionSources.WebPage
                     || (!string.IsNullOrWhiteSpace(statedSource) && source == OperatorInstructionSources.Unstated))
                 {
                     await Reject(context, 403, "instruction-source-denied",
-                        "Untrusted instruction sources may only publish persona items, reports, drafts, or decision requests.");
+                        "Untrusted instruction sources may only publish team member items, reports, drafts, or decision requests.");
                     return;
                 }
                 if (operation is { Tier: OperatorTier.T2 })
                 {
                     await Reject(context, 403, OperatorPolicyReasons.GrantRequired,
-                        "A persona principal cannot request a high-risk operation.");
+                        "A team member principal cannot request a high-risk operation.");
                     return;
                 }
             }
@@ -1012,10 +1012,10 @@ public sealed class AccessSecurityMiddleware
             && WorkspaceBindingsDecide(subject, bindings);
         var target = await TargetAsync(context, path, required, safeMethod);
         context.Items[AuditTargetItem] = target;
-        if (account.Origin == ServiceAccountOrigins.Persona && target.Projects.Count > 0
-            && !_store.PersonaProjectsCover(account.AccountId, target.Projects, SameProject))
+        if (account.Origin == ServiceAccountOrigins.TeamMember && target.Projects.Count > 0
+            && !_store.TeamMemberProjectsCover(account.AccountId, target.Projects, SameProject))
         {
-            await Reject(context, 403, "persona-scope-denied", "This persona's scope does not cover the project.");
+            await Reject(context, 403, "team-member-scope-denied", "This team member's scope does not cover the project.");
             return;
         }
         // ES-1: only this catalogued operator operation may request a settings
@@ -1033,7 +1033,7 @@ public sealed class AccessSecurityMiddleware
         // writes. It gains no permission to change reserve settings or perform a deploy.
         var tokenReport = required.OperatorTokenReport && account.Origin == ServiceAccountOrigins.ApiToken
             && target.Scope == ProjectRouteScope.WorkspaceWide;
-        var workspacePersonaApproval = awaitsOwner && operation?.Id == OperatorOperationIds.PersonaChangeRequest;
+        var workspaceTeamMemberApproval = awaitsOwner && operation?.Id == OperatorOperationIds.TeamMemberChangeRequest;
         if (tokenReport) bindingPermission = IamPermissions.WorkspaceOperate;
         var decision = PermissionEvaluator.Evaluate(bindingPermission, subject, bindings, target, SameProject);
         var projected = PermissionEvaluator.Project(bindingPermission, subject, bindings, target, SameProject);
@@ -1050,13 +1050,13 @@ public sealed class AccessSecurityMiddleware
         }
         // Operator agent and API token writes normally need a project address.
         // Both workspace exceptions still need a workspace binding.
-        if (!safeMethod && !tokenReport && !workspacePersonaApproval && projected.Role == IamRoles.OperatorAgent && account.Origin != ServiceAccountOrigins.Persona
+        if (!safeMethod && !tokenReport && !workspaceTeamMemberApproval && projected.Role == IamRoles.OperatorAgent && account.Origin != ServiceAccountOrigins.TeamMember
             && target.Scope is not (ProjectRouteScope.Addressed or ProjectRouteScope.DeferredToHandler))
         {
             await Reject(context, 403, "project-scope-denied", "The operator agent role cannot make installation-wide changes.");
             return;
         }
-        if (!safeMethod && !tokenReport && !workspacePersonaApproval && account.Origin == ServiceAccountOrigins.ApiToken
+        if (!safeMethod && !tokenReport && !workspaceTeamMemberApproval && account.Origin == ServiceAccountOrigins.ApiToken
             && target.Scope is not (ProjectRouteScope.Addressed or ProjectRouteScope.DeferredToHandler))
         {
             await Reject(context, 403, "project-scope-denied", "An API token cannot mutate installation-wide settings.");
@@ -1089,7 +1089,7 @@ public sealed class AccessSecurityMiddleware
             await deskResponse.ExecuteAsync(context);
             return;
         }
-        // A persona's T1 request runs under its standing grant (SM-4); an operator
+        // A team member's T1 request runs under its standing grant (SM-4); an operator
         // token or session at level free needs none (AGT-4747).
         if (breakGlass is null && !levelGated && operation is { Tier: OperatorTier.T1 })
         {
@@ -1109,7 +1109,7 @@ public sealed class AccessSecurityMiddleware
         if (asksOwner)
         {
             // An elevated class the Owner armed for a session (ES) still admits its operations until the class ends.
-            var elevated = workspacePersonaApproval || submission?.RequiresExactApproval == true || account.Operator is null ? null
+            var elevated = workspaceTeamMemberApproval || submission?.RequiresExactApproval == true || account.Operator is null ? null
                 : _store.AdmitOperatorElevation(account.AccountId, account.Operator.SessionId, operation!,
                 target.Projects is [{ Length: > 0 } elevationProject]
                     ? (_projects?.FindByIdOrDisplayName(elevationProject) ?? _projects?.FindByShortCode(elevationProject))?.Id ?? elevationProject : null,
@@ -1218,7 +1218,7 @@ public sealed class AccessSecurityMiddleware
 
     /// <summary>
     /// AGT-4747: an operator API token or an operator agent session asks by
-    /// confirmation level. Personas and other service accounts do not.
+    /// confirmation level. Team members and other service accounts do not.
     /// </summary>
     private static bool LevelGated(ServiceAccountPrincipal account)
         => account.Origin is ServiceAccountOrigins.ApiToken or ServiceAccountOrigins.OperatorAgent;
@@ -1577,10 +1577,10 @@ public sealed class AccessSecurityMiddleware
         if (path.StartsWith("/api/runner/lease", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Lease;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/orchestrator-decisions/claim", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/orchestrator-decisions/complete", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
-        if (HttpMethods.IsPost(method) && path.Equals("/api/runner/personas/claim", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
+        if (HttpMethods.IsPost(method) && path.Equals("/api/runner/team-members/claim", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/model-calls/invocations", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
-        if (HttpMethods.IsPost(method) && path.Equals(AgentStudio.TaskServer.Contracts.PersonaHistoryOperation.RunnerPath, StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
-        if (HttpMethods.IsPost(method) && path.Equals("/api/runner/personas/complete", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
+        if (HttpMethods.IsPost(method) && path.Equals(AgentStudio.TaskServer.Contracts.TeamMemberHistoryOperation.RunnerPath, StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
+        if (HttpMethods.IsPost(method) && path.Equals("/api/runner/team-members/complete", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/logs", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Logs;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/events", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
         if (HttpMethods.IsPost(method) && path.Equals(RoutePermissionCatalog.ModelSelectionEventsPath, StringComparison.OrdinalIgnoreCase))

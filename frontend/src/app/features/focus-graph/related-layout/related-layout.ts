@@ -27,7 +27,7 @@ export class RelatedLayoutComponent {
     return prefix === 'planned' ? 'card' : prefix ?? '';
   });
   readonly hasScope = computed(() => !!this.focus() && (!!this.project() || this.projects().length > 0));
-  readonly trail = computed(() => this.page() === 'persona' ? [] : this.neighbourhoods()[0]?.lineage ?? []);
+  readonly trail = computed(() => this.page() === 'team-member' ? [] : this.neighbourhoods()[0]?.lineage ?? []);
   readonly object = computed<GraphNode | undefined>(() => this.neighbourhoods()[0]?.nodes[0]);
   readonly sections = computed(() => this.neighbourhoods().map(graph => ({
     graph, groups: relatedGroups(this.page(), graph),

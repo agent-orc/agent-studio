@@ -1,0 +1,147 @@
+<section class="memory" [attr.aria-label]="section() === 'notes' ? 'Team member notes' : section() === 'log' ? 'Team member log' : 'Team member decisions'">
+  @if (section() === 'notes') {
+    @if (actionError()) { <p role="alert">{{ actionError() }}</p> }
+    @if (message()) { <p role="status">{{ message() }}</p> }
+    @if (proposedCard(); as card) { <p role="status">Draft card {{ card }} created.</p> }
+  }
+  @if (unavailable()) {
+    <p role="alert">The {{ section() }} could not be loaded.</p>
+    <button class="memory-button" type="button" (click)="retryLoad()">Retry</button>
+  } @else if (notes(); as rows) {
+    <ol class="memory-list">
+      @for (row of rows; track row.note.id) {
+        @let note = row.note;
+        @let activeEdit = edit();
+        <li class="memory-row">
+          <div class="memory-meta">
+            <h2>{{ note.id }}</h2>
+            <span>{{ label(note.kind) }}</span>
+          </div>
+          <p class="memory-note-text">{{ note.text }}</p>
+          <dl class="memory-facts">
+            <dt>Source</dt><dd>{{ note.source }}</dd>
+            <dt>Created</dt><dd><time [attr.datetime]="note.created">{{ note.created | date:'mediumDate':'UTC' }}</time></dd>
+            <dt>Expires</dt><dd>@if (note.expires) { <time [attr.datetime]="note.expires">{{ note.expires | date:'mediumDate':'UTC' }}</time> } @else { Never }</dd>
+            @if (note.areas.length) { <dt>Areas</dt><dd>{{ note.areas.join(', ') }}</dd> }
+            <dt>Uses</dt><dd>{{ row.useCount | number }}</dd>
+          </dl>
+          @if (activeEdit && activeEdit.id === note.id) {
+            <form class="memory-edit" (submit)="$event.preventDefault(); change(row, 'edit')">
+              <label>Kind
+                <select [value]="activeEdit.fields.kind" (change)="updateEdit('kind', $any($event.target).value)">
+                  <option value="owner-preference">Owner preference</option>
+                  <option value="observation">Observation</option>
+                  <option value="lesson">Lesson</option>
+                </select>
+              </label>
+              <label>Source <input required maxlength="180" [value]="activeEdit.fields.source" (input)="updateEdit('source', $any($event.target).value)"></label>
+              <label>Expires <input type="date" [value]="activeEdit.fields.expires" (input)="updateEdit('expires', $any($event.target).value)"></label>
+              <label>Areas, separated by commas <input [value]="activeEdit.fields.areas" (input)="updateEdit('areas', $any($event.target).value)"></label>
+              <label>Note <textarea required maxlength="1600" rows="3" [value]="activeEdit.fields.text" (input)="updateEdit('text', $any($event.target).value)"></textarea></label>
+              <div class="memory-actions">
+                <button class="memory-button" type="submit" [appPendingButton]="pending() === 'edit' + note.id" [disabled]="!!pending()">Save note</button>
+                <button class="memory-button" type="button" [disabled]="!!pending()" (click)="edit.set(null)">Cancel</button>
+              </div>
+            </form>
+          } @else if (confirmingDelete() === note.id) {
+            <p>Delete note {{ note.id }} in the next Git batch?</p>
+            <div class="memory-actions">
+              <button class="memory-button memory-danger" type="button" [appPendingButton]="pending() === 'delete' + note.id" [disabled]="!!pending()" (click)="change(row, 'delete')">Delete note</button>
+              <button class="memory-button" type="button" [disabled]="!!pending()" (click)="confirmingDelete.set(null)">Cancel</button>
+            </div>
+          } @else {
+            <div class="memory-actions">
+              <button class="memory-button" type="button" [disabled]="!!pending()" (click)="startEdit(row)">Edit</button>
+              <button class="memory-button" type="button" [appPendingButton]="pending() === 'propose' + note.id" [disabled]="!!pending()" (click)="change(row, 'propose')">Propose as project rule</button>
+              <button class="memory-button memory-danger" type="button" [disabled]="!!pending()" (click)="confirmingDelete.set(note.id)">Delete</button>
+            </div>
+          }
+        </li>
+      }
+    </ol>
+    @if (!rows.length) { <p>No notes recorded.</p> }
+  } @else if (decisions(); as rows) {
+    <ol class="memory-list">
+      @for (row of rows; track row.id) {
+        <li class="memory-row">
+          <div class="memory-meta">
+            <span>{{ label(row.kind) }}</span>
+            <time [attr.datetime]="row.createdAtUtc">{{ row.createdAtUtc | date:'medium' }}</time>
+          </div>
+          <div class="memory-heading">
+            <h2>{{ row.title }}</h2>
+            <app-status-indicator tone="neutral" [label]="(row.ownerDecision?.outcome ?? row.state) | titlecase" />
+          </div>
+          <p>{{ row.text }}</p>
+          @if (row.ownerDecision; as decision) {
+            <dl class="memory-facts">
+              <dt>Reason</dt><dd>{{ decision.reason }}</dd>
+              @if (decision.actor) { <dt>Decided by</dt><dd>{{ decision.actor }}</dd> }
+              <dt>Decided at</dt><dd><time [attr.datetime]="decision.atUtc">{{ decision.atUtc | date:'medium' }}</time></dd>
+              @if (row.measuredResult) { <dt>Measured result</dt><dd>{{ row.measuredResult }}</dd> }
+            </dl>
+          }
+          @if (row.links.length) { <small>References · {{ row.links.join(', ') }}</small> }
+        </li>
+      }
+    </ol>
+    @if (!rows.length) { <p>No decisions recorded.</p> }
+  } @else if (log(); as page) {
+    <ol class="memory-list">
+      @for (row of page.entries; track row.sequence) {
+        @let event = row.event;
+        <li class="memory-row">
+          <div class="memory-meta">
+            <time [attr.datetime]="event.atUtc">{{ event.atUtc | date:'medium' }}</time>
+            <span>Entry {{ row.sequence }}</span>
+          </div>
+          <div class="memory-heading">
+            <h2>{{ label(event.kind) }}</h2>
+            <app-status-indicator tone="neutral" [label]="event.state | titlecase" />
+          </div>
+          <dl class="memory-facts">
+            <dt>Trigger</dt><dd>{{ event.triggers.join(', ') || event.triggerRefs.join(', ') || 'Unavailable' }}</dd>
+            @if (event.model) { <dt>Model</dt><dd>{{ event.model }}</dd> }
+            @if (event.kind !== 'run-start') {
+              <dt>Tokens</dt><dd>{{ event.inputTokens | number }} in · {{ event.outputTokens | number }} out · {{ event.cacheReadTokens | number }} cache read · {{ event.cacheWriteTokens | number }} cache write</dd>
+            }
+            @if (event.sourceIds.length) { <dt>Sources</dt><dd>{{ event.sourceIds.join(', ') }}</dd> }
+            @if (event.outputIds.length) { <dt>Outputs</dt><dd>{{ event.outputIds.join(', ') }}</dd> }
+            @if (event.memoryWrites.length) { <dt>Memory writes</dt><dd>{{ event.memoryWrites.join(', ') }}</dd> }
+          </dl>
+          <details>
+            <summary>Chain details</summary>
+            <dl class="memory-facts">
+              <dt>Occurrence</dt><dd>{{ event.occurrenceKey }}</dd>
+              <dt>Trigger references</dt><dd>{{ event.triggerRefs.join(', ') || 'None' }}</dd>
+              <dt>Digest</dt><dd><code>{{ row.digest }}</code></dd>
+              <dt>Previous digest</dt><dd>@if (row.previousDigest; as digest) { <code>{{ digest }}</code> } @else { First entry }</dd>
+            </dl>
+          </details>
+        </li>
+      }
+    </ol>
+    @if (!page.entries.length) { <p>No log entries recorded.</p> }
+    <div class="memory-actions">
+      @if (before() !== null) { <button class="memory-button" type="button" (click)="before.set(null)">Newest entries</button> }
+      @if (page.nextBefore; as cursor) { <button class="memory-button" type="button" (click)="before.set(cursor)">Older entries</button> }
+    </div>
+  } @else {
+    <app-loading-surface kind="list" label="Loading team member memory" />
+  }
+</section>
+@if (section() === 'notes' && copyProjects().length) {
+  <section class="memory-copy">
+    <h2>Copy Team member</h2>
+    <div class="memory-actions">
+      <label>Destination project
+        <select class="memory-button" [value]="copyProject()" (change)="copyProject.set($any($event.target).value)">
+          <option value="">Select a project</option>
+          @for (project of copyProjects(); track project.id) { <option [value]="project.id">{{ project.displayName }}</option> }
+        </select>
+      </label>
+      @if (verification(); as controls) { <ng-container *ngTemplateOutlet="controls" /> }
+      <button class="memory-button" type="button" [appPendingButton]="copyBusy()" [disabled]="!copyProject()" (click)="requestCopy()">Copy Team member</button>
+    </div>
+  </section>
+}

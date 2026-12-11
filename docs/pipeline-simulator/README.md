@@ -10,7 +10,7 @@ PS-D12 and slices SIM-1 to SIM-9 are in [workbench.json](workbench.json).
 | `index.html` | Decision page: scope, questions, first answers, Alternatives, Recommendation, Evidence, Open decisions, Slices. |
 | `model.html` | Entities, phases, loops, strategies, parameters (measured or assumed, source, refresh), replay check, research cards, cost. |
 | `world.html` | Live and what-if modes, the isometric world, following one card, visual language mapped to Studio tokens. |
-| `surfaces.html` | Seven charts including the raw-token timeline contract, comparing two runs, placement in the project hub, neighbouring surfaces, judging dispatcher and guardian personas. |
+| `surfaces.html` | Seven charts including the raw-token timeline contract, comparing two runs, placement in the project hub, neighbouring surfaces, judging dispatcher and guardian team members. |
 | `evidence/wave_model.py` | First-order discrete-event model of one wave under four strategies. Standard library only. |
 | `evidence/output-6ad4f5f0e.txt` | Its recorded output at develop 6ad4f5f0e. |
 | `assets/throughput-cycle-time-history-only-{light,dark}--mocked.png` | Throughput & cycle time, captured 24 November 2026 by the unchanged `frontend/e2e/project/project-cycle-time-panel.spec.ts` (route mock), cropped to the content panel. |

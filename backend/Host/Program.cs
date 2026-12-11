@@ -5,7 +5,7 @@ using AgentStudio.Docs;
 using AgentStudio.GitHubApp;
 using AgentStudio.Instructions;
 using AgentStudio.Magazine;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.QualityStudio;
 using AgentStudio.Quota;
 using AgentStudio.Readiness;
@@ -395,7 +395,7 @@ builder.Services.AddManagement(builder.Environment, underTestHost, registrationO
 builder.Services.AddModelRouting();
 builder.Services.AddOperator(builder.Configuration, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddOrchestrator(publicDemoExecutionProfile, registrationOrder);
-builder.Services.AddPersonas(publicDemoExecutionProfile, registrationOrder);
+builder.Services.AddTeamMembers(publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddPipeline(registrationOrder);
 builder.Services.AddProjectChat(registrationOrder);
 builder.Services.AddProjectGraph();
@@ -434,6 +434,7 @@ registrationOrder.Apply();
 // instead of numeric values.
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
+    options.SerializerOptions.TypeInfoResolver = TeamMemberDataNames.ApiResolver;
     options.SerializerOptions.Converters.Add(
         new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase));
 });
@@ -574,6 +575,7 @@ if (networkedSecurityProfile) app.UseStudioResponseHeaders();
 // Before routing, so the versioned core-attach paths Angular calls reach the
 // same legacy handlers, guards, and security checks as before (AGT-2983).
 app.UseStudioV1LegacyRouteAlias(TaskServerPlaneProxy.IsConfigured(app.Configuration));
+app.UseTeamMemberRouteAliases();
 app.UseRouting();
 // Count each request by its route template and caller class (AGT-4739). The
 // template comes from the endpoint routing selected; the caller class is read
@@ -621,7 +623,7 @@ if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
         var studioDecisionPath = (HttpMethods.IsGet(context.Request.Method)
                 && path.StartsWithSegments("/api/orchestration/decision-receipts"))
             || path.StartsWithSegments("/api/runner/orchestrator-decisions")
-            || path.StartsWithSegments("/api/runner/personas")
+            || path.StartsWithSegments("/api/runner/team-members")
             || segments is ["api", "workspaces", _, "decision-rules", ..];
         var endpoint = context.GetEndpoint();
         if (context.Request.Path.StartsWithSegments("/api")

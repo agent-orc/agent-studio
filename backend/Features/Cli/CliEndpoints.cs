@@ -42,9 +42,9 @@ public static class CliEndpoints
     {
         if (!string.IsNullOrWhiteSpace(pipelineType) && !AgentStudio.Shared.PipelineTypes.IsValid(pipelineType))
             return Results.BadRequest(new { error = "Unknown pipelineType." });
-        var persona = await selection.GetPersonaAsync(project, clients, registry, time, ct);
-        return Results.Ok(new { project, pipelineType, routes = selection.Get(project, pipelineType).Append(persona),
-            personaCategories = PersonaModelCategory.Categories });
+        var teamMember = await selection.GetTeamMemberAsync(project, clients, registry, time, ct);
+        return Results.Ok(new { project, pipelineType, routes = selection.Get(project, pipelineType).Append(teamMember),
+            teamMemberCategories = TeamMemberModelCategory.Categories });
     }
 
     public static void MapCliEndpoints(this WebApplication app)

@@ -8,14 +8,19 @@ internal sealed partial class ModelCallStore
     internal const string SharedOneShotCard = "PROJECT-SHARED";
     private const int OneShotRun = int.MaxValue;
     private const int ChatRun = int.MaxValue - 1;
-    private const int PersonaRun = int.MaxValue - 2;
+    private const int TeamMemberRun = int.MaxValue - 2;
     private const int DecisionRun = int.MaxValue - 3;
     private const int SessionRun = int.MaxValue - 4;
+
+    private static readonly JsonSerializerOptions OneShotSourceJson = new()
+    {
+        TypeInfoResolver = TeamMemberDataNames.StorageResolver,
+    };
 
     private static int InvocationRun(string? kind) => kind switch
     {
         "workspace-chat" or "project-chat" or "card-chat" or "orchestrator-session" => ChatRun,
-        "persona" => PersonaRun,
+        "team-member" or TeamMemberDataNames.LegacyKind => TeamMemberRun,
         "orchestrator-decision" or "decision-job" => DecisionRun,
         "coding" or "research" => SessionRun,
         _ => OneShotRun,
@@ -25,7 +30,7 @@ internal sealed partial class ModelCallStore
     {
         OneShotRun => "One-shots",
         ChatRun => "Chat and orchestrator sessions",
-        PersonaRun => "Personas",
+        TeamMemberRun => "Team members",
         DecisionRun => "Model decisions",
         SessionRun => "Coding and research sessions",
         _ => null,
@@ -117,7 +122,7 @@ internal sealed partial class ModelCallStore
                         $source, $hash, $granularity, $usage, 0);
                 """, ("$id", id), ("$workspace", authority.Workspace), ("$project", authority.Project),
                 ("$task", authority.Task), ("$card", authority.Card), ("$creation", source.CreationId),
-                ("$at", delivery.FinishedAtMs), ("$source", JsonSerializer.Serialize(source)), ("$hash", hash),
+                ("$at", delivery.FinishedAtMs), ("$source", JsonSerializer.Serialize(source, OneShotSourceJson)), ("$hash", hash),
                 ("$granularity", granularity),
                 ("$usage", delivery.TurnUsage is null ? null : JsonSerializer.Serialize(delivery.TurnUsage))))
                 await execution.ExecuteNonQueryAsync(ct);
@@ -261,7 +266,7 @@ internal sealed partial class ModelCallStore
             await using var rows = await query.ExecuteReaderAsync(ct);
             while (await rows.ReadAsync(ct))
                 results.Add(new(rows.GetString(0), String(rows, 1), String(rows, 2), rows.GetInt64(3),
-                    JsonSerializer.Deserialize<OneShotCallSource>(rows.GetString(4))!, rows.GetString(5),
+                    JsonSerializer.Deserialize<OneShotCallSource>(rows.GetString(4), OneShotSourceJson)!, rows.GetString(5),
                     String(rows, 6) is { } usage ? JsonSerializer.Deserialize<OneShotTurnCoverage>(usage) : null,
                     rows.GetInt32(7), rows.GetInt32(8)));
             return results;

@@ -22,22 +22,22 @@ Projects,Runner,24,77,223
 Host,Projects,23,136,77
 Security,Shared,23,128,92
 Operator,Pipeline,22,66,235
-Host,Personas,21,136,41
+Host,Team members,21,136,41
 Operator,Tasks,21,66,197
 Pipeline,Projects,21,235,77
 Host,Shared,20,136,92
 Git,Runner,19,66,223
 Projects,Shared,18,77,92
-Personas,Security,17,41,128
+Team members,Security,17,41,128
 Deploy,Projects,16,35,77
 Git,Host,16,66,136
 Projects,Tasks,16,77,197
 Git,Shared,15,66,92
 Cli,Runner,14,32,223
 Deploy,Host,14,35,136
-Personas,Runner,14,41,223
+Team members,Runner,14,41,223
 Operator,Shared,13,66,92
-Personas,Tasks,13,41,197
+Team members,Tasks,13,41,197
 Cli,Tasks,12,32,197
 Deploy,Security,12,35,128
 Host,Magazine,12,136,18
@@ -51,12 +51,12 @@ Tasks,Tokens,11,197,29
 Cli,Security,10,32,128
 Cli,Shared,10,32,92
 Management,Runner,10,32,223
-Personas,Watcher,10,41,23
+Team members,Watcher,10,41,23
 Runner,backend-root,10,223,22
 Cli,Host,9,32,136
 Dispatch,Runner,9,14,223
-Operator,Personas,9,66,41
-Personas,Pipeline,9,41,235
+Operator,Team members,9,66,41
+Team members,Pipeline,9,41,235
 Shared,Tokens,9,92,29
 Cli,Pipeline,8,32,235
 Cli,Tokens,8,32,29
@@ -73,10 +73,10 @@ Clients,Runner,7,13,223
 Clients,Security,7,13,128
 Git,Security,7,66,128
 Host,Management,7,136,32
-Magazine,Personas,7,18,41
+Magazine,Team members,7,18,41
 Operator,Projects,7,66,77
-Personas,Shared,7,41,92
-Personas,backend-root,7,41,22
+Team members,Shared,7,41,92
+Team members,backend-root,7,41,22
 Pipeline,backend-root,7,235,22
 Review,Shared,7,15,92
 Review,Tasks,7,15,197
@@ -104,7 +104,7 @@ Docs,Shared,5,21,92
 Host,Registry,5,136,11
 Management,Tasks,5,32,197
 Prompts,Runner,5,6,223
-Cli,Personas,4,32,41
+Cli,Team members,4,32,41
 Cli,Tags,4,32,5
 Clients,Shared,4,13,92
 Deploy,Operator,4,35,66
@@ -117,7 +117,7 @@ Magazine,Watcher,4,18,23
 Management,Projects,4,32,77
 Management,Shared,4,32,92
 Operator,Watcher,4,66,23
-Personas,Tokens,4,41,29
+Team members,Tokens,4,41,29
 Projects,Secrets,4,77,7
 Projects,Telemetry,4,77,5
 Quota,Tokens,4,5,29
@@ -131,7 +131,7 @@ Cli,Diagnostics,3,32,9
 Deploy,Pipeline,3,35,235
 Deploy,Runner,3,35,223
 Diagnostics,Pipeline,3,9,235
-Dispatch,Personas,3,14,41
+Dispatch,Team members,3,14,41
 Dispatch,Security,3,14,128
 Docs,Security,3,21,128
 GitHubApp,Host,3,5,136
@@ -152,7 +152,7 @@ AdHoc,Shared,2,3,92
 AdHoc,Tasks,2,3,197
 AdHoc,Tokens,2,3,29
 Bus,Operator,2,7,66
-Bus,Personas,2,7,41
+Bus,Team members,2,7,41
 Bus,Runner,2,7,223
 Cli,Clients,2,32,13
 Cli,Docs,2,32,21
@@ -171,7 +171,7 @@ Dispatch,Host,2,14,136
 Dispatch,Pipeline,2,14,235
 Dispatch,Projects,2,14,77
 Docs,Operator,2,21,66
-Docs,Personas,2,21,41
+Docs,Team members,2,21,41
 Docs,Watcher,2,21,23
 Git,Operator,2,66,66
 Git,Registry,2,66,11
@@ -185,7 +185,7 @@ Management,Review,2,32,15
 Operator,Tokens,2,66,29
 Operator,backend-root,2,66,22
 Persistence,Pipeline,2,3,235
-Personas,Quota,2,41,5
+Team members,Quota,2,41,5
 Pipeline,TestRuns,2,235,5
 Projects,Review,2,77,15
 Projects,Watcher,2,77,23
@@ -218,7 +218,7 @@ Cli,Quota,1,32,5
 Cli,Search,1,32,2
 Cli,Supervisor,1,32,1
 Clients,Docs,1,13,21
-Clients,Personas,1,13,41
+Clients,Team members,1,13,41
 Clients,Projects,1,13,77
 Configuration,Registry,1,1,11
 Connector,Host,1,1,136
@@ -272,21 +272,21 @@ Magazine,Runner,1,18,223
 Magazine,Tokens,1,18,29
 Magazine,backend-root,1,18,22
 Management,Operator,1,32,66
-Management,Personas,1,32,41
+Management,Team members,1,32,41
 Management,Registry,1,32,11
 Management,TestRuns,1,32,5
 Management,Watcher,1,32,23
 Operator,Quota,1,66,5
 Operator,Secrets,1,66,7
-Orchestrator,Personas,1,1,41
+Orchestrator,Team members,1,1,41
 Orchestrator,Runner,1,1,223
 Orchestrator,Security,1,1,128
 Orchestrator,Tasks,1,1,197
 Orchestrator,Tokens,1,1,29
 Orchestrator,backend-root,1,1,22
 Persistence,Tasks,1,3,197
-Personas,Review,1,41,15
-Personas,TestRuns,1,41,5
+Team members,Review,1,41,15
+Team members,TestRuns,1,41,5
 Pipeline,Prompts,1,235,6
 Pipeline,Registry,1,235,11
 Pipeline,Search,1,235,2

@@ -1,0 +1,60 @@
+using System.Net;
+using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
+
+namespace AgentRunner;
+
+public sealed partial class TaskServerClient
+{
+    public async Task<TeamMemberLeaseWire?> ClaimTeamMemberAsync(string runnerId, CancellationToken ct)
+    {
+        var path = "/api/runner/team-members/claim";
+        var url = _useV1 ? _options?.PostMergeStateUrl is { } studio ? studio + path : null : path;
+        if (url is null) return null;
+        try
+        {
+            return await SendJsonAsync<object, TeamMemberLeaseWire>(HttpMethod.Post, url,
+                new { runnerId, instanceId = RunnerInstanceId, fleetDiagnosisSupported = true,
+                    routedProviderSupported = true, slotAvailable = true, historySupported = true },
+                ct, allowEmptyResponse: true);
+        }
+        catch (TaskServerException ex) when (ex.StatusCode == (int)HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
+    internal async Task<string> ReadTeamMemberHistoryAsync(TeamMemberLeaseHistoryRequest request, CancellationToken ct)
+    {
+        var path = "/api/runner/team-members/history";
+        var url = _useV1 ? _options?.PostMergeStateUrl is { } studio ? studio + path : null : path;
+        if (url is null) throw new InvalidOperationException("Team member history needs a Studio API route.");
+        try
+        {
+            var page = await PostJsonAsync<TeamMemberLeaseHistoryRequest, JsonElement>(url, request, ct);
+            return page.GetRawText();
+        }
+        catch (TaskServerException ex) when (ex.StatusCode is 400 or 404)
+        {
+            return JsonSerializer.Serialize(new { error = ex.StatusCode == 400
+                ? "history-query-invalid" : "history-source-unavailable" });
+        }
+    }
+
+    public async Task<bool> CompleteTeamMemberAsync(TeamMemberLeaseCompletionWire completion, CancellationToken ct)
+    {
+        var path = "/api/runner/team-members/complete";
+        var url = _useV1 ? _options?.PostMergeStateUrl is { } studio ? studio + path : null : path;
+        if (url is null) return false;
+        try
+        {
+            _ = await PostJsonAsync<TeamMemberLeaseCompletionWire, object>(url,
+                completion, ct);
+            return true;
+        }
+        catch (TaskServerException ex) when (ex.StatusCode is 409 or 422)
+        {
+            return false;
+        }
+    }
+}

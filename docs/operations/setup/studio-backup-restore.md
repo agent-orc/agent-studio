@@ -457,7 +457,7 @@ The owner-facing drill entry is `bash scripts/fresh-host-recovery-drill.sh --liv
 ### Assurance evidence for the Operations warden
 
 The Owner enables the installation warden with a fresh step-up at
-`POST /api/personas/installation/duties/operations-warden/activate`.
+`POST /api/team-members/installation/duties/operations-warden/activate`.
 Its Owner-only security and backup receipt reports the most recent recorded
 upload, local archive verification, verified off-host copy and isolated drill
 separately. The host receipt uses the same activation. The warden publishes

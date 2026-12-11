@@ -13,7 +13,7 @@ const finding = {
   reason: 'Project decisions belong in project data.',
   proposal: 'Move the build requirement to the project rules.',
   sources: ['N-12', '.agent-studio/prompt-rules/review.md'],
-  personaInstanceId: 'prs_fixture',
+  teamMemberInstanceId: 'prs_fixture',
 };
 
 test('the owner can read a sourced objection and disagree with a reason', async ({ page }) => {

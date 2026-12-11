@@ -8,8 +8,8 @@ public sealed record DispatchConflictRecordV1(
 {
     public int Version { get; init; } = 1;
     public IReadOnlyDictionary<string, string?> DispatchDecisionIds { get; init; } = new Dictionary<string, string?>();
-    public string? PersonaId { get; init; }
-    public string? PersonaMode { get; init; }
+    public string? TeamMemberId { get; init; }
+    public string? TeamMemberMode { get; init; }
     public bool Backfilled { get; init; }
     public string? EvidenceId { get; init; }
     public string? AdmittedLaterCard { get; init; }

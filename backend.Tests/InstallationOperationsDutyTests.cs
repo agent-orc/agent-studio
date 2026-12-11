@@ -1,6 +1,6 @@
 using AgentStudio.Management;
 using AgentStudio.Operator;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
 
@@ -124,7 +124,7 @@ public sealed class InstallationOperationsDutyTests
         "executor", Start.AddDays(-1), false, Start, heartbeat, "fresh", Start, Start.AddMinutes(10),
         "healthy", [], Start, 40, 0, "healthy", 0.2, 1, false);
 
-    private static PersonaOccurrenceReceipt Receipt(WardenHosts facts)
+    private static TeamMemberOccurrenceReceipt Receipt(WardenHosts facts)
     {
         var period = new MeasurementPeriod(Start, Start.AddMinutes(15), Start);
         return new("receipt", "scope", "operations-warden", "operations-warden", "1", Start, facts.ObservedAtUtc,

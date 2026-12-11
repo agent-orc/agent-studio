@@ -36,7 +36,7 @@ const rules: Record<string, Rule[]> = {
     { title: 'Decisions using it as a criterion', relation: 'uses as criterion', incoming: true },
     { title: 'Reports that measure it', relation: 'measures', incoming: true },
   ],
-  persona: [
+  'team-member': [
     { title: 'Goals owned', relation: 'owns' },
     { title: 'Goals contributed to', relation: 'contributes to' },
     { title: 'Waiting for me', relation: 'awaits confirmation' },
@@ -56,7 +56,7 @@ export function relatedGroups(page: string, graph: GraphNeighbourhood) {
       && (!rule.type || node.type === rule.type)
       && (rule.partition !== 'plan' || !!node.planGroup)
       && (page !== 'document' || rule.partition !== 'lane' || !node.planGroup)
-      && (page !== 'persona' || !['owns', 'contributes to'].includes(rule.relation)
+      && (page !== 'team-member' || !['owns', 'contributes to'].includes(rule.relation)
         || node.type === 'guardrail' || node.type === 'outcome'));
     if (!items.length) return [];
     const lanes = new Map<string, GraphNode[]>();

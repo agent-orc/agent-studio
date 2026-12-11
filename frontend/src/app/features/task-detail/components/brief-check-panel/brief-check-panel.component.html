@@ -6,7 +6,7 @@
       <ol class="brief-check__findings" data-testid="brief-check-findings">
         @for (finding of findings(); track finding) {
           <li class="brief-check__finding">
-            <span class="brief-check__item">{{ finding.personaInstanceId ? finding.item : 'Checklist item ' + finding.item }}</span>
+            <span class="brief-check__item">{{ finding.teamMemberInstanceId ? finding.item : 'Checklist item ' + finding.item }}</span>
             @if (finding.reason) { <p class="brief-check__proposal">{{ finding.reason }}</p> }
             @if (finding.quote) { <blockquote class="brief-check__quote">{{ finding.quote }}</blockquote> }
             <p class="brief-check__proposal">{{ finding.proposal }}</p>

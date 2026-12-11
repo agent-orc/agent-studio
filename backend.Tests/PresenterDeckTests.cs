@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using AgentStudio.Magazine;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using Microsoft.Extensions.Configuration;
 using Xunit;
 
@@ -11,17 +11,17 @@ public sealed class PresenterDeckTests
 {
     // clock-independent: These dates feed pure issue and deck composition; no test compares them with now.
     private static readonly DateTime At = new(2026, 11, 8, 10, 0, 0, DateTimeKind.Utc);
-    private static PersonaItemV1 Item(string id, int importance, string role = "security", string kind = "finding",
+    private static TeamMemberItemV1 Item(string id, int importance, string role = "security", string kind = "finding",
         string title = "Verified finding") => new(id, "prs_a", role, kind, title, "Sensitive body on host-01.example.test costs $42",
             null, [], 5, 5, 1, 0, importance, "fact:" + id, kind == "proposal" ? "draft" : "open", At, At, []);
-    private static readonly PersonaItemV1[] Items =
+    private static readonly TeamMemberItemV1[] Items =
     [
         Item("pit_high", 95, title: "host-01.example.test needs a backup"),
         Item("pit_decision", 80, kind: "proposal", title: "Spend $42 on storage"),
         Item("pit_normal", 55), Item("pit_low", 39),
     ];
     private static WeeklyIssue Issue(DateOnly monday) => WeeklyIssueComposer.Compose("ws-demo", monday,
-        false, Items, [], [new IssuePersona("prs_a", "Aster", "security")], null, TimeZoneInfo.Utc);
+        false, Items, [], [new IssueTeamMember("prs_a", "Aster", "security")], null, TimeZoneInfo.Utc);
 
     [Fact]
     public void Weekly_deck_is_seven_slides_and_every_number_resolves_to_a_source()
@@ -134,7 +134,7 @@ public sealed class PresenterDeckTests
             Items = [new MagazineEditorialItem("S1", "Rotate the edge key", 96, "Why", ["e"], "Rotate", true)],
         };
         var issue = WeeklyIssueComposer.Compose("ws-demo", new DateOnly(2026, 11, 9), false, Items, [],
-            [new IssuePersona("prs_a", "Aster", "security")], null, TimeZoneInfo.Utc,
+            [new IssueTeamMember("prs_a", "Aster", "security")], null, TimeZoneInfo.Utc,
             reportArticles: [new SelectedReportArticle("workspace:ws-demo", "security-review", revision, null)]);
         var deck = PresenterDeckComposer.Compose([issue], "weekly");
         var blocks = deck.Slides.SelectMany(s => s.Blocks)

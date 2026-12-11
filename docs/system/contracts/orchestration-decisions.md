@@ -196,16 +196,16 @@ step of an intent a dead host left open. `BatchGateStartPolicy.Order` is first
 in, first out with a maximum wait. Details are in
 [batch gate](../../operations/gates/batch-gate.md#formation-planner-and-intents-agt-3568).
 
-AGT-3993 (DS-3 of the [dispatcher personas Dossier](../../dispatcher-personas/index.html)):
+AGT-3993 (DS-3 of the [dispatcher team members Dossier](../../dispatcher-personas/index.html)):
 `DispatchPlanPolicy.Plan(DispatchFacts, DispatchStrategy)` is the pure rule
-of a dispatcher persona. The facts are the Ready cards of one project (lane
+of a dispatcher team member. The facts are the Ready cards of one project (lane
 order and pin, lane entry, priority class, `urgent`, dependsOn state, touch
 forecast, declared prompt-path scope, source wave and size prior), the
 in-flight cards with their forecasts, the free slots, the overlap window
 (`InFlight` by default, `Running` as today), the conflict ledger summary, hub
 files, active holds and exclusive marks. The plan returns the order, holds
 (reason code, waits-for, expiry), releases, dependency edges with origin
-`dispatch:<persona>`, exclusive marks, and per free slot `Admit` or
+`dispatch:<team member>`, exclusive marks, and per free slot `Admit` or
 `Serialize` with a reason code and the candidates passed over.
 `DispatchStrategies` holds the five starter strategies as
 `dispatch-strategy.v1` data: `lane-entry-v1` (Queue keeper),
@@ -930,11 +930,11 @@ read projections and have no authority to apply triage or change test placement.
 AGT-3995 (DS-5): `DispatcherAuthorityPolicy` owns the narrow dispatcher
 operation authority and fenced lease admission. Shadow activations hold only `observe` and `dispatch.shadow.record`, with no
 generic IAM write grant. The standalone operation data
-lives in `backend/Policies/personas/dispatcher.grants.v1.json`; it grants no
+lives in `backend/Policies/team-members/dispatcher.grants.v1.json`; it grants no
 capacity or test-placement changes. A foreign dependency removal requires an
 explicit, unexpired, use-capped T2 grant. Existing API mutation paths also
 protect foreign edges using the middleware's redeemed owner approval receipt.
-Optional dependency origins are `owner`, `dossier` or `dispatch:<persona>`;
+Optional dependency origins are `owner`, `dossier` or `dispatch:<team member>`;
 legacy string edges remain owner-controlled. Normalization preserves origin
 and treats conflicting duplicate origins as owner-controlled.
 
@@ -945,7 +945,7 @@ dispatcher strategies on the same frozen facts and time. It applies no plan.
 Records under the application-owned `.dispatch` store have evaluation and
 decision ids; the append-only dispatcher log chains entry digests and keeps
 strategy revisions, rules, fact digests, pass-overs, expected overlaps and a
-reason capped at 280 characters. `GET /api/projects/{project}/dispatch/personas`
+reason capped at 280 characters. `GET /api/projects/{project}/dispatch/team-members`
 requires project read access and returns the lease, shadow records, log and
 chain verification. Logs carry ids and rule evidence, not prompts or secrets.
 The lease is project-scoped, persisted and fenced; descriptor mode alone has
@@ -956,11 +956,11 @@ unknown until their source integration lands; no model is called on pickup.
 
 AGT-3996 (DS-6): project `dispatch.mode` is `off`, `shadow` (default), or
 `live`, read and written at `/api/projects/{project}/dispatch/mode`. Off keeps
-pickup unchanged; shadow records active personas and keeps today's order.
+pickup unchanged; shadow records active team members and keeps today's order.
 Live applies a separate, fenced plan through the shared overlap guard. Its
 forecast scopes contain non-hub forecast files for candidates, running cards
 and every in-flight card of the project until integration. An unavailable
-lease or inactive persona holds pickup with a named reason. Setting live does
+lease or inactive team member holds pickup with a named reason. Setting live does
 not acquire a lease or pass a rollout gate; DS-7 owns those gates.
 
 `DispatchPickupPolicy` applies plan positions, named holds until their UTC
@@ -976,7 +976,7 @@ run admission or serialization receipts. A claimed run binds its admitting
 decision to the attempt; session events and `RunRecord.DispatchDecisionId`
 preserve it in run history. Conflict records resolve only claimed admissions,
 so a later serialize or failed claim cannot replace the admitting decision.
-The persona read route includes live plan and run receipts. Ready cards expose
+The team member read route includes live plan and run receipts. Ready cards expose
 `dispatchPlanPosition` and use the existing pickup-hold surface with a named
 wait and optional expiry. The browser clears an expired hold on its clock tick.
 Working decisions DS-D1 through DS-D10 remain option B; rollout, scoring and
@@ -1037,7 +1037,7 @@ uses deterministic creation slugs and saved snapshots; partial applications
 can be retried or undone. Recut receipts also enter the hash-chained dispatcher
 log. One optional Claude one-shot drafts all titles and coordination prefaces
 for a wave within the Packer allowance. The complete source prompts are always
-appended verbatim. A 16,000-token reservation shares the persona scheduling
+appended verbatim. A 16,000-token reservation shares the team member scheduling
 ledger and weekly pool; an uncertain or unmetered call retains that charge.
 Missing allowance, paused model work, oversized input, invalid output or a
 failed call produces the full deterministic concatenation stub. There is no
@@ -1093,7 +1093,7 @@ Backlog and can be retried. Shadow records plans and releases no cards.
 
 Live planning requires the active dispatcher's fenced lease and forecasts for
 every member. Only Packer calls the existing DS-9 recut API, retaining its
-proposals, bounds and undo contract. Other personas order the wave. The
+proposals, bounds and undo contract. Other team members order the wave. The
 separate plan includes all surviving wave cards before any moves to Ready;
 A fenced, persisted wave-release marker closes local and remote admission
 until all surviving members are Ready. HTTP task API moves run in reverse
@@ -1118,7 +1118,7 @@ DS-D1 through DS-D10 retain option B as working decisions. The Dossier's
 recommendation, evidence and pending decision records remain unchanged.
 `DispatchLeasePolicy` owns the pure per-project competition rule. Live mode
 opens one window per source wave, or UTC day without a wave id. Revisited
-windows retain their assigned persona. Claimed admission ids remain bound to
+windows retain their assigned team member. Claimed admission ids remain bound to
 the original attempt through later lease changes. Conflict attribution uses
 the later named admission, including when the earlier card integrates last;
 missing admission evidence remains unknown.
@@ -1133,19 +1133,19 @@ the occurrence, since a resume can leave the fence unchanged. Monolith and
 Engine both recheck current scoped grants against the original competition
 evidence and write the fenced lease under the activation store's lock.
 A resume that finishes first invalidates the handoff. A resume that follows
-a committed handoff restores the assigned persona on the next refresh.
+a committed handoff restores the assigned team member on the next refresh.
 Evidence collection runs outside the activation lock.
 Both pickup paths refresh the scheduler before recording a live
 plan. A change to the active scoped grants invalidates the one-minute refresh
 cache. An existing lease assignment carries its certified project plan grant
 while the activation stays in scope and its descriptor supports planning.
-When the assigned persona is paused, the next refresh fences its lease
-and hands it to Queue keeper. Resuming restores the assigned persona if it is
+When the assigned team member is paused, the next refresh fences its lease
+and hands it to Queue keeper. Resuming restores the assigned team member if it is
 still eligible in that window. A minute sweep also refreshes idle projects.
 The application-owned `.dispatch` lease file atomically stores the lease,
 fence, window, actor, reason and rollout state. Legacy acquisition cannot
 overwrite a scheduler-owned lease. The baseline has platform authority even
-without an active persona instance; other personas still need active scoped
+without an active team member instance; other team members still need active scoped
 plan grants. Shadow mode remains the project default.
 
 Challenger entry needs at least 100 integrated cards with shadow plans recorded
@@ -1160,13 +1160,13 @@ Settled raw live-window measures are stored separately and rescored together
 under the current workspace weight revision, so different revisions are not
 compared to each other.
 
-The guard reads the live persona's last twenty integrated admissions and the
+The guard reads the live team member's last twenty integrated admissions and the
 Queue keeper's shadow plans on exactly those cards. Its baseline conflict
 rate is the DS-7 common real-file replay on that same cohort. Missing baseline
 plans, incomplete integration evidence or fewer than twenty cards cannot fire
 the guard. A difference of at least ten conflicts per hundred hands the lease
 to Queue keeper as a T1 platform action. Its persisted guard id recovers an
-importance-70 persona feed finding after restart, and emits a typed operator
+importance-70 team member feed finding after restart, and emits a typed operator
 Activity event. The finding carries the guard id and Owner undo instruction.
 Undo suppresses that exact sample; a changed sample can trip the guard again.
 
@@ -1174,9 +1174,9 @@ Undo suppresses that exact sample; a changed sample can trip the guard again.
 rollout state independently of the selected historical review window.
 `PUT /api/projects/{project}/dispatch/review/lease` requires a human Owner,
 project settings write access and the current `fence`. Actions are `pin`
-(with `persona`), `stop`, and `undo-guard` (with the exact `guardId`). A stale
+(with `teamMember`), `stop`, and `undo-guard` (with the exact `guardId`). A stale
 fence or guard returns 409. Pin and stop affect future admissions and retain
-guard monitoring. Undo restores the displaced persona and preserves the
+guard monitoring. Undo restores the displaced team member and preserves the
 previous pin and alternation controls. These controls live only on the existing
 DS-8 project review page. They grant no T2 bypass or additional capacity.
 
@@ -1317,7 +1317,7 @@ reserve covers bridge work on that host and is accounted for separately.
 ## Operator family admission (AGT-4293)
 
 The FO-7 and FO-13 implementation follows FO-D2 B, FO-D3 B and FO-D5 B in
-the [operator persona Dossier](../../operator-persona/index.html). The
+the [operator team member Dossier](../../operator-persona/index.html). The
 admission service is a synchronous authorization fence at the receiving host.
 It uses the pure decision library through `AiOperatorDecisionGateway` in
 both transition modes. A background decision routed through
@@ -1344,7 +1344,7 @@ allowlist. The server selects the IAM operation and issuer.
   with host candidate counts drawn from the exact host's frozen evidence.
 - `GET /state` returns the family state for the project. `POST /enable`
   requires a human Owner, fresh step-up, eligible current review revision,
-  scoped live fleet persona grant, explicit expiry and a registered handler.
+  scoped live fleet team member grant, explicit expiry and a registered handler.
   Eligibility requires seven days, 30 prospective cases, five candidate
   cases, at least 90 percent provenance and 90 percent useful advice or
   correct deferrals both overall and for the candidate family, and no unsafe
@@ -1358,7 +1358,7 @@ allowlist. The server selects the IAM operation and issuer.
   the control. A changed snapshot returns a conflict and leaves the family state unchanged.
 - `POST /permits/{permit}/apply` and `POST /permits/{permit}/undo` require a
   human Owner and project operation access. An opt-in server adapter can use
-  the same admission service after its own authority checks. A fleet persona
+  the same admission service after its own authority checks. A fleet team member
   can record previews using its scoped publication grant. Execution
   credentials stay with the receiving platform. Testing-strategy requests remain
   `human-required`, with confirmation through the existing exact-request T2 approval path. Reserved
@@ -1383,7 +1383,7 @@ Task Server support review but cannot authorize effects without a receiver-side
 case fence. Admission
 holds the journal lock until the receiver finishes the keyed write. A family
 disable during that commit returns a conflict and can be retried. Every IAM
-and persona save, including grant revocation and stop-all, waits on an
+and team member save, including grant revocation and stop-all, waits on an
 authority fence that admission holds from its final grant check until the
 receiver has committed; a change saved between check and fence repeats the
 check. The receiver

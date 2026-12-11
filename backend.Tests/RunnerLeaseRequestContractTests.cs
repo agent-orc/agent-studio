@@ -107,7 +107,7 @@ public sealed class RunnerLeaseRequestContractTests
     [InlineData(typeof(Runner::AgentRunner.ClientRegisterRequest), typeof(RegisterClientRequest))]
     [InlineData(typeof(Runner::AgentRunner.RunnerGitCapabilityRequest), typeof(AgentStudio.Shared.RunnerGitCapabilityRequest))]
     [InlineData(typeof(Runner::AgentRunner.RunnerEventIngestRequest), typeof(RunnerEventIngestRequest))]
-    [InlineData(typeof(Runner::AgentRunner.PersonaLeaseCompletionWire), typeof(AgentStudio.Personas.PersonaLeaseCompletion))]
+    [InlineData(typeof(Runner::AgentRunner.TeamMemberLeaseCompletionWire), typeof(AgentStudio.TeamMembers.TeamMemberLeaseCompletion))]
     public void Monolith_reads_each_runner_request_with_all_fields_set(Type runnerType, Type serverType)
         => AssertReadsAllFields(RunnerRequestSamples.Create(runnerType, WireJson), serverType);
 

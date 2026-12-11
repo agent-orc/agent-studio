@@ -1,0 +1,254 @@
+using System.Text.Json;
+using AgentStudio.TeamMembers;
+using Xunit;
+
+namespace AgentStudio.Tests;
+
+/// <summary>
+/// The built-in team member catalogue (team member team PT-1, decisions PT-D1 and
+/// PT-D12). Every <c>backend/Policies/team-members/*.team-member.json</c> validates
+/// against <c>docs/app/schemas/team-member.schema.json</c> and the in-code rules,
+/// the embedded catalogue matches the files, and
+/// <c>revisions.lock.json</c> pins the digest of every published revision, so
+/// a file whose content changed without a new <c>revision</c> fails here.
+/// </summary>
+public sealed class TeamMemberCatalogueTests
+{
+    private static readonly string[] StarterIds =
+    [
+        "area-warden", "budget-steward", "card-steward", "chief-of-staff", "cost-controller", "design-lead", "documentation-editor", "fleet-operator", "historian", "improvement-scout", "operations-warden", "packer",
+        "presenter", "product-manager", "production-lead", "quality-lead", "queue-keeper", "reliability-engineer", "review-lead", "security-officer", "steering", "surveyor",
+    ];
+
+    [Fact]
+    public void Every_starter_descriptor_validates_against_the_schema()
+    {
+        using var schema = JsonDocument.Parse(File.ReadAllText(SchemaPath()));
+        var files = DescriptorFiles();
+
+        Assert.Equal(StarterIds, files.Select(file => Path.GetFileName(file)[..^".team-member.json".Length]));
+        foreach (var file in files)
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(file));
+            var errors = JsonSchemaSubsetValidator.Validate(schema.RootElement, document.RootElement);
+            Assert.True(errors.Count == 0, $"{Path.GetFileName(file)}:\n  " + string.Join("\n  ", errors));
+            var descriptor = TeamMemberDescriptorJson.Parse(File.ReadAllText(file));
+            Assert.Equal(Path.GetFileName(file), descriptor.Id + ".team-member.json");
+            Assert.Empty(TeamMemberDescriptorValidator.Validate(descriptor));
+        }
+    }
+
+    [Fact]
+    public void The_embedded_catalogue_is_the_set_of_descriptor_files()
+    {
+        var catalogue = new TeamMemberCatalogue();
+        var files = DescriptorFiles().Select(file => TeamMemberDescriptorJson.Parse(File.ReadAllText(file))).ToList();
+
+        Assert.Equal(StarterIds, catalogue.Entries.Select(entry => entry.Descriptor.Id));
+        Assert.Equal(files.Select(TeamMemberDescriptorDigest.Compute), catalogue.Entries.Select(entry => entry.Digest));
+        Assert.All(catalogue.Entries, entry => Assert.Matches("^sha256:[0-9a-f]{64}$", entry.Digest));
+    }
+
+    [Fact]
+    public void Starter_defaults_follow_the_dossier_catalogue()
+    {
+        var entries = new TeamMemberCatalogue().Entries.Select(entry => entry.Descriptor).ToList();
+
+        // The scout joins the catalogue with its former 110,000-token Watcher subceiling.
+        Assert.Equal(1_565_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
+        Assert.Equal(["cost-controller", "operations-warden"],
+            entries.Where(descriptor => descriptor.StartsActive == true).Select(descriptor => descriptor.Id));
+        Assert.Equal((14, 1, 2), (entries.Count(d => d.Kind == TeamMemberKinds.TeamMember), entries.Count(d => d.Kind == TeamMemberKinds.Presenter),
+            entries.Count(d => d.Kind == TeamMemberKinds.Manager)));
+        Assert.All(entries.Where(d => (d.Kind is TeamMemberKinds.TeamMember or TeamMemberKinds.Presenter) &&
+            d.Id is not ("operations-warden" or CardStewardRole.Id)), d => Assert.NotNull(TeamMemberReportTemplates.Find(d.Report.Template)));
+        Assert.All(entries.Where(d => d.Kind == TeamMemberKinds.Manager), d => Assert.Equal(TeamMemberAutonomy.Decide, d.Attributes.Autonomy));
+
+        var warden = entries.Single(descriptor => descriptor.Id == "operations-warden");
+        Assert.Equal(("2026.12.4", "operations", (string?)null, "high"),
+            (warden.Revision, warden.Aspect, warden.Model.CapabilityClass, warden.Model.Thinking));
+        Assert.Equal(new TeamMemberBudgetV1(140_000, 10, 4, 2, 15), warden.Budget);
+        Assert.Equal(("P1D", "06:30", "P7D"), (warden.Cadence.Report, warden.Cadence.DueAtLocal, warden.Cadence.Window));
+        Assert.Equal(["backups=40", "credentials=25", "exposure=20", "patch-level=15"],
+            warden.Attributes.Focus!.Select(pair => $"{pair.Key}={pair.Value}"));
+        Assert.Subset(warden.Floors.ToHashSet(), new HashSet<string>
+        {
+            "backup.none-scheduled:95", "backup.last-good-age>48h:90", "credential.expired:95", "restore-test.age>35d:70",
+            "escrow.unconfirmed:85",
+        });
+    }
+
+    [Fact]
+    public void Department_roles_use_the_shared_template_at_a_project_place()
+    {
+        var catalogue = new TeamMemberCatalogue();
+        foreach (var id in new[] { "cost-controller", "quality-lead", "reliability-engineer", "security-officer",
+                     "design-lead", "documentation-editor", "product-manager", "production-lead", "review-lead" })
+        {
+            var role = catalogue.Find(id)!.Descriptor;
+            Assert.True(role.AllowsPlace(TeamMemberPlaces.Project));
+            Assert.Equal(DepartmentReport.Template, role.Report.Template);
+        }
+        Assert.False(catalogue.Find("operations-warden")!.Descriptor.AllowsPlace(TeamMemberPlaces.Project));
+        var quality = catalogue.Find("quality-lead")!.Descriptor;
+        Assert.DoesNotContain(quality.Scope.Areas, area => area.StartsWith("review.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Descriptor_categories_follow_token_economy()
+    {
+        var descriptor = WardenFromFile();
+        foreach (var category in Enum.GetNames<TokenEconomy.CapabilityTier>())
+            Assert.Empty(TeamMemberDescriptorValidator.Validate(
+                descriptor with { Model = descriptor.Model with { CapabilityClass = category } }));
+        Assert.Contains(TeamMemberDescriptorValidator.Validate(
+            descriptor with { Model = descriptor.Model with { CapabilityClass = "balanced" } }),
+            error => error.StartsWith("model", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("PT0M", "batch.red", "cadence.minGap")]
+    [InlineData("PT30M", "batch red", "alarms")]
+    public void Schema_and_validator_enforce_the_wake_fields(string gap, string alarm, string invalidField)
+    {
+        var warden = WardenFromFile();
+        var changed = warden with { Cadence = warden.Cadence with { MinGap = gap }, Alarms = [alarm] };
+        using var schema = JsonDocument.Parse(File.ReadAllText(SchemaPath()));
+        var document = JsonSerializer.SerializeToElement(changed, TeamMemberDescriptorJson.Options);
+        Assert.Contains(JsonSchemaSubsetValidator.Validate(schema.RootElement, document),
+            error => error.Contains("$." + invalidField, StringComparison.Ordinal));
+        Assert.Contains(TeamMemberDescriptorValidator.Validate(changed),
+            error => error.StartsWith(invalidField, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_schema_and_the_validator_refuse_the_same_broken_descriptor()
+    {
+        using var schema = JsonDocument.Parse(File.ReadAllText(SchemaPath()));
+        var warden = WardenFromFile();
+        var broken = warden with { Charter = new string('x', 601), Kind = "robot" };
+
+        var schemaErrors = JsonSchemaSubsetValidator.Validate(schema.RootElement,
+            JsonSerializer.SerializeToElement(broken, TeamMemberDescriptorJson.Options));
+        Assert.Contains(schemaErrors, error => error.StartsWith("$.charter:", StringComparison.Ordinal));
+        Assert.Contains(schemaErrors, error => error.StartsWith("$.kind:", StringComparison.Ordinal));
+        var errors = TeamMemberDescriptorValidator.Validate(broken);
+        Assert.Contains(errors, error => error.StartsWith("charter", StringComparison.Ordinal));
+        Assert.Contains(errors, error => error.StartsWith("kind", StringComparison.Ordinal));
+        Assert.Throws<JsonException>(() => TeamMemberDescriptorJson.Parse(
+            File.ReadAllText(Path.Combine(TeamMembersFolder(), "operations-warden.team-member.json")).Replace("\"kind\"", "\"kinds\"")));
+    }
+
+    [Fact]
+    public void Every_descriptor_revision_is_recorded_with_its_digest()
+    {
+        var descriptors = DescriptorFiles().Select(file => TeamMemberDescriptorJson.Parse(File.ReadAllText(file)));
+        var violations = RevisionViolations(LockedRevisions(), descriptors);
+        Assert.True(violations.Count == 0, string.Join("\n", violations));
+    }
+
+    [Theory]
+    [InlineData("role")]
+    [InlineData("grants")]
+    public void Steering_policy_revisions_are_locked(string kind)
+    {
+        using var locked = JsonDocument.Parse(File.ReadAllText(Path.Combine(TeamMembersFolder(), "revisions.lock.json")));
+        using var shipped = JsonDocument.Parse(File.ReadAllText(Path.Combine(TeamMembersFolder(), $"steering.{kind}.v1.json")));
+        var revision = shipped.RootElement.GetProperty("revision").GetString()!;
+        var digest = kind == "role" ? SteeringPolicy.Role.Digest : SteeringPolicy.Grants.Digest;
+        Assert.Equal(locked.RootElement.GetProperty("policyRevisions").GetProperty($"steering.{kind}")
+            .GetProperty(revision).GetString(), digest);
+        if (kind == "grants")
+        {
+            Assert.Equal("GP-D8 B", shipped.RootElement.GetProperty("decision").GetString());
+            Assert.Empty(shipped.RootElement.GetProperty("t2Grants").EnumerateArray());
+        }
+    }
+
+    [Fact]
+    public void A_content_change_without_a_new_revision_fails_the_revision_check()
+    {
+        var locked = LockedRevisions();
+        var warden = WardenFromFile();
+
+        var unversioned = warden with { Charter = warden.Charter + " Also watch the weather." };
+        Assert.Contains(RevisionViolations(locked, [unversioned]),
+            violation => violation.Contains("changed without a new revision", StringComparison.Ordinal));
+
+        var revision = "2026.12." + (int.Parse(warden.Revision.Split('.')[2]) + 1);
+        var versioned = unversioned with { Revision = revision };
+        var pending = Assert.Single(RevisionViolations(locked, [versioned]));
+        Assert.Contains("is not recorded", pending, StringComparison.Ordinal);
+        var recorded = locked.ToDictionary(pair => pair.Key, pair => pair.Value);
+        recorded[warden.Id] = new Dictionary<string, string>(locked[warden.Id])
+        {
+            [revision] = TeamMemberDescriptorDigest.Compute(versioned),
+        };
+        Assert.Empty(RevisionViolations(recorded, [versioned]));
+
+        Assert.Contains("must be newer", Assert.Single(RevisionViolations(locked, [versioned with { Revision = "2026.10.7" }])),
+            StringComparison.Ordinal);
+        // Formatting and key order are not content: the digest reads the values only.
+        Assert.Equal(TeamMemberDescriptorDigest.Compute(warden),
+            TeamMemberDescriptorDigest.Compute(TeamMemberDescriptorJson.Parse(JsonSerializer.Serialize(warden, TeamMemberDescriptorJson.Options))));
+    }
+
+    /// <summary>
+    /// A file's revision must be locked with exactly its digest. A new revision
+    /// must be newer than every locked one and is added to the lock in the same
+    /// change; the lock only grows.
+    /// </summary>
+    internal static IReadOnlyList<string> RevisionViolations(
+        IReadOnlyDictionary<string, Dictionary<string, string>> locked, IEnumerable<TeamMemberDescriptorV1> descriptors)
+    {
+        var violations = new List<string>();
+        foreach (var descriptor in descriptors)
+        {
+            var digest = TeamMemberDescriptorDigest.Compute(descriptor);
+            var entry = $"\"{descriptor.Id}\": {{ \"{descriptor.Revision}\": \"{digest}\" }}";
+            if (!locked.TryGetValue(descriptor.Id, out var revisions))
+            {
+                violations.Add($"{descriptor.Id}: revision {descriptor.Revision} is not recorded in revisions.lock.json; add {entry}.");
+                continue;
+            }
+            if (revisions.TryGetValue(descriptor.Revision, out var lockedDigest))
+            {
+                if (lockedDigest != digest)
+                    violations.Add($"{descriptor.Id}: content changed without a new revision; {descriptor.Revision} is locked as "
+                        + $"{lockedDigest}, the file now hashes to {digest}. Raise 'revision' and lock the new one.");
+                continue;
+            }
+            var newest = revisions.Keys.MaxBy(RevisionKey)!;
+            violations.Add(RevisionKey(descriptor.Revision).CompareTo(RevisionKey(newest)) > 0
+                ? $"{descriptor.Id}: revision {descriptor.Revision} is not recorded in revisions.lock.json; add \"{descriptor.Revision}\": \"{digest}\"."
+                : $"{descriptor.Id}: revision {descriptor.Revision} must be newer than the locked {newest}.");
+        }
+        return violations;
+    }
+
+    private static (int, int, int) RevisionKey(string revision)
+    {
+        var parts = revision.Split('.').Select(int.Parse).ToArray();
+        return (parts[0], parts[1], parts[2]);
+    }
+
+    private static IReadOnlyDictionary<string, Dictionary<string, string>> LockedRevisions()
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(TeamMembersFolder(), "revisions.lock.json")));
+        return document.RootElement.GetProperty("revisions").EnumerateObject().ToDictionary(
+            teamMember => teamMember.Name,
+            teamMember => teamMember.Value.EnumerateObject().ToDictionary(revision => revision.Name, revision => revision.Value.GetString()!));
+    }
+
+    private static TeamMemberDescriptorV1 WardenFromFile()
+        => TeamMemberDescriptorJson.Parse(File.ReadAllText(Path.Combine(TeamMembersFolder(), "operations-warden.team-member.json")));
+
+    private static IReadOnlyList<string> DescriptorFiles()
+        => Directory.GetFiles(TeamMembersFolder(), "*.team-member.json").Order(StringComparer.Ordinal).ToList();
+
+    private static string TeamMembersFolder() => Path.Combine(RepoRoot(), "backend", "Policies", "team-members");
+
+    private static string SchemaPath() => Path.Combine(RepoRoot(), "docs", "app", "schemas", "team-member.schema.json");
+
+    private static string RepoRoot() => AgentStudio.TestSupport.RepositoryRoot.Find();
+}

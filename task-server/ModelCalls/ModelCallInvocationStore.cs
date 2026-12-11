@@ -43,10 +43,10 @@ internal sealed partial class ModelCallStore
     {
         static bool OptionalRef(string? value) => value is null || IsReference(value);
         return context.Kind is ("workspace-chat" or "project-chat" or "card-chat" or "orchestrator-session"
-                or "orchestrator-decision" or "persona" or "decision-job" or "coding" or "research" or "local-one-shot") &&
+                or "orchestrator-decision" or "team-member" or TeamMemberDataNames.LegacyKind or "decision-job" or "coding" or "research" or "local-one-shot") &&
             IsReference(context.Correlation) && OptionalRef(context.Workspace) && OptionalRef(context.Project) &&
             OptionalRef(context.Task) && OptionalRef(context.Actor) && OptionalRef(context.ManifestId) &&
-            OptionalRef(context.ManifestRevision) && OptionalRef(context.Persona) && OptionalRef(context.SelectionId) &&
+            OptionalRef(context.ManifestRevision) && OptionalRef(context.TeamMember) && OptionalRef(context.SelectionId) &&
             context.Mode is null or "live" or "shadow";
     }
 
@@ -87,7 +87,7 @@ internal sealed partial class ModelCallStore
             throw new KeyNotFoundException("The invocation card was not found.");
 
         var source = new OneShotCallSource(delivery.Id, delivery.Runner, delivery.Host, delivery.Cli,
-            delivery.Model ?? "unknown", delivery.Thinking, context.Kind, null, context.Actor ?? principal,
+            delivery.Model ?? "unknown", delivery.Thinking, TeamMemberDataNames.LegacyToken(context.Kind), null, context.Actor ?? principal,
             delivery.PromptHash ?? "", null, null, usage.Outcome, Invocation: context, Truncated: usage.Truncated);
         var authority = new OneShotCallAuthority(workspace ?? "", project?.ProjectId ?? "", task?.TaskId,
             task?.TaskKey, 0, long.MaxValue, source);

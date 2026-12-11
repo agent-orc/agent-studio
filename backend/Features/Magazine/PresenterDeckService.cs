@@ -1,6 +1,7 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Text.Json;
 using AgentStudio.Cli;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Quota;
 using AgentStudio.Registry;
 
@@ -9,7 +10,10 @@ namespace AgentStudio.Magazine;
 /// <summary>Immutable deck.json files beside immutable issue snapshots.</summary>
 public sealed class PresenterDeckStore
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        TypeInfoResolver = TeamMemberDataNames.StorageResolver,
+        WriteIndented = true };
     private readonly string? _root;
     private readonly object _gate = new();
     private readonly Dictionary<string, PresenterDeck> _memory = new(StringComparer.Ordinal);
@@ -62,7 +66,7 @@ public sealed class PresenterDeckStore
 
     private string? Folder(string workspaceId)
     {
-        if (!PersonaSlug.Pattern().IsMatch(workspaceId)) throw new ArgumentException("Invalid workspace id.");
+        if (!TeamMemberSlug.Pattern().IsMatch(workspaceId)) throw new ArgumentException("Invalid workspace id.");
         return _root is null ? null : Path.Combine(_root, workspaceId);
     }
     private string? PathFor(string workspaceId, string deckId)
@@ -99,7 +103,7 @@ public class PresenterDeckEditor(CliOneShotRegistry oneShots, IConfiguration con
 }
 
 public sealed class PresenterDeckService(PresenterDeckStore store, WeeklyIssueStore issues,
-    PersonaActivationStore activations, PersonaSchedulingService scheduling, WorkspaceQuotaService quota,
+    TeamMemberActivationStore activations, TeamMemberSchedulingService scheduling, WorkspaceQuotaService quota,
     WorkspaceRegistry workspaces, PresenterDeckEditor editor, ILogger<PresenterDeckService> logger)
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
@@ -149,11 +153,11 @@ public sealed class PresenterDeckService(PresenterDeckStore store, WeeklyIssueSt
         string workspaceId, DateTime nowUtc, CancellationToken ct)
     {
         var deck = PresenterDeckComposer.Compose(source, kind);
-        var active = activations.List(workspaceId).Personas.Select(p => p.Activation)
-            .Where(a => a is not null).Cast<PersonaActivationV1>().ToArray();
-        var presenter = active.Where(a => a.Descriptor.Kind == PersonaKinds.Presenter && a.State == PersonaStates.Active)
-            .OrderBy(a => a.PersonaId, StringComparer.Ordinal).FirstOrDefault();
-        deck = deck with { PresenterPersonaId = presenter?.PersonaId,
+        var active = activations.List(workspaceId).TeamMembers.Select(p => p.Activation)
+            .Where(a => a is not null).Cast<TeamMemberActivationV1>().ToArray();
+        var presenter = active.Where(a => a.Descriptor.Kind == TeamMemberKinds.Presenter && a.State == TeamMemberStates.Active)
+            .OrderBy(a => a.TeamMemberId, StringComparer.Ordinal).FirstOrDefault();
+        deck = deck with { PresenterTeamMemberId = presenter?.TeamMemberId,
             PresenterRoleId = presenter?.RoleId ?? presenter?.Descriptor.Id ?? "presenter" };
         if (presenter is not null)
         {
@@ -163,7 +167,7 @@ public sealed class PresenterDeckService(PresenterDeckStore store, WeeklyIssueSt
                     previous.CreatedAtUtc < budget.EndUtc).Sum(previous => previous.EditorTokens)
                 + issues.List(workspaceId).Where(issue => issue.PublishedAtUtc >= budget.StartUtc &&
                     issue.PublishedAtUtc < budget.EndUtc).Sum(issue => issue.EditorTokens);
-            if (budget.Personas.TryGetValue(presenter.PersonaId, out var allowance) &&
+            if (budget.TeamMembers.TryGetValue(presenter.TeamMemberId, out var allowance) &&
                 deck.CreatedAtUtc >= budget.StartUtc && deck.CreatedAtUtc < budget.EndUtc &&
                 allowance.UsedTokens + editorTokens < allowance.AllowanceTokens &&
                 budget.UsedTokens + editorTokens < budget.PoolTokens)

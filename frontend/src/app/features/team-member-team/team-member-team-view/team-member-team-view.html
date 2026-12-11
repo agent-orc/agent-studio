@@ -1,0 +1,258 @@
+<main class="team-view" [attr.data-testid]="installationRole() ? null : teamMemberId() === 'magazine' ? 'team-magazine-page' : teamMemberId() ? 'team-member-page' : 'team-page'">
+@if (installationRole(); as role) {
+  <app-installation-team [selected]="role" (selectRole)="openInstallationRole($event)" (back)="open(null)" />
+} @else {
+<ng-template #verification>
+  @if (showVerification()) {
+    <app-owner-step-up [disabled]="!!busy()" (verified)="verificationCompleted()" />
+  }
+</ng-template>
+  <header class="team-header">
+    <div>
+      @if (teamMemberId()) { <button type="button" class="team-link" (click)="open(null)">← Team</button> }
+      @if (!departments()) { <p class="team-kicker">{{ current()?.activation ? "Team member" : "Workspace team members" }}</p> }
+      <h1>{{ pageTitle() }}</h1>
+      @if (teamMemberId() === 'magazine') {
+        @if (selectedWorkspaces()[0]; as workspace) { <p>{{ workspace.displayName }}</p> }
+      }
+      @if (!departments() && current(); as person) {
+        <p>{{ person.activation?.handle ?? person.id }}@if (teamMemberPlace(person.activation); as place) { · {{ place }} }</p>
+      }
+    </div>
+    <div class="team-actions">
+      @if (!teamMemberId()) {
+        <label>Workspace <select data-testid="team-workspace" [value]="workspaceId()" (change)="changeWorkspace($any($event.target).value)">
+          @for (workspace of workspaces(); track workspace.id) { <option [value]="workspace.id">{{ workspace.displayName }}</option> }
+        </select></label>
+        @if (tab() !== 'charter') { <ng-container *ngTemplateOutlet="verification" /> }
+        <button type="button" [appPendingButton]="busy() === 'Renew team grants'" [disabled]="!!busy()" (click)="action('renew-grants', 'Renew team grants')">Renew team grants</button>
+        <button type="button" [appPendingButton]="busy() === 'Stop all team members'" [disabled]="!!busy()" (click)="stopAll()" data-testid="team-stop-all">Stop all team members</button>
+        <button type="button" (click)="openDepartments()">Departments</button>
+        <button type="button" class="team-primary" (click)="tab.set('charter')" data-testid="team-activate">Agent roles</button>
+      } @else if (!departments() && current(); as person) {
+        <button type="button" (click)="ask()" data-testid="team-member-ask">Ask</button>
+        @if ((person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired') { <button type="button" [disabled]="!!busy()" (click)="change(person, 'run-now')">Run now</button> }
+        @if (person.activation?.state !== 'retired') {
+          @if (person.activation?.state === 'paused') { <button type="button" [disabled]="!!busy()" (click)="change(person, 'resume')">Resume</button> }
+          @else if (person.activation?.state === 'inactive' && person.activation?.place?.kind === 'project' && person.activation?.roleId !== 'steering') {
+            <ng-container *ngTemplateOutlet="verification" />
+            <button type="button" [disabled]="!!busy()" (click)="change(person, 'activate')">Reactivate</button>
+          } @else { <button type="button" [disabled]="!!busy() || !person.activation" (click)="change(person, 'pause')">Pause</button> }
+          <button type="button" [disabled]="!!busy() || !person.activation" (click)="change(person, 'deactivate')">Deactivate</button>
+          <button type="button" [disabled]="!!busy() || !person.activation" (click)="change(person, 'retire')">Retire</button>
+        }
+      }
+    </div>
+  </header>
+  @if (!departments() && teamMemberId() !== 'magazine' && loading()) { <app-loading-surface kind="list" label="Loading team…" /> }
+  @if (!departments() && teamMemberId() !== 'magazine' && error()) { <p class="team-error" role="alert">{{ error() }} <button type="button" (click)="load()">Reload team</button></p> }
+  @if (departments()) {
+    <app-departments-view [workspaces]="workspaces()" />
+  } @else if (teamMemberId() === 'line-guardian') {
+    <app-guardian-review [projects]="guardianProjects()" />
+  } @else if (dispatchProject(); as project) {
+    <app-dispatch-review [workspaces]="workspaces()" [projectId]="project" />
+  } @else if (goalsProject(); as project) { <app-goals-view [workspaces]="workspaces()" [projectId]="project" [goalKey]="goalKey()" />
+  } @else if (teamMemberId() === 'magazine') {
+    @if (selectedWorkspaces().length) {
+      <app-weekly-issue-view [workspaceId]="workspaceId()" [issueId]="issueId()" />
+    } @else if (requestedWorkspaceId() && workspaces().length) {
+      <p class="team-message">This workspace is unavailable.</p>
+    }
+  } @else if (!teamMemberId()) {
+    @if (installationOwner()) {
+      <section class="team-group">
+        <h2>Installation team members</h2>
+        <div class="team-actions">
+          <button type="button" (click)="open('installation')">Open installation roster</button>
+        </div>
+      </section>
+    }
+    <app-assignment-panel />
+    @if (workspaceId()) { <app-weekly-issue-view [workspaceId]="workspaceId()" [compact]="true" /> }
+    <section class="team-group"><h2>Dispatch review by project</h2><div class="team-actions">
+      @for (workspace of selectedWorkspaces(); track workspace.id) { @for (project of workspace.projects; track project.id) {
+        <button type="button" (click)="open(dispatchRoute(project.id))">{{ project.displayName }} · Dispatch review</button>
+      } }
+    </div></section>
+    <section class="team-group" data-testid="team-goals-by-project"><h2>Goals by project</h2><div class="team-actions">
+      @for (workspace of selectedWorkspaces(); track workspace.id) { @for (project of workspace.projects; track project.id) { <button type="button" (click)="open(goalsRoute(project.id))">{{ project.displayName }} · Goals</button> } }</div></section>
+    <button type="button" class="team-link" (click)="open('line-guardian')" data-testid="guardian-open">Line guardian weekly review</button>
+    <section class="team-pool" aria-label="Weekly team member pool">
+      <div><span>Used</span><strong data-testid="team-used">{{ totals().used | number }}</strong></div>
+      <div><span>Allocated</span><strong data-testid="team-allocated">{{ totals().allocated | number }}</strong></div>
+      <div><span>Unallocated</span><strong data-testid="team-unallocated">{{ totals().unallocated | number }}</strong></div>
+      <div><span>Workspace pool limit</span><strong data-testid="team-pool">{{ totals().pool | number }}</strong></div>
+    </section>
+    @if (tab() === 'charter') {
+      <app-agent-role-catalogue [roles]="agentRoles()" [entries]="entries()" [projects]="guardianProjects()"
+        [owner]="installationOwner()" [busy]="!!busy()" [verification]="verification" [preview]="currentSteeringPreview()"
+        (activated)="change($event, 'activate')" (researchRequested)="researchTeamMember.set($event)"
+        (projectCreated)="createProjectTeamMember($event)" (steeringPreviewed)="previewSteering()"
+        (steeringConfirmed)="confirmSteering()" (closed)="tab.set('feed')" />
+    }
+    @for (group of roleGroups(); track group.role) {
+      <section class="team-group" [attr.data-agent-role]="group.role"><h2>{{ group.title }}</h2><div class="team-grid">
+        @for (card of group.cards; track card.entry.id) {
+          <article class="team-card" [class.team-card--critical]="card.highest !== null && card.highest >= 90" [attr.data-testid]="'team-card-' + card.entry.id">
+            <div class="team-card-heading"><button type="button" class="team-card-title" (click)="open(card.entry.id)">{{ card.entry.title }}</button>
+              <app-status-indicator [tone]="card.entry.activation?.state === 'active' ? 'success' : card.entry.activation?.state === 'shadow' ? 'info' : 'neutral'" [label]="card.entry.activation?.state ?? 'inactive'" /></div>
+            <p class="team-role">{{ card.entry.activation?.handle ?? card.entry.id }}@if (teamMemberPlace(card.entry.activation); as place) { · {{ place }} }</p>
+            <div class="team-meter-label"><span>Allowance</span><strong>{{ card.used | number }} / {{ card.allowance | number }}</strong></div>
+            <div class="team-meter" role="meter" [attr.aria-valuenow]="card.used" [attr.aria-valuemax]="card.allowance" aria-valuemin="0" aria-label="Weekly allowance"><span [style.width.%]="percent(card.used, card.allowance)"></span></div>
+            <dl><dt>Last report</dt><dd>{{ card.report ? (card.report.publishedAtUtc | date:'mediumDate') : 'None yet' }}</dd>
+              <dt>Reporting</dt><dd>{{ card.overdue ? 'Overdue' : 'On schedule' }}</dd>
+              <dt>Highest open</dt><dd [class.team-acute]="card.highest !== null && card.highest >= 90">{{ card.highest ?? 'None' }}</dd></dl>
+          </article>
+        }
+      </div></section>
+    }
+    @if (!loading() && cards().length === 0) { <p class="team-message">No team members are active in this workspace.</p> }
+  } @else if (current(); as person) {
+    <app-related-layout [projects]="relationProjects()" [focus]="'team-member:' + (person.activation?.instanceId ?? person.id)">
+    @if (person.activation?.roleId === 'fleet-operator') {
+      <button type="button" class="team-link" (click)="openOperatorBrief()" data-testid="operator-brief-open">Night decision brief</button>
+    }
+    @if (sheet()?.nextWake; as wake) {
+      <p class="team-message" data-testid="team-member-next-wake">Next wake
+        <time [attr.datetime]="wake.atUtc">{{ wake.atUtc | date:'medium':'UTC' }} UTC</time> · {{ wakeLabels[wake.cause] }}
+      </p>
+    }
+    <nav class="team-tabs" aria-label="Team member sections" data-testid="team-member-tabs">
+      <app-segmented-control [options]="tabOptions()" [value]="tab()" ariaLabel="Team member sections" (valueChange)="tab.set($event)" />
+    </nav>
+    @let section = tab();
+    @switch (section) {
+      @case ('notes') {
+        @if (noteEndpoint(); as endpoint) { <app-team-member-memory [endpoint]="endpoint" section="notes" [copyProjects]="copyProjects()" [copyBusy]="!!busy()" [verification]="verification" (copyRequested)="copyTeamMember($event)" /> }
+      }
+      @case ('decisions') {
+        @if (memoryEndpoint(); as endpoint) { <app-team-member-memory [endpoint]="endpoint" section="decisions" /> }
+      }
+      @case ('log') {
+        @if (memoryEndpoint(); as endpoint) { <app-team-member-memory [endpoint]="endpoint" section="log" /> }
+      }
+      @case ('feed') {
+        <div class="team-filters"><label>Sort <select [value]="sort()" (change)="sort.set($any($event.target).value)"><option value="importance">Importance</option><option value="time">Newest</option></select></label>
+          <label>Kind <select [value]="kind()" (change)="kind.set($any($event.target).value)"><option value="all">All</option><option value="finding">Findings</option><option value="proposal">Proposals</option><option value="decision-request">Decision requests</option><option value="objection">Objections</option><option value="report-line">Report lines</option></select></label>
+          <label>State <select [value]="state()" (change)="state.set($any($event.target).value)"><option value="open">Open</option><option value="all">All</option><option value="deferred">Deferred</option><option value="resolved">Resolved</option><option value="accepted">Accepted</option><option value="rejected">Rejected</option></select></label></div>
+        <div class="team-list">@for (item of feed(); track item.id) {
+          <article class="team-item" [attr.data-testid]="'team-member-item-' + item.id" [class.team-item--critical]="isOpenTeamMemberItem(item) && item.importance >= 90">
+            <span class="team-importance">{{ item.importance }}</span><div><h2>{{ item.title }}</h2><p>{{ item.body }}</p><small>{{ item.kind }} · {{ item.state }} · Impact {{ item.impact }} · Urgency {{ item.urgency }} · Confidence {{ item.confidence }} · Floor {{ item.floor }}</small></div>
+            @if (person.activation?.state !== 'retired' && item.kind === 'finding' && isOpenTeamMemberItem(item)) { <button type="button" [disabled]="!!busy()" (click)="decide(item, 'resolved')">Resolve</button> }
+            @if (person.activation?.state !== 'retired' && installationOwner() && isOpenTeamMemberItem(item)
+              && (item.kind === 'decision-request' || item.kind === 'objection')) {
+              <div class="team-actions">
+                <label>Reason <input #reason type="text" /></label>
+                <button type="button" [disabled]="!!busy()" (click)="decide(item, 'accepted', reason.value)">Accept</button>
+                <button type="button" [disabled]="!!busy()" (click)="decide(item, 'rejected', reason.value)">Reject</button>
+                <button type="button" [disabled]="!!busy()" (click)="decide(item, 'changed', reason.value)">Record change</button>
+              </div>
+            }
+          </article>
+        } @empty { <p class="team-message">No matching items.</p> }</div>
+      }
+      @case ('reports') { <div class="team-list">@for (report of teamMemberReports(); track report.id) {
+        <article class="team-row" [class.report-selected]="reportId() === report.id"
+          [attr.data-testid]="'team-member-report-' + report.id"><div>
+          <h2>{{ report.template }} · {{ report.publishedAtUtc | date:'medium' }}</h2>
+          <app-team-member-report-content [report]="report" />
+          @if (ratingFor(report.id); as rating) { <p>Owner rating: {{ rating === 'useful' ? 'Useful' : 'Not useful' }}</p> }
+          @else if (person.activation?.state !== 'retired') { <div class="team-actions"><button type="button" [disabled]="!!busy()" (click)="rateReport(report, 'useful')">Useful</button><button type="button" [disabled]="!!busy()" (click)="rateReport(report, 'not-useful')">Not useful</button></div> }
+        </div></article>
+      } @empty { <p class="team-message">No reports yet.</p> }</div> }
+      @case ('proposals') { <div class="team-list">@for (item of proposals(); track item.id) {
+        <article class="team-row"><div><h2>{{ item.title }}</h2><p>{{ item.body }}</p><small>{{ item.state }}@if (item.deferredUntilUtc) { until {{ item.deferredUntilUtc | date:'mediumDate' }} } · Importance {{ item.importance }} · Dossier {{ item.dossierKey }} {{ item.dossierSection }}</small></div>
+          @if (person.activation?.state !== 'retired' && isOpenTeamMemberItem(item)) {
+          <div class="team-actions">
+            <label>Reason <input #reason type="text" /></label>
+            <button type="button" [disabled]="!!busy()" (click)="decide(item, 'accepted', reason.value)">Accept</button>
+            <button type="button" [disabled]="!!busy()" (click)="decide(item, 'rejected', reason.value)">Reject</button>
+            <button type="button" [disabled]="!!busy()" (click)="decide(item, 'deferred', reason.value)">Defer</button>
+          </div>
+          } @else if (item.promotedTaskKey) { <small>Promoted to {{ item.promotedTaskKey }}</small> }</article>
+      } @empty { <p class="team-message">No proposals yet.</p> }</div> }
+      @case ('budget') { <section class="team-pool"><div><span>Used this week</span><strong>{{ currentCard()?.used ?? 0 | number }}</strong></div><div><span>Allowance</span><strong>{{ currentCard()?.allowance ?? 0 | number }}</strong></div><div><span>Team pool</span><strong>{{ totals().pool | number }}</strong></div></section> }
+      @case ('sheet') {
+        @if (person.kind === 'dispatcher') {
+          <app-dispatch-review [workspaces]="selectedWorkspaces()" [teamMember]="person" />
+        } @else {
+        <section class="team-sheet" data-testid="team-member-sheet">
+          <div class="team-sheet-heading"><div><h2>Character sheet</h2><p>Agent role {{ person.activation?.roleId || person.id }} · Activation revision {{ person.activation?.activationRevision }}</p></div>
+            @if (sheet(); as record) { <div><strong>{{ record.rank }}</strong><p>{{ record.eligibility }} · Experience {{ record.experience | number:'1.1-1' }}</p></div> }</div>
+          @if ((person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired' && editedAttributes(); as attributes) {
+            <div class="team-sheet-editor"><h3>Attributes</h3><p>Saving creates a new activation revision and requires Owner verification.</p>
+              @if (attributes.focus) { <fieldset><legend>Focus weights · {{ focusTotal() }} / 100</legend><p>Controls the share of grounds and report items by area. An area at zero is excluded.</p>
+                <div class="team-sheet-focus">@for (area of attributes.focus | keyvalue; track area.key) {
+                  <label>{{ roleLabel(area.key) }} <input type="number" min="0" max="100" [value]="area.value" (input)="editFocus(area.key, +$any($event.target).value)" /></label>
+                }</div>
+                @if (focusTotal() !== 100) { <small role="alert">Focus weights must sum to 100.</small> }
+              </fieldset> }
+              <div class="team-sheet-controls">
+                <label>Autonomy <small>Controls granted operations: observe, propose, or manager decisions within grants.</small><select [value]="attributes.autonomy" (change)="editAttribute('autonomy', $any($event.target).value)"><option value="A0">A0 · Observe</option><option value="A1">A1 · Propose</option>@if (person.kind === 'manager') { <option value="A2">A2 · Decide</option> }</select></label>
+                <label>Risk appetite <small>Controls whether proposals may be reversible in one area, cross area, or structural.</small><select [value]="attributes.riskAppetite" (change)="editAttribute('riskAppetite', $any($event.target).value)"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+                <label>Thoroughness <small>Sets evidence depth and thinking level; 4 or 5 permits a weekly investigation.</small><input type="number" min="1" max="5" [value]="attributes.thoroughness" (input)="editAttribute('thoroughness', +$any($event.target).value)" /></label>
+                <label>Signal threshold <small>Minimum importance for reports; verified fact floors always pass.</small><input type="number" min="0" max="100" [value]="attributes.signalThreshold" (input)="editAttribute('signalThreshold', +$any($event.target).value)" /></label>
+              </div>
+              <ng-container *ngTemplateOutlet="verification" />
+              <button type="button" class="team-primary" [appPendingButton]="busy() === 'Save attributes'" [disabled]="!canSaveAttributes()" (click)="saveAttributes(person)">Save attributes</button>
+            </div>
+          }
+          @if (sheet(); as record) {
+            @if (record.value; as value) {
+              <section class="team-sheet-window" data-testid="team-member-value"><h3>Value</h3>
+                <dl><dt>Weighted accepted value</dt><dd>{{ value.weightedAcceptedPer100kTokens ?? 'Unavailable' }} per 100,000 tokens · team median {{ value.teamMedianWeightedPer100kTokens ?? 'Unavailable' }}</dd>
+                  <dt>Cost per accepted finding</dt><dd>{{ value.costPerAcceptedUsd ?? 'Unavailable' }} USD · team median {{ value.teamMedianCostPerAcceptedUsd ?? 'Unavailable' }} USD</dd>
+                  <dt>Noise</dt><dd>{{ value.noisePercent ?? 'Unavailable' }}% ({{ value.noiseNumerator }} / {{ value.raised }} raised)</dd>
+                  <dt>Owner ratings</dt><dd>{{ value.useful }} Useful · {{ value.notUseful }} Not useful</dd></dl>
+                <h4>Misses</h4><ul>@for (miss of value.misses; track miss.source + miss.sourceId) { <li><a [href]="miss.url">{{ miss.name }}</a> · {{ miss.importance }} · first raised by {{ miss.source }}</li> } @empty { <li>None recorded.</li> }</ul>
+                <h4>Promoted card outcomes</h4><ul>@for (outcome of value.outcomes; track outcome.itemId) { <li><a [href]="outcome.url">{{ outcome.title }}</a> · {{ outcome.taskKey }} · {{ outcome.outcome }}</li> } @empty { <li>No promoted cards.</li> }</ul>
+                <h4>Review suggestions</h4><p>The Owner decides whether to act.</p><ul>@for (suggestion of value.suggestions; track suggestion.kind + suggestion.reason) { <li>{{ suggestion.reason }}</li> } @empty { <li>No change suggested.</li> }</ul>
+              </section>
+            }
+            <ng-template appTeamMemberStats #statsBody="appTeamMemberStats" let-stats>
+              <dl><dt>Findings</dt><dd>{{ stats.raised }} raised · {{ stats.accepted }} accepted · {{ stats.rejected }} rejected · {{ stats.duplicate }} duplicate · {{ stats.open }} open</dd>
+                <dt>Acceptance</dt><dd>@if (stats.acceptance.percent === null) { too few decisions } @else { {{ stats.acceptance.percent }}% } ({{ stats.acceptance.numerator }} / {{ stats.acceptance.denominator }})</dd>
+                <dt>Cards and outcomes</dt><dd>{{ stats.cards.promoted }} promoted · {{ stats.cards.completed }} completed · {{ stats.cards.open }} open · {{ stats.cards.rejectedInReview }} rejected in review · {{ stats.cards.archivedWithoutDelivery }} archived without delivery</dd>
+                <dt>Tokens</dt><dd>{{ stats.tokens | number }}</dd><dt>Cost</dt><dd>${{ stats.pricedCostUsd | number:'1.2-6' }} priced · {{ stats.unknownPriceSessions }} price unknown sessions</dd>
+                <dt>Cost per accepted</dt><dd>@if (stats.costPerAcceptedUsd === null) { {{ stats.tooFewDecisions ? 'too few decisions' : 'Unavailable' }} ({{ stats.accepted }} accepted) } @else { ${{ stats.costPerAcceptedUsd | number:'1.2-6' }} ({{ stats.accepted }} accepted) }</dd>
+                <dt>Response</dt><dd>Median {{ stats.medianResponseHours ?? 'Unavailable' }} h · p90 {{ stats.p90ResponseHours ?? 'Unavailable' }} h</dd>
+                <dt>Punctuality</dt><dd>@if (stats.punctuality.percent === null) { too few decisions } @else { {{ stats.punctuality.percent }}% } ({{ stats.punctuality.numerator }} / {{ stats.punctuality.denominator }} reports due)</dd>
+                <dt>Calibration</dt><dd>{{ stats.calibration ?? 'No adjustments' }}</dd><dt>Misses</dt><dd>{{ stats.misses }} recorded</dd></dl>
+            </ng-template>
+            <h3>Derived record</h3><div class="team-sheet-windows">@for (window of record.windows; track window.window) {
+              <article class="team-sheet-window"><h4>{{ window.window }}</h4>
+                <ng-container *ngTemplateOutlet="statsBody.template; context: { $implicit: window }" />
+              </article>
+            }</div>
+            @if (record.value?.showRevisionComparison) { <h3>Before and after by activation revision</h3> } @else { <h3>By activation revision</h3> }
+            <div class="team-sheet-windows">@for (revision of record.revisions; track revision.activationRevision) {
+              <article class="team-sheet-window"><h4>Revision {{ revision.activationRevision || 'legacy' }}</h4>
+                <ng-container *ngTemplateOutlet="statsBody.template; context: { $implicit: revision }" />
+              </article>
+            }</div>
+          }
+        </section>
+        }
+      }
+      @case ('charter') { <section class="team-charter"><h2>Charter</h2><p>{{ person.descriptor.charter }}</p><p>Agent role {{ person.activation?.roleId || person.id }} · Revision {{ person.activation?.descriptorRevision || person.revision }}</p>
+        @if (installationOwner() && person.activation?.instanceId && person.activation?.state !== 'retired' && person.activation; as instance) {
+          <form class="team-actions" (submit)="$event.preventDefault(); renameTeamMember(instance, name.value, handle.value)">
+            <label>Display name <input #name [value]="instance.displayName ?? person.title" required maxlength="200" /></label>
+            <label>Handle <input #handle [value]="instance.handle ?? ''" required maxlength="64" /></label>
+            <button type="submit" [disabled]="!!busy()">Save identity</button>
+          </form>
+        }
+        @if ((person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired' && person.adoptableRevision) { <ng-container *ngTemplateOutlet="verification" /><button type="button" [disabled]="!!busy()" (click)="change(person, 'adopt')">Adopt revision {{ person.adoptableRevision }}</button> }
+        <h2>Revision history</h2><ul>@for (event of person.activation?.history ?? []; track $index) { <li>{{ event.at | date:'medium' }} · {{ event.action }} · {{ event.descriptorRevision }}</li> }</ul>
+        <app-team-member-instructions [teamMemberId]="person.activation?.roleId ?? person.id" /></section> }
+      @case ('history') { <div class="team-list">@for (event of person.activation?.history ?? []; track $index) { <div class="team-row"><span>{{ event.at | date:'medium' }}</span><strong>{{ event.action }}</strong><span>{{ event.state }}</span></div> } @empty { <p class="team-message">No history yet.</p> }</div> }
+    }
+    </app-related-layout>
+  } @else if (!loading()) { <p class="team-message">Team member not found in this workspace.</p> }
+}
+</main>
+@if (researchTeamMember(); as teamMember) {
+  <app-team-member-report-card [teamMember]="teamMember" [workspaceId]="workspaceId()" [workspaceName]="selectedWorkspaces()[0]?.displayName ?? workspaceId()"
+    [pendingRequestIds]="pendingResearchRequestIds" (closed)="researchTeamMember.set(null)" />
+}

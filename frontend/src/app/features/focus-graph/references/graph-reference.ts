@@ -24,7 +24,7 @@ export function referenceKind(node: GraphNode): string {
     case 'card': return node.state === 'planned' || node.planGroup ? 'Planned card' : 'Card';
     case 'decision': return 'Decision';
     case 'report': return 'Report';
-    case 'persona': return 'Persona';
+    case 'team-member': return 'Team member';
     default: return 'Group';
   }
 }
@@ -42,7 +42,7 @@ export function referenceMetadata(graph: GraphNeighbourhood) {
     const neighbor = edge.from === node.id ? neighbours.get(edge.to) : neighbours.get(edge.from);
     if (!neighbor) continue;
     if (edge.from === node.id && (['serves', 'uses as criterion', 'then held as', 'measures', 'changes document'].includes(edge.label)
-      || (node.type === 'persona' && ['owns', 'contributes to'].includes(edge.label)
+      || (node.type === 'team-member' && ['owns', 'contributes to'].includes(edge.label)
         && ['outcome', 'guardrail'].includes(neighbor.type)))
       || edge.to === node.id && ['contains', 'shapes'].includes(edge.label)) {
       serves.set(neighbor.id, neighbor);

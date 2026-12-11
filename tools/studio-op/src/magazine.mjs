@@ -4,7 +4,7 @@ import { usage } from './args.mjs';
 export const MAX_BODY_BYTES = 256 * 1024;
 export const ARTICLE_KINDS = ['digest', 'decision-brief', 'report', 'note'];
 export const SOURCE_KINDS = ['card', 'dossier', 'batch'];
-const FRONT_MATTER_KEYS = new Set(['scope', 'slug', 'title', 'summary', 'kind', 'sources', 'persona']);
+const FRONT_MATTER_KEYS = new Set(['scope', 'slug', 'title', 'summary', 'kind', 'sources', 'team-member']);
 const LIST_KEYS = new Set(['sources']);
 
 /**

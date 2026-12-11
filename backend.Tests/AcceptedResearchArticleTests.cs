@@ -14,7 +14,7 @@ namespace AgentStudio.Tests;
 public sealed class AcceptedResearchArticleTests(MagazineEndpointTests.Host host)
     : IClassFixture<MagazineEndpointTests.Host>
 {
-    private const string Persona = "security-officer";
+    private const string TeamMember = "security-officer";
     private const string Body = "# Findings\n\nThe reviewed report.";
     private static readonly MagazineReportingWindow Window = new(new(2026, 11, 21), new(2026, 11, 27));
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -43,8 +43,8 @@ public sealed class AcceptedResearchArticleTests(MagazineEndpointTests.Host host
         Assert.Equal(1, article.Revision);
         Assert.Equal(Body, article.Body);
         Assert.Equal("report", article.Kind);
-        Assert.Equal(Persona, article.Author.PersonaId);
-        Assert.Equal(Persona, article.Author.RoleId);
+        Assert.Equal(TeamMember, article.Author.TeamMemberId);
+        Assert.Equal(TeamMember, article.Author.RoleId);
         Assert.Equal(AcceptedResearchArticlePublisher.Principal, article.Author.Principal);
         Assert.Equal(96, Assert.Single(article.Items).Importance);
         Assert.Equal([Batch, new MagazineSource("card", card.Key!)], article.Sources);
@@ -92,7 +92,7 @@ public sealed class AcceptedResearchArticleTests(MagazineEndpointTests.Host host
     [InlineData("missing", "items.json")]
     [InlineData("malformed", "items.json")]
     [InlineData("unsafe", "article.md")]
-    [InlineData("persona", "byline")]
+    [InlineData("team-member", "byline")]
     [InlineData("changed", "changed after entering Human Review")]
     public async Task Invalid_or_changed_bundles_leave_the_card_in_review(string fault, string expected)
     {
@@ -110,7 +110,7 @@ public sealed class AcceptedResearchArticleTests(MagazineEndpointTests.Host host
             else
                 File.CreateSymbolicLink(Path.Combine(results, "article.md"), Path.Combine(card.FolderPath, "outside.md"));
         }
-        if (fault == "persona")
+        if (fault == "team-member")
             WriteArticle(results, "line-guardian", Body);
         card = await EnterReview(host, card);
         if (fault == "changed")
@@ -159,7 +159,7 @@ public sealed class AcceptedResearchArticleTests(MagazineEndpointTests.Host host
         var attach = new AttachMagazineDeliverableRequest(Destination(host, slug) with { ExpectedRevision = 1 });
         var updated = await host.Send("PUT", $"/api/tasks/{original.Id}/magazine-deliverable", attach, host.OwnerSession);
         Assert.Equal(HttpStatusCode.OK, updated.Status);
-        WriteArticle(Path.Combine(reopened.FolderPath, "results"), Persona, "# Correction");
+        WriteArticle(Path.Combine(reopened.FolderPath, "results"), TeamMember, "# Correction");
         reopened = await EnterReview(host, reopened);
         await Accept(host, reopened);
 
@@ -177,8 +177,8 @@ public sealed class AcceptedResearchArticleTests(MagazineEndpointTests.Host host
     {
         var slug = scored ? "match-complete" : "match-unscored";
         var card = await Create(host, Destination(host, slug) with { MatchRevision = 1 });
-        var write = new MagazineUpsertRequest("Research finding", "A short report.", Body, "report", PersonaTitle(host),
-            [Batch, new MagazineSource("card", card.Key!)], Persona, Persona, scored ? [Item] : []);
+        var write = new MagazineUpsertRequest("Research finding", "A short report.", Body, "report", TeamMemberTitle(host),
+            [Batch, new MagazineSource("card", card.Key!)], TeamMember, TeamMember, scored ? [Item] : []);
         Store(host).Upsert(Scope(host), slug, write, "operator", null);
         card = await EnterReview(host, card);
         await Accept(host, card);
@@ -210,8 +210,8 @@ public sealed class AcceptedResearchArticleTests(MagazineEndpointTests.Host host
             var article = Article(isolated, slug)!;
             Assert.Equal(1, article.Revision);
             Store(isolated).Upsert(Scope(isolated), slug,
-                new(article.Title, article.Summary, "A later manual revision", article.Kind, article.Author.Persona,
-                    article.Sources, article.Author.PersonaId, article.Author.RoleId, article.Items), "operator", 1);
+                new(article.Title, article.Summary, "A later manual revision", article.Kind, article.Author.TeamMember,
+                    article.Sources, article.Author.TeamMemberId, article.Author.RoleId, article.Items), "operator", 1);
         }
         else
         {
@@ -232,7 +232,7 @@ public sealed class AcceptedResearchArticleTests(MagazineEndpointTests.Host host
     }
 
     internal static MagazineDeliverableRequest Destination(MagazineEndpointTests.Host fixture, string slug)
-        => new(fixture.AlphaScope, slug, Persona, Persona, Window);
+        => new(fixture.AlphaScope, slug, TeamMember, TeamMember, Window);
 
     private static MagazineScope Scope(MagazineEndpointTests.Host fixture)
         => new(MagazineScopeKind.Project, fixture.AlphaId);
@@ -243,8 +243,8 @@ public sealed class AcceptedResearchArticleTests(MagazineEndpointTests.Host host
     private static MagazineArticle? Article(MagazineEndpointTests.Host fixture, string slug)
         => Store(fixture).Get(Scope(fixture), slug);
 
-    private static string PersonaTitle(MagazineEndpointTests.Host fixture)
-        => fixture.Services.GetRequiredService<AgentStudio.Personas.PersonaCatalogue>().Find(Persona)!.Descriptor.Title;
+    private static string TeamMemberTitle(MagazineEndpointTests.Host fixture)
+        => fixture.Services.GetRequiredService<AgentStudio.TeamMembers.TeamMemberCatalogue>().Find(TeamMember)!.Descriptor.Title;
 
     private static TaskInfo Find(MagazineEndpointTests.Host fixture, string id)
         => fixture.Services.GetRequiredService<TaskScannerService>().FindJob(id)!;
@@ -269,12 +269,12 @@ public sealed class AcceptedResearchArticleTests(MagazineEndpointTests.Host host
         var results = Path.Combine(card.FolderPath, "results");
         Directory.CreateDirectory(results);
         File.WriteAllText(Path.Combine(results, "report.html"), "<html><body>Research findings</body></html>");
-        WriteArticle(results, Persona, Body);
+        WriteArticle(results, TeamMember, Body);
         File.WriteAllText(Path.Combine(results, "items.json"), JsonSerializer.Serialize(items ?? [Item], Json));
         return card;
     }
 
-    private static void WriteArticle(string results, string persona, string body)
+    private static void WriteArticle(string results, string teamMember, string body)
     {
         File.WriteAllText(Path.Combine(results, "article.md"), body);
         File.WriteAllText(Path.Combine(results, "article.json"), JsonSerializer.Serialize(new
@@ -282,7 +282,7 @@ public sealed class AcceptedResearchArticleTests(MagazineEndpointTests.Host host
             title = "Research finding",
             summary = "A short report.",
             kind = "report",
-            persona,
+            teamMember,
             sources = new[] { Batch },
         }, Json));
     }

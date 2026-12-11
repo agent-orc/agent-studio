@@ -97,7 +97,7 @@ public static class OperatorConfirmationLevels
         [OperatorOperationIds.GrantChange] = SecondFactor,
         [OperatorOperationIds.CatalogueChange] = SecondFactor,
         [OperatorOperationIds.DeployBlockerOverride] = SecondFactor,
-        [OperatorOperationIds.PersonaChangeRequest] = SecondFactor,
+        [OperatorOperationIds.TeamMemberChangeRequest] = SecondFactor,
     };
 
     /// <summary>
@@ -109,7 +109,7 @@ public static class OperatorConfirmationLevels
     {
         OperatorOperationIds.Observe, OperatorOperationIds.AccessChange, OperatorOperationIds.GrantChange,
         OperatorOperationIds.CatalogueChange,
-        OperatorOperationIds.PersonaChangeRequest,
+        OperatorOperationIds.TeamMemberChangeRequest,
     };
 
     /// <summary>
@@ -126,17 +126,17 @@ public static class OperatorConfirmationLevels
         [OperatorOperationIds.GateBypass] = Click,
         [OperatorOperationIds.DeployBlockerOverride] = Click,
         [OperatorOperationIds.PostMergeStopLift] = Click,
-        [OperatorOperationIds.PersonaChangeRequest] = SecondFactor,
+        [OperatorOperationIds.TeamMemberChangeRequest] = SecondFactor,
     };
 
     /// <summary>
     /// True for an operation an operator token or operator session asks by
-    /// level. Persona and Steering operations keep their persona grants and
+    /// level. Team member and Steering operations keep their team member grants and
     /// scoped admission (SM-4).
     /// </summary>
     public static bool Applies(string operationId)
-        => !OperatorOperationIds.PersonaAll.Contains(operationId)
-           && !OperatorOperationCatalog.ScopedPersonaOperations.Contains(operationId)
+        => !OperatorOperationIds.TeamMemberAll.Contains(operationId)
+           && !OperatorOperationCatalog.ScopedTeamMemberOperations.Contains(operationId)
            && OperatorOperationCatalog.Find(operationId) is not null;
 
     /// <summary>The Owner's default for an operation; an uncatalogued id fails closed to second-factor.</summary>

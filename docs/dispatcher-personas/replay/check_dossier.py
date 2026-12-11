@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks for the Dossier docs/dispatcher-personas (AGT-3974). Standard library only.
+"""Checks for the Dossier docs/dispatcher-team-members (AGT-3974). Standard library only.
 
 1. Mirrors ConceptWorkbenchContract: required descriptor keys, bounded-slice acceptance
    scopes, open-ended prompt phrases, dependsOn ids (known, earlier, not self, unique),
@@ -7,7 +7,7 @@
    of index.html names an existing file and anchor inside this Dossier.
 2. Applies today's pick-gate scope rule (ProjectRunner.ScopePathRegex, parent directory,
    prefix overlap) to the promoted prompts of the DS slices and of PT-13 to PT-20 of
-   docs/persona-team, and prints which pairs that rule keeps apart. A promoted prompt is
+   docs/team-member-team, and prints which pairs that rule keeps apart. A promoted prompt is
    "Implement the approved concept described in `<dossier path>` ..." plus the item's
    promptMarkdown (ConceptPromotionService.BuildPrompt).
 3. Checks that slices whose Area lines share a directory are ordered by dependsOn
@@ -182,7 +182,7 @@ drift = []
 for name, cells in replayed.items():
     if published.get(name) != cells:
         drift.append(f"{name}: published {published.get(name)} replayed {cells}")
-print("\nreplay table vs replay.py:", "match for %d personas" % len(replayed) if not drift else drift)
+print("\nreplay table vs replay.py:", "match for %d team members" % len(replayed) if not drift else drift)
 if drift or len(replayed) != 6:
     failures.append("replay table drifts from replay.py")
 # 5. Review input: every file reaches the concept review whole.

@@ -12,7 +12,7 @@
 <header class="page">
   <p class="kicker">Concept Dossier · AGT-3950</p>
   <h1>Deployment dashboard charts</h1>
-  <p class="lede">Workspace / Deployments as strongly visual, dynamically drawn charts: a tile map of projects by environments, a release flow, a deploy timeline with a time brush, delivery figures and an opt-in 3D landscape. One aggregate request, filters in the link, a click on a mark filters the other views, and persona assessments on top of plain facts. Framework and budget are measured in a working prototype.</p>
+  <p class="lede">Workspace / Deployments as strongly visual, dynamically drawn charts: a tile map of projects by environments, a release flow, a deploy timeline with a time brush, delivery figures and an opt-in 3D landscape. One aggregate request, filters in the link, a click on a mark filters the other views, and team member assessments on top of plain facts. Framework and budget are measured in a working prototype.</p>
   <div class="meta"><span><b>Status</b> decision-pending</span><span><b>Phase</b> decision-ready</span><span><b>Source</b> AGT-3950</span><span><b>Updated</b> <!--g:UPDATED-->26 November 2026<!--/g--></span><span><b>Family</b> AGT-3879, AGT-3949, AGT-3950, AGT-3954, AGT-3955</span></div>
 </header>
 <!--g:NAV--><nav class="chapters" aria-label="Pages of this Dossier"><ol><li><a href="index.html" aria-current="page">Decision page</a></li><li><a href="views.html">Views and filters</a></li><li><a href="stack.html">Framework, budget and data</a></li><li><a href="assessments.html">Assessments, goals and warnings</a></li><li><a href="prototype.html">Live prototype</a></li></ol></nav><!--/g-->
@@ -43,7 +43,7 @@
 <tr><td>Topology</td><td>Dropped here as the addendum asks; it is the live structure canvas, <code>docs/live-structure-canvas/index.html</code>. A tile links to its node there.</td><td>D6</td></tr>
 <tr><td>Filters</td><td>Project group, project, environment, tenant, time range, outcome; a clicked tile, flow state, legend entry or brushed range filters every view; state in the link; keyboard reachable.</td><td><a href="views.html#filters">Filters</a></td></tr>
 <tr><td>Performance budget</td><td>Measured in the prototype and written down with the limit for each item; the aggregation each view needs is named.</td><td><a href="stack.html#budget">Budget</a></td></tr>
-<tr><td>Assessments by personas</td><td>Facts from the APIs, assessments as validated view specifications by the operations warden and the reliability engineer; backup goal and construction sites pinned to tiles; cost and freshness stated.</td><td><a href="assessments.html">Assessments</a></td></tr>
+<tr><td>Assessments by team members</td><td>Facts from the APIs, assessments as validated view specifications by the operations warden and the reliability engineer; backup goal and construction sites pinned to tiles; cost and freshness stated.</td><td><a href="assessments.html">Assessments</a></td></tr>
 <tr><td>Screenshots</td><td>Every view in light and dark at 1440 px and 390 px.</td><td><a href="views.html#captures">Captures</a></td></tr>
 </tbody></table></div>
 </section>
@@ -68,7 +68,7 @@
 <div class="variant"><h4>C · echarts-gl</h4><p>Only with ECharts. Its package declares ECharts 6 support in the one release since March 2022; see the measurement for whether it ran.</p></div>
 </div>
 <h3>Wrapper, data and composition</h3>
-<p>Wrapper: a thin own host, a wrapper library, or none (D2). Data: one aggregate for all views, one endpoint a view, or today's joins of per-project requests in the browser (D10). Composition: facts only, a persona's assessment on top of facts, or a model-composed page (D9). Each is laid out in <a href="stack.html">Framework, budget and data</a> and <a href="assessments.html">Assessments</a>.</p>
+<p>Wrapper: a thin own host, a wrapper library, or none (D2). Data: one aggregate for all views, one endpoint a view, or today's joins of per-project requests in the browser (D10). Composition: facts only, a team member's assessment on top of facts, or a model-composed page (D9). Each is laid out in <a href="stack.html">Framework, budget and data</a> and <a href="assessments.html">Assessments</a>.</p>
 </section>
 
 <section id="recommendation" data-concept-section="recommendation">
@@ -158,7 +158,7 @@
 <label data-option-id="ddc-landing-a"><input type="radio" name="D5"><span><b>A</b> · Delivery figures and the overview tile map, release flow and timeline below on the same page<span class="rec">Recommended</span></span></label>
 <label data-option-id="ddc-landing-b"><input type="radio" name="D5"><span><b>B</b> · The release flow first</span></label>
 <label data-option-id="ddc-landing-c"><input type="radio" name="D5"><span><b>C</b> · Today's table, charts on a second tab</span></label>
-<p class="dim">Answers what is live where and what is behind before any scrolling; a persona may reorder the views for its reader (D9).</p><div data-comment="Note (optional)"></div>
+<p class="dim">Answers what is live where and what is behind before any scrolling; a team member may reorder the views for its reader (D9).</p><div data-comment="Note (optional)"></div>
 </div>
 <div class="decision" id="D6" data-decision-id="ddc-topology" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="ddc-topology-a">
 <h3>D6 · Topology</h3>
@@ -170,19 +170,19 @@
 </div>
 <div class="decision" id="D7" data-decision-id="ddc-roles" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="ddc-roles-a">
 <h3>D7 · Roles that assess</h3>
-  <p class="superseded-note"><strong>Decided.</strong> Option A (ddc-roles-a): decided by the Owner's acceptance of concept AGT-3950 on 2026-11-27; marked decided 2026-12-07 (AGT-3950).</p><p>Which personas assess the deployment views?</p>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (ddc-roles-a): decided by the Owner's acceptance of concept AGT-3950 on 2026-11-27; marked decided 2026-12-07 (AGT-3950).</p><p>Which team members assess the deployment views?</p>
 <label data-option-id="ddc-roles-a"><input type="radio" name="D7"><span><b>A</b> · Operations warden and reliability engineer, both already in the catalogue<span class="rec">Recommended</span></span></label>
 <label data-option-id="ddc-roles-b"><input type="radio" name="D7"><span><b>B</b> · Reliability engineer only</span></label>
-<label data-option-id="ddc-roles-c"><input type="radio" name="D7"><span><b>C</b> · Every aspect persona</span></label>
+<label data-option-id="ddc-roles-c"><input type="radio" name="D7"><span><b>C</b> · Every aspect team member</span></label>
 <p class="dim">Backups, credentials and goals belong to the warden, failure clusters and flow to the reliability engineer; same choice as the structure canvas, so one occurrence can serve both views.</p><div data-comment="Note (optional)"></div>
 </div>
 <div class="decision" id="D8" data-decision-id="ddc-cadence" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="ddc-cadence-a">
 <h3>D8 · Refresh cadence</h3>
-  <p class="superseded-note"><strong>Decided.</strong> Option A (ddc-cadence-a): decided by the Owner's acceptance of concept AGT-3950 on 2026-11-27; marked decided 2026-12-07 (AGT-3950).</p><p>When do the personas reassess the deployment views?</p>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (ddc-cadence-a): decided by the Owner's acceptance of concept AGT-3950 on 2026-11-27; marked decided 2026-12-07 (AGT-3950).</p><p>When do the team members reassess the deployment views?</p>
 <label data-option-id="ddc-cadence-a"><input type="radio" name="D8"><span><b>A</b> · On relevant fact changes, coalesced, plus a check every 12 hours that calls the model only when the facts digest changed<span class="rec">Recommended</span></span></label>
 <label data-option-id="ddc-cadence-b"><input type="radio" name="D8"><span><b>B</b> · Every hour</span></label>
 <label data-option-id="ddc-cadence-c"><input type="radio" name="D8"><span><b>C</b> · Only on demand</span></label>
-<p class="dim">Fresh after a deploy or a failure, no model call when nothing changed, and inside the weekly allowance of each persona.</p><div data-comment="Note (optional)"></div>
+<p class="dim">Fresh after a deploy or a failure, no model call when nothing changed, and inside the weekly allowance of each team member.</p><div data-comment="Note (optional)"></div>
 </div>
 <div class="decision" id="D9" data-decision-id="ddc-composition" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="ddc-composition-b">
 <h3>D9 · How much the model composes</h3>
@@ -190,7 +190,7 @@
 <label data-option-id="ddc-composition-a"><input type="radio" name="D9"><span><b>A</b> · Facts only</span></label>
 <label data-option-id="ddc-composition-b"><input type="radio" name="D9"><span><b>B</b> · Assessment on top of facts: order of views, emphasised figures and tiles, callouts, goals and a judgement, as a validated view specification<span class="rec">Recommended</span></span></label>
 <label data-option-id="ddc-composition-c"><input type="radio" name="D9"><span><b>C</b> · The model also chooses chart types, grouping and scales</span></label>
-<p class="dim">Facts, scales and colours stay deterministic and comparable from day to day; the persona says what matters and what to do next, and an invalid answer falls back to the facts.</p><div data-comment="Note (optional)"></div>
+<p class="dim">Facts, scales and colours stay deterministic and comparable from day to day; the team member says what matters and what to do next, and an invalid answer falls back to the facts.</p><div data-comment="Note (optional)"></div>
 </div>
 <div class="decision" id="D10" data-decision-id="ddc-aggregate" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="ddc-aggregate-a">
 <h3>D10 · Aggregation API</h3>
@@ -205,14 +205,14 @@
 <!-- agent-studio:implementation-section:start -->
 <section id="implementation" data-document-section="implementation">
 <h2>Implementation</h2>
-<p>The slices are in <code>workbench.json</code> in delivery order, each with prompt and acceptance criteria. Already covered elsewhere: instance deploy records (AGT-3879), dashboard data (AGT-3949), structure facts and warnings (AGT-3954), the topology canvas (LSC-1 to LSC-10 of AGT-3955), persona scheduling and ledger (PT-3, PT-4). The links the brief asks for in the Nordstern map and in the Dossiers continued here are slice DDC-8, because a concept delivery may change only its own directory. No product code is changed here.</p>
+<p>The slices are in <code>workbench.json</code> in delivery order, each with prompt and acceptance criteria. Already covered elsewhere: instance deploy records (AGT-3879), dashboard data (AGT-3949), structure facts and warnings (AGT-3954), the topology canvas (LSC-1 to LSC-10 of AGT-3955), team member scheduling and ledger (PT-3, PT-4). The links the brief asks for in the Nordstern map and in the Dossiers continued here are slice DDC-8, because a concept delivery may change only its own directory. No product code is changed here.</p>
 <!--g:SLICES--><div class="tablewrap"><table><thead><tr><th>Slice</th><th>Delivers</th><th>After</th></tr></thead><tbody>
 <tr><td><b>DDC-1</b> Deployment overview and release flow on the dashboard aggregate</td><td>Aggregate endpoint, chart host, overview tile map and release flow on real data, filters in the URL with cross-filter, budget checks as tests.</td><td>none</td></tr>
 <tr><td><b>DDC-2</b> Card drill-down as a virtualised list</td><td>Paged card list of a flow state, windowed rendering, no DOM element per card outside the window.</td><td>DDC-1</td></tr>
 <tr><td><b>DDC-3</b> Deploy timeline with time brush on uPlot</td><td>uPlot as the Studio's chart library in its own lazy chunk; runs per environment over time with duration, outcome and failing step; brush sets the time range for every view.</td><td>DDC-1</td></tr>
 <tr><td><b>DDC-4</b> Delivery figures with sparklines</td><td>Deploy frequency, lead time from integration to Production, change failure rate and time to restore as stat tiles with weekly trend.</td><td>DDC-1</td></tr>
 <tr><td><b>DDC-5</b> Backup and construction-site marks on the deployment tiles</td><td>Every Production tile whose data has no verified off-host copy is marked; open warnings of the host or container an environment runs on are pinned to its tile.</td><td>DDC-1</td></tr>
-<tr><td><b>DDC-6</b> Persona view specifications for the deployment dashboard</td><td>Validated, cached view specifications by the operations warden and the reliability engineer on top of the facts; picker, provenance, goals, fallback to facts.</td><td>DDC-1, DDC-5</td></tr>
+<tr><td><b>DDC-6</b> Team member view specifications for the deployment dashboard</td><td>Validated, cached view specifications by the operations warden and the reliability engineer on top of the facts; picker, provenance, goals, fallback to facts.</td><td>DDC-1, DDC-5</td></tr>
 <tr><td><b>DDC-7</b> Deploy landscape, the opt-in 3D view</td><td>Weeks by projects with height = runs and colour = failed share, drawn with Canvas 2D in its own chunk, loaded when opened.</td><td>DDC-3</td></tr>
 <tr><td><b>DDC-8</b> Register the deployment dashboard charts Dossier in the Nordstern map and add forward links</td><td>One map entry and one forward link each in the Dossiers this concept continues; no recorded decision changes.</td><td>none</td></tr>
 </tbody></table></div><!--/g-->

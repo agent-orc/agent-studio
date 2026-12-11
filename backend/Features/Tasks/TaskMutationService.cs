@@ -1679,7 +1679,7 @@ public partial class TaskMutationService
 
     private static TaskReferences AuthorizeDependencyChanges(TaskInfo info, TaskReferences clean)
     {
-        if (OperatorActorScope.Current is { PersonaId: { } persona } actor)
+        if (OperatorActorScope.Current is { TeamMemberId: { } teamMember } actor)
         {
             var old = info.References?.DependsOn ?? [];
             var approved = actor.ApprovalId is not null && actor.ApprovedBy is not null;
@@ -1689,13 +1689,13 @@ public partial class TaskMutationService
                 if (replacement == edge) continue;
                 // Approval metadata is installed only after middleware redeems a live, use-capped owner approval.
                 var permitted = AgentStudio.Runner.MonolithTransitionAdapter.DispatchDependencyRemoval(
-                    persona, edge.Origin, approved);
+                    teamMember, edge.Origin, approved);
                 if (!permitted) throw new AgentStudio.Security.SecurityOperationException(403,
                     "dispatch-foreign-edge", "Removing or changing another actor's dependency requires an explicit T2 approval.");
             }
             clean = clean with { DependsOn = clean.DependsOn.Select(edge =>
                 old.Any(e => e.Key.Equals(edge.Key, StringComparison.OrdinalIgnoreCase)) ? edge
-                    : edge with { Origin = "dispatch:" + persona }).ToList() };
+                    : edge with { Origin = "dispatch:" + teamMember }).ToList() };
         }
         return clean;
     }
@@ -2631,7 +2631,7 @@ public partial class TaskMutationService
             var sameDeclaration = existing is not null && MagazineDeliverableContract.Preview(key, existing) == preview;
             if (existing is not null && !sameDeclaration
                 && (existing.Scope != declaration.Scope || existing.Slug != declaration.Slug
-                    || existing.PersonaId != declaration.PersonaId || existing.RoleId != declaration.RoleId
+                    || existing.TeamMemberId != declaration.TeamMemberId || existing.RoleId != declaration.RoleId
                     || existing.ReportingWindow != declaration.ReportingWindow
                     || completed && existing.Publication is { Status: "pending" or "published" }))
                 return Results.Conflict(new { error = "This card already has a Magazine declaration." });
@@ -2690,16 +2690,16 @@ public partial class TaskMutationService
         => CreateJob(request, initialReferences: null, createExactReviewGap: true);
 
     internal string? CreateInstallationResearch(CreateTaskRequest req) =>
-        CreateJob(req, initialReferences: null, authenticatedPersona: true);
+        CreateJob(req, initialReferences: null, authenticatedTeamMember: true);
 
     /// <summary>GP-D8 B: the server-side Steering case path, after its scoped admission.</summary>
     internal string? CreateSteeringCard(CreateTaskRequest req) =>
         AgentStudio.Runner.MonolithTransitionAdapter.IsSteeringCard(req.CreationSource)
-            ? CreateJob(req, initialReferences: null, authenticatedPersona: true)
+            ? CreateJob(req, initialReferences: null, authenticatedTeamMember: true)
             : null;
 
     internal string? CreateGoalBreachCard(CreateTaskRequest request) =>
-        CreateJob(request, initialReferences: null, authenticatedPersona: true);
+        CreateJob(request, initialReferences: null, authenticatedTeamMember: true);
 
     internal string? CreatePostMergeTestRepair(string projectId, CreateTaskRequest req) =>
         CreateJob(req with
@@ -2707,7 +2707,7 @@ public partial class TaskMutationService
             Project = projectId,
             CreationSource = HumanReviewEscalationCategories.PostMergeRepairCreationSource,
         }, initialReferences: null,
-            authenticatedPersona: req.CreatedBy == AgentStudio.Personas.LineGuardianStore.Principal(projectId));
+            authenticatedTeamMember: req.CreatedBy == AgentStudio.TeamMembers.LineGuardianStore.Principal(projectId));
 
     internal WatchPathEntry? ResolveCreationProject(CreateTaskRequest req)
     {
@@ -2734,16 +2734,17 @@ public partial class TaskMutationService
     }
 
     private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences,
-        bool authenticatedPersona = false, MagazineDeliverableDeclaration? declaration = null, WatchPathEntry? destination = null,
+        bool authenticatedTeamMember = false, MagazineDeliverableDeclaration? declaration = null, WatchPathEntry? destination = null,
         bool createExactReviewGap = false)
     {
         if (TaskSummaryText.IsTooLong(req.Summary)) return null;
         var entry = destination ?? ResolveCreationProject(req);
         if (entry == null) return null;
-        if (!authenticatedPersona && (req.CreationSource?.Trim().StartsWith("installation-persona:", StringComparison.OrdinalIgnoreCase) == true
-            || req.CreationSource?.Trim().StartsWith(AgentStudio.Personas.PersonaGoals.BreachSourcePrefix, StringComparison.OrdinalIgnoreCase) == true
+        var storedSource = req.CreationSource is { } source ? TeamMemberDataNames.LegacyToken(source.Trim()) : null;
+        if (!authenticatedTeamMember && (storedSource?.StartsWith("installation-persona:", StringComparison.OrdinalIgnoreCase) == true
+            || storedSource?.StartsWith(AgentStudio.TeamMembers.TeamMemberGoals.BreachSourcePrefix, StringComparison.OrdinalIgnoreCase) == true
             || AgentStudio.Runner.MonolithTransitionAdapter.IsSteeringCard(req.CreationSource?.Trim())
-            || TimelineActors.IsPersona(req.CreatedBy))) return null;
+            || TimelineActors.IsTeamMember(req.CreatedBy))) return null;
         if (!AgentStudio.Dispatch.DispatchSourceMetadata.Valid(req)) return null;
 
         var acceptanceScope = TaskAcceptanceScopes.Normalize(req.AcceptanceScope);
@@ -2842,8 +2843,8 @@ public partial class TaskMutationService
                 // existing card, never let EnsureUniqueJobId add a suffix.
                 if ((req.CreationSource?.StartsWith("concept-promotion:", StringComparison.Ordinal) == true
                         || req.CreationSource?.StartsWith("decision-apply:", StringComparison.Ordinal) == true
-                        || req.CreationSource?.StartsWith("persona-proposal:", StringComparison.Ordinal) == true
-                        || (authenticatedPersona && !string.IsNullOrWhiteSpace(req.Id)))
+                        || storedSource?.StartsWith("persona-proposal:", StringComparison.Ordinal) == true
+                        || (authenticatedTeamMember && !string.IsNullOrWhiteSpace(req.Id)))
                     && used.Contains(baseSlug))
                     return null;
                 var foreign = jobs
@@ -3028,7 +3029,7 @@ public partial class TaskMutationService
             var promptPath = Path.Combine(jobDir, "prompt.md");
             var prompt = declaration is null ? req.PromptMarkdown
                 : MagazineDeliverableContract.Instructions(req.PromptMarkdown, declaration);
-            if (authenticatedPersona || declaration is not null || createExactReviewGap)
+            if (authenticatedTeamMember || declaration is not null || createExactReviewGap)
             {
                 // The scanner only recognizes a card once its metadata is
                 // visible. Publish it after the required prompt is written.
@@ -3057,7 +3058,7 @@ public partial class TaskMutationService
         _timeline?.Append(
             jobDir,
             TimelineEventKinds.PromptCreated,
-            authenticatedPersona ? req.CreatedBy!
+            authenticatedTeamMember ? req.CreatedBy!
                 : string.Equals(req.CreationSource, TimelineActors.Orchestrator, StringComparison.OrdinalIgnoreCase)
                 ? TimelineActors.Orchestrator
                 : TimelineActors.ForAutomatedCreator(req.CreatedBy)

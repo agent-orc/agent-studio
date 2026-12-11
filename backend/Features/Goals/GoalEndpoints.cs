@@ -44,7 +44,7 @@ public static class GoalEndpoints
                 Written(goals.ContinueAsGuardrail(projectName, key, body), projectName, docs))
             .RequireStudioRole(StudioRoles.Owner);
 
-        // Rank, hard limits and threshold confirmation: no persona weighs a
+        // Rank, hard limits and threshold confirmation: no team member weighs a
         // hard limit against other goals, so only the Owner changes them.
         app.MapPut("/api/projects/{projectName}/goals/{key}/governance",
             (string projectName, string key, SetGoalGovernanceRequest body, GoalService goals, ProjectDocsService docs) =>
@@ -56,7 +56,7 @@ public static class GoalEndpoints
                 HttpContext context, AccessSecurityStore security) => AccessSecurityEndpoints.Execute(() =>
             {
                 var owner = AccessSecurityEndpoints.RequireHuman(context, security);
-                security.RequirePersonaOwner(owner);
+                security.RequireTeamMemberOwner(owner);
                 return Written(goals.DecideDraft(projectName, key, body, owner.User.Id), projectName, docs);
             }))
             .RequireStudioRole(StudioRoles.Owner);

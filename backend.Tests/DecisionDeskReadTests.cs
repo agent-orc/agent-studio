@@ -358,7 +358,7 @@ public sealed partial class DecisionDeskReadTests : IDisposable
             Value(detail, "revision"));
         var watch = await factory.Services.GetRequiredService<DecisionDeskReadModel>()
             .ReadInstallationAsync(At, null, new HashSet<string>(), CancellationToken.None);
-        var point = Assert.Single(watch.Open, row => row.Type == AgentStudio.Personas.InstallationDecision.DossierType);
+        var point = Assert.Single(watch.Open, row => row.Type == AgentStudio.TeamMembers.InstallationDecision.DossierType);
         Assert.Equal(Value(detail, "occurrenceId"), point.Id);
         Assert.Equal("cold", point.Recommendation);
         Assert.Equal(before, Snapshot(dossier));

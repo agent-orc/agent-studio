@@ -13,7 +13,7 @@ public sealed record EffectiveModelSelection(
     EffectiveModelRoute? Effective, string Rule, string? Reason)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public PersonaRouteEvidence? PersonaRouting { get; init; }
+    public TeamMemberRouteEvidence? TeamMemberRouting { get; init; }
 }
 
 /// <summary>Read-only projection of the same admission result used at launch.</summary>
@@ -70,22 +70,22 @@ public sealed class ModelSelectionEffectiveService(
         return rows;
     }
 
-    public async Task<EffectiveModelSelection> GetPersonaAsync(string? project, IHttpClientFactory clients,
+    public async Task<EffectiveModelSelection> GetTeamMemberAsync(string? project, IHttpClientFactory clients,
         V1ReviewExecutorRegistry registry, TimeProvider time, CancellationToken ct)
     {
         var hosts = await CodexExecutionModelCatalogue.ReadHostsAsync(configuration, clients, registry, ct) ?? [];
         var now = time.GetUtcNow().UtcDateTime;
         var decision = admission.Selection.Select(new ModelSelectionCall(new SelectionRequest
         {
-            Consumer = SelectionConsumers.Persona,
+            Consumer = SelectionConsumers.TeamMember,
             Project = project,
-        }, "effective:persona", Preview: true,
+        }, "effective:team member", Preview: true,
             HostAccepts: (cli, model) => hosts.Any(host =>
-                CodexExecutionModelCatalogue.AcceptsPersonaModel(host, cli, model, now))));
+                CodexExecutionModelCatalogue.AcceptsTeamMemberModel(host, cli, model, now))));
         var result = decision.Result;
-        return new(SelectionConsumers.Persona, null, new("", null, result.Primary.ThinkingLevel),
+        return new(SelectionConsumers.TeamMember, null, new("", null, result.Primary.ThinkingLevel),
             result.ShouldLaunch ? new(result.Route.CliType, result.Route.Model, result.Route.ThinkingLevel) : null,
-            result.Rule, result.Reason) { PersonaRouting = decision.PersonaRouting };
+            result.Rule, result.Reason) { TeamMemberRouting = decision.TeamMemberRouting };
     }
 
     private EffectiveModelSelection Select(string consumer, string? stepId, string cli,

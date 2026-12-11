@@ -114,7 +114,7 @@ public sealed record ModelSelectionPolicy
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ProviderPreference? ProviderPreference { get; init; }
 
-    internal static ConsumerModelPolicy DefaultPersona { get; } = new(Category: PersonaModelCategory.Default);
+    internal static ConsumerModelPolicy DefaultTeamMember { get; } = new(Category: TeamMemberModelCategory.Default);
 
     private static Dictionary<string, ConsumerModelPolicy> Defaults()
     {
@@ -133,7 +133,7 @@ public sealed record ModelSelectionPolicy
             ["one-shot"] = new(new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeHaiku55, "low"), Fallbacks: ConsumerFallbacks.Catalogue),
             ["merge-resolver"] = new(new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeOpus55, "medium"), Fallbacks: ConsumerFallbacks.Catalogue),
             ["card-creation"] = new(Route: "qualification", Fallbacks: ConsumerFallbacks.Catalogue),
-            [SelectionConsumers.Persona] = DefaultPersona,
+            [SelectionConsumers.TeamMember] = DefaultTeamMember,
         };
     }
 }
@@ -149,11 +149,18 @@ public sealed class ModelSelectionPolicyStore(
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
+        DictionaryKeyPolicy = new StoredConsumerKeyPolicy(),
         TypeInfoResolver = new DefaultJsonTypeInfoResolver
         {
-            Modifiers = { IncludeQuotaChanges },
+            Modifiers = { TeamMemberDataNames.UseStorageProperties, IncludeQuotaChanges },
         },
     };
+
+    private sealed class StoredConsumerKeyPolicy : JsonNamingPolicy
+    {
+        public override string ConvertName(string name) =>
+            name == SelectionConsumers.TeamMember ? TeamMemberDataNames.LegacyKind : name;
+    }
 
     // Request details belong to the Owner-only quota route, not policy readers.
     private static void IncludeQuotaChanges(JsonTypeInfo type)
@@ -187,19 +194,22 @@ public sealed class ModelSelectionPolicyStore(
                 AtomicJsonFileWriter.FlushDirectory(path);
                 var stored = JsonSerializer.Deserialize<ModelSelectionPolicy>(File.ReadAllText(path), Json)
                     ?? throw new InvalidDataException($"Invalid model selection policy: {path}");
+                var consumers = new Dictionary<string, ConsumerModelPolicy>(stored.Consumers, StringComparer.OrdinalIgnoreCase);
+                if (consumers.Remove(TeamMemberDataNames.LegacyKind, out var previous))
+                    consumers.TryAdd(SelectionConsumers.TeamMember, previous);
                 var policyWithComparers = stored with
                 {
-                    Consumers = new(stored.Consumers, StringComparer.OrdinalIgnoreCase),
+                    Consumers = consumers,
                     Caps = stored.Caps.ToDictionary(pair => pair.Key,
                         pair => new Dictionary<string, int>(pair.Value, StringComparer.OrdinalIgnoreCase),
                         StringComparer.OrdinalIgnoreCase),
                     ModelFallbacks = new(stored.ModelFallbacks, StringComparer.OrdinalIgnoreCase),
                     LegacyProfiles = new(stored.LegacyProfiles, StringComparer.OrdinalIgnoreCase),
                 };
-                if (policyWithComparers.Consumers.GetValueOrDefault(SelectionConsumers.Persona) is not { Category: not null } persona
-                    || persona.Primary is not null || persona.Fallbacks is not null || persona.Route is not null)
+                if (policyWithComparers.Consumers.GetValueOrDefault(SelectionConsumers.TeamMember) is not { Category: not null } teamMember
+                    || teamMember.Primary is not null || teamMember.Fallbacks is not null || teamMember.Route is not null)
                 {
-                    policyWithComparers.Consumers[SelectionConsumers.Persona] = ModelSelectionPolicy.DefaultPersona;
+                    policyWithComparers.Consumers[SelectionConsumers.TeamMember] = ModelSelectionPolicy.DefaultTeamMember;
                     policyWithComparers = SavePolicyEdit(policyWithComparers);
                 }
                 return _cached = policyWithComparers;
@@ -234,12 +244,12 @@ public sealed class ModelSelectionPolicyStore(
 
     internal static string? ValidateConsumerCategory(string consumer, ConsumerModelPolicy setting)
     {
-        if (!string.Equals(consumer, SelectionConsumers.Persona, StringComparison.OrdinalIgnoreCase))
-            return setting.Category is null ? null : "Only the persona consumer uses a category.";
-        if (!PersonaModelCategory.IsValid(setting.Category))
-            return "Persona category must be a published Token Economy capability tier.";
+        if (!string.Equals(consumer, SelectionConsumers.TeamMember, StringComparison.OrdinalIgnoreCase))
+            return setting.Category is null ? null : "Only the team member consumer uses a category.";
+        if (!TeamMemberModelCategory.IsValid(setting.Category))
+            return "Team member category must be a published Token Economy capability tier.";
         return setting.Primary is null && setting.Fallbacks is null && setting.Route is null
-            ? null : "Persona settings take a category without an explicit route.";
+            ? null : "Team member settings take a category without an explicit route.";
     }
 
     public ModelSelectionPolicy SetConsumer(string consumer, ConsumerModelPolicy setting)

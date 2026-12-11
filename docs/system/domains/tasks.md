@@ -2344,42 +2344,42 @@ line (observations, cases updated, proposals created, comments appended,
 contingent-blocked count, analysis calls, last-run timestamp), the same shape
 as `acceptance-rail-run`.
 
-## Persona catalogue and workspace activation (PT-1)
+## Team member catalogue and workspace activation (PT-1)
 
-An Agent role is a versioned template. A Persona is an instance at one
+An Agent role is a versioned template. A Team member is an instance at one
 installation, workspace or project, with its own principal, allowance and
-history. The [persona team Dossier](../../persona-team/index.html#persona-owner-decisions)
+history. The [team Dossier](../../persona-team/index.html#team-member-owner-decisions)
 records the Owner's decisions for PT-14.
 
-- **Instance routes (PT-14).** `GET /api/workspaces/{id}/personas/instances`
-  lists Personas at the workspace and its projects. The parallel collection
-  `/api/personas/installation/instances` lists installation Personas for the
+- **Instance routes (PT-14).** `GET /api/workspaces/{id}/team-members/instances`
+  lists Team members at the workspace and its projects. The parallel collection
+  `/api/team-members/installation/instances` lists installation Team members for the
   Owner. `GET {collection}/{instanceId}` reads the instance by its `prs_*`
   `instanceId`. Each instance includes `roleId`, `descriptorRevision`,
   `descriptorDigest`, `place: { kind, id }`, `displayName`, `handle`, the
   effective settings, state and activation history.
-- **Persona memory routes (PT-18).** The Owner can read memory under
+- **Team member memory routes (PT-18).** The Owner can read memory under
   `{collection}/{instanceId}` on either instance collection above, including
   retired instances. An unknown instance in the requested scope returns 404.
-  `GET .../decisions` returns the instance's `PersonaDecisionV1` array, newest
+  `GET .../decisions` returns the instance's `TeamMemberDecisionV1` array, newest
   by outcome time or creation time. Each record has `id`, `instanceId`, `kind`,
   `title`, `text`, `links`, `createdAtUtc`, `state`, nullable `ownerDecision`
   and optional `measuredResult`. The outcome object has `outcome`, `reason`,
   `actor` (nullable for older records) and `atUtc`. A card-shaped proposal has
   kind `draft-card`. Its links are evidence references, its Dossier and any
   promoted card. Other decision kinds are `proposal`, `decision-request` and
-  `objection`. The feed projection keeps the original persona item kind.
+  `objection`. The feed projection keeps the original team member item kind.
   `GET .../log?limit=50&before={sequence}` returns `entries` in descending
   sequence order and a nullable `nextBefore` to pass as `before` on the next
   request. Omit `before` for the newest page. A non-positive cursor or limit
-  outside 1 to 100 returns `400 invalid-persona-log-page`. Each entry includes
+  outside 1 to 100 returns `400 invalid-team-member-log-page`. Each entry includes
   its schema version, instance ID, sequence, previous digest, event metadata
   and digest. `GET .../log/verify` reports `valid`, `firstBrokenSequence` and
   `occurrenceKey` from the saved chain. The last two fields are null on a valid
   chain. If an entry is missing or unreadable its occurrence key may be null.
   Both views are read-only and use the same instance ID as the instance page.
-- **Persona decision writes (PT-18).** The existing Owner operation
-  `POST /api/workspaces/{id}/personas/items/{itemId}/decision` records the actor,
+- **Team member decision writes (PT-18).** The existing Owner operation
+  `POST /api/workspaces/{id}/team-members/items/{itemId}/decision` records the actor,
   reason and time with the item state. `accepted` still promotes eligible
   proposals, and `rejected` still records the proposal fingerprint suppression.
   `deferred` with optional `reviewAtUtc` keeps a proposal open. Decision
@@ -2389,7 +2389,7 @@ records the Owner's decisions for PT-14.
   available for proposals and requires a reason describing the change.
   Optional `measuredResult` accepts up to 1,200 characters. A missing reason
   for other outcomes keeps the existing `owner-decision` fallback. Invalid
-  decisions return `400 invalid-persona-item-decision`. A retired persona or
+  decisions return `400 invalid-team-member-item-decision`. A retired team member or
   already closed item returns 409. Older accepted, rejected and resolved
   records project their reason and time from item history.
 - **Create and rename.** `POST {collection}` takes `roleId` and `place`, plus
@@ -2401,70 +2401,87 @@ records the Owner's decisions for PT-14.
   and returns the instance URL in `Location`. Defaults are the short Agent
   role title and place label, joined by ` · `, and an `@role-place` handle.
   Automatic handles get a numeric suffix on collision. A role that disallows
-  the kind returns `400 persona-place-not-allowed`. Production and Review
+  the kind returns `400 team-member-place-not-allowed`. Production and Review
   accept only a project place. Cost, Quality, Reliability, Security, Design,
   Documentation and Product also accept project places. A full place returns
-  `409 persona-place-limit`. Inactive Personas retain their slot and retired
-  Personas free it. `PUT {collection}/{instanceId}/identity` changes the name
+  `409 team-member-place-limit`. Inactive Team members retain their slot and retired
+  Team members free it. `PUT {collection}/{instanceId}/identity` changes the name
   or handle for the Owner, returns the updated instance, and rejects an
-  installation-wide handle collision with `409 persona-handle-taken`.
+  installation-wide handle collision with `409 team-member-handle-taken`.
 - **Instance lifecycle.** `POST {collection}/{instanceId}/pause`, `/resume`,
   `/deactivate` and `/retire` take an optional `reason` and return the updated
   instance. `POST {collection}/{instanceId}/activate` reactivates an inactive
-  Persona at its saved place with fresh step-up and the saved settings as
+  Team member at its saved place with fresh step-up and the saved settings as
   defaults. Steering always requires the current scoped preview. Workspace
   sheet, attributes, adopt and run-now routes also accept an instance ID.
 - **Migration and compatibility.** The workspace list still returns
-  `personas` (Agent roles and their compatibility activation) and adds an
-  `instances` array. Existing role IDs resolve to the workspace Persona, or
-  to the Persona at Steering's confirmed project. When a role allows several
-  workspace Personas, the earliest non-retired one supplies the alias.
+  `teamMembers` (Agent roles and their compatibility activation) and adds an
+  `instances` array. Existing role IDs resolve to the workspace Team member, or
+  to the Team member at Steering's confirmed project. When a role allows several
+  workspace Team members, the earliest non-retired one supplies the alias.
   The activation store derives each old activation's ID from its workspace and
   original key, preserving the snapshot, principal, history and occurrence
   references. Installation state keeps its existing directory. Historical
-  items, reports and receipts retain their `personaId` and expose
-  `instanceId`. The workspace budget returns the existing `personas` map and
+  items, reports and receipts retain their `teamMemberId` and expose
+  `instanceId`. The workspace budget returns the existing `teamMembers` map and
   an `instances` map keyed by instance ID.
 
-- **Descriptor.** `docs/app/schemas/persona.schema.json` (`PersonaDescriptorV1`):
+- **Descriptor.** `docs/app/schemas/team-member.schema.json` (`TeamMemberDescriptorV1`):
   id, revision (`year.month.sequence`), title, aspect, kind
-  (`persona | presenter | manager`), a charter of at most 600 characters,
+  (`team-member | presenter | manager | dispatcher`), a charter of at most 600 characters,
   scope (projects, areas, excluded paths), owner-set attributes (focus weights
   summing to 100, autonomy A0 to A2, risk appetite, thoroughness, signal
-  threshold), persona operations, model capability class and thinking, cadence,
+  threshold), team member operations, model capability class and thinking, cadence,
   triggers, alarms, weekly budget, report template and fact floors.
   Optional `cadence.minGap` is a positive ISO 8601 time duration (hours, minutes
   and seconds) with a 30-minute default. `triggers` supply unread events and
   optional `alarms` supply immediate outage wakes. Both lists use distinct
   dotted event names. An omitted `alarms` list subscribes to zero alarms.
-  `AgentStudio.Personas.PersonaDescriptorValidator` mirrors the schema in code
+  `AgentStudio.TeamMembers.TeamMemberDescriptorValidator` mirrors the schema in code
   and adds what a schema cannot state: focus weights sum to 100, A2 and the
   manager operations belong to managers only. `places` accepts a non-empty
   set of `installation`, `workspace` and `project`, defaulting to
   `["workspace"]`. `maxPerPlace` is a positive integer and defaults to 1.
 - **Catalogue.** The starter Agent role descriptors live in
-  `backend/Policies/personas/<id>.persona.json` and are embedded in the
-  backend (`PersonaCatalogue`). `revisions.lock.json` beside them records the
-  digest of every published revision; `PersonaCatalogueTests` validates every
+  `backend/Policies/team-members/<id>.team-member.json` and are embedded in the
+  backend (`TeamMemberCatalogue`). `revisions.lock.json` beside them records the
+  digest of every published revision; `TeamMemberCatalogueTests` validates every
   file against the schema and fails when a file changed without a new
   revision. The operations warden and the cost controller carry
   `startsActive: true`; activation still needs the Owner.
-- **Department reports.** `GET /api/workspaces/{id}/personas/reports` serves
+- **Department reports.** `GET /api/workspaces/{id}/team-members/reports` serves
   workspace readers, including the Owner and the Team overview. The overview
-  associates the latest report with each Persona using `instanceId`.
+  associates the latest report with each Team member using `instanceId`.
   Completed [department reports](runner.md#department-reports-and-history-reads)
   include `status`, `statusReason` and `figures` with platform-computed trends.
   Readers can pass the same `instanceId` to the figure series route below.
-- **Digest.** `PersonaDescriptorDigest`: `sha256:` over the descriptor as
+- **Digest.** `TeamMemberDescriptorDigest`: `sha256:` over the descriptor as
   compact JSON with keys sorted ordinally. Formatting never changes it.
-- **Activation store.** `PersonaActivationStore` keeps activations and forks
+- **Activation store.** `TeamMemberActivationStore` keeps activations and forks
   per workspace in `.metadata/personas/<workspace>.json`, written only through
   the routes below. An activation stores a snapshot of the descriptor it runs,
   so a new catalogue revision changes nothing until the Owner adopts it.
-- **Routes.** `GET /api/workspaces/{id}/personas` lists every catalogue entry
+- **Transition.** Use `/api/team-members/…` for installation routes and
+  `/api/workspaces/{id}/team-members/…` for workspace routes. The previous
+  `/api/personas/…` and `/api/workspaces/{id}/personas/…` routes serve the same
+  operations, authorization, status and IDs. They send the RFC 9745
+  `Deprecation: @1796860800` header and retain legacy JSON names for older clients.
+  The dispatch and instruction catalogue routes follow the same segment change.
+  Installation assignment reads accept the `teamMember` filter and its previous
+  `persona` spelling.
+  Current responses use `teamMember`, `teamMemberId` and `teamMembers` where
+  the corresponding fields existed before. Request binding accepts the former
+  field names during rollout. `instanceId` remains the identifier for follow-up
+  instance, identity, lifecycle and memory requests.
+- **Storage rollout.** Readers accept both record vocabularies. Writes retain
+  existing persisted keys, kinds, IDs and paths, including
+  `.metadata/personas/<workspace>.json`. A separate rollout starts writing the
+  new names when every host has these readers. It removes the aliases and old
+  readers when every host and studio-op installation runs the renamed version.
+- **Routes.** `GET /api/workspaces/{id}/team-members` lists every catalogue entry
   and custom Agent role with its compatibility activation (state `shadow`, `active`, `paused`
   or `inactive`) and `adoptableRevision` when the catalogue has a newer one.
-  `POST .../personas/{personaId}/activate` takes optional `attributes`,
+  `POST .../team-members/{teamMemberId}/activate` takes optional `attributes`,
   `allowance` and `scope` (narrowing only) and `reason`; it needs an active
   Owner and a fresh, single-use step-up (`403 step-up-required` otherwise),
   records `descriptorRevision`, `descriptorDigest` and the operations its
@@ -2475,13 +2492,13 @@ records the Owner's decisions for PT-14.
   then needs a fresh code or passkey. An unused verification expires after
   five minutes.
   `.../pause`, `.../resume` and `.../deactivate` need the Owner and no
-  step-up. `.../fork` copies a catalogue persona into a custom persona
+  step-up. `.../fork` copies a catalogue team member into a custom team member
   (`id`, optional `title`, `charter`, `attributes`, `budget`, `scope`) with its
   own revision chain. `.../adopt` builds the next fork revision from the
   current catalogue revision plus the fork's own changes, or moves a live
   catalogue activation to the current revision; adopting into a live
   activation needs a step-up. Refusals answer `{ error, message }`.
-  An operator token or session uses the separate [persona change request](../contracts/operator-api.md#list-and-change-workspace-personas)
+  An operator token or session uses the separate [team member change request](../contracts/operator-api.md#list-and-change-workspace-team-members)
   route and applies the change only after the Owner approves that exact request.
 - **Steering build mandate (GP-D8 B).** Team lists Steering as inactive until
   an Owner activates it. Configure one target per workspace in the backend
@@ -2490,12 +2507,12 @@ records the Owner's decisions for PT-14.
   form) and the indexed `AllowedPaths` list. Use a private workspace project.
   A public visibility report, unknown visibility, the public Studio repository,
   an archived or moved project, or a remote mismatch makes the scope unavailable.
-  A legacy custom persona with the `steering` ID keeps its identity and takes
+  A legacy custom team member with the `steering` ID keeps its identity and takes
   precedence in that workspace.
   The allowlist accepts exact paths for `.agent-studio/project.yml` and shell
   scripts in `.agent-studio/build/`.
-  In Team's Persona catalogue, **Preview Steering activation** calls the
-  Owner-only `GET /api/workspaces/{id}/personas/steering/activation-preview`.
+  In Team's Team member catalogue, **Preview Steering activation** calls the
+  Owner-only `GET /api/workspaces/{id}/team-members/steering/activation-preview`.
   It returns the named project and scope, configured paths, weekly allowance,
   policy revisions and evidence coverage, or an `unavailableReason` with
   no scope or confirmation. Coverage counts revision-tagged stages from the
@@ -2506,7 +2523,7 @@ records the Owner's decisions for PT-14.
   project (`retained-reports`). A Task Server case store reports
   `linked-after-activation`; the Steering principal reads it.
   **Confirm Steering activation** sends the returned `confirmation` as
-  `steeringConfirmation` to the existing `POST .../personas/steering/activate`.
+  `steeringConfirmation` to the existing `POST .../team-members/steering/activate`.
   The server recalculates the binding before consuming the Owner's fresh,
   single-use step-up. A missing or stale confirmation returns
   `409 steering-preview-required`. Scope, allowance or attribute overrides
@@ -2515,7 +2532,7 @@ records the Owner's decisions for PT-14.
   Steering's attribute and adopt routes return `409 steering-reactivation-required`.
   Change the mandate by deactivating it and confirming a fresh preview.
   Steering cannot be forked or commissioned as a one-off research card.
-  `run-now` returns `409 persona-not-running` for this case-driven role.
+  `run-now` returns `409 team-member-not-running` for this case-driven role.
   Scoped observation and redacted findings require the live standing grant.
   Drafts and feedback require active status, current revisions, available
   allowance and approved build-data paths. The authorization is for ordinary
@@ -2537,7 +2554,7 @@ records the Owner's decisions for PT-14.
     receipt names the revert target, no other card of the project area is
     open, the weekly draft-card allowance has room, and the live grant
     admits the request at the current integration revision. The card is a
-    Ready coding card with the persona as author. It cites the case and
+    Ready coding card with the team member as author. It cites the case and
     report IDs and states the hypothesis, allowed paths, seven-day baseline,
     canary, GP-D9 B comparison window, stop criteria and revert target.
   - **Steer.** New attempt evidence goes to a linked card through the
@@ -2559,7 +2576,7 @@ records the Owner's decisions for PT-14.
   ID and `steering-case:<workspaceId>/<conditionKey>` creation source are
   reserved for the server path; an ordinary create with that source is
   refused. The Owner-only
-  `GET /api/workspaces/{id}/personas/steering/cases` returns the ledger:
+  `GET /api/workspaces/{id}/team-members/steering/cases` returns the ledger:
   cards, updates and the latest decision per condition with sources and
   unknowns.
 
@@ -2582,7 +2599,7 @@ records the Owner's decisions for PT-14.
   grant admits them. A revoked, paused or lapsed grant stops measurement and
   every revert effect until the Owner restores it. Standing grants last seven
   days, so a trial window that outlives the grant needs the Owner's renewal
-  (`POST .../personas/renew-grants`).
+  (`POST .../team-members/renew-grants`).
   - **Experiment receipt.** When a Steering card completes with an
     `integrated-delivery` completion claim, the case record gets an
     `experiment` that pins the trial revision (the claim's commit), the
@@ -2637,7 +2654,7 @@ records the Owner's decisions for PT-14.
     restoration that someone else integrated and verified closes it as
     `restored-elsewhere`.
   - **Owner reconciliation.** The Owner-only
-    `POST /api/workspaces/{id}/personas/steering/experiments/{experimentId}/reconcile`
+    `POST /api/workspaces/{id}/team-members/steering/experiments/{experimentId}/reconcile`
     takes `{ "resolution": "revert" | "keep", "head": "<current integration sha>" }`
     for a revert held by `intervening-edit`. `keep` closes the experiment as
     `superseded` with the human revision in place. `revert` lets the next
@@ -2648,48 +2665,48 @@ records the Owner's decisions for PT-14.
     `400 steering-resolution-invalid` and an unknown experiment returns
     `404 steering-experiment-not-found`. A repeat of an applied resolution
     returns the experiment unchanged. Each call appends
-    `persona.steering.reconcile` to the IAM audit.
-    `GET .../personas/steering/cases` returns each `experiment` with its
+    `team-member.steering.reconcile` to the IAM audit.
+    `GET .../team-members/steering/cases` returns each `experiment` with its
     outcome and revert.
-- **One-off research cards.** In Team’s Persona catalogue, select **Run as
-  research card** for an inactive built-in persona. The project picker
-  (`GET .../personas/research-card-projects`) lists writable projects in the
-  selected workspace. `POST .../personas/{personaId}/research-card` takes
+- **One-off research cards.** In Team’s Team member catalogue, select **Run as
+  research card** for an inactive built-in team member. The project picker
+  (`GET .../team-members/research-card-projects`) lists writable projects in the
+  selected workspace. `POST .../team-members/{teamMemberId}/research-card` takes
   `projectId`, inclusive `start` and `end` dates, and a UUID `requestId`. It
   requires normal card creation and workspace Magazine publication authority.
   The response contains the Ready research card’s `taskKey`. Reuse the request
   ID with the same selection to recover that key after a lost response. A new
   commission uses a new request ID. The card inherits the research pipeline
-  and declares the ED-02 Magazine bundle. Commissioning leaves persona
+  and declares the ED-02 Magazine bundle. Commissioning leaves team member
   activations, grants, and schedules untouched.
-- **Audit.** Every change appends `persona.activate`, `persona.pause`,
-  `persona.resume`, `persona.deactivate`, `persona.fork` or `persona.adopt` to
-  the IAM audit with target `persona:<workspace>/<personaId>`.
-- **Character sheet (PT-7).** `PUT .../personas/{personaId}/attributes` requires
+- **Audit.** Every change appends `team-member.activate`, `team-member.pause`,
+  `team-member.resume`, `team-member.deactivate`, `team-member.fork` or `team-member.adopt` to
+  the IAM audit with target `team member:<workspace>/<teamMemberId>`.
+- **Character sheet (PT-7).** `PUT .../team-members/{teamMemberId}/attributes` requires
   an Owner and fresh step-up, validates focus weights at 100 and A2 only for
   managers, and creates a new activation revision without changing the
   allowance. The Sheet tab states each attribute's effect.
   The request may set `attributes.modelCategory` to an exact Token Economy
   tier from `GET /api/model-selection`. The activation override takes priority
   over the descriptor's optional `model.capabilityClass`, followed by the
-  central persona category. Omitting `modelCategory` preserves an existing
+  central team member category. Omitting `modelCategory` preserves an existing
   override. A category-only edit preserves the other attributes. Send
   `resetModelCategory: true` alongside `attributes` to remove it
   and resume descriptor or central inheritance. An unknown tier or a
-  simultaneous set and reset returns `invalid-persona-attributes` before
+  simultaneous set and reset returns `invalid-team-member-attributes` before
   consuming the step-up. Stored descriptors and forks with legacy `balanced`
   or `frontier` values migrate on load to `Balanced` or `Frontier`, with their
   activation revisions, grant identities and historical events preserved.
-  `GET .../personas/{personaId}/sheet` projects 30-day, lifetime and
-  activation-revision records from persona items, occurrence receipts and
-  reports. `nextWake` is null for personas outside the standard workspace
+  `GET .../team-members/{teamMemberId}/sheet` projects 30-day, lifetime and
+  activation-revision records from team member items, occurrence receipts and
+  reports. `nextWake` is null for team members outside the standard workspace
   scheduler or with no scheduled wake. Otherwise it supplies `atUtc` and
   `cause` (`base-rhythm`, `self-set` or `alarm`). Due wakes waiting for
   admission can show a time in the past. Rates include denominators and hide below five decided items;
   priced cost uses the historical token price catalogue and unknown-price
   sessions remain separate. Misses count externally raised Critical items
   with a matching scoped area and incident-tagged cards with an explicit
-  `area:<area>` tag; an earlier item from this persona suppresses a miss.
+  `area:<area>` tag; an earlier item from this team member suppresses a miss.
   Experience uses
   accepted importance with a 90-day half-life. Rank is eligibility for Owner
   review only and never changes grants or allowances.
@@ -2698,29 +2715,29 @@ records the Owner's decisions for PT-14.
 
 Open **Departments** from Team at `#/workspace/team/departments` to see the
 projects across the workspaces you can read. Each project lists its department
-personas. The row opens the latest department report and its figure history.
+team members. The row opens the latest department report and its figure history.
 The view starts with 90 days of history and offers 30 and 365 days. The view
 reads the existing series API once per figure, with inclusive UTC bounds and
 its default raw granularity. Shadow reports can appear as the latest report.
 The series still contains published samples only.
 
-`GET /api/workspaces/{id}/personas/departments` requires workspace read access.
+`GET /api/workspaces/{id}/team-members/departments` requires workspace read access.
 It takes only the workspace ID. An unknown workspace returns 404. The response
-is an array with one row per project persona whose role uses the department
-report template, including personas with no report. A workspace without
+is an array with one row per project team member whose role uses the department
+report template, including team members with no report. A workspace without
 departments returns an empty array. Each row has `projectId` for grouping,
-`instanceId` for the [series request](#persona-figure-series), and `name` for
+`instanceId` for the [series request](#team-member-figure-series), and `name` for
 display. `report` is the latest published or shadow report with department
 status and figures, or null. Earlier report formats stay readable through
 the reports feed. When `report` is null, `stubReason` is the reason from the
 most recent admission stub, if present. `lastRunAtUtc` is the most recent
 recorded lease claim time, or null. A stub is a no-call receipt and does not
 count as a run. `nextWake` uses the sheet contract above, including the same
-cause values and null for an unscheduled persona.
+cause values and null for an unscheduled team member.
 
-### Persona figure series
+### Team member figure series
 
-`GET /api/workspaces/{id}/personas/instances/{instanceId}/series` requires
+`GET /api/workspaces/{id}/team-members/instances/{instanceId}/series` requires
 workspace read access and resolves the instance in that workspace. It accepts
 optional `figure` (case-sensitive name, all figures by default), `from` and
 `to` (inclusive ISO 8601 timestamps), and `granularity` (default `raw`).
@@ -2729,7 +2746,7 @@ An unknown instance returns 404. An invalid range, figure name or granularity
 returns `400 history-query-invalid`. A valid query without matching points
 returns an empty page.
 
-The response uses the [persona history page contract](runner.md#department-reports-and-history-reads).
+The response uses the [team member history page contract](runner.md#department-reports-and-history-reads).
 Each point has a UTC publication time `at`, the figure name in `series`,
 and `data` with `name`, `value`, `unit`, `source` and the platform's
 weekly `trend`. Use the figure name from a point as the `figure` query
@@ -2818,8 +2835,8 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   Git ancestry, Remote Review build-tests grades, and deterministic gate logs.
 - [`backend/Features/Tasks/ReviewEvidenceLog.cs`](../../../backend/Features/Tasks/ReviewEvidenceLog.cs) and
   `ScreenshotIndexService.cs`: review evidence and visual proof.
-- `backend/Features/Personas/`: persona descriptor, catalogue, workspace
-  activation store and routes (PT-1); `backend/Policies/personas/` holds the
+- `backend/Features/TeamMembers/`: team member descriptor, catalogue, workspace
+  activation store and routes (PT-1); `backend/Policies/team-members/` holds the
   starter descriptors and `revisions.lock.json`.
 - `backend/Features/Registry/WorkspaceSettingsService.cs` and
   `WorkspaceSettingsEndpoints.cs`: per-workspace default orchestrator settings
@@ -3793,10 +3810,10 @@ can answer reads without a blocking refresh wait.
 
 The project-scoped `line-guardian` uses the dispatcher's role-file pattern,
 with kind `guardian` and aspect `delivery`, independently of dispatcher
-strategies and ordinary persona occurrence scheduling. Its charter, exact
-rights tiers and budget are in `backend/Policies/personas/line-guardian.*.v1.json`.
+strategies and ordinary team member occurrence scheduling. Its charter, exact
+rights tiers and budget are in `backend/Policies/team-members/line-guardian.*.v1.json`.
 Authority starts in shadow and changes only through an owner project setting.
-Its principal is `persona:line-guardian:<project-id>`. The receipt journal,
+Its principal is `team member:line-guardian:<project-id>`. The receipt journal,
 budget admission, owner requests and API are documented in
 [pipeline.md](pipeline.md#line-guardian-authority-and-shadow-journal-rt-8-agt-4009).
 
@@ -3826,8 +3843,8 @@ recall sweep or automatically reopen existing operator parks.
 A research card can commission a Magazine article through `POST /api/tasks`.
 Supply `mode: "research"` and a `magazineDeliverable` object with `scope`
 (`installation`, `workspace:<id>`, or `project:<id>`) and an optional `slug`,
-`personaId`, `roleId`, and `reportingWindow`. The reporting window has
-inclusive ISO dates `start` and `end`. Persona and role IDs come from the
+`teamMemberId`, `roleId`, and `reportingWindow`. The reporting window has
+inclusive ISO dates `start` and `end`. Team member and role IDs come from the
 built-in catalogue. Studio resolves the scope to its canonical ID, checks card
 write and `magazine.write` for that audience, and records the authenticated
 author and authorization time. If the author omits the slug, Studio derives
@@ -3835,7 +3852,7 @@ it once from the card key.
 
 The generated brief names acceptance as the authorization to publish and
 requests `results/article.md` (Markdown), `results/article.json` (title,
-summary, kind, persona, and sources), and `results/items.json` (the scored
+summary, kind, team member, and sources), and `results/items.json` (the scored
 item array). The research Result tab continues to use `results/report.html`
 as its primary document. Files under `results/` carry article content. The
 task declaration supplies the destination and its authority.

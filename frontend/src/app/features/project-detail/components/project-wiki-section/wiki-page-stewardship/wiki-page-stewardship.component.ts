@@ -12,9 +12,9 @@ import type { WikiPageStewardship } from '../../../../../models/project-docs.mod
 import { wikiKindLabel, wikiOwnerLabel, wikiSourceHint } from '../wiki-stewardship';
 
 /**
- * Kind chip, owner persona and product state badge of one Wiki page
+ * Kind chip, owner team member and product state badge of one Wiki page
  * (AGT-4786). The page header and folder rows show all three in full; tree
- * rows use the compact form, where the owner is a persona glyph and the
+ * rows use the compact form, where the owner is a team member glyph and the
  * product state a dot in the badge's tone, each with the full text as tooltip. An unset kind, a missing owner and an unknown product state
  * render nothing, so a row never shows a speculative block.
  */
