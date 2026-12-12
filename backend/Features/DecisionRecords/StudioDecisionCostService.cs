@@ -57,7 +57,19 @@ internal sealed class StudioDecisionCostService(TaskScannerService scanner, Time
             var events = timeline.ReadHistory(card.FolderPath, row =>
                 SameDecision(row.Details?.GetValueOrDefault("triggeredBy"), decision.Id) ||
                 SameDecision(row.Details?.GetValueOrDefault("decisionId"), decision.Id));
-            var waiting = ReadWait(key, link, events, now);
+            var decisionCard = decision.Places.CardKeys.Contains(key, StringComparer.OrdinalIgnoreCase);
+            var hold = decisionCard
+                ? decision.Timeline.FirstOrDefault(step => step.BriefHold is not null) : null;
+            DecisionCardWait? waiting;
+            if (hold is null)
+                waiting = ReadWait(key, link, events, now);
+            else
+            {
+                var settled = decision.Timeline.SkipWhile(step => step != hold).Skip(1)
+                    .FirstOrDefault(step => !step.IsAdvisory && step.Status == StudioDecisionStatuses.Decided);
+                var elapsed = (long)((settled?.AtUtc ?? now) - hold.AtUtc).TotalMilliseconds;
+                waiting = new(key, link, Math.Max(0, elapsed), settled is null);
+            }
             if (waiting is not null) cards.Add(waiting);
             var rounds = new Dictionary<string, string?>(StringComparer.Ordinal);
             foreach (var row in events)
@@ -75,8 +87,7 @@ internal sealed class StudioDecisionCostService(TaskScannerService scanner, Time
             foreach (var (id, run) in rounds)
                 targets.Add(new(projectId, new("round", id, key, run), link + "?view=timeline:protocol"));
 
-            if (triggeredCard || waiting is not null || rounds.Count > 0
-                || decision.Places.CardKeys.Contains(key, StringComparer.OrdinalIgnoreCase))
+            if (triggeredCard || waiting is not null || rounds.Count > 0 || decisionCard)
             {
                 var review = reviews.Read(card);
                 var linkedBugs = card.References.Enumerate().Select(edge => edge.Target).Where(bugs.Contains)

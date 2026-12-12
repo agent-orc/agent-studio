@@ -82,7 +82,7 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
     }
 
     internal bool Append(string id, string operation, StudioDecisionStep step, Func<string, bool>? link = null,
-        string? linkedCard = null, IReadOnlyList<string>? teamMembers = null)
+        string? linkedCard = null, IReadOnlyList<string>? teamMembers = null, BriefHoldReview? hold = null)
     {
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
@@ -105,6 +105,7 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
             place.ExecuteNonQuery();
         }
         AddStep(connection, transaction, id, operation, step);
+        if (hold is not null) QueueBriefHold(connection, transaction, id, hold);
         if (link is not null && !link(id)) return false;
         transaction.Commit();
         return true;
@@ -216,6 +217,9 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
                 CREATE TABLE IF NOT EXISTS decision_steps (
                     sequence INTEGER PRIMARY KEY, id TEXT NOT NULL REFERENCES decisions(id),
                     operation TEXT NOT NULL, body TEXT NOT NULL, UNIQUE(id, operation)
+                );
+                CREATE TABLE IF NOT EXISTS brief_hold_reviews (
+                    id TEXT PRIMARY KEY REFERENCES decisions(id), body TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS decision_lessons (
                     member TEXT NOT NULL, sequence INTEGER NOT NULL REFERENCES decision_steps(sequence),

@@ -229,7 +229,7 @@ public sealed partial class TeamMemberSchedulingService
 
     internal void RecordCardStewardRun(string scope, TeamMemberActivationV1 activation, string key, string card,
         DateTime now, IReadOnlyList<string> sources, IReadOnlyList<string>? outputs = null,
-        AgentStudio.Tasks.BriefCheckOutcome? outcome = null, bool finished = false,
+        AgentStudio.Tasks.BriefCheckOutcome? outcome = null, bool finished = false, bool holdReview = false,
         IReadOnlyList<StudioDecisionSource>? readSources = null, IReadOnlyList<string>? omittedSources = null)
     {
         var state = !finished ? TeamMemberOccurrenceStates.Claimed :
@@ -239,7 +239,7 @@ public sealed partial class TeamMemberSchedulingService
             activation.DescriptorRevision, now, now, state, outcome?.Reason, [card], null,
             outcome?.InputTokens ?? 0, outcome?.OutputTokens ?? 0)
         {
-            TriggerKinds = ["card.ready"],
+            TriggerKinds = [holdReview ? "card.brief-check-hold" : "card.ready"],
             ActualModel = outcome?.Model,
             ThinkingLevel = outcome?.ThinkingLevel,
             CostUsd = (double?)outcome?.CostUsd,
