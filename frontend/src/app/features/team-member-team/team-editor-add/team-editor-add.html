@@ -1,0 +1,41 @@
+<section aria-label="Add team member" class="add-member">
+  <h2>Add team member</h2>
+  @if (choices().length) {
+    <label>Agent role
+      <select [ngModel]="roleId()" (ngModelChange)="chooseRole($event)" [disabled]="busy()">
+        <option value="">Choose an agent role</option>
+        @for (option of choices(); track option.id) {
+          <option [value]="option.id">{{ option.title }} · {{ option.revision }}</option>
+        }
+      </select>
+    </label>
+    @if (candidates().length) {
+      <label>Existing team member
+        <select [ngModel]="memberId()" (ngModelChange)="memberId.set($event)" [disabled]="busy()">
+          <option value="">Choose a team member</option>
+          @for (member of candidates(); track member.id) {
+            <option [value]="member.id">{{ member.name }} · {{ member.handle }}</option>
+          }
+        </select>
+      </label>
+    }
+    @if (canCreate() && !memberId()) {
+      <p>Activating a new team member creates an instance in this scope and adds it to the draft.</p>
+    }
+  } @else {
+    <p>There are no available team members or agent roles for this scope.</p>
+  }
+  @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+  @if (verification()) {
+    <app-owner-step-up [disabled]="busy()" acceptedText="Verification completed. Activate the team member to continue."
+      (verified)="error.set('')" />
+  }
+  <div class="actions">
+    @if (memberId()) {
+      <button type="button" class="btn btn--primary" [disabled]="busy()" (click)="addExisting()">Add to draft</button>
+    } @else if (canCreate()) {
+      <button type="button" class="btn btn--primary" [appPendingButton]="busy()" [disabled]="busy()" (click)="create()">Activate and add</button>
+    }
+    <button type="button" class="btn btn--ghost" [disabled]="busy()" (click)="closed.emit()">Cancel</button>
+  </div>
+</section>

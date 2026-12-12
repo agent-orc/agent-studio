@@ -1,0 +1,104 @@
+@use '../team-editor-controls' as controls;
+
+@include controls.action-buttons;
+@include controls.fields;
+
+:host {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+h2, h3, h4, p, dl, dd { margin: 0; }
+
+h2 { font-size: var(--studio-font-size-xl); }
+h3 { font-size: var(--studio-font-size-lg); }
+h4 { font-size: var(--studio-font-size-md); }
+
+.member-header,
+.pane-section {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-4);
+  border-bottom: 1px solid var(--studio-border);
+}
+
+.member-header p,
+.empty,
+.communication,
+.assigned-rights li span,
+.relation-form p {
+  color: var(--studio-text-secondary);
+  font-size: var(--studio-font-size-sm);
+}
+
+dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--studio-spacing-2);
+}
+
+dt {
+  font-size: var(--studio-font-size-sm);
+  color: var(--studio-text-muted);
+}
+
+dd { font-weight: 600; }
+
+.section-head,
+.form-actions,
+.row-actions,
+.relation-list li,
+.assigned-rights li {
+  display: flex;
+  gap: var(--studio-spacing-2);
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.section-head,
+.relation-list li,
+.assigned-rights li { justify-content: space-between; }
+
+.relation-form {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-3);
+  background: var(--studio-surface-muted);
+}
+
+ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.relation-list li,
+.assigned-rights li {
+  padding-block: var(--studio-spacing-2);
+  border-bottom: 1px solid var(--studio-border);
+}
+
+.relation-list li div:first-child {
+  display: grid;
+  gap: var(--studio-spacing-1);
+}
+
+.relation-list strong { font-size: var(--studio-font-size-sm); }
+
+.issues {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+  background: var(--studio-live-stalled-bg);
+}
+
+.issues li {
+  display: grid;
+  gap: var(--studio-spacing-1);
+}
+
+.clear-right,
+.pane-section > .btn--danger { justify-self: start; }
+
+@include controls.touch-targets;

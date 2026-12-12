@@ -1,3 +1,9 @@
+@if (editorProject() !== undefined) {
+  @if (editorLabel(); as label) {
+    <app-team-editor [scope]="editorScope()" [scopeLabel]="label" (back)="open(null)" />
+  } @else if (workspaces().length) {
+    <p class="team-message">This team scope is unavailable. <button class="team-link" type="button" (click)="open(null)">Back to Team</button></p> }
+} @else {
 <main class="team-view" [attr.data-testid]="installationRole() ? null : teamMemberId() === 'magazine' ? 'team-magazine-page' : teamMemberId() ? 'team-member-page' : 'team-page'">
 @if (installationRole(); as role) {
   <app-installation-team [selected]="role" (selectRole)="openInstallationRole($event)" (back)="open(null)" />
@@ -70,14 +76,8 @@
     }
     <app-assignment-panel />
     @if (workspaceId()) { <app-weekly-issue-view [workspaceId]="workspaceId()" [compact]="true" /> }
-    <section class="team-group"><h2>Dispatch review by project</h2><div class="team-actions">
-      @for (workspace of selectedWorkspaces(); track workspace.id) { @for (project of workspace.projects; track project.id) {
-        <button type="button" (click)="open(dispatchRoute(project.id))">{{ project.displayName }} · Dispatch review</button>
-      } }
-    </div></section>
-    <section class="team-group" data-testid="team-goals-by-project"><h2>Goals by project</h2><div class="team-actions">
-      @for (workspace of selectedWorkspaces(); track workspace.id) { @for (project of workspace.projects; track project.id) { <button type="button" (click)="open(goalsRoute(project.id))">{{ project.displayName }} · Goals</button> } }</div></section>
-    <button type="button" class="team-link" (click)="open('line-guardian')" data-testid="guardian-open">Line guardian weekly review</button>
+    <app-team-scope-navigation [projects]="guardianProjects()" [editAllowed]="installationOwner() && !!workspaceId()"
+      (openView)="open($event)" />
     <section class="team-pool" aria-label="Weekly team member pool">
       <div><span>Used</span><strong data-testid="team-used">{{ totals().used | number }}</strong></div>
       <div><span>Allocated</span><strong data-testid="team-allocated">{{ totals().allocated | number }}</strong></div>
@@ -255,4 +255,5 @@
 @if (researchTeamMember(); as teamMember) {
   <app-team-member-report-card [teamMember]="teamMember" [workspaceId]="workspaceId()" [workspaceName]="selectedWorkspaces()[0]?.displayName ?? workspaceId()"
     [pendingRequestIds]="pendingResearchRequestIds" (closed)="researchTeamMember.set(null)" />
+}
 }

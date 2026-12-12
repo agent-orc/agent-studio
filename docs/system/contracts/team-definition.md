@@ -92,3 +92,38 @@ The project route accepts a project registry ID, display name or short code. The
 HTTP 200 returns the requested `memberId`, `teamVersion` and `snapshotVersion`. `workspaceTeamVersion` is the workspace file’s SHA when a project path enters that team. `reportsTo`, `secondOpinionGiver` and `disputeDecider` contain instance IDs or null. `escalationPath` starts with the first configured `escalates-to` destination and follows the first such relation at each step. Each step has `id` and `team`. The last step has `id` set to `owner` and a null `team`. The first matching second-opinion or dispute relation supplies the corresponding ID. The returned `right` uses the file entry shape. A missing member-specific right resolves to `owner-only` with `holder` set to `owner`. `warnings` lists validation issues with `severity`, `code` and `message`.
 
 HTTP 400 covers missing or malformed lookup fields. HTTP 404 covers an unknown scope or member or a team whose file is absent. HTTP 409 with `team-definition-invalid` reports a published definition that fails against current member settings. HTTP 503 reports a data repository read failure. The project and workspace queries share the Studio server’s resolution service. In-process runtime callers can resolve against the locally observed branch with the same versioned result.
+
+## Team editor API
+
+In **Team**, the Owner can open the workspace team or a project team. Desktop
+shows the hierarchy, communication and decision layers and a member panel.
+Below 600 px the indented outline takes the place of the canvas. Adding an
+existing team member changes the draft. Activating a new team member uses
+`POST /api/workspaces/{id}/team-members/instances` and its normal Owner
+second-factor check. Activation creates the instance before a team version
+is published. Removing a member from the draft clears their local relations
+and rights. The underlying instance retains its activation state.
+
+Each editor path starts with `/api/projects/{projectName}/team` or
+`/api/workspaces/{workspaceId}/team`, with the same scope lookup as resolution.
+All three operations require a human Owner session with `workspace.administer`.
+Browser requests use the Studio's same-origin checks. Loading explicitly
+observes and validates the data repository, using the same refresh behavior
+as resolution.
+
+| Method and suffix | Request | Successful response |
+|---|---|---|
+| `POST /load` | No body | `scope`, the `owner` display name, `definition`, the active file `version`, and the workspace's `members`, Agent `roles`, decision `operations` and `workspaceMembers` eligible as cross-team escalation targets. An unpublished scope returns an empty schema-1 definition and null version. `members` includes stable IDs, current and previous handles, role revisions, and grantable operations. `roles` includes available activation slots at the requested place. `operations` marks the decisions reserved for the Owner. |
+| `POST /check` | The draft definition in file format | `issues` from the fixed limits. Every issue has `severity`, `code`, `message` and `memberIds` with the affected instance IDs when available. Resolution warnings also include `memberIds`. A workspace check includes errors in dependent project teams. |
+| `POST /publish` | `definition` plus `baseVersion` copied from the read, including null for a first publication | `version` and `issues`. The server checks again and commits under the signed-in Owner's name through the data repository. An identical active definition returns its existing version, including on retry after an interrupted response. Use the returned `version` as the base for the next edit. |
+
+A check that finds errors still returns HTTP 200. Publishing with errors
+returns HTTP 422 with the current `version` and the issues. Warnings allow
+publishing. A version conflict returns HTTP 409 with `team-version-changed`
+and preserves the active team. An unrelated repository commit preserves the
+file version. A concurrent unrelated write can return HTTP 409 with
+`team-data-changed`. The same draft can be checked and retried.
+Malformed draft JSON returns HTTP 400, an unknown scope returns HTTP 404,
+and a repository failure returns HTTP 503. The data repository retains the
+last validated version and manages remote publication through its existing
+push queue.

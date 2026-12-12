@@ -68,7 +68,7 @@ import { ExplorerSectionsService } from './services/explorer-sections.service';
 import { ExplorerWorkbenchStateService } from './services/explorer-workbench-state.service';
 import type { ProjectSidebarRow } from './studio-shell.project-rows';
 import { activeRegistryWorkspaces, archivedTabProject, visibleProjectRows } from './studio-shell.archive-state';
-import { MagazineTab, StudioTab, studioTabKey } from './studio-shell.types';
+import { MagazineTab, StudioTab, studioTabKey, teamTabLabel } from './studio-shell.types';
 import { tabAccessibleName, taskIdFromKey, titleFromDocumentPath, truncateTabTitle } from './studio-shell.tab-labels';
 import { requestErrorMessage } from './studio-shell.request-error';
 import { ALL_PROJECTS_BOARD_NAME, taskTabProjectScope } from './services/task-tab-scope';
@@ -1167,14 +1167,7 @@ export class StudioShellComponent {
       case 'url-preview':
         return this.findProjectUrl(tab.projectName, tab.urlId)?.label || tab.urlId;
       case 'workspace-settings': return 'Workspace settings';
-      case 'team':
-        if (tab.teamMemberId === 'departments') return 'Departments';
-        if (tab.teamMemberId === 'magazine') return 'Magazine';
-        if (tab.teamMemberId?.startsWith('goals:')) {
-          const id = tab.teamMemberId.slice(6);
-          return `Goals · ${this.registryProjects().find(project => project.id === id)?.displayName ?? id}`;
-        }
-        return tab.teamMemberId ? 'Team member · ' + tab.teamMemberId : 'Team';
+      case 'team': return teamTabLabel(tab, this.registryProjects());
       case 'deployment-dashboard': return 'Deployment dashboard';
       case 'structure': return 'Structure';
       case 'welcome': return 'Welcome';

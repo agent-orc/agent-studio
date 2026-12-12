@@ -160,6 +160,20 @@ export interface TeamTab {
   reportId?: string;
 }
 
+export function teamTabLabel(tab: TeamTab, projects: readonly { id: string; displayName: string }[]): string {
+  const id = tab.teamMemberId;
+  if (!id) return 'Team';
+  if (id === 'departments') return 'Departments';
+  if (id === 'magazine') return 'Magazine';
+  if (id === 'editor') return 'Workspace team editor';
+  if (id.startsWith('editor:') || id.startsWith('goals:')) {
+    const [page, project] = id.split(':', 2);
+    const name = projects.find(row => row.id === project)?.displayName ?? project;
+    return `${page === 'editor' ? 'Team editor' : 'Goals'} · ${name}`;
+  }
+  return 'Team member · ' + id;
+}
+
 /** Welcome screen — no real tab, no key. */
 export interface WelcomeTab { kind: 'welcome'; }
 
