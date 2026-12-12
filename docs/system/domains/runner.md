@@ -176,10 +176,10 @@ release without spending another retry.
 ## Clean context storage
 
 The coding daemon's startup and five-minute storage sweep inventories task
-homes under the host's clean-context root. Studio and the standalone Task Server
-return matching hashes for completed or archived cards the runner has run through the
-[runner clean-context lifecycle lookup](../../concepts/platform-architecture/task-server-topology.md#runner-clean-context-lifecycle-lookup).
-Idle homes expire after two days, allowing an overnight continuation and a working-day delay.
+homes under the host's clean-context root. On Linux, idle task homes and their
+provider session transcripts expire after 90 days since last use, including
+homes of completed and archived cards. The cutoff is shared with the local
+backend's default.
 The sweep preserves reserved slots and checks Linux process bindings and worker
 launch locks before moving a home out of circulation. The detached worker
 checks the session under its clean-home lease before applying the compact

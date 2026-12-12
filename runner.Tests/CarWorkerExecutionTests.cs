@@ -218,10 +218,10 @@ public sealed class CarWorkerExecutionTests : IDisposable
             root, nowUtc: start);
         var home = previous.HomePath;
         File.WriteAllText(Path.Combine(home, $"rollout-{session}.jsonl"), "{}");
-        var sweep = new RunnerCleanContexts(root, () => [], (_, _) => Task.FromResult(Array.Empty<string>()), _ => { });
-        async Task EvictAsync()
+        var sweep = new RunnerCleanContexts(root, () => [], _ => { });
+        void Evict()
         {
-            await sweep.SweepAsync(start.AddDays(RunnerCleanContexts.IdleRetentionDays + 1), default);
+            sweep.Sweep(start.AddDays(TaskCleanContextStore.DefaultRetentionDays + 1), default);
             Assert.False(Directory.Exists(home));
         }
 
@@ -246,12 +246,12 @@ public sealed class CarWorkerExecutionTests : IDisposable
                 workspace.RepoPath, workspace.WorkBranch, "HEAD", sha,
                 "host|" + home, null, session, "fresh-run", null, false, 0, 100, 20, 0, 120, 60, start.UtcDateTime),
         };
-        if (eviction == "before-decision") await EvictAsync();
+        if (eviction == "before-decision") Evict();
         var decision = await MechanicalSessionContinuation.DecideAsync(slot, workspace, "codex",
             "clean", "host", default, root);
         Assert.Equal(eviction == "before-decision" ? "clean-context-mismatch" : null, decision.Reason);
         Assert.Equal(eviction == "before-decision" ? null : session, decision.SessionId);
-        if (eviction == "before-launch") await EvictAsync();
+        if (eviction == "before-launch") Evict();
 
         var tokenCeiling = eviction == "before-launch" ? 1L : MechanicalSessionResumePolicy.TokenCeiling;
         var round = await RunFixtureAsync(fixture, prompt: fullPrompt, cleanContextKey: key,
