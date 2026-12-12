@@ -81,12 +81,13 @@ public sealed class CardStewardCheck(
         var noteRows = notes.IsAvailable(activation)
             && TeamMemberGroundsPolicy.PathAllowed(activation, TeamMemberNotesMarkdown.PathFor(activation.Handle!))
             && TeamMemberGroundsPolicy.PathAllowed(activation, notes.DataPath(activation)) ? notes.Read(activation) : [];
+        var omitted = new List<string>();
         var (groundNotes, _) = TeamMemberGroundsPolicy.NoteGrounds(
             [.. noteRows, .. notes.DecisionLessons(activation, [project])], [CardStewardRole.Area],
-            DateOnly.FromDateTime(now), GroundsBudget, Json);
+            DateOnly.FromDateTime(now), GroundsBudget, Json, omitted, project.Id);
         var (groundDecisions, _) = TeamMemberGroundsPolicy.DecisionGrounds(items.List(scope)
             .Where(item => item.InstanceId == instance && TeamMemberDecisionV1.Includes(item))
-            .Select(TeamMemberDecisionV1.FromItem).Where(row => row.OwnerDecision is not null), GroundsBudget, Json);
+            .Select(TeamMemberDecisionV1.FromItem).Where(row => row.OwnerDecision is not null), GroundsBudget, Json, omitted);
         var entry = scanner.GetWatchPaths().FirstOrDefault(candidate =>
             WatchPathComparison.PathsEqual(candidate.Path, project.StorageLocation));
         var root = ProjectRepoResolver.Resolve(project, entry);
@@ -97,17 +98,17 @@ public sealed class CardStewardCheck(
         var memory = (groundNotes ?? []).Select(row => row.Note).ToArray();
         StudioDecisionSource[] sources =
         [
-            StudioDecisionSource.Capture("brief", "card", new { input.CardKey, input.Summary, input.Brief },
+            StudioDecisionSource.CaptureContext("brief", "card", new { input.CardKey, input.Summary, input.Brief },
                 BriefCheckGate.Hash(input.Summary, input.Brief)),
-            .. (groundNotes ?? []).Select(row => StudioDecisionSource.Capture("note", row.Note.Id, row.Note, row.Revision,
+            .. (groundNotes ?? []).Select(row => StudioDecisionSource.CaptureContext("note", row.Note.Id, row.Note, row.Revision,
                 project.Id, TeamMemberNoteView.Key(instance, row.Note.Id))),
-            .. (groundDecisions ?? []).Select(row => StudioDecisionSource.Capture("decision", row.Id, row)),
-            .. rules.Select(rule => StudioDecisionSource.Capture("rule", rule.Key, rule.Value, project: project.Id)),
+            .. (groundDecisions ?? []).Select(row => StudioDecisionSource.CaptureContext("decision", row.Id, row)),
+            .. rules.Select(rule => StudioDecisionSource.CaptureContext("rule", rule.Key, rule.Value, project: project.Id)),
         ];
         var run = $"{CardStewardRole.Id}:{input.CardKey}:{Guid.CreateVersion7():N}";
         scheduling.RecordCardStewardRun(scope, activation, run, input.CardKey!, now,
             memory.Select(note => $"note:{project.Id}:{note.Id}")
-                .Concat((groundDecisions ?? []).Select(row => row.Id)).Concat(rules.Keys).ToArray());
+                .Concat((groundDecisions ?? []).Select(row => row.Id)).Concat(rules.Keys).ToArray(), readSources: sources, omittedSources: omitted);
 
         BriefCheckOutcome? outcome = null;
         IReadOnlyList<string> outputs = [];

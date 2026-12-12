@@ -83,7 +83,8 @@ public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards,
     }
 
     internal IReadOnlyList<TeamMemberGoalGround> Grounds(IReadOnlyList<ProjectRecord> allowed,
-        TeamMemberActivationV1 activation, string role, int byteBudget, JsonSerializerOptions json)
+        TeamMemberActivationV1 activation, string role, int byteBudget, JsonSerializerOptions json,
+        List<string>? omitted = null)
     {
         var facts = allowed.SelectMany(project => (goals.List(project.Id)?.Items ?? [])
             .Where(goal => !GoalService.IsProposalOnly(goal) && TeamMemberGroundsPolicy.PathAllowed(activation, goal.Path))
@@ -103,7 +104,11 @@ public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards,
         foreach (var fact in facts)
         {
             var size = JsonSerializer.SerializeToUtf8Bytes(fact, json).Length + 1;
-            if (size > byteBudget) continue;
+            if (size > byteBudget)
+            {
+                omitted?.Add(fact.Key);
+                continue;
+            }
             selected.Add(fact);
             byteBudget -= size;
         }

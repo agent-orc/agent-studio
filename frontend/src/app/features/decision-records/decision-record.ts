@@ -15,6 +15,8 @@ interface DecisionDecider {
   verdict: string;
   atUtc: string;
   shadow: boolean;
+  model?: string | null;
+  thinkingLevel?: string | null;
   readSources?: DecisionSource[] | null;
   citations?: { ref: string; weight: Exclude<Influence, 'read'>; quote: string; missingFromReadList: boolean }[] | null;
 }

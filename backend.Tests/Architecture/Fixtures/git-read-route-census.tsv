@@ -206,6 +206,7 @@
 /api/team-members/installation/instances/{instanceId}/decisions	free	-	-	-
 /api/team-members/installation/instances/{instanceId}/log	free	-	-	-
 /api/team-members/installation/instances/{instanceId}/log/verify	free	-	-	-
+/api/team-members/installation/instances/{instanceId}/profile	free	-	-	-
 /api/team-members/installation/model-watch/	free	-	-	-
 /api/team-members/installation/team/	free	-	-	-
 /api/team-members/installation/team/{role}	free	-	-	-
@@ -617,6 +618,7 @@
 /api/workspaces/{id}/team-members/instances/{instanceId}/decisions	free	-	-	-
 /api/workspaces/{id}/team-members/instances/{instanceId}/log	free	-	-	-
 /api/workspaces/{id}/team-members/instances/{instanceId}/log/verify	free	-	-	-
+/api/workspaces/{id}/team-members/instances/{instanceId}/profile	free	-	-	-
 /api/workspaces/{id}/team-members/instances/{instanceId}/notes	free	-	-	-
 /api/workspaces/{id}/team-members/instances/{instanceId}/series	free	-	-	-
 /api/workspaces/{id}/team-members/items	free	-	-	-

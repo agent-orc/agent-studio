@@ -29,6 +29,8 @@
                 @for (person of (step.deciders ?? ($last ? value.deciders : [])); track $index) {
                   <div class="decider">
                     <span>{{ person.identity }} · {{ person.kind === 'team-member' ? 'Team member' : (person.kind | titlecase) }} · {{ choice(value, person.verdict) }}
+                      @if (person.model) { · {{ person.model }} }
+                      @if (person.thinkingLevel) { · {{ person.thinkingLevel }} }
                       @if (person.shadow) { · Shadow }
                     </span>
                     @if (person.atUtc !== step.atUtc) {

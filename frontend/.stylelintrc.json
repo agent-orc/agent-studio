@@ -522,8 +522,8 @@
       }
     },
     {
-      "comment": "Task move refusal and Studio releases use semantic theme and spacing tokens.",
-      "files": ["src/app/_move-refusal.scss", "src/app/features/studio-releases/studio-releases.component.scss"],
+      "comment": "Task move refusal, Studio releases and the team member profile use semantic theme and spacing tokens.",
+      "files": ["src/app/_move-refusal.scss", "src/app/features/studio-releases/studio-releases.component.scss", "src/app/features/team-member-team/team-member-profile/team-member-profile.scss"],
       "rules": {
         "color-no-hex": true,
         "scale-unlimited/declaration-strict-value": [

@@ -49,11 +49,12 @@ public sealed class CardWritingGuide(ProjectStyleGuideService? projects = null)
     /// </summary>
     public string RenderForAuthor(string? projectName) => AuthorContext(projectName).Prompt;
 
-    internal (string Prompt, IReadOnlyList<PromptRuleReceipt> Rules) AuthorContext(string? projectName)
+    internal (string Prompt, IReadOnlyList<PromptRuleReceipt> Rules, IReadOnlyDictionary<string, int?> RuleTokens) AuthorContext(string? projectName)
     {
         var selection = PromptRuleCatalogue.Default.SelectRole(PromptRuleRoles.CardAuthor,
             projectName is null ? null : projects?.GetRepositoryRoot(projectName));
-        return (Render(selection), selection.Receipts);
+        return (Render(selection), selection.Receipts, selection.Constraints
+            .ToDictionary(rule => rule.Id, rule => PromptTokenEstimator.EstimateOrNull(IntakeRunner.RenderConstraintMarkdown(rule))));
     }
 
     internal static CardWritingGuideResponse Read(PromptRuleCatalogue catalogue, string? repositoryRoot)

@@ -37,7 +37,9 @@ optional sensitivity and override reference, `deciders`, `timeline`,
 `places` (card keys, team member IDs, Dossier paths, document paths and
 magazine slugs) and `versions`. A decider has `kind` (`owner`,
 `team-member`, `engine` or `operator`), `identity`, `verdict`, `atUtc`
-and `shadow`. Each version is `{ kind, id, version }`. Team versions use
+and `shadow`. A model-backed decider can also carry `model` and
+`thinkingLevel` from its run. Human, deterministic and older entries may
+omit both fields. Each version is `{ kind, id, version }`. Team versions use
 kind `team` when available. Current writers emit an empty array.
 
 ## Writer references

@@ -76,6 +76,9 @@
               </ul>
             }
           </details>
+          @if (owner() && memoryEndpoint(); as endpoint) {
+            <app-team-member-profile [endpoint]="endpoint" [refresh]="role" />
+          }
         </header>
         @if (memoryEndpoint()) {
           <app-segmented-control [options]="sections" [value]="section()" ariaLabel="Team member sections" (valueChange)="section.set($event)" />

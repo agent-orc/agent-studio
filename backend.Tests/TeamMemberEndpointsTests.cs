@@ -471,6 +471,15 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
             100, 25, CodexCliRelease.Gpt62Sol);
         var occurrences = services.GetRequiredService<TeamMemberOccurrenceService>();
         Assert.Equal((true, null), await occurrences.CompleteAsync(completion, _clock.GetUtcNow().UtcDateTime, default));
+        var profile = await ReadOk(owner.GetAsync(
+            $"/api/workspaces/{workspace}/team-members/instances/{cost.InstanceId}/profile"));
+        Assert.Equal(1, profile.GetProperty("runs").GetInt32());
+        Assert.Equal(0, profile.GetProperty("decisions").GetProperty("count").GetInt32());
+        var context = profile.GetProperty("lastContext");
+        Assert.Contains(context.GetProperty("sources").EnumerateArray(), source =>
+            source.GetProperty("ref").GetString()!.StartsWith("quota:", StringComparison.Ordinal) &&
+            source.GetProperty("tokenCount").GetInt64() > 0);
+        Assert.Equal("low", profile.GetProperty("models")[0].GetProperty("thinkingLevel").GetString());
         var second = await ReadOk(OfferSlot(secondRunner, alternateId, alternateInstance));
         Assert.Equal(manual.Key, second.GetProperty("key").GetString());
         Assert.Equal(TaskStates.Ready, scanner.FindJob("alpha-card", project.StorageLocation)!.State);
