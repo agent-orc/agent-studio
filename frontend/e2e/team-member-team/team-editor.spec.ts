@@ -171,6 +171,8 @@ test('the owner checks and publishes a project team and sees both members of a h
   await surface.getByRole('button', { name: 'Add team member' }).click();
   await surface.getByLabel('Agent role').selectOption('documentation-editor');
   await surface.getByRole('button', { name: 'Activate and add' }).click();
-  await expect(surface.getByTestId('team-member-inspector').getByRole('heading', { name: 'Documentation editor' })).toBeVisible();
+  const inspector = surface.getByTestId('team-member-inspector');
+  await expect(inspector.getByRole('heading', { name: 'Quinn', exact: true })).toBeVisible();
+  await expect(inspector.getByText('Documentation editor', { exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });

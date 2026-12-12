@@ -109,9 +109,8 @@
           </article>
         }
       </div></section>
-    }
-    @if (!loading() && roleGroups().length === 0) {
-      <p class="team-message" role="status">{{ cards().length ? 'No names or handles match.' : 'No team members are active in this workspace.' }}</p>
+    } @empty {
+      @if (!loading()) { <p class="team-message" role="status">{{ cards().length ? 'No names or handles match.' : 'No team members are active in this workspace.' }}</p> }
     }
   } @else if (current(); as person) {
     <app-related-layout [projects]="relationProjects()" [focus]="'team-member:' + (person.activation?.instanceId ?? person.id)">
