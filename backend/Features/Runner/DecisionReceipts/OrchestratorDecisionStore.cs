@@ -367,6 +367,13 @@ public sealed class OrchestratorDecisionStore
         }
     }
 
+    internal string? OpenModelDecision(DecisionShadowInputV1 input) =>
+        _decisions?.Open(StudioDecisionWriter.Source("orchestrator-receipt", input.Grounds.OccurrenceId),
+            input.Grounds.Scope.ProjectId, $"Orchestrator decision for {input.Grounds.Trigger.Profile}",
+            input.Grounds.Trigger.ObservedAt, input.Grounds.Scope.TaskId,
+            options: input.Grounds.Alternatives.DistinctBy(option => option.Action)
+                .Select(option => new StudioDecisionOption(option.Action, option.Action, option.Target)).ToArray());
+
     private OrchestratorDecisionReceiptV1 SaveReceipt(OrchestratorDecisionReceiptV1 receipt)
     {
         if (_decisions is null)
@@ -390,14 +397,15 @@ public sealed class OrchestratorDecisionStore
         step = step with { Deciders = [step.Deciders[0].WithSources(sources, citations)] };
         var options = receipt.Offered.DistinctBy(option => option.Action)
             .Select(option => new StudioDecisionOption(option.Action, option.Action, option.Target)).ToArray();
-        _decisions.WriteChoice(StudioDecisionWriter.Source("orchestrator-receipt", receipt.OccurrenceId),
-            receipt.Scope.ProjectId, $"Orchestrator decision for {receipt.Trigger.Profile}", receipt.Scope.TaskId, step,
+        _decisions.Create(StudioDecisionWriter.Source("orchestrator-receipt", receipt.OccurrenceId),
+            receipt.Scope.ProjectId, $"Orchestrator decision for {receipt.Trigger.Profile}", options,
+            new StudioDecisionPlaces { CardKeys = receipt.Scope.TaskId is { } card ? [card] : [] }, step,
             id =>
             {
                 receipt = receipt with { DecisionId = id };
                 Save("receipts", receipt.ReceiptId, receipt);
                 return true;
-            }, options);
+            }, operation: "receipt");
         return receipt;
     }
 

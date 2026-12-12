@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using AgentStudio.Security;
 using AgentStudio.Quota;
 using AgentStudio.Magazine;
@@ -163,17 +164,21 @@ public static class TeamMemberEndpoints
 
         app.MapPost("/api/runner/team-members/claim", async (HttpContext context,
             TeamMemberLeaseClaimRequest request, TeamMemberOccurrenceService occurrences, TimeProvider time,
-            ModelInvocationPublisher modelCalls, TeamMemberSweepCoordinator sweeps, CancellationToken ct) =>
+            ModelInvocationPublisher modelCalls, TeamMemberSweepCoordinator sweeps, StudioDecisionStore decisions, CancellationToken ct) =>
         {
             if (context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal principal
                 && principal.RunnerId != request.RunnerId) return Results.Unauthorized();
             var lease = await occurrences.ClaimAsync(request, time.GetUtcNow().UtcDateTime, ct, sweeps);
             if (lease is null) return Results.NoContent();
+            var decisionId = decisions.Open(StudioDecisionWriter.Source("team-member-run", lease.WorkspaceId, lease.Key),
+                lease.Project, "What should the team member recommend?", time.GetUtcNow().UtcDateTime,
+                teamMember: lease.TeamMemberId);
             var usageGrant = context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal
                 ? modelCalls.Grant(request.RunnerId, lease.Host ?? request.RunnerId, lease.CliType!, lease.Model,
                     lease.Thinking, new("team-member", lease.WorkspaceId, lease.Project, null, lease.Key,
                         ManifestId: lease.RoleId, ManifestRevision: lease.DescriptorRevision,
-                        TeamMember: lease.TeamMemberId, Mode: lease.ModelMode), lease.Prompt)
+                        TeamMember: lease.TeamMemberId, Mode: lease.ModelMode, DecisionId: decisionId,
+                        Decider: lease.TeamMemberId), lease.Prompt)
                 : null;
             return Results.Ok(lease with { UsageGrant = usageGrant });
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim);
@@ -194,11 +199,18 @@ public static class TeamMemberEndpoints
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
 
         app.MapPost("/api/runner/team-members/complete", async (HttpContext context,
-            TeamMemberLeaseCompletion completion, TeamMemberOccurrenceService occurrences, CancellationToken ct) =>
+            TeamMemberLeaseCompletion completion, TeamMemberOccurrenceService occurrences, StudioDecisionStore decisions, CancellationToken ct) =>
         {
             if (context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal principal
                 && principal.RunnerId != completion.RunnerId) return Results.Unauthorized();
             var (accepted, error) = await occurrences.CompleteAsync(completion, DateTime.UtcNow, ct);
+            if (accepted && decisions.FindId(StudioDecisionWriter.Source("team-member-run", completion.WorkspaceId,
+                    completion.Key)) is { } decisionId)
+            {
+                var choice = completion.Success ? "completed" : "failed";
+                decisions.Append(decisionId, "completed", StudioDecisionWriter.Step("team-member-run", DateTime.UtcNow,
+                    choice, null, decisions.Read(decisionId)?.Places.TeamMemberIds.FirstOrDefault() ?? "Team member", "team-member"));
+            }
             await occurrences.PublishCompletionLifecycleAsync(completion, error, ct);
             return accepted ? Results.Ok(new { accepted = true })
                 : Results.Json(new { accepted = false, error }, statusCode:

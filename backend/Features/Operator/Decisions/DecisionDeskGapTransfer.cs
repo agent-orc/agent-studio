@@ -134,7 +134,7 @@ internal sealed class DecisionDeskGapTransfer(TaskScannerService scanner, TaskMu
     }
 
     internal IResult? Link(TaskInfo source, ProjectRecord project, DeskGapFinding finding, DeskGapRequest request,
-        string reason, Action<DeskGapReceipt> linked)
+        string reason, Action<DeskGapReceipt> linked, string? decisionId = null)
     {
         using var lane = lanes.TryAcquireStrict(source.WatchPath);
         if (lane is null || !Directory.Exists(source.FolderPath)) return Conflict("The source card is moving. Retry the decision.");
@@ -177,7 +177,10 @@ internal sealed class DecisionDeskGapTransfer(TaskScannerService scanner, TaskMu
         {
             var brief = Brief(sourceKey, finding, obligation);
             var createdId = mutations.CreateReviewGapFollowUp(brief.Apply(TaskReviewEvidenceEndpoints.FollowupRequest(source,
-                obligation.TargetTitle, brief.Prompt, Preparation) with { Id = obligation.TargetId, CreationSource = CreationSource }));
+                obligation.TargetTitle, brief.Prompt, Preparation) with
+                {
+                    Id = obligation.TargetId, CreationSource = CreationSource, TriggeredBy = decisionId,
+                }));
             if (createdId is not null)
                 target = ResolveTarget(source, project, createdId, allowSettled: true, recover: true);
         }

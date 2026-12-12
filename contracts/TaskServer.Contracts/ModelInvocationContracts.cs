@@ -6,7 +6,9 @@ namespace AgentStudio.TaskServer.Contracts;
 public sealed record ModelInvocationContext(
     string Kind, string? Workspace, string? Project, string? Task, string Correlation,
     string? Actor = null, string? ManifestId = null, string? ManifestRevision = null,
-    string? TeamMember = null, string? Mode = null, string? SelectionId = null);
+    string? TeamMember = null, string? Mode = null, string? SelectionId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DecisionId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Decider = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ModelInvocationUsage(

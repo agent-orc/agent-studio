@@ -3591,7 +3591,8 @@ public class ProjectRunner
                     }
                     using var modelAttribution = ModelInvocationPublisher.Attribute(new(
                         TaskModes.IsReadOnly(info.Mode) ? "research" : "coding", null, info.ProjectName, jobId,
-                        Guid.NewGuid().ToString("N"), plan.TriggerMetadata.TriggeredBy,
+                        consumedIntent?.IntentId ?? ModelInvocationPublisher.Current?.Correlation ?? Guid.NewGuid().ToString("N"),
+                        plan.TriggerMetadata.TriggeredBy,
                         plan.PromptTemplate, plan.PromptTemplate is { } template ? _prompts.TryGetEffectiveVersion(template) : null,
                         SelectionId: admissionPlan.SelectionEventId));
                     startResult = await cli.StartAsync(
@@ -4981,8 +4982,11 @@ public class ProjectRunner
                 "[orchestrator] auto-deciding for {JobId} on model {Model} (session={SessionId})",
                 jobId, modelToUse, session?.SessionId ?? "<one-shot>");
 
+            var correlation = Guid.NewGuid().ToString("N");
+            var decisionId = _orchestratorLog.OpenModelDecision(info, correlation, outcome.Summary ?? "How should the card continue?");
             using var attribution = ModelInvocationPublisher.Attribute(new("orchestrator-decision", null,
-                info.ProjectName, jobId, Guid.NewGuid().ToString("N"), Mode: "live"));
+                info.ProjectName, jobId, correlation, Mode: "live", DecisionId: decisionId,
+                Decider: decisionId is null ? null : "orchestrator"));
             OrchestratorDecisionResult result;
             if (session != null && !string.IsNullOrWhiteSpace(session.SessionId))
             {
@@ -5032,6 +5036,7 @@ public class ProjectRunner
                     now: DateTime.UtcNow);
 
                 var why = result.ErrorMessage ?? "the orchestrator chose to defer this decision";
+                _orchestratorLog.SettleModelDecision(decisionId, "defer", why);
                 _chatLog.Append(info, OrchestratorMessageKind.Decision,
                     $"[orchestrator] Declined to auto-decide on agent's NEEDS_INPUT: {why}. Leaving the question for you.");
                 _orchestratorLog.Append(info.WatchPath, new OrchestratorLogEntry
@@ -5056,6 +5061,8 @@ public class ProjectRunner
             // the existing happy path - feed it back as a Continue. BLOCK
             // is the silent deferral preserved as a last resort.
             var parsed = OrchestratorReplyParser.Parse(result.ReplyText);
+            _orchestratorLog.SettleModelDecision(decisionId, parsed.Kind.ToString(),
+                parsed.ParseWarning ?? Truncate(parsed.ReplyText ?? "", 500));
 
             if (parsed.Kind == OrchestratorReplyKind.Block)
             {
@@ -5107,6 +5114,7 @@ public class ProjectRunner
                 _orchestratorLog.Append(info.WatchPath, new OrchestratorLogEntry
                 {
                     Kind = OrchestratorLogKinds.Decision,
+                    DecisionId = decisionId,
                     Topic = "agent-needs-input",
                     JobId = jobId,
                     Summary = $"Steered for \"{info.Title}\" (loop {nextLoopSteer.IterationCount}/{_stuckLoopBudget.MaxIterations}): {Truncate(parsed.Need ?? "", 140)}",
@@ -5168,6 +5176,7 @@ public class ProjectRunner
             _orchestratorLog.Append(info.WatchPath, new OrchestratorLogEntry
             {
                 Kind = OrchestratorLogKinds.Decision,
+                DecisionId = decisionId,
                 Topic = "agent-needs-input",
                 JobId = jobId,
                 Summary = $"Auto-decided for \"{info.Title}\" (loop {nextLoop.IterationCount}/{_stuckLoopBudget.MaxIterations}): {Truncate(reply, 140)}",
@@ -5211,6 +5220,11 @@ public class ProjectRunner
             // existing path (RunPlanner picks Resume vs Recovery based on
             // captured session id), so this is structurally identical to
             // the user typing the same reply in the chat.
+            var roundId = decisionId is null ? null : Guid.NewGuid().ToString("N");
+            if (roundId is not null && !_mutations.RecordDecisionRound(info.FolderPath, decisionId!, roundId, roundId))
+                throw new IOException("Could not save the continue round's decision link.");
+            using var continuationAttribution = roundId is null ? null : ModelInvocationPublisher.Attribute(new(
+                TaskModes.IsReadOnly(info.Mode) ? "research" : "coding", null, info.ProjectName, jobId, roundId));
             var continuation = await RunCliAsync(jobId, RunIntent.UserContinue, reply, reissueAttempt: 0,
                                                  mode: ContinueModes.Continue, CancellationToken.None,
                                                  new RunTriggerMetadata(
@@ -5227,7 +5241,7 @@ public class ProjectRunner
                     jobId, ContinueModes.Continue, reply,
                     reason: "loop-continuation-slot-wait",
                     activeJobId: continuation.Rejection.BusyJobId,
-                    watchPath: Entry.Path);
+                    watchPath: Entry.Path, intentId: roundId, decisionId: decisionId);
                 _logger.LogInformation(
                     "loop-continuation-queued project={Project} job={JobId} busyJob={BusyJob} occupied={Occupied}/{Max}",
                     ProjectName, jobId, continuation.Rejection.BusyJobId, _activeRuns.Count, SlotMax());

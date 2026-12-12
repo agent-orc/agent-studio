@@ -135,14 +135,22 @@ public sealed class BriefCheckService(
                 return new BriefCheckRecord
                 {
                     Status = BriefCheckStatuses.Running,
-                    DecisionId = current.DecisionId,
+                    DecisionId = current.DecisionId ?? decisionRecords.Open(
+                        $"brief-check:{card.TaskKey}:{current.UpdatedAt.Ticks}", card.ProjectName,
+                        $"Should {card.Key ?? card.Id} run after brief check?", Now, card.Key ?? card.Id,
+                        options: BriefCheckOptions),
                     Hash = BriefCheckGate.Hash(summary, brief),
                     UpdatedAt = Now,
                 };
             });
             if (running is null) return;
             var input = new BriefCheckInput(card.ProjectName, summary, brief ?? "",
-                card.Key ?? card.Id, card.CliType, card.Mode, Folder(card), card.WatchPath);
+                card.Key ?? card.Id, card.CliType, card.Mode, Folder(card), card.WatchPath)
+            {
+                DecisionId = running.DecisionId,
+                Decider = "brief-check",
+                TaskId = card.Id,
+            };
             var stewardship = steward?.Start(input, ct);
             var outcome = await runner.CheckAsync(input, ct).ConfigureAwait(false);
             var guide = outcome;
@@ -504,6 +512,12 @@ public sealed class BriefCheckService(
         return next;
     }
 
+    private static readonly StudioDecisionOption[] BriefCheckOptions =
+    [
+        new("pass", "Pass"), new("findings", "Hold for findings"), new("released", "Run anyway"),
+        new("skipped", "Skip brief check"), new("unavailable", "Proceed without a verdict"),
+    ];
+
     private bool RecordDecision(TaskInfo card, BriefCheckRecord? previous, BriefCheckRecord next,
         BriefCheckOutcome? guide, BriefCheckOutcome? stewardOutcome, string? deciderKind, Func<string, bool> link)
     {
@@ -532,10 +546,9 @@ public sealed class BriefCheckService(
         var step = new StudioDecisionStep(next.ActorAction ?? next.Status, time,
             open ? StudioDecisionStatuses.Open : StudioDecisionStatuses.Decided, next.Status, reasons, people);
         if (next.DecisionId is { } id)
-            return decisionRecords.Append(id, operation, step, link);
+            return decisionRecords.Append(id, operation, step, link, teamMembers: stewardIds);
         return decisionRecords.Create(operation, card.ProjectName, $"Should {cardKey} run after brief check?",
-            [new("pass", "Pass"), new("findings", "Hold for findings"), new("released", "Run anyway"),
-                new("skipped", "Skip brief check"), new("unavailable", "Proceed without a verdict")],
+            BriefCheckOptions,
             new StudioDecisionPlaces { CardKeys = [cardKey], TeamMemberIds = stewardIds }, step, link) is not null;
     }
 

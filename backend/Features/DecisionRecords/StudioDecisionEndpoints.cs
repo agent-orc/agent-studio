@@ -27,6 +27,15 @@ internal static class StudioDecisionEndpoints
                 .Select(record => new { record.Id, record.Question }));
         }).RequirePermission(IamPermissions.ProjectRead);
 
+        records.MapGet("/{id}/cost", async (string id, HttpContext context, StudioDecisionStore store,
+            ProjectRegistry projects, StudioDecisionCostService costs, CancellationToken ct) =>
+        {
+            if (store.Read(id) is not { } record || !CanRead(context, record, projects))
+                return Results.NotFound();
+            var cost = await costs.ReadAsync(record, project => CanReadProject(context, project, projects), ct);
+            return cost is null ? Results.StatusCode(StatusCodes.Status503ServiceUnavailable) : Results.Ok(cost);
+        }).RequirePermission(IamPermissions.ProjectRead);
+
         records.MapGet("/{id}", (string id, HttpContext context, StudioDecisionStore store, ProjectRegistry projects) =>
             store.Read(id) is { } record && CanRead(context, record, projects)
                 ? Results.Ok(record) : Results.NotFound())
@@ -39,6 +48,14 @@ internal static class StudioDecisionEndpoints
                 ? Results.BadRequest(new { error = "invalid-decision-place" })
                 : Results.Ok(store.List(place, key, entryId, project).Where(record => CanRead(context, record, projects))))
             .RequirePermission(IamPermissions.ProjectRead);
+    }
+
+    internal static string? ResolveTrigger(HttpContext context, string? id)
+    {
+        if (id is null) return null;
+        var store = context.RequestServices.GetRequiredService<StudioDecisionStore>();
+        var projects = context.RequestServices.GetRequiredService<ProjectRegistry>();
+        return store.Read(id) is { } record && CanRead(context, record, projects) ? record.Id : null;
     }
 
     private static bool CanRead(HttpContext context, StudioDecisionRecord record, ProjectRegistry projects)

@@ -70,7 +70,8 @@ public static class HumanReviewDecisionEndpoints
 
     internal static async Task<IResult> SendBackAsync(string jobId, string? watchPath, string? note,
         HttpContext context, CancellationToken ct, Func<TaskInfo, Task<IResult?>>? beforeContinue = null,
-        string? operationId = null, Func<TaskInfo, HumanReviewDecisionResponse, Task>? afterContinue = null)
+        string? operationId = null, Func<TaskInfo, HumanReviewDecisionResponse, Task>? afterContinue = null,
+        Func<string?>? triggeringDecision = null)
     {
         note = note?.Trim();
         if (string.IsNullOrEmpty(note))
@@ -99,7 +100,7 @@ public static class HumanReviewDecisionEndpoints
                 queued = await services.GetRequiredService<TaskRunnerService>().ContinueJobAsync(jobId,
                     FollowUpPrompt(reviewer.Name, note), watchPath, mode: ContinueModes.Continue,
                     author: reviewer.TimelineActor, ct: ct, reason: SendBackReason, triggeredBy: reviewer.Id,
-                    operationId: operationId);
+                    operationId: operationId, decisionId: triggeringDecision?.Invoke());
             }
             catch (TaskOperationException ex)
             {

@@ -113,7 +113,8 @@ public sealed class CardStewardCheck(
         try
         {
             var prompt = RenderPrompt(prompts, activation, input, memory, groundDecisions, rules);
-            outcome = await runner.CheckStewardAsync(input, prompt, sources, activation.Descriptor.Model.Thinking, scope, ct).ConfigureAwait(false);
+            outcome = await runner.CheckStewardAsync(input with { Decider = instance }, prompt, sources,
+                activation.Descriptor.Model.Thinking, scope, ct).ConfigureAwait(false);
             if (outcome.Status == BriefCheckStatuses.Unavailable)
             {
                 logger.LogWarning("Card steward unavailable for {Card}: {Reason} {Detail}",

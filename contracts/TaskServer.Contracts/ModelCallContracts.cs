@@ -125,14 +125,15 @@ public sealed record CodexCallSource(
 [JsonConverter(typeof(JsonStringEnumConverter<ModelCallCause>))]
 public enum ModelCallCause
 {
-    Unknown, Initial, BlockingFinding, Concern, MergeConflict, OperatorInstruction, TechnicalRetry,
+    Unknown, Initial, BlockingFinding, Concern, MergeConflict, OperatorInstruction, TechnicalRetry, DecisionMaking,
 }
 
 public sealed record ModelCallTrigger(
     ModelCallCause Cause, string? DecisionId = null, string? ReviewAttemptId = null,
     string? ReviewSubjectId = null, IReadOnlyList<string>? FindingIds = null,
     string? PrimaryFindingId = null, long? Round = null, string? DeliverySha = null,
-    string? ParentRunId = null)
+    string? ParentRunId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Decider = null)
 {
     // A sole linked finding owns the round. Multiple findings share it unless
     // the dispatch explicitly names a primary. An unknown ID stays unattributed.

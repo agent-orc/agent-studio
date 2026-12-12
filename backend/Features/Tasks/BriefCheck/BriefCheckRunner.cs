@@ -17,7 +17,12 @@ public sealed record BriefCheckInput(
     string? CliType = null,
     string? Mode = null,
     string? JobFolderPath = null,
-    string? WatchPath = null);
+    string? WatchPath = null)
+{
+    internal string? DecisionId { get; init; }
+    internal string? Decider { get; init; }
+    internal string? TaskId { get; init; }
+}
 
 /// <summary>The result of one brief check call. <see cref="Status"/> is pass, findings or unavailable.</summary>
 public sealed record BriefCheckOutcome(
@@ -119,6 +124,11 @@ public sealed class BriefCheckRunner(
         var workingDirectory = Directory.CreateTempSubdirectory("brief-check-").FullName;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(Timeout);
+        using var attribution = input.DecisionId is null ? null : ModelInvocationPublisher.Attribute(
+            new(stewardPrompt is null ? "orchestrator-decision" : "team-member", workspace, input.Project,
+                input.TaskId ?? input.CardKey, Guid.NewGuid().ToString("N"), ManifestId: step,
+                TeamMember: stewardPrompt is null ? null : input.Decider, DecisionId: input.DecisionId,
+                Decider: input.Decider));
         CliOneShotResult? result = null;
         try
         {

@@ -252,7 +252,8 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
                     await HumanReviewDecisionEndpoints.AcceptAsync(receipt.Intent.SubjectKey,
                     project.StorageLocation, submission.Reason, context, applying, Begin, receipt.Id),
                 DecisionDeskActionEndpoints.SendBack => await HumanReviewDecisionEndpoints.SendBackAsync(receipt.Intent.SubjectKey,
-                    project.StorageLocation, submission.Instruction, context, applying, Begin, receipt.Id, RecordSendBack),
+                    project.StorageLocation, submission.Instruction, context, applying, Begin, receipt.Id, RecordSendBack,
+                    () => accepted.DecisionId),
                 _ => await TaskCrudEndpoints.MoveOperatorWithRunIntentAsync(receipt.Intent.SubjectKey, project.StorageLocation,
                     new MoveJobRequest { TargetState = TaskStates.Completed, OperatorOverride = true, Reason = submission.Reason },
                     context, transitions, scanner, leases, authority, timeline, isolation, applying,
@@ -319,7 +320,7 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
                 receipt = receipt with { Gap = link };
                 onRecorded(receipt);
                 store.Save(receipt);
-            }) is { } linkRefusal) return linkRefusal;
+            }, receipt.DecisionId) is { } linkRefusal) return linkRefusal;
 
         // The link is a durable effect before the parent starts moving. Read
         // the same evidence again after it and let the usual completion owner

@@ -161,7 +161,7 @@ public sealed class BatchPlanLoop(IEnumerable<IBatchAdvisorModel> advisors, Time
                 $"engine advisor credential for '{request.CliType}' is not configured");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(request.TimeoutSeconds));
-        using var capture = publisher?.Capture(run, advisor.CliType, model);
+        using var capture = publisher?.Capture(run, advisor.CliType, model, request.DecisionId);
         try
         {
             var prompt = request.Prompt.Replace(BatchPlanDecisionPolicy.EngineInputMarker,

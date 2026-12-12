@@ -47,6 +47,8 @@ internal sealed partial class ModelCallStore
             IsReference(context.Correlation) && OptionalRef(context.Workspace) && OptionalRef(context.Project) &&
             OptionalRef(context.Task) && OptionalRef(context.Actor) && OptionalRef(context.ManifestId) &&
             OptionalRef(context.ManifestRevision) && OptionalRef(context.TeamMember) && OptionalRef(context.SelectionId) &&
+            OptionalRef(context.DecisionId) && OptionalRef(context.Decider) &&
+            (context.Decider is null || context.DecisionId is not null) &&
             context.Mode is null or "live" or "shadow";
     }
 
@@ -88,7 +90,9 @@ internal sealed partial class ModelCallStore
 
         var source = new OneShotCallSource(delivery.Id, delivery.Runner, delivery.Host, delivery.Cli,
             delivery.Model ?? "unknown", delivery.Thinking, TeamMemberDataNames.LegacyToken(context.Kind), null, context.Actor ?? principal,
-            delivery.PromptHash ?? "", null, null, usage.Outcome, Invocation: context, Truncated: usage.Truncated);
+            delivery.PromptHash ?? "", null, null, usage.Outcome, Invocation: context, Truncated: usage.Truncated,
+            DecisionTrigger: context.DecisionId is null ? null
+                : new(ModelCallCause.DecisionMaking, context.DecisionId, Decider: context.Decider));
         var authority = new OneShotCallAuthority(workspace ?? "", project?.ProjectId ?? "", task?.TaskId,
             task?.TaskKey, 0, long.MaxValue, source);
         return await IngestOneShotAsync(authority, envelope, ct, usage.ReceiptGranularity);

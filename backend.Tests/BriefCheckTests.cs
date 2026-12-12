@@ -303,6 +303,8 @@ public sealed partial class BriefCheckTests : IDisposable
         var hold = Assert.Single(h.Records.List("card", heldCard.Key ?? heldCard.Id));
         Assert.Equal(heldCard.BriefCheck!.DecisionId, hold.Id);
         Assert.Equal("open", hold.Status);
+        Assert.Equal("model-requested", hold.Timeline[0].Kind);
+        Assert.Equal(hold.Id, h.Model.DecisionId);
         var check = Assert.Single(hold.Deciders);
         Assert.Equal("findings", check.Verdict);
         Assert.Equal(heldCard.BriefCheck.Hash, Assert.Single(check.ReadSources!, source => source.Ref == "card").Revision);
@@ -318,7 +320,7 @@ public sealed partial class BriefCheckTests : IDisposable
         Assert.Equal(("human:owner", "The concept is attached as a file."), (card.BriefCheck.Actor, card.BriefCheck.ActorReason));
         Assert.Equal(2, card.BriefCheck.Findings.Count);
         var decision = Assert.Single(h.Records.List("card", card.Key ?? card.Id));
-        Assert.Equal((hold.Id, hold.Id, "decided", 2),
+        Assert.Equal((hold.Id, hold.Id, "decided", 3),
             (decision.Id, card.BriefCheck.DecisionId, decision.Status, decision.Timeline.Count));
         Assert.Equal(["engine", "owner"], decision.Deciders.Select(decider => decider.Kind));
         Assert.False(BriefCheckGate.Holds(card));
@@ -356,7 +358,7 @@ public sealed partial class BriefCheckTests : IDisposable
         var card = h.Card(id);
         Assert.Equal(decisionId, card.BriefCheck!.DecisionId);
         var decision = Assert.Single(h.Records.List("card", card.Key ?? card.Id));
-        Assert.Equal((decisionId, "decided", 2), (decision.Id, decision.Status, decision.Timeline.Count));
+        Assert.Equal((decisionId, "decided", 3), (decision.Id, decision.Status, decision.Timeline.Count));
         Assert.Equal(skip ? "skipped" : "pass", decision.Choice);
     }
 
@@ -670,11 +672,13 @@ public sealed partial class BriefCheckTests : IDisposable
         public string Reply { get; set; } = reply;
         public int Calls;
         public CliOneShotRequest? Last;
+        public string? DecisionId;
 
         public async Task<CliOneShotResult> RunAsync(CliOneShotRequest request, CancellationToken ct = default)
         {
             Interlocked.Increment(ref Calls);
             Last = request;
+            DecisionId = ModelInvocationPublisher.Current?.DecisionId;
             switch (Reply)
             {
                 case "timeout":

@@ -320,6 +320,8 @@ public record BatchMoveItemResult
 
 public record CreateTaskRequest
 {
+    public string? TriggeredBy { get; init; }
+
     // One-version compatibility for clients that still send removed fields.
     [System.Text.Json.Serialization.JsonExtensionData]
     public Dictionary<string, System.Text.Json.JsonElement>? CompatibilityFields { get; init; }

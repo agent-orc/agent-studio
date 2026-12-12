@@ -1,5 +1,6 @@
 
 
+using AgentStudio.DecisionRecords;
 using AgentStudio.TaskServer.Contracts;
 using static AgentStudio.Tasks.TaskEndpointHelpers;
 
@@ -186,6 +187,12 @@ public static class TaskRunnerEndpoints
 
             var mode = ContinueModes.Normalize(req.Mode);
             var prior = scanner.FindJob(jobId, watchPath);
+            string? decisionId = null;
+            if (req.TriggeredBy is { } triggeredBy)
+            {
+                decisionId = StudioDecisionEndpoints.ResolveTrigger(context, triggeredBy);
+                if (decisionId is null) return Results.NotFound(new { error = "decision-not-found" });
+            }
             // AGT-3483: no continue, steer or extend round for a member of a
             // batch under isolation; eject stays allowed.
             if (prior is not null && isolation.Find(prior) is { } isolating)
@@ -206,7 +213,7 @@ public static class TaskRunnerEndpoints
                 {
                     resp = await runner.ContinueJobAsync(jobId, req.Prompt, watchPath, req.Model, req.CliType,
                         req.ThinkingLevel, mode, req.ModeOverride, author: TimelineActors.Human(caller), ct: ct,
-                        reason: req.Reason, triggeredBy: caller, baseRef: req.BaseRef);
+                        reason: req.Reason, triggeredBy: caller, baseRef: req.BaseRef, decisionId: decisionId);
                 }
                 finally
                 {

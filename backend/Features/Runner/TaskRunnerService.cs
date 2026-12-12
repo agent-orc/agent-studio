@@ -790,7 +790,7 @@ public class TaskRunnerService : BackgroundService
     /// continuation they asked for instead of a 400 - at the cost of conversation
     /// memory that wasn't already on disk.
     /// </summary>
-    public async Task<ContinueJobResponse> ContinueJobAsync(string jobId, string followupPrompt, string? watchPath = null, string? modelOverride = null, string? cliTypeOverride = null, string? thinkingLevelOverride = null, string? mode = null, string? modeOverride = null, string? author = null, CancellationToken ct = default, string? reason = null, string? triggeredBy = null, string? baseRef = null, string? operationId = null)
+    public async Task<ContinueJobResponse> ContinueJobAsync(string jobId, string followupPrompt, string? watchPath = null, string? modelOverride = null, string? cliTypeOverride = null, string? thinkingLevelOverride = null, string? mode = null, string? modeOverride = null, string? author = null, CancellationToken ct = default, string? reason = null, string? triggeredBy = null, string? baseRef = null, string? operationId = null, string? decisionId = null)
     {
         _executionAdmission?.Demand(ExecutionAdmissionPath.Continue);
         var info = _scanner.FindJob(jobId, watchPath);
@@ -856,6 +856,7 @@ public class TaskRunnerService : BackgroundService
             followupPrompt = followupPrompt.TrimEnd() + "\n\n" + ReviewFixRoundBase.PromptSentence(true);
 
         followupPrompt = DeliveryFailureEvidence.Append(info.FolderPath, followupPrompt);
+        var roundId = decisionId is null ? null : operationId ?? Guid.NewGuid().ToString("N");
         var queuedForPickup = admission.Action == FollowUpAdmissionAction.Queue;
         await RecordUserFollowUpAsync(info, jobId, followupPrompt, normalizedMode, watchPath,
             appendToBrief: !(queuedForPickup && liveRun), ct);
@@ -873,13 +874,14 @@ public class TaskRunnerService : BackgroundService
         {
             if (fixRoundBase is not null)
                 return QueueFixRoundFollowUp(info, jobId, watchPath, normalizedMode, followupPrompt, admission,
-                    author, triggerMetadata, fixRoundBase, operationId);
+                    author, triggerMetadata, fixRoundBase, operationId, decisionId, roundId);
             if (roundBase is { Action: ContinueRoundBaseAction.Use, Base: { } chosen })
                 return QueueFollowUpWithBase(info, jobId, watchPath, normalizedMode, followupPrompt, admission,
                     author, triggerMetadata, chosen, roundBase.Source!,
                     folder => ContinueRoundBasePolicy.RecordOnTimeline(_timeline, folder, chosen,
-                        roundBase.Source!, normalizedMode, author, _time.GetUtcNow().UtcDateTime), operationId, replacedBase);
-            var queued = QueueFollowUp(info, jobId, watchPath, normalizedMode, followupPrompt, admission, author, triggerMetadata, operationId);
+                        roundBase.Source!, normalizedMode, author, _time.GetUtcNow().UtcDateTime), operationId, replacedBase, decisionId, roundId);
+            var queued = QueueFollowUp(info, jobId, watchPath, normalizedMode, followupPrompt, admission, author,
+                triggerMetadata, operationId, decisionId: decisionId, roundId: roundId);
             return roundBase is { Action: ContinueRoundBaseAction.Keep, Base: { } kept }
                 ? queued with { Base = BaseInfo(kept, roundBase.Source!) }
                 : queued;
@@ -889,13 +891,19 @@ public class TaskRunnerService : BackgroundService
         if (!cli.IsAvailable()) throw new TaskOperationException($"{cli.CliType} CLI is not installed or not on PATH", 400);
 
         var startedFrom = info.State;
+        if (decisionId is not null && roundId is not null &&
+            !_mutations.RecordDecisionRound(info.FolderPath, decisionId, roundId, roundId, author))
+            throw new TaskOperationException("Could not save the continue round's decision link.", 500);
+        using var attribution = roundId is null ? null : ModelInvocationPublisher.Attribute(new(
+            TaskModes.IsReadOnly(info.Mode) ? "research" : "coding", null, info.ProjectName, info.Id, roundId));
         var outcome = await runner.ContinueJobAsync(
             jobId,
             followupPrompt,
             normalizedMode,
             ct,
             triggerMetadata);
-        var response = ShapeOutcome(outcome, info, jobId, watchPath, normalizedMode, followupPrompt, author, triggerMetadata);
+        var response = ShapeOutcome(outcome, info, jobId, watchPath, normalizedMode, followupPrompt, author,
+            triggerMetadata, decisionId, roundId);
         return await ConfirmStartedRunAsync(response, info, jobId, watchPath, startedFrom, ct);
     }
 
@@ -989,7 +997,7 @@ public class TaskRunnerService : BackgroundService
         string mode,
         string prompt,
         string? author = null,
-        RunTriggerMetadata? triggerMetadata = null)
+        RunTriggerMetadata? triggerMetadata = null, string? decisionId = null, string? roundId = null)
     {
         if (outcome.Execution != null)
         {
@@ -1010,7 +1018,7 @@ public class TaskRunnerService : BackgroundService
                 activeJobId: rej.BusyJobId,
                 watchPath: watchPath,
                 author: author,
-                triggerMetadata: triggerMetadata);
+                triggerMetadata: triggerMetadata, decisionId: decisionId, intentId: roundId);
             if (savedIntent is null)
                 throw new TaskOperationException("Could not save the follow-up intent.", 500);
 
@@ -1212,11 +1220,12 @@ public class TaskRunnerService : BackgroundService
         string? author,
         RunTriggerMetadata? triggerMetadata,
         ContinuationBaseRecord fixRoundBase,
-        string? operationId = null)
+        string? operationId = null, string? decisionId = null, string? roundId = null)
         => QueueFollowUpWithBase(info, jobId, watchPath, mode, prompt, decision, author, triggerMetadata,
             fixRoundBase, ContinueRoundBaseSources.ReviewFixRound,
             folder => ReviewFixRoundBase.RecordOnTimeline(_timeline, folder,
-                fixRoundBase, ReviewFixRoundBase.SourceOperatorContinue, _time.GetUtcNow().UtcDateTime), operationId);
+                fixRoundBase, ReviewFixRoundBase.SourceOperatorContinue, _time.GetUtcNow().UtcDateTime), operationId,
+            decisionId: decisionId, roundId: roundId);
 
     /// <summary>
     /// Queues a round with its base written in the card folder first, so the
@@ -1236,7 +1245,7 @@ public class TaskRunnerService : BackgroundService
         string source,
         Action<string> recordOnTimeline,
         string? operationId = null,
-        ContinuationBaseRecord? replacedBase = null)
+        ContinuationBaseRecord? replacedBase = null, string? decisionId = null, string? roundId = null)
     {
         var saved = replacedBase is null
             ? ContinuationBaseStore.Save(info.FolderPath, continuationBase)
@@ -1247,7 +1256,8 @@ public class TaskRunnerService : BackgroundService
         ContinueJobResponse response;
         try
         {
-            response = QueueFollowUp(info, jobId, watchPath, mode, prompt, decision, author, triggerMetadata, operationId);
+            response = QueueFollowUp(info, jobId, watchPath, mode, prompt, decision, author, triggerMetadata, operationId,
+                decisionId: decisionId, roundId: roundId);
         }
         catch
         {
@@ -1279,7 +1289,7 @@ public class TaskRunnerService : BackgroundService
         FollowUpAdmissionDecision decision,
         string? author = null,
         RunTriggerMetadata? triggerMetadata = null,
-        string? operationId = null, Action? beforePromote = null)
+        string? operationId = null, Action? beforePromote = null, string? decisionId = null, string? roundId = null)
     {
         var reason = decision.QueueReason ?? FollowUpQueueReasons.LaneNotRunnable;
         var hasPrompt = !string.IsNullOrWhiteSpace(prompt);
@@ -1291,7 +1301,8 @@ public class TaskRunnerService : BackgroundService
                 activeJobId: null,
                 watchPath: watchPath,
                 author: author,
-                triggerMetadata: triggerMetadata, intentId: operationId, protectExisting: beforePromote is not null);
+                triggerMetadata: triggerMetadata, intentId: roundId ?? operationId, protectExisting: beforePromote is not null,
+                decisionId: decisionId);
             if (savedIntent is null)
                 throw new TaskOperationException("Could not save the follow-up intent.", 500);
         }
