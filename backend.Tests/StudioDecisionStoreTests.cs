@@ -1,3 +1,4 @@
+using AgentStudio.Runner;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -68,6 +69,54 @@ public sealed class StudioDecisionStoreTests : IDisposable
         Assert.Equal(2, endpoints.Length);
         Assert.All(endpoints, endpoint => Assert.Equal(IamPermissions.ProjectRead,
             endpoint.Metadata.GetMetadata<RequiredPermissionMetadata>()?.Permission));
+    }
+
+    [Fact]
+    public async Task Dossier_query_matches_repository_path_and_existing_entry_id()
+    {
+        using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, settings) => settings.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["TaskRepository"] = _root, ["Security:Profile"] = "local" })));
+        using var client = factory.CreateClient();
+        var store = factory.Services.GetRequiredService<StudioDecisionStore>();
+        const string path = "docs/release/index.html";
+        var choice = store.Create("dossier-choice", "AGT", "Choose the release target", [],
+            StudioDecisionWriter.DossierPlace(path, "D1", "decision"), Step());
+        var gate = store.Create("dossier-gate", "AGT", "Confirm the release gate", [],
+            StudioDecisionWriter.DossierPlace(path, "confirm-1", "gate"), Step());
+        store.Create("other-project", "OTHER", "Another Dossier", [],
+            StudioDecisionWriter.DossierPlace(path, "D1", "decision"), Step());
+
+        async Task<StudioDecisionRecord[]> Read(string entry) =>
+            (await client.GetFromJsonAsync<StudioDecisionRecord[]>("/api/decision-records?place=dossier&key="
+                + Uri.EscapeDataString(path) + "&project=AGT&entryId=" + entry))!;
+        Assert.Equal(choice, Assert.Single(await Read("D1")).Id);
+        Assert.Equal(gate, Assert.Single(await Read("confirm-1")).Id);
+        Assert.Empty(await Read("D2"));
+    }
+
+    [Fact]
+    public void Orchestrator_journal_writes_one_record_for_a_replayed_decision_receipt()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build();
+        var projects = new ProjectRegistry(config, Microsoft.Extensions.Logging.Abstractions.NullLogger<ProjectRegistry>.Instance);
+        var store = new StudioDecisionStore(config, projects);
+        var path = Path.Combine(_root, "project");
+        var log = new OrchestratorLog(Microsoft.Extensions.Logging.Abstractions.NullLogger<OrchestratorLog>.Instance,
+            config, decisions: store);
+        var decision = new OrchestratorLogEntry
+        {
+            Kind = OrchestratorLogKinds.Decision, ReceiptId = "review-1", JobId = "AGT-1",
+            Summary = "Reopen the review", Reasoning = "Evidence changed.",
+        };
+        bool SameReceipt(OrchestratorLogEntry entry) => entry.ReceiptId == decision.ReceiptId;
+        Assert.True(log.Append(path, decision, SameReceipt));
+        Assert.True(log.Append(path, decision, SameReceipt));
+        var entry = Assert.Single(log.Read(path));
+        var record = Assert.Single(store.List("card", "AGT-1"));
+        Assert.Equal(record.Id, entry.DecisionId);
+        Assert.Equal(decision.Reasoning, record.Reasons);
     }
 
     [Fact]

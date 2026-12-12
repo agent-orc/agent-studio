@@ -79,6 +79,9 @@
           [readOnly]="readOnly() || doc.workingTreeModified" (changed)="refreshDecision()" />
     }
     <div class="workbench-viewer__content" [hidden]="(decisionFocus() || showingDecisions()) && !!doc.workbench.decisionEntries?.length">
+    @if (gateRecord(); as record) {
+      <app-decision-summary [record]="record" />
+    }
     @if (doc.cards) {
       <app-dossier-card-list [list]="doc.cards" />
     }

@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using AgentStudio.Tags;
 using AgentStudio.Cli;
 using AgentStudio.Prompts;
@@ -24,13 +25,13 @@ public sealed class TagMaintenanceTests : IDisposable
         Reason = "These handles are synonyms.", Evidence = ["card:one"],
     };
     private TagMaintenanceService Service(FakeWorkspace workspace, FakeSynthesis? synthesis = null,
-        TimeProvider? clock = null, Dictionary<string, string?>? settings = null)
+        TimeProvider? clock = null, Dictionary<string, string?>? settings = null, StudioDecisionStore? records = null)
     {
         settings ??= [];
         settings["TaskRepository"] = _root;
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         return new(workspace, synthesis ?? new(), new TagGoldenSetEvaluator(new FakeClassifier(), configuration),
-            configuration, clock);
+            configuration, clock, records);
     }
     public void Dispose() { if (Directory.Exists(_root)) Directory.Delete(_root, true); }
 
@@ -161,12 +162,21 @@ public sealed class TagMaintenanceTests : IDisposable
     [Fact]
     public async Task KeepIsDurableAndNeverWrites()
     {
-        var workspace = new FakeWorkspace(); var service = Service(workspace);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build();
+        var records = new StudioDecisionStore(config, new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance));
+        var workspace = new FakeWorkspace();
+        var service = Service(workspace, records: records);
         var run = await service.RunAsync("Project");
         var decision = await service.DecideAsync("Project", run!.Decisions.Single(), "keep", "operator");
         Assert.Equal("rejected", decision.Status);
         Assert.Empty(workspace.Writes);
         Assert.Equal("operator", Service(workspace).Read("Project").Audit.Single().Actor);
+        var reloaded = Assert.Single(Service(workspace).Read("Project").Decisions);
+        Assert.NotNull(reloaded.DecisionId);
+        var record = Assert.Single(records.List("card", decision.CardId));
+        Assert.Equal(reloaded.DecisionId, record.Id);
+        Assert.Equal("keep", record.Choice);
     }
 
     [Fact]

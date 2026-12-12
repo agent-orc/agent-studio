@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { setTheme } from '../helpers/theme';
+import { captureDecisionSurface, releaseDecision } from '../fixtures/decision-record';
 
 const resultDir = process.env.JOB_RESULTS_DIR || 'test-results/magazine';
 test.setTimeout(120_000);
@@ -152,6 +153,7 @@ async function setup(page: Page, edition = { revision: 1 }, path = '/',
     if (shown > currentRevision) return route.fulfill({ status: 404, json: { message: 'Unpublished title and body' } });
     return route.fulfill({ json: { ...articleSummary(scope, slug, shown), currentRevision, author: shown === 1 ? oldAuthor : author,
       ...(slug === securitySlug ? { sources: [{ kind: 'card', ref: shown === 1 ? 'AGT-2715' : 'AGT-3715' }] } : {}),
+      ...(slug === 'release-decision' ? { sources: [{ kind: 'decision', ref: releaseDecision.id }] } : {}),
       ...(slug === legacySlug ? {} : { items: editorialItems(slug, shown) }),
       body: slug === securitySlug
         ? '## Review scope\n\nThe review covered worker access and release approvals for the November reporting window.'
@@ -578,4 +580,27 @@ test('model usage issue keeps its cutoffs and evidence links visible across revi
       await page.screenshot({ path: join(resultDir, `model-usage-issue-${width}-${theme}.png`) });
     }
   }
+});
+
+test('a Magazine decision source renders and opens its decision record', async ({ page }, testInfo) => {
+  await page.route('**/api/decision-records/' + releaseDecision.id, route => route.fulfill({ json: releaseDecision }));
+  await setup(page, { revision: 1 }, '/#/magazine/installation/release-decision');
+  const sources = page.getByRole('region', { name: 'Article sources' });
+  const summary = sources.getByTestId('decision-summary');
+  const link = summary.getByRole('link', { name: releaseDecision.id });
+  await expect(summary).toContainText(releaseDecision.question);
+  await expect(link).toHaveAttribute('href', '#/decisions/' + releaseDecision.id);
+
+  for (const [width, height] of [[1280, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await expect(link).toBeVisible();
+      await captureDecisionSurface(sources, testInfo, `magazine-${width}-${theme}.png`);
+    }
+  }
+
+  await link.click();
+  await expect(page).toHaveURL(url => url.hash === '#/decisions/' + releaseDecision.id);
+  await expect(page.getByRole('heading', { name: releaseDecision.question })).toBeVisible();
 });

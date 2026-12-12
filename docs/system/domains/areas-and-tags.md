@@ -378,9 +378,14 @@ object with these fields:
 | Field | Schema |
 |---|---|
 | `runs[]` | `id`, `startedAt`, `status` (`running`, `reported`, or `failed`), `model`, `thinkingLevel`, `itemsReviewed`, `eligibleItems`, `textOffset`, `excerptLimit`, `globalUsage` (tag-id to count), `usageComplete`, `unreadable[]` (`project`, `kind` (`checkout`, `dossier`, `dossier-inventory`, `wiki`, or `wiki-inventory`), `id` (empty for a checkout or an inventory), `error`), `projectsWithoutCheckout[]`; these three are null when the run failed before the inventory capture finished; `retireProposalsSuppressed`, nullable `synthesisSkipped`, nullable `error`, `decisions[]` (decision ids), and `goldenSet` |
-| `decisions[]` | `id`, `cardId`, `proposal`, exact `changes[]` (`kind`, `project`, `id`, serialized `before`, serialized `after`), `status` (`pending`, `applying`, `partial`, `applied`, or `rejected`), and nullable `error` |
+| `decisions[]` | `id`, `cardId`, `proposal`, exact `changes[]` (`kind`, `project`, `id`, serialized `before`, serialized `after`), `status` (`pending`, `applying`, `partial`, `applied`, or `rejected`), nullable `error`, and the optional installation `decisionId` |
 | `itemsReviewedTotal` | Nullable rotation offset over eligible items, kept so that trimming `runs[]` does not reset the sample rotation |
 | `audit[]` | `at`, `decisionId`, `actor`, `outcome`, and `detail`; approval is written before mutations, every completed write is recorded, and partial/application outcomes are appended |
+
+An operator choice written through the maintenance decision route adds the
+[installation decision record](../contracts/decision-records.md) ID as
+`decisionId`. The report and decision response expose the same ID. The audit
+array's existing `decisionId` still refers to the maintenance report entry ID.
 
 Within a decision, `proposal` contains `kind`, `source`, `target`, `label`,
 `reason`, `evidence[]`, `area`, and `terms[]`; each term contains `term`,

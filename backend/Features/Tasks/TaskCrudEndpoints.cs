@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Diagnostics;
 
 using static AgentStudio.Tasks.TaskEndpointHelpers;
@@ -886,7 +887,7 @@ public static partial class TaskCrudEndpoints
             OlderBriefDeliveryDecisionRequest req, HttpContext context,
             TaskScannerService scanner, TaskTransitionService transitions,
             AttemptAuthorityService authority, TimelineLog timeline,
-            AgentStudio.Registry.ProjectRegistry projects, CancellationToken ct) =>
+            AgentStudio.Registry.ProjectRegistry projects, StudioDecisionStore decisions, CancellationToken ct) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             if (req.Decision is not ("accept" or "starting-point" or "discard"))
@@ -899,6 +900,12 @@ public static partial class TaskCrudEndpoints
                 var offer = OlderBriefDeliveryStore.Read(card.FolderPath);
                 if (offer is null || offer.Status != "pending")
                     return Results.Conflict(new { error = "No pending older-brief delivery is available." });
+                var actor = OperatorActor(context);
+                var target = req.Decision == "accept" ? TaskStates.AutoReview : TaskStates.Ready;
+                if (offer.PendingChoice is { } pending && pending != req.Decision)
+                    return Results.Conflict(new { error = "An older-brief choice is already being applied." });
+                if (offer.DecisionId is not null && offer.PendingChoice == req.Decision && card.State == target)
+                    return Complete(new MoveJobOutcome(MoveJobStatus.Success, NewFolderPath: card.FolderPath));
                 if (card.State != TaskStates.Escalated)
                     return Results.Conflict(new { error = "The card is no longer parked for an older-brief decision." });
                 // Remote claims and the attempts API use the public key when the card has one.
@@ -926,7 +933,24 @@ public static partial class TaskCrudEndpoints
                     && (string.IsNullOrWhiteSpace(startingRef) || string.IsNullOrWhiteSpace(startingSha)))
                     return Results.Conflict(new { error = "No published result or salvage ref is available as a starting point." });
 
-                var target = req.Decision == "accept" ? TaskStates.AutoReview : TaskStates.Ready;
+                if (offer is { DecisionId: null })
+                {
+                    var requested = new StudioDecisionStep("older-brief-delivery", DateTime.UtcNow, StudioDecisionStatuses.Open,
+                        null, null, []);
+                    var source = StudioDecisionWriter.Source("older-brief-delivery", offer.AttemptId);
+                    decisions.WriteChoice(source, card.ProjectName, $"Delivery for {card.Key ?? card.Id} used an older brief",
+                        card.Key ?? card.Id, requested, id =>
+                        {
+                            offer = offer with { DecisionId = id, PendingChoice = req.Decision };
+                            OlderBriefDeliveryStore.Write(card.FolderPath, offer);
+                            return true;
+                        });
+                }
+                else if (offer.PendingChoice is null)
+                {
+                    offer = offer with { PendingChoice = req.Decision };
+                    OlderBriefDeliveryStore.Write(card.FolderPath, offer);
+                }
                 var previousBase = req.Decision == "starting-point" ? ContinuationBaseStore.Read(card.FolderPath) : null;
                 var startingBase = req.Decision == "starting-point"
                     ? new ContinuationBaseRecord(startingRef!, startingSha!, "older-brief-starting-point",
@@ -941,7 +965,7 @@ public static partial class TaskCrudEndpoints
                 try
                 {
                     moved = await transitions.MoveAsync(card.Id, target, card.WatchPath, ct,
-                        cause: OperatorActor(context),
+                        cause: actor,
                         reason: $"Operator chose {req.Decision} for older-brief delivery {offer.AttemptId}.",
                         expectedSourceState: TaskStates.Escalated,
                         acceptOlderBriefDelivery: req.Decision == "accept"
@@ -960,21 +984,38 @@ public static partial class TaskCrudEndpoints
                                 previousBase, () => Directory.Exists(card.FolderPath));
                     }
                 }
-                if (moved.Status != MoveJobStatus.Success) return MoveResult(moved);
-                var folder = moved.NewFolderPath ?? scanner.FindJob(card.Id, card.WatchPath)?.FolderPath ?? card.FolderPath;
-                OlderBriefDeliveryStore.Write(folder, offer with
+                if (moved.Status != MoveJobStatus.Success)
                 {
-                    Status = req.Decision,
-                    DecidedAtUtc = DateTime.UtcNow,
-                });
-                timeline.Append(folder, TimelineEventKinds.OlderBriefDeliveryOffered,
-                    OperatorActor(context),
-                    $"Operator chose {req.Decision} for run {offer.AttemptId} delivered against an older brief.",
-                    offer.AttemptId,
-                    details: new Dictionary<string, string> { ["decision"] = req.Decision });
-                scanner.PublishCoreFromKnownFolder(folder);
-                scanner.InvalidateCache();
-                return MoveResult(moved);
+                    if (Directory.Exists(card.FolderPath))
+                        OlderBriefDeliveryStore.Write(card.FolderPath, offer with { PendingChoice = null });
+                    return MoveResult(moved);
+                }
+                return Complete(moved);
+
+                IResult Complete(MoveJobOutcome outcome)
+                {
+                    var folder = outcome.NewFolderPath ?? scanner.FindJob(card.Id, card.WatchPath)?.FolderPath ?? card.FolderPath;
+                    var at = DateTime.UtcNow;
+                    var step = StudioDecisionWriter.Step("older-brief-delivery", at, req.Decision, null,
+                        actor, StudioDecisionDecider.ActorKind(actor));
+                    decisions.Append(offer.DecisionId!, "settled", step, _ =>
+                    {
+                        OlderBriefDeliveryStore.Write(folder, offer with
+                        {
+                            Status = req.Decision,
+                            DecidedAtUtc = at,
+                            PendingChoice = null,
+                        });
+                        return true;
+                    });
+                    timeline.Append(folder, TimelineEventKinds.OlderBriefDeliveryOffered, actor,
+                        $"Operator chose {req.Decision} for run {offer.AttemptId} delivered against an older brief.",
+                        offer.AttemptId,
+                        details: new Dictionary<string, string> { ["decision"] = req.Decision, ["decisionId"] = offer.DecisionId! });
+                    scanner.PublishCoreFromKnownFolder(folder);
+                    scanner.InvalidateCache();
+                    return MoveResult(outcome);
+                }
             }
             finally { LeaseEndpoints.ClaimGate.Release(); }
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);

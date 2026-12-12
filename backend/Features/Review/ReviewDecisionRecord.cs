@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
@@ -49,6 +50,9 @@ public sealed record ReviewDecisionRecord(
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? AttemptEpoch { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
 }
 
 /// <summary>
@@ -85,16 +89,29 @@ public static class ReviewDecisionLog
         return Path.Combine(DecisionsDir(workspaceRoot), $"{project}.jsonl");
     }
 
-    public static void Append(string workspaceRoot, ReviewDecisionRecord record)
+    public static void Append(string workspaceRoot, ReviewDecisionRecord record, StudioDecisionStore? decisions = null)
     {
         if (record.Kind == ReviewDecisionKind.Escalate)
+            record = record with { Reason = HumanReviewEscalation.EnsureFormattedReason(record.Reason) };
+        if (decisions is null || record.DecisionId is not null)
         {
-            record = record with
-            {
-                Reason = HumanReviewEscalation.EnsureFormattedReason(record.Reason),
-            };
+            AppendEntry(workspaceRoot, record);
+            return;
         }
+        var choice = record.Kind.ToString();
+        var source = StudioDecisionWriter.Source("review", decisions.ProjectKey(record.Project), record.JobId,
+            record.AttemptChainId, record.GateId, record.CreatedAt.ToString("O"), choice);
+        var step = StudioDecisionWriter.Step("review", record.CreatedAt, choice, record.Reason, "Review orchestrator", "engine");
+        decisions.WriteChoice(source, record.Project, $"Review decision for {record.JobId}", record.JobId,
+            step, id =>
+            {
+                AppendEntry(workspaceRoot, record with { DecisionId = id });
+                return true;
+            });
+    }
 
+    private static void AppendEntry(string workspaceRoot, ReviewDecisionRecord record)
+    {
         var dir = DecisionsDir(workspaceRoot);
         Directory.CreateDirectory(dir);
         var path = DecisionsFile(workspaceRoot, record.Project);

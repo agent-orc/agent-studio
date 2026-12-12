@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -57,6 +58,11 @@ public sealed class WatcherEndpointsTests : IDisposable
         var caseStore = factory.Services.GetRequiredService<WatcherCaseStore>();
         var savedCase = caseStore.FindById(_workspace, "case-approve");
         Assert.Equal(WatcherCaseStates.Resolved, savedCase!.State);
+        var proposal = factory.Services.GetRequiredService<WatcherProposalStore>().FindById(_workspace, proposalId)!;
+        Assert.NotNull(proposal.Decision!.DecisionId);
+        var shared = Assert.Single(factory.Services.GetRequiredService<StudioDecisionStore>().List("card", job.Key ?? job.Id));
+        Assert.Equal(proposal.Decision.DecisionId, shared.Id);
+        Assert.Equal("approved", shared.Choice);
     }
 
     [Fact]

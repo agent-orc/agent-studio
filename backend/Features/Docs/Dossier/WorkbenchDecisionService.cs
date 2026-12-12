@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -114,6 +115,7 @@ public sealed class WorkbenchDecisionService
     private readonly IAtomicJsonFileWriter _fileWriter;
     private readonly WorkbenchChangeNotifier? _notifier;
     private readonly IWorkbenchSpawnedCardCleanup? _spawnedCards;
+    private readonly StudioDecisionStore? _decisions;
 
     public WorkbenchDecisionService(
         WorkbenchCatalogueService catalogue,
@@ -121,10 +123,11 @@ public sealed class WorkbenchDecisionService
         IAtomicJsonFileWriter? fileWriter = null,
         WorkbenchChangeNotifier? notifier = null,
         ManagedRepositoryMutationService? repositoryMutations = null,
-        IWorkbenchSpawnedCardCleanup? spawnedCards = null)
+        IWorkbenchSpawnedCardCleanup? spawnedCards = null, StudioDecisionStore? decisions = null)
     {
         _catalogue = catalogue;
         _spawnedCards = spawnedCards;
+        _decisions = decisions;
         _fileWriter = fileWriter ?? new AtomicJsonFileWriter();
         _notifier = notifier;
         _repositoryMutations = repositoryMutations
@@ -296,7 +299,8 @@ public sealed class WorkbenchDecisionService
         var recordOnly = body.Outcome == "record-only";
         var archive = body.Outcome == "archive";
         var rework = body.Outcome == "rework";
-        var now = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+        var at = DateTime.UtcNow;
+        var now = at.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
         var actor = body.Actor.Trim();
         var note = rework
             ? string.IsNullOrWhiteSpace(revisionTaskKey)
@@ -409,7 +413,7 @@ public sealed class WorkbenchDecisionService
             return Failure(id, body.OperationId, "stale-revision",
                 "The Dossier content changed while the decision was being confirmed.");
 
-        var mutation = _repositoryMutations.Execute(
+        ManagedRepositoryMutationResult Commit() => _repositoryMutations.Execute(
             projectName,
             snapshot.Root,
             $"{ManagedRepositoryMutationService.DecisionReceiptOperationPrefix}{id}",
@@ -417,7 +421,21 @@ public sealed class WorkbenchDecisionService
             [snapshot.DescriptorRelPath],
             () => _fileWriter.Write(snapshot.DescriptorPath, RepositoryTextLayout.IndentedJsonFor(
                 snapshot.DescriptorPath, descriptor)));
-        if (!mutation.Success)
+        var mutation = default(ManagedRepositoryMutationResult)!;
+        bool Save()
+        {
+            mutation = Commit();
+            return mutation.Success;
+        }
+        var saved = _decisions is null ? Save() : _decisions.WriteAll(
+            [new(StudioDecisionWriter.Source("dossier-gate", _decisions.ProjectKey(projectName),
+                    snapshot.EntryRelPath, body.OperationId), projectName, $"Dossier gate for {snapshot.Item.Title}",
+                [new("feature-spawn", "Build the feature"), new("rework", "Request a revision"),
+                    new("record-only", "Save answers"), new("archive", "Archive the Dossier")],
+                StudioDecisionWriter.DossierPlace(snapshot.EntryRelPath, body.OperationId, "gate", spawned),
+                StudioDecisionWriter.Step("dossier-gate", at, body.Outcome, body.Request ?? body.ArchiveReason ?? note,
+                    actor, "owner"))], Save);
+        if (!saved)
         {
             return Failure(id, body.OperationId, "write-failed",
                 "The Dossier decision could not be saved. No decision was recorded. Try again or ask a Studio operator to check the project repository.");

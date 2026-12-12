@@ -2,6 +2,8 @@ import { expect, test } from '@playwright/test';
 import type { Page, Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { captureDecisionSurface, releaseDecision } from '../fixtures/decision-record';
+import { setTheme } from '../helpers/theme';
 
 /**
  * AGT-3875 - The owner answered every decision point of a Dossier without a
@@ -72,7 +74,7 @@ function json(route: Route, body: unknown, status = 200) {
   return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 }
 
-async function installMocks(page: Page, promotion: Promotion): Promise<Captured> {
+async function installMocks(page: Page, promotion: Promotion, decisionEntries?: object[]): Promise<Captured> {
   const captured: Captured = { prepares: [], confirms: [] };
   let recorded: unknown[] = [];
 
@@ -114,6 +116,13 @@ async function installMocks(page: Page, promotion: Promotion): Promise<Captured>
   await page.route('**/api/crash-recovery/pending**', route => json(route, { pending: [] }));
   await page.route('**/api/tasks/archive**', route => json(route, { items: [], total: 0, offset: 0, limit: 50 }));
   await page.route('**/api/v1/studio/board**', route => json(route, EMPTY_GROUPED));
+  await page.route('**/api/projects/*/focus-graph**', route => json(route, {
+    project: PROJECT, focus: `document:${WORKBENCH_ID}`, nodes: [], edges: [], lineage: [],
+    facets: { kinds: [], areas: [], states: [], owners: [] }, budget: 50, budgetExceeded: false, hasRelations: false,
+  }));
+  await page.route('**/api/product-state**', route => json(route, {
+    project: PROJECT, availability: 'unavailable', cards: [], documents: [], paths: [], environments: [], releases: [],
+  }));
 
   const workbench = () => ({
     id: WORKBENCH_ID, key: WORKBENCH_KEY, title: 'Integrierte Plattform',
@@ -121,7 +130,7 @@ async function installMocks(page: Page, promotion: Promotion): Promise<Captured>
     status: 'decision-pending', phase: 'decision-ready', updatedAtUtc: '2026-10-16T20:30:00Z',
     entryPath: ENTRY, valid: true, error: null,
     sourceTaskKeys: promotion === 'available' ? [CONCEPT_KEY] : [], relatedTaskKeys: [],
-    recordedResponses: recorded,
+    recordedResponses: recorded, decisionEntries,
   });
   await page.route('**/api/workbenches**', route => json(route, {
     includesHistory: true, count: 1, items: [{ projectName: PROJECT, workbench: workbench() }],
@@ -349,4 +358,59 @@ test.describe('AGT-3875 Dossier answers and action panels', () => {
     await second.locator('[data-tab-kind="workbenches"]').click();
     await expect(warning).toHaveCount(1);
   });
+});
+
+test('Dossier decision section renders a shared decision by repository entry', async ({ page }, testInfo) => {
+  await installMocks(page, 'no-concept-card', [{
+    id: 'release-review', title: 'Release checklist', question: releaseDecision.question,
+    options: { rejected: 'Keep the existing checklist' }, status: 'decided',
+    selectedOption: 'rejected', confirmedBy: 'Studio Owner',
+  }, {
+    id: 'legacy-review', title: 'Legacy review', status: 'decided',
+    options: { retain: 'Retain the archive' }, selectedOption: 'retain',
+  }]);
+  await seedTabs(page, 'light');
+  let recorded = false;
+  await page.route(/\/api\/decision-records\?/, route => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get('place')).toBe('dossier');
+    expect(query.get('key')).toBe(ENTRY);
+    expect(query.get('project')).toBe(PROJECT);
+    return json(route, recorded ? [{
+      ...releaseDecision,
+      places: { dossierEntries: [{ path: ENTRY, entryId: 'release-review', kind: 'decision' }] },
+    }] : []);
+  });
+  const register = page.getByRole('region', { name: 'Decisions', exact: true });
+  const open = async () => {
+    await openDossier(page);
+    await page.getByRole('button', { name: 'View decisions' }).click();
+    await expect(register).toBeVisible();
+  };
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open();
+  await expect(register.getByText('Release checklist', { exact: true })).toBeVisible();
+  await captureDecisionSurface(register, testInfo, 'dossier-before-light.png');
+
+  recorded = true;
+  await open();
+  const summary = register.getByTestId('decision-summary');
+  await expect(summary).toHaveCount(1);
+  await expect(summary.getByRole('link', { name: releaseDecision.id }))
+    .toHaveAttribute('href', '#/decisions/' + releaseDecision.id);
+  await expect(summary).toContainText('Keep the existing checklist');
+  await expect(register.getByText('Legacy review')).toBeVisible();
+  await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
+
+  for (const [width, height] of [[1280, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await expect(summary).toBeVisible();
+      expect(await register.evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(
+        await register.evaluate(element => element.clientWidth),
+      );
+      await captureDecisionSurface(register, testInfo, `dossier-${width}-${theme}.png`);
+    }
+  }
 });

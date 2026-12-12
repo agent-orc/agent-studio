@@ -23,11 +23,15 @@ public sealed record OperatorAttentionItem(
     public const string RunnerEnrollmentPending = "runner-enrollment.pending";
     public RunnerEnrollmentRequestView? EnrollmentRequest { get; init; }
 
-    public bool IsDecision => Type is RunnerEnrollmentPending or OperatorDecisionTypes.HumanReviewReady or OperatorDecisionTypes.EscalationOpened
+    public bool IsDecision => NeedsDecision(Type, OwnerOptions, RequiresPersonalApproval);
+
+    internal static bool NeedsDecision(string type, IReadOnlyList<OperatorOwnerOption>? options, bool requiresApproval) =>
+        type is RunnerEnrollmentPending or OperatorDecisionTypes.HumanReviewReady or OperatorDecisionTypes.EscalationOpened
         or OperatorDecisionTypes.DecisionCardOpened or OperatorDecisionTypes.ElevationRateEnded or OperatorDecisionTypes.AuditAlert
-        or OperatorDecisionTypes.PushBlocked or OperatorDecisionTypes.BatchRecordUnreadable or DecisionDeskPersonSteps.HostHandoffType || OwnerOptions is { Count: > 0 } || RequiresPersonalApproval;
+        or OperatorDecisionTypes.PushBlocked or OperatorDecisionTypes.BatchRecordUnreadable or DecisionDeskPersonSteps.HostHandoffType || options is { Count: > 0 } || requiresApproval;
     internal bool RequiresPersonalApproval { get; init; }
     public bool CanDismiss { get; init; }
+    public string? DecisionId { get; init; }
 }
 
 /// <summary>

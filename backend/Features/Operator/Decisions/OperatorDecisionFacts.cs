@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Globalization;
 using AgentStudio.Pipeline;
 using AgentStudio.Runner;
@@ -64,7 +65,15 @@ public static class OperatorDecisionFacts
                     DecisionCardOccurrence(task, decision.History.Count),
                     task.ProjectName, card,
                     FirstText(decision.Question) ?? $"Decision card {card} is open.",
-                    Utc(task.CreatedAt), evidence, Title: task.Title));
+                    Utc(task.CreatedAt), evidence, Title: task.Title)
+                {
+                    DecisionId = decision.DecisionId,
+                    DecisionSource = $"card:{task.TaskKey}:{decision.History.Count}",
+                    DecisionOptions = decision.Options.Select(option =>
+                        new StudioDecisionOption(option.Id.Trim(), option.Label,
+                            string.Join("\n", new[] { option.Consequences, option.Effort, option.Risk }.OfType<string>())))
+                        .ToArray(),
+                });
             if (includeLegacyQuotaWait && task.QuotaWait is { } wait)
                 facts.Add(new OperatorDecisionFact(OperatorDecisionTypes.QuotaExhausted,
                     Key(OperatorDecisionTypes.QuotaExhausted, "card", task.ProjectName, card, Stamp(wait.StartedAt)),

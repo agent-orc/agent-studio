@@ -16,17 +16,51 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
     // across service instances and processes sharing the installation.
     internal string? Create(string source, string? project, string question, IReadOnlyList<StudioDecisionOption> options,
         StudioDecisionPlaces places, StudioDecisionStep step, Func<string, bool>? link = null,
-        IReadOnlyList<StudioDecisionVersion>? versions = null)
+        IReadOnlyList<StudioDecisionVersion>? versions = null, string? operation = null)
     {
-        var registered = projects.FindByIdOrDisplayName(project) ?? projects.FindByShortCode(project);
-        var scope = registered?.ShortCode ?? (string.IsNullOrWhiteSpace(project) ? "INST" : ProjectPrefix(project));
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
+        var id = Write(connection, transaction, new(source, project, question, options, places, step, operation), versions)!;
+        if (link is not null && !link(id)) return null;
+        transaction.Commit();
+        return id;
+    }
+
+    internal bool WriteAll(IReadOnlyList<StudioDecisionWrite> writes, Func<bool> link)
+    {
+        if (writes.Count == 0) return link();
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        foreach (var write in writes) Write(connection, transaction, write);
+        if (!link()) return false;
+        transaction.Commit();
+        return true;
+    }
+
+    internal string? FindId(string source)
+    {
+        if (_path is null || !File.Exists(_path)) return null;
+        using var connection = Open();
+        return FindId(connection, null, source);
+    }
+
+    private static string? FindId(SqliteConnection connection, SqliteTransaction? transaction, string source)
+    {
         using var existing = Command(connection, transaction, "SELECT id FROM decisions WHERE source = $source",
             ("$source", source));
-        var id = existing.ExecuteScalar() as string;
+        return existing.ExecuteScalar() as string;
+    }
+
+    private string? Write(SqliteConnection connection, SqliteTransaction transaction, StudioDecisionWrite write,
+        IReadOnlyList<StudioDecisionVersion>? versions = null)
+    {
+        var (source, project, question, options, places, step, operation, existingOnly) = write;
+        var id = FindId(connection, transaction, source);
+        if (id is null && existingOnly) return null;
         if (id is null)
         {
+            var registered = ResolveProject(project);
+            var scope = registered?.ShortCode ?? (string.IsNullOrWhiteSpace(project) ? "INST" : ProjectPrefix(project));
             using var next = Command(connection, transaction,
                 "SELECT COALESCE(MAX(number), 0) + 1 FROM decisions WHERE scope = $scope", ("$scope", scope));
             var number = (long)next.ExecuteScalar()!;
@@ -38,10 +72,12 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
                 ("$project", registered?.Id ?? project), ("$question", question),
                 ("$options", Serialize(options)), ("$places", Serialize(places)), ("$versions", Serialize(versions ?? [])));
             insert.ExecuteNonQuery();
-            AddStep(connection, transaction, id, "created", step);
+            AddStep(connection, transaction, id, operation ?? "created", step);
         }
-        if (link is not null && !link(id)) return null;
-        transaction.Commit();
+        else if (operation is not null)
+        {
+            AddStep(connection, transaction, id, operation, step);
+        }
         return id;
     }
 
@@ -55,11 +91,39 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
         return true;
     }
 
+    internal void ResolveOpen(string id, StudioDecisionStep step)
+    {
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        using var open = Command(connection, transaction, """
+            SELECT sequence FROM (
+                SELECT sequence, body FROM decision_steps WHERE id = $id ORDER BY sequence DESC LIMIT 1
+            ) WHERE json_extract(body, '$.status') = 'open'
+            """, ("$id", id));
+        if (open.ExecuteScalar() is long sequence)
+            AddStep(connection, transaction, id, "resolve:" + sequence.ToString(CultureInfo.InvariantCulture), step);
+        transaction.Commit();
+    }
+
     public StudioDecisionRecord? Read(string id) =>
         ReadWhere("d.id = $key COLLATE NOCASE", id).SingleOrDefault();
 
-    public IReadOnlyList<StudioDecisionRecord> List(string kind, string key)
+    internal string? ProjectForStorage(string path) => projects.FindByStorageLocation(path)?.Id;
+
+    internal string? ProjectKey(string? project) => ResolveProject(project)?.Id ?? project;
+
+    private ProjectRecord? ResolveProject(string? project) =>
+        projects.FindByIdOrDisplayName(project) ?? projects.FindByShortCode(project);
+
+    public IReadOnlyList<StudioDecisionRecord> List(string kind, string key, string? entryId = null, string? project = null)
     {
+        if (kind == "dossier")
+            return ReadWhere("""
+                ($project IS NULL OR d.project = $project) AND EXISTS (
+                    SELECT 1 FROM json_each(d.places, '$.dossierEntries')
+                    WHERE json_extract(value, '$.path') = $key
+                    AND ($entry IS NULL OR json_extract(value, '$.entryId') = $entry))
+                """, key, entryId: entryId, project: ProjectKey(project));
         var path = kind switch
         {
             "card" => "$.cardKeys",
@@ -71,7 +135,8 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
             + (kind == "card" ? " COLLATE NOCASE)" : ")"), key, path);
     }
 
-    private IReadOnlyList<StudioDecisionRecord> ReadWhere(string filter, string key, string? path = null)
+    private IReadOnlyList<StudioDecisionRecord> ReadWhere(string filter, string key, string? path = null,
+        string? entryId = null, string? project = null)
     {
         if (_path is null || !File.Exists(_path)) return [];
         using var connection = Open();
@@ -83,6 +148,11 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
             ORDER BY (SELECT MAX(sequence) FROM decision_steps WHERE id = d.id) DESC
             """, ("$key", key));
         if (path is not null) command.Parameters.AddWithValue("$path", path);
+        if (filter.Contains("$entry", StringComparison.Ordinal))
+        {
+            command.Parameters.AddWithValue("$entry", (object?)entryId ?? DBNull.Value);
+            command.Parameters.AddWithValue("$project", (object?)project ?? DBNull.Value);
+        }
         using var reader = command.ExecuteReader();
         var rows = new List<StudioDecisionRecord>();
         while (reader.Read())

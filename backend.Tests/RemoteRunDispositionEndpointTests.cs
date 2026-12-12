@@ -1,6 +1,7 @@
 extern alias Runner;
 extern alias EngineAssembly;
 
+using AgentStudio.DecisionRecords;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -365,7 +366,14 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
         Assert.True(decision.StatusCode == HttpStatusCode.OK, await decision.Content.ReadAsStringAsync());
         var decided = Current(factory, "AGT-OLDER-BRIEF");
         Assert.Equal(targetLane, decided.State);
-        Assert.Equal(choice, OlderBriefDeliveryStore.Read(decided.FolderPath)?.Status);
+        var recorded = OlderBriefDeliveryStore.Read(decided.FolderPath)!;
+        Assert.Equal(choice, recorded.Status);
+        Assert.NotNull(recorded.DecisionId);
+        var records = factory.Services.GetRequiredService<StudioDecisionStore>();
+        var record = Assert.Single(records.List("card", taskKey));
+        Assert.Equal(recorded.DecisionId, record.Id);
+        Assert.Equal(choice, record.Choice);
+        Assert.Equal(StudioDecisionStatuses.Decided, record.Status);
         var continuation = AgentStudio.Runner.ContinuationBaseStore.Read(decided.FolderPath);
         if (choice == "starting-point")
         {
