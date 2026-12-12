@@ -36,7 +36,7 @@ public sealed record OperatorPolicyDecision(
     /// <summary>
     /// The confirmation level that applied to an operator token or operator
     /// session request (<see cref="OperatorConfirmationLevels"/>, AGT-4747);
-    /// <c>null</c> for a persona request, which keeps the tier path.
+    /// <c>null</c> for a team member request, which keeps the tier path.
     /// </summary>
     public string? Level { get; init; }
 

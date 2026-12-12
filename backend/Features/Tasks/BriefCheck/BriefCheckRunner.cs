@@ -75,7 +75,7 @@ public sealed class BriefCheckRunner(
         var repositoryRoot = stewardPrompt is null ? repositories?.GetRepositoryRoot(input.Project) : null;
         var guide = stewardPrompt is null
             ? CardWritingGuide.Read(AgentStudio.Runner.PromptRuleCatalogue.Default, repositoryRoot) : null;
-        var step = stewardPrompt is null ? StepId : AgentStudio.Personas.CardStewardRole.Id;
+        var step = stewardPrompt is null ? StepId : AgentStudio.TeamMembers.CardStewardRole.Id;
         var started = DateTime.UtcNow;
 
         BriefCheckOutcome Outcome(string status, IReadOnlyList<BriefCheckFinding> findings, string? reason, string? detail,

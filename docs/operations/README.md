@@ -39,9 +39,9 @@ delivery, `documented` Current, `archived` Archived. Where a kind lacks the
 column, the status lands in the kind's own state: a story in `documented` is
 `done`, research or a guide in `decision-pending` is `draft`, a decision
 document in `decided` or `active` is `decided`, a guide in `decided` or
-`active` is `current`. Optional `owner` (one persona id) and `contributors`
-(persona ids) name the people; the ids come from
-`backend/Policies/personas/*.persona.json`.
+`active` is `current`. Optional `owner` (one team member id) and `contributors`
+(team member ids) name the people; the ids come from
+`backend/Policies/team-members/*.team-member.json`.
 
 **Derived state.** The list (`GET /api/workbenches`,
 `GET /api/projects/{project}/workbenches`) and detail
@@ -92,7 +92,7 @@ JSON atomically and commits the one path. Schema 2 descriptors are refused
   who, when and why (`Kind research -> plan: …`).
 - `PUT /api/projects/{project}/workbenches/{id}/people` with
   `{ "owner": "product-manager", "contributors": ["quality-lead"] }` replaces
-  both fields. Unknown persona ids, duplicates and an owner repeated as a
+  both fields. Unknown team member ids, duplicates and an owner repeated as a
   contributor are refused (400); a null owner or an empty list removes the
   field.
 

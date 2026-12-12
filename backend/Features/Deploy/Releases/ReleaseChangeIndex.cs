@@ -5,13 +5,13 @@ using AgentStudio.Git;
 namespace AgentStudio.Deploy;
 
 /// <param name="Status"><c>added</c>, <c>changed</c>, <c>removed</c> or <c>renamed</c>, as for a path.</param>
-/// <param name="FromRevision">The descriptor revision at the previous release commit; null when the persona was new.</param>
-public sealed record ReleasePersonaRevision(string Id, string? Title, string? FromRevision, string? ToRevision,
+/// <param name="FromRevision">The descriptor revision at the previous release commit; null when the team member was new.</param>
+public sealed record ReleaseTeamMemberRevision(string Id, string? Title, string? FromRevision, string? ToRevision,
     string Status);
 
 /// <summary>What changed between two release commits besides product code (AGT-4788).</summary>
 public sealed record ReleaseChangeSet(string FromCommit, string ToCommit, IReadOnlyList<ReleaseChangedPath> Paths,
-    IReadOnlyList<ReleasePersonaRevision> Personas, DateTime ComputedAtUtc);
+    IReadOnlyList<ReleaseTeamMemberRevision> TeamMembers, DateTime ComputedAtUtc);
 
 /// <summary>
 /// Diff facts for release pages. A read request never starts git (Git facts
@@ -82,18 +82,18 @@ public sealed class ReleaseChangeIndex
         var paths = diff.Select(ReleaseChangeClassifier.Classify).OfType<ReleaseChangedPath>()
             .OrderBy(item => item.Group, StringComparer.Ordinal)
             .ThenBy(item => item.Path, StringComparer.Ordinal).ToArray();
-        var personas = paths.Where(item => item.Group == ReleaseChangeGroups.Persona)
-            .Select(item => Persona(repoRoot, fromCommit, toCommit, item)).ToArray();
+        var teamMembers = paths.Where(item => item.Group == ReleaseChangeGroups.TeamMember)
+            .Select(item => TeamMember(repoRoot, fromCommit, toCommit, item)).ToArray();
         return new ReleaseChangeSet(fromCommit, toCommit,
-            paths.Where(item => item.Group != ReleaseChangeGroups.Persona).ToArray(), personas,
+            paths.Where(item => item.Group != ReleaseChangeGroups.TeamMember).ToArray(), teamMembers,
             _clock.GetUtcNow().UtcDateTime);
     }
 
-    private ReleasePersonaRevision Persona(string repoRoot, string fromCommit, string toCommit, ReleaseChangedPath path)
+    private ReleaseTeamMemberRevision TeamMember(string repoRoot, string fromCommit, string toCommit, ReleaseChangedPath path)
     {
         var before = Descriptor(_fileAt(repoRoot, fromCommit, path.OldPath ?? path.Path));
         var after = Descriptor(_fileAt(repoRoot, toCommit, path.Path));
-        return new ReleasePersonaRevision(path.LinkTarget!, after.Title ?? before.Title, before.Revision, after.Revision,
+        return new ReleaseTeamMemberRevision(path.LinkTarget!, after.Title ?? before.Title, before.Revision, after.Revision,
             path.Status);
     }
 

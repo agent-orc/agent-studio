@@ -78,6 +78,7 @@ public sealed class MagazineStudioOpTests : IDisposable
         var article = store.Get(scope, "decision-notes")!;
         Assert.Equal("Decision notes: 10 November", article.Title);
         Assert.Equal("decision-brief", article.Kind);
+        Assert.Equal("Editor", article.Author.TeamMember);
         Assert.Equal([new MagazineSource("card", "AGT-3714"), new MagazineSource("batch", "batch-17")], article.Sources);
         Assert.Contains("all accepted", article.Body, StringComparison.Ordinal);
         Assert.Contains("24 can be accepted", store.Get(scope, "decision-notes", 1)!.Body, StringComparison.Ordinal);
@@ -93,6 +94,7 @@ public sealed class MagazineStudioOpTests : IDisposable
         "  29 cards wait for you: 24 can be accepted,",
         "  4 need your decision, 1 gets rework.",
         "kind: decision-brief",
+        "teamMember: Editor",
         "sources: [card:AGT-3714, batch:batch-17]",
         "---",
         "",

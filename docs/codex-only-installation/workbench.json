@@ -68,7 +68,7 @@
       "id": "CO-D3",
       "decisionId": "CO-D3",
       "title": "Background transport",
-      "question": "How should optional advice and personas run with only a Codex login?",
+      "question": "How should optional advice and team members run with only a Codex login?",
       "options": {
         "A": "Require separate service API credentials for direct adapters",
         "B": "Use admission-backed native Codex jobs and keep service API adapters optional"
@@ -215,20 +215,20 @@
       }
     },
     {
-      "id": "persona-routes",
-      "title": "Enable Codex-only persona calls",
+      "id": "team-member-routes",
+      "title": "Enable Codex-only team member calls",
       "dependsOn": [
         "capability-routing"
       ],
       "section": "inventory",
       "decisionId": "CO-D3",
-      "promptMarkdown": "Read docs/codex-only-installation/index.html and the active AGENTS.md. Use the Dossier recommendation unless the recorded decision selects another option, and report the choice implemented.\n\nImplement a Codex-only route for scheduled and evidence-only persona leases, Fleet Operator, line guardian and installation assignment generation. Resolve route at lease admission and parse each provider\u0027s output through the authorized common contract. Replace the direct installation API-only requirement with a bounded runner option and a conservative input-token estimate that fails closed at the limit. Keep explicit service-key configuration available. Prove role and evidence scope, grant and approval checks, quota, timeout, malformed reply, duplicate receipt, revocation and no-tool isolation. Preserve any currently active Claude persona pins as explicit choices.",
+      "promptMarkdown": "Read docs/codex-only-installation/index.html and the active AGENTS.md. Use the Dossier recommendation unless the recorded decision selects another option, and report the choice implemented.\n\nImplement a Codex-only route for scheduled and evidence-only team member leases, Fleet Operator, line guardian and installation assignment generation. Resolve route at lease admission and parse each provider\u0027s output through the authorized common contract. Replace the direct installation API-only requirement with a bounded runner option and a conservative input-token estimate that fails closed at the limit. Keep explicit service-key configuration available. Prove role and evidence scope, grant and approval checks, quota, timeout, malformed reply, duplicate receipt, revocation and no-tool isolation. Preserve any currently active Claude team member pins as explicit choices.",
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "persona-routes",
+        "slice": "team-member-routes",
         "criteria": [
-          "Persona scheduling, claiming, validating and reporting work with only a Codex login.",
-          "Bounded persona evidence cannot expand available tools or authority, and retries never duplicate a downstream mutation."
+          "Team member scheduling, claiming, validating and reporting work with only a Codex login.",
+          "Bounded team member evidence cannot expand available tools or authority, and retries never duplicate a downstream mutation."
         ]
       }
     },
@@ -240,7 +240,7 @@
         "pipeline-defaults",
         "studio-one-shots",
         "engine-advisor",
-        "persona-routes"
+        "team-member-routes"
       ],
       "section": "proof",
       "decisionId": "CO-D4",

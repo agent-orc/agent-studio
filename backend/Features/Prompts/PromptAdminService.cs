@@ -263,7 +263,7 @@ public sealed class PromptAdminService
 
     /// <summary>
     /// Creates / replaces the override and records the default SHA it was based
-    /// on. <paramref name="owner"/> records the override's own owner persona; null
+    /// on. <paramref name="owner"/> records the override's own owner team member; null
     /// keeps the owner an earlier save recorded.
     /// </summary>
     public PromptDetail? SaveOverride(string name, string content, string? owner = null)
@@ -429,7 +429,7 @@ public sealed class PromptCatalogItem
     public DateTimeOffset? LastChangedAt { get; set; }
     public string? LastChangedSha { get; set; }
     public DateTimeOffset? LastReviewedAt { get; set; }
-    /// <summary>Owner persona id from the review companion; null when unowned.</summary>
+    /// <summary>Owner team member id from the review companion; null when unowned.</summary>
     public string? Owner { get; set; }
     public string? ReviewStatus { get; set; }
     public int ReviewFindingCount { get; set; }
@@ -455,7 +455,7 @@ public sealed class PromptDetail
     public string? BaseDefaultSha { get; set; }
     public bool DefaultChangedSinceOverride { get; set; }
     public DateTimeOffset? OverrideUpdatedAt { get; set; }
-    /// <summary>Owner persona id of the shipped prompt, from its review companion.</summary>
+    /// <summary>Owner team member id of the shipped prompt, from its review companion.</summary>
     public string? Owner { get; set; }
     /// <summary>Owner recorded with the application-wide override; null means it keeps <see cref="Owner"/>.</summary>
     public string? OverrideOwner { get; set; }

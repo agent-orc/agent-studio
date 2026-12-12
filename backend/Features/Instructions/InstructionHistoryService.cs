@@ -25,7 +25,7 @@ public sealed class InstructionHistoryService
         "prompts/runtime",
         ".agents/skills",
         "docs/system/cli/skills",
-        "backend/Policies/personas",
+        "backend/Policies/team-members",
         ":(glob)**/AGENTS.md",
         ":(glob)**/CLAUDE.md",
         ":(glob)**/GEMINI.md",

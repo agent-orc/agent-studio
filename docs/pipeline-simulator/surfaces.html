@@ -353,7 +353,7 @@
   <header class="page">
     <p class="kicker">Concept · Pipeline simulator · Charts and placement</p>
     <h1>Charts, comparison and placement</h1>
-    <p class="lede">The charts under the world, how two runs are compared, where the simulator lives in the Studio, and how it connects to the throughput view, the usage cockpit, the token analysis, the batch gate report, the conflict record and the dispatcher and guardian personas.</p>
+    <p class="lede">The charts under the world, how two runs are compared, where the simulator lives in the Studio, and how it connects to the throughput view, the usage cockpit, the token analysis, the batch gate report, the conflict record and the dispatcher and guardian team members.</p>
     <div class="meta">
       <span><b>Source card</b> AGT-4028</span>
       <span><b>As of</b> 24 November 2026, develop 6ad4f5f0e</span>
@@ -362,7 +362,7 @@
   </header>
 
   <nav class="toc" aria-label="Contents">
-    <a href="#charts">Charts</a> · <a href="#compare">Comparing two runs</a> · <a href="#place">Where it lives</a> · <a href="#neighbours">Neighbouring surfaces</a> · <a href="#personas">Judging personas</a>
+    <a href="#charts">Charts</a> · <a href="#compare">Comparing two runs</a> · <a href="#place">Where it lives</a> · <a href="#neighbours">Neighbouring surfaces</a> · <a href="#team-members">Judging team members</a>
   </nav>
 
   <section id="charts">
@@ -468,11 +468,11 @@
     </table>
   </section>
 
-  <section id="personas">
-    <h2><span class="number">05</span> Judging personas</h2>
-    <p><b>Dispatcher.</b> The dispatcher persona Dossier (<code>docs/dispatcher-personas/</code>) plans a replay harness on recorded waves (its slice DS-4) to judge strategies in shadow. That harness and this engine would do the same thing twice. The recommendation is one engine. The dispatcher's strategies plug into its "which cards may run together" choice through <code>DispatchPlanPolicy</code>. A strategy is judged by replaying a recorded wave with it: cards needing a sync, cards per hour, lead time and rework USD against the strategy that was live (SIM-7). The wave model already shows why the owner needs this. A perfect forecast at the level of a series cuts the cards needing a sync from 16 to about 1. But it lets only one card of each overlapping series run at a time, so the wave drains in 26.9 hours instead of 8.6. The useful strategies lie between these two extremes, and finding them is what the replay is for.</p>
+  <section id="team-members">
+    <h2><span class="number">05</span> Judging team members</h2>
+    <p><b>Dispatcher.</b> The dispatcher team member Dossier (<code>docs/dispatcher-personas/</code>) plans a replay harness on recorded waves (its slice DS-4) to judge strategies in shadow. That harness and this engine would do the same thing twice. The recommendation is one engine. The dispatcher's strategies plug into its "which cards may run together" choice through <code>DispatchPlanPolicy</code>. A strategy is judged by replaying a recorded wave with it: cards needing a sync, cards per hour, lead time and rework USD against the strategy that was live (SIM-7). The wave model already shows why the owner needs this. A perfect forecast at the level of a series cuts the cards needing a sync from 16 to about 1. But it lets only one card of each overlapping series run at a time, so the wave drains in 26.9 hours instead of 8.6. The useful strategies lie between these two extremes, and finding them is what the replay is for.</p>
     <p><b>Line guardian.</b> The guardian of <code>docs/red-test-isolation/</code> decides quarantine, revert or fix forward and which area waits. The engine calls <code>RedTestTriagePolicy</code> for the red-after-integration loop, so a replay of 22 and 23 November with the guardian's policy shows how many cards would have kept flowing. The guardian's six criteria can then be scored on simulated incidents before it goes live.</p>
-    <p>Neither replay calls a model. A persona step that used a model in the recording is replayed from its recorded output.</p>
+    <p>Neither replay calls a model. A team member step that used a model in the recording is replayed from its recorded output.</p>
   </section>
 </main>
 </body>

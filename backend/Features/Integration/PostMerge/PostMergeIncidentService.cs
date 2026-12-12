@@ -31,7 +31,7 @@ public sealed partial class PostMergeIncidentService
         AgentStudio.Git.GitService? git = null, ModelRoutingPolicyRegistry? routing = null,
         IModelRoutingModeProvider? routingMode = null,
         Func<ProjectRecord, string, string, bool>? containsRepair = null,
-        AgentStudio.Personas.LineGuardianStore? guardian = null, AgentStudio.Bus.AgentMessageBusBridge? bus = null,
+        AgentStudio.TeamMembers.LineGuardianStore? guardian = null, AgentStudio.Bus.AgentMessageBusBridge? bus = null,
         AttemptAuthorityService? attempts = null)
     {
         _store = store;
@@ -46,7 +46,7 @@ public sealed partial class PostMergeIncidentService
         _routing = routing ?? new ModelRoutingPolicyRegistry();
         _routingMode = routingMode;
         _containsRepair = containsRepair;
-        _guardian = guardian ?? new AgentStudio.Personas.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
+        _guardian = guardian ?? new AgentStudio.TeamMembers.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
         _guardianBus = bus;
     }
 

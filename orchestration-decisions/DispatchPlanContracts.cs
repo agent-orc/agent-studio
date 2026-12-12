@@ -1,6 +1,6 @@
 namespace AgentStudio.OrchestrationDecisions;
 
-// DS-3 (AGT-3974 Dossier docs/dispatcher-personas): typed facts, strategy data
+// DS-3 (AGT-3974 Dossier docs/dispatcher-team-members): typed facts, strategy data
 // and the dispatch plan of DispatchPlanPolicy. Hosts collect these facts and
 // apply the returned plan; the policy reads no clock, file or service.
 
@@ -18,7 +18,7 @@ public enum DispatchForecastConfidence
 {
     /// <summary>No forecast at all: the card's area is unknown.</summary>
     None,
-    /// <summary>A forecast without a cited path; file-level personas fall back to module level.</summary>
+    /// <summary>A forecast without a cited path; file-level team members fall back to module level.</summary>
     Low,
     /// <summary>A forecast built from cited paths (plus co-change expansion).</summary>
     High,
@@ -103,7 +103,7 @@ public sealed record DispatchLedgerSummary(
 /// <param name="ActiveHolds">Holds of earlier plans that are still recorded.</param>
 /// <param name="ActiveExclusiveMarks">Keys of cards the dispatcher marked exclusive earlier and that are still marked.</param>
 /// <param name="DecisionRequestedHolds">Cards whose hold ran out after its renewal and now wait for an owner decision; never held again.</param>
-/// <param name="Persona">Acting persona id, used for the edge origin <c>dispatch:&lt;persona&gt;</c>.</param>
+/// <param name="TeamMember">Acting team member id, used for the edge origin <c>dispatch:&lt;team member&gt;</c>.</param>
 public sealed record DispatchFacts(
     string Project,
     DateTimeOffset NowUtc,
@@ -116,14 +116,14 @@ public sealed record DispatchFacts(
     IReadOnlyList<DispatchHold>? ActiveHolds = null,
     IReadOnlyList<string>? ActiveExclusiveMarks = null,
     IReadOnlyList<string>? DecisionRequestedHolds = null,
-    string? Persona = null,
+    string? TeamMember = null,
     IReadOnlyList<string>? PickupCandidates = null,
     IReadOnlyList<DispatchDependencyEdge>? ActiveDependencies = null,
     IReadOnlyList<string>? SatisfiedDependencies = null);
 
 /// <summary>
 /// A strategy as data (<c>dispatch-strategy.v1</c>): id, revision and string
-/// parameters. A persona descriptor names one; <see cref="DispatchStrategies"/>
+/// parameters. A team member descriptor names one; <see cref="DispatchStrategies"/>
 /// holds the five starter rule sets and their defaults.
 /// </summary>
 public sealed record DispatchStrategy(
@@ -192,12 +192,12 @@ public sealed record DispatchSlotDecision(
     bool RunsAlone,
     IReadOnlyList<DispatchPassOver> PassedOver);
 
-/// <summary>The plan of one strategy for one evaluation. The live persona's plan feeds the pick-gate; shadow plans are recorded.</summary>
+/// <summary>The plan of one strategy for one evaluation. The live team member's plan feeds the pick-gate; shadow plans are recorded.</summary>
 public sealed record DispatchPlan(
     string Project,
     string StrategyId,
     string StrategyRevision,
-    string Persona,
+    string TeamMember,
     IReadOnlyList<DispatchOrderEntry> Order,
     IReadOnlyList<DispatchHold> Holds,
     IReadOnlyList<DispatchRelease> Releases,
@@ -246,15 +246,15 @@ public static class DispatchReasonCodes
     public const string OverSizePrior = "over-size-prior";
 }
 
-/// <summary>One starter rule set: id, persona, default revision and parameters.</summary>
+/// <summary>One starter rule set: id, team member, default revision and parameters.</summary>
 public sealed record DispatchStrategyDefinition(
     string Id,
-    string Persona,
+    string TeamMember,
     string DefaultRevision,
     IReadOnlyDictionary<string, string> DefaultParameters);
 
 /// <summary>
-/// The five starter strategies of the Dossier section Starter personas, held
+/// The five starter strategies of the Dossier section Starter team members, held
 /// as data. Parameters only tune within the hard bounds: a hold of at most 24
 /// hours, at most 25 % of Ready held, at most 2 exclusive marks per project.
 /// </summary>

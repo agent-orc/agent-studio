@@ -159,7 +159,7 @@ export class StudioShellComponent {
   private readonly themeService = inject(ThemeService);
   readonly orchestratorFeed = inject(OrchestratorFeedStore);
   private readonly authSession = inject(AuthSessionState);
-  openTeam(): void { this.tabState.open({ kind: 'team', personaId: null }); }
+  openTeam(): void { this.tabState.open({ kind: 'team', teamMemberId: null }); }
   openInstallationMagazine(): void { this.tabState.open({ kind: 'magazine', scope: 'installation', label: 'Installation' }); }
   openWorkspaceMagazine(id: string, label: string): void { this.tabState.open({ kind: 'magazine', scope: `workspace:${id}`, label }); }
   magazineLabel(tab: MagazineTab): string {
@@ -184,7 +184,7 @@ export class StudioShellComponent {
   readonly structureComponent = signal<Type<unknown> | null>(null);
   readonly magazineComponent = signal<Type<unknown> | null>(null);
   readonly teamComponent = signal<Type<unknown> | null>(null);
-  private readonly teamLoader = effect(() => { if (this.activeTab()?.kind === 'team' && !this.teamComponent()) void import('../persona-team/persona-team-view/persona-team-view').then(m => this.teamComponent.set(m.PersonaTeamViewComponent)); });
+  private readonly teamLoader = effect(() => { if (this.activeTab()?.kind === 'team' && !this.teamComponent()) void import('../team-member-team/team-member-team-view/team-member-team-view').then(m => this.teamComponent.set(m.TeamMemberTeamViewComponent)); });
   private readonly magazineLoader = effect(() => {
     if (this.activeTab()?.kind === 'magazine' && !this.magazineComponent())
       void import('../magazine/magazine-view/magazine-view').then(m => this.magazineComponent.set(m.MagazineViewComponent));
@@ -1168,13 +1168,13 @@ export class StudioShellComponent {
         return this.findProjectUrl(tab.projectName, tab.urlId)?.label || tab.urlId;
       case 'workspace-settings': return 'Workspace settings';
       case 'team':
-        if (tab.personaId === 'departments') return 'Departments';
-        if (tab.personaId === 'magazine') return 'Magazine';
-        if (tab.personaId?.startsWith('goals:')) {
-          const id = tab.personaId.slice(6);
+        if (tab.teamMemberId === 'departments') return 'Departments';
+        if (tab.teamMemberId === 'magazine') return 'Magazine';
+        if (tab.teamMemberId?.startsWith('goals:')) {
+          const id = tab.teamMemberId.slice(6);
           return `Goals · ${this.registryProjects().find(project => project.id === id)?.displayName ?? id}`;
         }
-        return tab.personaId ? 'Persona · ' + tab.personaId : 'Team';
+        return tab.teamMemberId ? 'Team member · ' + tab.teamMemberId : 'Team';
       case 'deployment-dashboard': return 'Deployment dashboard';
       case 'structure': return 'Structure';
       case 'welcome': return 'Welcome';

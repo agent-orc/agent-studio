@@ -35,7 +35,7 @@ export type WikiProductStateFilter =
 export interface WikiStewardshipFilter {
   /** 'all', a kind, or {@link WIKI_FILTER_UNSET}. */
   kind: string;
-  /** 'all', a persona id, or {@link WIKI_FILTER_UNSET}. */
+  /** 'all', a teamMember id, or {@link WIKI_FILTER_UNSET}. */
   owner: string;
   state: WikiProductStateFilter;
 }
@@ -59,7 +59,7 @@ export function wikiKindLabel(kind: string | null | undefined): string | null {
   return kind && kind in WIKI_KIND_LABELS ? WIKI_KIND_LABELS[kind as WikiDocumentKind] : null;
 }
 
-/** The owner's persona title; a persona the Studio does not know shows its id in words. */
+/** The owner's team member title; a team member the Studio does not know shows its id in words. */
 export function wikiOwnerLabel(stewardship: WikiPageStewardship | null | undefined): string | null {
   const owner = stewardship?.owner;
   if (!owner) return null;

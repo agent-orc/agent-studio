@@ -13,7 +13,7 @@ public sealed record ProjectChangelogFile(string Path, string Content);
 /// <summary>
 /// Release pages (Owner decision E18, AGT-4788): the release record, its notes,
 /// where it is live, its cards by plan and the documents, instructions and
-/// personas changed since the previous release. Reads only; the commit
+/// team members changed since the previous release. Reads only; the commit
 /// comparison comes from <see cref="ReleaseChangeIndex"/>.
 /// </summary>
 public sealed class ReleasePageService

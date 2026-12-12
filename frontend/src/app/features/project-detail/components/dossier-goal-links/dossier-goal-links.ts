@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { GraphPreviewDirective } from '../../../focus-graph/references/graph-preview/graph-preview';
 import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
-import { goalsRoute } from '../../../persona-team';
+import { goalsRoute } from '../../../team-member-team';
 
 interface GoalTitles { projectName: string; titles: ReadonlyMap<string, string> }
 
@@ -36,5 +36,5 @@ export class DossierGoalLinksComponent {
     });
   }
 
-  open(): void { this.tabs.open({ kind: 'team', personaId: goalsRoute(this.projectName()) }); }
+  open(): void { this.tabs.open({ kind: 'team', teamMemberId: goalsRoute(this.projectName()) }); }
 }

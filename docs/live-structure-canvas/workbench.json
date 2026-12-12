@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "live-structure-canvas",
   "title": "Live structure canvas",
-  "summary": "One zoomable canvas for hosts, VMs, containers and links with combinable layers (performance and network, storage, backup, construction sites and warnings, health, version, drift), motion bound to causes, live deltas batched to one update a second, and persona assessments drawn on top of facts as schema-validated view specifications. Measured on 500 nodes and 2,000 links: own Canvas 2D engine recommended over PixiJS and Cytoscape.js; uPlot recommended as the hosting area\u0027s chart library. Backup inventory checked against the code: five of six must-keep locations have no off-host copy. Ten slices, first the canvas with semantic zoom and the Performance and network layer on live data.",
+  "summary": "One zoomable canvas for hosts, VMs, containers and links with combinable layers (performance and network, storage, backup, construction sites and warnings, health, version, drift), motion bound to causes, live deltas batched to one update a second, and team member assessments drawn on top of facts as schema-validated view specifications. Measured on 500 nodes and 2,000 links: own Canvas 2D engine recommended over PixiJS and Cytoscape.js; uPlot recommended as the hosting area\u0027s chart library. Backup inventory checked against the code: five of six must-keep locations have no off-host copy. Ten slices, first the canvas with semantic zoom and the Performance and network layer on live data.",
   "entrypoint": "index.html",
   "status": "documented",
   "kind": "plan",
@@ -60,7 +60,7 @@
       "card": "AGT-3950"
     },
     {
-      "slice": "Persona scheduling, admission, budget ledger, feeds and magazine",
+      "slice": "Team member scheduling, admission, budget ledger, feeds and magazine",
       "card": "PT-3, PT-4, PT-8 (docs/persona-team/)"
     }
   ],
@@ -149,7 +149,7 @@
       "options": {
         "A": "Performance and network, Health, Construction sites; remembered per user",
         "B": "Health only",
-        "C": "The layers the selected persona suggests"
+        "C": "The layers the selected team member suggests"
       },
       "recommended": "A",
       "rationale": "Answers \u0027is it live and is anything broken\u0027 at once; missing backups are marked in every combination anyway.",
@@ -251,11 +251,11 @@
       "id": "D9",
       "decisionId": "lsc-roles",
       "title": "Roles that assess",
-      "question": "Which personas assess the installation for the canvas?",
+      "question": "Which team members assess the installation for the canvas?",
       "options": {
         "A": "Operations warden and reliability engineer",
         "B": "Operations warden only",
-        "C": "Every aspect persona"
+        "C": "Every aspect team member"
       },
       "recommended": "A",
       "rationale": "Backup, credentials and escrow belong to the warden; hosts, links and capacity to the reliability engineer; both exist in the catalogue.",
@@ -272,14 +272,14 @@
       "id": "D10",
       "decisionId": "lsc-cadence",
       "title": "Refresh cadence",
-      "question": "When do the personas reassess?",
+      "question": "When do the team members reassess?",
       "options": {
         "A": "On relevant fact changes, coalesced, plus every 12 hours, within budget",
         "B": "Every hour",
         "C": "Only on demand"
       },
       "recommended": "A",
-      "rationale": "Fresh after a change, cheap otherwise: about $0.15 a day for two personas, within their weekly allowances.",
+      "rationale": "Fresh after a change, cheap otherwise: about $0.15 a day for two team members, within their weekly allowances.",
       "status": "decided",
       "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A",
       "selectedOption": "A",
@@ -300,7 +300,7 @@
         "C": "Model-composed view including grouping, order and default layers"
       },
       "recommended": "B",
-      "rationale": "Keeps facts deterministic and comparable while the persona says what matters and what to do next.",
+      "rationale": "Keeps facts deterministic and comparable while the team member says what matters and what to do next.",
       "status": "decided",
       "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option B",
       "selectedOption": "B",
@@ -432,8 +432,8 @@
     },
     {
       "id": "LSC-8",
-      "title": "Persona view specifications for the structure canvas",
-      "delivers": "Persona-authored, schema-validated, cached view specifications drawn on top of the facts.",
+      "title": "Team member view specifications for the structure canvas",
+      "delivers": "TeamMember-authored, schema-validated, cached view specifications drawn on top of the facts.",
       "dependsOn": [
         "LSC-6",
         "LSC-7"
@@ -443,10 +443,10 @@
         "slice": "LSC-8",
         "criteria": [
           "A model response with markup, an unknown key or an unknown node is rejected and the canvas shows facts only with the reasons.",
-          "Cost per assessment and calls per day are recorded in the token ledger as \u0060persona:\u003Cid\u003E\u0060 and stay within the persona\u0027s weekly allowance in a one-week soak."
+          "Cost per assessment and calls per day are recorded in the token ledger as \u0060teamMember:\u003Cid\u003E\u0060 and stay within the team member\u0027s weekly allowance in a one-week soak."
         ]
       },
-      "promptMarkdown": "# Persona view specifications for the structure canvas\n\nSource: \u0060docs/live-structure-canvas/index.html\u0060 (AGT-3955) and its chapter pages in the same directory. Read AGENTS.md, frontend/AGENTS.md, docs/quality/design/style-guide-hard-rules.md and docs/system/domains/frontend.md first. Each Dossier recommendation (D1 to D11) is the working decision unless a recorded operator decision selects another option; record the option implemented. Studio tokens and existing components, light and dark, no animation with reduced motion. Fixtures and screenshots use role names only. Workspace data only through the application API; git stays with the platform. One bounded slice.\n\nDossier page and section: \u0060live.html\u0060, Assessments by personas; schema \u0060docs/live-structure-canvas/schema/structure-view-spec.v1.schema.json\u0060; persona model in \u0060docs/persona-team/\u0060 (do not redefine it).\n\n## Deliver\n1. A persona occurrence kind that assesses the installation for \u0060operations-warden\u0060 and \u0060reliability-engineer\u0060 (D9): input is a compact, versioned facts digest; output is a \u0060structure-view-spec/v1\u0060 document only. Triggers and schedule per D10 through the persona scheduler, admission and budget ledger.\n2. Server-side validation against the schema plus reference checks against the current facts; invalid output is stored with its errors and never served as valid.\n3. A specification store versioned by persona and facts version; \u0060GET /api/v1/operations/structure/assessments?persona=\u0060 returns the last valid one with its provenance.\n4. Client: persona picker (Facts only, each persona), callouts as numbered markers far out and bubbles closer in, emphasis halos, ranking, goals with steps, provenance (author, time, model, confidence, facts used), fallback to facts with the reason (D11 option B: on top of facts only).\n5. Each assessment also goes to the persona\u0027s feed as an item, so the magazine\u0027s operations watch can quote it.\n\n## Acceptance\n- A model response with markup, an unknown key or an unknown node is rejected and the canvas shows facts only with the reasons.\n- Cost per assessment and calls per day are recorded in the token ledger as \u0060persona:\u003Cid\u003E\u0060 and stay within the persona\u0027s weekly allowance in a one-week soak."
+      "promptMarkdown": "# Team member view specifications for the structure canvas\n\nSource: \u0060docs/live-structure-canvas/index.html\u0060 (AGT-3955) and its chapter pages in the same directory. Read AGENTS.md, frontend/AGENTS.md, docs/quality/design/style-guide-hard-rules.md and docs/system/domains/frontend.md first. Each Dossier recommendation (D1 to D11) is the working decision unless a recorded operator decision selects another option; record the option implemented. Studio tokens and existing components, light and dark, no animation with reduced motion. Fixtures and screenshots use role names only. Workspace data only through the application API; git stays with the platform. One bounded slice.\n\nDossier page and section: \u0060live.html\u0060, Assessments by team members; schema \u0060docs/live-structure-canvas/schema/structure-view-spec.v1.schema.json\u0060; team member model in \u0060docs/persona-team/\u0060 (do not redefine it).\n\n## Deliver\n1. A team member occurrence kind that assesses the installation for \u0060operations-warden\u0060 and \u0060reliability-engineer\u0060 (D9): input is a compact, versioned facts digest; output is a \u0060structure-view-spec/v1\u0060 document only. Triggers and schedule per D10 through the team member scheduler, admission and budget ledger.\n2. Server-side validation against the schema plus reference checks against the current facts; invalid output is stored with its errors and never served as valid.\n3. A specification store versioned by team member and facts version; \u0060GET /api/v1/operations/structure/assessments?team member=\u0060 returns the last valid one with its provenance.\n4. Client: team member picker (Facts only, each team member), callouts as numbered markers far out and bubbles closer in, emphasis halos, ranking, goals with steps, provenance (author, time, model, confidence, facts used), fallback to facts with the reason (D11 option B: on top of facts only).\n5. Each assessment also goes to the team member\u0027s feed as an item, so the magazine\u0027s operations watch can quote it.\n\n## Acceptance\n- A model response with markup, an unknown key or an unknown node is rejected and the canvas shows facts only with the reasons.\n- Cost per assessment and calls per day are recorded in the token ledger as \u0060teamMember:\u003Cid\u003E\u0060 and stay within the team member\u0027s weekly allowance in a one-week soak."
     },
     {
       "id": "LSC-9",
@@ -481,7 +481,7 @@
           "Every added link resolves; the build and verify scripts of \u0060docs/deployment-structure-view/\u0060 pass."
         ]
       },
-      "promptMarkdown": "# Register the live structure canvas Dossier in the Nordstern map and add forward links\n\nSource: \u0060docs/live-structure-canvas/index.html\u0060 (AGT-3955), page \u0060context.html\u0060, section Position. Read AGENTS.md and docs/start/README.md before editing. Documentation only: no product code, no change to any recorded decision. Git ownership stays with the platform. This is one bounded slice.\n\nWhy a card: the owner asked AGT-3955 to leave these links, but a concept delivery may change only its own \u0060docs/\u003Cslug\u003E/\u0060 directory, so they are delivered here with their exact text.\n\n## Deliver\n1. \u0060docs/operations/nordstern/index.html\u0060: add one card to the map, in the group of the next horizon, after the last card of that group:\n   \u0060\u0060\u0060html\n   \u003Ca class=\u0022card\u0022 href=\u0022../../live-structure-canvas/index.html\u0022\u003E\u003Ch4\u003ELive structure canvas\u003C/h4\u003E\u003Cdiv class=\u0022path\u0022\u003Elive-structure-canvas/ \u0026middot; Source AGT-3955\u003C/div\u003E\u003Cp\u003EThe hosting area\u0027s system view: one zoomable canvas of sites, machines, VMs and containers with layers for performance and network, storage, backup, construction sites, health, version and drift, and persona assessments on top of facts. Decides the canvas renderer and the chart library for the hosting area. D1 to D11 pending.\u003C/p\u003E\u003C/a\u003E\n   \u0060\u0060\u0060\n2. \u0060docs/deployment-structure-view/src/index.template.html\u0060: add this callout as the last element of the page header block, then run \u0060node docs/deployment-structure-view/build.mjs\u0060 so that \u0060index.html\u0060 carries the same line:\n   \u0060\u0060\u0060html\n   \u003Cdiv class=\u0022callout\u0022 data-tone=\u0022accent\u0022\u003E\u003Cp\u003E\u003Cb\u003EContinued by\u003C/b\u003E \u003Ca href=\u0022../live-structure-canvas/index.html\u0022\u003ELive structure canvas\u003C/a\u003E (AGT-3955). It carries this Dossier\u0027s model, levels and the Health, Version and Drift overlays on as layers of one zoomable canvas, and proposes to replace the SVG renderer with a Canvas 2D engine and the level switch with semantic zoom (its D1, D3 and D6). The decisions recorded here are unchanged.\u003C/p\u003E\u003C/div\u003E\n   \u0060\u0060\u0060\n3. \u0060docs/operations/bereitstellung/index.html\u0060: add this box directly before the first decision of the page:\n   \u0060\u0060\u0060html\n   \u003Cdiv class=\u0022box\u0022\u003E\u003Cb\u003EContinued by.\u003C/b\u003E \u003Ca href=\u0022../../live-structure-canvas/index.html\u0022\u003ELive structure canvas\u003C/a\u003E (AGT-3955) draws the deploy steps of this area on the node they run on and decides the chart library for the deploy dashboard (AGT-3950). The decisions below are unchanged.\u003C/div\u003E\n   \u0060\u0060\u0060\n4. If the owner has recorded decisions on \u0060docs/live-structure-canvas/\u0060 by then, replace \u0022D1 to D11 pending\u0022 in the map entry with the recorded state.\n\n## Acceptance\n- The map of \u0060docs/operations/nordstern/index.html\u0060 has one linked entry for \u0060docs/live-structure-canvas/\u0060 under Next horizon.\n- \u0060docs/deployment-structure-view/index.html\u0060 (through its \u0060src/index.template.html\u0060 and \u0060build.mjs\u0060) and \u0060docs/operations/bereitstellung/index.html\u0060 each carry one forward link to the new Dossier.\n- No decision, option or recommendation recorded in those three Dossiers changes; the diff contains only the added links.\n- Every added link resolves; the build and verify scripts of \u0060docs/deployment-structure-view/\u0060 pass.\n"
+      "promptMarkdown": "# Register the live structure canvas Dossier in the Nordstern map and add forward links\n\nSource: \u0060docs/live-structure-canvas/index.html\u0060 (AGT-3955), page \u0060context.html\u0060, section Position. Read AGENTS.md and docs/start/README.md before editing. Documentation only: no product code, no change to any recorded decision. Git ownership stays with the platform. This is one bounded slice.\n\nWhy a card: the owner asked AGT-3955 to leave these links, but a concept delivery may change only its own \u0060docs/\u003Cslug\u003E/\u0060 directory, so they are delivered here with their exact text.\n\n## Deliver\n1. \u0060docs/operations/nordstern/index.html\u0060: add one card to the map, in the group of the next horizon, after the last card of that group:\n   \u0060\u0060\u0060html\n   \u003Ca class=\u0022card\u0022 href=\u0022../../live-structure-canvas/index.html\u0022\u003E\u003Ch4\u003ELive structure canvas\u003C/h4\u003E\u003Cdiv class=\u0022path\u0022\u003Elive-structure-canvas/ \u0026middot; Source AGT-3955\u003C/div\u003E\u003Cp\u003EThe hosting area\u0027s system view: one zoomable canvas of sites, machines, VMs and containers with layers for performance and network, storage, backup, construction sites, health, version and drift, and team member assessments on top of facts. Decides the canvas renderer and the chart library for the hosting area. D1 to D11 pending.\u003C/p\u003E\u003C/a\u003E\n   \u0060\u0060\u0060\n2. \u0060docs/deployment-structure-view/src/index.template.html\u0060: add this callout as the last element of the page header block, then run \u0060node docs/deployment-structure-view/build.mjs\u0060 so that \u0060index.html\u0060 carries the same line:\n   \u0060\u0060\u0060html\n   \u003Cdiv class=\u0022callout\u0022 data-tone=\u0022accent\u0022\u003E\u003Cp\u003E\u003Cb\u003EContinued by\u003C/b\u003E \u003Ca href=\u0022../live-structure-canvas/index.html\u0022\u003ELive structure canvas\u003C/a\u003E (AGT-3955). It carries this Dossier\u0027s model, levels and the Health, Version and Drift overlays on as layers of one zoomable canvas, and proposes to replace the SVG renderer with a Canvas 2D engine and the level switch with semantic zoom (its D1, D3 and D6). The decisions recorded here are unchanged.\u003C/p\u003E\u003C/div\u003E\n   \u0060\u0060\u0060\n3. \u0060docs/operations/bereitstellung/index.html\u0060: add this box directly before the first decision of the page:\n   \u0060\u0060\u0060html\n   \u003Cdiv class=\u0022box\u0022\u003E\u003Cb\u003EContinued by.\u003C/b\u003E \u003Ca href=\u0022../../live-structure-canvas/index.html\u0022\u003ELive structure canvas\u003C/a\u003E (AGT-3955) draws the deploy steps of this area on the node they run on and decides the chart library for the deploy dashboard (AGT-3950). The decisions below are unchanged.\u003C/div\u003E\n   \u0060\u0060\u0060\n4. If the owner has recorded decisions on \u0060docs/live-structure-canvas/\u0060 by then, replace \u0022D1 to D11 pending\u0022 in the map entry with the recorded state.\n\n## Acceptance\n- The map of \u0060docs/operations/nordstern/index.html\u0060 has one linked entry for \u0060docs/live-structure-canvas/\u0060 under Next horizon.\n- \u0060docs/deployment-structure-view/index.html\u0060 (through its \u0060src/index.template.html\u0060 and \u0060build.mjs\u0060) and \u0060docs/operations/bereitstellung/index.html\u0060 each carry one forward link to the new Dossier.\n- No decision, option or recommendation recorded in those three Dossiers changes; the diff contains only the added links.\n- Every added link resolves; the build and verify scripts of \u0060docs/deployment-structure-view/\u0060 pass.\n"
     }
   ],
   "key": "AGT-W3463",
@@ -492,7 +492,7 @@
     "supersededBy": [],
     "reviewedAt": "2026-12-06T12:00:00Z",
     "reviewedBy": "AGT-4757",
-    "note": "Still the plan for the Operations structure view. With the k3s execution platform decision (AGT-W3479, AGT-4731) the structure facts must add cluster nodes and pods as node kinds; the canvas design itself is not affected. Persona view specifications (D11 B) match the 17.11. decision on schema-validated persona views."
+    "note": "Still the plan for the Operations structure view. With the k3s execution platform decision (AGT-W3479, AGT-4731) the structure facts must add cluster nodes and pods as node kinds; the canvas design itself is not affected. Team member view specifications (D11 B) match the 17.11. decision on schema-validated team member views."
   },
   "reviewHistory": [
     {
@@ -500,7 +500,7 @@
       "supersededBy": [],
       "reviewedAt": "2026-12-06T12:00:00Z",
       "reviewedBy": "AGT-4757",
-      "note": "Still the plan for the Operations structure view. With the k3s execution platform decision (AGT-W3479, AGT-4731) the structure facts must add cluster nodes and pods as node kinds; the canvas design itself is not affected. Persona view specifications (D11 B) match the 17.11. decision on schema-validated persona views."
+      "note": "Still the plan for the Operations structure view. With the k3s execution platform decision (AGT-W3479, AGT-4731) the structure facts must add cluster nodes and pods as node kinds; the canvas design itself is not affected. Team member view specifications (D11 B) match the 17.11. decision on schema-validated team member views."
     }
   ],
   "lifecycleHistory": [

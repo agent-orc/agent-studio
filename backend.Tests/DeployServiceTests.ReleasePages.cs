@@ -59,8 +59,8 @@ public sealed partial class DeployServiceTests
                 ("AGENTS.md", ReleaseChangeKinds.AgentDoc, "changed"),
             ],
             page.Changes.Instructions.Select(item => (item.Path, item.Kind, item.Status)));
-        Assert.Equal(new ReleasePersonaRevision("historian", "Historian", "2026.11.1", "2026.12.1", "changed"),
-            page.Changes.Personas.Single());
+        Assert.Equal(new ReleaseTeamMemberRevision("historian", "Historian", "2026.11.1", "2026.12.1", "changed"),
+            page.Changes.TeamMembers.Single());
         Assert.Equal([("Demo plan", "demo-plan"), (ReleasePageProjection.WithoutPlanTitle, null)],
             page.Plans.Select(plan => (plan.Title, plan.DossierId)));
         Assert.Equal(["DEMO-1"], page.Plans[0].Cards.Select(card => card.Key));
@@ -121,7 +121,7 @@ public sealed partial class DeployServiceTests
 
     /// <summary>
     /// Two releases: the second changes a guide, renames one, adds a current
-    /// state page and a skill, changes AGENTS.md, bumps a persona revision and
+    /// state page and a skill, changes AGENTS.md, bumps a team member revision and
     /// product code, and carries one card with a plan and one without.
     /// </summary>
     private (Release First, Release Second) TwoReleasesWithDocumentChanges(DeployService deploy)
@@ -130,7 +130,7 @@ public sealed partial class DeployServiceTests
         WriteRepoFile("docs/operations/setup/first-steps.md", "# First steps\n\nInstall, configure and start the Studio.\n");
         WriteRepoFile("docs/demo-plan/workbench.json", """{"id":"demo-plan","title":"Demo plan"}""");
         WriteRepoFile("docs/demo-plan/index.html", "<h1>Demo plan</h1>");
-        WriteRepoFile("backend/Policies/personas/historian.persona.json",
+        WriteRepoFile("backend/Policies/team-members/historian.team-member.json",
             """{"id":"historian","title":"Historian","revision":"2026.11.1"}""");
         WriteRepoFile("AGENTS.md", "# Agents\n");
         var first = CreateRelease(deploy, Artifact('a'), Commit("first release"));
@@ -138,7 +138,7 @@ public sealed partial class DeployServiceTests
         WriteRepoFile("docs/operations/setup/runbook.md", "# Runbook\n\nA new step.\n");
         File.Move(Path.Combine(_repo, "docs/operations/setup/first-steps.md"), Path.Combine(_repo, "docs/operations/setup/start.md"));
         WriteRepoFile("docs/concepts/designated-topics/deploy.md", "# Deploy\n");
-        WriteRepoFile("backend/Policies/personas/historian.persona.json",
+        WriteRepoFile("backend/Policies/team-members/historian.team-member.json",
             """{"id":"historian","title":"Historian","revision":"2026.12.1"}""");
         WriteRepoFile(".agents/skills/release/SKILL.md", "# Release\n");
         WriteRepoFile("AGENTS.md", "# Agents\n\nOne more rule.\n");

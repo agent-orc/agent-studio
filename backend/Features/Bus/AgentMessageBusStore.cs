@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
@@ -54,6 +55,7 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
+        TypeInfoResolver = TeamMemberDataNames.StorageResolver,
         WriteIndented = false,
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
     };

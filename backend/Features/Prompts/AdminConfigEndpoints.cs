@@ -79,12 +79,12 @@ public static class AdminConfigEndpoints
         });
 
         prompts.MapPut("/{name}", (string name, SavePromptOverrideRequest req, PromptAdminService svc,
-            AgentStudio.Personas.PersonaCatalogue personas) =>
+            AgentStudio.TeamMembers.TeamMemberCatalogue teamMembers) =>
         {
             if (req?.Content == null)
                 return Results.BadRequest(new { error = "content is required" });
-            if (!string.IsNullOrWhiteSpace(req.Owner) && personas.Find(req.Owner.Trim()) is null)
-                return Results.BadRequest(new { error = $"Unknown owner persona '{req.Owner}'." });
+            if (!string.IsNullOrWhiteSpace(req.Owner) && teamMembers.Find(req.Owner.Trim()) is null)
+                return Results.BadRequest(new { error = $"Unknown owner team member '{req.Owner}'." });
             var detail = svc.SaveOverride(name, req.Content, req.Owner);
             return detail == null ? Results.NotFound(new { error = $"Unknown prompt '{name}'." }) : Results.Ok(detail);
         });
@@ -148,7 +148,7 @@ public sealed class SavePromptOverrideRequest
 {
     public string? Content { get; set; }
 
-    /// <summary>Optional owner persona id of the override; omitted keeps the recorded owner.</summary>
+    /// <summary>Optional owner team member id of the override; omitted keeps the recorded owner.</summary>
     public string? Owner { get; set; }
 }
 

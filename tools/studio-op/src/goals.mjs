@@ -32,9 +32,9 @@ function field(value, flag) {
   return text;
 }
 
-function persona(value, flag) {
+function teamMember(value, flag) {
   const text = field(value, flag);
-  if (/\s/.test(text)) throw usage('invalid-option', `--${flag} is a persona id such as security-officer.`);
+  if (/\s/.test(text)) throw usage('invalid-option', `--${flag} is a team member id such as security-officer.`);
   return text;
 }
 
@@ -76,7 +76,7 @@ function choice(value, allowed, flag) {
 function contributorsOf(options) {
   if (options.clearContributors && options.contributor) throw usage('invalid-option', 'Give --contributor or --clear-contributors, not both.');
   if (options.clearContributors) return [];
-  return options.contributor?.map(value => persona(value, 'contributor'));
+  return options.contributor?.map(value => teamMember(value, 'contributor'));
 }
 
 function rankOf(value) {
@@ -197,19 +197,19 @@ export const goalCommands = {
   },
 
   'goal new': {
-    summary: 'goal new --project P --type outcome|guardrail --title T --owner PERSONA: create a goal (an Outcome starts proposed, a Guardrail defined).',
+    summary: 'goal new --project P --type outcome|guardrail --title T --owner TEAM_MEMBER: create a goal (an Outcome starts proposed, a Guardrail defined).',
     spec: { project: 'string', type: 'string', title: 'string', owner: 'string', contributor: 'list', measure: 'string',
       targetDate: 'string', ...GUARDRAIL_SPEC, reason: 'string', actor: 'string' },
     async run(ctx, positionals, options) {
-      if (positionals.length) throw usage('unexpected-argument', 'goal new --project NAME --type outcome|guardrail --title TEXT --owner PERSONA ...');
+      if (positionals.length) throw usage('unexpected-argument', 'goal new --project NAME --type outcome|guardrail --title TEXT --owner TEAM_MEMBER ...');
       if (options.project === undefined) throw usage('missing-option', '--project is required.');
       const project = field(options.project, 'project');
       if (options.type === undefined) throw usage('missing-option', '--type is required (outcome or guardrail).');
       const type = choice(options.type, TYPES, 'type');
       if (type === 'outcome') refuseFlags(options, GUARDRAIL_FLAGS, 'Outcome');
       else refuseFlags(options, OUTCOME_FLAGS, 'Guardrail');
-      const body = defined({ type, title: needed(options, 'title', 'title'), owner: persona(needed(options, 'owner', 'owner'), 'owner'),
-        contributors: options.contributor?.map(value => persona(value, 'contributor')),
+      const body = defined({ type, title: needed(options, 'title', 'title'), owner: teamMember(needed(options, 'owner', 'owner'), 'owner'),
+        contributors: options.contributor?.map(value => teamMember(value, 'contributor')),
         ...(type === 'outcome'
           ? { measure: options.measure === undefined ? undefined : field(options.measure, 'measure'),
             targetDate: options.targetDate === undefined ? undefined : date(options.targetDate, 'target-date') }
@@ -228,11 +228,11 @@ export const goalCommands = {
       reviewDate: 'string', rank: 'string', hardLimit: 'boolean', noHardLimit: 'boolean', confirmThreshold: 'boolean',
       reason: 'string', actor: 'string' },
     async run(ctx, positionals, options) {
-      const key = one(positionals, 'goal set KEY [--project NAME] [--title TEXT] [--owner PERSONA] ... [--rank N --reason TEXT]');
+      const key = one(positionals, 'goal set KEY [--project NAME] [--title TEXT] [--owner TEAM_MEMBER] ... [--rank N --reason TEXT]');
       const project = projectOf(options, key);
       const text = (name, flag) => options[name] === undefined ? undefined : field(options[name], flag);
       const fields = defined({ title: text('title', 'title'),
-        owner: options.owner === undefined ? undefined : persona(options.owner, 'owner'), contributors: contributorsOf(options),
+        owner: options.owner === undefined ? undefined : teamMember(options.owner, 'owner'), contributors: contributorsOf(options),
         measure: text('measure', 'measure'), targetDate: options.targetDate === undefined ? undefined : date(options.targetDate, 'target-date'),
         health: options.health === undefined ? undefined : choice(options.health, HEALTH, 'health'),
         checkWhat: text('check', 'check'), checkFrequency: text('frequency', 'frequency'), threshold: text('threshold', 'threshold'),

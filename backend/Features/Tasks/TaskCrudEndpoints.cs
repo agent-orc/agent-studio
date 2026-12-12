@@ -2039,9 +2039,9 @@ public static partial class TaskCrudEndpoints
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
             var resolved = ResearchMagazineDeliverable.Authorize(ctx, magazine, projects,
                 ctx.RequestServices.GetRequiredService<AgentStudio.Registry.WorkspaceRegistry>(),
-                ctx.RequestServices.GetRequiredService<AgentStudio.Personas.PersonaCatalogue>());
+                ctx.RequestServices.GetRequiredService<AgentStudio.TeamMembers.TeamMemberCatalogue>());
             if (resolved.Refusal is { } refusal) return refusal;
-            declaration = new(resolved.Scope!.ToString(), magazine.Slug ?? "", magazine.PersonaId,
+            declaration = new(resolved.Scope!.ToString(), magazine.Slug ?? "", magazine.TeamMemberId,
                 magazine.RoleId, magazine.ReportingWindow, ResearchMagazineDeliverable.Actor(ctx), DateTimeOffset.UtcNow)
             {
                 ExpectedRevision = magazine.ExpectedRevision, MatchRevision = magazine.MatchRevision,

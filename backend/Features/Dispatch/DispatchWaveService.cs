@@ -42,7 +42,7 @@ public sealed class DispatchWaveService(TaskScannerService scanner, ProjectSetti
         var lease = store.ReadLease(project);
         if (mode == "live" && (lease is null || lease.ExpiresAt <= time.GetUtcNow()))
             return new(wave, "awaiting-live-dispatcher", null, []);
-        if (lease?.Persona == "packer")
+        if (lease?.TeamMember == "packer")
         {
             var prior = store.ReadRecut(project, DispatchRecutService.ReceiptId(project, wave, mode == "live"));
             var members = prior?.Originals.Select(o => new DispatchWaveCard(o.Info.Key ?? o.Info.TaskKey, o.FindingRefs)).ToArray()
@@ -62,7 +62,7 @@ public sealed class DispatchWaveService(TaskScannerService scanner, ProjectSetti
         if (!MonolithTransitionAdapter.DispatchWaveRelease(mode, record is not null && current?.Fence == live?.Fence
                 && current?.Fence == lease?.Fence && current?.ExpiresAt > time.GetUtcNow(), planned, true))
             return new(wave, "awaiting-live-dispatcher", record?.DecisionId, []);
-        var release = new DispatchWaveReleaseV1(record!.DecisionId, record.Plan.Persona, lease!.Fence,
+        var release = new DispatchWaveReleaseV1(record!.DecisionId, record.Plan.TeamMember, lease!.Fence,
             cards.Select(c => c.Key ?? c.TaskKey).ToArray(), false);
         if (!store.WriteWaveRelease(project, wave, release, time.GetUtcNow()))
             return new(wave, "interrupted", record.DecisionId, []);

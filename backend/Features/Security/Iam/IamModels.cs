@@ -109,7 +109,7 @@ public static class ServiceAccountOrigins
     /// lifetime and device-signed key renewal; unbound sessions keep the eight-hour limit. It holds no <c>sat.*</c> token.
     /// </summary>
     public const string OperatorAgent = "operator-agent";
-    public const string Persona = "persona";
+    public const string TeamMember = "team-member";
 }
 
 /// <summary>A non-human principal with its own API tokens, scopes, expiry, and revocation.</summary>
@@ -134,13 +134,13 @@ public sealed record ServiceAccount
     public int? OperatorLifetimeLimitHours { get; init; }
     /// <summary><see cref="ServiceAccountPurposes.KillSwitchDrill"/> for a drill's test principal; <c>null</c> otherwise.</summary>
     public string? Purpose { get; init; }
-    /// <summary>The workspace and persona activation represented by a persona principal.</summary>
-    public string? PersonaWorkspaceId { get; init; }
-    public string? PersonaId { get; init; }
-    public string? PersonaRoleId { get; init; }
-    public string? PersonaInstanceId { get; init; }
+    /// <summary>The workspace and team member activation represented by a team member principal.</summary>
+    public string? TeamMemberWorkspaceId { get; init; }
+    public string? TeamMemberId { get; init; }
+    public string? TeamMemberRoleId { get; init; }
+    public string? TeamMemberInstanceId { get; init; }
     public int? SteeringActivationRevision { get; init; }
-    public List<string>? PersonaProjects { get; init; }
+    public List<string>? TeamMemberProjects { get; init; }
 }
 
 public static class ServiceAccountPurposes
@@ -168,7 +168,7 @@ public sealed record OperatorAgentSession
     public DateTime? LastUsedAt { get; init; }
     public DateTime? RevokedAt { get; init; }
     public string? RevokedBy { get; init; }
-    /// <summary>One platform occurrence; immutable for the life of a persona session.</summary>
+    /// <summary>One platform occurrence; immutable for the life of a team member session.</summary>
     public string? OccurrenceId { get; init; }
     /// <summary>
     /// The device of a session a terminal sign-in created (ES-3); <c>null</c>
@@ -208,7 +208,7 @@ public sealed record ServiceAccountToken
 public sealed record ServiceAccountPrincipal(
     string AccountId, string AccountName, string TokenId, string? Origin = null, string? CreatedBy = null,
     AgentStudio.Shared.OperatorActor? Operator = null, string? OccurrenceId = null,
-    string? PersonaWorkspaceId = null, string? PersonaId = null, string? BoundKeyThumbprint = null,
+    string? TeamMemberWorkspaceId = null, string? TeamMemberId = null, string? BoundKeyThumbprint = null,
     string? GraceKeyThumbprint = null)
 {
     internal bool ScopedSteering { get; init; }
@@ -217,7 +217,7 @@ public sealed record ServiceAccountPrincipal(
     /// How handlers, audit records, and card timelines attribute the account's
     /// actions: the one non-human actor id <c>service-account:&lt;id&gt;</c>,
     /// <c>operator-agent:&lt;id&gt;/session:&lt;sid&gt;</c> for an operator agent,
-    /// or <c>persona:&lt;id&gt;/session:&lt;sid&gt;</c> for a persona occurrence.
+    /// or <c>team member:&lt;id&gt;/session:&lt;sid&gt;</c> for a team member occurrence.
     /// </summary>
     public string ActorId => Operator?.Actor ?? AgentStudio.Shared.TimelineActors.ServiceAccount(AccountId);
 }

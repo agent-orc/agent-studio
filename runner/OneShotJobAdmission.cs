@@ -181,7 +181,7 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
             : RemoteProjectChatRunner.ParseCodex(process, request.Model, requireMeter: evidenceOnly);
 
     internal async Task<ProcessResult> RunBoundedTurnAsync(OneShotJobRequest request, string directory,
-        CancellationToken ct, bool readOnlyTools = false, bool personaIsolation = false,
+        CancellationToken ct, bool readOnlyTools = false, bool teamMemberIsolation = false,
         Action? onStarted = null, Action<ReadOnlyMemory<byte>>? observeStdout = null)
     {
         var start = new ProcessStartInfo
@@ -198,11 +198,11 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
         CarWorkerExecution.ApplyThinkingEnvironment(effortEnvironment, request.Cli, request.Model, request.ThinkingLevel);
         foreach (var pair in effortEnvironment) start.Environment[pair.Key] = pair.Value;
         WorkerEdgeCredentialBoundary.RemoveFrom(start.Environment);
-        if (personaIsolation)
-            WorkerEdgeCredentialBoundary.RemovePersonaDeploymentCredentials(start.Environment);
+        if (teamMemberIsolation)
+            WorkerEdgeCredentialBoundary.RemoveTeamMemberDeploymentCredentials(start.Environment);
         if (request.Cli == "claude")
         {
-            if (personaIsolation) start.ArgumentList.Add("--restricted");
+            if (teamMemberIsolation) start.ArgumentList.Add("--restricted");
             ClaudeOneShotLimits.Apply(start.Environment, start.ArgumentList, request.ClaudeMaxOutputTokens);
             foreach (var arg in new[] { "-p", "--output-format", "stream-json", "--input-format",
                          "stream-json", "--verbose", "--model", request.Model,
@@ -213,16 +213,16 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
         {
             foreach (var arg in new[] { "exec", "--experimental-json", "--skip-git-repo-check", "-m", request.Model })
                 start.ArgumentList.Add(arg);
-            if (personaIsolation)
+            if (teamMemberIsolation)
             {
                 var root = JsonSerializer.Serialize(directory);
                 foreach (var arg in new[] { "--strict-config", "--ignore-user-config", "--ignore-rules", "--ephemeral",
                              "--disable", "hooks", "--disable", "plugins", "-c", "approval_policy=\"never\"",
                              "-c", "web_search=\"disabled\"", "-c", "mcp_servers={}",
                              "-c", "shell_environment_policy.inherit=\"none\"",
-                             "-c", "default_permissions=\"studio-persona\"",
-                             "-c", $"permissions.studio-persona.filesystem={{\":minimal\"=\"read\", {root}=\"read\"}}",
-                             "-c", "permissions.studio-persona.network.enabled=false" })
+                             "-c", "default_permissions=\"studio-team-member\"",
+                             "-c", $"permissions.studio-team-member.filesystem={{\":minimal\"=\"read\", {root}=\"read\"}}",
+                             "-c", "permissions.studio-team-member.network.enabled=false" })
                     start.ArgumentList.Add(arg);
                 if (!readOnlyTools)
                 {

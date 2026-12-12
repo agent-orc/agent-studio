@@ -1,12 +1,12 @@
-// Assessments for the prototype: what the two catalogue personas would return
-// for the synthetic facts of data.js. In the product these come from a persona
+// Assessments for the prototype: what the two catalogue team members would return
+// for the synthetic facts of data.js. In the product these come from a team member
 // occurrence (an LLM call) and from the cache; here they are computed from the
 // same facts so every mark they name exists, and one rejected example shows
-// the fallback. Persona ids, cadence and triggers are those of the catalogue
-// in backend/Policies/personas/; no role is added.
+// the fallback. Team member ids, cadence and triggers are those of the catalogue
+// in backend/Policies/team-members/; no role is added.
 import { aggregate, ENVS, DAY } from './data.js';
 
-export const PERSONAS = [
+export const TEAM_MEMBERS = [
   { id: 'operations-warden', role: 'operations', title: 'Operations warden', cadence: 'P1D, due 06:30', capabilityClass: 'balanced', thinking: 'high', tokensPerWeek: 140000,
     triggers: ['backup.missed', 'backup.failed', 'restore-test.due', 'credential.expiring', 'credential.expired', 'deploy.completed', 'deploy.rolled-back', 'audit.chain-broken'] },
   { id: 'reliability-engineer', role: 'reliability', title: 'Reliability engineer', cadence: 'P1D, due 07:00', capabilityClass: 'balanced', thinking: 'medium', tokensPerWeek: 140000,
@@ -46,7 +46,7 @@ export function specsFor(ds) {
 
   const warden = {
     schemaVersion: 'deploy-view-spec/v1', id: 'operations-warden-deploy', revision: 4,
-    persona: { id: 'operations-warden', role: 'operations', title: 'Operations warden' },
+    teamMember: { id: 'operations-warden', role: 'operations', title: 'Operations warden' },
     createdAt: iso(created), model: MODEL, confidence: 0.86, tokens: { input: 5600, output: 720 }, trigger: 'backup.missed, coalesced with the 06:30 occurrence',
     factsUsed: [
       'GET /api/operator/backups: state not-configured, no backup key, off-host target not-configured',
@@ -82,7 +82,7 @@ export function specsFor(ds) {
 
   const reliability = {
     schemaVersion: 'deploy-view-spec/v1', id: 'reliability-engineer-deploy', revision: 7,
-    persona: { id: 'reliability-engineer', role: 'reliability', title: 'Reliability engineer' },
+    teamMember: { id: 'reliability-engineer', role: 'reliability', title: 'Reliability engineer' },
     createdAt: iso(created + 6 * 60), model: MODEL, confidence: 0.78, tokens: { input: 5400, output: 690 }, trigger: 'deploy.rolled-back, coalesced with the 07:00 occurrence',
     factsUsed: [
       `GET /api/deploy/dashboard, runs: ${failed} of ${total} runs of ${badNames} failed or rolled back between ${dayOf(lo)} and ${dayOf(hi)}, most at step migrate data`,

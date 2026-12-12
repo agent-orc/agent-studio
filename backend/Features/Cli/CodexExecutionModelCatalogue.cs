@@ -122,11 +122,11 @@ internal static class CodexExecutionModelCatalogue
     internal static bool AcceptsClaudeModel(RunnerCapabilitySnapshotDto host, string model, DateTime now)
         => AcceptsModel(host, CliTypes.Claude, model, now);
 
-    internal static bool AcceptsPersonaModel(RunnerCapabilitySnapshotDto host, string cli, string? model,
+    internal static bool AcceptsTeamMemberModel(RunnerCapabilitySnapshotDto host, string cli, string? model,
         DateTime now, bool providerAware = true)
         => model is not null && host.HostAdmission.AdmissionState == "open"
-            && PersonaLeaseProtocol.Supports(cli, providerAware
-                && host.Capabilities.Any(item => item.Key == PersonaLeaseProtocol.RoutedExecutor && Ready(item, now)))
+            && TeamMemberLeaseProtocol.Supports(cli, providerAware
+                && host.Capabilities.Any(item => item.Key == TeamMemberLeaseProtocol.RoutedExecutor && Ready(item, now)))
             && !(host.ProviderAuthorizationVetoes?.Contains(cli, StringComparer.OrdinalIgnoreCase) ?? false)
             && AcceptsModel(host, cli, model, now);
 

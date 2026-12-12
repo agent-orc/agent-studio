@@ -1,0 +1,156 @@
+# Exact lines for storage compatibility, aliases, and stable Dossier references.
+.agent-studio/append-only-registries/global-team-members.json	"path": "docs/global-personas/index.html",
+backend.Tests/DispatchPlanPolicyEquivalenceTests.cs	"frontend/src/app/features/board", "frontend/src/app/features/team-member-team", "docs/dispatcher-personas",
+backend.Tests/DispatchRecutPolicyTests.cs	var fixture = Path.Combine(CSharpSourceScanner.RepoRoot(), "docs/dispatcher-personas/replay/wave-2026-11-17.json");
+backend.Tests/DispatchReplayHarnessTests.cs	"docs/dispatcher-personas/replay/wave-2026-11-17.json")), File.ReadAllBytes(Fixture));
+backend.Tests/DispatchReplayTests.cs	"docs/dispatcher-personas/replay/wave-2026-11-17.json")));
+backend.Tests/DispatchReviewTests.cs	var folder = Path.Combine(CSharpSourceScanner.RepoRoot(), "docs/dispatcher-personas/replay");
+backend.Tests/LeasePlacementEndpointsTests.cs	// DS-0 (decision DS-D10 B of docs/dispatcher-personas/index.html): the
+backend.Tests/ModelSelectionEffectiveEndpointTests.cs	Assert.Contains("\"persona\"", File.ReadAllText(path));
+backend.Tests/OperatorDecisionBriefTests.cs	minute: 2) with { Sources = [new("dossier", "docs/operator-persona/index.html")] },
+backend.Tests/OverlapDispatchRegressionTests.cs	FolderPath = folder, Title = "docs/dispatcher-personas/index.html" };
+backend.Tests/OverlapDispatchRegressionTests.cs	Title = "docs/dispatcher-personas/index.html" };
+backend.Tests/OverlapWindowTests.cs	/// DS-0 (decision DS-D10 B of docs/dispatcher-personas/index.html): the shared
+backend.Tests/ReleasePageProjectionTests.cs	[InlineData("docs/operator-persona/index.html", "document", "dossier", "wiki", "operator-persona/index.html")]
+backend.Tests/ReleasePageProjectionTests.cs	[InlineData("docs/operator-persona/workbench.json")]
+backend.Tests/SteeringFrontendPilotTests.cs	/// docs/global-personas/frontend-pilot. Neither proposal is live: the cap is applied to a copy of
+backend.Tests/SteeringFrontendPilotTests.cs	=> File.ReadAllText(Path.Combine(_repository, "docs", "global-personas", "frontend-pilot", "build-studio.mjs"));
+backend.Tests/SteeringPolicyRuleTests.cs	Assert.False(SteeringCardPolicy.IsSteering("installation-persona:x"));
+backend.Tests/TeamMemberActivationStoreTests.cs	.Replace("\"kind\": \"persona\"", $"\"kind\": \"{storedKind}\"", StringComparison.Ordinal));
+backend.Tests/TeamMemberActivationStoreTests.cs	.Where(entry => entry.Stream == ControlPlaneAuditStreams.Iam && entry.Target?.StartsWith("persona:") == true).ToList();
+backend.Tests/TeamMemberActivationStoreTests.cs	=> new(Path.Combine(_root, ".metadata", "personas"), catalogue ?? new TeamMemberCatalogue(), _security,
+backend.Tests/TeamMemberActivationStoreTests.cs	Assert.Contains("\"personaId\"", written);
+backend.Tests/TeamMemberActivationStoreTests.cs	Assert.Equal("persona.fork", Assert.Single(TeamMemberAudit(auditStart)).Operation);
+backend.Tests/TeamMemberActivationStoreTests.cs	Assert.Equal(("persona.activate", $"persona:{Workspace}/{Warden}", $"human:{_ownerId}"), (audit.Operation, audit.Target, audit.Actor));
+backend.Tests/TeamMemberActivationStoreTests.cs	Assert.Equal(["persona.adopt", "persona.adopt"], TeamMemberAudit(auditStart).Select(entry => entry.Operation));
+backend.Tests/TeamMemberActivationStoreTests.cs	File.WriteAllText(path, written.Replace("\"personaId\"", $"\"{storedId}\"", StringComparison.Ordinal)
+backend.Tests/TeamMemberActivationStoreTests.cs	["persona.pause", "persona.resume", "persona.pause", "persona.deactivate"],
+backend.Tests/TeamMemberActivationStoreTests.cs	[InlineData("personaId", "persona")]
+backend.Tests/TeamMemberActivationStoreTests.cs	var folder = Path.Combine(_root, ".metadata", "personas");
+backend.Tests/TeamMemberEndpointsTests.Compatibility.cs	"/" + path.Replace("team-members", "personas", StringComparison.Ordinal)));
+backend.Tests/TeamMemberEndpointsTests.Compatibility.cs	legacyList.GetProperty("personas").EnumerateArray().Select(entry => entry.GetProperty("id").GetString()));
+backend.Tests/TeamMemberEndpointsTests.Compatibility.cs	using var legacyResponse = await owner.GetAsync($"/api/workspaces/{workspace}/personas");
+backend.Tests/TeamMemberEndpointsTests.Departments.cs	var groundsDir = Path.Combine(_workspace, ".metadata", "persona-grounds");
+backend.Tests/TeamMemberEndpointsTests.Goals.cs	var groundDir = Path.Combine(_workspace, ".metadata", "persona-grounds");
+backend.Tests/TeamMemberEndpointsTests.History.cs	var groundDir = Path.Combine(_workspace, ".metadata", "persona-grounds");
+backend.Tests/TeamMemberEndpointsTests.Instances.cs	var file = Path.Combine(_workspace, ".metadata", "persona-scheduling", workspace + ".json");
+backend.Tests/TeamMemberEndpointsTests.Notes.cs	var groundDir = Path.Combine(_workspace, ".metadata", "persona-grounds");
+backend.Tests/TeamMemberEndpointsTests.SteeringCards.cs	Assert.StartsWith("persona:steering/session:steer-", card.CreatedBy);
+backend.Tests/TeamMemberEndpointsTests.cs	$"persona:operations-warden/session:{session.Session.Id}" && entry.Operation.EndsWith("/team-member.item.publish", StringComparison.Ordinal), 5));
+backend.Tests/TeamMemberEndpointsTests.cs	.Where(entry => entry.Target == $"persona:{workspaceId}/operations-warden").Select(entry => entry.Operation));
+backend.Tests/TeamMemberEndpointsTests.cs	Assert.Contains(security.ControlPlaneAudit.ReadNewest(entry => entry.Operation == "persona.stop-all", 10),
+backend.Tests/TeamMemberEndpointsTests.cs	Assert.Equal("persona:" + teamMemberId, usage.ParticipantId);
+backend.Tests/TeamMemberEndpointsTests.cs	Assert.Equal($"persona:operations-warden/session:{session.Session.Id}",
+backend.Tests/TeamMemberEndpointsTests.cs	Assert.Equal(["persona.activate", "persona.pause", "persona.deactivate"],
+backend.Tests/TeamMemberEndpointsTests.cs	Assert.StartsWith("opa_persona_", warden.Id);
+backend.Tests/TeamMemberEndpointsTests.cs	CreationSource = $"installation-persona:{receipt.Key}",
+backend.Tests/TeamMemberEndpointsTests.cs	File.WriteAllText(Path.Combine(_workspace, ".metadata", "persona-items", workspace + ".json"),
+backend.Tests/TeamMemberEndpointsTests.cs	[InlineData("/api/runner/personas/claim", "personaId", true)]
+backend.Tests/TeamMemberEndpointsTests.cs	entry => entry.Target == $"persona:{workspaceId}");
+backend.Tests/TeamMemberEndpointsTests.cs	using var factory = BuildFactory("persona-proposal:pit_one");
+backend.Tests/TeamMemberEndpointsTests.cs	using var legacy = await owner.GetAsync("/api/personas/installation/assignments?persona=review-lead");
+backend.Tests/TeamMemberEndpointsTests.cs	var file = Path.Combine(_workspace, ".metadata", "persona-reports", workspaceId + ".json");
+backend.Tests/TeamMemberEndpointsTests.cs	var groundsDir = Path.Combine(_workspace, ".metadata", "persona-grounds");
+backend.Tests/TeamMemberEndpointsTests.cs	var reopened = new TeamMemberItemStore(Path.Combine(_workspace, ".metadata", "persona-items"));
+backend.Tests/TeamMemberEndpointsTests.cs	var reopened = new TeamMemberSchedulingService(Path.Combine(_workspace, ".metadata", "persona-scheduling"));
+backend.Tests/TeamMemberEndpointsTests.cs	var reopened = new TeamMemberSchedulingService(Path.Combine(_workspace, ".metadata", "persona-scheduling"));
+backend.Tests/TeamMemberEndpointsTests.cs	var reopened = new TeamMemberSchedulingService(Path.Combine(_workspace, ".metadata", "persona-scheduling"));
+backend.Tests/TeamMemberManagerPolicyTests.cs	Assert.Null(attention.Acquire("card-one", "persona:chief/session:one", false));
+backend.Tests/TeamMemberManagerPolicyTests.cs	CreationSource = "persona-proposal:pit_one", Tags = [] };
+backend.Tests/TeamMemberOccurrenceTests.cs	var participant = new AgentParticipant { Id = "persona:prs_one", Kind = "TeamMember",
+backend.Tests/TeamMemberProposalLifecycleTests.cs	record => record.Reason == "persona-proposal:" + item.Id && record.TargetJobId == card.Id);
+backend.Tests/TeamMemberSchedulingTests.cs	.Where(e => e.ParticipantId == "persona:operations-warden").ToArray();
+backend/Features/Bus/AgentMessageBusBridge.cs	=> EmitAsync(NewMessage(participantId: "persona:line-guardian:" + project,
+backend/Features/Dispatch/DispatchRecutDrafting.cs	Source = "persona:" + (receipt.TeamMemberId ?? "packer"), Project = receipt.Project, RecordUsage = false,
+backend/Features/Dispatch/DispatchRecutService.cs	CreationSource = original.Info.CreationSource + ":dispatch:packer:" + receipt.Id, CreatedBy = "persona:packer",
+backend/Features/Docs/Wiki/WikiProducerTargets.cs	"docs/global-personas/", // approved concept cited as evidence in installation model watch Magazine reports
+backend/Features/Security/Iam/AccessSecurityStore.TeamMemberPrincipals.cs	"persona-principal", account.Id, new { workspaceId, activation.TeamMemberId, account.TeamMemberRoleId });
+backend/Features/Security/Iam/AccessSecurityStore.TeamMemberPrincipals.cs	AppendIamAudit(account.CreatedBy, "persona-session.start", TeamMemberAuditTargetKind,
+backend/Features/Security/Iam/AccessSecurityStore.TeamMemberPrincipals.cs	AppendIamAudit(owner.User.Id, "persona.grants.renew-team", TeamMemberAuditTargetKind, workspaceId,
+backend/Features/Security/Iam/AccessSecurityStore.TeamMemberPrincipals.cs	AppendIamAudit(ownerId, "persona-principal.stop", "persona-principal", account.Id,
+backend/Features/Security/Iam/AccessSecurityStore.TeamMemberPrincipals.cs	AppendIamAudit(ownerId, "persona.stop-all", TeamMemberAuditTargetKind, workspaceId,
+backend/Features/Security/Iam/AccessSecurityStore.TeamMemberPrincipals.cs	AppendIamAudit(ownerId, existing is null ? "persona-principal.create" : "persona-principal.enable",
+backend/Features/Security/Iam/AccessSecurityStore.TeamMemberPrincipals.cs	Id = "opa_persona_" + Guid.NewGuid().ToString("N"), Name = activation.DisplayName ?? activation.Descriptor.Title,
+backend/Features/Tasks/TaskMutationService.cs	if (!authenticatedTeamMember && (storedSource?.StartsWith("installation-persona:", StringComparison.OrdinalIgnoreCase) == true
+backend/Features/Tasks/TaskMutationService.cs	|| storedSource?.StartsWith("persona-proposal:", StringComparison.Ordinal) == true
+backend/Features/TeamMembers/Installation/InstallationAssignmentModel.cs	private string? Credential => (configuration["InstallationTeamMembers:AssignmentOpenAiApiKey"] ?? configuration["InstallationPersonas:AssignmentOpenAiApiKey"]);
+backend/Features/TeamMembers/Installation/InstallationAssignments.cs	: projects.FindByIdOrDisplayName((configuration["InstallationTeamMembers:MaintenanceProject"] ?? configuration["InstallationPersonas:MaintenanceProject"]));
+backend/Features/TeamMembers/Installation/InstallationAssignments.cs	Reservation = new("persona-assignment-" + InstallationResearchCards.Hash(key), key, "reserved",
+backend/Features/TeamMembers/Installation/InstallationResearch.cs	private static string Source(TeamMemberOccurrenceReceipt receipt) => $"installation-persona:{receipt.Key}";
+backend/Features/TeamMembers/Installation/InstallationResearch.cs	var id = "persona-research-" + Hash($"{receipt.RoleId}/{finding.Condition}/{finding.OpenedAtUtc:O}");
+backend/Features/TeamMembers/Installation/InstallationResearch.cs	var target = projects.FindByIdOrDisplayName((config["InstallationTeamMembers:MaintenanceProject"] ?? config["InstallationPersonas:MaintenanceProject"]));
+backend/Features/TeamMembers/LineGuardianStore.cs	public static string Principal(string project) => "persona:line-guardian:" + project;
+backend/Features/TeamMembers/ModelWatch/InstallationModelWatch.cs	body, "report", "Cost controller", [new("dossier", "docs/global-personas/index.html")],
+backend/Features/TeamMembers/OpsPosture.cs	DossierKey: "persona-team", DossierSection: "operations-watch",
+backend/Features/TeamMembers/TeamMemberActivationStore.cs	: Path.Combine(config["TaskRepository"]!, ".metadata", "personas"),
+backend/Features/TeamMembers/TeamMemberGoals.cs	internal const string BreachSourcePrefix = "persona-goal-breach:";
+backend/Features/TeamMembers/TeamMemberItems.cs	: Path.Combine(configuration["TaskRepository"]!, ".metadata", "persona-items")) { }
+backend/Features/TeamMembers/TeamMemberManagerPolicy.cs	if (!TeamMemberDataNames.LegacyToken(card.CreationSource).StartsWith("persona-proposal:", StringComparison.Ordinal)
+backend/Features/TeamMembers/TeamMemberManagerService.cs	ParticipantId = "persona:" + original.Actor.Split('/')[0].Replace("persona:", "", StringComparison.Ordinal),
+backend/Features/TeamMembers/TeamMemberManagerService.cs	ParticipantId = "persona:" + teamMemberId, Role = "actor", Kind = "advisory",
+backend/Features/TeamMembers/TeamMemberManagerService.cs	ParticipantId = "persona:" + teamMemberId, Role = "actor", Kind = "advisory",
+backend/Features/TeamMembers/TeamMemberManagerService.cs	r.AtUtc.Date == now.Date && r.Actor.StartsWith("persona:" + teamMemberId + "/", StringComparison.Ordinal)));
+backend/Features/TeamMembers/TeamMemberManagerService.cs	r.AtUtc.Date == now.Date && r.Actor.StartsWith("persona:" + teamMemberId + "/", StringComparison.Ordinal)));
+backend/Features/TeamMembers/TeamMemberManagerService.cs	return Path.Combine(_root, ".metadata", "persona-manager", workspaceId + ".json");
+backend/Features/TeamMembers/TeamMemberManagerService.cs	workspaceId, "team-member.decision.expire", "persona:" + teamMemberId + "/session:" + sessionId,
+backend/Features/TeamMembers/TeamMemberManagerService.cs	{ Id = "persona:" + teamMemberId, Kind = "TeamMember", DisplayName = teamMemberId }, ct);
+backend/Features/TeamMembers/TeamMemberManagerService.cs	{ Id = "persona:" + teamMemberId, Kind = "TeamMember", DisplayName = teamMemberId }, ct);
+backend/Features/TeamMembers/TeamMemberNote.cs	internal const string Root = ".agent-studio/personas";
+backend/Features/TeamMembers/TeamMemberNotesService.cs	public string Ref => "refs/agent-studio/persona-notes/" + ProjectId;
+backend/Features/TeamMembers/TeamMemberNotesService.cs	var result = mutations.Execute(repository.ProjectId, repository.Root, "persona-notes-batch",
+backend/Features/TeamMembers/TeamMemberNotesService.cs	var subject = $"chore(personas): batch notes for {repository.ProjectId} on {batch:yyyy-MM-dd}";
+backend/Features/TeamMembers/TeamMemberOccurrence.cs	Id = "persona:" + item.TeamMemberId, Kind = "TeamMember", DisplayName = item.TeamMemberId,
+backend/Features/TeamMembers/TeamMemberOccurrence.cs	Id = "persona:" + teamMemberId, Kind = "TeamMember", DisplayName = teamMemberId,
+backend/Features/TeamMembers/TeamMemberOccurrence.cs	ParticipantId = "persona:" + item.TeamMemberId, Role = "actor",
+backend/Features/TeamMembers/TeamMemberOccurrence.cs	ParticipantId = "persona:" + report.TeamMemberId, Role = "actor", Kind = "advisory",
+backend/Features/TeamMembers/TeamMemberOccurrence.cs	ParticipantId = "persona:" + teamMemberId, Role = "system", Kind = "lifecycle",
+backend/Features/TeamMembers/TeamMemberOccurrence.cs	var path = Path.Combine(_root!, ".metadata", "persona-grounds", token + ".json");
+backend/Features/TeamMembers/TeamMemberOccurrence.cs	var path = TeamMemberDataNames.ReadPath(Path.Combine(_root!, ".metadata", "persona-grounds", token + ".json"));
+backend/Features/TeamMembers/TeamMemberProposalLifecycle.cs	}, "persona-proposal:" + item.Id);
+backend/Features/TeamMembers/TeamMemberReports.cs	: Path.Combine(configuration["TaskRepository"]!, ".metadata", "persona-reports")) { }
+backend/Features/TeamMembers/TeamMemberResearchCard.cs	private const string Source = "persona-research-card:";
+backend/Features/TeamMembers/TeamMemberSchedulingService.cs	: Path.Combine(configuration["TaskRepository"]!, ".metadata", "persona-scheduling")) { }
+backend/Features/TeamMembers/TeamMemberValue.cs	Path.Combine(configuration["TaskRepository"]!, ".metadata", "persona-report-ratings")) { }
+backend/Features/Tokens/Ledger/ProjectTokenLedger.cs	ParticipantId = "persona:" + receipt.TeamMemberId,
+backend/Shared/Models/ProjectSettings.cs	/// <c>docs/dispatcher-personas/index.html</c>): which cards the pick-gate
+contracts/TaskServer.Contracts/TeamMemberDataNames.cs	"Persona" => "TeamMember",
+contracts/TaskServer.Contracts/TeamMemberDataNames.cs	"TeamMember" => "Persona",
+contracts/TaskServer.Contracts/TeamMemberDataNames.cs	.Replace("teamMember", "persona", StringComparison.Ordinal);
+contracts/TaskServer.Contracts/TeamMemberDataNames.cs	name.Replace("TeamMember", "Persona", StringComparison.Ordinal)
+contracts/TaskServer.Contracts/TeamMemberDataNames.cs	private static readonly Regex LegacyTokenPattern = new(@"(?<![a-z])personas?(?![a-z])", RegexOptions.CultureInvariant);
+contracts/TaskServer.Contracts/TeamMemberDataNames.cs	public const string LegacyCollection = "personas";
+contracts/TaskServer.Contracts/TeamMemberDataNames.cs	public const string LegacyIdPrefix = "persona:";
+contracts/TaskServer.Contracts/TeamMemberDataNames.cs	public const string LegacyKind = "persona";
+contracts/TaskServer.Contracts/TeamMemberLeaseProtocol.cs	public const string RoutedExecutor = "executor:persona-routed";
+frontend/e2e/fixtures/release-pages/develop-2026-12-07-changelog-section.md	- Changed Dossier page `docs/dispatcher-personas/index.html`
+frontend/e2e/fixtures/release-pages/develop-2026-12-07-changelog-section.md	- Changed Dossier page `docs/global-personas/index.html`
+frontend/e2e/fixtures/release-pages/develop-2026-12-07-changelog-section.md	- Changed Dossier page `docs/operator-persona/index.html`
+frontend/e2e/fixtures/release-pages/develop-2026-12-07-changelog-section.md	- Changed Dossier page `docs/persona-team/index.html`
+frontend/e2e/fixtures/release-pages/develop-2026-12-07-page.json	"linkTarget": "dispatcher-personas/index.html"
+frontend/e2e/fixtures/release-pages/develop-2026-12-07-page.json	"linkTarget": "global-personas/index.html"
+frontend/e2e/fixtures/release-pages/develop-2026-12-07-page.json	"linkTarget": "operator-persona/index.html"
+frontend/e2e/fixtures/release-pages/develop-2026-12-07-page.json	"linkTarget": "persona-team/index.html"
+frontend/e2e/fixtures/release-pages/develop-2026-12-07-page.json	"path": "docs/dispatcher-personas/index.html",
+frontend/e2e/fixtures/release-pages/develop-2026-12-07-page.json	"path": "docs/global-personas/index.html",
+frontend/e2e/fixtures/release-pages/develop-2026-12-07-page.json	"path": "docs/operator-persona/index.html",
+frontend/e2e/fixtures/release-pages/develop-2026-12-07-page.json	"path": "docs/persona-team/index.html",
+frontend/src/app/components/identity-chip/identity-display.ts	if (value.startsWith('team-member:') || value.startsWith('persona:')
+frontend/src/app/components/identity-chip/identity-display.ts	|| hint === 'team-member' || hint === 'persona') return 'team-member';
+frontend/src/app/features/studio-shell/services/studio-tab-state.service.ts	const { personaId, ...team } = tab;
+frontend/src/app/features/studio-shell/services/studio-tab-state.service.ts	if (tab?.kind === 'team' && 'personaId' in tab) {
+frontend/src/app/features/studio-shell/services/studio-tab-state.service.ts	return { ...team, personaId: teamMemberId };
+frontend/src/app/features/studio-shell/services/studio-tab-state.service.ts	return { ...team, teamMemberId: 'teamMemberId' in team ? team.teamMemberId as string | null : personaId };
+frontend/src/app/features/studio-shell/services/studio-tab-state.service.ts	tabs: (StudioTab | (Omit<Extract<StudioTab, { kind: 'team' }>, 'teamMemberId'> & { personaId: string | null }))[];
+orchestration-decisions/AssignmentCardPolicy.cs	public const string SourcePrefix = "installation-persona:assignment/";
+scripts/reconcile-model-calls.py	stored_source = "persona" if source == "team-member" else source
+scripts/registry-hotspots.json	"path": "docs/dispatcher-personas/index.html",
+scripts/registry-hotspots.json	"path": "docs/global-personas/index.html",
+task-server.Tests/RemoteReviewAuthorityTests.cs	Summary = "Cannot read docs/persona-team/index.html.",
+task-server.Tests/RemoteReviewAuthorityTests.cs	Summary = "Cannot read docs/persona-team/index.html.", Verdicts = [],
+tools/studio-op/src/cli.mjs	const deprecated = tail[0] === 'persona';
+tools/studio-op/src/cli.mjs	if (parsed.deprecated) output.note('studio-op persona is deprecated. Use studio-op member.');
+tools/studio-op/src/magazine.mjs	const key = pair[1] === 'persona' ? 'teamMember' : pair[1];
+tools/studio-op/test/cli.test.mjs	body: '## Waiting\n\nAll accepted.\n', extra: 'persona: Reviewing Editor',
+tools/studio-op/test/team-members.test.mjs	'studio-op persona is deprecated. Use studio-op member.\n');
+tools/studio-op/test/team-members.test.mjs	assert.equal((await run(['list'], { command: 'persona' })).stderr,
+tools/studio-op/test/team-members.test.mjs	const legacy = await run(['list'], { command: 'persona' });

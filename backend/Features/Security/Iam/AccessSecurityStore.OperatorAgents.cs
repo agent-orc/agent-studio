@@ -216,7 +216,7 @@ public sealed partial class AccessSecurityStore
                 || (IsOperatorAgent(agent) ? SessionEnded(state, session, now) : session.ExpiresAt <= now) || !ConfirmingPersonHasFactor(state, session) || string.IsNullOrEmpty(session.SecretHash)
                 || !PasswordSecretHasher.VerifySecret(bearer!, session.SecretHash))
                 return null;
-            if (agent.Origin == ServiceAccountOrigins.Persona && session.OccurrenceId is null) return null;
+            if (agent.Origin == ServiceAccountOrigins.TeamMember && session.OccurrenceId is null) return null;
             if (!ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups).Contains(session.CreatedBy)) return null;
             if (recordUse && (session.LastUsedAt is null || now - session.LastUsedAt >= TimeSpan.FromMinutes(1)))
             {
@@ -228,8 +228,8 @@ public sealed partial class AccessSecurityStore
                 SaveLocked(state);
             }
             return new ServiceAccountPrincipal(agent.Id, agent.Name, session.Id, agent.Origin, agent.CreatedBy,
-                new AgentStudio.Shared.OperatorActor(agent.Id, session.Id, session.CreatedBy, agent.PersonaId),
-                session.OccurrenceId, agent.PersonaWorkspaceId, agent.PersonaId, session.Device?.KeyThumbprint,
+                new AgentStudio.Shared.OperatorActor(agent.Id, session.Id, session.CreatedBy, agent.TeamMemberId),
+                session.OccurrenceId, agent.TeamMemberWorkspaceId, agent.TeamMemberId, session.Device?.KeyThumbprint,
                 session.Device?.PreviousKeyValidUntil > now ? session.Device.PreviousKeyThumbprint : null)
             {
                 ScopedSteering = agent.SteeringActivationRevision is not null,
@@ -282,7 +282,7 @@ public sealed partial class AccessSecurityStore
 
     private static bool IsOperatorAgent(ServiceAccount account) => account.Origin == ServiceAccountOrigins.OperatorAgent;
     private static bool IsOperatorPrincipal(ServiceAccount account)
-        => IsOperatorAgent(account) || account.Origin == ServiceAccountOrigins.Persona;
+        => IsOperatorAgent(account) || account.Origin == ServiceAccountOrigins.TeamMember;
 
     private static ServiceAccount DisabledLocked(ServiceAccount account, DateTime now, string? actingUserId) => account with
     {

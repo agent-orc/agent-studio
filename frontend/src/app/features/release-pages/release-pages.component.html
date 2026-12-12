@@ -136,7 +136,7 @@
               <li><span class="figures__value">{{ data.plans.length }}</span><span class="figures__label">Plan groups</span></li>
               <li><span class="figures__value">{{ data.changes.state === 'ready' ? data.changes.documents.length : '–' }}</span><span class="figures__label">Documents</span></li>
               <li><span class="figures__value">{{ data.changes.state === 'ready' ? data.changes.instructions.length : '–' }}</span><span class="figures__label">Instructions</span></li>
-              <li><span class="figures__value">{{ data.changes.state === 'ready' ? data.changes.personas.length : '–' }}</span><span class="figures__label">Personas</span></li>
+              <li><span class="figures__value">{{ data.changes.state === 'ready' ? data.changes.teamMembers.length : '–' }}</span><span class="figures__label">Team members</span></li>
             </ul>
 
             <section aria-labelledby="release-cards-title" data-testid="release-page-plans">
@@ -163,7 +163,7 @@
 
             @switch (data.changes.state) {
               @case ('pending') {
-                <p role="status" data-testid="release-page-changes-pending">Comparing {{ data.previous?.version }} with {{ data.release.version }}. Documents, instructions and personas follow in a few seconds.</p>
+                <p role="status" data-testid="release-page-changes-pending">Comparing {{ data.previous?.version }} with {{ data.release.version }}. Documents, instructions and team members follow in a few seconds.</p>
               }
               @case ('ready') {
                 <section aria-labelledby="release-documents-title" data-testid="release-page-documents">
@@ -184,19 +184,19 @@
                     }
                   } @empty { <p class="muted">No prompt, skill, agent doc, rule or charter changed.</p> }
                 </section>
-                <section aria-labelledby="release-personas-title" data-testid="release-page-personas">
-                  <h2 id="release-personas-title">Persona revisions <span class="count">{{ data.changes.personas.length }}</span></h2>
-                  @for (persona of data.changes.personas; track persona.id) {
-                    <div class="persona" data-testid="release-page-persona">
-                      <a [href]="personaHref(persona.id)">{{ persona.title ?? persona.id }}</a>
-                      <code>{{ persona.id }}</code>
-                      <span class="revision">{{ persona.fromRevision ?? 'new' }} to {{ persona.toRevision ?? 'removed' }}</span>
+                <section aria-labelledby="release-team-members-title" data-testid="release-page-team-members">
+                  <h2 id="release-team-members-title">Team member revisions <span class="count">{{ data.changes.teamMembers.length }}</span></h2>
+                  @for (teamMember of data.changes.teamMembers; track teamMember.id) {
+                    <div class="team-member" data-testid="release-page-team-member">
+                      <a [href]="teamMemberHref(teamMember.id)">{{ teamMember.title ?? teamMember.id }}</a>
+                      <code>{{ teamMember.id }}</code>
+                      <span class="revision">{{ teamMember.fromRevision ?? 'new' }} to {{ teamMember.toRevision ?? 'removed' }}</span>
                     </div>
-                  } @empty { <p class="muted">No persona changed.</p> }
+                  } @empty { <p class="muted">No team member changed.</p> }
                 </section>
               }
               @default {
-                <p role="status" data-testid="release-page-changes-missing">{{ data.changes.reason ?? 'Documents, instructions and personas are not compared for this release.' }}</p>
+                <p role="status" data-testid="release-page-changes-missing">{{ data.changes.reason ?? 'Documents, instructions and teamMembers are not compared for this release.' }}</p>
               }
             }
           }

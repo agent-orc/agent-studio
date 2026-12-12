@@ -1,6 +1,6 @@
 using AgentStudio.Shared;
 using System.Text.Json.Nodes;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Security;
 
 namespace AgentStudio.Goals;
@@ -13,18 +13,18 @@ public sealed partial class GoalService
                 ?? GoalContracts.LineError(draft.Measure, "Measure", 500)
                 ?? GoalContracts.LineError(draft.Threshold, "Threshold", 500);
 
-    internal GoalWriteResult Draft(string workspaceId, string projectName, PersonaActivationV1 persona, string occurrence, GoalDraftRequest body)
+    internal GoalWriteResult Draft(string workspaceId, string projectName, TeamMemberActivationV1 teamMember, string occurrence, GoalDraftRequest body)
     {
         if (DraftError(body) is { } error) return Validation(error);
         return WithFolder(projectName, context =>
         {
             if (context.Project is not { Archived: false } project || project.WorkspaceId != workspaceId
-                || persona.InstanceId is not { } instance || persona.Handle is not { } handle
-                || persona.State != PersonaStates.Active || !persona.Operations.Contains(OperatorOperationIds.GoalDraft)
-                || persona.Place is { Kind: PersonaPlaces.Project } place && place.Id != project.Id
-                || !PersonaGroundsPolicy.AllowsProject(persona, project.Id, project.DisplayName)
-                || !PersonaGroundsPolicy.PathAllowed(persona, Folder + "/"))
-                return Validation("This Persona cannot draft goals for this project.");
+                || teamMember.InstanceId is not { } instance || teamMember.Handle is not { } handle
+                || teamMember.State != TeamMemberStates.Active || !teamMember.Operations.Contains(OperatorOperationIds.GoalDraft)
+                || teamMember.Place is { Kind: TeamMemberPlaces.Project } place && place.Id != project.Id
+                || !TeamMemberGroundsPolicy.AllowsProject(teamMember, project.Id, project.DisplayName)
+                || !TeamMemberGroundsPolicy.PathAllowed(teamMember, Folder + "/"))
+                return Validation("This Team member cannot draft goals for this project.");
 
             // Completion publication can replay after the repository commit or the Studio decision write.
             var existing = ReadFolder(context.Root).Goals.FirstOrDefault(row =>
@@ -35,8 +35,8 @@ public sealed partial class GoalService
 
             var key = IssueKey(context);
             if (key is null) return GoalWriteResult.Failure("write-failed", "No free goal key could be issued.");
-            if (!PersonaGroundsPolicy.PathAllowed(persona, RelPath(key)))
-                return Validation("This Persona cannot write to the goal document path.");
+            if (!TeamMemberGroundsPolicy.PathAllowed(teamMember, RelPath(key)))
+                return Validation("This Team member cannot write to the goal document path.");
             var goal = Ordered(new JsonObject
             {
                 ["schemaVersion"] = GoalContracts.SchemaVersion, ["type"] = body.Type,
@@ -138,23 +138,23 @@ public sealed partial class GoalService
         return Read(projectName, context, key);
     }
 
-    internal IEnumerable<PersonaDecisionV1> DraftDecisions(PersonaActivationV1 persona,
+    internal IEnumerable<TeamMemberDecisionV1> DraftDecisions(TeamMemberActivationV1 teamMember,
         IReadOnlyList<ProjectRecord> projects)
     {
-        if (persona.InstanceId is not { } instance) return [];
+        if (teamMember.InstanceId is not { } instance) return [];
         var ids = projects.Select(project => project.Id).ToHashSet(StringComparer.Ordinal);
         return (_decisions?.Read(instance, ids) ?? [])
-            .Where(row => PersonaGroundsPolicy.PathAllowed(persona, row.Links[1]));
+            .Where(row => TeamMemberGroundsPolicy.PathAllowed(teamMember, row.Links[1]));
     }
 
-    private static PersonaDecisionV1? ProposalDecision(string projectId, string key, JsonObject goal)
+    private static TeamMemberDecisionV1? ProposalDecision(string projectId, string key, JsonObject goal)
     {
         if (goal["proposal"] is not JsonObject proposal || Text(proposal["instanceId"]) is not { } instance
             || !DateTimeOffset.TryParse(Text(goal["createdAt"]), out var created)) return null;
         var id = $"{projectId}-{key}";
         var answer = Text(proposal["outcome"]) is { } outcome
             && DateTimeOffset.TryParse(Text(proposal["decidedAt"]), out var decided)
-            ? new PersonaDecisionOutcomeV1(outcome, Text(proposal["reason"])!, Text(proposal["actor"]), decided.UtcDateTime)
+            ? new TeamMemberDecisionOutcomeV1(outcome, Text(proposal["reason"])!, Text(proposal["actor"]), decided.UtcDateTime)
             : null;
         return new(id, instance, OperatorOperationIds.GoalDraft, Text(proposal["title"])!,
             $"Measure: {Text(proposal["measure"])}. Proposed threshold: {Text(proposal["threshold"])}.",

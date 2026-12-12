@@ -3,7 +3,7 @@ using System.Net;
 using System.Text.Json;
 using AgentStudio.Drift;
 using AgentStudio.Instructions;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Pipeline;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -16,7 +16,7 @@ namespace AgentStudio.Tests;
 
 /// <summary>
 /// The Instructions catalogue (AGT-4787): all four types, owner resolution,
-/// overrides, the persona link, the release history producer, the shipped
+/// overrides, the team member link, the release history producer, the shipped
 /// owner data, and the read routes (which must not start Git).
 /// </summary>
 public sealed class InstructionCatalogTests
@@ -68,11 +68,11 @@ public sealed class InstructionCatalogTests
 
         var charter = byId["charter:quality-lead"];
         Assert.Equal(("quality-lead", InstructionOwnerSources.TypeDefault), (charter.Owner, charter.OwnerSource));
-        Assert.Equal("backend/Policies/personas/quality-lead.persona.json", charter.Path);
+        Assert.Equal("backend/Policies/team-members/quality-lead.team-member.json", charter.Path);
         Assert.False(string.IsNullOrWhiteSpace(charter.Revision));
         Assert.Equal(("chief-of-staff", InstructionOwnerSources.OwnerMap),
             (byId["charter:presenter"].Owner, byId["charter:presenter"].OwnerSource));
-        Assert.Equal(new PersonaCatalogue().Entries.Count, catalog.Items.Count(item => item.Type == InstructionTypes.Charter));
+        Assert.Equal(new TeamMemberCatalogue().Entries.Count, catalog.Items.Count(item => item.Type == InstructionTypes.Charter));
 
         Assert.All(catalog.Items, item => Assert.Null(item.ProductState));
         Assert.Contains(catalog.Owners, owner => owner.Id == "quality-lead");
@@ -146,7 +146,7 @@ public sealed class InstructionCatalogTests
     }
 
     [Fact]
-    public void Persona_link_lists_owned_instructions_and_what_its_runs_read()
+    public void TeamMember_link_lists_owned_instructions_and_what_its_runs_read()
     {
         using var home = new InstructionTestHome();
         home.WriteDefault("code-review-step.md", "Review.", owner: "quality-lead");
@@ -156,7 +156,7 @@ public sealed class InstructionCatalogTests
         home.WriteDefault(RuntimePromptService.SummaryProtocol, "Summary.", owner: "reliability-engineer");
         var catalog = home.CreateCatalog();
 
-        var quality = catalog.GetPersonaInstructions("quality-lead")!;
+        var quality = catalog.GetTeamMemberInstructions("quality-lead")!;
 
         Assert.Equal(["charter:quality-lead", "prompt:code-review-step.md"],
             quality.Owned.Select(item => item.Id).Order(StringComparer.Ordinal));
@@ -165,9 +165,9 @@ public sealed class InstructionCatalogTests
              "prompt:mode-framing-research.md", "prompt:summary-protocol.md"],
             quality.Reads.Select(read => read.Item.Id));
         Assert.All(quality.Reads, read => Assert.False(string.IsNullOrWhiteSpace(read.Reason)));
-        Assert.Contains(catalog.GetPersonaInstructions("reliability-engineer")!.Owned,
+        Assert.Contains(catalog.GetTeamMemberInstructions("reliability-engineer")!.Owned,
             item => item.Id == "prompt:summary-protocol.md");
-        Assert.Null(catalog.GetPersonaInstructions("no-such-persona"));
+        Assert.Null(catalog.GetTeamMemberInstructions("no-such-team-member"));
     }
 
     [Fact]
@@ -224,12 +224,12 @@ public sealed class InstructionCatalogTests
         // An override lives outside the repository and has no product state.
         Assert.Null(byId[InstructionIds.GlobalOverride(changed)].ProductState);
 
-        // Detail and persona answers carry the same entries, again one read each.
+        // Detail and team member answers carry the same entries, again one read each.
         var detail = home.CreateCatalog(productStates: states).GetDetail("prompt:" + changed)!;
         Assert.True(detail.Item.ProductState!.ChangedAfterRelease);
         Assert.Equal(["prompts/runtime/" + changed], requests[^1]);
-        var persona = home.CreateCatalog(productStates: states).GetPersonaInstructions("quality-lead")!;
-        Assert.True(persona.Owned.Single(item => item.Id == "prompt:" + changed).ProductState!.ChangedAfterRelease);
+        var teamMember = home.CreateCatalog(productStates: states).GetTeamMemberInstructions("quality-lead")!;
+        Assert.True(teamMember.Owned.Single(item => item.Id == "prompt:" + changed).ProductState!.ChangedAfterRelease);
         Assert.Equal(3, requests.Count);
     }
 
@@ -304,9 +304,9 @@ public sealed class InstructionCatalogTests
     }
 
     [Fact]
-    public void Shipped_owners_name_catalogue_personas_and_map_entries_name_shipped_instructions()
+    public void Shipped_owners_name_catalogue_teamMembers_and_map_entries_name_shipped_instructions()
     {
-        var personas = new PersonaCatalogue();
+        var teamMembers = new TeamMemberCatalogue();
         var root = DriftRepoRootLocator.Resolve();
         var companions = Directory.EnumerateFiles(Path.Combine(root, "prompts", "runtime"), "*.md.meta.json").ToList();
         Assert.NotEmpty(companions);
@@ -314,18 +314,18 @@ public sealed class InstructionCatalogTests
         {
             using var json = JsonDocument.Parse(File.ReadAllText(companion));
             if (!json.RootElement.TryGetProperty("owner", out var owner) || owner.ValueKind == JsonValueKind.Null) continue;
-            Assert.True(personas.Find(owner.GetString()!) is not null,
+            Assert.True(teamMembers.Find(owner.GetString()!) is not null,
                 $"{Path.GetFileName(companion)} names unknown owner '{owner.GetString()}'.");
         }
 
         var map = new InstructionOwnerMap();
-        Assert.All(map.NamedOwners, owner => Assert.True(personas.Find(owner) is not null, $"Unknown owner '{owner}'."));
+        Assert.All(map.NamedOwners, owner => Assert.True(teamMembers.Find(owner) is not null, $"Unknown owner '{owner}'."));
         foreach (var id in map.ExplicitIds)
         {
             var separator = id.IndexOf(':');
             var (type, key) = (id[..separator], id[(separator + 1)..]);
             if (type == InstructionTypes.Charter)
-                Assert.True(personas.Find(key) is not null, $"Owner map names unknown charter '{id}'.");
+                Assert.True(teamMembers.Find(key) is not null, $"Owner map names unknown charter '{id}'.");
             else
                 Assert.True(type is InstructionTypes.Skill or InstructionTypes.AgentDoc
                     && File.Exists(Path.Combine(root, key)), $"Owner map entry '{id}' names no shipped instruction.");
@@ -361,17 +361,17 @@ public sealed class InstructionCatalogTests
             Assert.Equal("# Demo\n", doc.RootElement.GetProperty("content").GetString());
         }
 
-        using (var persona = await client.GetAsync("/api/admin/instructions/personas/quality-lead"))
+        using (var teamMember = await client.GetAsync("/api/admin/instructions/team-members/quality-lead"))
         {
-            Assert.Equal(HttpStatusCode.OK, persona.StatusCode);
-            using var doc = JsonDocument.Parse(await persona.Content.ReadAsStringAsync());
+            Assert.Equal(HttpStatusCode.OK, teamMember.StatusCode);
+            using var doc = JsonDocument.Parse(await teamMember.Content.ReadAsStringAsync());
             Assert.Contains(doc.RootElement.GetProperty("owned").EnumerateArray(),
                 item => item.GetProperty("id").GetString() == "prompt:code-review-step.md");
         }
 
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/admin/instructions/detail?id=skill:missing.md")).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/admin/instructions/detail")).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/admin/instructions/personas/nobody")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/admin/instructions/team-members/nobody")).StatusCode);
 
         using var unknownOwner = await client.PutAsync("/api/admin/prompts/code-review-step.md",
             new StringContent("""{ "content": "x", "owner": "nobody" }""", System.Text.Encoding.UTF8, "application/json"));
@@ -512,7 +512,7 @@ public sealed class InstructionCatalogTests
             var reviews = Reviews(prompts, settings ?? CreateProjectSettings());
             return new InstructionCatalogService(prompts, reviews,
                 new PromptAdminService(prompts, reviews, NullLogger<PromptAdminService>.Instance),
-                new PersonaCatalogue(), new InstructionOwnerMap(OwnerMapJson),
+                new TeamMemberCatalogue(), new InstructionOwnerMap(OwnerMapJson),
                 new InstructionHistoryService(RepoRoot, NullLogger<InstructionHistoryService>.Instance, new FakeTimeProvider()),
                 Configuration(), productStates);
         }

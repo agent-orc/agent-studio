@@ -17,10 +17,10 @@ import { withProjectHubRoute } from '../../project-detail/route';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { magazineHref, teamHref } from '../../studio-shell/services/studio-route';
 import type { IssueLocation, MagazineLocation } from '../../studio-shell/studio-shell.types';
-import { WeeklyIssueViewComponent } from '../../persona-team/weekly-issue-view/weekly-issue-view';
+import { WeeklyIssueViewComponent } from '../../team-member-team/weekly-issue-view/weekly-issue-view';
 import { BatchPanelComponent } from '../../batch-gate/batch-panel/batch-panel';
 
-export interface MagazineAuthor { principal: string; persona: string | null; personaId?: string | null; roleId?: string | null }
+export interface MagazineAuthor { principal: string; teamMember: string | null; teamMemberId?: string | null; roleId?: string | null }
 export interface MagazineSource { kind: string; ref: string }
 export interface MagazineSummary { scope: string; slug: string; revision: number; title: string; summary: string; kind: string; authors: MagazineAuthor[]; sources: MagazineSource[]; updatedAt: string; pinned: boolean; leadImportance?: number | null }
 export interface MagazineArticle extends MagazineSummary { body: string; currentRevision: number; author: MagazineAuthor; items?: readonly MagazineEditorialItem[] }
@@ -145,7 +145,7 @@ export class MagazineViewComponent implements OnDestroy {
   ngOnDestroy(): void { this.observer?.disconnect(); }
   byline(author: MagazineAuthor): string {
     const role = author.roleId?.replace(/[-_]/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase());
-    return [author.persona || author.principal, role].filter(Boolean).join(' · ');
+    return [author.teamMember || author.principal, role].filter(Boolean).join(' · ');
   }
   authors(article: MagazineSummary): string { return article.authors.map(author => this.byline(author)).join(', '); }
   relativeTime(at: string): string {
@@ -167,7 +167,7 @@ export class MagazineViewComponent implements OnDestroy {
   }
   listLink(): string {
     const fromIssue = this.fromIssue();
-    if (fromIssue) return teamHref({ kind: 'team', personaId: 'magazine', ...fromIssue }, window.location.hash);
+    if (fromIssue) return teamHref({ kind: 'team', teamMemberId: 'magazine', ...fromIssue }, window.location.hash);
     const scope = this.scope();
     if (this.fromProjectHub() && this.scopeProject()) {
       return withProjectHubRoute(window.location.hash, scope.slice('project:'.length), 'magazine');

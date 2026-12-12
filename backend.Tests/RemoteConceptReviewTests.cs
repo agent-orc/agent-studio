@@ -60,10 +60,10 @@ public sealed class RemoteConceptReviewTests : IDisposable
     public void AGT_3573_two_follow_up_rounds_keep_authored_brief_and_pass_completion()
     {
         Directory.CreateDirectory(_folder);
-        const string authored = "Deliver a persona team Dossier with implementation cards.";
+        const string authored = "Deliver a team member team Dossier with implementation cards.";
         File.WriteAllText(Path.Combine(_folder, "prompt.md"), authored);
         var version = BriefVersionStore.Record(_folder, authored);
-        File.AppendAllText(Path.Combine(_folder, "prompt.md"), "\nFollow-up round 1: clarify personas.");
+        File.AppendAllText(Path.Combine(_folder, "prompt.md"), "\nFollow-up round 1: clarify team members.");
         var first = BuildPlan();
         File.AppendAllText(Path.Combine(_folder, "prompt.md"), "\nFollow-up round 2: finish cards.");
         var second = BuildPlan();

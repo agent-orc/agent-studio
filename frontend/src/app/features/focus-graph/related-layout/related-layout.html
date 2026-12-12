@@ -1,4 +1,4 @@
-@if (hasScope() && page() !== 'persona') {
+@if (hasScope() && page() !== 'team-member') {
   <nav class="lineage" aria-label="Lineage" data-testid="page-lineage">
     @for (step of trail(); track step.node.id; let last = $last; let first = $first) {
       @if (!first) { <span aria-hidden="true" class="lineage-separator">›</span> }
@@ -103,7 +103,7 @@
     <a class="relation-chip" [attr.data-type]="node.type" [attr.aria-current]="current ? 'page' : null"
       [href]="client.href(target, node)" [appGraphPreview]="{ project, focus: node.id, title: node.title }" (click)="client.open(target, $event)">
       <span class="type-dot" aria-hidden="true"></span>
-      @if (node.key && node.type !== 'persona' && node.key !== node.title && node.title !== 'North Star') {
+      @if (node.key && node.type !== 'team-member' && node.key !== node.title && node.title !== 'North Star') {
         <span class="reference">{{ node.key }}</span>
       }
       {{ node.title }}

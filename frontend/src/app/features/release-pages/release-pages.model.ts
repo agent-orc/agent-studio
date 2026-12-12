@@ -36,21 +36,21 @@ export interface ReleasePagePlan {
   cards: ReleasePageCard[];
 }
 
-export type ReleaseChangeLink = 'wiki' | 'steering' | 'prompts' | 'persona' | 'none';
+export type ReleaseChangeLink = 'wiki' | 'steering' | 'prompts' | 'team-member' | 'none';
 
 export interface ReleaseChangedPath {
-  group: 'document' | 'instruction' | 'persona';
+  group: 'document' | 'instruction' | 'team-member';
   /** current-state, guide, reference, dossier, document; prompt, skill, agent-doc, rule, charter. */
   kind: string;
   path: string;
   status: 'added' | 'changed' | 'removed' | 'renamed';
   oldPath: string | null;
   link: ReleaseChangeLink;
-  /** The docs-relative wiki path, or the persona id. */
+  /** The docs-relative wiki path, or the teamMember id. */
   linkTarget: string | null;
 }
 
-export interface ReleasePersonaRevision {
+interface ReleaseTeamMemberRevision {
   id: string;
   title: string | null;
   fromRevision: string | null;
@@ -65,7 +65,7 @@ export interface ReleasePageChanges {
   reason: string | null;
   documents: ReleaseChangedPath[];
   instructions: ReleaseChangedPath[];
-  personas: ReleasePersonaRevision[];
+  teamMembers: ReleaseTeamMemberRevision[];
 }
 
 export interface ReleasePageView {

@@ -151,7 +151,7 @@ internal static class RunnerCapabilityProbe
                 "executor",
                 typeof(RunnerCapabilityProbe).Assembly.GetName().Version?.ToString(),
                 options.Role),
-            new(PersonaLeaseProtocol.RoutedExecutor, "executor"),
+            new(TeamMemberLeaseProtocol.RoutedExecutor, "executor"),
             Capability(CapabilityProtocol.GitFetch, "source", ToolVersion("git"), "git",
                 (options.Role == "gate" || options.IsWorkstation) && !OnPath("git")
                     ? "unavailable" : "ready"),

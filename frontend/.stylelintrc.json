@@ -85,8 +85,8 @@
       "files": ["src/app/features/project-detail/components/isolated-tests/*.scss",
                 "src/app/features/project-detail/components/workload-trust-settings/*.scss",
                 "src/app/features/operator-attention/decision-*/*.scss",
-                "src/app/features/persona-team/goals-view/*.scss",
-                "src/app/features/persona-team/goal-card/*.scss",
+                "src/app/features/team-member-team/goals-view/*.scss",
+                "src/app/features/team-member-team/goal-card/*.scss",
                 "src/app/features/project-detail/components/dossier-goal-links/*.scss"],
       "rules": {
         "color-no-hex": true,
@@ -401,7 +401,7 @@
         "src/app/features/board/components/task-column/_task-column-drop-zone.scss",
         "src/app/features/board/components/board-group-switcher/board-group-switcher.scss",
         "src/app/features/project-detail/components/rollback-offer/rollback-offer.scss",
-        "src/app/features/persona-team/persona-report-card/persona-report-card.scss"
+        "src/app/features/team-member-team/team-member-report-card/team-member-report-card.scss"
       ],
       "rules": {
         "color-no-hex": null,
@@ -436,8 +436,8 @@
       "comment": "Environment and Departments surfaces enforce spacing and type tokens.",
       "files": [
         "src/app/features/remote-hosts/**/*.scss",
-        "src/app/features/persona-team/departments-view/departments-view.scss",
-        "src/app/features/persona-team/department-series/department-series.scss"
+        "src/app/features/team-member-team/departments-view/departments-view.scss",
+        "src/app/features/team-member-team/department-series/department-series.scss"
       ],
       "rules": {
         "declaration-property-value-allowed-list": {

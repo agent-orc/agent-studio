@@ -51,7 +51,7 @@ public sealed record WikiPageStewardship(
     string? OwnerSource,
     IReadOnlyList<string> Contributors)
 {
-    /// <summary>Display title of the owner persona; null when the persona is unknown.</summary>
+    /// <summary>Display title of the owner team member; null when the team member is unknown.</summary>
     public string? OwnerTitle { get; init; }
 }
 
@@ -87,7 +87,7 @@ public sealed class WikiPageRules
 
     public string? DefaultOwner { get; }
 
-    /// <summary>Every persona id the rules name, the default included.</summary>
+    /// <summary>Every team member id the rules name, the default included.</summary>
     public IEnumerable<string> NamedOwners => _owners.Select(rule => rule.Value)
         .Append(DefaultOwner).OfType<string>().Distinct(StringComparer.Ordinal);
 
@@ -179,7 +179,7 @@ public sealed record WikiDossierStewardship(string? Kind, string? Owner, IReadOn
     public static WikiDossierStewardship Read(JsonElement descriptor) => new(
         WikiDocumentKinds.Normalize(OptionalString(descriptor, "kind")),
         OptionalString(descriptor, "owner"),
-        WikiPageStewardshipResolver.PersonaIds(descriptor.TryGetProperty("contributors", out var value) ? value : default));
+        WikiPageStewardshipResolver.TeamMemberIds(descriptor.TryGetProperty("contributors", out var value) ? value : default));
 
     private static string? OptionalString(JsonElement obj, string name) =>
         obj.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
@@ -197,7 +197,7 @@ public sealed record WikiDossierStewardship(string? Kind, string? Owner, IReadOn
 /// </summary>
 public sealed class WikiPageStewardshipResolver(
     WikiPageRules rules,
-    Func<string, string?>? personaTitle = null)
+    Func<string, string?>? teamMemberTitle = null)
 {
     public WikiPageRules Rules { get; } = rules;
 
@@ -216,12 +216,12 @@ public sealed class WikiPageStewardshipResolver(
             : sidecar?.Contributors ?? [];
         return new WikiPageStewardship(kind, kindSource, owner, ownerSource, contributors)
         {
-            OwnerTitle = owner == null ? null : personaTitle?.Invoke(owner),
+            OwnerTitle = owner == null ? null : teamMemberTitle?.Invoke(owner),
         };
     }
 
-    /// <summary>Distinct, trimmed persona ids of a JSON string array; empty for anything else.</summary>
-    public static IReadOnlyList<string> PersonaIds(JsonElement value) =>
+    /// <summary>Distinct, trimmed team member ids of a JSON string array; empty for anything else.</summary>
+    public static IReadOnlyList<string> TeamMemberIds(JsonElement value) =>
         value.ValueKind == JsonValueKind.Array
             ? value.EnumerateArray()
                 .Where(item => item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))

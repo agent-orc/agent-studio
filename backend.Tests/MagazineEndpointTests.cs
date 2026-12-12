@@ -67,7 +67,7 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
             Assert.Equal(scope, json.RootElement.GetProperty("scope").GetString());
             Assert.Equal("markdown", json.RootElement.GetProperty("bodyFormat").GetString());
             Assert.StartsWith("human:", json.RootElement.GetProperty("author").GetProperty("principal").GetString(), StringComparison.Ordinal);
-            Assert.Equal("Editor", json.RootElement.GetProperty("author").GetProperty("persona").GetString());
+            Assert.Equal("Editor", json.RootElement.GetProperty("author").GetProperty("teamMember").GetString());
         }
 
         var missingIfMatch = await _host.Send("PUT", path, Article("Decision notes", "Again.", "## Again\n"), _host.OwnerSession);
@@ -185,7 +185,7 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
             Assert.Equal(2, json.RootElement.GetProperty("currentRevision").GetInt32());
             Assert.Equal(96, json.RootElement.GetProperty("leadImportance").GetInt32());
             Assert.Equal(96, json.RootElement.GetProperty("items")[0].GetProperty("importance").GetInt32());
-            Assert.Equal("Security editor", json.RootElement.GetProperty("author").GetProperty("persona").GetString());
+            Assert.Equal("Security editor", json.RootElement.GetProperty("author").GetProperty("teamMember").GetString());
         }
 
         var list = await _host.Send("GET", "/api/magazine?scope=" + scope, null, _host.OwnerSession);
@@ -392,12 +392,12 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
         => new(id, "Synthetic finding", importance, "The change affects the next review.",
             ["Two checks are pending.", "references/check-summary.txt"], "Review the pending checks.", importance > 90);
 
-    private static MagazineUpsertRequest Report(string title, string persona, IReadOnlyList<MagazineEditorialItem> items)
-        => new(title, "Synthetic report.", "## Findings\n", "report", persona, [new("card", "AGT-0001")], Items: items);
+    private static MagazineUpsertRequest Report(string title, string teamMember, IReadOnlyList<MagazineEditorialItem> items)
+        => new(title, "Synthetic report.", "## Findings\n", "report", teamMember, [new("card", "AGT-0001")], Items: items);
 
     private static object Article(string title, string summary, string body) => new
     {
-        title, summary, body, kind = "decision-brief", persona = "Editor",
+        title, summary, body, kind = "decision-brief", teamMember = "Editor",
         sources = new[] { new { kind = "card", @ref = "AGT-3714" }, new { kind = "batch", @ref = "batch-17" } },
     };
 

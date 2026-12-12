@@ -127,8 +127,8 @@ public sealed class DispatchSourceWaveTests : IDisposable
     [InlineData("{}")]
     [InlineData("{\"complete\":true}")]
     [InlineData("null")]
-    [InlineData("{\"decisionId\":\"d\",\"persona\":\"queue-keeper\",\"fence\":1,\"cards\":[],\"complete\":true}")]
-    [InlineData("{\"decisionId\":\"d\",\"persona\":\"queue-keeper\",\"fence\":1,\"cards\":[null],\"complete\":true}")]
+    [InlineData("{\"decisionId\":\"d\",\"teamMember\":\"queue-keeper\",\"fence\":1,\"cards\":[],\"complete\":true}")]
+    [InlineData("{\"decisionId\":\"d\",\"teamMember\":\"queue-keeper\",\"fence\":1,\"cards\":[null],\"complete\":true}")]
     public void Unreadable_wave_release_fails_closed_without_breaking_other_waves(string body)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

@@ -32,7 +32,7 @@
 <scriptRoot>/<project>/<step>.sh	HostCopy	runner/RunbookHostExecutor.cs:ExecuteAsync	File.OpenRead
 deploy/runbooks/<step>.sh	GitBlob	backend/Features/Deploy/Runbooks/RunbookService.cs:Request	ReadFileDigestsAtRevision
 backend/Policies/prompt-rules/*.md	EmbeddedResource	backend/Features/Runner/PromptRuleCatalogue.cs:OpenEmbedded	GetManifestResourceStream
-backend/Policies/personas/*.persona.json	EmbeddedResource	backend/Features/Personas/PersonaCatalogue.cs:LoadEmbedded	GetManifestResourceStream
-backend/Policies/personas/*.persona.json	EmbeddedResource	backend/Features/Personas/PersonaCatalogue.cs:LoadEmbedded	new StreamReader
+backend/Policies/team-members/*.team-member.json	EmbeddedResource	backend/Features/TeamMembers/TeamMemberCatalogue.cs:LoadEmbedded	GetManifestResourceStream
+backend/Policies/team-members/*.team-member.json	EmbeddedResource	backend/Features/TeamMembers/TeamMemberCatalogue.cs:LoadEmbedded	new StreamReader
 .agent-studio/review-base.json	Checkout	cli-hosting/RuntimeAssets/RuntimeAssetProbe.cs:CheckReview	File.ReadAllText
 .agent-studio/project.yml	Checkout	cli-hosting/RuntimeAssets/RuntimeAssetProbe.cs:ReadProjectIssues	File.ReadAllText

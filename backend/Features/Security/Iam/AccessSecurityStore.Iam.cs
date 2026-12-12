@@ -369,9 +369,9 @@ public sealed partial class AccessSecurityStore
             if (IsOperatorAgent(account))
                 throw new SecurityOperationException(409, "operator-agent-account",
                     "An operator agent holds only Owner-started sessions; start a session instead.");
-            if (account.Origin == ServiceAccountOrigins.Persona)
-                throw new SecurityOperationException(409, "persona-account",
-                    "A persona principal holds only platform-minted occurrence sessions.");
+            if (account.Origin == ServiceAccountOrigins.TeamMember)
+                throw new SecurityOperationException(409, "team-member-account",
+                    "A team member principal holds only platform-minted occurrence sessions.");
             if (account.Origin == ServiceAccountOrigins.ApiToken)
                 throw new SecurityOperationException(409, "api-token-account",
                     "A migrated API token keeps its single token; issue a new API token instead.");

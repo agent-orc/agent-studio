@@ -55,8 +55,8 @@ public sealed class TaskDependencyReferenceJsonConverter : JsonConverter<TaskDep
             ? originElement.GetString() : null;
         if (origin is not null && origin is not ("owner" or "dossier")
             && !(origin.StartsWith("dispatch:", StringComparison.Ordinal)
-                && PersonaSlug.Pattern().IsMatch(origin[9..])))
-            throw new JsonException("Dependency origin must be owner, dossier or dispatch:<persona>.");
+                && TeamMemberSlug.Pattern().IsMatch(origin[9..])))
+            throw new JsonException("Dependency origin must be owner, dossier or dispatch:<team member>.");
         return new TaskDependencyReference(key, releaseGate, requiresCompletion, origin);
     }
 

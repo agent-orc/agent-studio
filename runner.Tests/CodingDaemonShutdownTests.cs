@@ -13,32 +13,32 @@ namespace AgentRunner.Tests;
 public sealed class CodingDaemonShutdownTests(ITestOutputHelper output)
 {
     [Fact]
-    public async Task Free_slot_is_offered_to_personas_before_coding_and_stays_occupied_until_completion()
+    public async Task Free_slot_is_offered_to_teamMembers_before_coding_and_stays_occupied_until_completion()
     {
         using var root = new AdmissionDirectory();
         var options = root.Options("coding", hostMaxParallelism: 1);
-        var finishPersona = Signal();
+        var finishTeamMember = Signal();
         var occupied = Signal();
         var cardSlot = Signal();
-        var personaPolls = 0;
+        var teamMemberPolls = 0;
         using var transport = new AdmissionTransport(async (request, ct) =>
         {
             switch (request.RequestUri!.AbsolutePath)
             {
-                case "/api/runner/personas/claim":
+                case "/api/runner/team-members/claim":
                     var offer = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
                     Assert.True(offer.GetProperty("slotAvailable").GetBoolean());
-                    if (Interlocked.Increment(ref personaPolls) != 1)
+                    if (Interlocked.Increment(ref teamMemberPolls) != 1)
                         return new(System.Net.HttpStatusCode.NoContent);
-                    return Json(new PersonaLeaseWire("due", Guid.NewGuid().ToString("N"), "main",
+                    return Json(new TeamMemberLeaseWire("due", Guid.NewGuid().ToString("N"), "main",
                         "cost-controller", "cost-controller", "Report", "gpt-6.2-sol", "low",
                         10, 0, 1_000, false, null, null, CliType: "codex"));
-                case "/api/runner/personas/complete":
-                    await finishPersona.Task.WaitAsync(ct);
+                case "/api/runner/team-members/complete":
+                    await finishTeamMember.Task.WaitAsync(ct);
                     return Json(new { accepted = true });
                 case "/api/runner/claim":
                     var claim = (await request.Content!.ReadFromJsonAsync<RunnerClaimRequest>(ct))!;
-                    Assert.True(Volatile.Read(ref personaPolls) > 0);
+                    Assert.True(Volatile.Read(ref teamMemberPolls) > 0);
                     if (claim.AvailableSlots == 0)
                     {
                         Assert.Equal(1, claim.ActiveSlots);
@@ -46,7 +46,7 @@ public sealed class CodingDaemonShutdownTests(ITestOutputHelper output)
                     }
                     else
                     {
-                        Assert.True(finishPersona.Task.IsCompleted && Volatile.Read(ref personaPolls) > 1);
+                        Assert.True(finishTeamMember.Task.IsCompleted && Volatile.Read(ref teamMemberPolls) > 1);
                         Assert.Equal(1, claim.AvailableSlots);
                         cardSlot.TrySetResult();
                     }
@@ -74,13 +74,13 @@ public sealed class CodingDaemonShutdownTests(ITestOutputHelper output)
         {
             await occupied.Task.WaitAsync(TimeSpan.FromSeconds(20));
             Assert.False(cardSlot.Task.IsCompleted);
-            Assert.Equal(1, Volatile.Read(ref personaPolls));
-            finishPersona.TrySetResult();
+            Assert.Equal(1, Volatile.Read(ref teamMemberPolls));
+            finishTeamMember.TrySetResult();
             await cardSlot.Task.WaitAsync(TimeSpan.FromSeconds(20));
         }
         finally
         {
-            finishPersona.TrySetResult();
+            finishTeamMember.TrySetResult();
             await stop.CancelAsync();
             await running.WaitAsync(TimeSpan.FromSeconds(15));
         }

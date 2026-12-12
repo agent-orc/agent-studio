@@ -12,7 +12,7 @@ import re
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-SOURCES = ("bus", "card", "persona", "one-shot", "chat", "review", "selection", "session", "pipeline", "legacy-report")
+SOURCES = ("bus", "card", "team-member", "one-shot", "chat", "review", "selection", "session", "pipeline", "legacy-report")
 
 
 def digest(*values):
@@ -39,7 +39,8 @@ def model_id(value):
 def fact(source, identity, at, model, unit, counters=(None, None, None, None), evidence="unlinked", partition=None, total=None):
     if any(n is not None and (type(n) is not int or n < 0 or n > 100_000_000_000) for n in (*counters, total)):
         raise ValueError("Invalid counters")
-    return dict(source=source, sourceKey=digest("model-call-backfill-v1", source, identity),
+    stored_source = "persona" if source == "team-member" else source
+    return dict(source=source, sourceKey=digest("model-call-backfill-v1", stored_source, identity),
                 atMs=millis(at), model=model_id(model), partitionKey=partition, evidence=evidence, unit=unit,
                 fresh=counters[0], cached=counters[1], cacheWrite=counters[2], output=counters[3], reportedTotal=total)
 
@@ -91,7 +92,7 @@ def native_facts(source, row, name, project_names):
             # The legacy recorder has no event ID. The retained shard and line
             # identity preserve distinct equal receipts within that shard.
             yield fact(source, name, row["ts"], row.get("model"), "turn", counters(row))
-    elif source == "persona":
+    elif source == "team-member":
         for receipt in row.get("receipts", [row]):
             if receipt.get("project") in project_names:
                 yield fact(source, receipt["key"], receipt["createdAtUtc"], receipt.get("model"),

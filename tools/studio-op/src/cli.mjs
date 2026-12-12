@@ -8,15 +8,15 @@ import { docCommands } from './doc.mjs';
 import { goalCommands, withGoalLinks } from './goals.mjs';
 import { routingCommands } from './routing.mjs';
 import { roleCommands } from './roles.mjs';
-import { personaCommands } from './personas.mjs';
-import { CredentialError, configDirectory, readCredential, readPersonaOwnerSession, refuseTokenCarriers } from './credential.mjs';
+import { teamMemberCommands } from './team-members.mjs';
+import { CredentialError, configDirectory, readCredential, readTeamMemberOwnerSession, refuseTokenCarriers } from './credential.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { Output } from './output.mjs';
 import { OperationError, StudioClient } from './studio.mjs';
 
 // AGT-4768: doc set keeps the AGT-4761 field changes and also takes --goal/--clear-goals.
 export const COMMANDS = { ...EXISTING_COMMANDS, ...workingSetCommands(EXISTING_COMMANDS), ...routingCommands,
-  ...docCommands, ...roleCommands, ...goalCommands, ...personaCommands,
+  ...docCommands, ...roleCommands, ...goalCommands, ...teamMemberCommands,
   'doc set': withGoalLinks(docCommands['doc set']) };
 
 export const VERSION = '1.0.0';
@@ -26,7 +26,7 @@ const CONFIG_KEYS = new Set(['url', 'credential', 'clientId', 'hardwareDeviceKey
 const GROUPS = { auth: ['status'], deploy: ['plan'], doc: ['new', 'publish', 'set', 'move', 'list', 'show', 'board'], goal: ['new', 'list', 'show', 'set', 'move', 'continue'], host: ['drain', 'status', 'resume', 'set', 'reprobe'], log: ['append'], magazine: ['publish'], 'post-merge': ['lift-stop', 'run-again'], prompt: ['append'],
   routing: ['drill', 'set-step', 'receipt', 'apply', 'extend', 'undo', 'changes', 'prefer'],
   role: ['list', 'activate', 'pause', 'resume', 'deactivate', 'set'],
-  persona: ['list', 'show', 'create', 'rename', 'pause', 'resume', 'retire', 'memory', 'decisions', 'log'] };
+  member: ['list', 'show', 'create', 'rename', 'pause', 'resume', 'retire', 'memory', 'decisions', 'log'] };
 
 /** Options that may stand before the command name: the global options and --version. */
 const LEADING_OPTIONS = { ...GLOBAL_OPTIONS, version: 'boolean' };
@@ -51,16 +51,17 @@ function leadingOptions(argv) {
 /** Splits argv into the command name and its arguments. */
 function commandOf(argv) {
   const { leading, tail } = leadingOptions(argv);
-  const { name, rest } = commandName(tail);
-  return { name, rest: [...rest, ...leading.filter(option => option !== '--version')] };
+  const deprecated = tail[0] === 'persona';
+  const { name, rest } = commandName(deprecated ? ['member', ...tail.slice(1)] : tail);
+  return { name, deprecated, rest: [...rest, ...leading.filter(option => option !== '--version')] };
 }
 
 function commandName(argv) {
   const [first, second, third] = argv;
   if (!first || first.startsWith('--')) return { name: null, rest: argv };
   if (GROUPS[first]) {
-    if (first === 'persona' && second === 'memory' && ['forget', 'promote'].includes(third))
-      return { name: `persona memory ${third}`, rest: argv.slice(3) };
+    if (first === 'member' && second === 'memory' && ['forget', 'promote'].includes(third))
+      return { name: `member memory ${third}`, rest: argv.slice(3) };
     if (GROUPS[first].includes(second)) return { name: `${first} ${second}`, rest: argv.slice(2) };
     if (first === 'log' || (first === 'routing' && (!second || second.startsWith('--'))))
       return { name: first, rest: argv.slice(1) };
@@ -128,6 +129,7 @@ export async function main(argv, { env = process.env, home = os.homedir(), stdou
     refuseTokenCarriers({ env, argv });
     const parsed = commandOf(argv);
     name = parsed.name;
+    if (parsed.deprecated) output.note('studio-op persona is deprecated. Use studio-op member.');
     const rest = parsed.rest;
     // With --json, the version and help texts are one JSON document as well (AGT-4783).
     if (argv.includes('--version')) {
@@ -158,7 +160,7 @@ export async function main(argv, { env = process.env, home = os.homedir(), stdou
     if (envToken !== undefined && (!envToken.trim() || /\s/.test(envToken.trim())))
       throw new CredentialError('token-environment-invalid', 'The token environment variable must hold one nonempty token.');
     const credential = options.ownerSessionFile !== undefined
-      ? readPersonaOwnerSession(home, required(options, 'ownerSessionFile', 'owner-session-file'))
+      ? readTeamMemberOwnerSession(home, required(options, 'ownerSessionFile', 'owner-session-file'))
       : command.anonymous ? null : options.tokenFile
       ? readCredential({ home, config })
       : envToken ? { token: envToken.trim(), kind: 'api-token', name: 'environment' } : readCredential({ home, config });

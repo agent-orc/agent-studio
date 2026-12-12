@@ -1,7 +1,0 @@
---- a/src/shelf.ts
-+++ b/src/shelf.ts
-@@ -35,3 +35,3 @@
- function readingDay(book: Book): string {
--  return new Date(book.recorded).toISOString().slice(0, 10);
-+  return book.recorded.slice(0, 10);
- }

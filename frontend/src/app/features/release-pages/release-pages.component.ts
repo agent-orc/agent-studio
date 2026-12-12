@@ -11,7 +11,7 @@ import { studioProjectSlug } from '../../services/studio-project-slug.util';
 import { ReleaseChangedPathComponent, releaseChangeKindLabel } from './components/release-changed-path/release-changed-path.component';
 import {
   cardHref,
-  personaHref,
+  teamMemberHref,
   planDocumentHref,
   planHref,
   readReleaseRoute,
@@ -45,7 +45,7 @@ const PENDING_RETRIES = 20;
 /**
  * Release pages (Owner decision E18, AGT-4788): the release list, one
  * release (where it is live, cards by plan, changed documents, instructions
- * and personas), its generated release notes and CHANGELOG section, and the
+ * and team members), its generated release notes and CHANGELOG section, and the
  * project's CHANGELOG.md. Route: `#/projects/<ID>/releases?version=<v>&view=notes|changelog`.
  */
 @Component({
@@ -161,7 +161,7 @@ export class ReleasePagesComponent {
   }
 
   cardHref(key: string): string { return cardHref(key); }
-  personaHref(id: string): string { return personaHref(id); }
+  teamMemberHref(id: string): string { return teamMemberHref(id); }
   planHref(plan: ReleasePagePlan): string | null { return planHref(this.projectRef(), plan); }
   planDocumentHref(plan: ReleasePagePlan): string | null { return planDocumentHref(this.projectRef(), plan); }
 

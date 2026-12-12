@@ -4,7 +4,7 @@ export const GRAPH_TYPES = {
   document: 'Document',
   decision: 'Decision',
   card: 'Card',
-  persona: 'Persona',
+  'team-member': 'Team member',
   report: 'Report',
 } as const;
 
@@ -76,7 +76,7 @@ export interface GraphNode {
   health?: string | null;
   completedCards?: number | null;
   totalCards?: number | null;
-  reportPersona?: string | null;
+  reportTeamMember?: string | null;
   planGroup?: string | null;
   plannedCards?: number | null;
   openDecisions?: number | null;

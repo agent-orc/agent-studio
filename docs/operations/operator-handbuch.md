@@ -150,7 +150,7 @@ Die Aufrufe für Antworten, Zurückgeben, Parken und Neuanlage sind `not recorde
 
 **Prüfung.** Auf den Aufnahmen waren die Owner-Seiten lesbar. Das Deployment-Dashboard zeigte 17-mal „No environments declared“. Nach der Aufnahme prüfen, dass die Schreibschicht entfernt ist.
 
-**Fehler vermeiden.** Die erste Instanz belegte nach 35 Minuten 7,8 GB. Eine persönliche Anmeldung oder die Aktivierung einer Team-Persona mit zweitem Faktor gehört nicht zur Sichtprüfung.
+**Fehler vermeiden.** Die erste Instanz belegte nach 35 Minuten 7,8 GB. Eine persönliche Anmeldung oder die Aktivierung einer Team-TeamMember mit zweitem Faktor gehört nicht zur Sichtprüfung.
 
 ## 12. Ein Forschungsergebnis ein zweites Mal lesen
 

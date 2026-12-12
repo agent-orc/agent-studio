@@ -1550,7 +1550,7 @@ public class TaskStateMachine
             .Where(card => WatchPathComparison.PathsEqual(card.WatchPath, watchPath) && card.State == TaskStates.Ready)
             .OrderBy(card => card.Order).ThenBy(card => card.Id, StringComparer.Ordinal).ToArray();
         if (ready.Length < 2 || ready.Any(card => leases.Peek(card.TaskKey).Lease is not null)) return;
-        var ordered = AgentStudio.Personas.PersonaGoals.OrderReady(ready, goals);
+        var ordered = AgentStudio.TeamMembers.TeamMemberGoals.OrderReady(ready, goals);
         if (ready.SequenceEqual(ordered)) return;
         var written = true;
         for (var index = 0; index < ordered.Length; index++)

@@ -78,7 +78,7 @@ public sealed partial class OperatorConfirmationLevelTests : IDisposable
         Assert.NotEmpty(gated);
         Assert.All(gated, operation => Assert.True(OperatorConfirmationLevels.HasExplicitDefault(operation.Id),
             $"'{operation.Id}' has no default level."));
-        Assert.DoesNotContain(gated, operation => OperatorOperationIds.PersonaAll.Contains(operation.Id));
+        Assert.DoesNotContain(gated, operation => OperatorOperationIds.TeamMemberAll.Contains(operation.Id));
         // Changing a level, access and grants stay second-factor; a read is never asked.
         Assert.Equal(OperatorConfirmationLevels.SecondFactor,
             OperatorConfirmationLevels.Effective(OperatorOperationIds.CatalogueChange, OperatorConfirmationLevels.Free));

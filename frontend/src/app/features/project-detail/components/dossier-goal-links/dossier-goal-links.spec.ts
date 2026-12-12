@@ -32,7 +32,7 @@ describe('DossierGoalLinksComponent', () => {
     expect(host.querySelector('[data-testid="dossier-goal-AGT-G1"]')?.textContent).toContain('The software is secure');
     expect(host.querySelector('[data-testid="dossier-goal-AGT-G7"]')?.textContent?.trim()).toBe('AGT-G7');
     (host.querySelector('[data-testid="dossier-goal-AGT-G1"]') as HTMLButtonElement).click();
-    expect(open).toHaveBeenCalledWith({ kind: 'team', personaId: 'goals:Demo Project' });
+    expect(open).toHaveBeenCalledWith({ kind: 'team', teamMemberId: 'goals:Demo Project' });
     http.verify();
   });
 

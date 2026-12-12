@@ -1,6 +1,6 @@
 # Runtime asset compatibility
 
-[RuntimeAssetContracts](../../../contracts/TaskServer.Contracts/RuntimeAssetContracts.cs) lists the path pattern, reader role, source, revision rule, failure scope, readable format majors and reader capabilities for each governed family. Select the reader as well as the path. A project definition can come from the task worktree, a specified Git tree, or the Task Server's digest-approved host copy. Studio binds a named runbook step to the Git blob at the definition commit, and a capable deploy host checks its installed copy against that digest before starting the run. A built-in persona comes from the running Studio assembly.
+[RuntimeAssetContracts](../../../contracts/TaskServer.Contracts/RuntimeAssetContracts.cs) lists the path pattern, reader role, source, revision rule, failure scope, readable format majors and reader capabilities for each governed family. Select the reader as well as the path. A project definition can come from the task worktree, a specified Git tree, or the Task Server's digest-approved host copy. Studio binds a named runbook step to the Git blob at the definition commit, and a capable deploy host checks its installed copy against that digest before starting the run. A built-in team member comes from the running Studio assembly.
 
 | Document | Readable form | Required semantics |
 | --- | --- | --- |
@@ -8,7 +8,7 @@
 | Quality analysis policy | JSON object with `schemaVersion: 1` and the v1 schema identity | `quality.step-overrides` applies boolean overrides for known steps. An incompatible policy makes the requested analysis unavailable. |
 | Review base | Unversioned array (major 1), or an object with `schemaVersion: 2` and a `checks` array | `review.required-classes` freezes the listed test classes into the plan and requires execution receipts. The presence of `requiredClasses` in either form carries this obligation. |
 | Merge-window checks | JSON object with `schemaVersion: 1` and a `checks` array | Matching rows prioritize declared suites in the affected window on the pinned integration tip. The asset is optional. See the [merge-window rules](../domains/pipeline.md#post-merge-develop-checks-t3-agt-3311). |
-| Persona descriptor | JSON object with `schemaVersion: 1` | `persona.operations` validates the operation catalogue and autonomy constraints. Descriptor values, including metadata, contribute to the revision digest. |
+| Team member descriptor | JSON object with `schemaVersion: 1` | `team-member.operations` validates the operation catalogue and autonomy constraints. Descriptor values, including metadata, contribute to the revision digest. |
 
 Within a supported object format, put informational additions in the top-level `extensions` mapping. Its contents have no effect on execution, authority, or proof. Declare mandatory reader behavior in the top-level `requiredCapabilities` list. Omission requires only the semantics of the fields already present. A capability name cannot grant permission or supply a test receipt. Each reader rejects unknown requirements before applying the document. YAML uses the existing bounded project syntax.
 
@@ -36,7 +36,7 @@ The [historical fixture runner](../../../scripts/test-historical-runtime-assets.
 Single-delivery, batch and standalone remote publication require a runtime compatibility
 receipt when the candidate exposes changed project definitions, referenced runtime files,
 fixed review checks or quality analysis policy. Classification uses the target and candidate
-Git objects, including removed paths. Built-in persona descriptors and installed named
+Git objects, including removed paths. Built-in team member descriptors and installed named
 runbook steps take effect through deployment and keep their installation contracts.
 
 The Studio observes its running build, registered local runners and pull-gate workers.

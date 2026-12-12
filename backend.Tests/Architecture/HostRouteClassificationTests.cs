@@ -21,7 +21,7 @@ namespace AgentStudio.Tests.Architecture;
 [Trait("Category", "Guard")]
 public sealed class HostRouteClassificationTests : IDisposable
 {
-    /// <summary>Runner HTTP clients, including partial clients such as TaskServerClient.Persona.cs.</summary>
+    /// <summary>Runner HTTP clients, including partial clients such as TaskServerClient.TeamMember.cs.</summary>
     private static IEnumerable<string> Sources()
         => Directory.EnumerateFiles(Path.Combine(RepoRoot(), "runner"), "*.cs", SearchOption.AllDirectories)
             .Where(file => !Path.GetRelativePath(Path.Combine(RepoRoot(), "runner"), file)
@@ -67,9 +67,9 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", "/api/runner/model-calls/invocations", Monolith.RunnerScope),
         new("POST", "/api/runner/orchestrator-decisions/claim", Monolith.RunnerScope),
         new("POST", "/api/runner/orchestrator-decisions/complete", Monolith.RunnerScope),
-        new("POST", "/api/runner/personas/claim", Monolith.RunnerScope),
-        new("POST", "/api/runner/personas/complete", Monolith.RunnerScope),
-        new("POST", "/api/runner/personas/history", Monolith.RunnerScope),
+        new("POST", "/api/runner/team-members/claim", Monolith.RunnerScope),
+        new("POST", "/api/runner/team-members/complete", Monolith.RunnerScope),
+        new("POST", "/api/runner/team-members/history", Monolith.RunnerScope),
         new("GET", "/api/runner/post-merge/projects/{}", Monolith.RunnerScope),
         new("GET", "/api/runner/post-merge/projects", Monolith.RunnerScope),
         new("POST", "/api/runner/post-merge/projects/{}/claim", Monolith.RunnerScope),

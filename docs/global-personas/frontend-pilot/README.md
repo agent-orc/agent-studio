@@ -4,7 +4,7 @@ State: prepared and waiting for the Owner's decision. This card did not activate
 trial or change live gate behavior. The fixture and canary evidence below shows that each change works
 as described. It does not show a measured improvement.
 
-Source: [Global personas Dossier](../index.html#esbuild-case), slice `steering-pilot`.
+Source: [Global team members Dossier](../index.html#esbuild-case), slice `steering-pilot`.
 
 ## Decisions used
 
@@ -19,7 +19,7 @@ Source: [Global personas Dossier](../index.html#esbuild-case), slice `steering-p
 The gate memory case happened in the Studio project, whose declaration is in
 [`.agent-studio/project.yml`](../../../.agent-studio/project.yml). The Studio remote is the public
 `github.com/agent-orc/agent-studio`. `SteeringScopeResolver.Resolve`
-(`backend/Features/Personas/SteeringPolicy.cs`) refuses this repository, and the Dossier assigns
+(`backend/Features/TeamMembers/SteeringPolicy.cs`) refuses this repository, and the Dossier assigns
 public changes to their maintainers. A Steering activation preview for a workspace configured with
 the Studio project therefore returns `unavailableReason` and has no scope.
 
@@ -31,7 +31,7 @@ below on each card before integration. The comparison uses the same gate-stage r
 same `gp-d9-b.1` tolerances.
 
 For a private workspace project with the same kind of failure, the Owner activates Steering as
-described under [Activation](#activation-for-a-private-workspace-project). An activated persona
+described under [Activation](#activation-for-a-private-workspace-project). An activated team member
 creates and steers the cards itself and measures them under the AGT-4717 contract.
 
 ## Evidence available at preparation
@@ -182,10 +182,10 @@ not a gate host. They show behavior only, not gate timings:
    (`2026.12.1`) and evidence coverage: `retained-stage-receipts` for gate-stage receipts,
    `retained-green-receipts` for verification receipts, and retained or linked Fleet operator cases
    and Reliability engineer reports.
-3. Allowance from `steering.persona.json` 2026.12.1: 25,000 tokens, one session of 15 minutes, one
+3. Allowance from `steering.team-member.json` 2026.12.1: 25,000 tokens, one session of 15 minutes, one
    draft card and one steering update per week. A revert card is limited to one per experiment.
    Standing grants last seven days. A 14-day comparison therefore needs
-   `POST /api/workspaces/{id}/personas/renew-grants` with a fresh step-up.
+   `POST /api/workspaces/{id}/team-members/renew-grants` with a fresh step-up.
 4. The activation click itself (**Confirm Steering activation** with the single-use step-up) stays
    with the Owner.
 

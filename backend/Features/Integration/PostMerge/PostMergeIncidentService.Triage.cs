@@ -14,7 +14,7 @@ public sealed partial class PostMergeIncidentService
     private const string SystemPrincipal = "system:post-merge";
     private const string LiftCondition = "Two consecutive covering passes in the standard envelope on tips containing the repair integration, or an owner lift.";
     private readonly TestQuarantineStore _quarantines;
-    private readonly AgentStudio.Personas.LineGuardianStore _guardian;
+    private readonly AgentStudio.TeamMembers.LineGuardianStore _guardian;
     private readonly AgentStudio.Bus.AgentMessageBusBridge? _guardianBus;
     private readonly AgentStudio.Git.GitService? _git;
     private readonly ModelRoutingPolicyRegistry _routing;
@@ -165,7 +165,7 @@ public sealed partial class PostMergeIncidentService
             || quarantine.Entries.Any(entry => entry.Card == incident.RepairCardId && entry.Test == incident.TestId
                 && entry.LiftedAtUtc == resolved && entry.LiftEvidence?.Contains(run.Id) == true));
 
-    public AgentStudio.Personas.GuardianOwnerItem? RequestGuardianOperation(ProjectRecord project,
+    public AgentStudio.TeamMembers.GuardianOwnerItem? RequestGuardianOperation(ProjectRecord project,
         string runId, string testId, string operation)
     {
         lock (_gate)
@@ -332,7 +332,7 @@ public sealed partial class PostMergeIncidentService
                 observations.LastOrDefault(previous => previous.Id != run.Id && previous.Status == "green")?.Envelope,
                 GuardianIncidentKey(test.Test, fingerprint, incident?.FirstRedAtUtc ?? run.FinishedAtUtc ?? run.StartedAtUtc));
             if (!comparison.Shadow) decision = comparison.Guardian;
-            var principal = comparison.Shadow ? SystemPrincipal : AgentStudio.Personas.LineGuardianStore.Principal(project.Id);
+            var principal = comparison.Shadow ? SystemPrincipal : AgentStudio.TeamMembers.LineGuardianStore.Principal(project.Id);
             decisions.Add(decision);
             var actions = decision.Decisions;
             var needsCard = actions.Any(action => action.Action is RedTestAction.FixForward or RedTestAction.ProposeRevert
@@ -557,7 +557,7 @@ public sealed partial class PostMergeIncidentService
         return new(run, name, repair?.RepairCardId, state.LastGreenSha);
     }
 
-    internal AgentStudio.Personas.GuardianRecoveryHandoff? HandoffRecovery(ProjectRecord project, string key,
+    internal AgentStudio.TeamMembers.GuardianRecoveryHandoff? HandoffRecovery(ProjectRecord project, string key,
         RecoveryRed red, string? dependency, string evidence)
     {
         lock (_gate)
@@ -568,7 +568,7 @@ public sealed partial class PostMergeIncidentService
             if (current is null) return null;
             var draftId = RecoveryDraftId(project, current.Run.TipSha, current.Test);
             if (_guardian.IsWithdrawnDraft(project.Id, draftId) && current.Repair is null) return null;
-            var principal = AgentStudio.Personas.LineGuardianStore.Principal(project.Id);
+            var principal = AgentStudio.TeamMembers.LineGuardianStore.Principal(project.Id);
             var repair = current.Repair ?? _scanner.FindJob(draftId, project.StorageLocation)?.Id
                 ?? CreateTestRepair(project, draftId, current.Test, principal, MonolithTransitionAdapter.RedRepairDraftLane,
                     new CardBrief(
@@ -586,7 +586,7 @@ public sealed partial class PostMergeIncidentService
         }
     }
 
-    internal AgentStudio.Personas.GuardianRecoveryHandoff? ReconcileRecovery(ProjectRecord project, string key,
+    internal AgentStudio.TeamMembers.GuardianRecoveryHandoff? ReconcileRecovery(ProjectRecord project, string key,
         AgentStudio.Operator.FailureRecoveryEvidence evidence)
     {
         lock (_gate)
@@ -605,7 +605,7 @@ public sealed partial class PostMergeIncidentService
     private static string RecoveryDraftId(ProjectRecord project, string tip, string test) =>
         "post-merge-draft-" + Digest(JsonSerializer.Serialize(new { project.Id, Tip = tip, Test = test }))[..24];
 
-    internal AgentStudio.Personas.GuardianRecoveryHandoff? WithdrawRecovery(ProjectRecord project, string key)
+    internal AgentStudio.TeamMembers.GuardianRecoveryHandoff? WithdrawRecovery(ProjectRecord project, string key)
     {
         lock (_gate)
         {

@@ -28,8 +28,8 @@ public sealed record CapacityDeliveryWait(string CardKey, string Lane, CapacityD
     IReadOnlyList<CapacityWaitHolder> Reservations, DateTimeOffset? ReservationObservedAtUtc,
     DateTimeOffset? NextCheckAtUtc);
 public sealed record CapacityWaitOwner(string Kind, string? Id, DateTimeOffset SinceUtc);
-public sealed record CapacityWaitPlan(string DecisionId, string Persona, DateTimeOffset RecordedAtUtc);
-public sealed record CapacityWaitLease(string Persona, long Fence, DateTimeOffset ExpiresAtUtc);
+public sealed record CapacityWaitPlan(string DecisionId, string TeamMember, DateTimeOffset RecordedAtUtc);
+public sealed record CapacityWaitLease(string TeamMember, long Fence, DateTimeOffset ExpiresAtUtc);
 public sealed record CapacityWaitSources(DateTimeOffset ReadAtUtc, DateTimeOffset? QueuePublishedAtUtc,
     DateTimeOffset? GateFinishedAtUtc, DateTimeOffset? GateAcquiredAtUtc,
     DateTimeOffset? IntegrationStartedAtUtc, DateTimeOffset? IntegrationFinishedAtUtc);

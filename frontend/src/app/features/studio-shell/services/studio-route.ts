@@ -74,12 +74,12 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
     return { kind: 'deployment-dashboard' };
   }
   if (segments[0] === 'workspace' && segments[1] === 'team' && segments.length <= 3) {
-    const personaId = segments[2] ?? null;
+    const teamMemberId = segments[2] ?? null;
     const workspaceId = nonBlank(query.get('workspace'));
-    const issueId = personaId === 'magazine' && workspaceId ? nonBlank(query.get('issue')) : null;
-    const reportId = personaId ? nonBlank(query.get('report')) : null;
-    const goalKey = personaId?.startsWith('goals:') ? nonBlank(query.get('focus')) : null;
-    return { kind: 'team', personaId, ...(goalKey ? { goalKey } : {}), ...(reportId ? { reportId } : {}), ...(workspaceId ? { workspaceId } : {}), ...(issueId ? { issueId } : {}) };
+    const issueId = teamMemberId === 'magazine' && workspaceId ? nonBlank(query.get('issue')) : null;
+    const reportId = teamMemberId ? nonBlank(query.get('report')) : null;
+    const goalKey = teamMemberId?.startsWith('goals:') ? nonBlank(query.get('focus')) : null;
+    return { kind: 'team', teamMemberId, ...(goalKey ? { goalKey } : {}), ...(reportId ? { reportId } : {}), ...(workspaceId ? { workspaceId } : {}), ...(issueId ? { issueId } : {}) };
   }
   if (segments.join('/') === 'workspace/operations/structure') return { kind: 'structure' };
   if (segments.length === 4 && segments[0] === 'projects' && segments[2] === 'operations' && segments[3] === 'structure')
@@ -200,13 +200,13 @@ export function teamHref(tab: TeamTab, currentHash = ''): string {
   return withRouteSegment(currentHash, teamPath(tab));
 }
 
-function teamPath({ personaId, workspaceId, issueId, goalKey, reportId }: TeamTab): string {
-  const base = personaId ? `/workspace/team/${encodeURIComponent(personaId)}` : '/workspace/team';
+function teamPath({ teamMemberId, workspaceId, issueId, goalKey, reportId }: TeamTab): string {
+  const base = teamMemberId ? `/workspace/team/${encodeURIComponent(teamMemberId)}` : '/workspace/team';
   const query = new URLSearchParams();
   if (workspaceId) query.set('workspace', workspaceId);
-  if (personaId && reportId) query.set('report', reportId);
-  if (personaId?.startsWith('goals:') && goalKey) query.set('focus', goalKey);
-  if (personaId === 'magazine' && workspaceId && issueId) query.set('issue', issueId);
+  if (teamMemberId && reportId) query.set('report', reportId);
+  if (teamMemberId?.startsWith('goals:') && goalKey) query.set('focus', goalKey);
+  if (teamMemberId === 'magazine' && workspaceId && issueId) query.set('issue', issueId);
   return query.size ? `${base}?${query}` : base;
 }
 

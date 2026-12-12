@@ -17,8 +17,8 @@ const plan = 'document:restore-drills';
 const goal = 'goal:REC-G1';
 const empty = 'document:checklist';
 const decision = 'decision:restore-drills:DR-D1';
-const owner = 'persona:operations-warden';
-const reviewer = 'persona:quality-lead';
+const owner = 'team member:operations-warden';
+const reviewer = 'team member:quality-lead';
 const outcome = 'goal:REC-G2';
 const report = 'document:recovery-evidence';
 const published = 'report:recovery-review';
@@ -45,12 +45,12 @@ const node = (id: string, type: GraphNode['type'], title: string, init: Partial<
 });
 const nodes = [
   node(northStar, 'document', 'North Star'),
-  node(published, 'report', 'Operations warden report', { reportPersona: 'operations-warden' }),
+  node(published, 'report', 'Operations warden report', { reportTeamMember: 'operations-warden' }),
   node(plan, 'document', drill.title, { key: drill.key, kind: 'plan', stateLabel: 'In delivery', totalCards: 4, completedCards: 2, plannedCards: 2, openDecisions: 0, assumedDecisions: 1, value: 178_672, partial: true }),
   node(goal, 'guardrail', objective.title, { key: 'REC-G1', state: 'healthy', health: 'Healthy' }),
   node(decision, 'decision', 'Rehearse from a clean host', { key: 'DR-D1', state: 'assumed', value: 144_840, partial: true }),
-  node(owner, 'persona', 'Operations warden'),
-  node(reviewer, 'persona', 'Quality lead'),
+  node(owner, 'team-member', 'Operations warden'),
+  node(reviewer, 'team-member', 'Quality lead'),
   node(outcome, 'outcome', 'Restore in under one hour', { key: 'REC-G2', state: 'achieved' }),
   node(report, 'document', 'Recovery evidence', { key: 'REC-W6', kind: 'research', stateLabel: 'Published' }),
   node(card1, 'card', 'Seed an isolated restore', { key: 'REC-24', state: '6-completed', value: 24_610, section: 'Drill setup', planGroup: 'Rehearse from a clean host' }),
@@ -161,13 +161,13 @@ async function mockStudio(page: Page, referenceFixtures = false) {
     if (path.endsWith('/workbenches/checklist')) return json({
       workbench: { ...drill, id: 'checklist', title: 'On-call checklist', decisionEntries: [] }, html: '<h1>On-call checklist</h1>',
     });
-    if (path.endsWith('/personas')) return json({ personas: [{
+    if (path.endsWith('/team-members')) return json({ teamMembers: [{
       id: 'operations-warden', title: 'Operations warden', revision: '1', kind: 'manager',
       descriptor: { title: 'Operations warden', charter: 'Check restoration evidence.', cadence: { report: 'weekly' },
         budget: { tokensPerWeek: 100 }, attributes: {} }, activation: null,
     }] });
-    if (path.includes('/personas/')) {
-      if (path.endsWith('/budget')) return json({ poolTokens: 100, personas: [] });
+    if (path.includes('/team-members/')) {
+      if (path.endsWith('/budget')) return json({ poolTokens: 100, teamMembers: [] });
       if (path.endsWith('/reports') || path.endsWith('/ratings') || path.endsWith('/items')) return json([]);
       if (path.endsWith('/sheet')) return json(null);
     }
@@ -352,7 +352,7 @@ test('task toolbar opens the selected card in the live neighbourhood endpoint', 
   }
 });
 
-test('relation groups and embedded item links on document, decision, planned card, goal and persona pages', async ({ page }) => {
+test('relation groups and embedded item links on document, decision, planned card, goal and team member pages', async ({ page }) => {
   await mockStudio(page);
   await page.goto('/#/projects/recovery/workbenches/restore-drills');
   const panel = page.getByTestId('related-panel');
@@ -386,7 +386,7 @@ test('relation groups and embedded item links on document, decision, planned car
   }
   await expect(group('Goals contributed to')).toHaveCount(0);
   await group('Waiting for me').getByRole('link', { name: 'Show waiting for me in graph' }).click();
-  await expect(page).toHaveURL(/focus=persona%3Aoperations-warden.*relations=awaits\+confirmation/);
+  await expect(page).toHaveURL(/focus=teamMember%3Aoperations-warden.*relations=awaits\+confirmation/);
   await expect(page.getByTestId('graph-current')).toHaveText('Operations warden');
   await page.goto('/#/projects/recovery/workbenches/checklist');
   await expect(lineage).toContainText('On-call checklist');

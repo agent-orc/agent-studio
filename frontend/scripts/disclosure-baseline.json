@@ -9,7 +9,7 @@
     "(covered by the rule, not yet migrated). A template in neither list fails the check."
   ],
   "enforced": [
-    "src/app/features/persona-team/departments-view/departments-view.html",
+    "src/app/features/team-member-team/departments-view/departments-view.html",
     "src/app/features/project-cycle-time/components/cycle-time-task-run-time/cycle-time-task-run-time.component.html",
     "src/app/features/project-cycle-time/components/run-time-cards/run-time-cards.component.html",
     "src/app/features/operator-attention/decision-desk/decision-desk.html",

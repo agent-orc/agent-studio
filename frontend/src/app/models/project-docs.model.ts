@@ -551,7 +551,7 @@ export interface WorkbenchListItem {
   derivedReason?: string | null;
   /** True when stored and derived state differ: the Studio shows `check`. */
   stateCheck?: boolean;
-  /** Owner persona id and title, and the contributor personas. */
+  /** Owner teamMember id and title, and the contributor teamMembers. */
   owner?: string | null;
   ownerTitle?: string | null;
   contributors?: string[];

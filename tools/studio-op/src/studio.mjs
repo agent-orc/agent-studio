@@ -108,7 +108,7 @@ export class StudioClient {
   }
 
   headers(extra = {}) {
-    const owner = this.credential?.kind === 'persona-owner-session' ? this.credential : null;
+    const owner = this.credential?.kind === 'team-member-owner-session' ? this.credential : null;
     const cookie = this.base.protocol === 'https:' ? '__Host-agentstudio-session' : 'agentstudio-session';
     return {
       Accept: 'application/json',

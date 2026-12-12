@@ -75,7 +75,7 @@
     {
       "id": "project-canary",
       "title": "Canary the Steering-owned Critique policy",
-      "promptMarkdown": "Read the activation decision, Token Economy replay outcome and deployment receipt. Only after the stated replay bars pass and the reader and executor are deployed, propose a separate project-data-only card change owned by the scoped Steering persona for the selected existing coding kind and confirm the Owner-approved scope. Enroll at most 30 treatment cards with a concurrent Single control for at most two weeks, with pinned policy, budget, explicit cutoff and recorded revert target. Measure the Dossier bars and stop rules from the ledger. Halt enrollment on a stop condition and use a normal revert card if any bar fails or evidence is incomplete. Keep compound patterns inactive if prerequisites fail and record the failed bar. Publish the outcome before expansion.",
+      "promptMarkdown": "Read the activation decision, Token Economy replay outcome and deployment receipt. Only after the stated replay bars pass and the reader and executor are deployed, propose a separate project-data-only card change owned by the scoped Steering team member for the selected existing coding kind and confirm the Owner-approved scope. Enroll at most 30 treatment cards with a concurrent Single control for at most two weeks, with pinned policy, budget, explicit cutoff and recorded revert target. Measure the Dossier bars and stop rules from the ledger. Halt enrollment on a stop condition and use a normal revert card if any bar fails or evidence is incomplete. Keep compound patterns inactive if prerequisites fail and record the failed bar. Publish the outcome before expansion.",
       "dependsOn": [
         "platform-deploy"
       ]

@@ -54,19 +54,19 @@ export function planDocumentHref(projectRef: string, plan: ReleasePagePlan): str
   return plan.dossierPath ? wikiHref(projectRef, plan.dossierPath) : null;
 }
 
-/** Where the Studio shows a changed document, instruction or persona; null when it has no page. */
+/** Where the Studio shows a changed document, instruction or teamMember; null when it has no page. */
 export function changedPathHref(projectRef: string, change: Pick<ReleaseChangedPath, 'link' | 'linkTarget'>): string | null {
   switch (change.link) {
     case 'wiki': return change.linkTarget ? buildWikiRouteHash(encodeURIComponent(projectRef), { kind: 'page', relPath: change.linkTarget }) : null;
     case 'steering': return `#/projects/${encodeURIComponent(projectRef)}/steering`;
     case 'prompts': return `#/projects/${encodeURIComponent(projectRef)}/prompts`;
-    case 'persona': return change.linkTarget ? personaHref(change.linkTarget) : null;
+    case 'team-member': return change.linkTarget ? teamMemberHref(change.linkTarget) : null;
     default: return null;
   }
 }
 
-export function personaHref(personaId: string): string {
-  return `#/workspace/team/${encodeURIComponent(personaId)}`;
+export function teamMemberHref(teamMemberId: string): string {
+  return `#/workspace/team/${encodeURIComponent(teamMemberId)}`;
 }
 
 function wikiHref(projectRef: string, repoPath: string): string {

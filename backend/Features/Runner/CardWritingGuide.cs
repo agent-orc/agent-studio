@@ -4,7 +4,7 @@ namespace AgentStudio.Runner;
 /// <summary>Author roles a rule block can target outside a task launch.</summary>
 public static class PromptRuleRoles
 {
-    /// <summary>A prompt that writes or proposes card text, such as a persona run or the task spawner.</summary>
+    /// <summary>A prompt that writes or proposes card text, such as a team member run or the task spawner.</summary>
     public const string CardAuthor = "card-author";
 
     public static readonly string[] All = [CardAuthor];

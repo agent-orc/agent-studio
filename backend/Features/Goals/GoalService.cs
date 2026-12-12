@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentStudio.Docs;
 using AgentStudio.Infrastructure.Persistence;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 
 namespace AgentStudio.Goals;
 
@@ -28,34 +28,34 @@ public sealed partial class GoalService
     private readonly ProjectRegistry _registry;
     private readonly GitService _git;
     private readonly ProjectDocsService _docs;
-    private readonly PersonaCatalogue _personas;
+    private readonly TeamMemberCatalogue _teamMembers;
     private readonly TimeProvider _clock;
     private readonly IAtomicJsonFileWriter _writer;
     private readonly ManagedRepositoryMutationService _mutations;
     private readonly WikiPublicationService? _publication;
-    private readonly PersonaReportStore? _reports;
-    private readonly PersonaActivationStore? _activations;
-    private readonly PersonaGoalDecisionStore? _decisions;
+    private readonly TeamMemberReportStore? _reports;
+    private readonly TeamMemberActivationStore? _activations;
+    private readonly TeamMemberGoalDecisionStore? _decisions;
 
     public GoalService(
         TaskScannerService scanner,
         ProjectRegistry registry,
         GitService git,
         ProjectDocsService docs,
-        PersonaCatalogue personas,
+        TeamMemberCatalogue teamMembers,
         TimeProvider? clock = null,
         IAtomicJsonFileWriter? writer = null,
         ManagedRepositoryMutationService? mutations = null,
         WikiPublicationService? publication = null,
-        PersonaReportStore? reports = null,
-        PersonaActivationStore? activations = null,
-        PersonaGoalDecisionStore? decisions = null)
+        TeamMemberReportStore? reports = null,
+        TeamMemberActivationStore? activations = null,
+        TeamMemberGoalDecisionStore? decisions = null)
     {
         _scanner = scanner;
         _registry = registry;
         _git = git;
         _docs = docs;
-        _personas = personas;
+        _teamMembers = teamMembers;
         _clock = clock ?? TimeProvider.System;
         _writer = writer ?? new AtomicJsonFileWriter();
         _mutations = mutations ?? new ManagedRepositoryMutationService(git);
@@ -91,11 +91,11 @@ public sealed partial class GoalService
         if (goals.Count == 0) return new GoalList(projectName, Folder, 0, [], invalid);
         var documents = catalogueItems == null ? Documents(projectName) : Documents(catalogueItems);
         var project = ProjectWikiSourceResolver.ResolveProject(projectName, _scanner, _registry);
-        var personas = GoalPersonas(project);
+        var teamMembers = GoalTeamMembers(project);
         var recentReports = includeReports ? LatestReports(project) : null;
         var items = goals.Select(loaded =>
         {
-            var goal = Project(loaded, documents, personas, project);
+            var goal = Project(loaded, documents, teamMembers, project);
             return includeReports ? WithReport(goal, loaded, recentReports?[(goal.Key, goal.OwnerInstanceId ?? goal.Owner)].FirstOrDefault()) : goal;
         }).OrderBy(SortKey).ToList();
         return new GoalList(projectName, Folder, items.Count, items, invalid);
@@ -125,8 +125,8 @@ public sealed partial class GoalService
             "daily" => TimeSpan.FromDays(1),
             "weekly" => TimeSpan.FromDays(7),
             "monthly" => TimeSpan.FromDays(30),
-            null when _personas.Find(goal.OwnerRoleId ?? goal.Owner) is { } owner =>
-                PersonaDescriptorValidator.ReportPeriod(owner.Descriptor.Cadence),
+            null when _teamMembers.Find(goal.OwnerRoleId ?? goal.Owner) is { } owner =>
+                TeamMemberDescriptorValidator.ReportPeriod(owner.Descriptor.Cadence),
             _ => ParseCheckInterval(frequency),
         };
         var baseline = report?.AtUtc ?? (DateTimeOffset.TryParse(Text(loaded.Goal["createdAt"]) ??
@@ -496,7 +496,7 @@ public sealed partial class GoalService
         var current = context.Load(key);
         if (current == null) return GoalWriteResult.Failure("write-failed", $"{key} could not be read back after the write.");
         var loaded = new LoadedGoal(key, current.Value.Goal, RelPath(key), current.Value.Revision);
-        var view = Project(loaded, Documents(projectName), GoalPersonas(context.Project), context.Project);
+        var view = Project(loaded, Documents(projectName), GoalTeamMembers(context.Project), context.Project);
         return new GoalWriteResult(true, null, null,
             WithReport(view, loaded, LatestReports(context.Project)?[(key, view.OwnerInstanceId ?? view.Owner)].FirstOrDefault()));
     }
@@ -543,9 +543,9 @@ public sealed partial class GoalService
             if (GoalContracts.LineError(title, "title", 200) is { } error) return error;
             goal["title"] = title!.Trim();
         }
-        var personas = GoalPersonas(project);
-        string? Canonical(string id) => ResolvePersona(id, personas, project)?.Handle
-            ?? (GoalContracts.IsPersonaId(id) && _personas.Find(id) != null ? id : null);
+        var teamMembers = GoalTeamMembers(project);
+        string? Canonical(string id) => ResolveTeamMember(id, teamMembers, project)?.Handle
+            ?? (GoalContracts.IsTeamMemberId(id) && _teamMembers.Find(id) != null ? id : null);
         if (owner != null || creating)
         {
             var id = owner?.Trim() ?? "";
@@ -570,22 +570,22 @@ public sealed partial class GoalService
             ? "The owner is not also a contributor; every goal has exactly one owner." : null;
     }
 
-    internal IReadOnlyList<PersonaActivationV1> GoalPersonas(ProjectRecord? project) =>
+    internal IReadOnlyList<TeamMemberActivationV1> GoalTeamMembers(ProjectRecord? project) =>
         project is null || _activations is null ? [] : _activations.Instances(project.WorkspaceId)
-            .Where(persona => persona.Place == new PersonaPlace(PersonaPlaces.Project, project.Id)
-                || persona.Place == new PersonaPlace(PersonaPlaces.Workspace, project.WorkspaceId)
-                    && PersonaGroundsPolicy.AllowsProject(persona, project.Id, project.DisplayName)).ToArray();
+            .Where(teamMember => teamMember.Place == new TeamMemberPlace(TeamMemberPlaces.Project, project.Id)
+                || teamMember.Place == new TeamMemberPlace(TeamMemberPlaces.Workspace, project.WorkspaceId)
+                    && TeamMemberGroundsPolicy.AllowsProject(teamMember, project.Id, project.DisplayName)).ToArray();
 
-    internal static PersonaActivationV1? ResolvePersona(string reference,
-        IReadOnlyList<PersonaActivationV1> personas, ProjectRecord? project) =>
-        GoalContracts.IsPersonaHandle(reference)
-            ? personas.FirstOrDefault(persona => persona.Handle == reference || persona.PreviousHandles.Contains(reference))
-            : personas.Where(persona => persona.RoleId == reference && persona.State != PersonaStates.Retired)
-                .OrderByDescending(persona => persona.Place?.Id == project?.Id)
-                .ThenBy(persona => persona.ActivatedAt).FirstOrDefault();
+    internal static TeamMemberActivationV1? ResolveTeamMember(string reference,
+        IReadOnlyList<TeamMemberActivationV1> teamMembers, ProjectRecord? project) =>
+        GoalContracts.IsTeamMemberHandle(reference)
+            ? teamMembers.FirstOrDefault(teamMember => teamMember.Handle == reference || teamMember.PreviousHandles.Contains(reference))
+            : teamMembers.Where(teamMember => teamMember.RoleId == reference && teamMember.State != TeamMemberStates.Retired)
+                .OrderByDescending(teamMember => teamMember.Place?.Id == project?.Id)
+                .ThenBy(teamMember => teamMember.ActivatedAt).FirstOrDefault();
 
-    private static bool IsPersonaReference(string? value) =>
-        GoalContracts.IsPersonaId(value) || GoalContracts.IsPersonaHandle(value);
+    private static bool IsTeamMemberReference(string? value) =>
+        GoalContracts.IsTeamMemberId(value) || GoalContracts.IsTeamMemberHandle(value);
 
     private static string? ApplyOutcome(JsonObject goal, string? measure, string? targetDate, string? health)
     {
@@ -754,10 +754,10 @@ public sealed partial class GoalService
         if (string.IsNullOrWhiteSpace(goal["title"]?.GetValue<string>())) throw new InvalidDataException("title is required.");
         if (!GoalContracts.IsState(type!, goal["state"]?.GetValue<string>()))
             throw new InvalidDataException($"state is not a {type} state.");
-        if (!IsPersonaReference(Text(goal["owner"])))
-            throw new InvalidDataException("owner must be one persona handle or legacy role id.");
-        if (goal["contributors"] is not (null or JsonArray) || Strings(goal["contributors"]).Any(id => !IsPersonaReference(id)))
-            throw new InvalidDataException("contributors must be an array of persona references.");
+        if (!IsTeamMemberReference(Text(goal["owner"])))
+            throw new InvalidDataException("owner must be one team member handle or legacy role id.");
+        if (goal["contributors"] is not (null or JsonArray) || Strings(goal["contributors"]).Any(id => !IsTeamMemberReference(id)))
+            throw new InvalidDataException("contributors must be an array of team member references.");
         if (type == GoalContracts.Guardrail && !IsProposalOnly(goal))
         {
             if (goal["rank"]?.GetValue<int>() is not (>= 1 and <= GoalContracts.MaxRank))
@@ -776,7 +776,7 @@ public sealed partial class GoalService
     }
 
     private static GoalView Project(LoadedGoal loaded, IReadOnlyDictionary<string, List<GoalDocumentLink>> documents,
-        IReadOnlyList<PersonaActivationV1> personas, ProjectRecord? project)
+        IReadOnlyList<TeamMemberActivationV1> teamMembers, ProjectRecord? project)
     {
         var goal = loaded.Goal;
         var history = (goal["history"] as JsonArray ?? [])
@@ -788,9 +788,9 @@ public sealed partial class GoalService
         var check = goal["check"] as JsonObject;
         var threshold = goal["threshold"] as JsonObject;
         var owner = Text(goal["owner"])!;
-        var resolvedOwner = ResolvePersona(owner, personas, project);
+        var resolvedOwner = ResolveTeamMember(owner, teamMembers, project);
         var contributors = Strings(goal["contributors"]).OfType<string>().ToArray();
-        var resolvedContributors = contributors.Select(id => ResolvePersona(id, personas, project)).ToArray();
+        var resolvedContributors = contributors.Select(id => ResolveTeamMember(id, teamMembers, project)).ToArray();
         return new GoalView
         {
             Key = loaded.Key,

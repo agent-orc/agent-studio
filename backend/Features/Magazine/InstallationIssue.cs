@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 using AgentStudio.Operator;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.TaskServer;
 
 namespace AgentStudio.Magazine;
@@ -60,7 +60,7 @@ internal sealed record InstallationIssue(InstallationEdition Edition, Installati
     bool JournalComplete, string[] Gaps, InstallationIssueCost[] Costs,
     InstallationIssueRoute[] Routes, OperatorJournalArticle[] Articles)
 {
-    internal static InstallationIssue Compose(InstallationEdition edition, IReadOnlyList<PersonaOccurrenceReceipt> receipts,
+    internal static InstallationIssue Compose(InstallationEdition edition, IReadOnlyList<TeamMemberOccurrenceReceipt> receipts,
         IReadOnlyList<InstallationRecordedDecision> journal, bool journalComplete,
         IReadOnlyList<(MagazineArticleHead Head, IReadOnlyList<MagazineRevision> Revisions)> articles,
         InstallationIssue? previous)
@@ -142,8 +142,8 @@ internal sealed record InstallationIssue(InstallationEdition Edition, Installati
             journalComplete || previous?.JournalComplete == true, gaps.Distinct().ToArray(), costs.ToArray(), routes, references);
     }
 
-    private static DateTime FirstDetection(InstallationTeamGoal goal, PersonaOccurrenceReceipt[] ordered,
-        PersonaOccurrenceReceipt? latest, MeasurementSnapshot[] misses)
+    private static DateTime FirstDetection(InstallationTeamGoal goal, TeamMemberOccurrenceReceipt[] ordered,
+        TeamMemberOccurrenceReceipt? latest, MeasurementSnapshot[] misses)
     {
         var series = ordered.Where(row => row.RoleId == goal.Rule.Owner && InstallationTeam.DutyId(row) == goal.Duty
                 && row.WindowEndUtc <= latest?.WindowEndUtc)
@@ -154,7 +154,7 @@ internal sealed record InstallationIssue(InstallationEdition Edition, Installati
             .DefaultIfEmpty(goal.Measurement!.ObservedAtUtc).Min();
     }
 
-    internal MagazineUpsertRequest Render(int revision, DateTime now, string persona, InstallationIssue? prior)
+    internal MagazineUpsertRequest Render(int revision, DateTime now, string teamMember, InstallationIssue? prior)
     {
         var title = FormattableString.Invariant($"Installation {(Edition.Weekly ? "weekly" : "daily")} issue · {Edition.Date:yyyy-MM-dd}");
         var body = new StringBuilder();
@@ -219,7 +219,7 @@ internal sealed record InstallationIssue(InstallationEdition Edition, Installati
         foreach (var article in Articles)
             Row($"- [{Text(article.Scope)}/{Text(article.Slug)}@{article.Revision}]({ArticleLink(article.Scope, article.Slug, article.Revision)})");
         return new(title, "Installation goals, decisions, verified effects and duty coverage.",
-            body.ToString(), "report", "Chief of staff", [], persona, InstallationChiefOfStaff.Role);
+            body.ToString(), "report", "Chief of staff", [], teamMember, InstallationChiefOfStaff.Role);
     }
 
     private static int Priority(InstallationTeamGoal goal) => goal.Measurement?.Status switch
@@ -236,7 +236,7 @@ internal sealed record InstallationIssue(InstallationEdition Edition, Installati
     private static string Number(decimal? value) => value?.ToString("0.##", CultureInfo.InvariantCulture) ?? "unknown";
     private static string Coverage(decimal? value) => value?.ToString("P0", CultureInfo.InvariantCulture) ?? "unknown";
     private static string ReceiptLink(string role, string key) =>
-        $"[Persona receipt](/api/personas/installation/team/{Uri.EscapeDataString(role)}/receipt?key={Uri.EscapeDataString(key)})";
+        $"[Team member receipt](/api/team-members/installation/team/{Uri.EscapeDataString(role)}/receipt?key={Uri.EscapeDataString(key)})";
     private static string ArticleLink(string scope, string slug, int revision) =>
         $"/#/magazine/{Uri.EscapeDataString(scope)}/{Uri.EscapeDataString(slug)}/{revision}";
 }

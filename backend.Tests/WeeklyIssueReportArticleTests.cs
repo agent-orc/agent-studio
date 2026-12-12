@@ -1,6 +1,6 @@
 using System.Text.Json;
 using AgentStudio.Magazine;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Time.Testing;
@@ -26,15 +26,15 @@ public sealed class WeeklyIssueReportArticleTests : IDisposable
     private static MagazineEditorialItem Finding(string id, int importance, bool owner = false, string? origin = null)
         => new(id, "Finding " + id, importance, "Scored from " + id, ["evidence/" + id + ".md"], "Fix " + id, owner, origin);
 
-    private void Accept(string slug, string title, string persona, string personaId, string role,
+    private void Accept(string slug, string title, string teamMember, string teamMemberId, string role,
         IReadOnlyList<MagazineEditorialItem> items, MagazineReportingWindow? window = null, int? expected = null,
         string card = "AGT-0000", MagazineScope? scope = null)
     {
         var target = scope ?? Scope;
-        var declaration = new MagazineDeliverableDeclaration(target.ToString(), slug, personaId, role, window ?? Week,
+        var declaration = new MagazineDeliverableDeclaration(target.ToString(), slug, teamMemberId, role, window ?? Week,
             "owner", _clock.GetUtcNow(), "v-" + card) { ExpectedRevision = expected };
-        var request = new MagazineUpsertRequest(title, title + " summary", "# " + title, "report", persona,
-            [new MagazineSource("card", card)], personaId, role, items);
+        var request = new MagazineUpsertRequest(title, title + " summary", "# " + title, "report", teamMember,
+            [new MagazineSource("card", card)], teamMemberId, role, items);
         var delivery = new MagazinePublication("d-" + card + "-" + expected, card, "v-" + card, target.ToString(), slug,
             window ?? Week, "pending");
         _store.PublishResearch(target, declaration, request, "agent-runner", "origin-" + card, delivery);
@@ -54,9 +54,9 @@ public sealed class WeeklyIssueReportArticleTests : IDisposable
         _store.Snapshot(Scope), Scope.ToString(), WeeklyIssueComposer.Cutoff(date.AddDays(-7), TimeZoneInfo.Utc),
         WeeklyIssueComposer.Cutoff(date, TimeZoneInfo.Utc));
 
-    private WeeklyIssue Compose(DateOnly? date = null, IReadOnlyList<PersonaItemV1>? items = null,
-        IReadOnlyList<IssuePersona>? personas = null) => WeeklyIssueComposer.Compose("ws-demo", date ?? Monday, false,
-        items ?? [], [], personas ?? [], null, TimeZoneInfo.Utc, reportArticles: Selection(date ?? Monday));
+    private WeeklyIssue Compose(DateOnly? date = null, IReadOnlyList<TeamMemberItemV1>? items = null,
+        IReadOnlyList<IssueTeamMember>? teamMembers = null) => WeeklyIssueComposer.Compose("ws-demo", date ?? Monday, false,
+        items ?? [], [], teamMembers ?? [], null, TimeZoneInfo.Utc, reportArticles: Selection(date ?? Monday));
 
     [Fact]
     public void Two_accepted_bundles_form_the_issue_without_activations()
@@ -69,13 +69,13 @@ public sealed class WeeklyIssueReportArticleTests : IDisposable
         Assert.Equal(96, issue.Articles[0].LeadImportance);
         Assert.Equal(11, issue.StrapTotal);
         Assert.Equal(issue.StrapTotal, issue.Sections.Sum(s => s.Count));
-        Assert.Equal("2 personas reported · 11 items", issue.CoverageLine);
+        Assert.Equal("2 team members reported · 11 items", issue.CoverageLine);
         var stories = issue.Sections.SelectMany(s => s.Stories).ToArray();
         Assert.Equal(3, stories.Count(s => s.NeedsOwner == true));
         Assert.Equal(["security", "quality"], issue.Sections.Select(s => s.RoleId));
         var lead = stories.Single(s => s.Id == "art:workspace:ws-demo/security-review#S1");
         Assert.Equal(("prs_security", "Sentinel", 96, "workspace:ws-demo/security-review@1"),
-            (lead.PersonaId, lead.Persona, lead.Importance, lead.ArticleRef));
+            (lead.TeamMemberId, lead.TeamMember, lead.Importance, lead.ArticleRef));
         Assert.Equal(["evidence/S1.md"], lead.Evidence!);
         Assert.Equal("Scored from S1", lead.Reason);
         Assert.Equal(Week, issue.Articles[0].ReportingWindow);
@@ -147,9 +147,9 @@ public sealed class WeeklyIssueReportArticleTests : IDisposable
         Accept("quality-review", "Quality review", "Gauge", "prs_quality", "quality",
             [Finding("Q1", 70, origin: "finding-x")], card: "AGT-4261");
         var at = new DateTime(2026, 11, 27, 9, 0, 0, DateTimeKind.Utc);
-        var item = new PersonaItemV1("pit_shared", "prs_security", "security", "finding", "Shared", "Body", null, [],
+        var item = new TeamMemberItemV1("pit_shared", "prs_security", "security", "finding", "Shared", "Body", null, [],
             5, 5, 1, 0, 96, "fact:shared", "open", at, at, []);
-        var issue = Compose(items: [item], personas: [new IssuePersona("prs_security", "Sentinel", "security")]);
+        var issue = Compose(items: [item], teamMembers: [new IssueTeamMember("prs_security", "Sentinel", "security")]);
         Assert.Equal(2, issue.StrapTotal);
         Assert.Equal("pit_shared", issue.Lead!.Id);
         Assert.Equal(["art:workspace:ws-demo/security-review#S2"],
@@ -174,10 +174,10 @@ public sealed class WeeklyIssueReportArticleTests : IDisposable
     {
         const string legacy = """
             {"id":"weekly-2026-11-02","workspaceId":"ws-demo","kind":"weekly","publishedAtUtc":"2026-11-02T07:00:00Z",
-             "periodStart":"2026-11-02","periodEnd":"2026-11-08","masthead":"Studio Weekly","coverageLine":"0 personas reported · 0 items",
+             "periodStart":"2026-11-02","periodEnd":"2026-11-08","masthead":"Studio Weekly","coverageLine":"0 team members reported · 0 items",
              "strapTotal":0,"lead":null,"sideStories":[],"decisionsNeeded":[],"operationsWatch":[],"sections":[],"trends":[],
              "corrections":[],"colophon":[],"articles":[{"scope":"workspace:ws-demo","slug":"a","revision":2,"title":"A",
-             "summary":"S","persona":"P","personaId":null,"role":"r"}]}
+             "summary":"S","teamMember":"P","teamMemberId":null,"role":"r"}]}
             """;
         var issue = JsonSerializer.Deserialize<WeeklyIssue>(legacy, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         Assert.Null(issue.ArticleLead);

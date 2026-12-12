@@ -27,7 +27,7 @@ import type {
 import {
   buildChatNavigationContext,
 } from '../../../../features/orchestrator';
-import { AssignmentPanelComponent } from '../../../persona-team';
+import { AssignmentPanelComponent } from '../../../team-member-team';
 import { ChatComponent } from 'coding-agent-chat/composer';
 import { ConversationViewComponent } from 'coding-agent-chat/conversation';
 import {

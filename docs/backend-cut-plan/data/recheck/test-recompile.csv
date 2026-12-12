@@ -19,4 +19,4 @@ order,step,mean_backend_lines,mean_with_tests_as_today,mean_with_tests_agt4750_s
 17,consumer-analysis,334660,852924,808869,672771,17.5,21.76,34.93
 18,consumer-dispatch,333837,852101,808046,671204,17.58,21.84,35.08
 19,consumer-orchestrator,333676,851940,807885,670961,17.6,21.86,35.1
-20,consumer-personas,330243,848507,804452,664617,17.93,22.19,35.72
+20,consumer-team-members,330243,848507,804452,664617,17.93,22.19,35.72

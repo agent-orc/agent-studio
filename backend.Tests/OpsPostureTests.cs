@@ -1,5 +1,5 @@
 using System.Text.Json;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Tasks;
 using AgentStudio.Shared;
 using AgentStudio.Watcher;
@@ -10,7 +10,7 @@ namespace AgentStudio.Tests;
 // clock-independent: replay dates are passed explicitly to the pure posture reader and evaluator.
 public sealed class OpsPostureTests
 {
-    private static readonly PersonaDescriptorV1 Descriptor = new PersonaCatalogue().Find("operations-warden")!.Descriptor;
+    private static readonly TeamMemberDescriptorV1 Descriptor = new TeamMemberCatalogue().Find("operations-warden")!.Descriptor;
     private readonly DateTime _now = new(2026, 11, 9, 6, 30, 0, DateTimeKind.Utc);
 
     [Fact]
@@ -26,7 +26,7 @@ public sealed class OpsPostureTests
             source, TimeSpan.FromDays(8));
         var published = new[] { Fact("backup.schedule", "timer"), Fact("backup.destination", "destination"),
             Fact("backup.last-good", "archive") };
-        var store = new PersonaItemStore((string?)null);
+        var store = new TeamMemberItemStore((string?)null);
         string? itemId = null;
         for (var day = 0; day < 7; day++)
         {
@@ -49,9 +49,9 @@ public sealed class OpsPostureTests
         Assert.Equal(("Daily 03:15", "ops:backup.schedule-decision:installation"),
             (decision.RecommendedOption, decision.FingerprintKey));
         Assert.Contains("nothing changes", decision.Body);
-        var receipt = new PersonaOccurrenceReceipt("blocked-day", "main", "warden-one",
+        var receipt = new TeamMemberOccurrenceReceipt("blocked-day", "main", "warden-one",
             "operations-warden", Descriptor.Revision, _now, _now,
-            PersonaOccurrenceStates.Waiting, "persona-allowance-exhausted",
+            TeamMemberOccurrenceStates.Waiting, "team-member-allowance-exhausted",
             ["backup:backup-not-configured", "backup:backup-missing"], null)
         {
             FactFloors = new Dictionary<string, int>
@@ -60,10 +60,10 @@ public sealed class OpsPostureTests
                 ["backup:backup-missing"] = 90,
             },
         };
-        var fallback = PersonaOccurrenceService.RefusalDrafts(receipt, Descriptor);
-        Assert.Single(fallback.Where(row => row.Draft.Kind == PersonaItemKinds.Finding));
+        var fallback = TeamMemberOccurrenceService.RefusalDrafts(receipt, Descriptor);
+        Assert.Single(fallback.Where(row => row.Draft.Kind == TeamMemberItemKinds.Finding));
         Assert.Equal("ops:backup.schedule:installation", fallback[1].Draft.FingerprintKey);
-        Assert.Equal(97, PersonaImportanceService.Score(fallback[1].Draft.Impact,
+        Assert.Equal(97, TeamMemberImportanceService.Score(fallback[1].Draft.Impact,
             fallback[1].Draft.Urgency, fallback[1].Draft.Confidence, fallback[1].Floor));
     }
 
@@ -99,7 +99,7 @@ public sealed class OpsPostureTests
         Assert.Equal("ops:backup.schedule-fix:installation", proposal.FingerprintKey);
     }
 
-    private static PersonaItemDraftV1 Draft(OpsWardenFinding finding) => new(PersonaItemKinds.Finding,
+    private static TeamMemberItemDraftV1 Draft(OpsWardenFinding finding) => new(TeamMemberItemKinds.Finding,
         finding.Title, "Observed missing schedule.", null,
         [new("ops-source:backup-status", true), new("ops-fact:backup.schedule", true)],
         finding.Impact, finding.Urgency, finding.Confidence, OpsWardenEvaluator.Fingerprint(finding.Fact));

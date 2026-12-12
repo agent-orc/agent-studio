@@ -50,8 +50,8 @@
     },
     {
       "name": "Agents",
-      "areas": ["Cli", "cli-hosting", "Personas", "Prompts", "Tokens", "Quota", "ProjectChat", "Conversation", "Projection", "Companion", "DemoReplay", "Docs", "Drift", "Magazine", "Analysis"],
-      "why": "Coding-agent CLIs, prompts, personas, model quota and tokens, conversations, and the docs and analyses agents read."
+      "areas": ["Cli", "cli-hosting", "TeamMembers", "Prompts", "Tokens", "Quota", "ProjectChat", "Conversation", "Projection", "Companion", "DemoReplay", "Docs", "Drift", "Magazine", "Analysis"],
+      "why": "Coding-agent CLIs, prompts, team members, model quota and tokens, conversations, and the docs and analyses agents read."
     },
     {
       "name": "Cross",

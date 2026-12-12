@@ -1,7 +1,7 @@
 using System.Globalization;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 
 namespace AgentStudio.Tokens;
 
@@ -29,20 +29,20 @@ public sealed class ProjectTokenLedger
     private readonly IConfiguration _config;
     private readonly ProjectTokenReceiptReader _receipts;
     private readonly TaskIndexCache? _indexCache;
-    private readonly PersonaSchedulingService? _personas;
+    private readonly TeamMemberSchedulingService? _teamMembers;
     private readonly GenerationSingleFlightCache<ProjectTokenLedgerSnapshot> _snapshotCache = new();
 
     public ProjectTokenLedger(
         AgentMessageBusStore store,
         IConfiguration config,
         ProjectTokenReceiptReader receipts,
-        TaskIndexCache? indexCache = null, PersonaSchedulingService? personas = null)
+        TaskIndexCache? indexCache = null, TeamMemberSchedulingService? teamMembers = null)
     {
         _store = store;
         _config = config;
         _receipts = receipts;
         _indexCache = indexCache;
-        _personas = personas;
+        _teamMembers = teamMembers;
     }
 
     public ProjectTokenLedgerSnapshot LoadSnapshot(string projectName, string watchPath)
@@ -74,7 +74,7 @@ public sealed class ProjectTokenLedger
         var fallback = ChatUsageFallbackReceipts.DirectoryFor(root, projectName);
         var fallbackFiles = Directory.Exists(fallback) ? Directory.EnumerateFiles(fallback, "*.json") : [];
         return new CostSnapshotVersion(bus, hasTaskSource, _receipts.ReadCostVersion(watchPath), CaptureFiles(fallbackFiles),
-            _personas?.TokenReceipts(projectName) ?? []);
+            _teamMembers?.TokenReceipts(projectName) ?? []);
     }
 
     private static InputFile[] CaptureFiles(IEnumerable<string> paths)
@@ -85,13 +85,13 @@ public sealed class ProjectTokenLedger
 
     internal sealed record CostSnapshotVersion(
         object Bus, bool HasTaskSource, (string JobId, string Digest)[] Tasks, InputFile[] ChatFallback,
-        IReadOnlyList<PersonaOccurrenceReceipt> Personas)
+        IReadOnlyList<TeamMemberOccurrenceReceipt> TeamMembers)
     {
         public bool Matches(CostSnapshotVersion other)
             => ReferenceEquals(Bus, other.Bus) && HasTaskSource == other.HasTaskSource
                 && Tasks.AsSpan().SequenceEqual(other.Tasks)
                 && ChatFallback.AsSpan().SequenceEqual(other.ChatFallback)
-                && Personas.SequenceEqual(other.Personas);
+                && TeamMembers.SequenceEqual(other.TeamMembers);
     }
 
     /// <summary>One fresh load for the independent per-card usage resource.</summary>
@@ -126,16 +126,16 @@ public sealed class ProjectTokenLedger
         if (!string.IsNullOrWhiteSpace(receiptRead.Warning)) warnings.Add(receiptRead.Warning!);
 
         var entries = TokenLedgerMerge.WithoutDuplicates(historical, receiptRead.Entries);
-        if (_personas is not null)
+        if (_teamMembers is not null)
         {
-            var personaEntries = _personas.TokenReceipts(projectName).Select(receipt => new OrchestratorLogEntry
+            var teamMemberEntries = _teamMembers.TokenReceipts(projectName).Select(receipt => new OrchestratorLogEntry
             {
                 Ts = receipt.CreatedAtUtc,
                 Kind = OrchestratorLogKinds.Decision,
                 Topic = OrchestratorLogTopics.General,
-                Summary = "Persona occurrence token usage",
+                Summary = "Team member occurrence token usage",
                 JobId = receipt.Key,
-                ParticipantId = "persona:" + receipt.PersonaId,
+                ParticipantId = "persona:" + receipt.TeamMemberId,
                 TokenUsage = new OrchestratorTokenUsage
                 {
                     InputTokens = (int)Math.Min(int.MaxValue, receipt.InputTokens),
@@ -144,8 +144,8 @@ public sealed class ProjectTokenLedger
                     CacheCreationTokens = (int)Math.Min(int.MaxValue, receipt.CacheWriteTokens),
                 },
             }).ToArray();
-            entries = TokenLedgerMerge.WithoutDuplicates(entries, personaEntries);
-            sources.Add("persona-occurrence-receipts");
+            entries = TokenLedgerMerge.WithoutDuplicates(entries, teamMemberEntries);
+            sources.Add("team-member-occurrence-receipts");
         }
         if (!string.IsNullOrWhiteSpace(workspace))
         {

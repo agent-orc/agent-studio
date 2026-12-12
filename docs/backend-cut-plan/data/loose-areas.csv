@@ -37,7 +37,7 @@ rank,area,lines,position,upward_type_references,files_with_upward_references,typ
 36,Watcher,5707,above the features,25,13,10,11,14,S,23,907,0.14,consumer-watcher,
 37,Tags,2765,above the features,16,10,3,7,11,S,5,455,0.07,apps-rest,
 38,ProjectChat,1330,above the features,6,2,3,3,3,S,0,212,0.03,apps-rest,
-39,Personas,11626,above the features,153,28,77,28,45,L,41,6315,0.94,consumer-personas,PersonaCatalogue and LineGuardianRole read embedded persona JSON from their own assembly
+39,Team members,11626,above the features,153,28,77,28,45,L,41,6315,0.94,consumer-team-members,TeamMemberCatalogue and LineGuardianRole read embedded team member JSON from their own assembly
 40,Admin,166,above the features,1,1,5,0,1,S,0,18,0.0,apps,
 41,QualityStudio,961,below the features,42,6,35,6,16,M,0,892,0.13,platform-diagnostics,
 42,Orchestrator,3206,above the features,37,4,16,10,10,M,1,513,0.08,consumer-orchestrator,

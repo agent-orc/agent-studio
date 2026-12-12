@@ -42,30 +42,30 @@ public static class ReleaseChangelogSection
         var changes = page.Changes;
         if (changes.State == ReleasePageChangeStates.FirstRelease)
         {
-            text.Append("\nThis is the first release of its channel, so no documents, instructions or personas are compared.\n");
+            text.Append("\nThis is the first release of its channel, so no documents, instructions or team members are compared.\n");
             return text.ToString();
         }
         if (changes.State != ReleasePageChangeStates.Ready)
         {
-            text.Append("\nDocuments, instructions and personas: not compared (")
+            text.Append("\nDocuments, instructions and team members: not compared (")
                 .Append(Inline(changes.Reason ?? changes.State)).Append(").\n");
             return text.ToString();
         }
         Paths(text, "Documents and guides", changes.Documents);
         Paths(text, "Instructions", changes.Instructions);
-        if (changes.Personas.Count > 0)
+        if (changes.TeamMembers.Count > 0)
         {
-            text.Append("\n### Personas\n\n");
-            foreach (var persona in changes.Personas)
+            text.Append("\n### Team members\n\n");
+            foreach (var teamMember in changes.TeamMembers)
             {
-                text.Append("- ").Append(Inline(persona.Title ?? persona.Id)).Append(" (`").Append(persona.Id).Append("`): ");
-                text.Append(persona.Status switch
+                text.Append("- ").Append(Inline(teamMember.Title ?? teamMember.Id)).Append(" (`").Append(teamMember.Id).Append("`): ");
+                text.Append(teamMember.Status switch
                 {
-                    "added" => "added at revision " + (persona.ToRevision ?? "unknown"),
-                    "removed" => "removed at revision " + (persona.FromRevision ?? "unknown"),
-                    _ when persona.FromRevision == persona.ToRevision =>
-                        "changed without a new revision (" + (persona.ToRevision ?? "unknown") + ")",
-                    _ => "revision " + (persona.FromRevision ?? "unknown") + " to " + (persona.ToRevision ?? "unknown"),
+                    "added" => "added at revision " + (teamMember.ToRevision ?? "unknown"),
+                    "removed" => "removed at revision " + (teamMember.FromRevision ?? "unknown"),
+                    _ when teamMember.FromRevision == teamMember.ToRevision =>
+                        "changed without a new revision (" + (teamMember.ToRevision ?? "unknown") + ")",
+                    _ => "revision " + (teamMember.FromRevision ?? "unknown") + " to " + (teamMember.ToRevision ?? "unknown"),
                 });
                 text.Append('\n');
             }

@@ -15,7 +15,7 @@ public sealed class ResearchMagazineDeclarationTests(MagazineEndpointTests.Host 
 
     // clock-independent: reporting dates are serialized data and are never compared with now.
     private MagazineDeliverableRequest Audience => new("workspace:" + host.AlphaWorkspaceId,
-        PersonaId: "security-officer", RoleId: "security-officer",
+        TeamMemberId: "security-officer", RoleId: "security-officer",
         ReportingWindow: new(new DateOnly(2026, 11, 21), new DateOnly(2026, 11, 27)));
 
     [Fact]
@@ -27,7 +27,7 @@ public sealed class ResearchMagazineDeclarationTests(MagazineEndpointTests.Host 
             .Deserialize<MagazineDeliverableDeclaration>(Json)!;
 
         Assert.Equal(Audience.Scope, declaration.Scope);
-        Assert.Equal(Audience.PersonaId, declaration.PersonaId);
+        Assert.Equal(Audience.TeamMemberId, declaration.TeamMemberId);
         Assert.Equal(Audience.RoleId, declaration.RoleId);
         Assert.Equal(Audience.ReportingWindow, declaration.ReportingWindow);
         Assert.StartsWith("human:", declaration.AuthorizedBy, StringComparison.Ordinal);
@@ -44,7 +44,7 @@ public sealed class ResearchMagazineDeclarationTests(MagazineEndpointTests.Host 
         var prompt = File.ReadAllText(Path.Combine(task.FolderPath, "prompt.md"));
         foreach (var expected in new[] { "Acceptance authorizes publication", Audience.Scope,
                      "results/report.html", "results/article.md", "results/article.json", "results/items.json",
-                     "`title`, `summary`, `kind`, `persona`, and `sources`", "integer `importance`" })
+                     "`title`, `summary`, `kind`, `teamMember`, and `sources`", "integer `importance`" })
             Assert.Contains(expected, prompt, StringComparison.Ordinal);
     }
 
@@ -83,7 +83,7 @@ public sealed class ResearchMagazineDeclarationTests(MagazineEndpointTests.Host 
         {
             ReportingWindow = new(new DateOnly(2026, 11, 28), new DateOnly(2026, 11, 21)),
         })).Status);
-        Assert.Equal(HttpStatusCode.BadRequest, (await SendCreate("research", Audience with { PersonaId = "unknown" })).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await SendCreate("research", Audience with { TeamMemberId = "unknown" })).Status);
         Assert.Equal(HttpStatusCode.OK, (await SendCreate("research", null, host.AlphaOperatorToken)).Status);
         Assert.Equal(HttpStatusCode.Forbidden, (await SendCreate("research", Audience, host.AlphaOperatorToken)).Status);
     }
@@ -102,7 +102,7 @@ public sealed class ResearchMagazineDeclarationTests(MagazineEndpointTests.Host 
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             File.WriteAllText(file, result switch
             {
-                "results/article.json" => """{"title":"Historical research","summary":"Reviewed findings.","kind":"report","persona":"security-officer","sources":[]}""",
+                "results/article.json" => """{"title":"Historical research","summary":"Reviewed findings.","kind":"report","teamMember":"security-officer","sources":[]}""",
                 "results/items.json" => "[]",
                 _ => "Reviewed article",
             });

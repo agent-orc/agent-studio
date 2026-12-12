@@ -193,7 +193,7 @@ public static class TimelineActors
     public static string Human(string email) => string.IsNullOrWhiteSpace(email) ? "human"
         // A caller that passes the request's client id for an operator session
         // already holds the session actor; it never becomes a person.
-        : IsOperatorAgent(email) || IsPersona(email) ? email.Trim()
+        : IsOperatorAgent(email) || IsTeamMember(email) ? email.Trim()
         : $"human:{email}";
 
     /// <summary>
@@ -220,10 +220,11 @@ public static class TimelineActors
     public static bool IsOperatorAgent(string? actor)
         => actor?.Trim().StartsWith(OperatorAgentPrefix, StringComparison.Ordinal) == true;
 
-    public const string PersonaPrefix = "persona:";
-    public static string Persona(string personaId, string sessionId) => $"{PersonaPrefix}{personaId}/session:{sessionId}";
-    public static bool IsPersona(string? actor)
-        => actor?.Trim().StartsWith(PersonaPrefix, StringComparison.Ordinal) == true;
+    public const string TeamMemberPrefix = AgentStudio.TaskServer.Contracts.TeamMemberDataNames.LegacyIdPrefix;
+    public static string TeamMember(string teamMemberId, string sessionId) => $"{TeamMemberPrefix}{teamMemberId}/session:{sessionId}";
+    public static bool IsTeamMember(string? actor)
+        => actor?.Trim() is { } value && (value.StartsWith(TeamMemberPrefix, StringComparison.Ordinal)
+            || value.StartsWith("team-member:", StringComparison.Ordinal));
 
     /// <summary>
     /// The automated actor a card's <c>createdBy</c> names (<c>system</c>,

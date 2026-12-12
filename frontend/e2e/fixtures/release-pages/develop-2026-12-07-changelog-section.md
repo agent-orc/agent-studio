@@ -6,8 +6,8 @@ Generated from the release record: commit `900dcff2a`, channel `develop`, compar
 
 ### Without a plan
 
-- Persona project-bus replay restores an occurrence's importance but not its scoring floor, so it can publish a score below the declared floor (follow-up of AGT-4592) (AGT-4683)
-- Register the Steering persona and scoped grants (AGT-4715)
+- Team member project-bus replay restores an occurrence's importance but not its scoring floor, so it can publish a score below the declared floor (follow-up of AGT-4592) (AGT-4683)
+- Register the Steering team member and scoped grants (AGT-4715)
 - studio-op on Windows: token file ACL check, robust signer pipe, no Windows-invalid paths in the repository (AGT-4732)
 - studio-op: bind a credential to its Studio origin and make the loopback check exact (AGT-4733)
 - studio-op: reliable exit codes, argument parsing, login config and watchers; docs and skill in line with the code (AGT-4734)
@@ -172,7 +172,7 @@ Generated from the release record: commit `900dcff2a`, channel `develop`, compar
 - Changed skill `.agents/skills/visual-design/SKILL.md`
 - Changed skill `.agents/skills/visual-design/references/landing-pages.md`
 - Changed agent doc `AGENTS.md`
-- Added charter `backend/Policies/personas/steering.role.v1.json`
+- Added charter `backend/Policies/team-members/steering.role.v1.json`
 - Added prompt `backend/Policies/prompt-rules/codex-wait-loop.md`
 - Added prompt `backend/Policies/prompt-rules/self-check-before-delivery.md`
 - Added prompt `backend/Policies/prompt-rules/wait-for-builds.md`
@@ -181,6 +181,6 @@ Generated from the release record: commit `900dcff2a`, channel `develop`, compar
 - Changed prompt `prompts/runtime/mode-framing-dossier-maintenance.md`
 - Added prompt `prompts/runtime/review-aspect-documentation-fit.md`
 
-### Personas
+### Team members
 
 - Steering (`steering`): added at revision 2026.12.1

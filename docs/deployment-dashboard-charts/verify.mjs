@@ -73,9 +73,9 @@ M.cardsInList = await p.evaluate(() => window.__dd.vm().cards.length); await p.e
 M.cardRows = await p.evaluate(() => document.querySelectorAll('.dd-card').length);
 ok(M.cardsInList > 3000 && M.cardRows < 60, `card list: ${M.cardRows} row elements for ${M.cardsInList} cards`); await p.close();
 
-p = await open(proto + '#g=2&o=1&d=180&persona=reliability-engineer'); await ready(p);
-ok(await p.evaluate(() => document.querySelector('#f-group').value === '2' && document.querySelector('#f-outcome').value === '1' && document.querySelector('#dd-assess').dataset.state === 'ok' && document.querySelectorAll('.dd-chip').length >= 3), 'a pasted link restores filters and persona; the assessment validates and is shown');
-await p.goto(proto + '#persona=rejected'); await p.reload(); await ready(p);
+p = await open(proto + '#g=2&o=1&d=180&team member=reliability-engineer'); await ready(p);
+ok(await p.evaluate(() => document.querySelector('#f-group').value === '2' && document.querySelector('#f-outcome').value === '1' && document.querySelector('#dd-assess').dataset.state === 'ok' && document.querySelectorAll('.dd-chip').length >= 3), 'a pasted link restores filters and team member; the assessment validates and is shown');
+await p.goto(proto + '#team-member=rejected'); await p.reload(); await ready(p);
 ok(await p.evaluate(() => document.querySelector('#dd-assess').dataset.state === 'rejected' && document.querySelectorAll('#dd-assess li').length >= 3 && !document.querySelector('.dd-callouts')), 'a rejected specification is not drawn and its reasons are listed'); await p.close();
 
 p = await open(proto); await ready(p);

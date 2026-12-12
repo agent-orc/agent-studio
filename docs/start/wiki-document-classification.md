@@ -27,7 +27,7 @@ JSON and is loaded by the Wiki Report tab. Companion files are physical files,
 but the navigation attaches them to the source document row instead of showing
 them as ordinary pages.
 
-Kind (`plan`, `decision`, `research`, `guide`, `story`), owner persona and
+Kind (`plan`, `decision`, `research`, `guide`, `story`), owner team member and
 contributors are top-level sidecar fields; pages without them take the folder
 rules of `docs/app/wiki-page-rules.json`. See
 [Kind, owner and product state](../system/contracts/wiki-tree.md#kind-owner-and-product-state).

@@ -1,7 +1,7 @@
 using System.Text.Json;
 using AgentStudio.Dispatch;
 using AgentStudio.OrchestrationDecisions;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Shared;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Time.Testing;
@@ -16,8 +16,8 @@ public sealed class DispatchRecutTests : IDisposable
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 11, 26, 12, 0, 0, TimeSpan.Zero));
     private DispatchStore Store() => new(new ConfigurationBuilder().AddInMemoryCollection(
         new Dictionary<string, string?> { ["Dispatch:StoragePath"] = _root }).Build());
-    private DispatchRecutService Service(DispatchStore store, PersonaItemStore? items = null)
-        => new(store, null!, null!, null!, items ?? new PersonaItemStore((string?)null), null!, _clock);
+    private DispatchRecutService Service(DispatchStore store, TeamMemberItemStore? items = null)
+        => new(store, null!, null!, null!, items ?? new TeamMemberItemStore((string?)null), null!, _clock);
 
     private DispatchRecutReceipt Receipt(bool live = true, int count = 4)
     {
@@ -181,7 +181,7 @@ public sealed class DispatchRecutTests : IDisposable
     {
         var r = Receipt(false) with { Id = DispatchRecutService.ReceiptId("p", "w", false), State = "drafted" };
         Store().WriteRecut(r);
-        var items = new PersonaItemStore((string?)null);
+        var items = new TeamMemberItemStore((string?)null);
         var api = new MemoryApi(r.Originals);
         var request = new DispatchRecutRequest(r.Originals.Select(o => new DispatchWaveCard(o.Info.Key!, o.FindingRefs)).ToArray());
         var service = Service(Store(), items);
@@ -194,7 +194,7 @@ public sealed class DispatchRecutTests : IDisposable
         Assert.Equal(0, api.Creates);
         Assert.Equal(0, api.Writes);
         var proposal = items.List("workspace")[0];
-        var lifecycle = new PersonaProposalLifecycle(items, null!, null!, null!, new ConfigurationBuilder().Build());
+        var lifecycle = new TeamMemberProposalLifecycle(items, null!, null!, null!, new ConfigurationBuilder().Build());
         Assert.Equal("accepted", lifecycle.Decide("workspace", proposal.Id, new("accepted"), _clock.GetUtcNow().UtcDateTime).State);
     }
 
@@ -205,20 +205,20 @@ public sealed class DispatchRecutTests : IDisposable
         var lease = store.AcquireLease("p", "packer", 0, _clock.GetUtcNow(), TimeSpan.FromHours(1), true, true, true)!;
         var r = Receipt() with { Id = DispatchRecutService.ReceiptId("p", "w", true), LeaseFence = lease.Fence };
         store.WriteRecut(r);
-        var d = new PersonaCatalogue().Find("packer")!.Descriptor;
+        var d = new TeamMemberCatalogue().Find("packer")!.Descriptor;
         var at = _clock.GetUtcNow().UtcDateTime;
-        var activation = new PersonaActivationV1("packer", "catalogue", PersonaStates.Active, 1, d.Revision,
-            PersonaDescriptorDigest.Compute(d), d, new(null, null, null), d.Attributes, d.Budget, d.Scope,
+        var activation = new TeamMemberActivationV1("packer", "catalogue", TeamMemberStates.Active, 1, d.Revision,
+            TeamMemberDescriptorDigest.Compute(d), d, new(null, null, null), d.Attributes, d.Budget, d.Scope,
             ["observe", "dispatch.shadow.record"], at, "owner", at, null, null, []);
-        var activationRoot = Path.Combine(_root, "personas");
+        var activationRoot = Path.Combine(_root, "team-members");
         Directory.CreateDirectory(activationRoot);
         File.WriteAllText(Path.Combine(activationRoot, "workspace.json"), JsonSerializer.Serialize(
-            new PersonaWorkspaceStateV1(1, "workspace", [activation], []), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
-        var activations = new PersonaActivationStore(activationRoot, new(), null!, _ => "workspace", _clock);
+            new TeamMemberWorkspaceStateV1(1, "workspace", [activation], []), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        var activations = new TeamMemberActivationStore(activationRoot, new(), null!, _ => "workspace", _clock);
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build();
         var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
         settings.SetDispatchMode("p", "live");
-        var service = new DispatchRecutService(store, null!, settings, activations, new PersonaItemStore((string?)null), null!, _clock);
+        var service = new DispatchRecutService(store, null!, settings, activations, new TeamMemberItemStore((string?)null), null!, _clock);
         var api = new MemoryApi(r.Originals)
         { AfterMove = () => store.ReleaseLease("p", "packer", lease.Fence, _clock.GetUtcNow()) };
         var request = new DispatchRecutRequest(r.Originals.Select(o => new DispatchWaveCard(o.Info.Key!, o.FindingRefs)).ToArray(), true);

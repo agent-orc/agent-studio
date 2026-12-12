@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "deployment-dashboard-charts",
   "title": "Deployment dashboard charts",
-  "summary": "Workspace / Deployments as charts on one aggregate: delivery figures, a tile map of projects by environments (drift, last run, health, waiting approvals, not set up, missing backup), a release flow with a virtualised card list, a deploy timeline with a time brush, and an opt-in 3D deploy landscape; filters in the link, cross-filter, keyboard and table alternatives. Measured on 40 projects, 4 environments, 6 tenants, 2,000 runs and 5,000 cards: uPlot plus small own forms (29.9 kB gzip) recommended over Apache ECharts (220.7 kB) and Chart.js with plugins (82.1 kB), in line with the live structure canvas Dossier; 3D on Canvas 2D (2.8 kB) instead of three.js (131.8 kB) or echarts-gl. Persona assessments as validated view specifications on top of facts. Ten decisions, eight slices, first the overview and the release flow on real data with the aggregation API and budget tests.",
+  "summary": "Workspace / Deployments as charts on one aggregate: delivery figures, a tile map of projects by environments (drift, last run, health, waiting approvals, not set up, missing backup), a release flow with a virtualised card list, a deploy timeline with a time brush, and an opt-in 3D deploy landscape; filters in the link, cross-filter, keyboard and table alternatives. Measured on 40 projects, 4 environments, 6 tenants, 2,000 runs and 5,000 cards: uPlot plus small own forms (29.9 kB gzip) recommended over Apache ECharts (220.7 kB) and Chart.js with plugins (82.1 kB), in line with the live structure canvas Dossier; 3D on Canvas 2D (2.8 kB) instead of three.js (131.8 kB) or echarts-gl. Team member assessments as validated view specifications on top of facts. Ten decisions, eight slices, first the overview and the release flow on real data with the aggregation API and budget tests.",
   "entrypoint": "index.html",
   "status": "documented",
   "kind": "plan",
@@ -67,11 +67,11 @@
       "card": "AGT-3955 (docs/live-structure-canvas/, LSC-1 to LSC-10)"
     },
     {
-      "slice": "Persona scheduling, admission, budget ledger, items and importance",
+      "slice": "Team member scheduling, admission, budget ledger, items and importance",
       "card": "PT-3, PT-4 (docs/persona-team/, delivered)"
     },
     {
-      "slice": "Persona view specifications for the structure canvas, sharing the occurrence with DDC-6",
+      "slice": "Team member view specifications for the structure canvas, sharing the occurrence with DDC-6",
       "card": "LSC-8"
     }
   ],
@@ -181,7 +181,7 @@
         "C": "Today\u0027s table, charts on a second tab"
       },
       "recommended": "A",
-      "rationale": "Answers what is live where and what is behind before any scrolling; a persona may reorder the views for its reader (D9).",
+      "rationale": "Answers what is live where and what is behind before any scrolling; a team member may reorder the views for its reader (D9).",
       "status": "decided",
       "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-3950 (Dossier set to decided): recommended option A",
       "selectedOption": "A",
@@ -214,11 +214,11 @@
       "id": "D7",
       "decisionId": "ddc-roles",
       "title": "Roles that assess",
-      "question": "Which personas assess the deployment views?",
+      "question": "Which team members assess the deployment views?",
       "options": {
         "A": "Operations warden and reliability engineer, both already in the catalogue",
         "B": "Reliability engineer only",
-        "C": "Every aspect persona"
+        "C": "Every aspect team member"
       },
       "recommended": "A",
       "rationale": "Backups, credentials and goals belong to the warden, failure clusters and flow to the reliability engineer; same choice as the structure canvas, so one occurrence can serve both views.",
@@ -234,14 +234,14 @@
       "id": "D8",
       "decisionId": "ddc-cadence",
       "title": "Refresh cadence",
-      "question": "When do the personas reassess the deployment views?",
+      "question": "When do the team members reassess the deployment views?",
       "options": {
         "A": "On relevant fact changes, coalesced, plus a check every 12 hours that calls the model only when the facts digest changed",
         "B": "Every hour",
         "C": "Only on demand"
       },
       "recommended": "A",
-      "rationale": "Fresh after a deploy or a failure, no model call when nothing changed, and inside the weekly allowance of each persona.",
+      "rationale": "Fresh after a deploy or a failure, no model call when nothing changed, and inside the weekly allowance of each team member.",
       "status": "decided",
       "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-3950 (Dossier set to decided): recommended option A",
       "selectedOption": "A",
@@ -261,7 +261,7 @@
         "C": "The model also chooses chart types, grouping and scales"
       },
       "recommended": "B",
-      "rationale": "Facts, scales and colours stay deterministic and comparable from day to day; the persona says what matters and what to do next, and an invalid answer falls back to the facts.",
+      "rationale": "Facts, scales and colours stay deterministic and comparable from day to day; the team member says what matters and what to do next, and an invalid answer falls back to the facts.",
       "status": "decided",
       "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-3950 (Dossier set to decided): recommended option B",
       "selectedOption": "B",
@@ -384,13 +384,13 @@
     },
     {
       "id": "DDC-6",
-      "title": "Persona view specifications for the deployment dashboard",
+      "title": "Team member view specifications for the deployment dashboard",
       "delivers": "Validated, cached view specifications by the operations warden and the reliability engineer on top of the facts; picker, provenance, goals, fallback to facts.",
       "dependsOn": [
         "DDC-1",
         "DDC-5"
       ],
-      "promptMarkdown": "# Persona view specifications for the deployment dashboard\n\nSource: \u0060docs/deployment-dashboard-charts/index.html\u0060 (AGT-3950). Read AGENTS.md, frontend/AGENTS.md and docs/start/README.md first. Use the recommendation of each decision named below unless the Dossier records another choice, and state which option you implemented. Git ownership stays with the platform. This is one bounded slice.\n\n## Deliver\n1. Schema \u0060deploy-view-spec/v1\u0060 and validator from \u0060docs/deployment-dashboard-charts/src/spec.js\u0060 and \u0060docs/deployment-dashboard-charts/schema/\u0060, server-side and in the client; anything invalid is not drawn and the reasons are shown.\n2. An assessment is an item of a persona occurrence (persona team, PT-3 and PT-4, used as they are); it shares the occurrence with the structure assessment of LSC-8 where both are due. Triggers and cadence as in D8; usage in the token ledger as \u0060persona:\u003Cid\u003E\u0060.\n3. \u0060GET /api/deploy/dashboard/assessments?persona=\u0060 returns the latest valid specification with revision and facts digest; the page shows it at once and marks it stale when the digest differs.\n4. Page: picker Facts only or a persona; headline, judgement, author, time, model, confidence, facts used, raw specification; numbered callouts pinned to tile, flow state, time range or figure; goals with progress and next step; the persona\u0027s view order.\n\n## Acceptance\n- A response with markup, an unknown key or an unknown project is rejected and the page shows facts only with the reasons (unit and Playwright tests).\n- Cost per assessment and calls a day are in the token ledger and stay within the weekly allowance in a one-week soak.\n- Screenshots of an assessment and of a rejection in both themes at 1440 px.\n",
+      "promptMarkdown": "# Team member view specifications for the deployment dashboard\n\nSource: \u0060docs/deployment-dashboard-charts/index.html\u0060 (AGT-3950). Read AGENTS.md, frontend/AGENTS.md and docs/start/README.md first. Use the recommendation of each decision named below unless the Dossier records another choice, and state which option you implemented. Git ownership stays with the platform. This is one bounded slice.\n\n## Deliver\n1. Schema \u0060deploy-view-spec/v1\u0060 and validator from \u0060docs/deployment-dashboard-charts/src/spec.js\u0060 and \u0060docs/deployment-dashboard-charts/schema/\u0060, server-side and in the client; anything invalid is not drawn and the reasons are shown.\n2. An assessment is an item of a team member occurrence (team, PT-3 and PT-4, used as they are); it shares the occurrence with the structure assessment of LSC-8 where both are due. Triggers and cadence as in D8; usage in the token ledger as \u0060teamMember:\u003Cid\u003E\u0060.\n3. \u0060GET /api/deploy/dashboard/assessments?team member=\u0060 returns the latest valid specification with revision and facts digest; the page shows it at once and marks it stale when the digest differs.\n4. Page: picker Facts only or a team member; headline, judgement, author, time, model, confidence, facts used, raw specification; numbered callouts pinned to tile, flow state, time range or figure; goals with progress and next step; the team member\u0027s view order.\n\n## Acceptance\n- A response with markup, an unknown key or an unknown project is rejected and the page shows facts only with the reasons (unit and Playwright tests).\n- Cost per assessment and calls a day are in the token ledger and stay within the weekly allowance in a one-week soak.\n- Screenshots of an assessment and of a rejection in both themes at 1440 px.\n",
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
         "slice": "DDC-6",
@@ -424,7 +424,7 @@
       "title": "Register the deployment dashboard charts Dossier in the Nordstern map and add forward links",
       "delivers": "One map entry and one forward link each in the Dossiers this concept continues; no recorded decision changes.",
       "dependsOn": [],
-      "promptMarkdown": "# Register the deployment dashboard charts Dossier in the Nordstern map and add forward links\n\nSource: \u0060docs/deployment-dashboard-charts/index.html\u0060 (AGT-3950). Read AGENTS.md, frontend/AGENTS.md and docs/start/README.md first. Use the recommendation of each decision named below unless the Dossier records another choice, and state which option you implemented. Git ownership stays with the platform. This is one bounded slice.\n\nDocumentation only. Why a card: the owner asked AGT-3950 to leave these links, but a concept delivery may change only its own directory.\n\n## Deliver\n1. \u0060docs/operations/nordstern/index.html\u0060, map: one card \u0060\u003Ca class=\u0022card\u0022 href=\u0022../../deployment-dashboard-charts/index.html\u0022\u003E\u003Ch4\u003EDeployment dashboard charts\u003C/h4\u003E\u003Cdiv class=\u0022path\u0022\u003Edeployment-dashboard-charts/ \u0026middot; Source AGT-3950\u003C/div\u003E\u003Cp\u003EWorkspace / Deployments as charts: overview tile map, release flow, deploy timeline, delivery figures and an opt-in 3D landscape on uPlot and small own forms, with persona assessments on top of facts. D1 to D10 pending.\u003C/p\u003E\u003C/a\u003E\u0060.\n2. \u0060docs/deployment-structure-view/src/index.template.html\u0060 (then its \u0060build.mjs\u0060): one callout \u0027Continued by\u0027 naming this Dossier for the deployment charts and \u0060docs/live-structure-canvas/\u0060 for the topology.\n3. \u0060docs/operations/bereitstellung/index.html\u0060: one box \u0027Continued by\u0027 before the first decision: this Dossier replaces the table of BD-4 and the long card column with charts on one aggregate.\n4. \u0060docs/live-structure-canvas/\u0060: one line at its D2 that AGT-3950 measured the same choice on the deployment views.\n5. One row in \u0060docs/start/README.md\u0060.\n\n## Acceptance\n- Each of the four Dossiers carries exactly the added link; no decision, option or recommendation in them changes.\n- Every added link resolves; the build and verify scripts of \u0060docs/deployment-structure-view/\u0060 pass.\n",
+      "promptMarkdown": "# Register the deployment dashboard charts Dossier in the Nordstern map and add forward links\n\nSource: \u0060docs/deployment-dashboard-charts/index.html\u0060 (AGT-3950). Read AGENTS.md, frontend/AGENTS.md and docs/start/README.md first. Use the recommendation of each decision named below unless the Dossier records another choice, and state which option you implemented. Git ownership stays with the platform. This is one bounded slice.\n\nDocumentation only. Why a card: the owner asked AGT-3950 to leave these links, but a concept delivery may change only its own directory.\n\n## Deliver\n1. \u0060docs/operations/nordstern/index.html\u0060, map: one card \u0060\u003Ca class=\u0022card\u0022 href=\u0022../../deployment-dashboard-charts/index.html\u0022\u003E\u003Ch4\u003EDeployment dashboard charts\u003C/h4\u003E\u003Cdiv class=\u0022path\u0022\u003Edeployment-dashboard-charts/ \u0026middot; Source AGT-3950\u003C/div\u003E\u003Cp\u003EWorkspace / Deployments as charts: overview tile map, release flow, deploy timeline, delivery figures and an opt-in 3D landscape on uPlot and small own forms, with team member assessments on top of facts. D1 to D10 pending.\u003C/p\u003E\u003C/a\u003E\u0060.\n2. \u0060docs/deployment-structure-view/src/index.template.html\u0060 (then its \u0060build.mjs\u0060): one callout \u0027Continued by\u0027 naming this Dossier for the deployment charts and \u0060docs/live-structure-canvas/\u0060 for the topology.\n3. \u0060docs/operations/bereitstellung/index.html\u0060: one box \u0027Continued by\u0027 before the first decision: this Dossier replaces the table of BD-4 and the long card column with charts on one aggregate.\n4. \u0060docs/live-structure-canvas/\u0060: one line at its D2 that AGT-3950 measured the same choice on the deployment views.\n5. One row in \u0060docs/start/README.md\u0060.\n\n## Acceptance\n- Each of the four Dossiers carries exactly the added link; no decision, option or recommendation in them changes.\n- Every added link resolves; the build and verify scripts of \u0060docs/deployment-structure-view/\u0060 pass.\n",
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
         "slice": "DDC-8",
@@ -443,7 +443,7 @@
     "supersededBy": [],
     "reviewedAt": "2026-12-06T12:00:00Z",
     "reviewedBy": "AGT-4757",
-    "note": "Still the plan for Deploy charts inside the one application. Persona view specifications (D9 B) match the 17.11. decision on schema-validated LLM or persona views. Workspace deployment dashboard from AGT-4253 is the base; uPlot, aggregate endpoint and persona specs are not built yet."
+    "note": "Still the plan for Deploy charts inside the one application. Team member view specifications (D9 B) match the 17.11. decision on schema-validated LLM or team member views. Workspace deployment dashboard from AGT-4253 is the base; uPlot, aggregate endpoint and team member specs are not built yet."
   },
   "reviewHistory": [
     {
@@ -451,7 +451,7 @@
       "supersededBy": [],
       "reviewedAt": "2026-12-06T12:00:00Z",
       "reviewedBy": "AGT-4757",
-      "note": "Still the plan for Deploy charts inside the one application. Persona view specifications (D9 B) match the 17.11. decision on schema-validated LLM or persona views. Workspace deployment dashboard from AGT-4253 is the base; uPlot, aggregate endpoint and persona specs are not built yet."
+      "note": "Still the plan for Deploy charts inside the one application. Team member view specifications (D9 B) match the 17.11. decision on schema-validated LLM or team member views. Workspace deployment dashboard from AGT-4253 is the base; uPlot, aggregate endpoint and team member specs are not built yet."
     }
   ],
   "lifecycleHistory": [

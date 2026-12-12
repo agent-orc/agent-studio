@@ -173,7 +173,7 @@ function readPrivateCredentialFile({ home, config }) {
   return { info, text: fs.readFileSync(info.file, 'utf8').trim() };
 }
 
-export function readPersonaOwnerSession(home, file) {
+export function readTeamMemberOwnerSession(home, file) {
   const { info, text } = readPrivateCredentialFile({ home, config: { tokenFile: file } });
   const invalid = () => new CredentialError('owner-session-file-invalid',
     'The Owner session file must contain the Studio origin, session cookie value and CSRF token as JSON.');
@@ -186,7 +186,7 @@ export function readPersonaOwnerSession(home, file) {
   try { url = new URL(origin); } catch { throw invalid(); }
   if (!['https:', 'http:'].includes(url.protocol) || url.origin !== origin || origin.includes(session) || origin.includes(csrf))
     throw invalid();
-  return { kind: 'persona-owner-session', token: session, csrf, origin, file: info.file };
+  return { kind: 'team-member-owner-session', token: session, csrf, origin, file: info.file };
 }
 
 /**

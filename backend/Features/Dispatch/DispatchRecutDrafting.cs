@@ -1,6 +1,6 @@
 using System.Text;
 using System.Text.Json;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Cli;
 
 namespace AgentStudio.Dispatch;
@@ -11,9 +11,9 @@ public interface IDispatchRecutDrafting
 }
 
 /// <summary>Only text uses a model. All source prompts remain verbatim in the final draft.</summary>
-public sealed class DispatchRecutDrafting(PersonaSchedulingService scheduling, PersonaActivationStore activations,
+public sealed class DispatchRecutDrafting(TeamMemberSchedulingService scheduling, TeamMemberActivationStore activations,
     CliOneShotRegistry models, IConfiguration configuration, TimeProvider time,
-    ILogger<DispatchRecutDrafting> logger, PersonaItemStore items) : IDispatchRecutDrafting
+    ILogger<DispatchRecutDrafting> logger, TeamMemberItemStore items) : IDispatchRecutDrafting
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private const int GroundsBudget = 12_000;
@@ -27,15 +27,15 @@ public sealed class DispatchRecutDrafting(PersonaSchedulingService scheduling, P
         var input = JsonSerializer.Serialize(stubs);
         // Keep the entire wave in grounds. A partial cut could leave a dependency behind.
         if (input.Length > GroundsBudget) return stubs;
-        var personas = activations.Instances(receipt.Workspace);
-        var personaId = receipt.PersonaId ?? "packer";
-        var activation = personas.FirstOrDefault(persona => persona.PersonaId == personaId);
+        var teamMembers = activations.Instances(receipt.Workspace);
+        var teamMemberId = receipt.TeamMemberId ?? "packer";
+        var activation = teamMembers.FirstOrDefault(teamMember => teamMember.TeamMemberId == teamMemberId);
         var memory = activation is null ? [] : items.List(receipt.Workspace)
-            .Where(item => activation.OwnsRecord(item.PersonaId, item.InstanceId) && PersonaDecisionV1.Includes(item) &&
+            .Where(item => activation.OwnsRecord(item.TeamMemberId, item.InstanceId) && TeamMemberDecisionV1.Includes(item) &&
                 (item.Project is null || string.Equals(item.Project, receipt.Project, StringComparison.OrdinalIgnoreCase)) &&
-                (item.Area is null || PersonaGroundsPolicy.AllowsArea(activation, item.Area)))
-            .Select(PersonaDecisionV1.FromItem).ToArray();
-        var (decisions, _) = PersonaGroundsPolicy.DecisionGrounds(memory, GroundsBudget, Json);
+                (item.Area is null || TeamMemberGroundsPolicy.AllowsArea(activation, item.Area)))
+            .Select(TeamMemberDecisionV1.FromItem).ToArray();
+        var (decisions, _) = TeamMemberGroundsPolicy.DecisionGrounds(memory, GroundsBudget, Json);
         if (decisions is not null)
         {
             var grounds = JsonSerializer.Serialize(new { cuts = stubs, decisions }, Json);
@@ -46,7 +46,7 @@ public sealed class DispatchRecutDrafting(PersonaSchedulingService scheduling, P
         var sourceIds = receipt.Plan.Actions.SelectMany(action => action.Cards)
             .Concat(decisions?.Select(decision => decision.Id) ?? []).Distinct().ToArray();
         if (!scheduling.ReserveRecut(receipt.Workspace, key, receipt.Project, time.GetUtcNow().UtcDateTime,
-            personas, envelope, personaId, model, sourceIds)) return stubs;
+            teamMembers, envelope, teamMemberId, model, sourceIds)) return stubs;
 
         long inputTokens = envelope, outputTokens = 0, cacheRead = 0, cacheWrite = 0;
         var drafts = new Dictionary<string, DispatchRecutText>();
@@ -62,7 +62,7 @@ public sealed class DispatchRecutDrafting(PersonaSchedulingService scheduling, P
                 + "Keep the entire answer below 2000 tokens.\n" + input;
             var result = await models.Require("claude").RunAsync(new("claude", model, prompt)
             {
-                Source = "persona:" + (receipt.PersonaId ?? "packer"), Project = receipt.Project, RecordUsage = false,
+                Source = "persona:" + (receipt.TeamMemberId ?? "packer"), Project = receipt.Project, RecordUsage = false,
                 Timeout = TimeSpan.FromSeconds(90), ExtraArgs = ["--tools", ""],
             }, ct);
             var usage = result.Usage;

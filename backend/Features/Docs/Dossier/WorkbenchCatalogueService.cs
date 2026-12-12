@@ -29,7 +29,7 @@ public sealed class WorkbenchCatalogueService
     private readonly ManagedRepositoryMutationService _repositoryMutations;
     private readonly IAtomicJsonFileWriter _fileWriter;
     private readonly TaskMutationService? _taskMutations;
-    private readonly AgentStudio.Personas.PersonaCatalogue? _personas;
+    private readonly AgentStudio.TeamMembers.TeamMemberCatalogue? _teamMembers;
     private readonly ConcurrentDictionary<string, DecisionCountSnapshot> _decisionCounts =
         new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CreatedDateSnapshot> _createdDates =
@@ -77,7 +77,7 @@ public sealed class WorkbenchCatalogueService
         IConfiguration? configuration = null,
         WikiPublicationService? publication = null,
         TaskMutationService? taskMutations = null,
-        AgentStudio.Personas.PersonaCatalogue? personas = null)
+        AgentStudio.TeamMembers.TeamMemberCatalogue? teamMembers = null)
     {
         _scanner = scanner;
         _registry = registry;
@@ -88,7 +88,7 @@ public sealed class WorkbenchCatalogueService
         _reviewDueDays = Math.Clamp(configuration?.GetValue<int?>("Workbenches:ReviewDueDays") ?? 90, 1, 3650);
         _publication = publication;
         _taskMutations = taskMutations;
-        _personas = personas;
+        _teamMembers = teamMembers;
     }
 
     public WorkbenchCatalogue? List(string projectName, bool includeHistory = false)
@@ -675,9 +675,9 @@ public sealed class WorkbenchCatalogueService
                     Kind = kind,
                     State = DocumentLifecycleMap.Resolve(kind, OptionalString(obj, "state"), status)?.State,
                     Owner = owner,
-                    OwnerTitle = owner == null ? null : PersonaTitle(owner),
+                    OwnerTitle = owner == null ? null : TeamMemberTitle(owner),
                     Contributors = contributors,
-                    ContributorTitles = contributors.Select(PersonaTitle).ToArray(),
+                    ContributorTitles = contributors.Select(TeamMemberTitle).ToArray(),
                     Decision = decision,
                     DecisionStage = DecisionStage(decision),
                     DecisionEntries = decisions,
@@ -1592,8 +1592,8 @@ public sealed class WorkbenchCatalogueService
         };
     }
 
-    /// <summary>The persona's title; the id when the persona is not in the catalogue.</summary>
-    private string PersonaTitle(string id) => _personas?.Find(id)?.Descriptor.Title ?? id;
+    /// <summary>The team member's title; the id when the team member is not in the catalogue.</summary>
+    private string TeamMemberTitle(string id) => _teamMembers?.Find(id)?.Descriptor.Title ?? id;
 
     private bool ReviewDue(
         WorkbenchReviewProjection? review,
@@ -1688,7 +1688,7 @@ public record WorkbenchListItem(string Id, string Title, string Summary, string 
     public string? DerivedReason => Derived?.Reason;
     /// <summary>True when the stored and the derived state differ: the Studio shows <c>check</c>.</summary>
     public bool StateCheck => State != null && Derived != null && Derived.State != State;
-    /// <summary>Owner persona id and the persona's title.</summary>
+    /// <summary>Owner team member id and the team member's title.</summary>
     public string? Owner { get; init; }
     public string? OwnerTitle { get; init; }
     public string[] Contributors { get; init; } = [];

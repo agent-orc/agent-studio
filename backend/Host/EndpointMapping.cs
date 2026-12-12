@@ -136,11 +136,11 @@ public static class EndpointMapping
         app.MapWorkspaceEndpoints();
         app.MapWorkspaceSettingsEndpoints();
         app.MapWorkspaceQuotaEndpoints();
-        AgentStudio.Personas.PersonaEndpoints.MapPersonaEndpoints(app);
-        AgentStudio.Personas.InstallationModelWatchEndpoints.Map(app);
-        AgentStudio.Personas.InstallationDutyEndpoints.Map(app);
-        AgentStudio.Personas.InstallationAssignmentEndpoints.Map(app);
-        AgentStudio.Personas.InstallationTeamEndpoints.Map(app);
+        AgentStudio.TeamMembers.TeamMemberEndpoints.MapTeamMemberEndpoints(app);
+        AgentStudio.TeamMembers.InstallationModelWatchEndpoints.Map(app);
+        AgentStudio.TeamMembers.InstallationDutyEndpoints.Map(app);
+        AgentStudio.TeamMembers.InstallationAssignmentEndpoints.Map(app);
+        AgentStudio.TeamMembers.InstallationTeamEndpoints.Map(app);
         app.MapProjectSettingsEndpoints();
         app.MapStepRouteEndpoints();
         app.MapDispatchEndpoints();
@@ -171,7 +171,7 @@ public static class EndpointMapping
         app.MapPostMergeRunEndpoints();
         app.MapPostMergeStopEndpoints();
         app.MapTestQuarantineEndpoints();
-        AgentStudio.Personas.LineGuardianEndpoints.MapLineGuardianEndpoints(app);
+        AgentStudio.TeamMembers.LineGuardianEndpoints.MapLineGuardianEndpoints(app);
         app.MapOperatorSweepEndpoints();
         app.MapPostWorkEndpoints();
         app.MapFailureInterventionEndpoints();

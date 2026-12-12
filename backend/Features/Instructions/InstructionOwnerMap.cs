@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace AgentStudio.Instructions;
 
 /// <summary>
-/// The owner personas of skills, agent docs and persona charters, shipped as
+/// The owner team members of skills, agent docs and team member charters, shipped as
 /// <c>backend/Policies/instructions/instruction-owners.v1.json</c> and embedded
 /// in the assembly (AGT-4787, Owner decision E17). Runtime prompts keep their
 /// owner in their own review companion instead, so this map never names one.
@@ -12,7 +12,7 @@ public sealed class InstructionOwnerMap
 {
     public const string ResourceName = "Policies.instructions.instruction-owners.v1.json";
 
-    /// <summary>The charter default that means "the persona the charter belongs to".</summary>
+    /// <summary>The charter default that means "the team member the charter belongs to".</summary>
     public const string SelfOwner = "self";
 
     private static readonly JsonSerializerOptions Json = new()
@@ -47,7 +47,7 @@ public sealed class InstructionOwnerMap
     /// <summary>
     /// Resolves the owner of a skill, agent doc or charter: an explicit entry,
     /// else the default of its type. <paramref name="selfId"/> replaces the
-    /// <see cref="SelfOwner"/> default (the persona id of a charter).
+    /// <see cref="SelfOwner"/> default (the team member id of a charter).
     /// </summary>
     public InstructionOwner Resolve(string id, string type, string? selfId = null)
     {
@@ -77,8 +77,8 @@ public sealed class InstructionOwnerMap
     }
 }
 
-/// <summary>An owner persona and where it came from; <see cref="Persona"/> is null when nobody owns the instruction.</summary>
-public sealed record InstructionOwner(string? Persona, string? Source)
+/// <summary>An owner team member and where it came from; <see cref="TeamMember"/> is null when nobody owns the instruction.</summary>
+public sealed record InstructionOwner(string? TeamMember, string? Source)
 {
     public static readonly InstructionOwner None = new(null, null);
 }

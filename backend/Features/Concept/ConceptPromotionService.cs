@@ -220,7 +220,7 @@ public sealed class ConceptPromotionService
 
     /// <summary>
     /// Promotes one proposal that is not in the Dossier's implementation list,
-    /// such as an accepted persona proposal, through the same spawn ledger.
+    /// such as an accepted team member proposal, through the same spawn ledger.
     /// The reason keys the ledger, so a repeated accept returns the same card.
     /// </summary>
     public PromotedConceptTask PromoteProposal(

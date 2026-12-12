@@ -23,12 +23,16 @@ const DOCUMENT_HISTORY_LIMIT = 50;
 
 interface PersistedState {
   v: number;
-  tabs: StudioTab[];
+  tabs: (StudioTab | (Omit<Extract<StudioTab, { kind: 'team' }>, 'teamMemberId'> & { personaId: string | null }))[];
   activeKey: string | null;
 }
 
 /** Convert a retired overview tab while retaining its project scope. */
-function migrateRetiredOverviewTab(tab: StudioTab): StudioTab {
+function readStoredTab(tab: PersistedState['tabs'][number]): StudioTab {
+  if (tab?.kind === 'team' && 'personaId' in tab) {
+    const { personaId, ...team } = tab;
+    return { ...team, teamMemberId: 'teamMemberId' in team ? team.teamMemberId as string | null : personaId };
+  }
   const legacy = tab as { kind?: string; projectName?: string | null };
   return legacy?.kind === 'epics'
     ? { kind: 'workbenches', projectName: legacy.projectName ?? null }
@@ -408,7 +412,7 @@ export class StudioTabStateService {
       // studioTabKey. This is also the migration for persisted Backlog Triage
       // tabs from builds that still exposed that feature.
       this.restoredRetiredChatHistory = parsed.tabs.some(t => (t as { kind?: string })?.kind === 'chat-history');
-      const safeTabs = parsed.tabs.map(migrateRetiredOverviewTab).filter(t => {
+      const safeTabs = parsed.tabs.map(readStoredTab).filter(t => {
         try { return typeof studioTabKey(t) === 'string'; }
         catch { return false; }
       });
@@ -436,7 +440,11 @@ export class StudioTabStateService {
     try {
       const payload: PersistedState = {
         v: STORAGE_VERSION,
-        tabs: this._tabs(),
+        tabs: this._tabs().map(tab => {
+          if (tab.kind !== 'team') return tab;
+          const { teamMemberId, ...team } = tab;
+          return { ...team, personaId: teamMemberId };
+        }),
         activeKey: this._activeKey(),
       };
       window.localStorage?.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -507,11 +515,11 @@ export class StudioTabStateService {
       case 'deployment-dashboard':
         return { kind: 'deployment-dashboard' };
       case 'team':
-        return { kind: 'team', personaId: tab.personaId,
+        return { kind: 'team', teamMemberId: tab.teamMemberId,
           ...(tab.workspaceId ? { workspaceId: tab.workspaceId } : {}),
-          ...(tab.personaId && tab.reportId ? { reportId: tab.reportId } : {}),
-          ...(tab.personaId?.startsWith('goals:') && tab.goalKey ? { goalKey: tab.goalKey } : {}),
-          ...(tab.workspaceId && tab.personaId === 'magazine' && tab.issueId ? { issueId: tab.issueId } : {}) };
+          ...(tab.teamMemberId && tab.reportId ? { reportId: tab.reportId } : {}),
+          ...(tab.teamMemberId?.startsWith('goals:') && tab.goalKey ? { goalKey: tab.goalKey } : {}),
+          ...(tab.workspaceId && tab.teamMemberId === 'magazine' && tab.issueId ? { issueId: tab.issueId } : {}) };
       case 'structure':
         return { kind: 'structure', ...(tab.projectName ? { projectName: tab.projectName } : {}) };
       case 'welcome':

@@ -77,7 +77,7 @@
             </select>
           </label>
           <label class="field">
-            <span>Owner persona</span>
+            <span>Owner team member</span>
             <select [value]="options().owner ?? ''" (change)="changeOption('owner', $any($event.target).value)">
               <option value="">Any owner</option>
               @for (option of graph()?.facets?.owners ?? []; track option.value) {

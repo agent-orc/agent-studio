@@ -72,7 +72,7 @@ describe('BriefCheckPanelComponent', () => {
     const fixture = render('1-preparation', {
       ...FINDINGS,
       findings: [{ item: 'Card steward', quote: '', proposal: 'Use project rules.',
-        reason: 'Project decisions belong in project data.', sources: ['N-12'], personaInstanceId: 'prs_steward' }],
+        reason: 'Project decisions belong in project data.', sources: ['N-12'], teamMemberInstanceId: 'prs_steward' }],
     });
     const element: HTMLElement = fixture.nativeElement;
     const button = element.querySelector<HTMLButtonElement>('[data-testid="brief-check-disagree"]')!;

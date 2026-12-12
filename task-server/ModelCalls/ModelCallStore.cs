@@ -627,7 +627,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                 ("$usage", usageRevision), ("$price", priceRevision));
             await using var row = await command.ExecuteReaderAsync(ct);
             if (!await row.ReadAsync(ct)) return null;
-            var oneShot = String(row, 36) is { } source ? JsonSerializer.Deserialize<OneShotCallSource>(source) : null;
+            var oneShot = String(row, 36) is { } source ? JsonSerializer.Deserialize<OneShotCallSource>(source, OneShotSourceJson) : null;
             var aliased = row.GetBoolean(6) || oneShot is not null;
             var kind = row.GetString(7);
             var wait = row.IsDBNull(21) ? null : new ModelCallWaitEvidence(row.GetString(21), row.GetString(22), row.GetString(23));

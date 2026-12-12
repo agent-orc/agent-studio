@@ -1,4 +1,4 @@
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
 

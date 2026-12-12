@@ -113,35 +113,35 @@ an unparseable verdict.
 ## Card steward
 
 For every pending Ready check, the same worker starts the project's Card
-steward in parallel with the guide check when an eligible Persona exists.
-The role allows one Persona at each project and grants `card.object` at A1.
+steward in parallel with the guide check when an eligible Team member exists.
+The role allows one Team member at each project and grants `card.object` at A1.
 An Owner creates it in shadow using
-`POST /api/workspaces/{workspaceId}/personas/instances` with
+`POST /api/workspaces/{workspaceId}/team-members/instances` with
 `roleId: "card-steward"` and the project placement. Shadow has no automatic
 end. An Owner with a fresh step-up can activate a shadow instance through
-`POST /api/workspaces/{workspaceId}/personas/instances/{instanceId}/activate`
+`POST /api/workspaces/{workspaceId}/team-members/instances/{instanceId}/activate`
 with an empty body or a reason. The response is the existing instance with
 `state: "active"`. A repeat without settings changes returns the active
-instance. Existing persona placement and lifecycle permissions apply. The
+instance. Existing team member placement and lifecycle permissions apply. The
 role has no scheduled runs.
 
 The one-shot call uses the project's brief-check CLI and model, with the role's thinking level. It supplies
 the card text, applicable repository rule data from `.agent-studio/prompt-rules/`,
-the Persona's unexpired notes and its recorded Owner outcomes with reasons.
-The call uses source and step `card-steward` in the usage ledger. The Persona
+the Team member's unexpired notes and its recorded Owner outcomes with reasons.
+The call uses source and step `card-steward` in the usage ledger. The Team member
 log records the run and its source IDs. The model must name one or more
 supplied note IDs, decision IDs or rule paths for every objection. The
 role classifies a reversible hold as non-sensitive and decides without a
 second opinion.
 
-Shadow findings appear in the Persona feed. An active Persona with a live
+Shadow findings appear in the Team member feed. An active Team member with a live
 grant can add findings to the card's brief-check record when its result is
 ready at the guide verdict. The guide verdict sets the cutoff, with no
 separate waiting period for the steward. Later results cannot hold the card.
 A steward failure, invalid answer or call timeout is logged and leaves the
 guide verdict in effect. Active objections that arrive in time use the
 same Preparation routing as guide findings. Their `findings[]` entries
-also carry `reason`, `sources` and `personaInstanceId`. Older findings
+also carry `reason`, `sources` and `teamMemberInstanceId`. Older findings
 continue to load with their original fields.
 
 ## Verdict
@@ -220,8 +220,8 @@ and `project.runs.operate`. It accepts `project` or `watchPath` and a JSON
 body `{ "reason": "..." }` of 1 to 500 characters after trimming. The task
 detail shows this action when a Card steward objection is open. The
 current summary and brief must still match the objection. The handler
-queues one `lesson` note for the cited Persona through the
-[project notes batch](persona-notes.md#run-and-batch-contract) using the
+queues one `lesson` note for the cited Team member through the
+[project notes batch](team-member-notes.md#run-and-batch-contract) using the
 card key as its source and the Owner's reason as its text. After the note
 is durable, it records `brief_check_released`, sets
 `briefCheck.status: "released"` and `briefCheck.actorAction: "disagree"`,

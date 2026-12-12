@@ -1,6 +1,6 @@
 # Card-writing guide
 
-Card text comes from several authors: the operator, personas, concept and
+Card text comes from several authors: the operator, team members, concept and
 planning runs, concept promotion, the task spawner and the platform's own
 system cards. The card-writing guide (AGT-4726) keeps the format and the
 rules for a good card in one versioned rule block. Every author receives the
@@ -61,9 +61,9 @@ any text change in either source.
 | Author | How it receives the guide |
 |---|---|
 | Concept and planning task runs (they write Dossier slices and proposed task prompts) | Rule selection at launch: `appliesTo.mode` is `["planning","concept"]` for every CLI. Coding and research runs do not receive it. |
-| Persona runs that may propose cards (`PersonaOccurrenceService.Claim`) | Appended before the grounds JSON through the `card-author` role. The addition applies when the persona's scope has exactly one project. The input cap grows by the guide's size, so the grounds budget is unchanged. Fleet-diagnosis runs do not propose cards and do not receive it. |
+| Team member runs that may propose cards (`TeamMemberOccurrenceService.Claim`) | Appended before the grounds JSON through the `card-author` role. The addition applies when the team member's scope has exactly one project. The input cap grows by the guide's size, so the grounds budget is unchanged. Fleet-diagnosis runs do not propose cards and do not receive it. |
 | Task spawner (`post-task-spawner`) | Appended after the rendered `task-spawner-relevance.md` template through the `card-author` role, with the target project's addition. The reply carries an optional `### SPAWN_SUMMARY` section that becomes the card summary. |
-| Concept promotion (`ConceptPromotionService`) and persona proposal acceptance | No model call. Promotion carries the slice `summary` into the card's `summary` and the slice `promptMarkdown`, written by the guide, into the brief. |
+| Concept promotion (`ConceptPromotionService`) and team member proposal acceptance | No model call. Promotion carries the slice `summary` into the card's `summary` and the slice `promptMarkdown`, written by the guide, into the brief. |
 | System cards with a fixed `CreationSource` | The shared builder `CardBrief` (`backend/Features/Tasks/CardBrief.cs`) sets `summary` and the five sections. |
 | Global orchestrator chat (creates cards through `POST /api/tasks`) | Its boot prompt asks for `summary` and `promptMarkdown` by the guide and names the read endpoint. |
 | Operator scripts and the create dialog | `GET /api/projects/{projectName}/card-writing-guide` (below). The create dialog shows it as collapsible help ("How to write a card"). |
@@ -117,7 +117,7 @@ card keep their previous form.
 
 ## Changing the project addition
 
-The project addition is project data. A persona or the operator changes it
+The project addition is project data. A team member or the operator changes it
 through an ordinary card in that project:
 
 1. The card's brief contains the complete new addition text, not only a
@@ -128,6 +128,6 @@ through an ordinary card in that project:
 3. After integration, the next authoring launch and the endpoint return the
    new version and hash. Earlier launch reports keep the versions they used.
 
-A persona proposes such a card like any other card-shaped proposal: a
+A team member proposes such a card like any other card-shaped proposal: a
 `summary`, a `draftTitle` and a `draftPrompt` written by the guide, homed in
 the project's Dossier.

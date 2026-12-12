@@ -12,15 +12,15 @@
 <header class="page">
   <p class="kicker">Concept Dossier · AGT-3955</p>
   <h1>Live structure canvas</h1>
-  <p class="lede">One zoomable canvas for hosts, VMs, containers and links, with combinable layers for performance and network, storage, backup, construction sites, health, version and drift. Motion only where something happens; persona assessments on top of plain facts. This Dossier also decides the visual stack of the hosting area: one canvas renderer and one chart library, both lazy, both measured.</p>
+  <p class="lede">One zoomable canvas for hosts, VMs, containers and links, with combinable layers for performance and network, storage, backup, construction sites, health, version and drift. Motion only where something happens; team member assessments on top of plain facts. This Dossier also decides the visual stack of the hosting area: one canvas renderer and one chart library, both lazy, both measured.</p>
   <div class="meta"><span><b>Status</b> decision-pending</span><span><b>Phase</b> decision-ready</span><span><b>Source</b> AGT-3955</span><span><b>Updated</b> <!--g:UPDATED-->20 November 2026<!--/g--></span><span><b>Family</b> AGT-3879, AGT-3949, AGT-3950, AGT-3954, AGT-3955</span></div>
 </header>
 <!--g:NAV--><nav class="chapters" aria-label="Pages of this Dossier"><ol><li><a href="index.html" aria-current="page">Decision page</a></li><li><a href="context.html">Context and canvas</a></li><li><a href="layers.html">Layers, backup and warnings</a></li><li><a href="live.html">Live updates and assessments</a></li><li><a href="stack.html">Renderer, charts, data and budget</a></li><li><a href="prototype.html">Live prototype</a></li></ol></nav><!--/g-->
 
 <section id="summary">
 <h2>Summary</h2>
-<p>On 17 November 2026 the owner asked for a modern, dynamic, best-in-class view of hosts and containers on a canvas: zoom in, see many kinds of data in layers, see movement and live updates, have fun. The same evening: views and assessments may be made by LLM calls authored by personas, the system works toward goals such as backup, every place without a backup is visible, and construction sites belong in the system view.</p>
-<p>This page holds what the owner decides: the alternatives, the recommendation, the evidence, <!--g:DECISION_COUNT-->11<!--/g--> open decisions and <!--g:SLICE_COUNT-->10<!--/g--> implementation slices. Four chapters carry the detail, and <a href="prototype.html">the live prototype</a> can be tried. It builds on the deployment structure view (AGT-3349, AGT-3389), Bereitstellung, the persona team and the Nordstern. None of the sibling cards AGT-3879, AGT-3949, AGT-3950 and AGT-3954 is on develop, so the prototype uses the response shape this Dossier documents for AGT-3954; where that card chooses differently, its shape wins (<a href="context.html#position">Position</a>).</p>
+<p>On 17 November 2026 the owner asked for a modern, dynamic, best-in-class view of hosts and containers on a canvas: zoom in, see many kinds of data in layers, see movement and live updates, have fun. The same evening: views and assessments may be made by LLM calls authored by team members, the system works toward goals such as backup, every place without a backup is visible, and construction sites belong in the system view.</p>
+<p>This page holds what the owner decides: the alternatives, the recommendation, the evidence, <!--g:DECISION_COUNT-->11<!--/g--> open decisions and <!--g:SLICE_COUNT-->10<!--/g--> implementation slices. Four chapters carry the detail, and <a href="prototype.html">the live prototype</a> can be tried. It builds on the deployment structure view (AGT-3349, AGT-3389), Bereitstellung, the team and the Nordstern. None of the sibling cards AGT-3879, AGT-3949, AGT-3950 and AGT-3954 is on develop, so the prototype uses the response shape this Dossier documents for AGT-3954; where that card chooses differently, its shape wins (<a href="context.html#position">Position</a>).</p>
 <figure class="evidence-figure media-breakout">
   <div class="evidence-captures">
     <div class="evidence-capture"><span class="capture-theme">Light</span><img src="assets/layer-backup-light-1440.png" alt="Backup layer at level 3: every node that holds state carries a shield, the git mirror is a green copy link, and a red dashed link leads to a ghost node named Off-host backup target: not configured." loading="lazy"><span class="figure-annotation">No off-host target</span></div>
@@ -45,10 +45,10 @@
 <tr><td>Renderer and chart library, measured</td><td>Three renderers on 500 nodes and 2,000 links, three chart libraries on one dashboard: chunk size, frames, idle CPU, memory, licence.</td><td><a href="stack.html#renderer">Renderer</a>, <a href="stack.html#charts">charts</a></td></tr>
 <tr><td>Performance budget</td><td>No growth of the initial bundle, lazy chunks with limits, no frame when idle or hidden, one update a second, animation off with reduced motion.</td><td><a href="stack.html#budget">Budget</a></td></tr>
 <tr><td>Data the structure endpoint does not deliver</td><td>Traffic and latency per link, volumes and growth, copies and recovery point, key escrow: source, API shape and cost of each.</td><td><a href="stack.html#data">Data</a></td></tr>
-<tr><td>Facts and assessments apart, authored by personas, safe</td><td>The operations warden and the reliability engineer of the persona team return a schema-validated view specification; a generic renderer draws it; invalid or missing output falls back to facts. Author, time, model, confidence and facts used are shown.</td><td><a href="live.html#assessments">Assessments</a></td></tr>
-<tr><td>The system works toward goals</td><td>The persona proposes the next step until every must-keep location has a verified off-host copy; the canvas shows the progress.</td><td><a href="layers.html#backup">Backup</a></td></tr>
+<tr><td>Facts and assessments apart, authored by team members, safe</td><td>The operations warden and the reliability engineer of the team return a schema-validated view specification; a generic renderer draws it; invalid or missing output falls back to facts. Author, time, model, confidence and facts used are shown.</td><td><a href="live.html#assessments">Assessments</a></td></tr>
+<tr><td>The system works toward goals</td><td>The team member proposes the next step until every must-keep location has a verified off-host copy; the canvas shows the progress.</td><td><a href="layers.html#backup">Backup</a></td></tr>
 <tr><td>Construction sites and warnings</td><td>Seven kinds of open problems from existing APIs, pinned to their node with what is wrong, what it blocks and the next step.</td><td><a href="layers.html#warnings">Warnings</a></td></tr>
-<tr><td>Cost and freshness</td><td>About 5,000 input and 800 output tokens an assessment, 6 to 12 calls a day for two personas, about $0.15 a day; on change and every 12 hours.</td><td><a href="live.html#assessments">Refresh and cost</a></td></tr>
+<tr><td>Cost and freshness</td><td>About 5,000 input and 800 output tokens an assessment, 6 to 12 calls a day for two team members, about $0.15 a day; on change and every 12 hours.</td><td><a href="live.html#assessments">Refresh and cost</a></td></tr>
 <tr><td>Screenshots and recording</td><td>Each layer in light and dark at 1440 px and 390 px, the four levels, both views, the replay recorded and as stills.</td><td><a href="layers.html">Layers</a>, <a href="live.html#captures">Captures</a></td></tr>
 </tbody></table></div>
 </section>
@@ -137,7 +137,7 @@
   <p class="superseded-note"><strong>Decided.</strong> Option A (lsc-default-layer-a): decided by the Owner's acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07 (AGT-3955, AGT-4024).</p><p>Which layers are on when a user opens the canvas for the first time?</p>
 <label data-option-id="lsc-default-layer-a"><input type="radio" name="D4"><span><b>A</b> · Performance and network, Health, Construction sites; remembered per user<span class="rec">Recommended</span></span></label>
 <label data-option-id="lsc-default-layer-b"><input type="radio" name="D4"><span><b>B</b> · Health only</span></label>
-<label data-option-id="lsc-default-layer-c"><input type="radio" name="D4"><span><b>C</b> · The layers the selected persona suggests</span></label>
+<label data-option-id="lsc-default-layer-c"><input type="radio" name="D4"><span><b>C</b> · The layers the selected team member suggests</span></label>
 <p class="dim">Answers 'is it live and is anything broken' at once; missing backups are marked in every combination anyway.</p><div data-comment="Note (optional)"></div>
 </div>
 <div class="decision" id="D5" data-decision-id="lsc-motion" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="lsc-motion-a">
@@ -175,19 +175,19 @@
 </div>
 <div class="decision" id="D9" data-decision-id="lsc-roles" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="lsc-roles-a">
 <h3>D9 · Roles that assess</h3>
-  <p class="superseded-note"><strong>Decided.</strong> Option A (lsc-roles-a): decided by the Owner's acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07 (AGT-3955, AGT-4024).</p><p>Which personas assess the installation for the canvas?</p>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (lsc-roles-a): decided by the Owner's acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07 (AGT-3955, AGT-4024).</p><p>Which team members assess the installation for the canvas?</p>
 <label data-option-id="lsc-roles-a"><input type="radio" name="D9"><span><b>A</b> · Operations warden and reliability engineer<span class="rec">Recommended</span></span></label>
 <label data-option-id="lsc-roles-b"><input type="radio" name="D9"><span><b>B</b> · Operations warden only</span></label>
-<label data-option-id="lsc-roles-c"><input type="radio" name="D9"><span><b>C</b> · Every aspect persona</span></label>
+<label data-option-id="lsc-roles-c"><input type="radio" name="D9"><span><b>C</b> · Every aspect team member</span></label>
 <p class="dim">Backup, credentials and escrow belong to the warden; hosts, links and capacity to the reliability engineer; both exist in the catalogue.</p><div data-comment="Note (optional)"></div>
 </div>
 <div class="decision" id="D10" data-decision-id="lsc-cadence" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="lsc-cadence-a">
 <h3>D10 · Refresh cadence</h3>
-  <p class="superseded-note"><strong>Decided.</strong> Option A (lsc-cadence-a): decided by the Owner's acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07 (AGT-3955, AGT-4024).</p><p>When do the personas reassess?</p>
+  <p class="superseded-note"><strong>Decided.</strong> Option A (lsc-cadence-a): decided by the Owner's acceptance of concept AGT-3955 on 2026-11-24; marked decided 2026-12-07 (AGT-3955, AGT-4024).</p><p>When do the team members reassess?</p>
 <label data-option-id="lsc-cadence-a"><input type="radio" name="D10"><span><b>A</b> · On relevant fact changes, coalesced, plus every 12 hours, within budget<span class="rec">Recommended</span></span></label>
 <label data-option-id="lsc-cadence-b"><input type="radio" name="D10"><span><b>B</b> · Every hour</span></label>
 <label data-option-id="lsc-cadence-c"><input type="radio" name="D10"><span><b>C</b> · Only on demand</span></label>
-<p class="dim">Fresh after a change, cheap otherwise: about $0.15 a day for two personas, within their weekly allowances.</p><div data-comment="Note (optional)"></div>
+<p class="dim">Fresh after a change, cheap otherwise: about $0.15 a day for two team members, within their weekly allowances.</p><div data-comment="Note (optional)"></div>
 </div>
 <div class="decision" id="D11" data-decision-id="lsc-composition" data-decision-kind="single" data-decision-status="decided" data-selected-option-id="lsc-composition-b">
 <h3>D11 · How much the model composes</h3>
@@ -195,7 +195,7 @@
 <label data-option-id="lsc-composition-a"><input type="radio" name="D11"><span><b>A</b> · Facts only</span></label>
 <label data-option-id="lsc-composition-b"><input type="radio" name="D11"><span><b>B</b> · Assessment on top of facts: callouts, emphasis, ranking, goals, judgement, layer suggestions<span class="rec">Recommended</span></span></label>
 <label data-option-id="lsc-composition-c"><input type="radio" name="D11"><span><b>C</b> · Model-composed view including grouping, order and default layers</span></label>
-<p class="dim">Keeps facts deterministic and comparable while the persona says what matters and what to do next.</p><div data-comment="Note (optional)"></div>
+<p class="dim">Keeps facts deterministic and comparable while the team member says what matters and what to do next.</p><div data-comment="Note (optional)"></div>
 </div><!--/g-->
 </section>
 
@@ -211,7 +211,7 @@
 <tr><td><b>LSC-5</b> Storage facts and Storage layer</td><td>Volumes, mounts and growth as facts; the Storage layer with pressure and days until full.</td><td>LSC-1</td></tr>
 <tr><td><b>LSC-6</b> Backup layer, escrow attestations and the backup goal</td><td>Backup coverage per data location, escrow attestations, copy links, goal progress, missing backup always visible.</td><td>LSC-1</td></tr>
 <tr><td><b>LSC-7</b> Construction sites and warnings layer</td><td>Every open problem pinned to its node with what it blocks and the next step.</td><td>LSC-1</td></tr>
-<tr><td><b>LSC-8</b> Persona view specifications for the structure canvas</td><td>Persona-authored, schema-validated, cached view specifications drawn on top of the facts.</td><td>LSC-6, LSC-7</td></tr>
+<tr><td><b>LSC-8</b> Team member view specifications for the structure canvas</td><td>TeamMember-authored, schema-validated, cached view specifications drawn on top of the facts.</td><td>LSC-6, LSC-7</td></tr>
 <tr><td><b>LSC-9</b> 2.5D overview mode</td><td>Isometric overview mode on the same engine and data; block height by CPU and by mount size.</td><td>LSC-1, LSC-5</td></tr>
 <tr><td><b>LSC-10</b> Register the live structure canvas Dossier in the Nordstern map and add forward links</td><td>One entry in the Nordstern map and one forward link each in the deployment structure view and Bereitstellung Dossiers; no recorded decision changes.</td><td>none</td></tr>
 </tbody></table></div><!--/g-->

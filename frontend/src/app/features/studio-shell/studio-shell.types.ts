@@ -152,7 +152,7 @@ export interface DeploymentDashboardTab { kind: 'deployment-dashboard'; }
 export interface StructureTab { kind: 'structure'; projectName?: string; }
 export interface TeamTab {
   kind: 'team';
-  personaId: string | null;
+  teamMemberId: string | null;
   workspaceId?: string;
   issueId?: string;
   goalKey?: string;
@@ -195,7 +195,7 @@ export function studioTabKey(tab: StudioTab): string {
     case 'workspace-settings': return 'workspace-settings';
     case 'deployment-dashboard': return 'deployment-dashboard';
     case 'structure': return `structure:${tab.projectName ?? 'workspace'}`;
-    case 'team': return `team:${tab.personaId ?? 'all'}`;
+    case 'team': return `team:${tab.teamMemberId ?? 'all'}`;
     case 'welcome':  return 'welcome';
   }
 }

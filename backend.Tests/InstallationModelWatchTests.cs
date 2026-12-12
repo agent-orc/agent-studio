@@ -1,4 +1,4 @@
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Pipeline;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
@@ -16,16 +16,16 @@ public sealed class InstallationModelWatchTests
         var root = Path.Combine(Path.GetTempPath(), "model-watch-" + Guid.NewGuid().ToString("N"));
         try
         {
-            var descriptor = new PersonaCatalogue().Find("cost-controller")!.Descriptor;
-            var activation = new PersonaActivationV1(descriptor.Id, PersonaSources.Catalogue, PersonaStates.Shadow, 1,
-                descriptor.Revision, PersonaDescriptorDigest.Compute(descriptor), descriptor,
+            var descriptor = new TeamMemberCatalogue().Find("cost-controller")!.Descriptor;
+            var activation = new TeamMemberActivationV1(descriptor.Id, TeamMemberSources.Catalogue, TeamMemberStates.Shadow, 1,
+                descriptor.Revision, TeamMemberDescriptorDigest.Compute(descriptor), descriptor,
                 new(null, null, null), descriptor.Attributes, descriptor.Budget, descriptor.Scope,
                 descriptor.Operations, Now.AddHours(-3), "owner", Now.AddDays(1), null, null, []);
             var end = InstallationModelWatch.WindowEnd(Now);
-            var observation = new ModelWatchObservation(end.AddHours(-6), "partial", "persona", null,
+            var observation = new ModelWatchObservation(end.AddHours(-6), "partial", "team-member", null,
                 new(1, 0, 0, 0, 1, 0, false), [], [], [], [], []);
-            var first = new PersonaSchedulingService(root).RecordModelWatch(activation, end, Now, observation);
-            var reopened = new PersonaSchedulingService(root);
+            var first = new TeamMemberSchedulingService(root).RecordModelWatch(activation, end, Now, observation);
+            var reopened = new TeamMemberSchedulingService(root);
             var retry = reopened.RecordModelWatch(activation, end, Now.AddMinutes(5),
                 observation with { Status = "covered" });
 
@@ -67,10 +67,10 @@ public sealed class InstallationModelWatchTests
     {
         var release = new ModelWatchRelease("codex", "approved-feed", "0.166.0",
             new DateTime(2026, 11, 17, 0, 0, 0, DateTimeKind.Utc), Now, "observed");
-        var previous = new PersonaOccurrenceReceipt("replay-prior", "installation-model-watch", "cost-controller",
-            "cost-controller", "1", Now.AddHours(-6), Now.AddHours(-6), PersonaOccurrenceStates.Completed, null, [], null)
+        var previous = new TeamMemberOccurrenceReceipt("replay-prior", "installation-model-watch", "cost-controller",
+            "cost-controller", "1", Now.AddHours(-6), Now.AddHours(-6), TeamMemberOccurrenceStates.Completed, null, [], null)
         {
-            ModelWatch = new(Now.AddHours(-12), "partial", "persona", null, new(1, 1, 0, 0, 0, 0, true),
+            ModelWatch = new(Now.AddHours(-12), "partial", "team-member", null, new(1, 1, 0, 0, 0, 0, true),
                 [release with { Version = "0.165.0" }], [], [], [], []),
         };
         var olderRoute = new SelectionRoute("codex", "gpt-6-sol", "medium");

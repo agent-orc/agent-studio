@@ -689,7 +689,7 @@ export const COMMANDS = {
 
   'magazine publish': {
     summary: 'Publish or refresh a magazine article from a Markdown file with front matter.',
-    spec: { scope: 'string', slug: 'string', persona: 'string' },
+    spec: { scope: 'string', slug: 'string', teamMember: 'string' },
     async run(ctx, positionals, options) {
       const [file] = positionals;
       if (!file) throw usage('missing-argument', 'Name the article file, for example digest.md.');
@@ -703,7 +703,7 @@ export const COMMANDS = {
       if (!fields.title) throw usage('front-matter-invalid', 'The front matter needs a title.');
       if (!ARTICLE_KINDS.includes(fields.kind)) throw usage('front-matter-invalid', `The kind is ${ARTICLE_KINDS.join(', ')}.`);
       const article = { title: fields.title, summary: fields.summary ?? '', kind: fields.kind, body,
-        persona: options.persona ?? fields.persona ?? null, sources: (fields.sources ?? []).map(parseSource) };
+        teamMember: options.teamMember ?? fields.teamMember ?? null, sources: (fields.sources ?? []).map(parseSource) };
 
       // Read the current revision first and send it, so one call refreshes the
       // article; a writer that came in between makes Studio answer 409.

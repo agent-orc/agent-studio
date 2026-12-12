@@ -7,7 +7,7 @@ using AgentStudio.Host;
 using AgentStudio.Operator;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Infrastructure.Persistence;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Pipeline;
 using AgentStudio.Registry;
 using AgentStudio.Runner;
@@ -187,7 +187,7 @@ public sealed partial class OperatorAdmissionTests
             revocation = Task.Run(() =>
             {
                 if (change == "revoked") f.Security.RevokeStandingGrant(grant.Grant, new("fixture revocation"), f.Owner.User.Id);
-                else f.Personas.StopAll(f.Scope.Workspace, f.Owner);
+                else f.TeamMembers.StopAll(f.Scope.Workspace, f.Owner);
             });
             await Task.Delay(300);
             Assert.False(revocation.IsCompleted);
@@ -384,7 +384,7 @@ public sealed partial class OperatorAdmissionTests
                 f.Security.RevokeStandingGrant(grant.Grant, new("fixture revocation"), f.Owner.User.Id);
                 break;
             case "stop-all":
-                f.Personas.StopAll(f.Scope.Workspace, f.Owner);
+                f.TeamMembers.StopAll(f.Scope.Workspace, f.Owner);
                 break;
             case "disabled":
                 f.Reviews.Disable(f.Scope, f.Artifact, new("fixture disable"), f.Owner);
@@ -505,10 +505,10 @@ public sealed partial class OperatorAdmissionTests
             Owner = Security.AuthenticateSession(login.SessionToken)!;
             _secret = Security.BeginTotpEnrollment(Owner);
             Security.ConfirmTotpEnrollment(Owner, Totp());
-            Personas = new PersonaActivationStore(Path.Combine(_root, "personas"), new PersonaCatalogue(), Security,
+            TeamMembers = new TeamMemberActivationStore(Path.Combine(_root, "team-members"), new TeamMemberCatalogue(), Security,
                 id => id == Scope.Workspace ? id : null, Clock);
             Coordination = new OperatorCoordinationStore(_config, Clock);
-            _authority = new OperatorFamilyAuthority(Security, Personas);
+            _authority = new OperatorFamilyAuthority(Security, TeamMembers);
             _gateway = AiOperatorDecisionGateway.ForTestHost(_config);
             _cases = new OperatorAdmissionCases(Coordination, _gateway);
             Restart();
@@ -520,7 +520,7 @@ public sealed partial class OperatorAdmissionTests
         internal OperatorRequestActor Actor => new(TimelineActors.Human(Owner.User.Id), null);
         internal OperatorFamilyScope Scope { get; }
         internal TaskInfo Card { get; }
-        internal PersonaActivationStore Personas { get; }
+        internal TeamMemberActivationStore TeamMembers { get; }
         internal OperatorCoordinationStore Coordination { get; }
         internal OperatorAdmissionJournal Journal { get; private set; } = null!;
         internal OperatorFamilyReviewService Reviews { get; private set; } = null!;
@@ -574,8 +574,8 @@ public sealed partial class OperatorAdmissionTests
         internal void ActivateAfterObservation()
         {
             Clock.Advance(TimeSpan.FromDays(7));
-            Personas.Activate(Scope.Workspace, FleetOperatorPolicy.RoleId,
-                new PersonaActivateRequest(Scope: new(Projects: [Scope.Project], Hosts: [Host])), StepUp());
+            TeamMembers.Activate(Scope.Workspace, FleetOperatorPolicy.RoleId,
+                new TeamMemberActivateRequest(Scope: new(Projects: [Scope.Project], Hosts: [Host])), StepUp());
             Clock.Advance(TimeSpan.FromDays(1));
             LogIn();
             Assert.NotNull(Coordination.Acquire(Card.TaskKey, Actor.Id, owner: true));

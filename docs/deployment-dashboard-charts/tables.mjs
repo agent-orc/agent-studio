@@ -49,7 +49,7 @@ export function tables({ dir }) {
     ['DOM', 'No element per card outside a virtualised list', metrics ? `${P.domElements} elements in the whole view with 2,000 runs and 5,000 cards; ${P.cardRows} row elements in the list of ${P.cardsInList.toLocaleString('en-GB')} cards` : 'pending'],
     ['Requests', 'At most one a view; one aggregate for all', 'Prototype: one aggregate function feeds every view. Product: <code>GET /api/deploy/dashboard</code> plus the paged card list, instead of 1 + N requests today'],
     ['Animation', 'Off above a data threshold and with <code>prefers-reduced-motion</code>', metrics ? `Motion is ${P.motionLarge} on the large set (threshold 1,000 runs), ${P.motionSmall} on the installation set, ${P.motionReduced} with reduced motion; the 3D view drew ${P.idleFrames3d} frames in ${P.idleSeconds} idle seconds` : 'pending'],
-    ['Assessments', 'Within each persona\'s weekly allowance', 'About 6,200 tokens an assessment; see <a href="assessments.html#cost">Cost and freshness</a>'],
+    ['Assessments', 'Within each team member\'s weekly allowance', 'About 6,200 tokens an assessment; see <a href="assessments.html#cost">Cost and freshness</a>'],
   ];
   const cap = () => (manifest ? `<time datetime="${manifest.capturedAt.slice(0, 10)}">${longDate(manifest.capturedAt)}</time>` : 'pending');
   const asOf = extra => `<span class="figure-as-of"><span>Captured ${cap()} from this Dossier's prototype (<code>prototype.html</code>, commit base ${manifest ? manifest.commit.slice(0, 9) : ''}) by <code>capture.mjs</code>, headless Chromium, ${extra}. Data: the seeded synthetic set of <code>src/data.js</code>, not a product state.</span></span>`;

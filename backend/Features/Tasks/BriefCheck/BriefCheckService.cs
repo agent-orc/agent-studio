@@ -353,7 +353,7 @@ public sealed class BriefCheckService(
         if (record?.Status == BriefCheckStatuses.Released && record.ActorAction == "disagree"
             && record.Actor == actor && record.ActorReason == reason && record.Hash == hash)
             return MoveReleased(current, record, actor, DisagreeDetail, "Owner disagreed with the Card steward.");
-        var instance = record?.Findings.Select(finding => finding.PersonaInstanceId).OfType<string>().FirstOrDefault();
+        var instance = record?.Findings.Select(finding => finding.TeamMemberInstanceId).OfType<string>().FirstOrDefault();
         if (steward is null || record?.Status != BriefCheckStatuses.Findings || instance is null || record.Hash != hash)
             return DisagreementConflict("The current brief has no open Card steward objection.");
 

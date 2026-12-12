@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Persona decision authority | Dossier</title>
+  <title>Team member decision authority | Dossier</title>
   <style data-article-template="v3">
     /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
        verbatim; add page-specific CSS in a second <style> block after it.
@@ -549,9 +549,9 @@
 </head>
 <body>
 <header class="doc-band" id="top">
-  <h1>Active personas can resolve routine holds where work stops.</h1>
-  <p class="lede">Give an active persona the authority to decide within its grant. For a sensitive choice, start a blind second opinion alongside the first decision and use a third persona if they disagree. An installation lead settles delegated cross-workspace cases and the Owner retains reserved decisions.</p>
-  <p class="meta"><span><b>As of</b> <time datetime="2026-12-09">9 December 2026</time></span><span><b>Sources</b> AGT-4911, E10–E15, task timelines and operator journal</span><span><a href="../index.html">Global Personas</a></span></p>
+  <h1>Active team members can resolve routine holds where work stops.</h1>
+  <p class="lede">Give an active team member the authority to decide within its grant. For a sensitive choice, start a blind second opinion alongside the first decision and use a third team member if they disagree. An installation lead settles delegated cross-workspace cases and the Owner retains reserved decisions.</p>
+  <p class="meta"><span><b>As of</b> <time datetime="2026-12-09">9 December 2026</time></span><span><b>Sources</b> AGT-4911, E10–E15, task timelines and operator journal</span><span><a href="../index.html">Global Team members</a></span></p>
   <ul class="figures" aria-label="Key figures from readable task timelines">
     <li class="figure"><b>107</b><span>Brief-check finding verdicts</span></li>
     <li class="figure"><b>100</b><span>Brief-check release events</span></li>
@@ -581,8 +581,8 @@
 
   <section id="recommendation" data-concept-section="recommendation" data-document-section="recommendation">
     <h2>Recommendation</h2>
-    <p>Adopt B. The local persona already has the project rules and evidence to resolve a wording hold. Reserve the higher levels for wider effects and disagreements. Start with one project’s brief-check dispositions and measure the time cards wait for a decision.</p>
-    <p>An <strong>Agent role</strong> is a versioned template. A persona is an instance at exactly one place (project, workspace or installation) with a log, decisions, notes and goals. The role and the Owner’s grant define which typed actions an active instance may request. Shadow instances produce observations. Project rules and Owner decisions are versioned project data under the decision of 6 December. The platform supplies generic admission, routing, transition and audit mechanisms. <a href="../boundary-inventory/index.html">Project data boundary</a></p>
+    <p>Adopt B. The local team member already has the project rules and evidence to resolve a wording hold. Reserve the higher levels for wider effects and disagreements. Start with one project’s brief-check dispositions and measure the time cards wait for a decision.</p>
+    <p>An <strong>Agent role</strong> is a versioned template. A team member is an instance at exactly one place (project, workspace or installation) with a log, decisions, notes and goals. The role and the Owner’s grant define which typed actions an active instance may request. Shadow instances produce observations. Project rules and Owner decisions are versioned project data under the decision of 6 December. The platform supplies generic admission, routing, transition and audit mechanisms. <a href="../boundary-inventory/index.html">Project data boundary</a></p>
 
     <h3 id="fixed-decisions">Fixed Owner decisions</h3>
     <table>
@@ -590,10 +590,10 @@
       <thead><tr><th scope="col">ID</th><th scope="col">Decision</th></tr></thead>
       <tbody>
         <tr><th scope="row" class="id">E10</th><td data-label="Decision">The role classifies each of its decisions at decision time as sensitive or non-sensitive. There is no fixed list.</td></tr>
-        <tr><th scope="row" class="id">E11</th><td data-label="Decision">Second opinions come from an instance of the distinct Second opinion role at each place. The persona uses a different perspective. A different model family is optional.</td></tr>
-        <tr><th scope="row" class="id">E12</th><td data-label="Decision">The first decision and the second opinion run in parallel. The second persona works blind to the first verdict. Compare the verdicts afterwards.</td></tr>
-        <tr><th scope="row" class="id">E13</th><td data-label="Decision">A third persona decides disagreements.</td></tr>
-        <tr><th scope="row" class="id">E14</th><td data-label="Decision">The role declares the relation types. Each persona fills those relations with named instances or goals.</td></tr>
+        <tr><th scope="row" class="id">E11</th><td data-label="Decision">Second opinions come from an instance of the distinct Second opinion role at each place. The team member uses a different perspective. A different model family is optional.</td></tr>
+        <tr><th scope="row" class="id">E12</th><td data-label="Decision">The first decision and the second opinion run in parallel. The second team member works blind to the first verdict. Compare the verdicts afterwards.</td></tr>
+        <tr><th scope="row" class="id">E13</th><td data-label="Decision">A third team member decides disagreements.</td></tr>
+        <tr><th scope="row" class="id">E14</th><td data-label="Decision">The role declares the relation types. Each team member fills those relations with named instances or goals.</td></tr>
         <tr><th scope="row" class="id">E15</th><td data-label="Decision">Checks have no fixed time budget. A model or transport failure is the only basis for a check to fail open.</td></tr>
       </tbody>
     </table>
@@ -681,12 +681,12 @@
           <td data-label="File or endpoint"><code>POST /api/tasks/{jobId}/human-review/accept</code><br><code>POST /api/operator/attention/{project}/cards/{cardKey}/accept</code></td>
           <td data-label="14-day evidence" class="num evidence-count">822 Human Review → Completed moves, actor split unavailable<br>206 distinct review-ready keys in retained feed</td>
           <td data-label="Effect of a wrong decision">Acceptance can close a card on the wrong delivery or treat a decision still due as answered.</td>
-          <td data-label="Proposed authority"><span class="authority c1">Solo</span> Project acceptance persona with a dedicated normal-acceptance grant and verified green current evidence, where the route permits it. Owner retains concept decisions, final owner sign-off and every T2 acceptance.</td></tr>
+          <td data-label="Proposed authority"><span class="authority c1">Solo</span> Project acceptance team member with a dedicated normal-acceptance grant and verified green current evidence, where the route permits it. Owner retains concept decisions, final owner sign-off and every T2 acceptance.</td></tr>
         <tr><td class="id">H07</td><th scope="row">Completion override or delivery from an older brief</th>
           <td data-label="File or endpoint"><code>POST /api/operator/attention/{project}/cards/{cardKey}/accept-with-reason</code><br><code>POST /api/tasks/{jobId}/older-brief-delivery/decision</code></td>
           <td data-label="14-day evidence" class="num evidence-count">60 content-override receipts<br>5 older-brief offers</td>
           <td data-label="Effect of a wrong decision">The wrong delivery can become canonical or mask missing evidence.</td>
-          <td data-label="Proposed authority"><span class="authority c2">Owner</span> Decide scope changes and acceptance without required evidence using existing approval floors. Persona supplies proof and options.</td></tr>
+          <td data-label="Proposed authority"><span class="authority c2">Owner</span> Decide scope changes and acceptance without required evidence using existing approval floors. Team member supplies proof and options.</td></tr>
         <tr><td class="id">H08</td><th scope="row">Integration replay, blocked publication and conflict hold</th>
           <td data-label="File or endpoint"><code>POST /api/tasks/{jobId}/integration/retry</code><br><a href="../../../backend/Features/Integration/IntegrationConflictRecovery.cs"><code>IntegrationConflictRecovery.cs</code></a></td>
           <td data-label="14-day evidence" class="num evidence-count">22 integration-push-blocked lane entries<br>7 conflict-owner release events<br>journal 86 records 4 refused retry cases. No total of manual retries.</td>
@@ -701,7 +701,7 @@
           <td data-label="File or endpoint"><code>POST /api/projects/{project}/develop-check/lift-environment-stop</code><br><a href="../../../backend/Features/Gates/TestQuarantine/TestQuarantineEndpoints.cs"><code>TestQuarantineEndpoints.cs</code></a></td>
           <td data-label="14-day evidence" class="num evidence-count">24 distinct red-incident fact keys in retained feed<br>1 envelope incident documented on 6 December</td>
           <td data-label="Effect of a wrong decision">A false environment classification can reopen a red line or hide a real failing suite.</td>
-          <td data-label="Proposed authority"><span class="authority c2">Owner</span> Lift a develop stop, approve quarantine policy, or choose revert, fix forward or strict after an incident. A persona can request an allowed fresh measurement.</td></tr>
+          <td data-label="Proposed authority"><span class="authority c2">Owner</span> Lift a develop stop, approve quarantine policy, or choose revert, fix forward or strict after an incident. A team member can request an allowed fresh measurement.</td></tr>
         <tr><td class="id">H11</td><th scope="row">Revoke or stop a live run; requeue or archive its card</th>
           <td data-label="File or endpoint"><code>POST /api/tasks/{jobId}/move (runIntent=revoke)</code><br><code>POST /api/tasks/{jobId}/stop</code></td>
           <td data-label="14-day evidence" class="num evidence-count">2 remote-stop timeline requests<br>at least 1 reported revoke (AGT-4871, journal 249)</td>
@@ -711,7 +711,7 @@
           <td data-label="File or endpoint"><code>POST /api/tasks/{jobId}/decision</code><br><code>POST /api/projects/{project}/dossiers/{id}/decisions</code><br><code>POST /api/auth/iam/operator-approvals/decide</code></td>
           <td data-label="14-day evidence" class="num evidence-count">1 distinct pending-approval fact key in retained feed<br>separate decision-card and Dossier totals unavailable</td>
           <td data-label="Effect of a wrong decision">The system can adopt a policy the Owner never chose or misrecord delegated approval.</td>
-          <td data-label="Proposed authority"><span class="authority c2">Owner</span> Decide policy, Dossiers and reserved approvals. Persona supplies alternatives and evidence.</td></tr>
+          <td data-label="Proposed authority"><span class="authority c2">Owner</span> Decide policy, Dossiers and reserved approvals. Team member supplies alternatives and evidence.</td></tr>
         <tr><td class="id">H13</td><th scope="row">Deploy, production approval, rollback and preflight exception</th>
           <td data-label="File or endpoint"><code>POST /api/operator/deploy/plan</code><br><code>POST /api/projects/{projectName}/deploy/deployments/{deploymentId}/approve</code><br><a href="../../../backend/Features/Deploy/DeployEndpoints.cs"><code>DeployEndpoints.cs</code></a></td>
           <td data-label="14-day evidence" class="num evidence-count">6 numbered deploy starts explicitly logged (72, 73, 75–78)<br>approval count unavailable</td>
@@ -721,12 +721,12 @@
           <td data-label="File or endpoint"><code>POST /api/clients/{id}/drain</code><br><code>POST /api/clients/{id}/resume</code><br><code>POST /api/auth/runner-enrollment-requests/{id}/approve</code></td>
           <td data-label="14-day evidence" class="num evidence-count">1 unreachable gate-host key in retained feed<br>AGT-4900 covers an operator admission repair on 9 December</td>
           <td data-label="Effect of a wrong decision">Restart can interrupt active runs. Wrong enrollment opens the trust boundary.</td>
-          <td data-label="Proposed authority"><span class="authority c1">Solo</span> Installation operations persona for a verified quiet host in a standing maintenance grant. Broader degradation usually warrants a second opinion. Owner decides enrollment, credentials and host-security configuration.</td></tr>
+          <td data-label="Proposed authority"><span class="authority c1">Solo</span> Installation operations team member for a verified quiet host in a standing maintenance grant. Broader degradation usually warrants a second opinion. Owner decides enrollment, credentials and host-security configuration.</td></tr>
         <tr><td class="id">H15</td><th scope="row">Route changes for a card, step or default</th>
           <td data-label="File or endpoint"><code>PUT /api/tasks/{key}/route</code><br><code>POST /api/projects/{projectName}/step-routes</code><br><code>POST /api/projects/{project}/operator-admission/route-change/requests/{id}/apply</code></td>
           <td data-label="14-day evidence" class="num evidence-count">At least 1 logged intervention (Owner-approved route adjustment, journal 112)</td>
           <td data-label="Effect of a wrong decision">A weaker route breaks review floors or a stronger route drains a shared quota.</td>
-          <td data-label="Proposed authority"><span class="authority c1">Solo</span> Lowest granted persona can change a reversible, idle card preference within the approved route envelope. Shared or long-lived changes usually warrant a second opinion. Owner retains floors, global policy and confirmation-required changes.</td></tr>
+          <td data-label="Proposed authority"><span class="authority c1">Solo</span> Lowest granted team member can change a reversible, idle card preference within the approved route envelope. Shared or long-lived changes usually warrant a second opinion. Owner retains floors, global policy and confirmation-required changes.</td></tr>
         <tr><td class="id">H16</td><th scope="row">Quota wait, provider fallback, cap or allowance</th>
           <td data-label="File or endpoint"><code>POST /api/cli/quota/changes</code><br><a href="../../../backend/Features/Quota/WorkspaceQuotaEndpoints.cs"><code>WorkspaceQuotaEndpoints.cs</code></a></td>
           <td data-label="14-day evidence" class="num evidence-count">247 distinct quota-exhausted keys in retained feed<br>manual override count unavailable</td>
@@ -736,14 +736,14 @@
           <td data-label="File or endpoint"><a href="../../../backend/Features/Security/Iam/StandingGrantEndpoints.cs"><code>StandingGrantEndpoints.cs</code></a><br><a href="../../../backend/Features/Security/AccessSecurityEndpoints.cs"><code>AccessSecurityEndpoints.cs</code></a><br><code>POST /api/auth/iam/operator-approvals/decide</code></td>
           <td data-label="14-day evidence" class="num evidence-count">—</td>
           <td data-label="Effect of a wrong decision">Unapproved credentials or a widened grant expose workspaces and allow unauthorized effects.</td>
-          <td data-label="Proposed authority"><span class="authority c2">Owner</span> Activation, grant and access changes, secrets and security remedies that require Owner authority. A persona can document a finding and recommend containment.</td></tr>
+          <td data-label="Proposed authority"><span class="authority c2">Owner</span> Activation, grant and access changes, secrets and security remedies that require Owner authority. A team member can document a finding and recommend containment.</td></tr>
         <tr><td class="id">H18</td><th scope="row">Recovery breaker and retained environment incidents</th>
           <td data-label="File or endpoint"><a href="../../../backend/Features/Operator/Admission/OperatorAdmissionEndpoints.cs"><code>OperatorAdmissionEndpoints.cs</code></a><br><a href="../../../backend/Features/Tasks/TaskReviewRetryEndpoints.cs"><code>TaskReviewRetryEndpoints.cs</code></a></td>
           <td data-label="14-day evidence" class="num evidence-count">9 integration gate environment parks<br>18 recorded environment retries, actor split unavailable</td>
           <td data-label="Effect of a wrong decision">Premature recovery can send many cards back into a broken environment.</td>
           <td data-label="Proposed authority"><span class="authority c7">Second opinion candidate</span> Lead evaluates a granted shared recovery on evidence from a clean probe. Owner retains changes to the enabled recovery policy and decisions that close an Owner-controlled breaker.</td></tr>
-        <tr><td class="id">H19</td><th scope="row">Persona proposals, priority and goal decisions</th>
-          <td data-label="File or endpoint"><code>POST /api/workspaces/{id}/personas/{personaId}/operations/{operationId}</code><br><a href="../../../backend/Features/Personas/PersonaManagerEndpoints.cs"><code>PersonaManagerEndpoints.cs</code></a></td>
+        <tr><td class="id">H19</td><th scope="row">Team member proposals, priority and goal decisions</th>
+          <td data-label="File or endpoint"><code>POST /api/workspaces/{id}/team-members/{teamMemberId}/operations/{operationId}</code><br><a href="../../../backend/Features/TeamMembers/TeamMemberManagerEndpoints.cs"><code>TeamMemberManagerEndpoints.cs</code></a></td>
           <td data-label="14-day evidence" class="num evidence-count">—</td>
           <td data-label="Effect of a wrong decision">A weak proposal jumps the queue or a local priority displaces an Owner goal.</td>
           <td data-label="Proposed authority"><span class="authority c1">Solo</span> Chief of staff can order, promote or move proposals within PT-D6. Owner decides goals, changes priority floors and approves any authority outside existing grants.</td></tr>
@@ -753,21 +753,21 @@
     <ul class="prose-list">
       <li>GitHub protected branches can require review by someone other than the latest pusher, and stale approvals can be dismissed when the diff changes. Here the approval likewise binds to the version reviewed. <a href="https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches">GitHub protected branches</a></li>
       <li>NIST separates duties (AC-5) and asks for documented review and approval of controlled changes (CM-3). Studio can apply that accountability with named principals and receipts for any sensitive action. <a href="https://doi.org/10.6028/NIST.SP.800-53r5">NIST SP 800-53 Rev. 5</a></li>
-      <li>Anthropic describes an evaluator with explicit criteria in its evaluator-optimizer pattern. Studio borrows the independent criteria and uses blind parallel verdicts under E12, with a third persona under E13. <a href="https://www.anthropic.com/research/building-effective-agents">Building effective agents</a></li>
+      <li>Anthropic describes an evaluator with explicit criteria in its evaluator-optimizer pattern. Studio borrows the independent criteria and uses blind parallel verdicts under E12, with a third team member under E13. <a href="https://www.anthropic.com/research/building-effective-agents">Building effective agents</a></li>
     </ul>
   </section>
 
   <section id="hierarchy">
     <h2>Hierarchy</h2>
-    <p>Use the lowest active level with an applicable grant. A reporting relation provides an address for escalation. The recipient’s own grant determines what that recipient can decide. Each level can ask a distinct Second opinion persona at its place, subject to that persona’s evidence access.</p>
+    <p>Use the lowest active level with an applicable grant. A reporting relation provides an address for escalation. The recipient’s own grant determines what that recipient can decide. Each level can ask a distinct Second opinion team member at its place, subject to that team member’s evidence access.</p>
     <table>
       <caption>Proposed levels and rights</caption>
       <thead><tr><th scope="col">Level</th><th scope="col">Position</th><th scope="col">Decisions</th><th scope="col">Escalation</th></tr></thead>
       <tbody>
         <tr><th scope="row">Project</th><td data-label="Position">Card steward and other project specialists</td><td data-label="Decisions">Dispose of their own class of hold within the project grant. A project may name a decision lead when several specialists share a queue.</td><td data-label="Escalation">Use a named, separately granted project lead if present. Send broader decisions to the workspace lead.</td></tr>
         <tr><th scope="row">Workspace</th><td data-label="Position">Chief of staff with a separate decision lead grant. Budget steward holds the budget domain alongside it.</td><td data-label="Decisions">Chief of staff coordinates delegated cross-project decisions. Budget steward decides its bounded allocation and pause actions. Their PT-D6 T1 grants keep their existing limits, attention checks and undo. New authority comes from a distinct operation grant.</td><td data-label="Escalation">Use installation lead for impacts across workspaces. Send budget cases to the Budget steward where its grant applies.</td></tr>
-        <tr><th scope="row">Installation</th><td data-label="Position">Installation Decision Lead, the top persona</td><td data-label="Decisions">May decide solo when it classifies a granted choice as non-sensitive, for example which workspace handles recovery or when a read-only fleet preflight runs. May authorize cross-workspace action and settle delegated disagreements within a named grant. For its own sensitive matters, use the installation Second opinion and an independently granted deputy as third persona.</td><td data-label="Escalation">Route reserved matters to the Owner. Send a disagreement involving the lead’s own verdict to the deputy or another pre-bound impartial installation adjudicator.</td></tr>
-        <tr><th scope="row">Owner</th><td data-label="Position">Human authority above the persona hierarchy</td><td data-label="Decisions">Sets policy, activates personas, issues and withdraws grants, and owns T2, owner decisions and irreversible or ungranted commitments. Holds the final override right and uses the existing approvals.</td><td data-label="Escalation">Receives reserved actions for decision and delegated actions for audit and override.</td></tr>
+        <tr><th scope="row">Installation</th><td data-label="Position">Installation Decision Lead, the top team member</td><td data-label="Decisions">May decide solo when it classifies a granted choice as non-sensitive, for example which workspace handles recovery or when a read-only fleet preflight runs. May authorize cross-workspace action and settle delegated disagreements within a named grant. For its own sensitive matters, use the installation Second opinion and an independently granted deputy as third team member.</td><td data-label="Escalation">Route reserved matters to the Owner. Send a disagreement involving the lead’s own verdict to the deputy or another pre-bound impartial installation adjudicator.</td></tr>
+        <tr><th scope="row">Owner</th><td data-label="Position">Human authority above the team member hierarchy</td><td data-label="Decisions">Sets policy, activates team members, issues and withdraws grants, and owns T2, owner decisions and irreversible or ungranted commitments. Holds the final override right and uses the existing approvals.</td><td data-label="Escalation">Receives reserved actions for decision and delegated actions for audit and override.</td></tr>
       </tbody>
     </table>
     <p><strong>Hard limits.</strong> Neither rank nor agreement creates a capability. Owner instructions, project scope, budget ceilings, actor permissions and required checks remain binding. Treat an action that contradicts an Owner decision as a request to change that decision. Production promotion and blocker overrides, credential or access changes, permanent exemptions, history rewrite, destructive deletion and raising hard caps use the Owner path. This preserves <a href="../../persona-team/index.html#managers">PT-D6 manager bounds</a> and the platform’s <a href="../../operations/setup/studio-op.md">approval levels</a>.</p>
@@ -778,43 +778,43 @@
     <ol class="prose-list">
       <li><b>Admit the decision.</b> At the hold, pin the target, operation, revision or delivery SHA, named sources and current grant. An Owner-reserved request goes directly to the Owner with evidence and the existing approval requirement. A wider delegated request goes to its named escalation relation. An Owner must staff an authorized reviewer and distinct adjudicator before enabling a sensitive-capable delegation.</li>
       <li><b>Classify on the facts.</b> The accountable role records whether the action can be undone before downstream use, affects another project or an external system, conflicts with a named Owner decision, incurs material cost in its grant, or touches security, access or credentials. Include uncertainty about impact, reversibility or evidence. The decision journal records the classification and reasons per occurrence. A wording waiver and a change of security scope can arrive via the same hold and require different treatment.</li>
-      <li><b>Run the appropriate path.</b> A non-sensitive request takes one persona decision. For a sensitive request, emit the classification before the verdict and immediately start the related Second opinion persona while the first persona evaluates the merits. Both inspect the same pinned facts independently. The second sees the neutral question and evidence, with the first reasoning and verdict sealed until both evaluations finish.</li>
-      <li><b>Compare and settle.</b> Matching approvals for the same action, scope and conditions proceed to admission. Matching denials retain the hold and return the concrete next action. A difference in disposition, permitted action or material conditions goes once to the designated third persona, who records the final disposition with reasons. Apply an approval through the existing mutation once and only after checking the grant, revision, attention and current hard guards. A stale input creates a new decision on the changed facts.</li>
+      <li><b>Run the appropriate path.</b> A non-sensitive request takes one team member decision. For a sensitive request, emit the classification before the verdict and immediately start the related Second opinion team member while the first team member evaluates the merits. Both inspect the same pinned facts independently. The second sees the neutral question and evidence, with the first reasoning and verdict sealed until both evaluations finish.</li>
+      <li><b>Compare and settle.</b> Matching approvals for the same action, scope and conditions proceed to admission. Matching denials retain the hold and return the concrete next action. A difference in disposition, permitted action or material conditions goes once to the designated third team member, who records the final disposition with reasons. Apply an approval through the existing mutation once and only after checking the grant, revision, attention and current hard guards. A stale input creates a new decision on the changed facts.</li>
       <li><b>Handle check failures.</b> A proven model or transport error makes that check unavailable and records the error, participants and evidence pointer. Continue past the unavailable check under E15 where an existing grant and valid disposition or existing admission defaults permit it. Preserve any completed denial and every independent gate and approval. With no valid authorization for a mutation, the check can fail open while the mutation remains unavailable. Pending work, elapsed time, capacity wait, a missing relation, disagreement and an adverse verdict never count as a check failure.</li>
     </ol>
-    <p>Start on the hold event or the next eligible worker claim. Reuse the pinned evidence in both branches, schedule them concurrently and release work as soon as the valid decision is applied. Measure wait to effect, branch duration, disagreement rate, unavailable checks and Owner overrides. A delayed branch stays pending with its cause and age available to operators. The current brief-check service has a five-minute call timeout and a ten-minute Ready pickup hold. The follow-up must keep those legacy expiry conditions from releasing a pending persona decision. <a href="../../system/contracts/brief-check.md">Current brief-check contract</a></p>
+    <p>Start on the hold event or the next eligible worker claim. Reuse the pinned evidence in both branches, schedule them concurrently and release work as soon as the valid decision is applied. Measure wait to effect, branch duration, disagreement rate, unavailable checks and Owner overrides. A delayed branch stays pending with its cause and age available to operators. The current brief-check service has a five-minute call timeout and a ten-minute Ready pickup hold. The follow-up must keep those legacy expiry conditions from releasing a pending team member decision. <a href="../../system/contracts/brief-check.md">Current brief-check contract</a></p>
     <p><strong>Worked example.</strong> On an edited summary like AGT-4900, the Card steward reads the current brief hash, finding and cited checklist. Within a one-card grant it can record that the new text answers the finding and approve release. For a release that might waive a material project constraint, the steward and the project Second opinion evaluate that same choice in parallel. A disagreement goes to the bound project lead or authorized workspace lead, which may approve a narrower release, retain the hold or ask for a revised brief. A proposal to change an Owner decision uses the Owner path.</p>
   </section>
 
   <section id="relations">
     <h2>Relations</h2>
-    <p>Declare relation names, allowed target role and place, direction and required cardinality in the versioned Agent role descriptor. Each persona instance binds named target identities or a goal. Validate bindings against active state, compatible scope and a usable grant before starting a delegated occurrence. Record the role and relation versions on the receipt.</p>
+    <p>Declare relation names, allowed target role and place, direction and required cardinality in the versioned Agent role descriptor. Each team member instance binds named target identities or a goal. Validate bindings against active state, compatible scope and a usable grant before starting a delegated occurrence. Record the role and relation versions on the receipt.</p>
     <table>
       <caption>Relations and effects</caption>
       <thead><tr><th scope="col">Relation</th><th scope="col">Binding and use</th></tr></thead>
       <tbody>
-        <tr><th scope="row">Second opinion for</th><td data-label="Binding and use">The same-place Second opinion persona binds to the roles it covers. Each first decision-maker resolves its reciprocal relation to one eligible instance for the decision.</td></tr>
-        <tr><th scope="row">Escalates to</th><td data-label="Binding and use">Binds to a granted lead for a wider decision or a third persona for a disagreement. Record the purpose. Validate that escalation can terminate and that no participant can settle its own split.</td></tr>
+        <tr><th scope="row">Second opinion for</th><td data-label="Binding and use">The same-place Second opinion team member binds to the roles it covers. Each first decision-maker resolves its reciprocal relation to one eligible instance for the decision.</td></tr>
+        <tr><th scope="row">Escalates to</th><td data-label="Binding and use">Binds to a granted lead for a wider decision or a third team member for a disagreement. Record the purpose. Validate that escalation can terminate and that no participant can settle its own split.</td></tr>
         <tr><th scope="row">Peer review</th><td data-label="Binding and use">A specialist peer can review evidence quality or the handling of closed cases. Its observations can improve a future role charter. The Second opinion role owns the binding opinion during a sensitive decision.</td></tr>
-        <tr><th scope="row">Reports to · Hands off to · Owns goal</th><td data-label="Binding and use">Send decision summaries to a lead, send follow-up work to the persona responsible for it, and connect an occurrence to its Owner-set goal. An explicit grant authorizes any resulting action.</td></tr>
+        <tr><th scope="row">Reports to · Hands off to · Owns goal</th><td data-label="Binding and use">Send decision summaries to a lead, send follow-up work to the team member responsible for it, and connect an occurrence to its Owner-set goal. An explicit grant authorizes any resulting action.</td></tr>
       </tbody>
     </table>
-    <p>The opinion request carries a common decision ID, action target, allowed outcomes, scope and revision, source IDs, and a redacted evidence snapshot. The Second opinion persona uses its own charter and grounds, for example downstream impact and enforceability alongside the steward’s concern for authoring intent. A shared model family is acceptable. Keep separate sessions and exclude first-verdict traces and notes from reviewer context until comparison.</p>
-    <p>Each persona’s <strong>decisions</strong> layer records its own authored disposition, evidence references, version and reason under the shared ID. Append the comparison and final receipt to both histories, with each participant’s identity and the admitted action or refusal. On a split, the third persona receives both sealed verdicts after comparison, checks the cited grounds and writes a reasoned adjudication in its own decision layer and as a linked outcome for both earlier personas. It must choose an allowed disposition. A missing adjudicator leaves the existing disagreement pending until a distinct, authorized persona takes it.</p>
+    <p>The opinion request carries a common decision ID, action target, allowed outcomes, scope and revision, source IDs, and a redacted evidence snapshot. The Second opinion team member uses its own charter and grounds, for example downstream impact and enforceability alongside the steward’s concern for authoring intent. A shared model family is acceptable. Keep separate sessions and exclude first-verdict traces and notes from reviewer context until comparison.</p>
+    <p>Each team member’s <strong>decisions</strong> layer records its own authored disposition, evidence references, version and reason under the shared ID. Append the comparison and final receipt to both histories, with each participant’s identity and the admitted action or refusal. On a split, the third team member receives both sealed verdicts after comparison, checks the cited grounds and writes a reasoned adjudication in its own decision layer and as a linked outcome for both earlier team members. It must choose an allowed disposition. A missing adjudicator leaves the existing disagreement pending until a distinct, authorized team member takes it.</p>
   </section>
 
   <section id="owner-view">
     <h2>Owner view</h2>
-    <p>Extend the decision receipt view with an after-the-fact history for each place. The Owner can filter by project, persona, action, result and sensitivity and drill from a card or persona to the decision ID. Show the sources and revision, classification, sealed opinions after comparison, any adjudication, timing, effective grant and effect. Include the installation lead’s solo and reviewed actions. Send reserved and unresolved operational items to the existing attention route. <a href="../../operations/operator-api.md#decide-one-delivery-from-needs-you">Current delivery receipts</a></p>
+    <p>Extend the decision receipt view with an after-the-fact history for each place. The Owner can filter by project, team member, action, result and sensitivity and drill from a card or team member to the decision ID. Show the sources and revision, classification, sealed opinions after comparison, any adjudication, timing, effective grant and effect. Include the installation lead’s solo and reviewed actions. Send reserved and unresolved operational items to the existing attention route. <a href="../../operations/operator-api.md#decide-one-delivery-from-needs-you">Current delivery receipts</a></p>
     <p>The Owner can supersede a pending disposition or undo an applied one with a reason, using the current revision, authorization and any required step-up. Reuse the PT-D6 24-hour undo for manager actions. If the effect has already been consumed or exact undo is unavailable, show its current state and submit the authorized compensating action, such as a new hold, rollback or corrective card. Append an Owner receipt linked to the original and invalidate any outstanding approval for the superseded revision. Owner suspension stops new actions under the affected grant.</p>
-    <p>Send the override receipt to the acting persona and to the Second opinion or adjudicator if the correction concerns its grounds. In the next notes batch, the relevant persona writes a single <code>lesson</code> with the corrected judgment, source receipt, date and expiry. Deduplicate by override and persona and apply the three-note budget per run. The Owner can edit or delete the lesson. Such a note guides future interpretation. A change to a binding project rule follows its own project-data decision and review.</p>
+    <p>Send the override receipt to the acting team member and to the Second opinion or adjudicator if the correction concerns its grounds. In the next notes batch, the relevant team member writes a single <code>lesson</code> with the corrected judgment, source receipt, date and expiry. Deduplicate by override and team member and apply the three-note budget per run. The Owner can edit or delete the lesson. Such a note guides future interpretation. A change to a binding project rule follows its own project-data decision and review.</p>
   </section>
 
   <section id="open-decisions" data-concept-section="open-decisions" data-document-section="open-decisions">
     <h2>Open decisions</h2>
     <ol class="decision-list">
-      <li class="decision" id="d1" data-decision-id="D1" data-decision-kind="single" data-decision-label="Top persona" data-decision-status="open">
-        <h3>D1 · Top persona</h3>
+      <li class="decision" id="d1" data-decision-id="D1" data-decision-kind="single" data-decision-label="Top team member" data-decision-status="open">
+        <h3>D1 · Top team member</h3>
         <p data-decision-question>Which position holds installation-wide delegated authority?</p>
         <ul>
             <li data-option-id="A" data-option-label="Appoint a dedicated Installation Decision Lead with a separate deputy." data-recommended="true">Appoint a dedicated Installation Decision Lead with a separate deputy.</li>
@@ -833,7 +833,7 @@
       </li>
       <li class="decision" id="d3" data-decision-id="D3" data-decision-kind="single" data-decision-label="Adjudicator binding" data-decision-status="open">
         <h3>D3 · Adjudicator binding</h3>
-        <p data-decision-question>How should a disagreement reach the third persona?</p>
+        <p data-decision-question>How should a disagreement reach the third team member?</p>
         <ul>
             <li data-option-id="A" data-option-label="Bind a primary adjudicator and an independent alternate for each delegated scope." data-recommended="true">Bind a primary adjudicator and an independent alternate for each delegated scope.</li>
             <li data-option-id="B" data-option-label="Choose an eligible independent adjudicator from a same-scope pool at dispatch using its versioned policy.">Choose an eligible independent adjudicator from a same-scope pool at dispatch using its versioned policy.</li>
@@ -842,9 +842,9 @@
       </li>
       <li class="decision" id="d4" data-decision-id="D4" data-decision-kind="single" data-decision-label="Owner history and override" data-decision-status="open">
         <h3>D4 · Owner history and override</h3>
-        <p data-decision-question>Where should the Owner act on a completed or pending persona decision?</p>
+        <p data-decision-question>Where should the Owner act on a completed or pending team member decision?</p>
         <ul>
-            <li data-option-id="A" data-option-label="Extend decision receipts and existing attention, card and persona histories with a linked override." data-recommended="true">Extend decision receipts and existing attention, card and persona histories with a linked override.</li>
+            <li data-option-id="A" data-option-label="Extend decision receipts and existing attention, card and team member histories with a linked override." data-recommended="true">Extend decision receipts and existing attention, card and team member histories with a linked override.</li>
             <li data-option-id="B" data-option-label="Create a separate installation decision ledger view with its own search and override controls.">Create a separate installation decision ledger view with its own search and override controls.</li>
         </ul>
         <p><b>Recommendation A.</b> An existing receipt can preserve scope, revision and attribution through undo, compensation and lesson creation.</p>
@@ -875,9 +875,9 @@
     <p>These drafts are in delivery order for creation after the Owner’s decision. A separate rollout checkpoint verifies that the platform is deployed on every host that will read the new project data before the project-data card runs. Owner activation remains a separate action.</p>
     <ol class="slices">
       <li id="authority-relations">
-        <h3>Persona decision relations and grants</h3>
+        <h3>Team member decision relations and grants</h3>
         <p class="dim">Card to be created · <code>authority-relations</code> · Earlier slices none</p>
-        <p>Add typed decision relations and scoped grants to the persona registry. Named bindings let the platform verify independence and reach the lowest authorized persona. This slice supplies admission and reads optional project rules with safe defaults. The decision coordinator uses those bindings in the next slice.</p>
+        <p>Add typed decision relations and scoped grants to the team member registry. Named bindings let the platform verify independence and reach the lowest authorized team member. This slice supplies admission and reads optional project rules with safe defaults. The decision coordinator uses those bindings in the next slice.</p>
         <p><b>Acceptance</b></p>
         <ul>
             <li>Tests reject cyclic escalation, self-review, out-of-scope targets, cross-place second opinions where same-place coverage is required, and grants that exceed the catalogue.</li>
@@ -885,30 +885,30 @@
         </ul>
       </li>
       <li id="authority-cycle">
-        <h3>Parallel persona verdicts and adjudication</h3>
+        <h3>Parallel team member verdicts and adjudication</h3>
         <p class="dim">Card to be created · <code>authority-cycle</code> · Earlier slices authority-relations</p>
-        <p>Implement the decision cycle and its durable receipts. The first and second persona can reason concurrently, and a split reaches a distinct third persona. The coordinator uses scoped grants and the orchestration decision library. The brief-check adapter connects this generic cycle to its first hold.</p>
+        <p>Implement the decision cycle and its durable receipts. The first and second team member can reason concurrently, and a split reaches a distinct third team member. The coordinator uses scoped grants and the orchestration decision library. The brief-check adapter connects this generic cycle to its first hold.</p>
         <p><b>Acceptance</b></p>
         <ul>
             <li>A concurrency test starts the blind second opinion before the first verdict and proves its input excludes that verdict.</li>
-            <li>Tests cover solo approval, agreement, split including a top-persona case, error, slow healthy check, stale revision, grant withdrawal and idempotent replay.</li>
+            <li>Tests cover solo approval, agreement, split including a top-team-member case, error, slow healthy check, stale revision, grant withdrawal and idempotent replay.</li>
             <li>Run TransitionDecisionBoundaryTests and MonolithDecisionBoundaryTests via the agent-check wrapper.</li>
         </ul>
       </li>
       <li id="authority-owner">
         <h3>Owner decision history and lessons</h3>
         <p class="dim">Card to be created · <code>authority-owner</code> · Earlier slices authority-cycle</p>
-        <p>Expose linked persona decision receipts, Owner overrides and lesson notes. The Owner can inspect action and evidence after the fact and correct a disposition. The action uses existing authorization, revision checks and the notes batch. The pilot uses this record to compare dispositions and effects.</p>
+        <p>Expose linked team member decision receipts, Owner overrides and lesson notes. The Owner can inspect action and evidence after the fact and correct a disposition. The action uses existing authorization, revision checks and the notes batch. The pilot uses this record to compare dispositions and effects.</p>
         <p><b>Acceptance</b></p>
         <ul>
-            <li>Trace an installation lead solo decision, a reviewed decision and its adjudication from a card or persona to the same decision receipt.</li>
-            <li>Tests cover Owner undo, stale override, compensation and exactly one lesson per override and affected persona across retry.</li>
+            <li>Trace an installation lead solo decision, a reviewed decision and its adjudication from a card or team member to the same decision receipt.</li>
+            <li>Tests cover Owner undo, stale override, compensation and exactly one lesson per override and affected team member across retry.</li>
         </ul>
       </li>
       <li id="authority-brief-check">
         <h3>Brief-check decision pilot adapter</h3>
         <p class="dim">Card to be created · <code>authority-brief-check</code> · Earlier slices authority-cycle</p>
-        <p>Connect the brief-check finding hold to a revision-bound persona disposition. Edited summaries can be released under a narrow grant once the current facts support it. Keep permanent skip, Owner exceptions and independent checks under their existing authority. The deployment checkpoint verifies the adapter before any project declares it.</p>
+        <p>Connect the brief-check finding hold to a revision-bound team member disposition. Edited summaries can be released under a narrow grant once the current facts support it. Keep permanent skip, Owner exceptions and independent checks under their existing authority. The deployment checkpoint verifies the adapter before any project declares it.</p>
         <p><b>Acceptance</b></p>
         <ul>
             <li>Replay AGT-4900-like and AGT-4901-like summaries and show a decision can release each current revision without allowing a stale release.</li>
@@ -916,9 +916,9 @@
         </ul>
       </li>
       <li id="authority-rollout">
-        <h3>Verify deployment of persona decision readers</h3>
+        <h3>Verify deployment of team member decision readers</h3>
         <p class="dim">Card to be created · <code>authority-rollout</code> · Earlier slices authority-owner, authority-brief-check</p>
-        <p>Record deployment proof for the persona decision platform and brief-check adapter. Every host that reads project data must understand the optional declaration before it is introduced. Use the existing installation rollout and approval procedure. The project-data card depends on the verified rollout receipt.</p>
+        <p>Record deployment proof for the team member decision platform and brief-check adapter. Every host that reads project data must understand the optional declaration before it is introduced. Use the existing installation rollout and approval procedure. The project-data card depends on the verified rollout receipt.</p>
         <p><b>Acceptance</b></p>
         <ul>
             <li>The rollout receipt names every eligible reader, deployed version and successful compatibility probe.</li>

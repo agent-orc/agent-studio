@@ -80,15 +80,15 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.DeployBlockerOverride, OperatorTier.T2 },
         { OperatorOperationIds.PostMergeStopLift, OperatorTier.T2 },
         { OperatorOperationIds.CardObject, OperatorTier.T1 },
-        { OperatorOperationIds.PersonaChangeRequest, OperatorTier.T2 },
-        { OperatorOperationIds.PersonaItemPublish, OperatorTier.T1 },
-        { OperatorOperationIds.PersonaReportPublish, OperatorTier.T1 },
-        { OperatorOperationIds.PersonaProposalDraft, OperatorTier.T1 },
-        { OperatorOperationIds.PersonaDecisionRequest, OperatorTier.T1 },
-        { OperatorOperationIds.PersonaProposalAccept, OperatorTier.T1 },
-        { OperatorOperationIds.PersonaImportanceAdjust, OperatorTier.T1 },
-        { OperatorOperationIds.PersonaBudgetRebalance, OperatorTier.T1 },
-        { OperatorOperationIds.PersonaPause, OperatorTier.T1 },
+        { OperatorOperationIds.TeamMemberChangeRequest, OperatorTier.T2 },
+        { OperatorOperationIds.TeamMemberItemPublish, OperatorTier.T1 },
+        { OperatorOperationIds.TeamMemberReportPublish, OperatorTier.T1 },
+        { OperatorOperationIds.TeamMemberProposalDraft, OperatorTier.T1 },
+        { OperatorOperationIds.TeamMemberDecisionRequest, OperatorTier.T1 },
+        { OperatorOperationIds.TeamMemberProposalAccept, OperatorTier.T1 },
+        { OperatorOperationIds.TeamMemberImportanceAdjust, OperatorTier.T1 },
+        { OperatorOperationIds.TeamMemberBudgetRebalance, OperatorTier.T1 },
+        { OperatorOperationIds.TeamMemberPause, OperatorTier.T1 },
     };
 
     [Fact]
@@ -247,7 +247,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         var familyRequests = OperatorFamilyCatalog.Families.Select(family => family.OperationId).ToHashSet(StringComparer.Ordinal);
         foreach (var operation in OperatorOperationCatalog.Operations.Where(operation => operation.Tier == OperatorTier.T1))
             Assert.True(routed.Contains(operation.Id) || typed.Contains(operation.Id) || familyRequests.Contains(operation.Id)
-                || OperatorOperationCatalog.ScopedPersonaOperations.Contains(operation.Id), $"T1 '{operation.Id}' has no route or typed operation.");
+                || OperatorOperationCatalog.ScopedTeamMemberOperations.Contains(operation.Id), $"T1 '{operation.Id}' has no route or typed operation.");
     }
 
     /// <summary>

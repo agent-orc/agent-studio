@@ -2,7 +2,7 @@
 
 Everything agents read is one family, **Instructions** (Owner decision E17,
 07.12.2026): runtime prompts and their overrides, skills, agent docs and
-persona charters. Each instruction has one owner persona, a history from Git
+team member charters. Each instruction has one owner team member, a history from Git
 with the release that first contained each change, and its own view in the
 Studio. Instructions do not go on the document board. AGT-4787 built the
 catalogue; this page is its contract.
@@ -16,7 +16,7 @@ catalogue; this page is its contract.
 | `prompt` override, project | `prompt-override:project:<project>:<step>` | `pipelineSteps[<step>].prompt` in the project settings |
 | `skill` | `skill:<path>` | `.agents/skills/*/SKILL.md` and `docs/system/cli/skills/*.md` (README indexes excluded) |
 | `agent-doc` | `agent-doc:<path>` | The files the Agent Docs rail lists (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.github/copilot-instructions.md`, scoped `AGENTS.md`), by the same `ProjectSteeringDocsService` rule |
-| `charter` | `charter:<persona id>` | `backend/Policies/personas/<id>.persona.json` (embedded catalogue) |
+| `charter` | `charter:<team member id>` | `backend/Policies/team-members/<id>.team-member.json` (embedded catalogue) |
 
 Paths are repository-relative with forward slashes. The repository is the
 product source checkout (`DriftRepoRootLocator`), or `Instructions:RepositoryRoot`
@@ -31,11 +31,11 @@ skills and agent docs need the checkout.
 - Skills, agent docs and charters take their owner from
   `backend/Policies/instructions/instruction-owners.v1.json`: an entry in
   `owners` keyed by instruction id, else the type default in `defaults`. The
-  charter default `self` means the persona the charter belongs to.
+  charter default `self` means the team member the charter belongs to.
 - An application-wide override records its own owner in its sidecar when
   `PUT /api/admin/prompts/{name}` carries `owner`; without one it keeps the
   owner of the prompt it overrides. A project override always keeps that owner.
-- Every owner is a persona id of the built-in catalogue; an unknown owner on
+- Every owner is a team member id of the built-in catalogue; an unknown owner on
   `PUT /api/admin/prompts/{name}` answers `400`. `InstructionCatalogTests` checks
   the shipped companions and the owner map.
 
@@ -76,10 +76,10 @@ All routes are reads with the `workspace.operate` permission of
 - `GET /api/admin/instructions/detail?id=<id>` returns `{ item, content,
   contentTruncated, history, historyStatus }`; `400` without `id`, `404` for an
   unknown id. Content is capped at 256 KiB.
-- `GET /api/admin/instructions/personas/{personaId}` returns `{ personaId,
-  title, owned, reads, history }`; `404` for a persona outside the built-in
-  catalogue. `reads` lists the persona's charter and the runtime prompts of a
-  persona research card (runner fresh start, read-only and research mode
+- `GET /api/admin/instructions/team-members/{teamMemberId}` returns `{ teamMemberId,
+  title, owned, reads, history }`; `404` for a team member outside the built-in
+  catalogue. `reads` lists the team member's charter and the runtime prompts of a
+  team member research card (runner fresh start, read-only and research mode
   framing, summary protocol), each with a reason.
 
 `productState` is the [product state](product-state.md) entry of the item's
@@ -109,18 +109,18 @@ a Studio source project.
 - A prompt row opens the prompt detail, which shows owner and release history
   above the existing editor. Other rows open a read-only detail with owner,
   release history and content.
-- The persona page lists the instructions a persona owns and the ones its runs
+- The team member page lists the instructions a team member owns and the ones its runs
   read in its Charter tab, each with its product state badge, until the
-  AGT-4778 persona panel takes the section over.
+  AGT-4778 team member panel takes the section over.
 
 ## Ownership and verification
 
 - `backend/Features/Instructions/` owns the catalogue, the owner map loader,
   the history producer and the routes.
 - `frontend/src/app/features/orchestrator/components/instruction-*` and
-  `features/persona-team/persona-instructions/` render the views.
+  `features/team-member-team/team-member-instructions/` render the views.
 - `InstructionCatalogTests` covers all four types, owner resolution, overrides,
-  the persona link, release naming on a real repository, and the routes under
+  the team member link, release naming on a real repository, and the routes under
   the strict Git read guard. `e2e/project/instructions-catalogue.spec.ts`
   takes the screenshots of the owner filter, a prompt's release history and a
-  persona's instructions in both themes.
+  team member's instructions in both themes.

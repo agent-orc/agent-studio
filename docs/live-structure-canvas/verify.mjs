@@ -143,15 +143,15 @@ try {
       const box = await page.locator('#lsc-canvas').boundingBox();
       await page.mouse.click(box.x + pt[0], box.y + pt[1]);
       if (!(await page.evaluate(() => LSC.state.selectedId))) fail('click selects a node');
-      // Assessment: personas, provenance, fallback.
-      await page.locator('[data-control="persona"] button[data-value="operations-warden"]').click();
+      // Assessment: team members, provenance, fallback.
+      await page.locator('[data-control="team-member"] button[data-value="operations-warden"]').click();
       const prov = await page.locator('.lsc-prov').innerText();
       if (!/Assessed .* revision .* confidence/.test(prov)) fail('provenance ' + prov);
       if (!(await page.locator('.lsc-goal').innerText()).includes('1 of 6')) fail('backup goal 1 of 6');
       await page.locator('[data-action="invalid-spec"]').evaluate(b => b.click());
       if (!(await page.locator('.lsc-reject').isVisible())) fail('invalid specification falls back');
       if (await page.evaluate(() => LSC.state.spec) !== null) fail('no specification drawn after rejection');
-      await page.locator('[data-control="persona"] button[data-value="facts"]').click();
+      await page.locator('[data-control="team-member"] button[data-value="facts"]').click();
       if (/\bnull\b|undefined|\[object/.test(await page.locator('.lsc-side').innerText())) fail('a panel prints null, undefined or an object');
       // Missing backup stays marked with the Backup layer off.
       const marked = await page.locator('#lsc-o-c-api > button').textContent();

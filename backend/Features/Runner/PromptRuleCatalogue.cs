@@ -69,7 +69,7 @@ internal sealed class PromptRuleCatalogue
     }
 
     /// <summary>
-    /// Rules for a prompt that is not a task launch, such as a persona run or a
+    /// Rules for a prompt that is not a task launch, such as a team member run or a
     /// one-shot drafter, matched by the author role it declares.
     /// </summary>
     internal Selection SelectRole(string role, string? repositoryRoot) =>

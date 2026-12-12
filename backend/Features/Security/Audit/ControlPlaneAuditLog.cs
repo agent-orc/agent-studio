@@ -74,7 +74,7 @@ public sealed class ControlPlaneAuditLog
         {
             if (!string.IsNullOrWhiteSpace(actor) && actor != op.Actor
                 && !AgentStudio.Shared.TimelineActors.IsHuman(actor) && !AgentStudio.Shared.TimelineActors.IsOperatorAgent(actor)
-                && !AgentStudio.Shared.TimelineActors.IsPersona(actor))
+                && !AgentStudio.Shared.TimelineActors.IsTeamMember(actor))
                 reported = actor;
             actor = op.Actor;
             session = op.SessionId;

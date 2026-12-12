@@ -48,7 +48,7 @@ A `board` query parameter selects the board on either Documents overview
 route. Use `board=1` for the default board, or percent-encode an inner query.
 Its keys are `q` for title or key, `check=1` for Only check, and `rows=kind`
 for one row per kind. Repeat `kind`, `area`, `facet`, or `owner` for
-multiple selections. Use kind, tag, and persona ids. `none` selects documents
+multiple selections. Use kind, tag, and team member ids. `none` selects documents
 without a kind or owner in the respective group. The board and the list can
 carry their query parameters together, joined by `&`. Without `board`,
 Documents opens the list with its existing `dossier` query or session state.

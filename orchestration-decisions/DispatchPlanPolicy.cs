@@ -1,10 +1,10 @@
 namespace AgentStudio.OrchestrationDecisions;
 
 /// <summary>
-/// DS-3 (Dossier docs/dispatcher-personas, DS-D1 B, DS-D2 B, DS-D3 B): the
+/// DS-3 (Dossier docs/dispatcher-team-members, DS-D1 B, DS-D2 B, DS-D3 B): the
 /// pure dispatch plan of one dispatcher strategy for one project. The host
 /// collects <see cref="DispatchFacts"/>, calls <see cref="Plan"/> for the live
-/// persona and every shadow persona on the same facts, and applies only the
+/// team member and every shadow team member on the same facts, and applies only the
 /// live plan. The plan orders Ready, holds, adds own dependency edges, sets
 /// exclusive marks and decides Admit or Serialize for every free slot.
 ///
@@ -37,7 +37,7 @@ public static class DispatchPlanPolicy
         var definition = DispatchStrategies.Find(strategy.Id)
             ?? throw new ArgumentException($"unknown dispatch strategy '{strategy.Id}'", nameof(strategy));
         var rules = new Rules(definition, strategy, facts);
-        var persona = string.IsNullOrWhiteSpace(facts.Persona) ? definition.Persona : facts.Persona.Trim();
+        var teamMember = string.IsNullOrWhiteSpace(facts.TeamMember) ? definition.TeamMember : facts.TeamMember.Trim();
 
         var ordered = facts.Ready.OrderBy(card => card, Comparer<DispatchReadyCard>.Create(CompareOrder)).ToList();
         var marks = ExclusiveMarks(ordered, facts, rules);
@@ -47,7 +47,7 @@ public static class DispatchPlanPolicy
         var satisfied = (facts.SatisfiedDependencies ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var retained = (facts.ActiveDependencies ?? []).Where(edge => subjects.ContainsKey(edge.CardKey)
             && !satisfied.Contains(edge.DependsOn)).ToArray();
-        var edges = Chains(ordered, subjects, rules, persona, retained);
+        var edges = Chains(ordered, subjects, rules, teamMember, retained);
         var chained = edges.Select(edge => edge.CardKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var order = ordered.Select((card, index) => new DispatchOrderEntry(index + 1, card.Key, card.PriorityClass,
@@ -70,7 +70,7 @@ public static class DispatchPlanPolicy
             slots.Add(DecideSlot(slot, pickupEligible, admitted, comparison, rules));
 
         var (holds, releases) = Holds(facts, eligible, admitted, comparison, rules);
-        return new DispatchPlan(facts.Project, definition.Id, strategy.Revision, persona,
+        return new DispatchPlan(facts.Project, definition.Id, strategy.Revision, teamMember,
             order, holds, releases, edges, marks, slots);
     }
 
@@ -221,7 +221,7 @@ public static class DispatchPlanPolicy
     /// edge; an existing edge or a cycle with existing edges skips the edge.
     /// </summary>
     private static IReadOnlyList<DispatchDependencyEdge> Chains(IReadOnlyList<DispatchReadyCard> ordered,
-        IReadOnlyDictionary<string, Subject> subjects, Rules rules, string persona, IReadOnlyList<DispatchDependencyEdge> retained)
+        IReadOnlyDictionary<string, Subject> subjects, Rules rules, string teamMember, IReadOnlyList<DispatchDependencyEdge> retained)
     {
         var edges = retained.ToList();
         var graph = ordered.ToDictionary(card => card.Key,
@@ -247,7 +247,7 @@ public static class DispatchPlanPolicy
                 if (before is null || graph[card.Key].Contains(before.Key) || Reaches(graph, before.Key, card.Key))
                     continue;
                 graph[card.Key].Add(before.Key);
-                edges.Add(new DispatchDependencyEdge(card.Key, before.Key, "dispatch:" + persona, code));
+                edges.Add(new DispatchDependencyEdge(card.Key, before.Key, "dispatch:" + teamMember, code));
             }
         }
         return edges;

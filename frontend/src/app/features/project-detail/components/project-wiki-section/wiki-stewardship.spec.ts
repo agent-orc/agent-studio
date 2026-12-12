@@ -114,7 +114,7 @@ describe('wiki stewardship filters (AGT-4786)', () => {
     expect(options.states.find(option => option.value === 'live')?.count).toBe(1);
   });
 
-  it('names an unknown persona by its id in words', () => {
+  it('names an unknown team member by its id in words', () => {
     expect(wikiOwnerLabel(steward(null, 'release-scout'))).toBe('Release scout');
     expect(wikiOwnerLabel(steward(null, 'quality-lead', 'Quality lead'))).toBe('Quality lead');
     expect(wikiOwnerLabel(null)).toBeNull();

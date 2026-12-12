@@ -20,8 +20,8 @@ public sealed class AppendOnlyRegistryMergeTests : IDisposable
     [InlineData("security-overview", true)]
     [InlineData("operator-agent", false)]
     [InlineData("operator-agent", true)]
-    [InlineData("global-personas", false)]
-    [InlineData("global-personas", true)]
+    [InlineData("global-team-members", false)]
+    [InlineData("global-team-members", true)]
     public void Concurrent_entries_merge_through_the_individual_mechanical_stage(string feature, bool atStart)
     {
         var (rule, original) = Seed(feature);
@@ -95,7 +95,7 @@ public sealed class AppendOnlyRegistryMergeTests : IDisposable
     [InlineData("drive-to-conclusion")]
     [InlineData("security-overview")]
     [InlineData("operator-agent")]
-    [InlineData("global-personas")]
+    [InlineData("global-team-members")]
     public void Registration_has_unique_ordered_markers(string feature)
     {
         var root = CSharpSourceScanner.RepoRoot();
@@ -130,7 +130,7 @@ public sealed class AppendOnlyRegistryMergeTests : IDisposable
     private static string Entry(string feature, string side) => feature switch
     {
         "drive-to-conclusion" => $"<tr id=\"fixture-{side}\"><td>{side}</td></tr>\n",
-        "global-personas" => $"      <li data-implementation-entry=\"\" data-task-key=\"fixture-{side}\">{side}</li>\n",
+        "global-team-members" => $"      <li data-implementation-entry=\"\" data-task-key=\"fixture-{side}\">{side}</li>\n",
         _ => $"\n## Fixture {side}\n\n{side} paragraph.\n\n",
     };
 

@@ -21,7 +21,7 @@ archive-inclusive task models. It omits board test fixtures.
 | `focus` | A `nodes[].id` from any graph result for this project. With no focus, the endpoint chooses the most recently updated Document, then falls back to a Goal or Card. |
 | `depth` | Ring count from 1 to 3, default 2. |
 | `budget` | Maximum number of returned nodes, including focus and overflow groups. Range 1 to 120, default 120. |
-| `types` | Comma-separated set of `outcome`, `guardrail`, `document`, `decision`, `card`, `persona`, `report`. Omit for all. |
+| `types` | Comma-separated set of `outcome`, `guardrail`, `document`, `decision`, `card`, `teamMember`, `report`. Omit for all. |
 | `kind`, `area`, `owner` | A value from `facets.kinds`, `facets.areas`, or `facets.owners` respectively. A Decision or Card can inherit the Document's kind, owner and areas. |
 | `state` | An ID from `facets.states`, scoped to `document:`, `card:` or `goal:`. Other node types remain eligible. |
 | `from`, `until` | Inclusive UTC activity dates in `YYYY-MM-DD` format. A Document uses its update date, a Goal its latest history entry and a Card its latest activity. A Decision or planned Card uses its Document date. |
@@ -62,7 +62,7 @@ only. A synthetic `group` node carries `hiddenCards` and a nullable
 links thin. A budget hint appears when the response cannot show all matches
 within the budget. A focus with no relations keeps its own empty state.
 
-Document and Goal owners and contributors use persona IDs. The graph reads
+Document and Goal owners and contributors use team member IDs. The graph reads
 Outcome continuations, the goals a Dossier serves, embedded decisions,
 superseding reviews, and card membership and decision provenance. A
 promoted implementation entry and its task share one card node. A pending
@@ -74,16 +74,16 @@ entries including promoted cards. Document nodes also carry `openDecisions`
 and `assumedDecisions` independently of the visible node budget. Promoted
 planned cards can carry their original entry key in `plannedKey`. Planned entries and their promoted cards carry `planGroup`
 from the linked decision or section. Goals may include `rank` and `health`.
-The graph reads card dependencies, recent persona-attributed card creation,
-document revision receipts, and assumed decisions on a persona's Documents.
+The graph reads card dependencies, recent team-member-attributed card creation,
+document revision receipts, and assumed decisions on a team member's Documents.
 An embedded decision can name criteria with an optional `goalCriteria` array
 of project goal keys in its descriptor entry. Unknown goal keys are ignored.
-In the networked profile, published persona reports require workspace-wide
+In the networked profile, published team member reports require workspace-wide
 `workspace.read` in addition to the endpoint's project permission. They are
 available in the local profile and omitted in public demo. Explicit project
 goal measurements connect reports to Goals and to Documents serving those
 Goals.
-The latest published report per persona has a direct relation to that persona.
+The latest published report per team member has a direct relation to that team member.
 
 With `lineage=true`, `lineage` lists steps from the oldest known ancestor
 to the focus. Each step contains a `node` and the unselected parents of that
@@ -96,12 +96,12 @@ Dossier when present. A missing parent ends the chain at the last known
 object.
 
 Lineage and Related appear on Document, embedded Decision, Planned card,
-Card, and focused Goal views. Persona views show project-scoped Related
+Card, and focused Goal views. Team member views show project-scoped Related
 groups. Empty groups stay hidden. The group links open the graph centred
 on the page object with that relation selected. Embedded item links use
 `#/projects/{project}/workbenches/{id}/items/{encoded-focus}`. A report
-link opens the persona's Reports section using
-`#/workspace/team/{persona}?workspace={workspace}&report={report-id}`.
+link opens the team member's Reports section using
+`#/workspace/team/{team member}?workspace={workspace}&report={report-id}`.
 
 `metric.name` identifies the requested value. Tokens and USD list price use
 the known per-card groups in the model-call ledger's latest 30 days

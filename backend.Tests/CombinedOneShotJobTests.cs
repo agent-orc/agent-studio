@@ -50,7 +50,7 @@ public sealed class CombinedOneShotJobTests : IDisposable
                     ["Security:Profile"] = "local",
                     ["ReviewDecisionOrchestrator:Enabled"] = "false",
                     ["TaskServer:BaseUrl"] = string.Empty,
-                    ["InstallationPersonas:ModelCallLedgerUrl"] = relay ? "http://task-server" : string.Empty,
+                    ["InstallationTeamMembers:ModelCallLedgerUrl"] = relay ? "http://task-server" : string.Empty,
                 }));
         });
         using var http = factory.CreateClient();

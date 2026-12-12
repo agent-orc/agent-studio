@@ -4,7 +4,7 @@
  * Needs you, Operations) shows the same name and the same alias.
  */
 
-export type IdentityKind = 'human' | 'service-account' | 'persona' | 'unknown';
+export type IdentityKind = 'human' | 'service-account' | 'team-member' | 'unknown';
 
 export interface IdentityDisplay {
   kind: IdentityKind;
@@ -22,19 +22,19 @@ export interface IdentityDisplay {
 const KIND_ICON: Readonly<Record<IdentityKind, string>> = {
   human: '👤',
   'service-account': '🔑',
-  persona: '🎭',
+  'team-member': '🎭',
   unknown: '👤',
 };
 const KIND_LABEL: Readonly<Record<IdentityKind, string>> = {
   human: 'Person',
   'service-account': 'Service account',
-  persona: 'Persona',
+  'team-member': 'Team member',
   unknown: 'Identity',
 };
 const KIND_SHORT: Readonly<Record<IdentityKind, string>> = {
   human: 'user',
   'service-account': 'sa',
-  persona: 'persona',
+  'team-member': 'team-member',
   unknown: 'id',
 };
 
@@ -42,7 +42,8 @@ const KIND_SHORT: Readonly<Record<IdentityKind, string>> = {
 export function identityKindOf(id: string | null | undefined, hint?: string | null): IdentityKind {
   const value = (id ?? '').toLowerCase();
   if (value.startsWith('service-account:') || value.startsWith('sa_') || hint === 'service-account') return 'service-account';
-  if (value.startsWith('persona:') || hint === 'persona') return 'persona';
+  if (value.startsWith('team-member:') || value.startsWith('persona:')
+    || hint === 'team-member' || hint === 'persona') return 'team-member';
   if (value.startsWith('user:') || value.startsWith('human:') || hint === 'human') return 'human';
   return 'unknown';
 }

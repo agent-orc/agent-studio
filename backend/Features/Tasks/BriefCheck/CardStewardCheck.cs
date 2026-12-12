@@ -1,19 +1,19 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Registry;
 using AgentStudio.Runner;
 using AgentStudio.Security;
 
 namespace AgentStudio.Tasks;
 
-/// <summary>The project Persona's read-only check, woken only by the Ready brief check.</summary>
+/// <summary>The project Team member's read-only check, woken only by the Ready brief check.</summary>
 public sealed class CardStewardCheck(
     ProjectRegistry projects,
-    PersonaActivationStore activations,
-    PersonaNotesService notes,
-    PersonaItemStore items,
-    PersonaSchedulingService scheduling,
+    TeamMemberActivationStore activations,
+    TeamMemberNotesService notes,
+    TeamMemberItemStore items,
+    TeamMemberSchedulingService scheduling,
     TaskScannerService scanner,
     AccessSecurityStore security,
     BriefCheckRunner runner,
@@ -48,15 +48,15 @@ public sealed class CardStewardCheck(
                 return [];
 
             var activation = activations.Instances(project.WorkspaceId).FirstOrDefault(candidate =>
-                candidate.Place == new PersonaPlace(PersonaPlaces.Project, project.Id) && Eligible(candidate)
-                && PersonaGroundsPolicy.AllowsProject(candidate, project.Id, input.Project));
+                candidate.Place == new TeamMemberPlace(TeamMemberPlaces.Project, project.Id) && Eligible(candidate)
+                && TeamMemberGroundsPolicy.AllowsProject(candidate, project.Id, input.Project));
             if (activation is null) return [];
             if (!_slots.Wait(0, ct))
             {
                 logger.LogWarning("Card steward unavailable for {Card}: one-shot capacity exhausted", input.CardKey);
                 return [];
             }
-            try { return await CheckPersonaAsync(input, project, activation, ct).ConfigureAwait(false); }
+            try { return await CheckTeamMemberAsync(input, project, activation, ct).ConfigureAwait(false); }
             finally { _slots.Release(); }
         }
         catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
@@ -71,25 +71,25 @@ public sealed class CardStewardCheck(
         }
     }
 
-    private async Task<IReadOnlyList<BriefCheckFinding>> CheckPersonaAsync(BriefCheckInput input, ProjectRecord project,
-        PersonaActivationV1 activation, CancellationToken ct)
+    private async Task<IReadOnlyList<BriefCheckFinding>> CheckTeamMemberAsync(BriefCheckInput input, ProjectRecord project,
+        TeamMemberActivationV1 activation, CancellationToken ct)
     {
         var scope = project.WorkspaceId;
         var instance = activation.InstanceId!;
         var now = clock.GetUtcNow().UtcDateTime;
-        var noteRows = notes.IsAvailable(activation) && PersonaGroundsPolicy.PathAllowed(activation,
-            PersonaNotesMarkdown.PathFor(activation.Handle!)) ? notes.Read(activation) : [];
-        var (groundNotes, _) = PersonaGroundsPolicy.NoteGrounds(noteRows, [CardStewardRole.Area],
+        var noteRows = notes.IsAvailable(activation) && TeamMemberGroundsPolicy.PathAllowed(activation,
+            TeamMemberNotesMarkdown.PathFor(activation.Handle!)) ? notes.Read(activation) : [];
+        var (groundNotes, _) = TeamMemberGroundsPolicy.NoteGrounds(noteRows, [CardStewardRole.Area],
             DateOnly.FromDateTime(now), GroundsBudget, Json);
-        var (groundDecisions, _) = PersonaGroundsPolicy.DecisionGrounds(items.List(scope)
-            .Where(item => item.InstanceId == instance && PersonaDecisionV1.Includes(item))
-            .Select(PersonaDecisionV1.FromItem).Where(row => row.OwnerDecision is not null), GroundsBudget, Json);
+        var (groundDecisions, _) = TeamMemberGroundsPolicy.DecisionGrounds(items.List(scope)
+            .Where(item => item.InstanceId == instance && TeamMemberDecisionV1.Includes(item))
+            .Select(TeamMemberDecisionV1.FromItem).Where(row => row.OwnerDecision is not null), GroundsBudget, Json);
         var entry = scanner.GetWatchPaths().FirstOrDefault(candidate =>
             WatchPathComparison.PathsEqual(candidate.Path, project.StorageLocation));
         var root = ProjectRepoResolver.Resolve(project, entry);
         var rules = PromptRuleCatalogue.Default.ProjectRules(root ?? "",
             string.IsNullOrWhiteSpace(input.CliType) ? CliTypes.Codex : input.CliType,
-            TaskModes.Normalize(input.Mode), path => PersonaGroundsPolicy.PathAllowed(activation, path));
+            TaskModes.Normalize(input.Mode), path => TeamMemberGroundsPolicy.PathAllowed(activation, path));
 
         var memory = (groundNotes ?? []).Select(row => row.Note).ToArray();
         var sources = memory.Select(note => note.Id).Concat((groundDecisions ?? []).Select(row => row.Id))
@@ -113,14 +113,14 @@ public sealed class CardStewardCheck(
             }
             if (outcome.Findings.Count == 0 || !StillCurrent(scope, activation)) return [];
 
-            var findings = outcome.Findings.Select(finding => finding with { PersonaInstanceId = instance }).ToArray();
-            if (activation.State == PersonaStates.Active) return findings;
+            var findings = outcome.Findings.Select(finding => finding with { TeamMemberInstanceId = instance }).ToArray();
+            if (activation.State == TeamMemberStates.Active) return findings;
 
             var body = string.Join("\n\n", findings.Select(finding => $"{finding.Reason}\n\n{finding.Proposal}"));
-            var draft = new PersonaItemDraftV1(PersonaItemKinds.Finding,
+            var draft = new TeamMemberItemDraftV1(TeamMemberItemKinds.Finding,
                 $"Card steward finding on {input.CardKey}", body, input.Project,
                 findings.SelectMany(finding => finding.Sources!).Distinct(StringComparer.Ordinal)
-                    .Select(source => new PersonaEvidenceV1(source)).ToArray(),
+                    .Select(source => new TeamMemberEvidenceV1(source)).ToArray(),
                 3, 3, 0.7, $"{CardStewardRole.Id}:{input.CardKey}:{outcome.Hash}", Area: CardStewardRole.Area);
             outputs = [items.Upsert(scope, instance, CardStewardRole.Id, run, draft, 0, clock.GetUtcNow().UtcDateTime).Id];
             return [];
@@ -132,8 +132,8 @@ public sealed class CardStewardCheck(
         }
     }
 
-    internal static string RenderPrompt(RuntimePromptService prompts, PersonaActivationV1 activation,
-        BriefCheckInput input, IReadOnlyList<PersonaNote> memory, IReadOnlyList<PersonaGroundDecisionV1>? groundDecisions,
+    internal static string RenderPrompt(RuntimePromptService prompts, TeamMemberActivationV1 activation,
+        BriefCheckInput input, IReadOnlyList<TeamMemberNote> memory, IReadOnlyList<TeamMemberGroundDecisionV1>? groundDecisions,
         IReadOnlyDictionary<string, string> rules)
     {
         var data = JsonSerializer.Serialize(new
@@ -145,29 +145,29 @@ public sealed class CardStewardCheck(
         }, Json);
         return prompts.RenderUnrecorded(TemplateName, new Dictionary<string, string?>
         {
-            ["persona_title"] = activation.Descriptor.Title,
-            ["persona_charter"] = activation.Descriptor.Charter,
+            ["team_member_title"] = activation.Descriptor.Title,
+            ["team_member_charter"] = activation.Descriptor.Charter,
             ["evidence_json"] = data,
         }).TrimEnd('\r', '\n');
     }
 
-    private bool StillCurrent(string scope, PersonaActivationV1 activation) =>
+    private bool StillCurrent(string scope, TeamMemberActivationV1 activation) =>
         !security.OperatorKillRequested && activations.FindInstance(scope, activation.InstanceId!) is { } current
         && current.State == activation.State && current.ActivationRevision == activation.ActivationRevision
         && Eligible(current)
-        && (current.State == PersonaStates.Shadow || security.HasLivePersonaGrant(scope, current.PersonaId, CardStewardRole.Object));
+        && (current.State == TeamMemberStates.Shadow || security.HasLiveTeamMemberGrant(scope, current.TeamMemberId, CardStewardRole.Object));
 
-    private static bool Eligible(PersonaActivationV1 activation) =>
-        CardStewardRole.Is(activation) && activation.State is PersonaStates.Active or PersonaStates.Shadow
+    private static bool Eligible(TeamMemberActivationV1 activation) =>
+        CardStewardRole.Is(activation) && activation.State is TeamMemberStates.Active or TeamMemberStates.Shadow
         && activation.Operations.Contains(CardStewardRole.Object)
-        && PersonaGroundsPolicy.AllowsArea(activation, CardStewardRole.Area);
+        && TeamMemberGroundsPolicy.AllowsArea(activation, CardStewardRole.Area);
 
     internal void RecordDisagreement(TaskInfo card, string instanceId, string objection, string reason, DateTime now)
     {
         var project = projects.FindByStorageLocation(card.WatchPath);
         var activation = project is { Archived: false } ? activations.FindInstance(project.WorkspaceId, instanceId) : null;
-        if (activation is null || !CardStewardRole.Is(activation) || activation.State == PersonaStates.Retired
-            || activation.Place != new PersonaPlace(PersonaPlaces.Project, project!.Id))
+        if (activation is null || !CardStewardRole.Is(activation) || activation.State == TeamMemberStates.Retired
+            || activation.Place != new TeamMemberPlace(TeamMemberPlaces.Project, project!.Id))
             throw new SecurityOperationException(409, "card-steward-not-found", "The Card steward is unavailable.");
         notes.AddLesson(activation, objection, card.Key ?? card.Id, reason, CardStewardRole.Area, now);
     }

@@ -16,8 +16,8 @@ const workspace = {
   id: 'ws-demo', displayName: 'Demo workspace', sortOrder: 0, isDefault: true,
   color: null, createdAt: '2026-11-10T00:00:00Z', projects: [project],
 };
-const author = { principal: 'agent:orchestrator', persona: 'Aster', personaId: 'aster', roleId: 'editor' };
-const oldAuthor = { principal: 'agent:orchestrator', persona: 'Orchestrator', personaId: null, roleId: null };
+const author = { principal: 'agent:orchestrator', teamMember: 'Aster', teamMemberId: 'aster', roleId: 'editor' };
+const oldAuthor = { principal: 'agent:orchestrator', teamMember: 'Orchestrator', teamMemberId: null, roleId: null };
 const updatedAt = new Date(Date.now() - 3 * 60_000).toISOString();
 const workspaceMagazine = '#/magazine/workspace%3Aws-demo';
 const projectMagazine = '#/magazine/project%3APROJ-002';
@@ -102,19 +102,19 @@ async function setup(page: Page, edition = { revision: 1 }, path = '/',
     codeNotComplete: [], review: [], autoReview: [], humanReview: [], escalated: [], completed: [], archive: [],
     gitStateAt: null, stale: false,
   } }));
-  await page.route('**/api/workspaces/ws-demo/personas/issues', route => {
+  await page.route('**/api/workspaces/ws-demo/team-members/issues', route => {
     const issue = {
       id: 'weekly-2026-11-23', kind: 'weekly', workspaceId: workspace.id, masthead: 'Studio weekly',
       periodStart: '2026-11-23', periodEnd: '2026-11-29', coverageLine: 'Weekly coverage', strapTotal: 0,
       sideStories: [], decisionsNeeded: [], operationsWatch: [], sections: [], trends: [], corrections: [],
       colophon: [], monthlyReview: [], articles: [{
         scope: `workspace:${workspace.id}`, slug: securitySlug, revision: 1, title: 'Security report',
-        persona: 'Aster', role: 'Editor', summary: 'Access review findings.',
+        teamMember: 'Aster', role: 'Editor', summary: 'Access review findings.',
       }],
     };
     return route.fulfill({ json: [{ ...issue, id: 'weekly-2026-11-30', articles: [] }, issue] });
   });
-  await page.route('**/api/workspaces/ws-demo/personas/decks', route => route.fulfill({ json: [] }));
+  await page.route('**/api/workspaces/ws-demo/team-members/decks', route => route.fulfill({ json: [] }));
   await page.route('**/api/magazine**', route => {
     const { revision } = edition;
     const url = new URL(route.request().url());

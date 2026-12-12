@@ -39,7 +39,7 @@ are kind aliases.
   The release is the one whose card delta names the card. A card the board
   knows but that is not integrated is `planned`, or `no-delivery` once it is
   Done or archived.
-- **File** (any repository path: Wiki page, prompt, skill, agent doc, persona
+- **File** (any repository path: Wiki page, prompt, skill, agent doc, team member
   file). The commits on the integration branch that changed the path; the
   earliest release whose commit contains all of them (Git ancestry); and per
   environment whether its current release contains them all (`live`), only

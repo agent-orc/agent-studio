@@ -1,11 +1,11 @@
 # Goals
 
 A goal states what a project wants to achieve or to keep true. Goals give
-Dossiers and personas a shared reference: a Dossier names the goals it serves,
-and each goal names the persona that answers for it.
+Dossiers and team members a shared reference: a Dossier names the goals it serves,
+and each goal names the team member that answers for it.
 
 Decision record: Owner decision of 07.12.2026 on the concept "Dokumente und
-Ziele", decisions E3 to E6 (AGT-4768), and the persona concept decision E7 of 09.12.2026 (AGT-4910).
+Ziele", decisions E3 to E6 (AGT-4768), and the team member concept decision E7 of 09.12.2026 (AGT-4910).
 
 ## Two types
 
@@ -22,7 +22,7 @@ and records the new key in `heldAs`; the Guardrail records the Outcome in
 
 ## Owner and contributors
 
-Every goal has exactly one owner Persona instance. Goal files reference the
+Every goal has exactly one owner Team member instance. Goal files reference the
 instance by its handle, for example `@quality-agt`. Contributors also use
 handles and cannot include the owner. Reads return the current handles, even
 after a rename, and the display labels in `ownerName` and `contributorNames`.
@@ -31,14 +31,14 @@ workspace instance that covers the project. If the role has no instance there,
 the role id stays visible. Existing callers can still send role ids. Studio
 writes the current handle when it can resolve the instance.
 
-## Persona drafts and Owner decisions
+## Team member drafts and Owner decisions
 
-The Owner sets goals. An active Persona with the scoped `goal.draft` operation
+The Owner sets goals. An active Team member with the scoped `goal.draft` operation
 may include one optional `goalDraft` object in its occurrence response. It
 takes `project` (an exact name from the run's allowed projects), `title`
 (up to 200 characters), `type` (`outcome` or `guardrail`), `measure` and
 `threshold` (up to 500 characters each). Text fields are required single
-lines. Studio assigns the proposing Persona's handle as owner and writes a
+lines. Studio assigns the proposing Team member's handle as owner and writes a
 goal Document with state `draft` and threshold status `proposed`. Unknown
 response fields such as `state` or `owner` are refused by the occurrence
 schema. A missing grant, shadow run, excluded goal path or out-of-scope
@@ -60,7 +60,7 @@ interrupted write. Ordinary goal mutations refuse Draft and Rejected goals.
 
 The proposal and Owner answer appear in the proposing instance's Decisions
 record. The answer includes the outcome, reason, actor and UTC time. The
-persona's next run reads them under the existing bounded decision grounds.
+team member's next run reads them under the existing bounded decision grounds.
 Drafts and rejections do not participate in goal reports or Ready ordering.
 
 ## Storage
@@ -134,7 +134,7 @@ governance route; `PUT .../goals/{key}` does not change it.
 ## Hard limits
 
 A Guardrail with `hardLimit: true` protects security or recoverability. No
-persona weighs a hard limit against other goals. When work would break a hard
+team member weighs a hard limit against other goals. When work would break a hard
 limit, the conflict goes to the Owner. The caller who creates a Guardrail
 may mark it as a hard limit (`hardLimit`, default `false`). After creation
 only the Owner sets or clears `hardLimit`, through the governance route;
@@ -157,21 +157,21 @@ A Dossier names the goals it serves in the `goals` field of its
 read returns the Dossiers that name the goal as `documents`, and the Dossier
 list returns `goals` for each Dossier.
 
-## How personas use goals
+## How team members use goals
 
 The Owner decided P1 to P5 on 07.12.2026 in "Dokumente und Ziele"
-(AGT-4769). Persona charters apply them within the persona's project scope.
+(AGT-4769). Team member charters apply them within the team member's project scope.
 
 1. **Order Ready.** The active chief of staff uses the goals in each Ready
    card's Dossier. Cards contributing to breached Guardrails come first,
    followed by cards contributing to active Outcomes with a target date.
-   The rest follow. Existing lane order breaks ties. The existing persona
+   The rest follow. Existing lane order breaks ties. The existing team member
    sweep applies the ordering without a model call and skips a lane with a
    held run lease.
 2. **Write decisions against goals.** Proposals, objections and decision
    requests name the affected goal keys, or explicitly say none. A
    recommendation identifies the highest-ranked affected Guardrail when
-   there is one. Rank 1 wins. For unranked Outcomes, the persona explains
+   there is one. Rank 1 wins. For unranked Outcomes, the team member explains
    the contribution in the brief. The Fleet operator's receipt-based brief
    reads affected goals from Dossiers cited directly or through a source
    card and displays their rank priority.
@@ -179,7 +179,7 @@ The Owner decided P1 to P5 on 07.12.2026 in "Dokumente und Ziele"
    in its regular report. Trend is improving, steady, worsening or
    unknown. Older reports and refused occurrences without a goal entry
    leave the last reported time as it was.
-4. **Record and act on a breach.** An active persona can report an observed
+4. **Record and act on a breach.** An active team member can report an observed
    breach of a confirmed Guardrail threshold with a measured source and a
    reason. Studio records the reason when moving the Guardrail to
    `breached` from its current state, then opens one Backlog card with a
@@ -191,7 +191,7 @@ The Owner decided P1 to P5 on 07.12.2026 in "Dokumente und Ziele"
    decision and recommends holding the limit. The regular proposal
    promotion path cannot apply the choice.
 
-Goal context travels with existing persona occurrences. Cadences and
+Goal context travels with existing team member occurrences. Cadences and
 allowances stay as configured.
 
 ## Seeded Guardrails
@@ -211,7 +211,7 @@ The project starts with eight Guardrails, all in state `defined` with a
 | `AGT-G8` | The docs are accurate | 8 | no | No drift finding older than 14 days | `documentation-editor` | `product-manager` |
 
 Seeded thresholds start as proposals. Confirm a threshold to enable breach
-publication from measured persona evidence.
+publication from measured team member evidence.
 
 ## Permissions
 
@@ -227,8 +227,8 @@ publication from measured persona evidence.
 `{p}` accepts the project display name, registry id or short code (`AGT`).
 JSON is camelCase. Goal reads include `lastReport` (the current owner's
 latest goal report with `atUtc`, `state` and `trend`, or null) and the
-boolean `stale`. Persona report responses include `goalReports` entries
-with `projectId`, `key`, `state` and `trend`. Older persona reports have
+boolean `stale`. Team member report responses include `goalReports` entries
+with `projectId`, `key`, `state` and `trend`. Older team member reports have
 an empty list. A refusal of a goal route or of the Dossier goals route
 carries `errorCode` and an `error` sentence:
 

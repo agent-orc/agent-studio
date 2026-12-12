@@ -53,8 +53,8 @@ public sealed class CodingCapacityWaitReader(DeliveryIntegrationQueueBoard queue
         var finished = ledger?.LastObservedFinish(project);
         DateTimeOffset?[] progress = [finished, gateOwner?.SinceUtc, integrationOwner?.SinceUtc, integrationFinished];
         return new(settings.DispatchMode,
-            plan is null ? null : new(plan.DecisionId, plan.Plan.Persona, plan.At),
-            lease is null ? null : new(lease.Persona, lease.Fence, lease.ExpiresAt),
+            plan is null ? null : new(plan.DecisionId, plan.Plan.TeamMember, plan.At),
+            lease is null ? null : new(lease.TeamMember, lease.Fence, lease.ExpiresAt),
             gateOwner, integrationOwner, progress.Where(at => at <= now).DefaultIfEmpty().Max(),
             new(now, snapshot?.PublishedAtUtc, finished, gateOwner?.SinceUtc, integrationOwner?.SinceUtc, integrationFinished),
             deliveries, truncated);

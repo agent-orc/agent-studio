@@ -33,7 +33,7 @@ public static class BriefCheckEndpoints
             AccessSecurityEndpoints.Execute(() =>
             {
                 var owner = AccessSecurityEndpoints.RequireHuman(context, security);
-                security.RequirePersonaOwner(owner);
+                security.RequireTeamMemberOwner(owner);
                 return Act(jobId, project, watchPath, context, scanner, projects,
                     card => briefCheck.Disagree(card, TimelineActors.Human(owner.User.Id), request?.Reason));
             }));
