@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AgentStudio.DecisionRecords;
 using AgentStudio.Magazine;
 using AgentStudio.Operator;
 using AgentStudio.Security;
@@ -19,13 +20,15 @@ public sealed class InstallationChiefOfStaff
     private readonly DecisionDeskJournal _projection;
     private readonly OperatorCoordinationStore _journal;
     private readonly MagazineStore _magazine;
+    private readonly StudioDecisionStore _decisions;
     private readonly ILogger<InstallationChiefOfStaff> _logger;
     private readonly SemaphoreSlim _sweep = new(1, 1);
     private (int Activation, DateTime Hour, DateTime Daily, DateTime Weekly)? _lastComposition;
 
     internal InstallationChiefOfStaff(InstallationModelWatch installation, AccessSecurityStore security,
         TeamMemberSchedulingService scheduling, DecisionDeskReadModel desk, DecisionDeskJournal projection,
-        OperatorCoordinationStore journal, MagazineStore magazine, ILogger<InstallationChiefOfStaff> logger)
+        OperatorCoordinationStore journal, MagazineStore magazine, ILogger<InstallationChiefOfStaff> logger,
+        StudioDecisionStore decisions)
     {
         _installation = installation;
         _security = security;
@@ -34,6 +37,7 @@ public sealed class InstallationChiefOfStaff
         _projection = projection;
         _journal = journal;
         _magazine = magazine;
+        _decisions = decisions;
         _logger = logger;
     }
 
@@ -124,7 +128,10 @@ public sealed class InstallationChiefOfStaff
             {
                 ct.ThrowIfCancellationRequested();
                 var stored = _magazine.GetInstallationIssue(edition.Slug);
-                var input = InstallationIssue.Compose(edition, receipts, rows, complete, articles, stored);
+                var input = InstallationIssue.Compose(edition, receipts, rows, complete, articles, stored) with
+                {
+                    TeamChanges = _decisions.TeamChangeStories(null, edition.Period.StartUtc, edition.Period.CutoffUtc),
+                };
                 _installation.WithActiveDuty(Role, activation.ActivationRevision, principal, current =>
                 {
                     _magazine.PublishInstallationIssue(input, current.TeamMemberId, principal);

@@ -102,3 +102,17 @@ ul {
 .pane-section > .btn--danger { justify-self: start; }
 
 @include controls.touch-targets;
+
+.team-grant {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  min-height: var(--studio-target-coarse-min);
+
+  input {
+    width: auto;
+    min-height: auto;
+    padding: 0;
+    accent-color: var(--studio-link-ink);
+  }
+}

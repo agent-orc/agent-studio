@@ -11,10 +11,11 @@
 @if (!allowed()) {
   <p class="desk-state" role="status">You do not have access to the Decision Desk.</p>
 } @else {
-  <div class="desk-views">
-    <sui-segmented-control ariaLabel="Decision Desk views" [options]="views()" [value]="view()" (valueChange)="view.set($event)" />
-  </div>
-  @if (view() === 'answered') {
+  <sui-segmented-control class="desk-views" ariaLabel="Decision Desk views"
+    [options]="views()" [value]="view()" (valueChange)="view.set($event)" />
+  @if (view() !== 'team-changes' && pinnedTeamEntries().length) { <app-team-decision-list class="desk-history" title="Pinned team decisions" [entries]="pinnedTeamEntries()" /> }
+  @if (view() === 'team-changes') { <app-team-decision-list class="desk-history" title="Team changes" [entries]="teamEntries()" [failed]="teamEntriesError()" /> }
+  @else if (view() === 'answered') {
     <section class="desk-history" aria-labelledby="desk-answered">
       <h2 id="desk-answered">Answered decisions</h2>
       @if (receiptLoading()) { <p role="status">Loading receipt…</p> } @if (receiptError(); as message) { <p role="alert">{{ message }}</p> }

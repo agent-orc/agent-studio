@@ -1,4 +1,5 @@
 using AgentStudio.TaskServer.Contracts;
+using System.Text.Json;
 
 namespace AgentStudio.DecisionRecords;
 
@@ -64,9 +65,22 @@ public sealed record StudioDecisionStep(string Kind, DateTime AtUtc, string Stat
     public string? SensitivityReason { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? RequiredChange { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioTeamChange? TeamChange { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioTeamHireApproval? TeamHireApproval { get; init; }
 
     internal bool IsAdvisory => Kind is "brief-check-shadow" or "brief-check-shadow-unavailable";
 }
+
+public sealed record StudioTeamChange(string WorkspaceId, string? ProjectId, string Action,
+    JsonElement? Before, JsonElement? After, decimal WeeklyCostChangeUsd, string? MemberId = null,
+    string? BeforeVersion = null, string? AfterVersion = null, int? MemberHistoryCount = null,
+    string? PreviousTemplateOrigin = null);
+
+public sealed record StudioTeamHireApproval(string WorkspaceId, string? ProjectId, string ShortlistId, string CandidateId,
+    string Candidate, decimal EstimatedWeeklyUsd, decimal CurrentWeeklyUsd, decimal? WeeklyBudgetUsd,
+    IReadOnlyList<string> Rights, string RequestedBy);
 
 public sealed record StudioBriefHoldEvidence(string Revision, IReadOnlyList<string> FindingKeys);
 

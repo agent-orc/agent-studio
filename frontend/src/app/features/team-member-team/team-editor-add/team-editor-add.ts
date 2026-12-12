@@ -31,6 +31,7 @@ interface Candidate {
 interface Shortlist { id: string; answers: Answers; candidates: Candidate[] }
 interface Trial { state: string; estimatedUsd: number; report: string | null; actualUsd: number | null }
 interface Hire { member: TeamEditorMember; goal: string | null; team: TeamEditorState }
+interface HireApproval { decisionId: string; status: 'pending-owner' }
 
 @Component({
   selector: 'app-team-editor-add',
@@ -65,6 +66,7 @@ export class TeamEditorAddComponent implements OnInit {
   protected readonly busy = signal(false);
   protected readonly verification = signal(false);
   protected readonly error = signal('');
+  protected readonly approval = signal<HireApproval | null>(null);
 
   ngOnInit(): void {
     this.request<Brief>('/brief', null, brief => {
@@ -97,11 +99,19 @@ export class TeamEditorAddComponent implements OnInit {
   }
 
   protected hire(): void {
-    this.request<Hire>('/hire', this.selection(), result => this.hired.emit(result));
+    this.confirm(this.selection());
   }
 
   protected resumeHire(pending: PendingHire): void {
-    this.request<Hire>('/hire', { id: pending.id, candidate: pending.candidate }, result => this.hired.emit(result));
+    this.confirm({ id: pending.id, candidate: pending.candidate });
+  }
+
+  private confirm(selection: { id?: string; candidate?: string }): void {
+    if (!selection.id || !selection.candidate) return;
+    this.request<Hire | HireApproval>('/hire', selection, result => {
+      if ('member' in result) this.hired.emit(result);
+      else this.approval.set(result);
+    });
   }
 
   protected backToQuestions(): void {

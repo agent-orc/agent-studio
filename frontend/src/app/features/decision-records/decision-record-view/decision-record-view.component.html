@@ -4,6 +4,7 @@
       <div class="meta">
         <span>{{ value.id }}</span>
         <app-status-indicator [tone]="value.status === 'open' ? 'info' : 'neutral'" [label]="value.status | titlecase" />
+        @if (teamChange()) { <app-status-indicator tone="neutral" label="Team change" /> }
       </div>
       <h1>{{ value.question }}</h1>
       <dl class="headline-facts">
@@ -14,6 +15,34 @@
         }
       </dl>
     </header>
+
+    @if (teamChange(); as change) {
+      <section aria-labelledby="team-change">
+        <h2 id="team-change">Team change</h2>
+        <p class="numeric">{{ change.weeklyCostChangeUsd | currency:'USD':'code':'1.2-6' }} per week</p>
+        <details><summary>Before and after</summary>
+          <h3>Before</h3><pre>{{ change.before | json }}</pre>
+          <h3>After</h3><pre>{{ change.after | json }}</pre>
+        </details>
+      </section>
+    }
+    @if (teamApproval(); as approval) {
+      <section aria-labelledby="team-hire-approval">
+        <h2 id="team-hire-approval">Hiring approval</h2>
+        <dl class="headline-facts">
+          <div><dt>Candidate</dt><dd>{{ approval.candidate }}</dd></div>
+          <div><dt>Estimated weekly cost</dt><dd>{{ approval.estimatedWeeklyUsd | currency:'USD':'code':'1.2-6' }}</dd></div>
+          <div><dt>Current weekly cost</dt><dd>{{ approval.currentWeeklyUsd | currency:'USD':'code':'1.2-6' }}</dd></div>
+          <div><dt>Weekly team budget</dt><dd>{{ approval.weeklyBudgetUsd === null ? 'Unset' : (approval.weeklyBudgetUsd | currency:'USD':'code':'1.2-6') }}</dd></div>
+        </dl>
+        @if (context()?.canOverride && value.status === 'open') {
+          <button type="button" class="btn btn--primary" [appPendingButton]="saving()"
+            [disabled]="saving() || verification()" (click)="approveHire()">Approve hire</button>
+          @if (approvalError()) { <p role="alert">{{ approvalError() }}</p> }
+          @if (verification()) { <app-owner-step-up [disabled]="saving()" (verified)="verification.set(false)" /> }
+        }
+      </section>
+    }
 
     <div class="decision-evidence">
       <section aria-labelledby="decision-flow">
@@ -180,18 +209,20 @@
         @if (showOverride()) {
           <form (submit)="$event.preventDefault(); saveOverride()">
             <p class="muted">The deciding team members receive your reason in a Lesson note.</p>
-            <div class="field"><label for="decision-override-choice">New outcome</label>
-              @if (value.options.length) {
-                <select id="decision-override-choice" required [value]="replacement()" [disabled]="saving()" (change)="replacement.set($any($event.target).value)">
-                  <option value="">Choose an outcome</option>
-                  @for (option of alternatives(); track option.id) {
-                    <option [value]="option.id">{{ option.label }}</option>
-                  }
-                </select>
-              } @else {
-                <input id="decision-override-choice" required maxlength="300" [value]="replacement()" [disabled]="saving()" (input)="replacement.set($any($event.target).value)">
-              }
-            </div>
+            @if (!teamChange()) {
+              <div class="field"><label for="decision-override-choice">New outcome</label>
+                @if (value.options.length) {
+                  <select id="decision-override-choice" required [value]="replacement()" [disabled]="saving()" (change)="replacement.set($any($event.target).value)">
+                    <option value="">Choose an outcome</option>
+                    @for (option of alternatives(); track option.id) {
+                      <option [value]="option.id">{{ option.label }}</option>
+                    }
+                  </select>
+                } @else {
+                  <input id="decision-override-choice" required maxlength="300" [value]="replacement()" [disabled]="saving()" (input)="replacement.set($any($event.target).value)">
+                }
+              </div>
+            }
             <label>Reason
               <textarea required maxlength="1600" rows="3" [value]="reason()" [disabled]="saving()" (input)="reason.set($any($event.target).value)"></textarea>
             </label>
@@ -199,8 +230,10 @@
               <p role="alert">{{ saveError() }}</p>
               <button type="button" class="btn" (click)="reload()">Reload decision</button>
             }
-            <button type="submit" class="btn btn--primary" [appPendingButton]="saving()" pendingLabel="Saving override…"
-              [disabled]="saving() || !reason().trim() || !replacement().trim() || replacement().trim() === value.choice">Save override</button>
+            <button type="submit" class="btn" [class.btn--primary]="!teamChange()" [class.btn--danger]="teamChange()"
+              [appPendingButton]="saving()" pendingLabel="Saving override…"
+              [disabled]="saving() || !reason().trim() || (!teamChange() && (!replacement().trim() || replacement().trim() === value.choice))">
+              {{ teamChange() ? 'Undo change' : 'Save override' }}</button>
           </form>
         }
       </section>

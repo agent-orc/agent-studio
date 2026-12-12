@@ -90,6 +90,7 @@
 /api/crash-recovery/pending	free	-	-	-
 /api/decision-records/	free	-	-	-
 /api/decision-records/citations	free	-	-	-
+/api/decision-records/team-changes	free	-	-	-
 /api/decision-records/{id}	free	-	-	-
 /api/decision-records/{id}/context	free	-	-	-
 /api/decision-records/{id}/cost	free	-	-	-

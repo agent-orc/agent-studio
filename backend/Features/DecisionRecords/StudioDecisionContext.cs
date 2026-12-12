@@ -45,7 +45,8 @@ internal static class StudioDecisionContext
         return new
         {
             CanOverride = Owner(context, security) is not null,
-            Workspace = record.Project is { } project ? projects.FindById(project)?.WorkspaceId : null,
+            Workspace = record.Timeline[0].TeamChange?.WorkspaceId ?? record.Timeline[0].TeamHireApproval?.WorkspaceId
+                ?? (record.Project is { } project ? projects.FindById(project)?.WorkspaceId : null),
             Articles = articles,
         };
     }

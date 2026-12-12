@@ -28,6 +28,8 @@ internal static class TeamMembersRegistration
         registrations.AddSingleton<IStudioDataValidator, TeamMemberNotesMigrationValidator>();
         registrations.AddSingleton<IStudioDataValidator, TeamDefinitionValidator>();
         registrations.AddSingleton<TeamDefinitionReader>();
+        registrations.AddSingleton<TeamChangeLog>();
+        registrations.AddSingleton<TeamRetirements>();
         registrations.AddSingleton<TeamDefinitionEditor>();
         registrations.AddSingleton<HiringStore>();
         registrations.AddSingleton<PeoplePartner>();
@@ -66,7 +68,8 @@ internal static class TeamMembersRegistration
             sp.GetRequiredService<TeamMemberSchedulingService>(), sp.GetRequiredService<DecisionDeskReadModel>(),
             sp.GetRequiredService<DecisionDeskJournal>(), sp.GetRequiredService<OperatorCoordinationStore>(),
             sp.GetRequiredService<AgentStudio.Magazine.MagazineStore>(),
-            sp.GetRequiredService<ILogger<InstallationChiefOfStaff>>()));
+            sp.GetRequiredService<ILogger<InstallationChiefOfStaff>>(),
+            sp.GetRequiredService<AgentStudio.DecisionRecords.StudioDecisionStore>()));
         registrations.AddSingleton<InstallationTeam>();
         registrations.AddSingleton<InstallationOperationsDuty>();
         registrations.AddSingleton<InstallationOperationsSources>();

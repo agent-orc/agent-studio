@@ -8,6 +8,9 @@
   </header>
 
   @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+  @if (approval(); as pending) {
+    <p role="status">Waiting for Owner approval. <a [href]="'#/decisions/' + pending.decisionId">Open hiring decision</a></p>
+  }
   @if (verification()) {
     <app-owner-step-up [disabled]="busy()" acceptedText="Verification completed. Confirm your choice to continue."
       (verified)="error.set('')" />

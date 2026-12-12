@@ -8,7 +8,7 @@ internal sealed record DecisionOverrideRequest(int ExpectedSteps, string? Choice
 public sealed partial class StudioDecisionStore
 {
     internal bool Override(StudioDecisionRecord record, int expectedSteps, StudioDecisionStep step,
-        IReadOnlyCollection<string> recipients)
+        IReadOnlyCollection<string> recipients, Action? apply = null)
     {
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
@@ -29,6 +29,7 @@ public sealed partial class StudioDecisionStore
         if ((long)count.ExecuteScalar()! != expectedSteps || record.Timeline.Count != expectedSteps)
             return false;
 
+        apply?.Invoke();
         AddStep(connection, transaction, record.Id, operation, step);
         foreach (var member in recipients)
         {

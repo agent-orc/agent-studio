@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using AgentStudio.DecisionRecords;
 using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.StudioData;
@@ -16,7 +17,8 @@ internal sealed record TeamTemplateEntry(TeamTemplateRef Template, string Name, 
 internal sealed record TeamTemplateListing(IReadOnlyList<TeamTemplateEntry> Templates, IReadOnlyList<TeamTemplatePlace> Places);
 
 internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberActivationStore activations,
-    TeamDefinitionEditor editor, TeamMemberNotesService notes, ProjectRegistry projects, WorkspaceRegistry workspaces)
+    TeamDefinitionEditor editor, TeamMemberNotesService notes, ProjectRegistry projects, WorkspaceRegistry workspaces,
+    TeamChangeLog changeLog)
 {
     internal TeamTemplateListing List(string workspace)
     {
@@ -74,6 +76,11 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
 
     internal TeamEditorPublication Publish(TeamScope scope, TeamTemplateDraft draft, HumanPrincipal owner)
     {
+        lock (changeLog.Gate) return PublishDraft(scope, draft, owner);
+    }
+
+    private TeamEditorPublication PublishDraft(TeamScope scope, TeamTemplateDraft draft, HumanPrincipal owner)
+    {
         var snapshot = data.ReadSnapshot(refreshRemote: true);
         var template = Read(snapshot, draft.Template);
         var version = editor.Version(snapshot, scope);
@@ -82,6 +89,7 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
             JsonSerializer.Serialize(active, TeamDefinition.Json) == JsonSerializer.Serialize(draft.Definition, TeamDefinition.Json))
         {
             activations.Instances(scope.WorkspaceId); // Finish a committed activation after an interrupted response.
+            FinishChange(scope, template, draft.BaseVersion, null, draft.Definition, version);
             return new(version, editor.Issues(scope, active, snapshot));
         }
         if (version != draft.BaseVersion)
@@ -91,6 +99,11 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
     }
 
     internal TeamEditorPublication Place(string workspace, TeamTemplatePlacement request, HumanPrincipal owner)
+    {
+        lock (changeLog.Gate) return PlaceLocked(workspace, request, owner);
+    }
+
+    private TeamEditorPublication PlaceLocked(string workspace, TeamTemplatePlacement request, HumanPrincipal owner)
     {
         if (request.PlacementId == Guid.Empty)
             throw Refusal(400, "invalid-template-placement", "A placement ID is required.");
@@ -103,6 +116,7 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
             if (origin?.Template == request.Template && origin.PlacementId == request.PlacementId)
             {
                 activations.Instances(workspace);
+                FinishChange(scope, template, null, request.PlacementId, TeamDefinitionEditor.Definition(snapshot, scope)!, version);
                 return new(data.FileVersion(TeamTemplateOrigin.PathFor(scope), snapshot.CommitSha!), []);
             }
             throw Refusal(409, "team-version-exists", "This place already has a published team. Open its editor to make changes.");
@@ -147,6 +161,8 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
         if (issues.Any(TeamDefinitionValidator.IsError)) return new(editor.Version(snapshot, scope), issues);
 
         var origin = PlanOrigin(template, plan, definition) with { PlacementId = placementId };
+        var before = TeamDefinitionEditor.Definition(snapshot, scope);
+        var version = editor.Version(snapshot, scope);
         var changes = new Dictionary<string, string?>
         {
             [scope.Path] = JsonSerializer.Serialize(definition, TeamDefinition.Json),
@@ -161,10 +177,33 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
                 throw Refusal(409, "team-template-preferences-exist", "The new team member's preference file is already in use.");
             changes[path] = TeamMemberNotesMarkdown.Render(slot.OwnerPreferences.Select(preference => preference.Note));
         }
-        var commit = activations.PublishTemplatePlan(scope.WorkspaceId, selected, owner, data, snapshot, changes,
-            $"Publish team from {template.Name} v{template.Version}");
-        return new(data.FileVersion(scope.Path, commit!), issues);
+        var reason = $"Publish team from {template.Name} v{template.Version}";
+        var members = TeamDefinitionValidator.Members(activations, scope.WorkspaceId);
+        var source = ChangeSource(scope, template, version, placementId, definition);
+        var intent = changeLog.Prepare(source, TeamActor.Owner(owner), new(scope.WorkspaceId, scope.ProjectId, "edit",
+            TeamChangeLog.Snapshot(before), TeamChangeLog.Snapshot(definition),
+            changeLog.WeeklyCost(scope, definition, members) - changeLog.WeeklyCost(scope, before, members),
+            BeforeVersion: version, PreviousTemplateOrigin: snapshot.Files.GetValueOrDefault(TeamTemplateOrigin.PathFor(scope))),
+            $"Publish team for {scope.ProjectId ?? scope.WorkspaceId}", reason);
+        var commit = activations.PublishTemplatePlan(scope.WorkspaceId, selected, owner, data, snapshot, changes, reason);
+        var published = data.FileVersion(scope.Path, commit!);
+        changeLog.Finish(source, intent, intent.Change with { AfterVersion = published });
+        return new(published, issues);
     }
+
+    private void FinishChange(TeamScope scope, TeamTemplate template, string? baseVersion, Guid? placementId,
+        TeamDefinition definition, string? version)
+    {
+        var source = ChangeSource(scope, template, baseVersion, placementId, definition);
+        if (changeLog.Intent(source) is { } retry)
+            changeLog.Finish(source, retry, retry.Change with { AfterVersion = version });
+    }
+
+    private static string ChangeSource(TeamScope scope, TeamTemplate template, string? version, Guid? placementId,
+        TeamDefinition definition) => StudioDecisionWriter.Source("team-change", scope.Path, "template",
+            template.Id, template.Version.ToString(System.Globalization.CultureInfo.InvariantCulture), version,
+            placementId?.ToString("D"), Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                JsonSerializer.SerializeToUtf8Bytes(definition, TeamDefinition.Json))));
 
     private IReadOnlyList<TeamDefinitionIssue> CheckDraft(TeamScope scope, StudioDataSnapshot snapshot, TeamDefinition definition,
         IReadOnlyList<TeamMemberActivationV1> selected)
@@ -216,7 +255,8 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
             From = ids.GetValueOrDefault(relation.From, relation.From),
             To = (relation.IsWorkspaceEscalation ? external : ids).GetValueOrDefault(relation.To, relation.To),
         }).ToArray();
-        var rights = definition.Rights.Select(right => new TeamTemplateRight(holders.GetValueOrDefault(right.Holder, right.Holder),
+        var rights = definition.Rights.Where(right => !TeamAuthority.IsDelegated(right.DecisionKind))
+            .Select(right => new TeamTemplateRight(holders.GetValueOrDefault(right.Holder, right.Holder),
             right.DecisionKind, right.Right)).ToArray();
         return new(slots, relations, rights);
     }
@@ -243,7 +283,8 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
             }).ToArray(),
             template.Shape.Rights.Select(right => new TeamDecisionRight(right.DecisionKind, right.Right,
                 right.Holder == TeamDecisionRight.Owner ? TeamDecisionRight.Owner : plan[right.Holder].Handle!, scope)).ToArray(),
-            TeamDefinitionEditor.Definition(snapshot, scope)?.NamingStrategy);
+            TeamDefinitionEditor.Definition(snapshot, scope)?.NamingStrategy,
+            TeamDefinitionEditor.Definition(snapshot, scope)?.WeeklyBudgetUsd);
     }
 
     private static Dictionary<string, string> SlotIds(IReadOnlyList<string> ids,

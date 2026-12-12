@@ -2,6 +2,7 @@ using AgentStudio.Magazine;
 using AgentStudio.Registry;
 using AgentStudio.TeamMembers;
 using AgentStudio.Security;
+using System.Text.Json;
 
 namespace AgentStudio.DecisionRecords;
 
@@ -15,6 +16,32 @@ internal static class StudioDecisionEndpoints
     internal static void MapStudioDecisionEndpoints(this IEndpointRouteBuilder app)
     {
         var records = app.MapGroup(Prefix);
+        records.MapGet("/team-changes", (HttpContext context, StudioDecisionStore store,
+            ProjectRegistry projects, AccessSecurityStore security) =>
+        {
+            var owner = StudioDecisionContext.Owner(context, security) is not null;
+            return Results.Ok(TeamEntries(context, store, projects, owner));
+        }).RequirePermission(IamPermissions.ProjectRead);
+
+        records.MapPost("/{id}/seen", (string id, HttpContext context, StudioDecisionStore store,
+            ProjectRegistry projects, AccessSecurityStore security) =>
+        {
+            if (StudioDecisionContext.Owner(context, security) is null) return Results.StatusCode(403);
+            if (store.Read(id) is not { } record || !CanRead(context, record, projects) || !IsTopChange(record))
+                return Results.NotFound();
+            store.SeeTeamChange(record.Id);
+            return Results.NoContent();
+        }).RequirePermission(IamPermissions.WorkspaceAdminister);
+
+        records.MapPost("/{id}/approve-team-hire", (string id, HttpContext context, StudioDecisionStore store,
+            ProjectRegistry projects, AccessSecurityStore security, TeamHiring hiring) => AccessSecurityEndpoints.Execute(() =>
+        {
+            if (StudioDecisionContext.Owner(context, security) is not { } owner) return Results.StatusCode(403);
+            if (store.Read(id) is not { } record || !CanRead(context, record, projects) || record.Timeline[0].TeamHireApproval is null)
+                return Results.NotFound();
+            return Results.Ok(hiring.Approve(record, owner));
+        })).RequirePermission(IamPermissions.WorkspaceAdminister);
+
         records.MapGet("/citations", (string kind, string key, string? project, HttpContext context,
             StudioDecisionStore store, ProjectRegistry projects) =>
         {
@@ -46,8 +73,9 @@ internal static class StudioDecisionEndpoints
 
         records.MapPost("/{id}/override", (string id, DecisionOverrideRequest request, HttpContext context,
             StudioDecisionStore store, ProjectRegistry projects, AccessSecurityStore security, TimeProvider clock,
-            TeamMemberActivationStore activations) =>
-            Override(id, request, context, store, projects, security, clock, activations))
+            TeamMemberActivationStore activations, TeamDefinitionEditor editor, TeamChangeLog changes) =>
+            AccessSecurityEndpoints.Execute(() => Override(id, request, context, store, projects, security, clock,
+                activations, editor, changes)))
             .RequirePermission(IamPermissions.WorkspaceAdminister);
 
         records.MapGet("/{id}", (string id, HttpContext context, StudioDecisionStore store, ProjectRegistry projects) =>
@@ -66,7 +94,7 @@ internal static class StudioDecisionEndpoints
 
     private static IResult Override(string id, DecisionOverrideRequest request, HttpContext context,
         StudioDecisionStore store, ProjectRegistry projects, AccessSecurityStore security, TimeProvider clock,
-        TeamMemberActivationStore activations)
+        TeamMemberActivationStore activations, TeamDefinitionEditor editor, TeamChangeLog changes)
     {
         if (StudioDecisionContext.Owner(context, security) is not { } owner)
             return Results.Json(new { error = "owner-required", message = "Only the Owner can override a decision." }, statusCode: 403);
@@ -96,10 +124,51 @@ internal static class StudioDecisionEndpoints
         var step = new StudioDecisionStep("owner-override", now, StudioDecisionStatuses.Overridden, choice, reason,
             [new("owner", "human:" + owner.User.Id, choice, now)],
             OverrideReference: $"override:{request.ExpectedSteps}");
-        return store.Override(record, request.ExpectedSteps, step, recipients)
+        if (record.Timeline[0].TeamChange is not { } teamChange)
+            return Response(store.Override(record, request.ExpectedSteps, step, recipients));
+        if (choice != "undo")
+            return Results.BadRequest(new { error = "invalid-team-change-override", message = "Choose undo to reverse a team change." });
+
+        lock (changes.Gate)
+            return Response(store.Override(record, request.ExpectedSteps, step, recipients, () =>
+            {
+                var scope = new TeamScope(teamChange.WorkspaceId, teamChange.ProjectId);
+                if (teamChange.Action == "edit")
+                    editor.Restore(scope, teamChange, TeamActor.Owner(owner));
+                else
+                {
+                    var before = teamChange.Action == "retire"
+                        ? teamChange.Before?.Deserialize<TeamRetirementSnapshot>(TeamDefinition.Json) : null;
+                    activations.UndoTeamChange(scope.WorkspaceId, teamChange.MemberId!, teamChange.MemberHistoryCount!.Value,
+                        before, owner.User.Id, record.Id);
+                }
+            }));
+
+        IResult Response(bool saved) => saved
             ? Results.Ok(store.Read(record.Id))
             : Results.Conflict(new { error = "decision-changed", message = "The decision changed. Reload it before overriding." });
     }
+
+    internal static IReadOnlyList<TeamDecisionEntry> TeamEntries(HttpContext context, StudioDecisionStore store,
+        ProjectRegistry projects, bool owner)
+    {
+        var seen = owner ? store.SeenTeamChanges() : [];
+        return store.TeamDecisions(approvals: owner)
+            .Where(record => CanRead(context, record, projects)
+                && (record.Timeline[0].TeamChange is not null || record.Status == StudioDecisionStatuses.Open))
+            .Select(record =>
+            {
+                var first = record.Timeline[0];
+                return new TeamDecisionEntry(record.Id, record.Question, first.Kind, first.AtUtc,
+                    owner && (first.TeamHireApproval is not null || IsTopChange(record) && !seen.Contains(record.Id)),
+                    first.TeamChange?.WeeklyCostChangeUsd ?? first.TeamHireApproval?.EstimatedWeeklyUsd ?? 0,
+                    first.TeamHireApproval);
+            })
+            .OrderByDescending(entry => entry.Pinned).ThenByDescending(entry => entry.AtUtc).ToArray();
+    }
+
+    internal static bool IsTopChange(StudioDecisionRecord record) =>
+        record.Timeline[0] is { TeamChange: not null } step && step.Deciders.Any(decider => decider.Kind == "team-member");
 
     internal static string? ResolveTrigger(HttpContext context, string? id)
     {

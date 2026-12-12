@@ -54,6 +54,7 @@ async function capture(page: Page, editor: Locator, selected: string) {
         await editor.getByTestId(`team-outline-${selected}`).click();
         const inspector = editor.getByTestId('team-member-inspector');
         await expect(inspector.getByRole('heading', { name: 'Avery Chen' })).toBeInViewport();
+        await inspector.getByLabel('Decision kind').selectOption('team-member.report.publish');
         await expect(inspector.getByRole('combobox', { name: 'Decision right', exact: true })).toHaveValue('with-second-opinion');
         await inspector.getByRole('combobox', { name: 'Decision right', exact: true }).evaluate(field => field.scrollIntoView({ block: 'end' }));
         await page.screenshot({ path: join(screenshots, `team-editor-390-${theme}-member.png`), animations: 'disabled' });
@@ -209,9 +210,16 @@ test('the owner checks and publishes a project team and sees both members of a h
   await dragConnection(page, cost.instanceId, lead.instanceId);
   const rights = surface.getByTestId('team-member-inspector');
   await rights.getByLabel('Decision kind').selectOption('team.hire');
-  await expect(rights.getByRole('combobox', { name: 'Decision right', exact: true })).toBeDisabled();
+  await expect(rights.getByRole('checkbox', { name: 'Grant to team top' })).toBeDisabled();
   await rights.getByLabel('Decision kind').selectOption('team-member.report.publish');
   await rights.getByRole('combobox', { name: 'Decision right', exact: true }).selectOption('with-second-opinion');
+  await surface.getByTestId(`team-node-${lead.instanceId}`).click();
+  await expect(rights.getByRole('heading', { name: 'Rowan Bell' })).toBeVisible();
+  await rights.getByLabel('Decision kind').selectOption('team.hire');
+  await rights.getByRole('checkbox', { name: 'Grant to team top' }).check();
+  mkdirSync(screenshots, { recursive: true });
+  await rights.screenshot({ path: join(screenshots, 'team-top-hiring-grant.png'), animations: 'disabled' });
+  await surface.getByLabel('Weekly team budget (USD)').fill('10');
   await expect(surface.getByText('Unpublished draft')).toBeVisible();
   await surface.getByRole('button', { name: 'Check', exact: true }).click();
   await expect(surface.getByRole('region', { name: 'Draft check' })).toContainText('No errors or warnings');
@@ -223,20 +231,23 @@ test('the owner checks and publishes a project team and sees both members of a h
   expect(read.version).toBe(version);
   expect(read.definition.rights).toContainEqual({ decisionKind: 'team-member.report.publish', right: 'with-second-opinion',
     holder: cost.handle, team: scope });
+  expect(read.definition.rights).toContainEqual({ decisionKind: 'team.hire', right: 'alone', holder: lead.handle, team: scope });
+  expect(read.definition.weeklyBudgetUsd).toBe(10);
   const communication = surface.getByRole('checkbox', { name: 'Communication', exact: true });
   await communication.click();
   await expect(communication).not.toBeChecked();
   await communication.click();
   await saveTemplate(surface, 2);
+  await surface.getByTestId(`team-node-${cost.instanceId}`).click();
   await capture(page, surface, cost.instanceId);
 
   await page.setViewportSize({ width: 1440, height: 960 });
   await dragConnection(page, lead.instanceId, cost.instanceId);
   await surface.getByRole('button', { name: 'Check', exact: true }).click();
   await expect(surface.getByRole('region', { name: 'Draft check' })).toContainText('Fix errors before publishing');
-  for (const member of [lead, cost]) {
-    await expect(surface.getByTestId(`team-node-${member.instanceId}`)).toContainText('1 error');
-  }
+  await expect(surface.getByTestId(`team-node-${cost.instanceId}`)).toContainText('1 error');
+  await expect(surface.getByTestId(`team-node-${lead.instanceId}`)).toContainText('2 issues');
+  await expect(surface.getByRole('region', { name: 'Draft check' })).toContainText('Only the team top can hold a team hiring or editing grant.');
   await expect(surface.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
   expect((await json<TeamEditorState>(await page.request.post(projectRoute + '/load', { headers }))).version).toBe(version);
 

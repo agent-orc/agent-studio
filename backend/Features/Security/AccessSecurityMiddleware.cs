@@ -833,6 +833,8 @@ public sealed class AccessSecurityMiddleware
             await Reject(context, 403, "steering-route-denied", "Steering uses server-side scoped admission.");
             return;
         }
+        var teamDelegation = account.Origin == ServiceAccountOrigins.TeamMember
+            ? context.GetEndpoint()?.Metadata.GetMetadata<AgentStudio.TeamMembers.TeamDelegation>() : null;
         // SM-4: the policy step is the only way from an operator session to an
         // effect. A request outside the catalogue ends here, before any
         // binding is read; T1 waits for its grant below. A T2 request waits
@@ -844,7 +846,8 @@ public sealed class AccessSecurityMiddleware
         if (account.Operator is not null && (IsTokenDeniedRoute(path)
             || context.GetEndpoint() is { } hardEndpoint
                 && RoutePermissionCatalog.Resolve(hardEndpoint, context.Request.Method) is { } hardPermission
-                && OperatorDeniedPermission(hardPermission.Permission)))
+                && OperatorDeniedPermission(hardPermission.Permission)
+                && !(teamDelegation is not null && hardPermission.Permission == IamPermissions.WorkspaceAdminister)))
         {
             await Reject(context, 403, IsTokenDeniedRoute(path) ? "token-route-denied" : "operator-route-denied",
                 "Operator sessions cannot reach this reserved operation.");
@@ -863,7 +866,11 @@ public sealed class AccessSecurityMiddleware
         var awaitsOwner = false;
         if (account.Operator is not null || (levelGated && !IsTokenDeniedRoute(path)))
         {
-            operation = await OperatorRequestClassifier.ClassifyAsync(context, IsSafe(context.Request.Method, path),
+            // These two handlers enforce the current Git-backed team grant after
+            // the occurrence, instruction source and project floors below.
+            operation = teamDelegation is { } delegation
+                ? new OperatorOperation(delegation.Right, OperatorTier.T0, OperatorScopeKinds.Project, delegation.Right)
+                : await OperatorRequestClassifier.ClassifyAsync(context, IsSafe(context.Request.Method, path),
                 context.RequestServices?.GetService<IOperatorGateEvidence>(), OperatorEnvironmentKind,
                 key => RouteValue(context, path, context.GetEndpoint(), key));
             if (operation?.Id == OperatorOperationIds.TeamMemberChangeRequest)
@@ -887,7 +894,7 @@ public sealed class AccessSecurityMiddleware
                     await Reject(context, 403, "occurrence-required", "This team member session is bound to one occurrence.");
                     return;
                 }
-                var workspaceId = RouteValue(context, path, context.GetEndpoint(), "id");
+                var workspaceId = RouteValue(context, path, context.GetEndpoint(), teamDelegation is null ? "id" : "workspaceId");
                 var teamMemberId = RouteValue(context, path, context.GetEndpoint(), "teamMemberId");
                 if ((path.StartsWith("/api/workspaces/", StringComparison.OrdinalIgnoreCase)
                         && workspaceId != account.TeamMemberWorkspaceId)
@@ -995,7 +1002,8 @@ public sealed class AccessSecurityMiddleware
         // An operator session never administers access, reads or writes the
         // audit trail, takes Owner-reserved installation changes, or resolves
         // a secret value, whatever its bindings say.
-        if (account.Operator is not null && OperatorDeniedPermission(required.Permission))
+        if (account.Operator is not null && OperatorDeniedPermission(required.Permission)
+            && !(teamDelegation is not null && required.Permission == IamPermissions.WorkspaceAdminister))
         {
             await Reject(context, 403, "operator-route-denied",
                 "An operator agent session cannot administer access, change the audit trail, or resolve secrets.");
@@ -1029,6 +1037,8 @@ public sealed class AccessSecurityMiddleware
                 ? IamPermissions.ProjectRead : required.Permission;
         if (deskCommand is not null && (account.Operator is not null || account.Origin == ServiceAccountOrigins.ApiToken))
             bindingPermission = deskCommand.OperatorPermission;
+        if (teamDelegation is not null)
+            bindingPermission = target.Projects.Count > 0 ? IamPermissions.ProjectRead : IamPermissions.WorkspaceRead;
         // A workspace operator API token may report observations on the two deploy-record
         // writes. It gains no permission to change reserve settings or perform a deploy.
         var tokenReport = required.OperatorTokenReport && account.Origin == ServiceAccountOrigins.ApiToken
