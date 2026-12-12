@@ -67,9 +67,15 @@ public sealed class StudioDecisionStoreTests : IDisposable
         var endpoints = factory.Services.GetServices<EndpointDataSource>().SelectMany(source => source.Endpoints)
             .OfType<RouteEndpoint>().Where(route =>
                 route.RoutePattern.RawText?.StartsWith("/api/decision-records", StringComparison.Ordinal) == true).ToArray();
-        Assert.Equal(4, endpoints.Length);
-        Assert.All(endpoints, endpoint => Assert.Equal(IamPermissions.ProjectRead,
+        Assert.Equal(6, endpoints.Length);
+        Assert.All(endpoints, endpoint => Assert.Equal(
+            endpoint.RoutePattern.RawText!.EndsWith("/override", StringComparison.Ordinal)
+                ? IamPermissions.WorkspaceAdminister : IamPermissions.ProjectRead,
             endpoint.Metadata.GetMetadata<RequiredPermissionMetadata>()?.Permission));
+        using var refused = await client.PostAsJsonAsync($"/api/decision-records/{id}/override",
+            new DecisionOverrideRequest(1, "other", "A request without an Owner session."));
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        Assert.Single(store.Read(id!)!.Timeline);
     }
 
     [Fact]
