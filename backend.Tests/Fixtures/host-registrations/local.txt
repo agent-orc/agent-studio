@@ -81,6 +81,9 @@ AgentStudio.Deploy.StudioReleasesService | Singleton | AgentStudio.Deploy.Studio
 AgentStudio.Design.DesignEvidenceService | Singleton | AgentStudio.Design.DesignEvidenceService
 AgentStudio.Design.ProjectProposalDraftingService | Singleton | AgentStudio.Design.ProjectProposalDraftingService
 AgentStudio.Design.ProjectProposalService | Singleton | AgentStudio.Design.ProjectProposalService
+AgentStudio.Diagnostics.ApiLatencyMonitor | Singleton | AgentStudio.Diagnostics.ApiLatencyMonitor
+AgentStudio.Diagnostics.ApiLatencyOptions | Singleton | factory -> AgentStudio.Diagnostics.ApiLatencyOptions
+AgentStudio.Diagnostics.ApiLatencyStore | Singleton | AgentStudio.Diagnostics.ApiLatencyStore
 AgentStudio.Diagnostics.ApiMemoryMonitor | Singleton | AgentStudio.Diagnostics.ApiMemoryMonitor
 AgentStudio.Diagnostics.ApiStallDetector | Singleton | AgentStudio.Diagnostics.ApiStallDetector
 AgentStudio.Diagnostics.ArtifactUploadAfterSettlementSensor | Singleton | factory -> AgentStudio.Diagnostics.ArtifactUploadAfterSettlementSensor
@@ -989,6 +992,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Tasks.TaskIndexCacheDiagnosticsService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Diagnostics.MemoryFootprintCensusService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Diagnostics.ApiMemoryMonitor
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Diagnostics.ApiLatencyMonitor
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.BoardSummaryPersister
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.BoardShadowWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.TaskFileMirrorWorker
