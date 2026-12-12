@@ -15,6 +15,7 @@ export interface DecisionRecord {
   reasons: string | null;
   deciders: DecisionDecider[];
   timeline: { atUtc: string }[];
+  places?: { dossierEntries: { path: string; entryId: string; kind: 'decision' | 'gate' }[] };
 }
 
 export function decisionChoice(record: DecisionRecord): string {

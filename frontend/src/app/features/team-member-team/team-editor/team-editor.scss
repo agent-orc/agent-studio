@@ -1,0 +1,104 @@
+@use '../team-editor-controls' as controls;
+
+@include controls.action-buttons;
+:host {
+  display: block;
+  min-width: 0;
+  background: var(--studio-bg-editor);
+  color: var(--studio-text-primary);
+}
+
+.editor {
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.editor-header,
+.inspector-actions,
+.request-error,
+.check-result {
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+  border-bottom: 1px solid var(--studio-border);
+}
+
+.editor-header,
+.editor-actions,
+.version-row,
+.scope,
+.request-error,
+.check-result li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+  align-items: center;
+}
+
+.editor-header {
+  justify-content: space-between;
+  background: var(--studio-bg-elevated);
+}
+
+h1, p { margin: 0; }
+
+h1 {
+  font-size: var(--studio-font-size-2xl);
+  margin-block-end: var(--studio-spacing-2);
+}
+
+.scope, .version-row {
+  color: var(--studio-text-secondary);
+  font-size: var(--studio-font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.scope { margin-block-end: var(--studio-spacing-1); }
+
+.scope .btn { padding-inline-start: 0; }
+
+.inspector:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+
+.version-row code {
+  color: var(--studio-text-primary);
+  margin-inline-start: var(--studio-spacing-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.editor-actions {
+  gap: var(--studio-spacing-2);
+  justify-content: flex-start;
+}
+
+.request-error { color: var(--studio-error); }
+
+.check-result p { font-weight: 600; }
+
+.check-result ul {
+  display: grid;
+  padding: 0;
+  margin: var(--studio-spacing-2) 0 0;
+  gap: var(--studio-spacing-1);
+  overflow-wrap: anywhere;
+}
+
+.work-area {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(280px, 30%, 380px);
+  align-items: start;
+}
+
+.inspector {
+  min-width: 0;
+  background: var(--studio-surface);
+  border-inline-start: 1px solid var(--studio-border);
+}
+
+@container (width < 720px) {
+  .work-area { grid-template-columns: minmax(0, 1fr); }
+
+  .inspector {
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--studio-border);
+  }
+}
+
+@include controls.touch-targets;

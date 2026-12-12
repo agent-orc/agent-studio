@@ -7,6 +7,10 @@ public sealed record OperatorJournalDecision(string ReceiptId, string Attributio
     string Lane, string? FollowUp, string? NextRoundId, string? Instruction, string? Timeline)
 {
     public string? OccurrenceId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? SourceDecisionIds { get; init; }
 }
 
 public sealed record OperatorJournalArticle(string Scope, string Slug, int Revision);

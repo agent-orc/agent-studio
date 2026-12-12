@@ -1,0 +1,27 @@
+@use '../team-editor-controls' as controls;
+
+@include controls.action-buttons;
+@include controls.fields;
+
+.add-member {
+  display: grid;
+  gap: var(--studio-spacing-3);
+  padding: var(--studio-spacing-4);
+  border-bottom: 1px solid var(--studio-border);
+}
+
+h2, p { margin: 0; }
+
+h2 { font-size: var(--studio-font-size-lg); }
+
+p { color: var(--studio-text-secondary); }
+
+.error { color: var(--studio-error); }
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+}
+
+@include controls.touch-targets;

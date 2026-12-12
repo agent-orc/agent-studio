@@ -33,12 +33,18 @@ instead of creating a new article.
 | `body` | Markdown text, at most 256 KiB in UTF-8 (`magazine-body-too-large`, 413). |
 | `kind` | `digest`, `decision-brief`, `report` or `note`. |
 | `author`, `authors` | The principal of a revision, set by Studio from the authenticated caller, an optional team member name, team member id and role id. `authors` lists every distinct author. Old articles without ids remain readable. The orchestrator may publish with a team member name and no role id until team member records exist. |
-| `sources` | Up to 100 `{ kind, ref }` entries with kind `card`, `dossier` or `batch`. |
+| `sources` | Up to 100 `{ kind, ref }` entries with kind `card`, `dossier`, `batch` or `decision`. |
 | `items` | Up to eight scored editorial findings, stored with each revision. |
 | `dailyContributions` | Optional workspace-public evidence for the daily lead, stored with the revision. |
 | `leadImportance` | The highest item importance in the revision shown, or `null` if the revision has no items. The list shows the current revision's score. |
 | `createdAt`, `updatedAt`, `revision` | `updatedAt` and `revision` change with every content update. |
 | `pinned`, `archivedAt` | Flags. Changing them appends no revision and leaves `updatedAt` alone. |
+
+A `decision` source uses the [installation decision ID](../contracts/decision-records.md)
+as its `ref`. The Studio CLI accepts `decision:DEC-AGT-17` in source frontmatter.
+Article reads preserve the citation and the viewer resolves it with the
+reader's decision-record permissions. When visible, the source displays the
+short form with a link to the decision.
 
 Every upsert appends a revision, and every earlier revision stays readable.
 A title, summary, or body holding a credential-shaped value is refused

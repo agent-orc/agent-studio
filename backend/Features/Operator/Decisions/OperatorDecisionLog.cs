@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -34,6 +35,8 @@ public sealed class OperatorDecisionLog
     private readonly TimeSpan _retention;
     private readonly TimeProvider _clock;
     private readonly ILogger? _logger;
+    private readonly StudioDecisionStore? _decisions;
+    private readonly Dictionary<string, string> _requests = new(StringComparer.Ordinal);
     private readonly object _gate = new();
     private readonly List<OperatorDecisionEvent> _events = [];
     private readonly Dictionary<(string Project, string Task), (long Sequence, AcceptanceCandidate Candidate)>
@@ -43,12 +46,14 @@ public sealed class OperatorDecisionLog
     private bool _loaded;
     internal volatile bool AcceptanceReconciled;
 
-    public OperatorDecisionLog(string? folder, TimeSpan retention, TimeProvider? clock = null, ILogger? logger = null)
+    public OperatorDecisionLog(string? folder, TimeSpan retention, TimeProvider? clock = null, ILogger? logger = null,
+        StudioDecisionStore? decisions = null)
     {
         _folder = folder;
         _retention = retention < MinimumRetention ? MinimumRetention : retention;
         _clock = clock ?? TimeProvider.System;
         _logger = logger;
+        _decisions = decisions;
     }
 
     public TimeSpan Retention => _retention;
@@ -68,26 +73,59 @@ public sealed class OperatorDecisionLog
         {
             LoadLocked();
             var now = _clock.GetUtcNow().UtcDateTime;
+            var sequence = _head;
             foreach (var fact in facts)
             {
-                var sequence = _head + 1;
+                sequence++;
+                var id = RecordRequest(fact, sequence, now);
                 appended.Add(new OperatorDecisionEvent(
                     "opd_" + Guid.NewGuid().ToString("N")[..16],
                     sequence.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     fact.Type, now, fact.Project, fact.CardKey, fact.Cards ?? [], fact.Reason,
                     OperatorOperations.For(fact.Type), fact.Evidence, fact.Key, fact.ObservedAtUtc)
-                { AcceptanceCandidate = fact.AcceptanceCandidate });
-                _head = sequence;
+                { AcceptanceCandidate = fact.AcceptanceCandidate, DecisionId = id });
             }
             WriteLinesLocked(appended);
+            _head = sequence;
             _events.AddRange(appended);
-            foreach (var item in appended) TrackAcceptanceCandidate(item);
+            foreach (var item in appended)
+            {
+                TrackAcceptanceCandidate(item);
+                TrackRequest(item);
+            }
             TrimLocked(now);
             wake = _appended;
             _appended = NewSignal();
         }
         wake.TrySetResult();
         return appended;
+    }
+
+    private string? RecordRequest(OperatorDecisionFact fact, long sequence, DateTime now)
+    {
+        if (_decisions is null || !OperatorAttentionItem.NeedsDecision(fact.Type, fact.OwnerOptions, fact.RequiresPersonalApproval))
+            return null;
+        if (fact.DecisionId is { } existing) return existing;
+        var source = fact.DecisionSource ?? StudioDecisionWriter.Source("operator-request", fact.Key,
+            sequence.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var step = new StudioDecisionStep("requested", now, StudioDecisionStatuses.Open, null, fact.Reason, []);
+        return _decisions.Create(source, fact.Project, fact.DecisionSource is null ? fact.Title ?? fact.Reason : fact.Reason,
+            fact.DecisionOptions ?? fact.OwnerOptions?.Select(option => new StudioDecisionOption(option.Id, option.Label)).ToArray() ?? [],
+            new StudioDecisionPlaces { CardKeys = fact.Cards ?? (fact.CardKey is { } card ? [card] : []) }, step);
+    }
+
+    internal string? FindDecisionId(string occurrence)
+    {
+        lock (_gate)
+        {
+            LoadLocked();
+            return _requests.GetValueOrDefault(occurrence);
+        }
+    }
+
+    private void TrackRequest(OperatorDecisionEvent item)
+    {
+        if (item.DecisionId is { } id) _requests[item.Fact] = id;
     }
 
     internal AcceptanceCandidate? FindOpenAcceptanceCandidate(string project, string taskKey)
@@ -164,6 +202,7 @@ public sealed class OperatorDecisionLog
             LoadLocked();
             var saved = ReadFactsLocked();
             var keys = new HashSet<string>(saved?.Keys ?? [], StringComparer.Ordinal);
+            keys.UnionWith(_requests.Keys);
             foreach (var item in _events)
                 if (item.Sequence > (saved?.ThroughCursor ?? 0)
                     && item.Type is not (OperatorDecisionTypes.WatcherHeartbeat or OperatorDecisionTypes.AcceptanceCandidateChanged))
@@ -177,9 +216,15 @@ public sealed class OperatorDecisionLog
         lock (_gate)
         {
             LoadLocked();
-            if (FactsPath is not { } path) return;
-            WriteAtomic(path, JsonSerializer.Serialize(
-                new PublishedFacts(_head, [.. keys.Order(StringComparer.Ordinal)], _head), Json));
+            var closed = _requests.Keys.Where(key => !keys.Contains(key)).ToArray();
+            foreach (var key in closed.Where(key => OperatorDecisionTypes.OfKey(key) != OperatorDecisionTypes.DecisionCardOpened))
+                _decisions?.ResolveOpen(_requests[key], new("resolved", _clock.GetUtcNow().UtcDateTime,
+                    StudioDecisionStatuses.Decided, null, "The request cleared from the decision feed.", []));
+            var requests = _requests.Where(pair => keys.Contains(pair.Key)).ToDictionary();
+            if (FactsPath is { } path)
+                WriteAtomic(path, JsonSerializer.Serialize(
+                    new PublishedFacts(_head, [.. keys.Order(StringComparer.Ordinal)], _head, requests), Json));
+            foreach (var key in closed) _requests.Remove(key);
         }
     }
 
@@ -187,6 +232,8 @@ public sealed class OperatorDecisionLog
     {
         if (_loaded) return;
         _loaded = true;
+        var saved = ReadFactsLocked();
+        foreach (var (key, id) in saved?.Requests ?? []) _requests[key] = id;
         if (EventsPath is { } path && File.Exists(path))
             foreach (var line in File.ReadLines(path))
             {
@@ -198,6 +245,7 @@ public sealed class OperatorDecisionLog
                     {
                         _events.Add(item);
                         TrackAcceptanceCandidate(item);
+                        if (item.Sequence > (saved?.ThroughCursor ?? 0)) TrackRequest(item);
                         _head = item.Sequence;
                     }
                 }
@@ -207,7 +255,6 @@ public sealed class OperatorDecisionLog
                     _logger?.LogWarning(exception, "operator decision log: unreadable line skipped");
                 }
             }
-        var saved = ReadFactsLocked();
         _head = Math.Max(_head, Math.Max(saved?.ThroughCursor ?? 0, saved?.Head ?? 0));
         TrimLocked(_clock.GetUtcNow().UtcDateTime);
     }
@@ -257,7 +304,7 @@ public sealed class OperatorDecisionLog
         {
             var saved = ReadFactsLocked();
             WriteAtomic(facts, JsonSerializer.Serialize(
-                new PublishedFacts(saved?.ThroughCursor ?? 0, saved?.Keys ?? [], _head), Json));
+                new PublishedFacts(saved?.ThroughCursor ?? 0, saved?.Keys ?? [], _head, _requests), Json));
         }
         WriteAtomic(path, string.Concat(_events.Select(item => JsonSerializer.Serialize(item, Json) + "\n")));
     }
@@ -299,5 +346,6 @@ public sealed class OperatorDecisionLog
 
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    private sealed record PublishedFacts(long ThroughCursor, IReadOnlyList<string> Keys, long? Head = null);
+    private sealed record PublishedFacts(long ThroughCursor, IReadOnlyList<string> Keys, long? Head = null,
+        Dictionary<string, string>? Requests = null);
 }

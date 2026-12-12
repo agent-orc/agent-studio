@@ -107,6 +107,12 @@ attempt mismatch returns `409` with `offeredAttemptId`, `offeredAttemptState`,
 `currentAttemptId`, and `currentAttemptState`. Missing authority values are
 `null`.
 
+A new choice checkpoints the [decision record ID](decision-records.md) on the
+offer before moving the card and settles the same record after the move.
+The offer carries `decisionId` and an optional `pendingChoice` during the
+move. Retry the same choice to resume an interrupted write. A different
+choice during that write receives a conflict.
+
 ### Requeue
 
 `POST /api/tasks/{id}/move` (and `PUT /api/tasks/{id}/state`) with

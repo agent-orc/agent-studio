@@ -87,6 +87,9 @@
                 "src/app/features/operator-attention/decision-*/*.scss",
                 "src/app/features/team-member-team/goals-view/*.scss",
                 "src/app/features/team-member-team/goal-card/*.scss",
+                "src/app/features/team-member-team/_team-editor-controls.scss",
+                "src/app/features/team-member-team/team-editor*/*.scss",
+                "src/app/features/team-member-team/team-scope-navigation/*.scss",
                 "src/app/features/project-detail/components/dossier-goal-links/*.scss"],
       "rules": {
         "color-no-hex": true,

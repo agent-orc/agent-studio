@@ -2302,6 +2302,8 @@ decision status (`proposed`, `approved`, `rejected`, or `spawned`), and the
 spawned task key. `GET /api/projects/{projectName}/proposals` lists the complete
 history. `POST .../{id}/decision` records rejection or creates one coding card
 through `TaskMutationService` and then records its key as `spawnedTask`.
+A new choice adds `decisionId` to the frontmatter and response. The
+[decision record](../contracts/decision-records.md) lives in installation storage.
 
 New generations use `scripts/generate-project-proposals.mjs`. The generator is
 idempotent: an existing proposal document is preserved so a repeated survey run
@@ -2322,7 +2324,8 @@ is the only path that moves it, and only in response to an explicit operator
 decision (`approved`, `edited`, `merged`, or `rejected` - the confirmed and
 recorded outcomes stay in `AgentStudio.Watcher.WatcherProposalStore` under
 `logs/watcher/`, keyed to the durable `WatcherCase` that produced the
-proposal). A fingerprint that recurs against an already-open proposal card
+proposal). New outcomes include the [decision record](../contracts/decision-records.md)
+ID as `proposal.decision.decisionId`. A fingerprint that recurs against an already-open proposal card
 appends a `watcher_case_linked` `TimelineEvent` instead of drafting a second
 card. Rejecting a proposal suppresses its fingerprint for a configurable
 window (`Watcher:SuppressionDays`).

@@ -45,8 +45,11 @@ public static class DocumentDecisionEntries
             ["decisions"] = descriptor.TryGetProperty("decisions", out var closed)
                 && closed.ValueKind == JsonValueKind.Array ? JsonNode.Parse(closed.GetRawText()) : null,
         };
-        return [.. Entries(entries).Select(Project)];
+        return Read(entries);
     }
+
+    internal static IReadOnlyList<DocumentDecisionEntry> Read(JsonObject descriptor) =>
+        [.. Entries(descriptor).Select(Project)];
 
     private static List<Entry> Entries(JsonObject descriptor)
     {

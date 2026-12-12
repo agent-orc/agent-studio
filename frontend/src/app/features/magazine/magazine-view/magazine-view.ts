@@ -1,11 +1,14 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, OnDestroy, afterRenderEffect, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { NotificationService } from '@studio/ui/services/notification.service';
-import { catchError, of, switchMap, tap } from 'rxjs';
+import { catchError, forkJoin, map, of, switchMap, tap } from 'rxjs';
+import { DecisionSummaryComponent } from '../../decision-records/decision-summary/decision-summary.component';
+import type { DecisionRecord } from '../../decision-records/decision-record';
+import { DecisionRecordsService } from '../../../services/decision-records.service';
 import { AuthSessionState } from '../../../services/auth.service';
 import { copyTextToClipboard } from '../../../services/clipboard.util';
 import { TASK_REFERENCE_CHAT_PROVIDER } from '../../../services/task-reference-chat.provider';
@@ -38,7 +41,7 @@ export interface MagazineChild { scope: string; label: string }
 
 @Component({
   selector: 'app-magazine-view', standalone: true,
-  imports: [NgTemplateOutlet, MarkdownViewComponent, BatchPanelComponent, LoadingSurfaceComponent, WeeklyIssueViewComponent], providers: [TASK_REFERENCE_CHAT_PROVIDER],
+  imports: [NgTemplateOutlet, MarkdownViewComponent, BatchPanelComponent, LoadingSurfaceComponent, WeeklyIssueViewComponent, DecisionSummaryComponent], providers: [TASK_REFERENCE_CHAT_PROVIDER],
   templateUrl: './magazine-view.html', styleUrl: './magazine-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -74,6 +77,15 @@ export class MagazineViewComponent implements OnDestroy {
   readonly closeBatch = () => this.batchTarget.set(null);
   readonly articles = signal<MagazineSummary[]>([]);
   readonly article = signal<MagazineArticle | null>(null);
+  private readonly decisionRecords = inject(DecisionRecordsService);
+  readonly decisionSources = toSignal(toObservable(this.article).pipe(
+    switchMap(article => {
+      const ids = [...new Set(article?.sources.filter(source => source.kind === 'decision').map(source => source.ref))];
+      return ids.length ? forkJoin(ids.map(id => this.decisionRecords.read(id).pipe(
+        map(record => [id, record] as const),
+      ))).pipe(map(records => new Map(records))) : of(new Map<string, DecisionRecord | null>());
+    }),
+  ), { initialValue: new Map<string, DecisionRecord | null>() });
   readonly history = signal<MagazineHistory | null>(null);
   readonly busy = signal(true);
   readonly error = signal(false);

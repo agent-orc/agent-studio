@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Text.Json;
 using System.Collections.Concurrent;
 using AgentStudio.OrchestrationDecisions;
@@ -751,7 +752,7 @@ public sealed class MonolithOrchestrationApplier(
                 {
                     AttemptEpoch = OperatorReviewRequeueService.ReadEpoch(moved.FolderPath),
                     FailureKind = $"operator-sweep:{payload.Sweep}",
-                });
+                }, services.GetService<StudioDecisionStore>());
             if (!timeline.ReadAll(moved.FolderPath).Any(entry => entry.Kind == TimelineEventKinds.OperatorSweepRoundStarted
                 && entry.Details?.GetValueOrDefault(OperatorSweepTriggers.ReceiptSubjectKey) == trigger.SubjectKey
                 && entry.Details?.GetValueOrDefault(OperatorSweepTriggers.ReceiptSweepKey) == payload.Sweep))
@@ -892,6 +893,7 @@ public sealed class MonolithOrchestrationApplier(
                     Topic = topic,
                     JobId = task.Id,
                     Summary = receipt.Reasoning ?? "The engine observed the bounded review state.",
+                    DecisionId = receipt.DecisionId,
                     Reasoning = receipt.Uncertainty,
                 });
             EngineDecisionWaitMarker.Clear(task.FolderPath, occurrence.Run.RunId);

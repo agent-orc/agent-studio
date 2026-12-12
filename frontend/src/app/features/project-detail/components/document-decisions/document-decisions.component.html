@@ -40,15 +40,20 @@
             <sui-status-indicator [tone]="tones[decision.status]" [label]="labels[decision.status]" [compact]="true" />
           </div>
           <div class="decision-register__description">
-            <h4>{{ decision.title }}</h4>
-            @if (decision.question && decision.question !== decision.title) { <p>{{ decision.question }}</p> }
-            @if (decision.status === 'assumed' && decision.assumedOption; as option) {
-              <p><strong>Built option {{ option }}</strong>@if (decision.options[option]; as label) { · {{ label }} }</p>
-            } @else if (decision.selectedOption; as option) {
-              <p><strong>Chosen option {{ option }}</strong>@if (decision.options[option]; as label) { · {{ label }} }
-                @if (decision.confirmedBy) { · {{ decision.confirmedBy }} }</p>
-            } @else if (decision.recommended; as option) {
-              <p><strong>Recommended option {{ option }}</strong>@if (decision.options[option]; as label) { · {{ label }} }</p>
+            @if (recordFor(group.document, decision); as record) {
+              @if (decision.title !== record.question && decision.title !== decision.id) { <h4>{{ decision.title }}</h4> }
+              <app-decision-summary [record]="record" />
+            } @else {
+              <h4>{{ decision.title }}</h4>
+              @if (decision.question && decision.question !== decision.title) { <p>{{ decision.question }}</p> }
+              @if (decision.status === 'assumed' && decision.assumedOption; as option) {
+                <p><strong>Built option {{ option }}</strong>@if (decision.options[option]; as label) { · {{ label }} }</p>
+              } @else if (decision.selectedOption; as option) {
+                <p><strong>Chosen option {{ option }}</strong>@if (decision.options[option]; as label) { · {{ label }} }
+                  @if (decision.confirmedBy) { · {{ decision.confirmedBy }} }</p>
+              } @else if (decision.recommended; as option) {
+                <p><strong>Recommended option {{ option }}</strong>@if (decision.options[option]; as label) { · {{ label }} }</p>
+              }
             }
             @if (decision.supersedes) { <p>Supersedes {{ decision.supersedes }}</p> }
             @if (decision.supersededBy) { <p>Superseded by {{ decision.supersededBy }}</p> }

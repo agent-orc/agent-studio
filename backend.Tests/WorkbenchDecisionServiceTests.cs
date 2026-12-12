@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Diagnostics;
@@ -194,7 +195,7 @@ public sealed class WorkbenchDecisionServiceTests : IDisposable
         var notifier = new WorkbenchChangeNotifier(NullLogger<WorkbenchChangeNotifier>.Instance);
         WorkbenchDecisionRecordedEvent? recorded = null;
         notifier.DecisionRecorded += evt => recorded = evt;
-        var (catalogue, decisions) = Services(notifier);
+        var (catalogue, decisions) = Services(notifier, out var records);
         var fingerprint = catalogue.Read("Project", "routing-policy")!.Fingerprint;
 
         var result = decisions.Confirm("Project", "routing-policy", new ConfirmWorkbenchDecisionRequest
@@ -248,6 +249,10 @@ public sealed class WorkbenchDecisionServiceTests : IDisposable
         Assert.Equal("direct", Assert.Single(item.Decision!.Responses).SelectedOptionIds.Single());
         Assert.Contains("AGT-2527", item.SourceTaskKeys);
         Assert.False(File.Exists(Descriptor("routing-policy") + ".meta.json"));
+        var gate = Assert.Single(records.List("dossier", item.EntryPath, item.Decision.OperationId));
+        Assert.Equal("feature-spawn", gate.Choice);
+        Assert.Equal("gate", Assert.Single(gate.Places.DossierEntries).Kind);
+        Assert.False(descriptor.GetProperty("decision").TryGetProperty("decisionId", out _));
         Assert.True(recorded.HasValue);
         Assert.Equal(new WorkbenchDecisionRecordedEvent(
             "Project", "routing-policy", "active", "decided"), recorded.Value);
@@ -930,10 +935,14 @@ public sealed class WorkbenchDecisionServiceTests : IDisposable
     }
 
     private (WorkbenchCatalogueService Catalogue, WorkbenchDecisionService Decisions) Services(
-        WorkbenchChangeNotifier? notifier = null)
+        WorkbenchChangeNotifier? notifier = null) => Services(notifier, out _);
+
+    private (WorkbenchCatalogueService Catalogue, WorkbenchDecisionService Decisions) Services(
+        WorkbenchChangeNotifier? notifier, out StudioDecisionStore records)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
+            ["TaskRepository"] = Path.Combine(_root, ".orchestrator"),
             ["WatchPaths:0:Name"] = "Project",
             ["WatchPaths:0:RootPath"] = _root,
             ["WatchPaths:0:Path"] = Path.Combine(_root, ".orchestrator", "jobs"),
@@ -943,6 +952,8 @@ public sealed class WorkbenchDecisionServiceTests : IDisposable
         var registry = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
         var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
         var catalogue = new WorkbenchCatalogueService(scanner, registry, git);
-        return (catalogue, new WorkbenchDecisionService(catalogue, git, notifier: notifier));
+        records = new StudioDecisionStore(config, registry);
+        return (catalogue, new WorkbenchDecisionService(catalogue, git, notifier: notifier,
+            decisions: notifier is null ? null : records));
     }
 }

@@ -68,4 +68,4 @@ internal sealed record TeamDecisionRight(string DecisionKind, string Right, stri
     internal const string Owner = "owner";
 }
 
-internal sealed record TeamDefinitionIssue(string Severity, string Code, string Message);
+internal sealed record TeamDefinitionIssue(string Severity, string Code, string Message, params string[] MemberIds);

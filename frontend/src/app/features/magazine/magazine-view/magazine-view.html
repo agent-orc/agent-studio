@@ -79,7 +79,17 @@
         <h2>Sources</h2>
         @if (current.sources.length) {
           <ul>@for (source of current.sources; track source.kind + source.ref) {
-            <li>@if (sourceResolved(source)) { <button type="button" (click)="sourceLink(source)">{{ source.ref }}</button> } @else { {{ source.ref }} }<span>{{ source.kind }}</span></li>
+            @let record = source.kind === 'decision' ? decisionSources().get(source.ref) : null;
+            <li [class.magazine__decision-source]="record">
+              @if (record) {
+                <app-decision-summary [record]="record" />
+              } @else {
+                @if (sourceResolved(source)) {
+                  <button type="button" (click)="sourceLink(source)">{{ source.ref }}</button>
+                } @else { {{ source.ref }} }
+                <span>{{ source.kind }}</span>
+              }
+            </li>
           }</ul>
         } @else { <p>No sources cited.</p> }
       </section>

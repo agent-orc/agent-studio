@@ -18,10 +18,12 @@ internal static class StudioDecisionEndpoints
                 ? Results.Ok(record) : Results.NotFound())
             .RequirePermission(IamPermissions.ProjectRead);
 
-        records.MapGet("/", (string place, string key, HttpContext context, StudioDecisionStore store, ProjectRegistry projects) =>
-            place is not ("card" or "team-member" or "document") || string.IsNullOrWhiteSpace(key)
+        records.MapGet("/", (string place, string key, string? entryId, string? project, HttpContext context, StudioDecisionStore store, ProjectRegistry projects) =>
+            place is not ("card" or "team-member" or "document" or "dossier") || string.IsNullOrWhiteSpace(key)
+                || entryId is not null && (place != "dossier" || string.IsNullOrWhiteSpace(entryId))
+                || project is not null && (place != "dossier" || string.IsNullOrWhiteSpace(project))
                 ? Results.BadRequest(new { error = "invalid-decision-place" })
-                : Results.Ok(store.List(place, key).Where(record => CanRead(context, record, projects))))
+                : Results.Ok(store.List(place, key, entryId, project).Where(record => CanRead(context, record, projects))))
             .RequirePermission(IamPermissions.ProjectRead);
     }
 

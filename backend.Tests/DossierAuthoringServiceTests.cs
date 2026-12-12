@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -53,7 +54,7 @@ public sealed class DossierAuthoringServiceTests : IDisposable
                 """);
             descriptor["decisions"] = JsonNode.Parse("""[{"id":"D2"}, {"id":"D4","selectedOption":"A"}]""");
         });
-        var (catalogue, dossiers) = Services();
+        var (catalogue, dossiers) = Services(out var records);
         WorkbenchListItem Read() => catalogue.List("Project", includeHistory: true)!.Items.Single();
         DocumentDecisionEntry Entry(string id) => Read().DecisionEntries!.Single(entry => entry.Id == id);
         DossierWriteResult Change(DocumentDecisionChange request) =>
@@ -75,6 +76,10 @@ public sealed class DossierAuthoringServiceTests : IDisposable
         Assert.Equal(("decided", "B", Actor), (Entry("D2").Status, Entry("D2").SelectedOption, Entry("D2").ConfirmedBy));
         Assert.True(Change(new() { Action = "decide", DecisionId = "D1" }).Success);
         Assert.Equal("A", Entry("D1").SelectedOption);
+        var original = Assert.Single(records.List("dossier", Read().EntryPath, "D1", "Project"));
+        Assert.Equal("A", original.Choice);
+        Assert.Empty(records.List("dossier", Read().EntryPath, "D4", "Project"));
+        Assert.Null(Entry("D1").DecisionId);
         Assert.False(Change(new() { Action = "decide", DecisionId = "D1", Option = "B" }).Success);
 
         Assert.True(Change(new() { Action = "edit", DecisionId = "D1", Title = "Retry limit", Reason = "Use product terminology." }).Success);
@@ -99,6 +104,12 @@ public sealed class DossierAuthoringServiceTests : IDisposable
         Assert.True(Change(new() { Action = "supersede", DecisionId = "D1", ReplacementId = "D5" }).Success);
         Assert.Equal(("superseded", "D5", "B"), (Entry("D1").Status, Entry("D1").SupersededBy, Entry("D1").SelectedOption));
         Assert.Equal(("open", "D1", null), (Entry("D5").Status, Entry("D5").Supersedes, Entry("D5").SelectedOption));
+        var superseded = Assert.Single(records.List("dossier", Read().EntryPath, "D1", "Project"));
+        Assert.Equal(original.Id, superseded.Id);
+        Assert.Equal(StudioDecisionStatuses.Overridden, superseded.Status);
+        Assert.Equal("B", superseded.Choice);
+        Assert.Equal(StudioDecisionStatuses.Open, Assert.Single(records.List("dossier", Read().EntryPath, "D5")).Status);
+        Assert.DoesNotContain(original.Id, File.ReadAllText(Path.Combine(_root, "docs/review/workbench.json")));
     }
 
     // --- create ---------------------------------------------------------------
@@ -469,7 +480,9 @@ public sealed class DossierAuthoringServiceTests : IDisposable
         return output;
     }
 
-    private (WorkbenchCatalogueService, DossierAuthoringService) Services()
+    private (WorkbenchCatalogueService, DossierAuthoringService) Services() => Services(out _);
+
+    private (WorkbenchCatalogueService Catalogue, DossierAuthoringService Authoring) Services(out StudioDecisionStore records)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -487,6 +500,7 @@ public sealed class DossierAuthoringServiceTests : IDisposable
         var areas = new AreaRegistryService(
             new TagRegistryService(NullLogger<TagRegistryService>.Instance, config),
             new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config));
-        return (catalogue, new DossierAuthoringService(catalogue, areas, new ManagedRepositoryMutationService(git)));
+        records = new StudioDecisionStore(config, registry);
+        return (catalogue, new DossierAuthoringService(catalogue, areas, new ManagedRepositoryMutationService(git), decisions: records));
     }
 }

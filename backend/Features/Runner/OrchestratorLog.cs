@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
@@ -40,6 +41,7 @@ public class OrchestratorLog
     private readonly long _maximumFileBytes;
     private readonly string? _workspaceRoot;
     private readonly AppendOnlyLogCache _logCache;
+    private readonly StudioDecisionStore? _decisions;
 
     private static readonly JsonSerializerOptions WriteOpts = new()
     {
@@ -54,12 +56,13 @@ public class OrchestratorLog
     };
 
     public OrchestratorLog(ILogger<OrchestratorLog> logger, IConfiguration? configuration = null,
-        AppendOnlyLogCache? logCache = null)
+        AppendOnlyLogCache? logCache = null, StudioDecisionStore? decisions = null)
     {
         _logger = logger;
         _maximumFileBytes = MaximumArtifactFileBytes(configuration);
         _workspaceRoot = configuration?["TaskRepository"];
         _logCache = logCache ?? new AppendOnlyLogCache(configuration);
+        _decisions = decisions;
     }
 
     internal static long MaximumArtifactFileBytes(IConfiguration? configuration) => Math.Clamp(
@@ -80,40 +83,59 @@ public class OrchestratorLog
         {
             lock (JournalGates[GateIndex(watchPath)])
             {
-                var directory = Path.Combine(watchPath, JournalDirectory);
-                var legacy = Path.Combine(watchPath, LegacyRelativePath);
-                var index = ReadIndex(directory);
-                var last = index.Last;
-                var durable = matchesReceipt != null;
-                // Replays still seal a torn tail and retry any failed durability flush.
-                var alreadyPublished = matchesReceipt != null
-                    && ReadEntries(watchPath, directory, legacy, last, requireComplete: true).Rows.Any(matchesReceipt.Invoke);
-                byte[] line = alreadyPublished ? [] : Encoding.UTF8.GetBytes(JsonSerializer.Serialize(entry, WriteOpts) + "\n");
-                if (last == 0 && !IsWorkspaceProject(watchPath)
-                    && TryAppendWithinLimit(legacy, line, _maximumFileBytes, FileMode.OpenOrCreate, durable))
-                    return true;
-
-                if (last == 0 && File.Exists(legacy))
-                {
-                    index = PrepareForEvidence(watchPath, _maximumFileBytes, migrateSmall: true);
-                    last = index.Last;
-                }
-
-                if (last != 0 && TryAppendWithinLimit(SegmentPath(directory, last), line, _maximumFileBytes, FileMode.Open, durable))
-                    return true;
-
-                using var pending = new MemoryStream();
-                if (last != 0 && NeedsNewline(SegmentPath(directory, last))) pending.WriteByte((byte)'\n');
-                pending.Write(line);
-                pending.Position = 0;
-                PublishSegments(watchPath, directory, index, pending, _maximumFileBytes);
-                return true;
+                return AppendEntry(watchPath, entry, matchesReceipt);
             }
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Failed to append orchestrator log entry under {WatchPath}", watchPath);
             return false;
+        }
+    }
+
+    private bool AppendEntry(string watchPath, OrchestratorLogEntry entry, Predicate<OrchestratorLogEntry>? matchesReceipt)
+    {
+        var directory = Path.Combine(watchPath, JournalDirectory);
+        var legacy = Path.Combine(watchPath, LegacyRelativePath);
+        var index = ReadIndex(directory);
+        var last = index.Last;
+        var durable = matchesReceipt != null;
+        // Replays still seal a torn tail and retry any failed durability flush.
+        var alreadyPublished = matchesReceipt != null
+            && ReadEntries(watchPath, directory, legacy, last, requireComplete: true).Rows.Any(matchesReceipt.Invoke);
+        if (alreadyPublished || entry.Kind != OrchestratorLogKinds.Decision || entry.DecisionId is not null || _decisions is null)
+            return Save(entry);
+
+        var project = _decisions.ProjectForStorage(watchPath);
+        var identity = entry.ReceiptId ?? StudioDecisionWriter.Source("entry", entry.JobId, entry.Ts.ToString("O"), entry.Summary);
+        var source = StudioDecisionWriter.Source("orchestrator-journal", Path.GetFullPath(watchPath), entry.Topic, identity);
+        var step = StudioDecisionWriter.Step("orchestrator-journal", entry.Ts, entry.Summary, entry.Reasoning,
+            "Orchestrator", "engine");
+        return _decisions.WriteChoice(source, project, entry.Summary, entry.JobId, step,
+            id => Save(entry with { DecisionId = id })) is not null;
+
+        bool Save(OrchestratorLogEntry value)
+        {
+            byte[] line = alreadyPublished ? [] : Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value, WriteOpts) + "\n");
+            if (last == 0 && !IsWorkspaceProject(watchPath)
+                && TryAppendWithinLimit(legacy, line, _maximumFileBytes, FileMode.OpenOrCreate, durable))
+                return true;
+
+            if (last == 0 && File.Exists(legacy))
+            {
+                index = PrepareForEvidence(watchPath, _maximumFileBytes, migrateSmall: true);
+                last = index.Last;
+            }
+
+            if (last != 0 && TryAppendWithinLimit(SegmentPath(directory, last), line, _maximumFileBytes, FileMode.Open, durable))
+                return true;
+
+            using var pending = new MemoryStream();
+            if (last != 0 && NeedsNewline(SegmentPath(directory, last))) pending.WriteByte((byte)'\n');
+            pending.Write(line);
+            pending.Position = 0;
+            PublishSegments(watchPath, directory, index, pending, _maximumFileBytes);
+            return true;
         }
     }
 
@@ -542,6 +564,8 @@ public record OrchestratorLogEntry
 
     /// <summary>Identity of a durable action that may be projected again after restart.</summary>
     public string? ReceiptId { get; init; }
+
+    public string? DecisionId { get; init; }
 
     public AgentStudio.TaskServer.Contracts.ResultPushReceipt? ResultPush { get; init; }
     public string? IncidentId { get; init; }
