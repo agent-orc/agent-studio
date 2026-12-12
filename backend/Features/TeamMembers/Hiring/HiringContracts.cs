@@ -15,9 +15,10 @@ internal sealed record HiringCandidate(string Id, string Name, string Role, stri
 internal sealed record HiringShortlist(string Id, HiringAnswers Answers, IReadOnlyList<HiringCandidate> Candidates,
     string RoleRevision);
 internal sealed record HiringPending(string Id, string Candidate, string Name);
-internal sealed record HiringSelection(string Id, string Candidate);
+internal sealed record HiringSelection(string Id, string Candidate, IReadOnlyList<string>? Rights = null, string? Reason = null);
 internal sealed record HiringTrial(string State, decimal EstimatedUsd, string? Report = null, decimal? ActualUsd = null);
-internal sealed record HiringResult(TeamEditorMember Member, string? Goal, TeamEditorState Team);
+internal sealed record HiringResult(TeamEditorMember Member, string? Goal, TeamEditorState Team, string? DecisionId = null);
+internal sealed record HiringPendingApproval(string DecisionId, string Status = "pending-owner");
 internal sealed record HiringProbation(string Id, string Name, DateTime EarliestReviewUtc,
     string? ReportId, HiringAnswers Answers);
 internal sealed record HiringReview(string MemberId, string ReportId, string Choice,
@@ -29,7 +30,8 @@ internal sealed record HiringAdjustment(string Autonomy, int RhythmDays, decimal
 public sealed record TeamMemberHiring(string ShortlistId, string Candidate, string Focus, string Limits, string Model,
     string Level, int RhythmDays, decimal WeeklyBudgetUsd, string ReportsTo, string Autonomy,
     string? GoalProject, DateTime ReviewFromUtc, bool Onboarded = false, bool Kept = false,
-    string? LastReviewedReport = null, string? DraftGoal = null)
+    string? LastReviewedReport = null, string? DraftGoal = null, decimal? EstimatedWeeklyUsd = null,
+    IReadOnlyList<string>? TeamRights = null, string? ChangeSource = null)
 {
     internal bool IsShadow => !Kept;
     internal GoalDraftRequest Goal() => new(GoalProject, Focus, GoalContracts.Outcome,

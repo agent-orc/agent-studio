@@ -51,6 +51,7 @@ export interface TeamDefinition {
   members: string[];
   relations: TeamRelation[];
   rights: TeamRight[];
+  weeklyBudgetUsd?: number | null;
 }
 
 export interface TeamIssue {
@@ -75,6 +76,10 @@ export interface TeamEditorMember {
 
 interface TeamEditorRole { id: string; title: string; revision: string; availableSlots: number }
 export interface TeamEditorOperation { id: string; title: string; ownerOnly: boolean }
+
+export function isTeamGrant(id: string): boolean {
+  return id === 'team.hire' || id === 'team.edit';
+}
 
 export interface TeamEditorState {
   scope: TeamScope;

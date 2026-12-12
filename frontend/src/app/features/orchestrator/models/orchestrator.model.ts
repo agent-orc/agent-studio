@@ -25,6 +25,7 @@ export interface OrchestratorLogEntry {
   ts: string;
   kind: 'alert' | 'decision' | 'action' | 'observation' | 'intervention' | 'owner_action';
   dossierId?: string | null;
+  decisionId?: string | null;
   topic: string;
   summary: string;
   reasoning?: string | null;
@@ -91,6 +92,7 @@ export interface GlobalOrchestratorFeedResponse {
   ownerEntries?: OrchestratorLogEntry[];
   /** ED-11: scope-checked Magazine owner-attention rows, newest first. */
   magazineEntries?: OrchestratorLogEntry[];
+  teamEntries?: OrchestratorLogEntry[];
 }
 
 export interface OperationalStallCase {

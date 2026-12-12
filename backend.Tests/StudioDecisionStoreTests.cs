@@ -67,9 +67,9 @@ public sealed class StudioDecisionStoreTests : IDisposable
         var endpoints = factory.Services.GetServices<EndpointDataSource>().SelectMany(source => source.Endpoints)
             .OfType<RouteEndpoint>().Where(route =>
                 route.RoutePattern.RawText?.StartsWith("/api/decision-records", StringComparison.Ordinal) == true).ToArray();
-        Assert.Equal(6, endpoints.Length);
+        Assert.Equal(9, endpoints.Length);
         Assert.All(endpoints, endpoint => Assert.Equal(
-            endpoint.RoutePattern.RawText!.EndsWith("/override", StringComparison.Ordinal)
+            endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Contains("POST")
                 ? IamPermissions.WorkspaceAdminister : IamPermissions.ProjectRead,
             endpoint.Metadata.GetMetadata<RequiredPermissionMetadata>()?.Permission));
         using var refused = await client.PostAsJsonAsync($"/api/decision-records/{id}/override",

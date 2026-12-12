@@ -100,7 +100,9 @@ describe rename, alias and search behavior.
 
 The repository checks the shape, each of the two hierarchy graphs for cycles, and each member for at most one reports-to destination. A dispute decider must differ from the member whose dispute they decide and from anyone giving a second opinion for that member. The repository checks a workspace team update or deletion against the project links that depend on it. Error messages name the affected members.
 
-An `alone` or `with-second-opinion` right must name an operation in the member’s Agent role at its effective autonomy. `upward-only` can refer a delegable operation beyond that member’s role. Operations outside the existing team member operation surface require `owner-only`. This includes operations that require a human, team member activation, `team.hire` and `team.edit`. The rights describe the team’s decision policy. Operation handlers continue enforcing their existing authorisation. A `with-second-opinion` right without a giver produces a warning and can be published.
+An `alone` or `with-second-opinion` right must name an operation in the member’s Agent role at its effective autonomy. `upward-only` can refer a delegable operation beyond that member’s role. Operations outside the existing team member operation surface require `owner-only`. A `with-second-opinion` right without a giver produces a warning and can be published.
+
+The Owner can publish or revoke two additional rights, `team.hire` and `team.edit`, as `alone` entries for the team's top. The top is the only listed member without an outgoing `reports-to` relation. A team with several reporting roots needs a single root before the Owner can grant either right. The grants apply only to the named team. A member must be Active to exercise them. The optional `weeklyBudgetUsd` is a nonnegative amount set by the Owner. An unset budget routes delegated hires to Owner approval. Existing files can omit the budget and both grants.
 
 Hand edits and Studio changes use the same validator. Incoming errors keep the last validated snapshot active and produce an Activity item. Studio writes are held while the branch tip is invalid. The resolution query rechecks the relevant files against current member settings so a later role change can make a previously published right unavailable. A file’s version is the full commit SHA of its latest path change in the validated snapshot. An unrelated commit advances the snapshot SHA and preserves the file version.
 
@@ -130,8 +132,7 @@ and rights. The underlying instance retains its activation state.
 
 Each editor path starts with `/api/projects/{projectName}/team` or
 `/api/workspaces/{workspaceId}/team`, with the same scope lookup as resolution.
-All three operations require a human Owner session with `workspace.administer`.
-Browser requests use the Studio's same-origin checks. Loading explicitly
+The editor uses a human Owner session with `workspace.administer`. Browser requests use the Studio's same-origin and CSRF checks. Loading explicitly
 observes and validates the data repository, using the same refresh behavior
 as resolution.
 
@@ -139,7 +140,10 @@ as resolution.
 |---|---|---|
 | `POST /load` | No body | `scope`, the `owner` display name, `definition`, the active file `version`, and the workspace's `members`, Agent `roles`, decision `operations` and `workspaceMembers` eligible as cross-team escalation targets. An unpublished scope returns an empty schema-1 definition and null version. `members` includes stable IDs, current and previous handles, role revisions, and grantable operations. `roles` includes available activation slots at the requested place. `operations` marks the decisions reserved for the Owner. |
 | `POST /check` | The draft definition in file format | `issues` from the fixed limits. Every issue has `severity`, `code`, `message` and `memberIds` with the affected instance IDs when available. Resolution warnings also include `memberIds`. A workspace check includes errors in dependent project teams. |
-| `POST /publish` | `definition` plus `baseVersion` copied from the read, including null for a first publication | `version` and `issues`. The server checks again and commits under the signed-in Owner's name through the data repository. An identical active definition returns its existing version, including on retry after an interrupted response. Use the returned `version` as the base for the next edit. |
+| `POST /publish` | `definition` plus `baseVersion` copied from the read, including null for a first publication, and optional `reason` | `version` and `issues`. The server checks again and commits under the caller's name through the data repository. An identical active definition returns its existing version, including on retry after an interrupted response. Use the returned `version` as the base for the next edit. |
+| `POST /members/{memberId}/retire` | Stable instance ID and optional body with `reason` | The retired member, with its identity and notes retained. An unknown member in this team returns 404. |
+
+`/publish` and `/members/{memberId}/retire` also accept the current top's occurrence-bound team member session with `team.edit`. The top must preserve its position, its rights, Owner entries, both team grants and the weekly team budget. It can assign an actionable decision right only if it holds that right itself and the recipient's Agent role permits it. Only the Owner can retire the top. An unauthorized edit or retirement returns 403. Accepted edits, grant updates and retirements produce [team change decisions](decision-records.md#team-changes).
 
 A check that finds errors still returns HTTP 200. Publishing with errors
 returns HTTP 422 with the current `version` and the issues. Warnings allow

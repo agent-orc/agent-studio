@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AgentStudio.DecisionRecords;
 using AgentStudio.TeamMembers;
 
 namespace AgentStudio.Magazine;
@@ -58,6 +59,7 @@ public sealed record WeeklyIssue(
     public long? PoolTokensSnapshot { get; init; }
     public string? ReviewMonth { get; init; }
     public IReadOnlyList<IssueMonthlyReview> MonthlyReview { get; init; } = [];
+    public IReadOnlyList<TeamChangeStory> TeamChanges { get; init; } = [];
 }
 
 /// <summary>Pure, stable layout from a snapshot of items, reports and warden facts.</summary>

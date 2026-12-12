@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using AgentStudio.DecisionRecords;
 using AgentStudio.Operator;
 using AgentStudio.TeamMembers;
 using AgentStudio.TaskServer;
@@ -60,6 +61,8 @@ internal sealed record InstallationIssue(InstallationEdition Edition, Installati
     bool JournalComplete, string[] Gaps, InstallationIssueCost[] Costs,
     InstallationIssueRoute[] Routes, OperatorJournalArticle[] Articles)
 {
+    public IReadOnlyList<TeamChangeStory> TeamChanges { get; init; } = [];
+
     internal static InstallationIssue Compose(InstallationEdition edition, IReadOnlyList<TeamMemberOccurrenceReceipt> receipts,
         IReadOnlyList<InstallationRecordedDecision> journal, bool journalComplete,
         IReadOnlyList<(MagazineArticleHead Head, IReadOnlyList<MagazineRevision> Revisions)> articles,
@@ -173,6 +176,11 @@ internal sealed record InstallationIssue(InstallationEdition Edition, Installati
         }
         Line($"UTC period {Edition.Period.StartUtc:u} to {Edition.Period.CutoffUtc:u}. [Issue evidence and measurements](/api/magazine/installation/{Edition.Slug}/issue-evidence?revision={revision}).");
         Line($"");
+        Line($"## Team changes");
+        foreach (var change in TeamChanges)
+            Line($"- [{Text(change.Title)}](/#/decisions/{Uri.EscapeDataString(change.Id)}) · USD {change.WeeklyCostChangeUsd:0.######} per week.");
+        if (TeamChanges.Count == 0) Line($"No team changes in this period.");
+        Line($"");
         Line($"## Missed and unmeasurable goals");
         var misses = Goals.Where(row => Priority(row.Goal) < 2 || row.MissedCutoffs > 0).ToArray();
         foreach (var row in misses)
@@ -219,7 +227,9 @@ internal sealed record InstallationIssue(InstallationEdition Edition, Installati
         foreach (var article in Articles)
             Row($"- [{Text(article.Scope)}/{Text(article.Slug)}@{article.Revision}]({ArticleLink(article.Scope, article.Slug, article.Revision)})");
         return new(title, "Installation goals, decisions, verified effects and duty coverage.",
-            body.ToString(), "report", "Chief of staff", [], teamMember, InstallationChiefOfStaff.Role);
+            body.ToString(), "report", "Chief of staff",
+            TeamChanges.Take(MagazineLimits.MaxSources).Select(change => new MagazineSource("decision", change.Id)).ToArray(),
+            teamMember, InstallationChiefOfStaff.Role);
     }
 
     private static int Priority(InstallationTeamGoal goal) => goal.Measurement?.Status switch

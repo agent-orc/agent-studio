@@ -8,6 +8,13 @@ magazine for the installation, one per workspace, and one per project
 (AGT-3601) composes immutable workspace issues from team member items and cites
 workspace article revisions.
 
+Installation and workspace daily and weekly issues open with **Team changes**.
+The section gives each completed hire, retirement and team publication in the
+edition's reporting window its own entry with the weekly USD change and a link
+to the underlying decision. Installation issues cite these decisions with the
+`decision` source kind. Workspace issue JSON exposes the entries as
+`teamChanges`, and the workspace HTML export renders them above the lead.
+
 PT-11 adds a monthly team review to the first weekly issue of each month.
 Its immutable snapshot covers the previous calendar month per team member, with
 importance-weighted accepted value per 100,000 tokens, cost per accepted

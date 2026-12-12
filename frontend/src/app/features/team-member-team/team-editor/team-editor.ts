@@ -280,6 +280,11 @@ export class TeamEditorComponent {
       check => this.result.set(check));
   }
 
+  protected setWeeklyBudget(value: number): void {
+    const definition = this.definition();
+    if (definition) this.edit({ ...definition, weeklyBudgetUsd: Number.isFinite(value) ? value : null });
+  }
+
   protected publish(): void {
     const state = this.loaded();
     const definition = this.definition();

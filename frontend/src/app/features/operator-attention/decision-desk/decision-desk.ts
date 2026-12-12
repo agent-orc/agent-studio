@@ -9,6 +9,8 @@ import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-bad
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
+import type { TeamDecisionEntry } from '../../decision-records/decision-record';
+import { TeamDecisionListComponent } from './team-decision-list/team-decision-list';
 import { attentionActionLabel, attentionCard, attentionTarget } from '../models/operator-attention.model';
 import { OperatorAttentionService, attentionReadDenied } from '../services/operator-attention.service';
 import { DecisionEnrollmentComponent } from './decision-enrollment/decision-enrollment';
@@ -26,6 +28,7 @@ import {
 } from './decision-detail';
 
 const DETAIL_PATH = '/api/operator/attention/detail';
+type DeskView = 'open' | 'answered' | 'team-changes';
 type DetailRead =
   | { state: 'ready'; detail: DecisionDetail }
   | { state: 'denied' | 'unavailable' };
@@ -82,7 +85,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
+  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent, TeamDecisionListComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -95,6 +98,7 @@ export class DecisionDeskComponent {
   readonly openStandingGrants = output<void>();
   readonly attention = inject(OperatorAttentionService);
   private readonly reads = inject(DecisionDeskReads);
+  private readonly http = inject(HttpClient);
   readonly actions = inject(DecisionActionService);
   readonly journalEmpty = signal(false);
   protected readonly openedReceipt = signal<string | null>(null);
@@ -107,15 +111,19 @@ export class DecisionDeskComponent {
   private readonly pointPicker = viewChild<ElementRef<HTMLSelectElement>>('pointPicker');
   private readonly evidenceHeading = viewChild<ElementRef<HTMLElement>>('evidenceHeading');
 
-  readonly view = signal<'open' | 'answered'>('open');
+  readonly view = signal<DeskView>('open');
+  protected readonly teamEntries = signal<readonly TeamDecisionEntry[]>([]);
+  protected readonly pinnedTeamEntries = computed(() => this.teamEntries().filter(entry => entry.pinned));
+  protected readonly teamEntriesError = signal(false);
   readonly choiceEffect = decisionChoiceEffect;
   readonly actionKey = computed(() => {
     const detail = this.detail();
     return detail ? JSON.stringify([detail.project, detail.occurrenceId, detail.decisionId]) : null;
   });
-  readonly views = computed<readonly SegmentedOption<'open' | 'answered'>[]>(() => [
+  readonly views = computed<readonly SegmentedOption<DeskView>[]>(() => [
     { value: 'open', label: `Open ${this.queue().length}`, testid: 'decision-open-count' },
     { value: 'answered', label: 'Answered' },
+    { value: 'team-changes', label: 'Team changes' },
   ]);
   readonly queue = computed(() => decisionQueue(this.allowed() ? this.attention.decisions() : []));
   readonly notices = computed(() => decisionQueue(this.allowed() ? this.attention.notices() : []));
@@ -182,6 +190,18 @@ export class DecisionDeskComponent {
   private manuallySelected: string | null = null;
 
   constructor() {
+    effect(onCleanup => {
+      if (!this.allowed()) return;
+      this.retry();
+      const request = this.http.get<TeamDecisionEntry[]>('/api/decision-records/team-changes').subscribe({
+        next: entries => {
+          this.teamEntries.set(Array.isArray(entries) ? entries : []);
+          this.teamEntriesError.set(false);
+        },
+        error: () => this.teamEntriesError.set(true),
+      });
+      onCleanup(() => request.unsubscribe());
+    });
     effect(onCleanup => {
       if (!this.allowed()) return;
       const params = new URLSearchParams(location.search);

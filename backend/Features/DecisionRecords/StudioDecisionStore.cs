@@ -229,6 +229,12 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
                     kind TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
                     id TEXT NOT NULL REFERENCES decisions(id), PRIMARY KEY(kind, project, source, id)
                 ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS team_change_intents (
+                    source TEXT PRIMARY KEY, body TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS team_changes_seen (
+                    id TEXT PRIMARY KEY REFERENCES decisions(id)
+                );
                 """);
             schema.ExecuteNonQuery();
             return connection;

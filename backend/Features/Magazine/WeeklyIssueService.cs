@@ -1,6 +1,7 @@
 using AgentStudio.TaskServer.Contracts;
 using System.Text.Json;
 using AgentStudio.Cli;
+using AgentStudio.DecisionRecords;
 using AgentStudio.TeamMembers;
 using AgentStudio.Quota;
 using AgentStudio.Registry;
@@ -132,7 +133,8 @@ public sealed class WeeklyIssueService(
     WorkspaceQuotaService quota, OpsPostureSnapshotStore watch,
     WorkspaceSettingsService settings, WorkspaceRegistry workspaces,
     MagazineStore magazine, WeeklyIssueEditor editor, TeamMemberReportRatingStore ratings,
-    TaskScannerService scanner, ITokenPricing pricing, DailyLeadArticle dailyLead, ILogger<WeeklyIssueService> logger)
+    TaskScannerService scanner, ITokenPricing pricing, DailyLeadArticle dailyLead, ILogger<WeeklyIssueService> logger,
+    StudioDecisionStore decisions)
 {
     public static DateOnly PreviousCalendarMonth(DateOnly issueDate)
         => new DateOnly(issueDate.Year, issueDate.Month, 1).AddMonths(-1);
@@ -174,7 +176,12 @@ public sealed class WeeklyIssueService(
             WeeklyIssueComposer.Cutoff(date.AddDays(-7), zone), WeeklyIssueComposer.Cutoff(date, zone));
         var issue = WeeklyIssueComposer.Compose(workspaceId, date, daily, sourceItems, reports.List(workspaceId),
             entries, watch.Get(workspaceId), zone, scheduling.Receipts(workspaceId), budget.PoolTokens, reportArticles)
-            with { PoolTokensSnapshot = budget.PoolTokens };
+            with
+            {
+                PoolTokensSnapshot = budget.PoolTokens,
+                TeamChanges = decisions.TeamChangeStories(workspaceId,
+                    WeeklyIssueComposer.Cutoff(date.AddDays(daily ? -1 : -7), zone), WeeklyIssueComposer.Cutoff(date, zone)),
+            };
         if (daily)
         {
             var article = await dailyLead.PublishAsync(scope, date, zone, ct);

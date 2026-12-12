@@ -27,7 +27,8 @@ internal sealed record TeamDefinition(
     IReadOnlyList<string> Members,
     IReadOnlyList<TeamRelation> Relations,
     IReadOnlyList<TeamDecisionRight> Rights,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonElement? NamingStrategy = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonElement? NamingStrategy = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? WeeklyBudgetUsd = null)
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -43,6 +44,14 @@ internal sealed record TeamDefinition(
             ?? throw new JsonException("A team definition must be a JSON object.");
         TeamMemberNamingStrategy.Parse(definition.NamingStrategy);
         return definition;
+    }
+
+    internal string? Top()
+    {
+        var reporting = Relations.Where(relation => relation?.Kind == TeamRelation.ReportsTo)
+            .Select(relation => relation.From).ToHashSet(StringComparer.Ordinal);
+        var roots = Members.Where(member => !reporting.Contains(member)).Take(2).ToArray();
+        return roots is [var top] ? top : null;
     }
 }
 

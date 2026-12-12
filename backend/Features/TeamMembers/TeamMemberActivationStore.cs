@@ -564,11 +564,15 @@ public sealed partial class TeamMemberActivationStore
         });
 
     public TeamMemberActivationV1 Retire(string workspaceId, string teamMemberId, TeamMemberChangeRequest request, HumanPrincipal owner)
-        => Transition(workspaceId, teamMemberId, request, owner.User.Id, "retire", (activation, now) => activation.State switch
+        => RetireAuthorized(workspaceId, teamMemberId, request, owner.User.Id);
+
+    internal TeamMemberActivationV1 RetireAuthorized(string workspaceId, string teamMemberId, TeamMemberChangeRequest request,
+        string ownerId, string? actingIdentity = null)
+        => Transition(workspaceId, teamMemberId, request, ownerId, "retire", (activation, now) => activation.State switch
         {
             TeamMemberStates.Retired => null,
             _ => activation with { State = TeamMemberStates.Retired, PausedAt = null, DeactivatedAt = now },
-        });
+        }, actingIdentity);
 
     /// <summary>Emergency team stop leaves descriptor snapshots and history available for later reactivation.</summary>
     public IReadOnlyList<string> StopAll(string workspaceId, HumanPrincipal owner)
@@ -726,7 +730,8 @@ public sealed partial class TeamMemberActivationStore
     }
 
     private TeamMemberActivationV1 Transition(string workspaceId, string teamMemberId, TeamMemberChangeRequest request,
-        string ownerId, string action, Func<TeamMemberActivationV1, DateTime, TeamMemberActivationV1?> change)
+        string ownerId, string action, Func<TeamMemberActivationV1, DateTime, TeamMemberActivationV1?> change,
+        string? actingIdentity = null)
     {
         var reason = Reason(request.Reason);
         _security.RequireTeamMemberOwner(ownerId);
@@ -747,7 +752,7 @@ public sealed partial class TeamMemberActivationStore
                 action == "retire" ? "team member retired" : "team member deactivated");
             changed = changed with
             {
-                History = [.. current.History, new TeamMemberActivationEventV1(now, ownerId, action, changed.State,
+                History = [.. current.History, new TeamMemberActivationEventV1(now, actingIdentity ?? ownerId, action, changed.State,
                     current.ActivationRevision, current.DescriptorRevision, current.DescriptorDigest, reason)],
             };
             SaveLocked(state with { Activations = Replace(state.Activations, changed) });

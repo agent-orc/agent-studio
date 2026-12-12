@@ -1,4 +1,4 @@
-import { DatePipe, DecimalPipe, NgTemplateOutlet } from '@angular/common';
+import { CurrencyPipe, DatePipe, DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, effect, inject, input, signal, viewChild } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
@@ -27,13 +27,14 @@ interface WeeklyIssue { id: string; workspaceId: string; kind: string; masthead:
   operationsWatch: IssueWatchRow[]; sections: IssueSection[]; trends: IssueTrendWeek[];
   corrections: IssueStory[]; colophon: string[]; editorSkipped: boolean; articles?: IssueArticle[];
   articleLead?: string | null; citedArticles?: IssueArticle[];
+  teamChanges?: { id: string; title: string; weeklyCostChangeUsd: number }[];
   reviewMonth: string | null; monthlyReview: IssueMonthlyReview[] }
 interface DeckBlock { kind: string; label: string; itemId: string | null; issueId: string;
   sourceField: string | null; value: string | null; role: string | null }
 interface DeckSlide { id: string; layout: string; title: string; blocks: DeckBlock[]; speakerNotes: string | null }
 interface PresenterDeck { id: string; workspaceId: string; kind: string; audience: string; issueIds: string[]; slides: DeckSlide[] }
 
-@Component({ selector: 'app-weekly-issue-view', standalone: true, imports: [DatePipe, DecimalPipe, NgTemplateOutlet, LoadingSurfaceComponent, MarkdownViewComponent],
+@Component({ selector: 'app-weekly-issue-view', standalone: true, imports: [CurrencyPipe, DatePipe, DecimalPipe, NgTemplateOutlet, LoadingSurfaceComponent, MarkdownViewComponent],
   templateUrl: './weekly-issue-view.html', styleUrl: './weekly-issue-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class WeeklyIssueViewComponent {

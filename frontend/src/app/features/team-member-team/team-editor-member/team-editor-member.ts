@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { RELATION_KINDS, RIGHT_MODES, TEAM_RELATIONS, TEAM_RIGHTS, holdsRight, type RelationDraft, type RelationKind,
+import { RELATION_KINDS, RIGHT_MODES, TEAM_RELATIONS, TEAM_RIGHTS, holdsRight, isTeamGrant, type RelationDraft, type RelationKind,
   type RightMode, type TeamEditorMember, type TeamEditorOperation, type TeamIssue, type TeamRelation, type TeamRight } from '../team-editor.model';
 
 const INCOMING_LABELS: Record<RelationKind, string> = {
@@ -41,6 +41,12 @@ export class TeamEditorMemberComponent {
   protected readonly kinds = RELATION_KINDS;
   protected readonly modes = RIGHT_MODES;
   protected readonly modeLabel = TEAM_RIGHTS;
+  protected readonly teamGrant = isTeamGrant;
+  protected readonly isTop = computed(() => {
+    const reporting = new Set(this.relations().filter(relation => relation.kind === 'reports-to').map(relation => relation.from));
+    const roots = this.team().filter(id => !reporting.has(id));
+    return roots.length === 1 && roots[0] === this.member().id;
+  });
   protected readonly kind = signal('');
   protected readonly assigned = computed(() => this.rights().filter(right => holdsRight(this.member(), right)));
   protected readonly operationList = computed(() => {

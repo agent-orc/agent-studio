@@ -28,6 +28,29 @@ interface DecisionStep {
   choice?: string | null;
   reasons?: string | null;
   deciders?: DecisionDecider[];
+  teamChange?: TeamChange;
+  teamHireApproval?: TeamHireApproval;
+}
+
+interface TeamChange {
+  action: 'hire' | 'retire' | 'edit';
+  before: unknown;
+  after: unknown;
+  weeklyCostChangeUsd: number;
+}
+
+interface TeamHireApproval {
+  candidate: string;
+  estimatedWeeklyUsd: number;
+  currentWeeklyUsd: number;
+  weeklyBudgetUsd: number | null;
+}
+
+export interface TeamDecisionEntry {
+  id: string;
+  question: string;
+  kind: 'team-change' | 'team-hire-approval';
+  pinned: boolean;
 }
 
 export interface DecisionRecord {

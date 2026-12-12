@@ -62,6 +62,7 @@ export class OrchestratorFeedStore {
             ...response.entries,
             ...(Array.isArray(response.ownerEntries) ? response.ownerEntries : []),
             ...(Array.isArray(response.magazineEntries) ? response.magazineEntries : []),
+            ...(Array.isArray(response.teamEntries) ? response.teamEntries : []),
           ]
           : Array.isArray(response) ? (response as unknown as OrchestratorLogEntry[]) : [];
         const next = this.reuseStableEntries(entries);
@@ -119,7 +120,7 @@ export class OrchestratorFeedStore {
   }
 
   private entryKey(entry: OrchestratorLogEntry): string {
-    return [entry.ts, entry.project, entry.kind, entry.topic, entry.jobId, entry.summary].join('\u0000');
+    return [entry.ts, entry.project, entry.kind, entry.topic, entry.decisionId, entry.jobId, entry.summary].join('\u0000');
   }
 
   private readAlertsSeenAt(): string {

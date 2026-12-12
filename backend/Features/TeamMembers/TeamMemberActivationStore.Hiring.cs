@@ -23,9 +23,9 @@ public sealed partial class TeamMemberActivationStore
     }
 
     internal TeamMemberActivationV1 Hire(string workspace, TeamMemberCreateRequest request,
-        TeamMemberHiring hiring, string roleRevision, HumanPrincipal owner)
+        TeamMemberHiring hiring, string roleRevision, TeamActor actor)
     {
-        _security.RequireTeamMemberOwner(owner);
+        _security.RequireTeamMemberOwner(actor.OwnerId);
         lock (_gate)
         {
             var state = StateLocked(Workspace(workspace));
@@ -38,14 +38,15 @@ public sealed partial class TeamMemberActivationStore
             if (Descriptor(state, request.RoleId).Descriptor.Revision != roleRevision)
                 throw new SecurityOperationException(409, "hiring-role-changed", "The role changed. Generate a fresh shortlist.");
             return Activate(workspace, request.RoleId, new(request.Attributes, request.Allowance, request.Scope, request.Reason),
-                owner.User.Id, () => _security.ConsumeTeamMemberActivationStepUp(owner), requestedPlace: request.Place,
+                actor.OwnerId, actor.Human is { } owner ? () => _security.ConsumeTeamMemberActivationStepUp(owner) : null,
+                requestedPlace: request.Place,
                 identity: new(request.DisplayName), hiring: hiring);
         }
     }
 
-    internal TeamMemberActivationV1 FinishOnboarding(string workspace, string instanceId, string? draft, HumanPrincipal owner)
+    internal TeamMemberActivationV1 FinishOnboarding(string workspace, string instanceId, string? draft, TeamActor actor)
     {
-        _security.RequireTeamMemberOwner(owner);
+        _security.RequireTeamMemberOwner(actor.OwnerId);
         lock (_gate)
         {
             var state = StateLocked(Workspace(workspace));
