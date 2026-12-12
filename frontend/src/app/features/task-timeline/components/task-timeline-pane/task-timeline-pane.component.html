@@ -37,6 +37,16 @@
     </section>
   }
 
+  @if (decisionLoadFailed()) {
+    <p role="status">Decision records could not be loaded.</p>
+  }
+  @if (decisions().length) {
+    <section class="tl-decisions" aria-label="Decision records">
+      @for (record of decisions(); track record.id) {
+        <app-decision-summary [record]="record" />
+      }
+    </section>
+  }
   @if (hasEvents()) {
     <ol class="tl-list" data-testid="timeline-list">
       @for (event of displayEvents(); track eventIdentity(event)) {

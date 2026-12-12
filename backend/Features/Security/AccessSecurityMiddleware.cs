@@ -1904,6 +1904,10 @@ public sealed class AccessSecurityMiddleware
                     return ProjectRouteAddress.Addressed(Uri.UnescapeDataString(contextKey[prefix.Length..].Split('/', 2)[0]));
             return ProjectRouteAddress.WorkspaceWide;
         }
+        // A decision record resolves its project in the store, including on list reads.
+        if (AgentStudio.DecisionRecords.StudioDecisionEndpoints.Owns(path))
+            return ProjectRouteAddress.DeferredToHandler;
+
         if (path.Equals("/api/workspace/model-calls/reports", StringComparison.OrdinalIgnoreCase))
             return ProjectRouteAddress.DeferredToHandler;
 

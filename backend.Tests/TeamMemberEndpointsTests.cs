@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.Http.Headers;
@@ -163,6 +164,11 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
             Assert.Equal((proposal.Id, "rejected", rejection),
                 (decision.Id, decision.OwnerDecision!.Outcome, decision.OwnerDecision.Reason));
             Assert.False(string.IsNullOrWhiteSpace(decision.OwnerDecision.Actor));
+            var shared = Assert.Single(services.GetRequiredService<StudioDecisionStore>()
+                .List("team-member", activation.InstanceId!));
+            Assert.Equal((decision.DecisionId, "rejected"), (shared.Id, shared.Choice));
+            Assert.Equal(decision.DecisionId, services.GetRequiredService<TeamMemberItemStore>()
+                .Find(workspaceId, proposal.Id)!.DecisionId);
 
             _clock.Advance(TimeSpan.FromMinutes(1));
             quota.SetLimits(workspaceId, null, new QuotaLimits(1_000_000, null, null));
@@ -1810,10 +1816,19 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
         var adjusted = await ReadOk(PostWithSource(manager, path, "owner-chat",
             new { itemId = item.Id, adjustment = 5, reason = "Review" }));
         Assert.Equal(100, items.Find(workspaceId, item.Id)!.Importance);
+        var id = adjusted.GetProperty("decisionId").GetString()!;
+        var stored = factory.Services.GetRequiredService<StudioDecisionStore>();
+        Assert.Equal("applied", stored.Read(id)!.Choice);
+        Assert.Single(stored.Read(id)!.Timeline);
+        var instanceId = factory.Services.GetRequiredService<TeamMemberActivationStore>()
+            .FindInstance(workspaceId, "chief-of-staff")!.InstanceId!;
+        Assert.Single(stored.List("team-member", instanceId), record => record.Choice == "applied");
         using var owner = await OwnerClientAsync(factory);
         var undo = await ReadOk(owner.PostAsJsonAsync(
             $"{basePath}/manager-actions/{adjusted.GetProperty("id").GetString()}/undo", new { }));
         Assert.True(undo.GetProperty("calibrationReversal").GetBoolean());
+        Assert.Equal(id, undo.GetProperty("decisionId").GetString());
+        Assert.Equal("overridden", stored.Read(id)!.Status);
         Assert.Equal(95, items.Find(workspaceId, item.Id)!.Importance);
     }
 

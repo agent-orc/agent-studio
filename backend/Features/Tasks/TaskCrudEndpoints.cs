@@ -1465,7 +1465,7 @@ public static partial class TaskCrudEndpoints
             if (req.Decision is null) return Results.BadRequest(new { error = "Decision content is required." });
             var decision = req.Decision with { Status = DecisionStatuses.Pending,
                 ChosenOptionId = null, Rationale = null, DecidedBy = null, DecidedAt = null,
-                RecordPath = null, History = [], RemindedAt = null };
+                RecordPath = null, DecisionId = null, History = [], RemindedAt = null };
             var errors = DecisionCardPolicy.ValidateContent(decision);
             if (errors.Count > 0) return Results.BadRequest(new { errors });
             var migration = mutations.MigrateJobToDecision(jobId, decision, states, watchPath);

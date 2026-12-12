@@ -104,6 +104,8 @@ public sealed class DecisionRecordService
         var decision = record.Content;
         var sb = new StringBuilder();
         if (record.Reminder is { } reminder) AppendInboxFrontmatter(sb, reminder);
+        if (decision.DecisionId is { } id)
+            return sb.Append($"# Decision {key}\n\n[{id}](/#/decisions/{id})\n").ToString();
         sb.Append("# Decision ").Append(key).Append(": ").Append(title).Append("\n\n");
         sb.Append("- Status: ").Append(decision.Status).Append("\n");
         sb.Append("- Decider: ").Append(decision.Decider).Append("\n");

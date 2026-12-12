@@ -2007,6 +2007,9 @@ export class App implements OnInit, OnDestroy {
       case 'feed':
         this.studioTabState.open({ kind: 'feed' });
         break;
+      case 'decision-record':
+        this.studioTabState.open(route);
+        break;
       case 'decision-desk':
         this.studioTabState.open({ kind: 'decision-desk' });
         break;

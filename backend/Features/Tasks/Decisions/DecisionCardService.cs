@@ -1,4 +1,5 @@
 using AgentStudio.Runner;
+using AgentStudio.DecisionRecords;
 
 namespace AgentStudio.Tasks;
 
@@ -16,6 +17,7 @@ public sealed class DecisionCardService
     private readonly TaskTransitionService _transitions;
     private readonly TimelineLog _timeline;
     private readonly DecisionRecordService _records;
+    private readonly StudioDecisionStore _studioDecisions;
     private readonly OrchestratorLog _activityFeed;
     private readonly DecisionApplyService? _apply;
     private readonly ILogger<DecisionCardService> _logger;
@@ -31,7 +33,7 @@ public sealed class DecisionCardService
     public DecisionCardService(TaskScannerService scanner, TaskMutationService mutations,
         TaskTransitionService transitions, TimelineLog timeline,
         ILogger<DecisionCardService> logger, DecisionRecordService records,
-        OrchestratorLog activityFeed, DecisionApplyService? apply = null)
+        OrchestratorLog activityFeed, StudioDecisionStore studioDecisions, DecisionApplyService? apply = null)
     {
         _scanner = scanner;
         _mutations = mutations;
@@ -39,6 +41,7 @@ public sealed class DecisionCardService
         _timeline = timeline;
         _logger = logger;
         _records = records;
+        _studioDecisions = studioDecisions;
         _activityFeed = activityFeed;
         _apply = apply;
     }
@@ -61,6 +64,10 @@ public sealed class DecisionCardService
             return new(DecisionCardStatus.NotDecision);
         if (!DecisionCardPolicy.MayDecide(card.Decision, decidedBy, actorRole))
             return new(DecisionCardStatus.Forbidden, Message: "This decision is assigned to another client or role.");
+        if (card.State == TaskStates.Preparation
+            && card.Decision is { Status: DecisionStatuses.Decided, DecisionId: not null } inProgress
+            && string.Equals(inProgress.ChosenOptionId, req?.OptionId?.Trim(), StringComparison.OrdinalIgnoreCase))
+            return await FinishDecisionAsync(card, inProgress, inProgress.DecidedBy ?? decidedBy, ct);
         if (expectedRevision is not null
             && expectedRevision != AgentStudio.Operator.OperatorCoordinationStore.Revision(card.FolderPath))
             return new(DecisionCardStatus.Conflict, Message: "stale-card-revision");
@@ -90,35 +97,53 @@ public sealed class DecisionCardService
         {
             History = [.. card.Decision.History, entry],
         };
+        var key = card.Key ?? card.Id;
+        decided = decided with { RecordPath = $"{WikiProducerTargets.DecisionsFolder}/{key}.md" };
+        var decider = new StudioDecisionDecider(DeciderKind(actorRole, actor), actor, optionId, now);
+        var step = new StudioDecisionStep("choice-recorded", now, StudioDecisionStatuses.Decided,
+            optionId, entry.Rationale, [decider]);
+        var operation = $"card:{card.TaskKey}:{card.Decision.History.Count}";
+        bool Link(string id)
+        {
+            decided = decided with { DecisionId = id, History = [.. card.Decision.History, entry with { DecisionId = id }] };
+            return _mutations.SetDecisionContent(jobId, decided, watchPath);
+        }
+        var written = card.Decision.DecisionId is { } id
+            ? _studioDecisions.Append(id, operation, step, Link)
+            : _studioDecisions.Create(operation, card.ProjectName, decided.Question,
+                decided.Options.Select(option => new StudioDecisionOption(option.Id.Trim(), option.Label,
+                    string.Join("\n", new[] { option.Consequences, option.Effort, option.Risk }.OfType<string>()))).ToArray(),
+                new StudioDecisionPlaces { CardKeys = [key] }, step, Link) is not null;
+        if (!written)
+            return new(DecisionCardStatus.Conflict, Message: "Decision card could not be updated.");
+        return await FinishDecisionAsync(card, decided, actor, ct);
+    }
+
+    private async Task<DecisionCardOutcome> FinishDecisionAsync(TaskInfo card, DecisionContent decided, string actor,
+        CancellationToken ct)
+    {
+        var jobId = card.Id;
+        var watchPath = card.WatchPath;
         var record = WriteRecord(card, decided);
         if (!record.Success)
             return new(DecisionCardStatus.Conflict, Message: record.Error);
-        decided = decided with { RecordPath = record.Path };
-        if (!_mutations.SetDecisionContent(jobId, decided, watchPath))
-        {
-            WriteRecord(card, card.Decision);
-            return new(DecisionCardStatus.Conflict, Message: "Decision card could not be updated.");
-        }
         var move = await _transitions.MoveAsync(jobId, TaskStates.Completed, watchPath, ct,
             cause: TimelineActors.Human(actor), reason: "Decision recorded by the named decider",
             operatorOverride: true);
         if (move.Status != MoveJobStatus.Success)
-        {
-            _mutations.SetDecisionContent(jobId, card.Decision, watchPath);
-            WriteRecord(card, card.Decision);
             return new(DecisionCardStatus.Conflict, Message: move.Message);
-        }
         var moved = _scanner.FindJob(jobId, watchPath)!;
+        var optionId = decided.ChosenOptionId!;
         _timeline.Append(moved.FolderPath, TimelineEventKinds.DecisionDecided,
             TimelineActors.Human(actor), summary: $"Decided: {DecisionCardPolicy.ChosenOption(decided)?.Label ?? optionId}",
             payloadRef: record.Path,
-            details: new() { ["optionId"] = optionId, ["rationale"] = req.Rationale?.Trim() ?? "" });
+            details: new() { ["optionId"] = optionId, ["decisionId"] = decided.DecisionId! });
         _activityFeed.Append(card.WatchPath, new OrchestratorLogEntry
         {
             Kind = OrchestratorLogKinds.Decision,
             Topic = OrchestratorLogTopics.DecisionCard,
             Summary = $"Decision decided: {card.Key ?? card.Id} chose {optionId}",
-            Reasoning = req.Rationale?.Trim(),
+            Reasoning = decided.Rationale,
             JobId = jobId,
         });
         _logger.LogInformation("decision-decided job={JobId} option={OptionId}", jobId, optionId);
@@ -152,10 +177,9 @@ public sealed class DecisionCardService
             AppliedTaskKeys = [.. result.TaskKeys],
         };
         var applied = decided with { History = [.. decided.History.Take(decided.History.Count - 1), last] };
-        // Write the receipt first. If it fails, the card still has no apply
-        // outcome and the same choice can safely retry the ledger-backed apply.
-        var record = WriteRecord(card, applied);
-        if (!record.Success)
+        // Legacy choices still use the full wiki receipt. Leave the apply stamp
+        // pending if that receipt fails so the ledger-backed apply can retry.
+        if (applied.DecisionId is null && WriteRecord(card, applied) is { Success: false } record)
         {
             _logger.LogWarning("decision-apply-record-failed job={JobId} error={Error}", card.Id, record.Error);
             return new(DecisionCardStatus.Conflict, decided, TaskStates.Completed,
@@ -225,33 +249,42 @@ public sealed class DecisionCardService
         {
             History = [.. card.Decision.History,
                 new DecisionHistoryEntry(DecisionStatuses.Reopened, null, null, by,
-                    DateTime.UtcNow, req?.Note?.Trim())],
+                    DateTime.UtcNow, req?.Note?.Trim()) { DecisionId = card.Decision.DecisionId }],
         };
-        var record = WriteRecord(card, reopened);
-        if (!record.Success)
+        var record = reopened.DecisionId is null ? WriteRecord(card, reopened) : null;
+        if (record is { Success: false })
             return new(DecisionCardStatus.Conflict, Message: record.Error);
-        reopened = reopened with { RecordPath = record.Path };
+        reopened = reopened with { RecordPath = record?.Path ?? reopened.RecordPath };
         var move = await _transitions.MoveAsync(jobId, TaskStates.Preparation, watchPath, ct,
             cause: TimelineActors.Human(by), reason: "Decision reopened",
             decisionReopenPermit: DecisionReopenPermit.Instance);
         if (move.Status != MoveJobStatus.Success)
         {
-            WriteRecord(card, card.Decision);
+            if (record is not null) WriteRecord(card, card.Decision);
             return new(DecisionCardStatus.Conflict, Message: move.Message);
         }
-        if (!_mutations.SetDecisionContent(jobId, reopened, watchPath))
+
+        bool Link(string _) => _mutations.SetDecisionContent(jobId, reopened, watchPath);
+        var entry = reopened.History[^1];
+        var written = reopened.DecisionId is { } id
+            ? _studioDecisions.Append(id, $"reopen:{reopened.History.Count}",
+                new("reopened", entry.At, StudioDecisionStatuses.Open, null, entry.Note,
+                    [new(DeciderKind(actorRole, by), by, "reopened", entry.At)]), Link)
+            : Link("");
+        if (!written)
         {
             await _transitions.MoveAsync(jobId, card.State, watchPath, ct,
                 cause: TimelineActors.Human(by), reason: "Restore decided card after reopen failed",
                 operatorOverride: card.State == TaskStates.Completed);
-            WriteRecord(card, card.Decision);
+            if (record is not null) WriteRecord(card, card.Decision);
             return new(DecisionCardStatus.Conflict, Message: "Decision card could not be updated.");
         }
         var moved = _scanner.FindJob(jobId, watchPath)!;
         _timeline.Append(moved.FolderPath, TimelineEventKinds.DecisionReopened,
             TimelineActors.Human(by), summary: string.IsNullOrWhiteSpace(req?.Note)
                 ? "Decision reopened" : $"Decision reopened: {req.Note.Trim()}",
-            payloadRef: record.Path);
+            payloadRef: reopened.RecordPath,
+            details: reopened.DecisionId is { } decisionId ? new() { ["decisionId"] = decisionId } : null);
         _activityFeed.Append(card.WatchPath, new OrchestratorLogEntry
         {
             Kind = OrchestratorLogKinds.Decision,
@@ -263,4 +296,7 @@ public sealed class DecisionCardService
         _logger.LogInformation("decision-reopened job={JobId}", jobId);
         return new(DecisionCardStatus.Success, reopened, TaskStates.Preparation);
     }
+
+    private static string DeciderKind(string? role, string actor) =>
+        role == "owner" || (role is null && actor != DecisionDeciders.Operator) ? "owner" : "operator";
 }

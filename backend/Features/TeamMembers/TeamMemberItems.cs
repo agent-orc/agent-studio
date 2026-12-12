@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using AgentStudio.TaskServer.Contracts;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -40,6 +41,8 @@ public sealed record TeamMemberItemChangeV1(DateTime AtUtc, int PreviousImportan
     string Reason, string OccurrenceKey, int? ManagerAdjustment = null)
 {
     public int? Floor { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
 }
 public sealed record TeamMemberItemV1(string Id, string TeamMemberId, string RoleId, string Kind,
     string Title, string Body, string? Project, IReadOnlyList<TeamMemberEvidenceV1> Evidence,
@@ -58,6 +61,8 @@ public sealed record TeamMemberItemV1(string Id, string TeamMemberId, string Rol
     public DateTime? FirstPublishedAtUtc { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TeamMemberDecisionOutcomeV1? DecisionOutcome { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? MeasuredResult { get; init; }
 }
@@ -135,9 +140,13 @@ public sealed class TeamMemberItemStore
         WriteIndented = true };
     private readonly object _gate = new();
     private readonly string? _root;
+    private readonly StudioDecisionStore? _decisions;
     private readonly Dictionary<string, List<TeamMemberItemV1>> _states = new(StringComparer.Ordinal);
 
-    public TeamMemberItemStore(IConfiguration configuration) : this(
+    public TeamMemberItemStore(IConfiguration configuration, StudioDecisionStore decisions)
+        : this(configuration) => _decisions = decisions;
+
+    internal TeamMemberItemStore(IConfiguration configuration) : this(
         string.IsNullOrWhiteSpace(configuration["TaskRepository"]) ? null
             : Path.Combine(configuration["TaskRepository"]!, ".metadata", "persona-items")) { }
     public TeamMemberItemStore(string? root) => _root = root;
@@ -300,6 +309,7 @@ public sealed class TeamMemberItemStore
             var next = old with { Importance = score,
                 State = unaccept ? "draft" : unexpire ? "open" : old.State,
                 DecisionOutcome = unaccept ? null : old.DecisionOutcome,
+                DecisionId = unaccept ? null : old.DecisionId,
                 MeasuredResult = unaccept ? null : old.MeasuredResult,
                 PromotedTaskKey = unaccept ? null : old.PromotedTaskKey,
                 UpdatedAtUtc = now,
@@ -319,7 +329,7 @@ public sealed class TeamMemberItemStore
     /// </summary>
     public TeamMemberItemV1? RecordDecision(string workspaceId, string itemId, string outcome, string reason,
         DateTime now, DateTime? deferredUntil = null, string? promotedTaskKey = null,
-        string? actor = null, string? measuredResult = null)
+        string? actor = null, string? measuredResult = null, string? managerId = null)
     {
         lock (_gate)
         {
@@ -335,8 +345,37 @@ public sealed class TeamMemberItemStore
                 MeasuredResult = TeamMemberDecisionV1.Includes(current) && outcome != "deferred" ? measuredResult : null,
                 History = [.. current.History, new TeamMemberItemChangeV1(now, current.Importance,
                     current.Importance, "owner-" + outcome, reason)] };
-            items[index] = updated;
-            Save(workspaceId, items);
+            bool Link(string? id)
+            {
+                updated = updated with
+                {
+                    DecisionId = id,
+                    History = [.. current.History, updated.History[^1] with { DecisionId = id }],
+                };
+                items[index] = updated;
+                Save(workspaceId, items);
+                return true;
+            }
+
+            if (_decisions is not null && outcome is ("accepted" or "rejected"))
+            {
+                var place = new StudioDecisionPlaces
+                {
+                    CardKeys = current.Evidence.Select(e => e.Ref)
+                        .Where(reference => reference.StartsWith("card:", StringComparison.Ordinal))
+                        .Select(reference => reference[5..]).Concat(promotedTaskKey is null ? [] : [promotedTaskKey])
+                        .Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+                    TeamMemberIds = new[] { current.InstanceId ?? current.TeamMemberId, managerId }.OfType<string>()
+                        .Distinct(StringComparer.Ordinal).ToArray(),
+                };
+                var options = new[] { new StudioDecisionOption("accepted", "Accept"), new("rejected", "Reject") };
+                _decisions.Create($"item:{workspaceId}:{itemId}:{current.History.Count}", current.Project,
+                    current.Title, options, place,
+                    new("item-decision", now, StudioDecisionStatuses.Decided, outcome, reason,
+                        [new(managerId is null ? "owner" : "team-member", actor ?? "owner", outcome, now)]), Link);
+            }
+            else
+                Link(current.DecisionId);
             _states[workspaceId] = items;
             return updated;
         }

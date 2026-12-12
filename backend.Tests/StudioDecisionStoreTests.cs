@@ -1,0 +1,118 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using AgentStudio.DecisionRecords;
+using AgentStudio.Registry;
+using AgentStudio.Security;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace AgentStudio.Tests;
+
+// clock-independent: The fixed decision timestamp only exercises serialization and ordering.
+
+public sealed class StudioDecisionStoreTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("studio-decisions-").FullName;
+
+    [Fact]
+    public async Task Concurrent_writers_allocate_unique_project_ids_and_deduplicate_the_same_source()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root,
+        }).Build();
+        using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, settings) => settings.AddConfiguration(config)));
+        var projects = factory.Services.GetRequiredService<ProjectRegistry>();
+        var first = new StudioDecisionStore(config, projects);
+        var second = new StudioDecisionStore(config, projects);
+        var ids = await Task.WhenAll(Task.Run(() => Create(first, "one", "AGT")),
+            Task.Run(() => Create(second, "two", "AGT")), Task.Run(() => Create(second, "one", "AGT")));
+        Assert.Equal(ids[0], ids[2]);
+        Assert.NotEqual(ids[0], ids[1]);
+        Assert.Equal(["DEC-AGT-1", "DEC-AGT-2"], ids.OfType<string>().Distinct().Order());
+        Assert.Equal(2, first.List("card", "AGT-100").Count);
+    }
+
+    [Fact]
+    public async Task Read_and_list_routes_expose_one_record_with_declared_project_read_permissions()
+    {
+        using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, settings) => settings.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["TaskRepository"] = _root, ["Security:Profile"] = "local" })));
+        using var client = factory.CreateClient();
+        var store = factory.Services.GetRequiredService<StudioDecisionStore>();
+        Assert.Null(store.Create("failed-link", "AGT", "Retry a failed link?", [], new(), Step(), _ => false));
+        var id = Create(store, "installation", null);
+        Assert.Equal("DEC-INST-1", id);
+
+        var record = await client.GetFromJsonAsync<StudioDecisionRecord>($"/api/decision-records/{id}");
+        Assert.Equal(id, record!.Id);
+        Assert.Equal("Choose the release target", record.Question);
+        foreach (var query in new[] { "card&key=AGT-100", "team-member&key=prs_one", "document&key=docs%2Fplan.md" })
+        {
+            var rows = await client.GetFromJsonAsync<StudioDecisionRecord[]>("/api/decision-records?place=" + query);
+            Assert.Equal(id, Assert.Single(rows!).Id);
+        }
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/decision-records/DEC-AGT-999")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/decision-records?place=other&key=test")).StatusCode);
+
+        var endpoints = factory.Services.GetServices<EndpointDataSource>().SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>().Where(route =>
+                route.RoutePattern.RawText?.StartsWith("/api/decision-records", StringComparison.Ordinal) == true).ToArray();
+        Assert.Equal(2, endpoints.Length);
+        Assert.All(endpoints, endpoint => Assert.Equal(IamPermissions.ProjectRead,
+            endpoint.Metadata.GetMetadata<RequiredPermissionMetadata>()?.Permission));
+    }
+
+    [Fact]
+    public async Task Scoped_tokens_only_see_their_project_even_when_the_place_matches_other_records()
+    {
+        using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, settings) => settings.AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["TaskRepository"] = _root,
+                    ["Security:Profile"] = "networked",
+                    ["AllowedHosts"] = "studio.test",
+                    ["Secrets:KeyFile"] = Path.Combine(_root, "secrets.kek"),
+                })));
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
+        var services = factory.Services;
+        var store = services.GetRequiredService<StudioDecisionStore>();
+        var own = Create(store, "own-project", "AGT");
+        var other = Create(store, "other-project", "OTHER");
+        var installation = Create(store, "installation", null);
+        var security = services.GetRequiredService<AccessSecurityStore>();
+        var bootstrap = security.Bootstrap(new BootstrapRequest("first.owner", "correct horse battery staple!", null));
+        var owner = security.AuthenticateSession(bootstrap.SessionToken)!;
+        var (_, secret) = security.CreateApiToken(new("project reader", StudioRoles.Viewer, ["AGT"]), owner.User.Id);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secret);
+
+        var rows = await client.GetFromJsonAsync<StudioDecisionRecord[]>(
+            "/api/decision-records?place=team-member&key=prs_one");
+        Assert.Equal(own, Assert.Single(rows!).Id);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync($"/api/decision-records/{own}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/decision-records/{other}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync($"/api/decision-records/{installation}")).StatusCode);
+    }
+
+    private static string? Create(StudioDecisionStore store, string source, string? project) =>
+        store.Create(source, project, "Choose the release target", [new("staging", "Staging")],
+            new() { CardKeys = ["AGT-100"], TeamMemberIds = ["prs_one"], DocumentPaths = ["docs/plan.md"] }, Step());
+
+    private static StudioDecisionStep Step()
+    {
+        var now = new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc);
+        return new("chosen", now, "decided", "staging", "Validate the release first.",
+            [new("owner", "alex", "staging", now)]);
+    }
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+}

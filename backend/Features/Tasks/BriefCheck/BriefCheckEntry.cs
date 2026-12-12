@@ -89,7 +89,9 @@ public sealed class BriefCheckEntry(IConfiguration configuration, ProjectSetting
             if (hasVerdict && !IsOperatorPromotion(actor, transitionCause))
                 return record?.Status == BriefCheckStatuses.Findings ? IneligibleActorDetail : null;
 
-            TaskJsonFile.UpdateField(folderPath, BriefCheckGate.Field, Pending(hash), logger);
+            var holdId = record?.Status is BriefCheckStatuses.Findings or BriefCheckStatuses.Pending or BriefCheckStatuses.Running
+                ? record.DecisionId : null;
+            TaskJsonFile.UpdateField(folderPath, BriefCheckGate.Field, Pending(hash, holdId), logger);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
@@ -102,10 +104,11 @@ public sealed class BriefCheckEntry(IConfiguration configuration, ProjectSetting
         TimelineActors.IsHuman(actor) || TimelineActors.IsOperatorAgent(actor)
         || (transitionCause == LaneChangeCauses.Promoted && TimelineActors.IsServiceAccount(actor));
 
-    private JsonElement Pending(string hash) => BriefCheckGate.ToJson(new BriefCheckRecord
+    private JsonElement Pending(string hash, string? decisionId = null) => BriefCheckGate.ToJson(new BriefCheckRecord
     {
         Status = BriefCheckStatuses.Pending,
         Hash = hash,
+        DecisionId = decisionId,
         UpdatedAt = _clock.GetUtcNow().UtcDateTime,
     });
 

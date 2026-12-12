@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -209,9 +210,7 @@ public sealed class DecisionCardApplyTests : IDisposable
         Assert.Equal(DecisionApplyOutcomes.LinkedCards, entry.ApplyOutcome);
         Assert.Equal([impl.Key!], entry.AppliedTaskKeys);
         var record = ReadRecord(decisionKey);
-        Assert.Contains("- Applied: linked-cards", record);
-        Assert.Contains($"- Applied to: {impl.Key}", record);
-        Assert.Contains($"\"{impl.Key}\"", record); // receipt spawnedTaskKeys
+        Assert.Contains($"](/#/decisions/{decision.DecisionId})", record);
         Assert.Contains(h.ActivityFeed.Read(_watchPath),
             e => e.Summary == $"Decision applied: {decisionKey} updated {impl.Key}");
         Assert.Contains(new TimelineLog(NullLogger<TimelineLog>.Instance)
@@ -369,8 +368,7 @@ public sealed class DecisionCardApplyTests : IDisposable
         Assert.Equal(2, ledger.Count);
         Assert.All(ledger, row => Assert.StartsWith($"decision-apply:{decisionCard.Key}:", row.Reason));
         var record = ReadRecord(decisionCard.Key!);
-        Assert.Contains("- Applied: created-cards", record);
-        Assert.Contains($"- Applied to: {string.Join(", ", entry.AppliedTaskKeys)}", record);
+        Assert.Contains($"](/#/decisions/{entry.DecisionId})", record);
     }
 
     [Fact]
@@ -405,7 +403,8 @@ public sealed class DecisionCardApplyTests : IDisposable
         Assert.Equal(TaskStates.Completed, incomplete.State);
         Assert.Null(incomplete.Decision!.History[^1].ApplyOutcome);
         Assert.Equal(2, AgentStudio.Pipeline.SpawnedTaskLedger.Read(incomplete.FolderPath).Count);
-        Assert.Contains("- Applied: created-cards", ReadRecord(decisionKey));
+        var pointer = ReadRecord(decisionKey);
+        Assert.Contains($"](/#/decisions/{incomplete.Decision.DecisionId})", pointer);
 
         var retry = await h.Decisions.DecideAsync(decisionId, _watchPath,
             new DecideCardRequest { OptionId = "b", Rationale = "Use the manifest." }, "alice");
@@ -417,9 +416,8 @@ public sealed class DecisionCardApplyTests : IDisposable
         Assert.Equal(2, completed.History[^1].AppliedTaskKeys.Count);
         Assert.Equal(2, AgentStudio.Pipeline.SpawnedTaskLedger.Read(incomplete.FolderPath).Count);
         Assert.Equal(3, h.Scanner.ScanAllJobs().Count);
-        Assert.Contains("- Applied: created-cards", ReadRecord(decisionKey));
-        Assert.Contains($"- Applied to: {string.Join(", ", completed.History[^1].AppliedTaskKeys)}",
-            ReadRecord(decisionKey));
+        Assert.Equal(incomplete.Decision.DecisionId, completed.DecisionId);
+        Assert.Equal(pointer, ReadRecord(decisionKey));
     }
 
     [Fact]
@@ -1089,7 +1087,7 @@ public sealed class DecisionCardApplyTests : IDisposable
         var apply = new DecisionApplyService(scanner, mutations, transitions, promotion,
             NullLogger<DecisionApplyService>.Instance);
         var decisions = new DecisionCardService(scanner, mutations, transitions, timeline,
-            NullLogger<DecisionCardService>.Instance, records, activityFeed, apply);
+            NullLogger<DecisionCardService>.Instance, records, activityFeed, new StudioDecisionStore(config, registry), apply);
         var requests = new DecisionCardRequests(scanner, mutations, NullLogger<DecisionCardRequests>.Instance);
         return new Harness(scanner, mutations, decisions, requests, promotion, states, activityFeed,
             clock => new DecisionReminderSweep(scanner, mutations, records, activityFeed, timeline,

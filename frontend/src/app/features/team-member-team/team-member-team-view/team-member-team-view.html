@@ -127,7 +127,7 @@
         @if (noteEndpoint(); as endpoint) { <app-team-member-memory [endpoint]="endpoint" section="notes" [copyProjects]="copyProjects()" [copyBusy]="!!busy()" [verification]="verification" (copyRequested)="copyTeamMember($event)" /> }
       }
       @case ('decisions') {
-        @if (memoryEndpoint(); as endpoint) { <app-team-member-memory [endpoint]="endpoint" section="decisions" /> }
+        @if (memoryEndpoint(); as endpoint) { <app-team-member-memory [endpoint]="endpoint" [instanceId]="current()?.activation?.instanceId ?? undefined" section="decisions" /> }
       }
       @case ('log') {
         @if (memoryEndpoint(); as endpoint) { <app-team-member-memory [endpoint]="endpoint" section="log" /> }

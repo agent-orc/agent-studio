@@ -1,0 +1,31 @@
+<main>
+  @if (record(); as value) {
+    <p class="meta">{{ value.id }} · {{ value.status | titlecase }}</p>
+    <h1>{{ value.question }}</h1>
+    <dl>
+      <dt>Choice</dt><dd>{{ choice(value) }}</dd>
+      @if (value.reasons) { <dt>Reasons</dt><dd>{{ value.reasons }}</dd> }
+      <dt>Deciders</dt>
+      <dd><ul>
+        @for (person of value.deciders; track $index) {
+          <li>{{ person.identity }} · {{ person.kind.replace('-', ' ') | titlecase }} · {{ person.verdict }}
+            @if (person.shadow) { · Shadow }
+            · <time [attr.datetime]="person.atUtc">{{ person.atUtc | date:'medium' }}</time>
+          </li>
+        }
+      </ul></dd>
+    </dl>
+    @if (value.options.length) {
+      <h2>Options</h2>
+      <ul>
+        @for (option of value.options; track option.id) {
+          <li>{{ option.label }} @if (option.description) { <p>{{ option.description }}</p> }</li>
+        }
+      </ul>
+    }
+  } @else if (error()) {
+    <p role="alert">{{ error() }}</p>
+  } @else {
+    <p role="status">Loading decision…</p>
+  }
+</main>

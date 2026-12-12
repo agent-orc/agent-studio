@@ -1,4 +1,5 @@
 using AgentStudio.Diagnostics;
+using AgentStudio.DecisionRecords;
 using AgentStudio.Dispatch;
 using AgentStudio.Operator;
 using AgentStudio.Magazine;
@@ -153,6 +154,7 @@ public static class EndpointMapping
         AgentStudio.Goals.GoalEndpoints.MapGoalEndpoints(app);
         AgentStudio.FocusGraph.FocusGraphEndpoints.MapFocusGraphEndpoints(app);
         app.MapBriefCheckProjectEndpoints();
+        app.MapStudioDecisionEndpoints();
         app.MapProjectProposalEndpoints();
         app.MapWikiGradingEndpoints();
         app.MapWikiPublicationEndpoints();

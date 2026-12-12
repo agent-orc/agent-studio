@@ -4,7 +4,9 @@ public sealed record TeamMemberDecisionOutcomeV1(string Outcome, string Reason, 
 
 public sealed record TeamMemberDecisionV1(string Id, string InstanceId, string Kind, string Title,
     string Text, IReadOnlyList<string> Links, DateTime CreatedAtUtc, string State,
-    TeamMemberDecisionOutcomeV1? OwnerDecision, string? MeasuredResult = null)
+    TeamMemberDecisionOutcomeV1? OwnerDecision, string? MeasuredResult = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? DecisionId = null)
 {
     internal static bool Includes(TeamMemberItemV1 item) => item.Kind is
         TeamMemberItemKinds.Proposal or TeamMemberItemKinds.DecisionRequest or TeamMemberItemKinds.Objection;
@@ -23,6 +25,6 @@ public sealed record TeamMemberDecisionV1(string Id, string InstanceId, string K
             .Concat(new[] { item.DossierKey, item.PromotedTaskKey }.OfType<string>())
             .Distinct(StringComparer.Ordinal).ToArray();
         return new(item.Id, item.InstanceId!, item.DraftCard ? "draft-card" : item.Kind,
-            item.Title, item.Body, links, item.CreatedAtUtc, item.State, recorded, item.MeasuredResult);
+            item.Title, item.Body, links, item.CreatedAtUtc, item.State, recorded, item.MeasuredResult, item.DecisionId);
     }
 }

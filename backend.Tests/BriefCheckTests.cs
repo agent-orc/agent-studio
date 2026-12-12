@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Text.Json;
 using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
@@ -296,6 +297,12 @@ public sealed partial class BriefCheckTests : IDisposable
         h.Move(id, TaskStates.Ready);
         await h.TickAsync();
 
+        var heldCard = h.Card(id);
+        var hold = Assert.Single(h.Records.List("card", heldCard.Key ?? heldCard.Id));
+        Assert.Equal(heldCard.BriefCheck!.DecisionId, hold.Id);
+        Assert.Equal("open", hold.Status);
+        Assert.Equal("findings", Assert.Single(hold.Deciders).Verdict);
+
         var result = h.Service.RunAnyway(h.Card(id), "human:owner", "The concept is attached as a file.");
 
         Assert.True(result.Ok, result.Error);
@@ -304,6 +311,10 @@ public sealed partial class BriefCheckTests : IDisposable
         Assert.Equal(BriefCheckStatuses.Released, card.BriefCheck!.Status);
         Assert.Equal(("human:owner", "The concept is attached as a file."), (card.BriefCheck.Actor, card.BriefCheck.ActorReason));
         Assert.Equal(2, card.BriefCheck.Findings.Count);
+        var decision = Assert.Single(h.Records.List("card", card.Key ?? card.Id));
+        Assert.Equal((hold.Id, hold.Id, "decided", 2),
+            (decision.Id, card.BriefCheck.DecisionId, decision.Status, decision.Timeline.Count));
+        Assert.Equal(["engine", "owner"], decision.Deciders.Select(decider => decider.Kind));
         Assert.False(BriefCheckGate.Holds(card));
         var released = Assert.Single(h.Timeline(id), item => item.Kind == TimelineEventKinds.BriefCheckReleased);
         Assert.Equal(("human:owner", "The concept is attached as a file."), (released.Actor, released.Details!["reason"]));
@@ -311,6 +322,36 @@ public sealed partial class BriefCheckTests : IDisposable
         Assert.Equal(1, h.Model.Calls);
 
         Assert.False(h.Service.RunAnyway(h.Card(id), "human:owner", null).Ok);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Skip_or_a_passing_revision_closes_the_same_hold(bool skip)
+    {
+        var h = Build(FindingsReply);
+        var id = h.CreateInPreparation();
+        h.Move(id, TaskStates.Ready);
+        await h.TickAsync();
+        var held = h.Card(id);
+        var decisionId = Assert.IsType<string>(held.BriefCheck!.DecisionId);
+
+        if (skip)
+            Assert.True(h.Service.Skip(held, "human:owner", "Exempt this card.").Ok);
+        else
+        {
+            h.Model.Reply = PassReply;
+            Assert.True(h.Mutations.UpdateJobFile(id, "prompt.md", Brief + "\n- Name the follow-up card.", WatchPath));
+            Assert.Equal(MoveJobStatus.Success, h.Move(id, TaskStates.Ready, TimelineActors.Human("owner")).Status);
+            Assert.Equal(BriefCheckStatuses.Pending, h.Card(id).BriefCheck!.Status);
+            await h.TickAsync();
+        }
+
+        var card = h.Card(id);
+        Assert.Equal(decisionId, card.BriefCheck!.DecisionId);
+        var decision = Assert.Single(h.Records.List("card", card.Key ?? card.Id));
+        Assert.Equal((decisionId, "decided", 2), (decision.Id, decision.Status, decision.Timeline.Count));
+        Assert.Equal(skip ? "skipped" : "pass", decision.Choice);
     }
 
     [Fact]
@@ -564,14 +605,15 @@ public sealed partial class BriefCheckTests : IDisposable
             new RuntimePromptService(config, NullLogger<RuntimePromptService>.Instance), settings,
             NullLogger<BriefCheckRunner>.Instance) { Timeout = timeout ?? BriefCheckGate.CallTimeout };
         var feed = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, config);
+        var records = new StudioDecisionStore(config, new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance));
         var service = new BriefCheckService(scanner, states, entry, runner, AiOperatorDecisionGateway.ForTestHost(config),
-            NullLogger<BriefCheckService>.Instance, timeline, feed);
-        return new Harness(this, scanner, states, mutations, settings, entry, runner, service, model, timeline, feed);
+            NullLogger<BriefCheckService>.Instance, records, timeline, feed);
+        return new Harness(this, scanner, states, mutations, settings, entry, runner, service, model, timeline, feed, records);
     }
 
     private sealed record Harness(BriefCheckTests Test, TaskScannerService Scanner, TaskStateMachine States,
         TaskMutationService Mutations, ProjectSettingsService Settings, BriefCheckEntry Entry, BriefCheckRunner Runner,
-        BriefCheckService Service, FakeModel Model, TimelineLog Log, OrchestratorLog Feed)
+        BriefCheckService Service, FakeModel Model, TimelineLog Log, OrchestratorLog Feed, StudioDecisionStore Records)
     {
         private int _cards;
 

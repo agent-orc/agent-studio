@@ -2,11 +2,14 @@ import { DatePipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe } from '@angular
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, TemplateRef, effect, inject, input, output, signal } from '@angular/core';
 import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, forkJoin } from 'rxjs';
+import { DecisionSummaryComponent } from '../../decision-records/decision-summary/decision-summary.component';
+import type { DecisionRecord } from '../../decision-records/decision-record';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 
 interface TeamMemberDecision {
   id: string;
+  decisionId?: string;
   kind: string;
   title: string;
   text: string;
@@ -62,7 +65,7 @@ type NoteEdit = Pick<TeamMemberNote, 'kind' | 'source' | 'text'> & { expires: st
 
 @Component({
   selector: 'app-team-member-memory',
-  imports: [DatePipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe, LoadingSurfaceComponent, StatusIndicatorComponent, PendingButtonDirective],
+  imports: [DatePipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe, LoadingSurfaceComponent, StatusIndicatorComponent, PendingButtonDirective, DecisionSummaryComponent],
   templateUrl: './team-member-memory.html',
   styleUrl: './team-member-memory.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -70,6 +73,8 @@ type NoteEdit = Pick<TeamMemberNote, 'kind' | 'source' | 'text'> & { expires: st
 export class TeamMemberMemoryComponent {
   private readonly http = inject(HttpClient);
   readonly endpoint = input.required<string>();
+  readonly instanceId = input<string>();
+  readonly records = signal<DecisionRecord[]>([]);
   readonly section = input.required<'log' | 'decisions' | 'notes'>();
   readonly copyProjects = input<readonly { id: string; displayName: string }[]>([]);
   readonly copyBusy = input(false);
@@ -96,12 +101,21 @@ export class TeamMemberMemoryComponent {
       this.retry();
       this.unavailable.set(false);
       this.decisions.set(null);
+      this.records.set([]);
       this.log.set(null);
       this.notes.set(null);
       const error = () => this.unavailable.set(true);
       if (section === 'decisions') {
-        const request = this.http.get<TeamMemberDecision[]>(endpoint).subscribe({
-          next: rows => this.decisions.set(rows), error,
+        const key = this.instanceId()!;
+        const request = forkJoin({
+          items: this.http.get<TeamMemberDecision[]>(endpoint),
+          records: this.http.get<DecisionRecord[]>('/api/decision-records', { params: { place: 'team-member', key } }),
+        }).subscribe({
+          next: ({ items, records }) => {
+            this.records.set(records);
+            this.decisions.set(items.filter(item => !item.decisionId));
+          },
+          error,
         });
         onCleanup(() => request.unsubscribe());
       } else if (section === 'notes') {

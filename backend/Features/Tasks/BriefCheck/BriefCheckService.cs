@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Security;
+using AgentStudio.DecisionRecords;
 
 namespace AgentStudio.Tasks;
 
@@ -25,6 +26,7 @@ public sealed class BriefCheckService(
     BriefCheckRunner runner,
     AiOperatorDecisionGateway decisions,
     ILogger<BriefCheckService> logger,
+    StudioDecisionStore decisionRecords,
     TimelineLog? timeline = null,
     OrchestratorLog? feed = null,
     TaskChangeNotifier? notifier = null,
@@ -133,6 +135,7 @@ public sealed class BriefCheckService(
                 return new BriefCheckRecord
                 {
                     Status = BriefCheckStatuses.Running,
+                    DecisionId = current.DecisionId,
                     Hash = BriefCheckGate.Hash(summary, brief),
                     UpdatedAt = Now,
                 };
@@ -142,6 +145,7 @@ public sealed class BriefCheckService(
                 card.Key ?? card.Id, card.CliType, card.Mode, Folder(card), card.WatchPath);
             var stewardship = steward?.Start(input, ct);
             var outcome = await runner.CheckAsync(input, ct).ConfigureAwait(false);
+            var guideVerdict = outcome.Status;
             // The guide verdict closes admission. A late advisory call cannot delay or change pickup.
             if (stewardship is { IsCompletedSuccessfully: true } && stewardship.Result.Count > 0)
                 outcome = outcome with
@@ -153,7 +157,7 @@ public sealed class BriefCheckService(
                 };
             else if (stewardship is { IsCompleted: false })
                 logger.LogDebug("The Card steward did not return before the brief check for {Card}", input.CardKey);
-            Apply(card, running, outcome);
+            Apply(card, running, outcome, guideVerdict);
         }
         catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
         {
@@ -168,7 +172,7 @@ public sealed class BriefCheckService(
     }
 
     /// <summary>Records a verdict, unless the brief changed or the check was skipped meanwhile.</summary>
-    private void Apply(TaskInfo card, BriefCheckRecord running, BriefCheckOutcome outcome)
+    private void Apply(TaskInfo card, BriefCheckRecord running, BriefCheckOutcome outcome, string guideVerdict)
     {
         string? currentHash = null;
         var written = Change(card, (current, raw, folder) =>
@@ -179,10 +183,11 @@ public sealed class BriefCheckService(
             currentHash = BriefCheckGate.Hash(BriefCheckEntry.ReadString(raw, "summary"), BriefCheckEntry.ReadBrief(folder));
             // The brief changed during the call: check the new text instead.
             if (currentHash != outcome.Hash)
-                return new BriefCheckRecord { Status = BriefCheckStatuses.Pending, Hash = currentHash, UpdatedAt = Now };
+                return current with { Status = BriefCheckStatuses.Pending, Hash = currentHash, UpdatedAt = Now };
             return new BriefCheckRecord
             {
                 Status = outcome.Status,
+                DecisionId = current.DecisionId,
                 Hash = outcome.Hash,
                 UpdatedAt = Now,
                 CheckedAt = Now,
@@ -198,7 +203,7 @@ public sealed class BriefCheckService(
                 CostUsd = outcome.CostUsd,
                 DurationMs = outcome.DurationMs,
             };
-        });
+        }, guideVerdict: guideVerdict);
         if (written is null || written.Status == BriefCheckStatuses.Pending) return;
 
         var cost = written.CostUsd is { } usd ? "$" + usd.ToString("0.0000", CultureInfo.InvariantCulture) : "cost unknown";
@@ -209,6 +214,7 @@ public sealed class BriefCheckService(
             ["guideVersion"] = written.GuideVersion ?? "",
             ["durationMs"] = (written.DurationMs ?? 0).ToString(CultureInfo.InvariantCulture),
         };
+        AddDecisionId(written, details);
         switch (written.Status)
         {
             case BriefCheckStatuses.Pass:
@@ -255,6 +261,7 @@ public sealed class BriefCheckService(
 
     private void ReportUnavailable(TaskInfo card, BriefCheckRecord record, Dictionary<string, string> details)
     {
+        AddDecisionId(record, details);
         details["cause"] = record.Reason ?? "";
         details["detail"] = record.Detail ?? "";
         timeline?.Append(Folder(card), TimelineEventKinds.BriefCheckUnavailable, TimelineActors.System,
@@ -313,10 +320,15 @@ public sealed class BriefCheckService(
     /// release covers the current summary and brief and is recorded; a card in
     /// Preparation moves to Ready.
     /// </summary>
-    public BriefCheckActionResult RunAnyway(TaskInfo card, string actor, string? reason)
+    public BriefCheckActionResult RunAnyway(TaskInfo card, string actor, string? reason, string? deciderKind = null)
     {
         if (card.State is not (TaskStates.Preparation or TaskStates.Ready))
             return new(false, StatusCodes.Status409Conflict, "Run anyway applies to a card in Preparation or Ready.", null);
+        if (card.State == TaskStates.Preparation && card.BriefCheck is
+            { Status: BriefCheckStatuses.Released, ActorAction: "run-anyway" } released
+            && released.Actor == actor && released.ActorReason == Reason(reason)
+            && released.Hash == BriefCheckGate.Hash(card.Summary, BriefCheckEntry.ReadBrief(Folder(card))))
+            return MoveReleased(card, released, actor, RunAnywayDetail, "Run anyway after brief check findings.");
         var written = Change(card, (current, raw, folder) => current?.Status == BriefCheckStatuses.Findings
             ? current with
             {
@@ -324,15 +336,18 @@ public sealed class BriefCheckService(
                 Hash = BriefCheckGate.Hash(BriefCheckEntry.ReadString(raw, "summary"), BriefCheckEntry.ReadBrief(folder)),
                 UpdatedAt = Now,
                 Actor = actor,
+                ActorAction = "run-anyway",
                 ActorReason = Reason(reason),
                 ActorAt = Now,
             }
-            : null);
+            : null, deciderKind: deciderKind);
         if (written is null)
             return new(false, StatusCodes.Status409Conflict, "The brief check has no open findings on this card.", null);
+        var details = new Dictionary<string, string> { ["reason"] = written.ActorReason ?? "",
+            ["findingCount"] = written.Findings.Count.ToString(CultureInfo.InvariantCulture) };
+        AddDecisionId(written, details);
         timeline?.Append(Folder(card), TimelineEventKinds.BriefCheckReleased, actor,
-            "Run anyway: the card runs despite the brief check findings.",
-            details: new() { ["reason"] = written.ActorReason ?? "", ["findingCount"] = written.Findings.Count.ToString(CultureInfo.InvariantCulture) });
+            "Run anyway: the card runs despite the brief check findings.", details: details);
         return MoveReleased(card, written, actor, RunAnywayDetail, "Run anyway after brief check findings.");
     }
 
@@ -384,9 +399,10 @@ public sealed class BriefCheckService(
             }
             : null);
         if (written is null) return DisagreementConflict("The release could not be saved. Retry the disagreement.");
+        var details = new Dictionary<string, string> { ["reason"] = reason, ["action"] = "disagree" };
+        AddDecisionId(written, details);
         timeline?.Append(Folder(current), TimelineEventKinds.BriefCheckReleased, actor,
-            "The owner disagreed with the Card steward and released the card.",
-            details: new() { ["reason"] = reason, ["action"] = "disagree" });
+            "The owner disagreed with the Card steward and released the card.", details: details);
         return MoveReleased(current, written, actor, DisagreeDetail, "Owner disagreed with the Card steward.");
     }
 
@@ -410,7 +426,7 @@ public sealed class BriefCheckService(
     }
 
     /// <summary>"Skip": an owner or operator exempts this card from the brief check from now on.</summary>
-    public BriefCheckActionResult Skip(TaskInfo card, string actor, string? reason)
+    public BriefCheckActionResult Skip(TaskInfo card, string actor, string? reason, string? deciderKind = null)
     {
         if (card.State is TaskStates.Completed or TaskStates.Archive)
             return new(false, StatusCodes.Status409Conflict, "The card is closed.", null);
@@ -422,16 +438,20 @@ public sealed class BriefCheckService(
             }) with
             {
                 Status = BriefCheckStatuses.Skipped,
+                DecisionId = current?.Status is BriefCheckStatuses.Findings or BriefCheckStatuses.Pending or BriefCheckStatuses.Running
+                    ? current.DecisionId : null,
                 ActorAction = null,
                 UpdatedAt = Now,
                 Actor = actor,
                 ActorReason = Reason(reason),
                 ActorAt = Now,
-            });
+            }, deciderKind: deciderKind);
         if (written is null)
             return new(false, StatusCodes.Status409Conflict, "The brief check is already skipped for this card.", null);
+        var details = new Dictionary<string, string> { ["reason"] = written.ActorReason ?? "" };
+        AddDecisionId(written, details);
         timeline?.Append(Folder(card), TimelineEventKinds.BriefCheckSkipped, actor,
-            "The brief check is skipped for this card.", details: new() { ["reason"] = written.ActorReason ?? "" });
+            "The brief check is skipped for this card.", details: details);
         return new(true, StatusCodes.Status200OK, null, written);
     }
 
@@ -449,7 +469,8 @@ public sealed class BriefCheckService(
     /// Ready and a verdict cannot overwrite each other. Returns the written
     /// record, or null when <paramref name="change"/> made no change.
     /// </summary>
-    private BriefCheckRecord? Change(TaskInfo card, Func<BriefCheckRecord?, JsonElement, string, BriefCheckRecord?> change)
+    private BriefCheckRecord? Change(TaskInfo card, Func<BriefCheckRecord?, JsonElement, string, BriefCheckRecord?> change,
+        string? guideVerdict = null, string? deciderKind = null)
     {
         BriefCheckRecord? next;
         string folder;
@@ -459,16 +480,63 @@ public sealed class BriefCheckService(
             var path = Path.Combine(folder, "task.json");
             if (!File.Exists(path)) return null;
             using var document = JsonDocument.Parse(File.ReadAllText(path));
-            next = change(BriefCheckGate.Read(document.RootElement), document.RootElement, folder);
+            var previous = BriefCheckGate.Read(document.RootElement);
+            next = change(previous, document.RootElement, folder);
             if (next is null) return null;
-            if (!TaskJsonFile.UpdateField(folder, BriefCheckGate.Field, BriefCheckGate.ToJson(next), logger))
-                return null;
+            var candidate = next;
+            bool Link(string? id)
+            {
+                next = candidate with { DecisionId = id };
+                return TaskJsonFile.UpdateField(folder, BriefCheckGate.Field, BriefCheckGate.ToJson(next), logger);
+            }
+
+            var written = next.Status is BriefCheckStatuses.Pending or BriefCheckStatuses.Running
+                ? Link(next.DecisionId)
+                : RecordDecision(card, previous, next, guideVerdict, deciderKind, Link);
+            if (!written) return null;
         }
         scanner.InvalidateCache(changedPath: Path.Combine(folder, "task.json"));
         var current = scanner.FindJob(card.Id, card.WatchPath);
         scanner.PublishCoreFromFolder(folder, card.WatchPath, card.ProjectName, current?.State ?? card.State);
         notifier?.PublishUpdated(card.ProjectName, card.Id, card.WatchPath);
         return next;
+    }
+
+    private bool RecordDecision(TaskInfo card, BriefCheckRecord? previous, BriefCheckRecord next,
+        string? guideVerdict, string? deciderKind, Func<string, bool> link)
+    {
+        var cardKey = card.Key ?? card.Id;
+        var time = next.ActorAt ?? next.CheckedAt ?? next.UpdatedAt;
+        var open = next.Status == BriefCheckStatuses.Findings;
+        var people = new List<StudioDecisionDecider>();
+        var stewardIds = next.Findings.Select(finding => finding.TeamMemberInstanceId).OfType<string>()
+            .Distinct(StringComparer.Ordinal).ToArray();
+        if (next.Actor is { } actor)
+            people.Add(new(deciderKind ?? StudioDecisionDecider.ActorKind(actor), actor, next.ActorAction ?? next.Status, time));
+        else
+        {
+            people.Add(new("engine", next.Model is { } model ? $"Brief check ({model})" : "Brief check",
+                guideVerdict ?? next.Status, time));
+            people.AddRange(stewardIds.Select(id => new StudioDecisionDecider("team-member", id, "findings", time)));
+        }
+
+        var operation = $"brief-check:{card.TaskKey}:{previous?.UpdatedAt.Ticks ?? 0}:{next.Status}";
+        var reasons = next.Actor is not null ? next.ActorReason : open
+            ? string.Join("\n", next.Findings.Select(finding => finding.Reason ?? finding.Proposal))
+            : next.Detail;
+        var step = new StudioDecisionStep(next.ActorAction ?? next.Status, time,
+            open ? StudioDecisionStatuses.Open : StudioDecisionStatuses.Decided, next.Status, reasons, people);
+        if (next.DecisionId is { } id)
+            return decisionRecords.Append(id, operation, step, link);
+        return decisionRecords.Create(operation, card.ProjectName, $"Should {cardKey} run after brief check?",
+            [new("pass", "Pass"), new("findings", "Hold for findings"), new("released", "Run anyway"),
+                new("skipped", "Skip brief check"), new("unavailable", "Proceed without a verdict")],
+            new StudioDecisionPlaces { CardKeys = [cardKey], TeamMemberIds = stewardIds }, step, link) is not null;
+    }
+
+    private static void AddDecisionId(BriefCheckRecord record, Dictionary<string, string> details)
+    {
+        if (record.DecisionId is { } id) details["decisionId"] = id;
     }
 
     /// <summary>The card folder now; a legacy lane move changes it.</summary>

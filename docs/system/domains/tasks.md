@@ -951,12 +951,11 @@ client id or role (for example `role:owner`, with `operator` by default). Decisi
 `1-preparation` and cannot enter a runner lane.
 
 `POST /api/tasks/{id}/decision` records the selected option, optional rationale,
-client identity, and timestamp, then moves the card to `6-completed` and writes
-an ADR-style record in the project wiki under `operations/decisions/`.
-Request, decision, and reopen actions also appear in the project activity feed.
-`DecisionRecordService` supplies the receipt format shared with Dossier decisions;
-`WorkbenchDecisionService` keeps the Dossier lifecycle, while the card service
-binds the same record to card lanes and dependency gates.
+client identity, and timestamp in the [installation decision record](../contracts/decision-records.md).
+It keeps `decisionId` on the card and in its history, writes a link in the
+project wiki under `operations/decisions/`, and moves the card to
+`6-completed`. Request, decision, and reopen actions also appear in the
+project activity feed.
 `POST /api/tasks/{id}/decision/reopen` requires a note, returns the card to
 `1-preparation`, and appends the reopen entry to the same record. A generic lane
 move cannot return a decided card to Preparation; only the reopen lifecycle has
@@ -2364,7 +2363,9 @@ records the Owner's decisions for PT-14.
   `GET .../decisions` returns the instance's `TeamMemberDecisionV1` array, newest
   by outcome time or creation time. Each record has `id`, `instanceId`, `kind`,
   `title`, `text`, `links`, `createdAtUtc`, `state`, nullable `ownerDecision`
-  and optional `measuredResult`. The outcome object has `outcome`, `reason`,
+  and optional `measuredResult` and `decisionId`. The latter links new
+  accepted or rejected items to their [installation decision record](../contracts/decision-records.md).
+  The outcome object has `outcome`, `reason`,
   `actor` (nullable for older records) and `atUtc`. A card-shaped proposal has
   kind `draft-card`. Its links are evidence references, its Dossier and any
   promoted card. Other decision kinds are `proposal`, `decision-request` and

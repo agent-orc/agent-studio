@@ -98,6 +98,7 @@ public static class ContributorAccessPolicy
                 || path.Equals("/api/projects", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/api/workspaces", StringComparison.OrdinalIgnoreCase)
                 || path.Equals("/api/watch-paths", StringComparison.OrdinalIgnoreCase)
+                || AgentStudio.DecisionRecords.StudioDecisionEndpoints.Owns(path)
                 || (segments.Length >= 4 && segments[0] == "api" && segments[1] == "projects"
                     && segments[3] is "chat" or "docs" or "visual-evidence" or "snapshot"
                         or "throughput" or "cycle-time" or "completed-lane")

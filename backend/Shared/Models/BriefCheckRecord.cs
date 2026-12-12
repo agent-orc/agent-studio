@@ -47,6 +47,8 @@ public sealed record BriefCheckRecord
 {
     public string Status { get; init; } = BriefCheckStatuses.Pending;
     public string Hash { get; init; } = "";
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
     /// <summary>Last status change; the pickup hold expires <c>BriefCheckGate.HoldLimit</c> after it.</summary>
     public DateTime UpdatedAt { get; init; }
     public DateTime? CheckedAt { get; init; }
