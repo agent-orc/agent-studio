@@ -76,14 +76,15 @@ public class OrchestratorLog
     public bool Append(string watchPath, OrchestratorLogEntry entry)
         => Append(watchPath, entry, null);
 
-    internal bool Append(string watchPath, OrchestratorLogEntry entry, Predicate<OrchestratorLogEntry>? matchesReceipt)
+    internal bool Append(string watchPath, OrchestratorLogEntry entry, Predicate<OrchestratorLogEntry>? matchesReceipt,
+        StudioDecisionDecider? decider = null)
     {
         if (string.IsNullOrWhiteSpace(watchPath)) return false;
         try
         {
             lock (JournalGates[GateIndex(watchPath)])
             {
-                return AppendEntry(watchPath, entry, matchesReceipt);
+                return AppendEntry(watchPath, entry, matchesReceipt, decider);
             }
         }
         catch (Exception ex)
@@ -93,7 +94,8 @@ public class OrchestratorLog
         }
     }
 
-    private bool AppendEntry(string watchPath, OrchestratorLogEntry entry, Predicate<OrchestratorLogEntry>? matchesReceipt)
+    private bool AppendEntry(string watchPath, OrchestratorLogEntry entry, Predicate<OrchestratorLogEntry>? matchesReceipt,
+        StudioDecisionDecider? decider)
     {
         var directory = Path.Combine(watchPath, JournalDirectory);
         var legacy = Path.Combine(watchPath, LegacyRelativePath);
@@ -111,6 +113,7 @@ public class OrchestratorLog
         var source = StudioDecisionWriter.Source("orchestrator-journal", Path.GetFullPath(watchPath), entry.Topic, identity);
         var step = StudioDecisionWriter.Step("orchestrator-journal", entry.Ts, entry.Summary, entry.Reasoning,
             "Orchestrator", "engine");
+        if (decider is not null) step = step with { Deciders = [decider] };
         return _decisions.WriteChoice(source, project, entry.Summary, entry.JobId, step,
             id => Save(entry with { DecisionId = id })) is not null;
 

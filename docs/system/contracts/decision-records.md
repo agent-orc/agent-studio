@@ -97,3 +97,44 @@ kind `team` when available. Current writers emit an empty array.
 
 Existing entries can lack `decisionId`. Historical entries are retained
 without a migration.
+
+## Sources and citations
+
+Each new automated decider can carry a `readSources` array with the source
+`kind`, exact prompt `ref`, `revision` (source version or SHA-256 of the supplied
+value), and `tokenCount` when attribution is available. The optional `project`
+and `key` identify the underlying source for lookup when the prompt used an
+alias. For example, a dossier recommendation may receive a title and dossier
+reference. Its revision hashes the supplied summary, and its key identifies the
+document page. A file named in a brief or an available checkout is not itself
+recorded as a supplied source.
+
+A decider's `citations` attach to its timeline reasons. Team member item output
+takes `citations` on each recommendation. Manager actions, engine model
+responses and both brief checks accept the array on the response or action.
+Each entry has `ref`, `weight` (`cited` or `decisive`) and `quote` (a short
+excerpt, up to 500 characters). Stored citations add `missingFromReadList`.
+A well-formed unknown reference is retained for inspection and does not add a
+reverse reference. Older output can omit the array. Existing decisions can
+omit both fields, and source lists remain optional for owner decisions.
+`POST /api/tasks/{id}/decision` accepts optional `readSources` entries of kind
+`document`, `rule`, `note` or `other` with `ref`, `revision` and optional
+nonnegative `tokenCount`. An invalid entry returns 400. Retrying a saved choice
+preserves the original sources.
+
+A new team member recommendation opens a shared record keyed to the item.
+Later runs append their own decider entries. Settling the recommendation
+appends to the same ID. The record's `sourceInfluence` projects the strongest
+observed weight for each recorded source revision. A source with no matched
+citation is `read`.
+
+`GET /api/decision-records/citations?kind=document&key=docs%2Fplan.md&project=AGT`
+returns visible `{ id, question }` entries newest first, once per decision.
+Use `document` or `rule` with a repository-relative path and project ID,
+display name or short code. For `note`, the team member notes API supplies
+`citationKey` (instance ID and note ID separated by a slash) and
+`citationProject`. Unsupported kinds, blank keys or missing project for
+a document or rule return 400. An inaccessible project returns 404. The
+index follows the decision timeline in the same database transaction. A
+source read without a citation does not increase the count. Wiki and Dossier
+pages, rule displays and team member memory link to `#/decisions/{id}`.

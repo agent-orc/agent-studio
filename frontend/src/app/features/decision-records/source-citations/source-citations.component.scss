@@ -1,0 +1,25 @@
+:host {
+  display: block;
+  min-width: 0;
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-compat-type-85);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+:host(:empty) {
+  display: none;
+}
+
+summary {
+  cursor: pointer;
+}
+
+ul {
+  margin: var(--studio-spacing-1) 0 0;
+  padding-inline-start: var(--studio-spacing-4);
+}
+
+a {
+  color: var(--studio-link-ink);
+}

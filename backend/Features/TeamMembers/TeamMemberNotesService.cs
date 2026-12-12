@@ -91,7 +91,11 @@ public sealed partial class TeamMemberNotesService
             .Select(note =>
             {
                 var (count, time) = use.GetValueOrDefault(note.Id);
-                return new TeamMemberNoteView(note, note.Revision, count, time);
+                return new TeamMemberNoteView(note, note.Revision, count, time)
+                {
+                    CitationKey = TeamMemberNoteView.Key(Instance(activation), note.Id),
+                    CitationProject = repository.ProjectId,
+                };
             }).ToArray();
     }
 

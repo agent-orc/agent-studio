@@ -81,10 +81,20 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
         return id;
     }
 
-    internal bool Append(string id, string operation, StudioDecisionStep step, Func<string, bool>? link = null)
+    internal bool Append(string id, string operation, StudioDecisionStep step, Func<string, bool>? link = null,
+        string? linkedCard = null)
     {
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
+        if (linkedCard is not null)
+        {
+            using var card = Command(connection, transaction, """
+                UPDATE decisions SET places = json_insert(places, '$.cardKeys[#]', $card)
+                WHERE id = $id AND NOT EXISTS (
+                    SELECT 1 FROM json_each(places, '$.cardKeys') WHERE value = $card COLLATE NOCASE)
+                """, ("$id", id), ("$card", linkedCard));
+            card.ExecuteNonQuery();
+        }
         AddStep(connection, transaction, id, operation, step);
         if (link is not null && !link(id)) return false;
         transaction.Commit();
@@ -135,8 +145,14 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
             + (kind == "card" ? " COLLATE NOCASE)" : ")"), key, path);
     }
 
+    internal IReadOnlyList<StudioDecisionRecord> ListCiting(string kind, string key, string? project) =>
+        ReadWhere("""
+            EXISTS (SELECT 1 FROM decision_citations c WHERE c.id = d.id
+                AND c.kind = $kind AND c.source = $key AND c.project = $project)
+            """, key, project: ProjectKey(project) ?? "", sourceKind: kind);
+
     private IReadOnlyList<StudioDecisionRecord> ReadWhere(string filter, string key, string? path = null,
-        string? entryId = null, string? project = null)
+        string? entryId = null, string? project = null, string? sourceKind = null)
     {
         if (_path is null || !File.Exists(_path)) return [];
         using var connection = Open();
@@ -152,6 +168,11 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
         {
             command.Parameters.AddWithValue("$entry", (object?)entryId ?? DBNull.Value);
             command.Parameters.AddWithValue("$project", (object?)project ?? DBNull.Value);
+        }
+        if (sourceKind is not null)
+        {
+            command.Parameters.AddWithValue("$kind", sourceKind);
+            command.Parameters.AddWithValue("$project", project!);
         }
         using var reader = command.ExecuteReader();
         var rows = new List<StudioDecisionRecord>();
@@ -186,6 +207,10 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
                     sequence INTEGER PRIMARY KEY, id TEXT NOT NULL REFERENCES decisions(id),
                     operation TEXT NOT NULL, body TEXT NOT NULL, UNIQUE(id, operation)
                 );
+                CREATE TABLE IF NOT EXISTS decision_citations (
+                    kind TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
+                    id TEXT NOT NULL REFERENCES decisions(id), PRIMARY KEY(kind, project, source, id)
+                ) WITHOUT ROWID;
                 """);
             schema.ExecuteNonQuery();
             return connection;
@@ -197,14 +222,28 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
         }
     }
 
-    private static void AddStep(SqliteConnection connection, SqliteTransaction transaction, string id,
+    private void AddStep(SqliteConnection connection, SqliteTransaction transaction, string id,
         string operation, StudioDecisionStep step)
     {
         using var command = Command(connection, transaction, """
             INSERT INTO decision_steps (id, operation, body) VALUES ($id, $operation, $body)
             ON CONFLICT(id, operation) DO NOTHING
             """, ("$id", id), ("$operation", operation), ("$body", Serialize(step)));
-        command.ExecuteNonQuery();
+        if (command.ExecuteNonQuery() == 0) return;
+        foreach (var decider in step.Deciders)
+        {
+            var references = (decider.Citations ?? []).Where(citation => !citation.MissingFromReadList)
+                .Select(citation => citation.Ref).ToHashSet(StringComparer.Ordinal);
+            foreach (var source in (decider.ReadSources ?? []).Where(source => references.Contains(source.Ref)))
+            {
+                using var citation = Command(connection, transaction, """
+                    INSERT INTO decision_citations (kind, project, source, id)
+                    VALUES ($kind, $project, $source, $id) ON CONFLICT DO NOTHING
+                    """, ("$kind", source.Kind), ("$project", ProjectKey(source.Project) ?? ""),
+                    ("$source", source.Key ?? source.Ref), ("$id", id));
+                citation.ExecuteNonQuery();
+            }
+        }
     }
 
     private static SqliteCommand Command(SqliteConnection connection, SqliteTransaction? transaction,

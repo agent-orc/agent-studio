@@ -13,6 +13,23 @@ public sealed record StudioDecisionOption(string Id, string Label, string? Descr
 public sealed record StudioDecisionVersion(string Kind, string Id, string Version);
 public sealed record StudioDecisionDecider(string Kind, string Identity, string Verdict, DateTime AtUtc, bool Shadow = false)
 {
+    public IReadOnlyList<StudioDecisionSource>? ReadSources { get; init; }
+    public IReadOnlyList<StudioDecisionCitation>? Citations { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IEnumerable<StudioDecisionInfluence>? SourceInfluence => ReadSources?.Select(source =>
+        new StudioDecisionInfluence(source, Citations?.Any(citation =>
+            citation.Ref == source.Ref && citation.Weight == DecisionCitationV1.Decisive) == true
+            ? DecisionCitationV1.Decisive
+            : Citations?.Any(citation => citation.Ref == source.Ref) == true ? DecisionCitationV1.Cited : "read"));
+
+    internal StudioDecisionDecider WithSources(IReadOnlyList<StudioDecisionSource> sources,
+        IEnumerable<DecisionCitationV1>? citations = null) => this with
+    {
+        ReadSources = sources,
+        Citations = (citations ?? []).Select(citation => new StudioDecisionCitation(
+            citation.Ref, citation.Weight, citation.Quote, !sources.Any(source => source.Ref == citation.Ref))).ToArray(),
+    };
+
     internal static string ActorKind(string? actor) => actor switch
     {
         { } id when id.StartsWith("human:", StringComparison.Ordinal) => "owner",
@@ -50,6 +67,16 @@ public sealed record StudioDecisionRecord(string Id, string? Project, string Que
     IReadOnlyList<StudioDecisionOption> Options, StudioDecisionPlaces Places,
     IReadOnlyList<StudioDecisionVersion> Versions, IReadOnlyList<StudioDecisionStep> Timeline)
 {
+    public IEnumerable<StudioDecisionInfluence> SourceInfluence => Deciders
+        .SelectMany(decider => decider.SourceInfluence ?? [])
+        .GroupBy(entry => entry.Source)
+        .Select(group => group.OrderByDescending(entry => entry.Influence switch
+        {
+            DecisionCitationV1.Decisive => 2,
+            DecisionCitationV1.Cited => 1,
+            _ => 0,
+        }).First());
+
     public string Status => Timeline[^1].Status;
     public string? Choice => Timeline[^1].Choice;
     public string? Reasons => Timeline[^1].Reasons;

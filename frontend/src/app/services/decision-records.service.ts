@@ -13,6 +13,13 @@ export class DecisionRecordsService {
     return this.http.get<DecisionRecord>(decisionRecordUrl(id)).pipe(catchError(() => of(null)));
   }
 
+  citing(kind: 'document' | 'rule' | 'note', key: string, project: string | null) {
+    let params = new HttpParams().set('kind', kind).set('key', key);
+    if (project) params = params.set('project', project);
+    return this.http.get<Pick<DecisionRecord, 'id' | 'question'>[]>('/api/decision-records/citations', { params })
+      .pipe(catchError(() => of(null)));
+  }
+
   dossierGate(document: Signal<WorkbenchDocument | null>, project: Signal<string>) {
     return toSignal(toObservable(computed(() => ({ document: document(), project: project() }))).pipe(
       switchMap(({ document: value, project: scope }) => {

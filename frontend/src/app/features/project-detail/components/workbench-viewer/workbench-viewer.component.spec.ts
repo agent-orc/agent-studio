@@ -1,3 +1,4 @@
+import { DecisionRecordsService } from '../../../../services/decision-records.service';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
@@ -72,6 +73,7 @@ function answerDocumentContext(http: HttpTestingController, fixture: ComponentFi
 describe('WorkbenchViewerComponent', () => {
   preserveOwnProperty(navigator, 'clipboard');
   beforeEach(() => {
+    vi.spyOn(DecisionRecordsService.prototype, 'citing').mockReturnValue(of([]));
     sessionStorage.clear();
     localStorage.removeItem('atp.workbench-decision-drafts.v1');
     TestBed.overrideProvider(TaskReferenceNavigationService,

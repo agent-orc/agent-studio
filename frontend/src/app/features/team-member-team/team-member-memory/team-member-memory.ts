@@ -1,3 +1,4 @@
+import { SourceCitationsComponent } from '../../decision-records/source-citations/source-citations.component';
 import { DatePipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe } from '@angular/common';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, TemplateRef, effect, inject, input, output, signal } from '@angular/core';
@@ -58,6 +59,8 @@ interface NoteRow {
   note: TeamMemberNote;
   revision: string;
   useCount: number;
+  citationKey?: string;
+  citationProject?: string | null;
   lastUsedAtUtc: string | null;
 }
 
@@ -65,7 +68,7 @@ type NoteEdit = Pick<TeamMemberNote, 'kind' | 'source' | 'text'> & { expires: st
 
 @Component({
   selector: 'app-team-member-memory',
-  imports: [DatePipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe, LoadingSurfaceComponent, StatusIndicatorComponent, PendingButtonDirective, DecisionSummaryComponent],
+  imports: [SourceCitationsComponent, DatePipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe, LoadingSurfaceComponent, StatusIndicatorComponent, PendingButtonDirective, DecisionSummaryComponent],
   templateUrl: './team-member-memory.html',
   styleUrl: './team-member-memory.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

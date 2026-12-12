@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using AgentStudio.TaskServer.Contracts;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -40,6 +41,8 @@ public sealed record TeamMemberOccurrenceReceipt(
     public string? ExecutionHostId { get; init; }
     public string? GroundsDigest { get; init; }
     public string? DescriptorDigest { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<StudioDecisionSource>? HistoryReadSources { get; init; }
     public string? Model { get; init; }
     public string? ActualModel { get; init; }
     public string? CliType { get; init; }
@@ -564,7 +567,7 @@ public sealed partial class TeamMemberSchedulingService
                 TriggerKinds = input.TriggerKinds, FactFloors = input.FactFloors,
                 ClaimToken = Guid.NewGuid().ToString("N"), ClaimedAtUtc = now,
                 ExecutionHostId = executionHostId,
-                GroundsDigest = groundsDigest, Model = model, Project = project ?? current.Project,
+                GroundsDigest = groundsDigest, HistoryReadSources = null, Model = model, Project = project ?? current.Project,
                 CliType = cliType, ThinkingLevel = thinkingLevel, ModelRouting = modelRouting };
             state = AppendRunEvent(state, claimed, "run-start", now, sourceIds);
             Save(workspaceId, state with { Receipts = state.Receipts.Select(r => r.Key == key ? claimed : r).ToArray() });
@@ -692,6 +695,25 @@ public sealed partial class TeamMemberSchedulingService
                 outputs: outputs, memoryWrites: memoryWrites);
             Save(receipt.WorkspaceId, state with
                 { Receipts = state.Receipts.Select(row => row.Key == receipt.Key ? finished : row).ToArray() });
+        }
+    }
+
+    internal bool RecordHistorySource(string workspaceId, string key, string claimToken, StudioDecisionSource source)
+    {
+        lock (_gate)
+        {
+            var state = Load(workspaceId);
+            var current = state.Receipts.SingleOrDefault(r => r.Key == key);
+            if (current?.State != TeamMemberOccurrenceStates.Claimed || current.ClaimToken != claimToken)
+                return false;
+            var sources = current.HistoryReadSources ?? [];
+            if (sources.Contains(source)) return true;
+            Save(workspaceId, state with
+            {
+                Receipts = state.Receipts.Select(r => r.Key == key
+                    ? current with { HistoryReadSources = [.. sources, source] } : r).ToArray(),
+            });
+            return true;
         }
     }
 

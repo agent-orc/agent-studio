@@ -24,7 +24,13 @@ public sealed record TeamMemberNoteChange(string? Action = null, string? Id = nu
     string? Source = null, DateOnly? Expires = null, string[]? Areas = null, string? Text = null,
     string? Revision = null);
 
-public sealed record TeamMemberNoteView(TeamMemberNote Note, string Revision, int UseCount, DateTime? LastUsedAtUtc);
+public sealed record TeamMemberNoteView(TeamMemberNote Note, string Revision, int UseCount, DateTime? LastUsedAtUtc)
+{
+    public string? CitationKey { get; init; }
+    public string? CitationProject { get; init; }
+
+    internal static string Key(string instance, string note) => $"{instance}/{note}";
+}
 public sealed record TeamMemberNoteEdit(string Kind, string Source, DateOnly? Expires, string[] Areas,
     string Text, string Revision);
 

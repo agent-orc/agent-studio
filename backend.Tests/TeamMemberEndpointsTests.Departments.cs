@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -120,7 +121,12 @@ public sealed partial class TeamMemberEndpointsTests
         }
 
         var grounds = occurrences.BuildGrounds(admitted, activation, now);
-        var body = JsonSerializer.SerializeToUtf8Bytes(grounds, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var supplied = TeamMemberGroundsPolicy.ReceiptEvidence(grounds, json) with
+        {
+            DecisionReadSources = TeamMemberGroundsPolicy.DecisionSources(grounds),
+        };
+        var body = JsonSerializer.SerializeToUtf8Bytes(supplied, json);
         var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(body));
         var claim = Assert.IsType<TeamMemberOccurrenceReceipt>(
             scheduling.Claim(workspace, admitted.Key, "runner", now, digest, "model"));
@@ -129,8 +135,21 @@ public sealed partial class TeamMemberEndpointsTests
         await File.WriteAllBytesAsync(Path.Combine(groundsDir, claim.ClaimToken + ".json"), body);
 
         // Deliberately omit figures. The publisher must use the measurements from the saved grounds.
+        var source = grounds.Sources.First(row => row.Project is null || row.Project == project.DisplayName);
+        var recommendation = new TeamMemberItemDraftV1(TeamMemberItemKinds.DecisionRequest,
+            "Track reopenings", "Without a choice nothing changes.", project.DisplayName, [new(source.Ref)],
+            3, 3, 0.8, "track-reopenings", now.AddDays(1), Options: ["track", "defer"], RecommendedOption: "track")
+        {
+            GoalKeys = [],
+            Citations = [new(source.Ref, "decisive", "Open bugs"), new("unseen", "cited", "An unknown excerpt")],
+        };
+        var answer = new TeamMemberOccurrenceResponseV1(role == "quality-lead" ? [recommendation] : [])
+        {
+            Status = "good",
+            StatusReason = "The project is on track.",
+        };
         var completion = new TeamMemberLeaseCompletion("runner", workspace, claim.Key, claim.ClaimToken!, true,
-            """{"items":[],"status":"good","statusReason":"The project is on track."}""", 100, 20, "model");
+            JsonSerializer.Serialize(answer, json), 100, 20, "model");
         Assert.Equal((true, null), await occurrences.CompleteAsync(completion, now.AddSeconds(1), default));
 
         var report = Assert.Single(await ReadReportsAsync(reader, team), row => row.OccurrenceKey == claim.Key);
@@ -145,6 +164,13 @@ public sealed partial class TeamMemberEndpointsTests
         }
         else if (role == "quality-lead")
         {
+            var record = Assert.Single(services.GetRequiredService<StudioDecisionStore>()
+                .List("team-member", activation.InstanceId!));
+            var decider = Assert.Single(record.Deciders);
+            Assert.Equal("track", decider.Verdict);
+            Assert.StartsWith("sha256:", Assert.Single(decider.ReadSources!, row => row.Ref == source.Ref).Revision);
+            Assert.Equal("decisive", Assert.Single(decider.Citations!, citation => !citation.MissingFromReadList).Weight);
+            Assert.Equal("unseen", Assert.Single(decider.Citations!, citation => citation.MissingFromReadList).Ref);
             Assert.Equal(5, figures.Count);
             Assert.Equal(1, figures["Open bugs"]);
             Assert.Equal(1, figures["New bugs per week"]);

@@ -1,3 +1,4 @@
+using AgentStudio.TeamMembers;
 using AgentStudio.Runner;
 using System.Net;
 using System.Net.Http.Headers;
@@ -66,9 +67,58 @@ public sealed class StudioDecisionStoreTests : IDisposable
         var endpoints = factory.Services.GetServices<EndpointDataSource>().SelectMany(source => source.Endpoints)
             .OfType<RouteEndpoint>().Where(route =>
                 route.RoutePattern.RawText?.StartsWith("/api/decision-records", StringComparison.Ordinal) == true).ToArray();
-        Assert.Equal(2, endpoints.Length);
+        Assert.Equal(3, endpoints.Length);
         Assert.All(endpoints, endpoint => Assert.Equal(IamPermissions.ProjectRead,
             endpoint.Metadata.GetMetadata<RequiredPermissionMetadata>()?.Permission));
+    }
+
+    [Fact]
+    public async Task Team_member_recommendation_indexes_only_verified_citations_and_replays_once()
+    {
+        using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, settings) => settings.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["TaskRepository"] = _root, ["Security:Profile"] = "local" })));
+        using var client = factory.CreateClient();
+        var store = factory.Services.GetRequiredService<StudioDecisionStore>();
+        var items = factory.Services.GetRequiredService<TeamMemberItemStore>();
+        const string reference = "dossier:AGT-100";
+        const string path = "docs/release/index.html";
+        var grounds = new TeamMemberGroundsV1(1, "run-1", "member", "role", "workspace", "1", "digest",
+            [new(reference, "dossier", "AGT", 10, "Release plan", false) { DocumentPath = path },
+                new("card:AGT-100", "card", "AGT", 10, "Release card", true)], [])
+        {
+            Notes = [new(new("N-1", "observation", "owner", new DateOnly(2026, 12, 10), null, [], "Keep history."), "note-revision")],
+        };
+        var evidence = TeamMemberGroundsPolicy.ReceiptEvidence(grounds, new(System.Text.Json.JsonSerializerDefaults.Web))
+            with { DecisionReadSources = TeamMemberGroundsPolicy.DecisionSources(grounds) };
+        var draft = new TeamMemberItemDraftV1(TeamMemberItemKinds.DecisionRequest, "Choose a release plan",
+            "Recommend phased delivery.", "AGT", [new(reference)], 3, 3, 0.7, "release-plan",
+            Options: ["phased", "all"], RecommendedOption: "phased")
+        {
+            Citations = [new(reference, "decisive", "Release plan"), new("note::N-1", "cited", "Keep history."),
+                new("document:missing", "decisive", "Missing excerpt")],
+        };
+        var at = DateTime.UnixEpoch;
+        var item = items.Upsert("workspace", "member", "role", "run-1", draft, 0, at, evidence, replaySafe: true);
+        Assert.NotNull(item.DecisionId);
+        Assert.Equal(item.Id, items.Upsert("workspace", "member", "role", "run-1", draft, 0, at, evidence, replaySafe: true).Id);
+        var decision = store.Read(item.DecisionId)!;
+        var decider = Assert.Single(decision.Deciders);
+        Assert.Equal("team-member", decider.Kind);
+        Assert.StartsWith("sha256:", Assert.Single(decider.ReadSources!, source => source.Ref == reference).Revision);
+        Assert.Equal("note-revision", Assert.Single(decider.ReadSources!, source => source.Kind == "note").Revision);
+        Assert.Equal(["decisive", "cited", "decisive"], decider.Citations!.Select(citation => citation.Weight));
+        Assert.Equal("document:missing", Assert.Single(decider.Citations!, citation => citation.MissingFromReadList).Ref);
+        Assert.Equal(["cited", "decisive", "read"], decision.SourceInfluence.Select(source => source.Influence).Order());
+
+        var accepted = items.RecordDecision("workspace", item.Id, "accepted", "Agree", at.AddMinutes(1));
+        Assert.Equal(decision.Id, accepted!.DecisionId);
+        Assert.Null(store.Read(decision.Id)!.Deciders.Last().ReadSources);
+        var matches = await client.GetFromJsonAsync<System.Text.Json.JsonElement[]>(
+            "/api/decision-records/citations?kind=document&key=" + Uri.EscapeDataString(path) + "&project=AGT");
+        Assert.Equal(decision.Id, Assert.Single(matches!).GetProperty("id").GetString());
+        Assert.Empty(store.ListCiting("document", path, "OTHER"));
+        Assert.Empty(store.ListCiting("document", "document:missing", "AGT"));
     }
 
     [Fact]

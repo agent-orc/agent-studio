@@ -181,6 +181,7 @@
       <div class="inspector__body">
         @if (activeInspectorTab() === 'task') {
           <app-task-inspector-tab
+            [projectName]="detail().info.projectName"
             [promptMarkdown]="detail().promptMarkdown || ''"
             [enrichmentReport]="detail().enrichmentReport ?? null"
             [refinements]="runTimeline()?.refinements ?? []"
