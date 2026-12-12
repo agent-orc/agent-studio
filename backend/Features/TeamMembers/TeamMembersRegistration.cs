@@ -1,3 +1,7 @@
+using AgentStudio.Registry;
+using AgentStudio.StudioData;
+using AgentStudio.Tasks;
+
 namespace AgentStudio.TeamMembers;
 
 internal static class TeamMembersRegistration
@@ -17,7 +21,13 @@ internal static class TeamMembersRegistration
         registrations.AddSingleton<SteeringCaseCards>();
         registrations.AddSingleton<TeamMemberActivationStore>();
         registrations.AddSingleton<TeamMemberSchedulingService>();
-        registrations.AddSingleton<TeamMemberNotesService>();
+        registrations.AddSingleton<StudioDataRepository>();
+        registrations.AddSingleton<IStudioDataValidator, TeamMemberNotesDataValidator>();
+        registrations.AddSingleton<IStudioDataValidator, TeamMemberNotesMigrationValidator>();
+        registrations.AddSingleton(sp => new TeamMemberNotesService(sp.GetRequiredService<GitService>(),
+            sp.GetRequiredService<ManagedRepositoryMutationService>(), sp.GetRequiredService<ProjectRegistry>(),
+            sp.GetRequiredService<TaskScannerService>(), sp.GetRequiredService<TeamMemberSchedulingService>(),
+            sp.GetRequiredService<StudioDataRepository>(), sp.GetRequiredService<ILogger<TeamMemberNotesService>>()));
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1435, () => registrations.AddHostedService<TeamMemberNotesWorker>());
         registrations.AddSingleton<TeamMemberItemStore>();
