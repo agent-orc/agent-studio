@@ -54,7 +54,17 @@ public sealed record StudioDecisionStep(string Kind, DateTime AtUtc, string Stat
     string? OverrideReference = null)
 {
     public StudioDecisionReceiptEvidence? OrchestratorEvidence { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioBriefHoldEvidence? BriefHold { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? SensitivityReason { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RequiredChange { get; init; }
+
+    internal bool IsAdvisory => Kind is "brief-check-shadow" or "brief-check-shadow-unavailable";
 }
+
+public sealed record StudioBriefHoldEvidence(string Revision, IReadOnlyList<string> FindingKeys);
 
 public sealed record StudioDecisionReceiptEvidence(string GroundsDigest, IReadOnlyList<GroundsFactV1> Facts,
     DecisionModelCallV1 Call, IReadOnlyList<DecisionLateCallV1> OtherBilledCalls);
@@ -77,10 +87,12 @@ public sealed record StudioDecisionRecord(string Id, string? Project, string Que
             _ => 0,
         }).First());
 
-    public string Status => Timeline[^1].Status;
-    public string? Choice => Timeline[^1].Choice;
-    public string? Reasons => Timeline[^1].Reasons;
+    private StudioDecisionStep EffectiveStep => Timeline.Last(step => !step.IsAdvisory);
+
+    public string Status => EffectiveStep.Status;
+    public string? Choice => EffectiveStep.Choice;
+    public string? Reasons => EffectiveStep.Reasons;
     public string? Sensitivity => Timeline.LastOrDefault(step => step.Sensitivity is not null)?.Sensitivity;
-    public string? OverrideReference => Timeline[^1].OverrideReference;
+    public string? OverrideReference => EffectiveStep.OverrideReference;
     public IEnumerable<StudioDecisionDecider> Deciders => Timeline.SelectMany(step => step.Deciders);
 }

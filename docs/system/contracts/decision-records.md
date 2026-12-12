@@ -5,8 +5,9 @@ ID, or `DEC-INST-<number>` for an installation decision. The database is
 `<TaskRepository>/.metadata/decision-records.sqlite`, alongside installation
 event data. The store retains records without an expiry. Allocation and
 source deduplication share a database transaction. A record's timeline is
-append-only, and its current status, choice and reasons come from its last
-step.
+append-only. Its current status, choice and reasons come from the last
+effective step. A brief-check Shadow result remains in the timeline and
+decider list without replacing that step.
 
 ## Read API
 
@@ -54,7 +55,14 @@ kind `team` when available. Current writers emit an empty array.
 - A brief-check verdict stores `briefCheck.decisionId`. Findings open the
   record. Run anyway, disagree, skip, or a revision that clears the hold
   settles it using the same ID and appends the decider and step. A standalone
-  skip has its own ID.
+  skip has its own ID. In AGT, the hold step includes `briefHold` with a
+  revision hash and finding fingerprints. The Card steward writes
+  `brief-check-shadow` with a `shadow: true` decider, sensitivity and
+  `sensitivityReason`, and `requiredChange` for a conditional release. An
+  unavailable review writes `brief-check-shadow-unavailable`. These steps
+  are advisory. A promotion of edited text settles the old hold with
+  `edited` and the recheck receives a fresh ID. See
+  [AGT hold review in Shadow](brief-check.md#agt-hold-review-in-shadow).
 
 - Dossier entry choices from `POST /api/projects/{project}/dossiers/{id}/decisions`
   and card-based assumptions use the descriptor's existing decision ID.
@@ -153,7 +161,9 @@ The response has `decisionId`, `ledgerAvailable`, and three sections.
 - `waiting` returns `affectedCards`, `totalMilliseconds` and `cards`.
   Each card has its key, link, elapsed milliseconds and `held` flag. For a
   brief check, findings start the hold. Release, pass, skip or an unavailable
-  verdict for the same ID closes it. Repeated findings during an open hold
+  verdict for the same ID closes it. For AGT Shadow holds the wait comes from
+  the decision timeline and ends at the effective step, including `edited`.
+  Repeated findings during an open hold
   leave the start unchanged. Open holds accrue time through the request.
 - `consequences` returns `total` and `items`. Each item has `kind`
   (`card`, `round` or `deploy`), `id`, `link` and its own `usage`.

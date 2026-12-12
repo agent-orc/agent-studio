@@ -69,18 +69,22 @@ public static class TeamMemberEndpoints
             AccessSecurityEndpoints.Execute(() => Results.Ok(
                 DepartmentOverview.Read(id, activations, reports, scheduling, settings, time.GetUtcNow().UtcDateTime))))
             .RequirePermission(IamPermissions.WorkspaceRead);
-        teamMembers.MapGet("/reports", (string id, TeamMemberReportStore reports) => Results.Ok(reports.List(id)))
+        teamMembers.MapGet("/reports", (string id, TeamMemberReportStore reports,
+            TeamMemberActivationStore activations, StudioDecisionStore decisions) =>
+            Results.Ok(CardStewardHoldReport.List(id, reports, activations, decisions)))
             .RequirePermission(IamPermissions.WorkspaceRead);
         teamMembers.MapGet("/reports/ratings", (string id, TeamMemberReportRatingStore ratings) =>
             Results.Ok(ratings.List(id))).RequirePermission(IamPermissions.WorkspaceRead);
         teamMembers.MapPost("/reports/{reportId}/rating", (string id, string reportId,
             TeamMemberRatingRequest request, HttpContext context, AccessSecurityStore security,
-            TeamMemberReportStore reports, TeamMemberReportRatingStore ratings, TeamMemberActivationStore activations) =>
+            TeamMemberReportStore reports, TeamMemberReportRatingStore ratings, TeamMemberActivationStore activations,
+            StudioDecisionStore decisions) =>
             AccessSecurityEndpoints.Execute(() =>
             {
                 var owner = AccessSecurityEndpoints.RequireHuman(context, security);
                 security.RequireTeamMemberOwner(owner);
-                var report = reports.List(id).FirstOrDefault(row => row.Id == reportId);
+                var report = CardStewardHoldReport.List(id, reports, activations, decisions)
+                    .FirstOrDefault(row => row.Id == reportId);
                 if (report is null) return Results.NotFound();
                 if (activations.FindByRecordKey(id, report.TeamMemberId)?.State == TeamMemberStates.Retired)
                     return Results.Conflict(new { error = "team-member-retired", message = "A retired team member is read-only." });

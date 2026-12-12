@@ -45,7 +45,16 @@ internal sealed class StudioDecisionCostService(TaskScannerService scanner, Time
             var events = timeline.ReadHistory(card.FolderPath, row =>
                 SameDecision(row.Details?.GetValueOrDefault("triggeredBy"), decision.Id) ||
                 SameDecision(row.Details?.GetValueOrDefault("decisionId"), decision.Id));
-            if (ReadWait(key, link, events, now) is { } waiting) cards.Add(waiting);
+            var hold = decision.Places.CardKeys.Contains(key, StringComparer.OrdinalIgnoreCase)
+                ? decision.Timeline.FirstOrDefault(step => step.BriefHold is not null) : null;
+            if (hold is not null)
+            {
+                var settled = decision.Timeline.SkipWhile(step => step != hold).Skip(1)
+                    .FirstOrDefault(step => !step.IsAdvisory && step.Status == StudioDecisionStatuses.Decided);
+                var elapsed = (long)((settled?.AtUtc ?? now) - hold.AtUtc).TotalMilliseconds;
+                cards.Add(new(key, link, Math.Max(0, elapsed), settled is null));
+            }
+            else if (ReadWait(key, link, events, now) is { } waiting) cards.Add(waiting);
             var rounds = new Dictionary<string, string?>(StringComparer.Ordinal);
             foreach (var row in events)
                 if (SameDecision(row.Details?.GetValueOrDefault("triggeredBy"), decision.Id) &&

@@ -241,6 +241,10 @@ internal static class PromptUsageCatalog
         {
             new PromptUsageRef("CardStewardCheck", "RenderPrompt", "Checks a Ready card for conflicts with the owner's decisions or project rules."),
         },
+        ["card-steward-hold.md"] = new[]
+        {
+            new PromptUsageRef("CardStewardCheck", "RenderPrompt", "Reviews a brief-check hold in Shadow."),
+        },
         ["task-spawner-relevance.md"] = new[]
         {
             new PromptUsageRef("TaskSpawnerPostStepRunner", "BuildPrompt", "Decides whether a completed change should spawn a related task."),

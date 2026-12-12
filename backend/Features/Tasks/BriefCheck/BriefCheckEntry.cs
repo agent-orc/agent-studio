@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AgentStudio.Runner;
+using AgentStudio.DecisionRecords;
 
 namespace AgentStudio.Tasks;
 
@@ -16,7 +17,7 @@ namespace AgentStudio.Tasks;
 /// </summary>
 public sealed class BriefCheckEntry(IConfiguration configuration, ProjectSettingsService settings,
     ILogger<BriefCheckEntry> logger, TimelineLog timeline, AttemptAuthorityService? attemptAuthority = null,
-    TimeProvider? clock = null)
+    TimeProvider? clock = null, StudioDecisionStore? decisions = null)
 {
     public const string EnabledKey = "BriefCheck:Enabled";
     internal const string IneligibleActorDetail = "brief-check-recheck-ineligible-actor";
@@ -91,7 +92,18 @@ public sealed class BriefCheckEntry(IConfiguration configuration, ProjectSetting
 
             var holdId = record?.Status is BriefCheckStatuses.Findings or BriefCheckStatuses.Pending or BriefCheckStatuses.Running
                 ? record.DecisionId : null;
-            TaskJsonFile.UpdateField(folderPath, BriefCheckGate.Field, Pending(hash, holdId), logger);
+            if (record?.Status == BriefCheckStatuses.Findings && holdId is { } id
+                && decisions?.Read(id)?.Timeline.Any(step => step.BriefHold is not null) == true)
+            {
+                var now = _clock.GetUtcNow().UtcDateTime;
+                var step = new StudioDecisionStep("edited", now, StudioDecisionStatuses.Decided, "edited",
+                    "The revised brief was promoted for a new check.",
+                    [new(StudioDecisionDecider.ActorKind(actor), actor ?? TimelineActors.System, "edited", now)]);
+                decisions.Append(id, "brief-check-edited", step,
+                    _ => TaskJsonFile.UpdateField(folderPath, BriefCheckGate.Field, Pending(hash), logger));
+            }
+            else
+                TaskJsonFile.UpdateField(folderPath, BriefCheckGate.Field, Pending(hash, holdId), logger);
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {

@@ -40,6 +40,7 @@ public sealed record BriefCheckOutcome(
     long DurationMs,
     string Hash)
 {
+    internal BriefHoldVerdict? HoldVerdict { get; init; }
     internal IReadOnlyList<StudioDecisionSource> ReadSources { get; init; } = [];
     internal IReadOnlyList<DecisionCitationV1> Citations { get; init; } = [];
 }
@@ -69,14 +70,14 @@ public sealed class BriefCheckRunner(
     internal TimeSpan Timeout { get; init; } = BriefCheckGate.CallTimeout;
 
     public Task<BriefCheckOutcome> CheckAsync(BriefCheckInput input, CancellationToken ct) =>
-        RunAsync(input, null, null, null, null, ct);
+        RunAsync(input, null, null, null, null, false, ct);
 
     internal Task<BriefCheckOutcome> CheckStewardAsync(BriefCheckInput input, string prompt,
-        IReadOnlyList<StudioDecisionSource> sources, string thinking, string workspace, CancellationToken ct) =>
-        RunAsync(input, prompt, sources, thinking, workspace, ct);
+        IReadOnlyList<StudioDecisionSource> sources, string thinking, string workspace, CancellationToken ct, bool holdReview = false) =>
+        RunAsync(input, prompt, sources, thinking, workspace, holdReview, ct);
 
     private async Task<BriefCheckOutcome> RunAsync(BriefCheckInput input, string? stewardPrompt,
-        IReadOnlyList<StudioDecisionSource>? sources, string? stewardThinking, string? workspace, CancellationToken ct)
+        IReadOnlyList<StudioDecisionSource>? sources, string? stewardThinking, string? workspace, bool holdReview, CancellationToken ct)
     {
         var setting = settings.Get(input.Project).BriefCheck ?? new BriefCheckSetting();
         var (cli, model, thinking) = (setting.EffectiveCliType, setting.EffectiveModel,
@@ -139,7 +140,7 @@ public sealed class BriefCheckRunner(
                 Timeout = Timeout,
                 Source = step,
                 StepId = step,
-                TemplateRef = stewardPrompt is null ? TemplateName : null,
+                TemplateRef = holdReview ? CardStewardCheck.HoldTemplateName : stewardPrompt is null ? TemplateName : null,
                 Project = input.Project,
                 WorkspaceId = workspace,
                 JobId = input.CardKey,
@@ -166,6 +167,12 @@ public sealed class BriefCheckRunner(
             return Outcome(BriefCheckStatuses.Unavailable, [], BriefCheckUnavailableReasons.ModelError,
                 Short(ex.Message, 500)) with { ReadSources = readSources };
         }
+        catch (Exception ex) when (holdReview && ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Card steward hold model call failed for {Card}", input.CardKey);
+            return Outcome(BriefCheckStatuses.Unavailable, [], BriefCheckUnavailableReasons.ModelError,
+                Short(ex.Message, 500)) with { ReadSources = readSources };
+        }
         finally
         {
             try { Directory.Delete(workingDirectory, recursive: true); }
@@ -179,6 +186,17 @@ public sealed class BriefCheckRunner(
             return Outcome(BriefCheckStatuses.Unavailable, [],
                 timedOut ? BriefCheckUnavailableReasons.Timeout : BriefCheckUnavailableReasons.ModelError,
                 Short(result.Error ?? $"The CLI exited with code {result.ExitCode}.", 500), result) with { ReadSources = readSources };
+        }
+
+        if (holdReview)
+        {
+            if (BriefHoldVerdict.Parse(result.ParsedText) is not { } review)
+                return Outcome(BriefCheckStatuses.Unavailable, [], BriefCheckUnavailableReasons.UnparseableVerdict,
+                    "The Card steward did not return a valid hold verdict.", result) with { ReadSources = readSources };
+            return Outcome(BriefCheckStatuses.Pass, [], null, null, result) with
+            {
+                HoldVerdict = review, ReadSources = readSources, Citations = review.Citations,
+            };
         }
 
         var allowed = sources?.Where(source => source.Kind != "brief").Select(source => source.Ref).ToHashSet(StringComparer.Ordinal);
