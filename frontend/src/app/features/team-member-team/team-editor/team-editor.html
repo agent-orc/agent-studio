@@ -1,0 +1,91 @@
+<main class="editor" data-testid="team-editor">
+  <header class="editor-header">
+    <div>
+      <div class="scope"><button type="button" class="btn btn--ghost" (click)="back.emit()">Team</button><span>{{ scope().projectId ? 'Project team' : 'Workspace team' }} · {{ scopeLabel() }}</span></div>
+      <h1>Team editor</h1>
+      @if (loaded(); as state) {
+        <div class="version-row">
+          @if (state.version; as version) {
+            <span>Active version <code data-testid="active-team-version" [title]="version">{{ version.slice(0, 10) }}</code></span>
+          } @else {
+            <span data-testid="active-team-version">No active version</span>
+          }
+          @if (dirty() || state.version === null) {
+            <app-status-indicator tone="info" label="Unpublished draft" />
+          } @else if (published()) {
+            <app-status-indicator tone="success" label="Version published" />
+          }
+        </div>
+      }
+    </div>
+    @if (loaded()) {
+      <div class="editor-actions">
+        @if (dirty()) {
+          <button type="button" class="btn btn--ghost" [disabled]="!!busy() || adding()" (click)="discard()">Discard draft</button>
+        }
+        <button type="button" class="btn" [appPendingButton]="busy() === 'check'"
+          [disabled]="!!busy() || adding() || !!connection()" (click)="check()">Check</button>
+        <button type="button" class="btn btn--primary" [appPendingButton]="busy() === 'publish'"
+          [disabled]="!canPublish()" (click)="publish()">Publish</button>
+      </div>
+    }
+  </header>
+
+  @if (busy() === 'load') {
+    <app-loading-surface kind="list" label="Loading team definition…" />
+  }
+  @if (error() || stale()) {
+    <div class="request-error" role="alert">
+      <span>{{ error() || 'The active team version changed. Reload the team before publishing.' }}</span>
+      @if (stale() || !loaded()) {
+        <button type="button" class="btn btn--ghost" (click)="reload()">{{ dirty() && loaded() ? 'Reload and discard draft' : 'Reload' }}</button>
+      }
+    </div>
+  }
+  @if (result(); as checkResult) {
+    <section class="check-result" aria-label="Draft check">
+      <p role="status">
+        @if (errors() || warnings()) {
+          {{ errors() }} {{ errors() === 1 ? 'error' : 'errors' }}, {{ warnings() }} {{ warnings() === 1 ? 'warning' : 'warnings' }}
+          @if (errors()) { · Fix errors before publishing }
+        } @else {
+          No errors or warnings
+        }
+      </p>
+      @if (checkResult.issues.length) {
+        <ul>
+          @for (issue of checkResult.issues; track $index) {
+            <li><app-status-indicator [tone]="issue.severity === 'error' ? 'danger' : 'warning'" [label]="issue.severity" />{{ issueMessage(issue) }}</li>
+          }
+        </ul>
+      }
+    </section>
+  }
+
+  @if (loaded(); as state) {
+    @if (definition(); as draft) {
+      <div class="work-area">
+        <app-team-editor-canvas [owner]="state.owner" [ids]="draft.members" [members]="members()" [relations]="draft.relations"
+          [selected]="selectedId()" [issues]="memberIssues()" [rights]="restrictedRights()" [disabled]="!!busy() || adding()"
+          (selectedChange)="selectFromStructure($event)" (connect)="startConnection($event)" />
+        <div class="inspector" #inspector tabindex="-1" role="region" aria-label="Team member inspector">
+          @if (adding()) {
+            <app-team-editor-add [scope]="state.scope" [roles]="state.roles" [members]="state.members" [inTeam]="draft.members"
+              (closed)="adding.set(false)" (added)="add($event)" />
+          } @else {
+            <div class="inspector-actions">
+              <button type="button" class="btn" [disabled]="!!busy() || !!connection()" (click)="openAdd()">Add team member</button>
+            </div>
+            @if (selected(); as member) {
+              <app-team-editor-member [member]="member" [team]="draft.members" [workspaceMembers]="state.workspaceMembers"
+                [members]="members()" [relations]="draft.relations" [rights]="draft.rights" [operations]="state.operations"
+                [issues]="selectedIssues()" [connection]="connection()" [disabled]="!!busy()"
+                (connectionChange)="connection.set($event)" (relationSave)="saveRelation($event)" (relationRemove)="removeRelation($event)"
+                (changeRight)="changeRight(member, $event.kind, $event.right)" (removeMember)="remove(member)" />
+            }
+          }
+        </div>
+      </div>
+    }
+  }
+</main>

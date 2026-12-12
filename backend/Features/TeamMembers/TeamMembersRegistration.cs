@@ -26,6 +26,7 @@ internal static class TeamMembersRegistration
         registrations.AddSingleton<IStudioDataValidator, TeamMemberNotesMigrationValidator>();
         registrations.AddSingleton<IStudioDataValidator, TeamDefinitionValidator>();
         registrations.AddSingleton<TeamDefinitionReader>();
+        registrations.AddSingleton<TeamDefinitionEditor>();
         registrations.AddSingleton(sp => new TeamMemberNotesService(sp.GetRequiredService<GitService>(),
             sp.GetRequiredService<ManagedRepositoryMutationService>(), sp.GetRequiredService<ProjectRegistry>(),
             sp.GetRequiredService<TaskScannerService>(), sp.GetRequiredService<TeamMemberSchedulingService>(),

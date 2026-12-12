@@ -1,0 +1,30 @@
+@if (editAllowed()) {
+  <section>
+    <h2>Team editor</h2>
+    <div class="actions">
+      <button type="button" (click)="openView.emit('editor')">Edit workspace team</button>
+      @for (project of projects(); track project.id) {
+        @if (!project.archived) {
+          <button type="button" (click)="openView.emit('editor:' + project.id)">Edit {{ project.displayName }} team</button>
+        }
+      }
+    </div>
+  </section>
+}
+<section>
+  <h2>Dispatch review by project</h2>
+  <div class="actions">
+    @for (project of projects(); track project.id) {
+      <button type="button" (click)="openView.emit(dispatchRoute(project.id))">{{ project.displayName }} · Dispatch review</button>
+    }
+  </div>
+</section>
+<section data-testid="team-goals-by-project">
+  <h2>Goals by project</h2>
+  <div class="actions">
+    @for (project of projects(); track project.id) {
+      <button type="button" (click)="openView.emit(goalsRoute(project.id))">{{ project.displayName }} · Goals</button>
+    }
+  </div>
+</section>
+<button type="button" (click)="openView.emit('line-guardian')" data-testid="guardian-open">Line guardian weekly review</button>

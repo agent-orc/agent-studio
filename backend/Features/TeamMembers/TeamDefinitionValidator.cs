@@ -76,7 +76,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
             if (string.IsNullOrWhiteSpace(member))
                 issues.Add(ValidationError("member-id-required", "Every team member needs an instance ID."));
             else if (!members.Add(member))
-                issues.Add(ValidationError("duplicate-member", $"Team member '{member}' is listed more than once."));
+                issues.Add(ValidationError("duplicate-member", $"Team member '{member}' is listed more than once.", member));
         }
 
         var relations = new List<TeamRelation>();
@@ -90,14 +90,14 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
             var (kind, from, to, target, what, when) = relation;
             if (kind is not (TeamRelation.ReportsTo or TeamRelation.EscalatesTo or TeamRelation.SecondOpinionFor
                 or TeamRelation.DecidesDisputesOf or TeamRelation.Informs or TeamRelation.HandsOffTo))
-                issues.Add(ValidationError("relation-kind", $"Unknown relation '{kind}' from '{from}' to '{to}'."));
+                issues.Add(ValidationError("relation-kind", $"Unknown relation '{kind}' from '{from}' to '{to}'.", from, to));
             if (target is not null && (!relation.IsWorkspaceEscalation || scope.ProjectId is null))
-                issues.Add(ValidationError("relation-target-team", $"Relation from '{from}' to '{to}' cannot target team '{target}'."));
+                issues.Add(ValidationError("relation-target-team", $"Relation from '{from}' to '{to}' cannot target team '{target}'.", from, to));
             if (!members.Contains(from) || (relation.IsWorkspaceEscalation ? string.IsNullOrWhiteSpace(to) : !members.Contains(to)))
-                issues.Add(ValidationError("relation-member", $"Relation '{kind}' from '{from}' to '{to}' refers to an unlisted team member."));
+                issues.Add(ValidationError("relation-member", $"Relation '{kind}' from '{from}' to '{to}' refers to an unlisted team member.", from, to));
             if (kind == TeamRelation.Informs ? what is not ("report" or "handoff" or "alarm") || string.IsNullOrWhiteSpace(when)
                 : what is not null || when is not null)
-                issues.Add(ValidationError("relation-communication", $"Relation '{kind}' from '{from}' to '{to}' has invalid communication fields."));
+                issues.Add(ValidationError("relation-communication", $"Relation '{kind}' from '{from}' to '{to}' has invalid communication fields.", from, to));
             relations.Add(relation);
         }
 
@@ -105,7 +105,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
         {
             var managers = reports.Select(relation => relation.To).Distinct(StringComparer.Ordinal).ToArray();
             if (managers.Length > 1)
-                issues.Add(ValidationError("multiple-reports-to", $"Team member '{reports.Key}' reports to more than one place ({string.Join(", ", managers)})."));
+                issues.Add(ValidationError("multiple-reports-to", $"Team member '{reports.Key}' reports to more than one place ({string.Join(", ", managers)}).", [reports.Key, .. managers]));
         }
         CheckCycles(relations, TeamRelation.ReportsTo, issues);
         CheckCycles(relations, TeamRelation.EscalatesTo, issues);
@@ -114,9 +114,9 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
         foreach (var dispute in relations.Where(relation => relation.Kind == TeamRelation.DecidesDisputesOf))
         {
             if (dispute.From == dispute.To)
-                issues.Add(ValidationError("self-dispute", $"Team member '{dispute.From}' cannot decide its own disputes."));
+                issues.Add(ValidationError("self-dispute", $"Team member '{dispute.From}' cannot decide its own disputes.", dispute.From));
             else if (opinions.Contains((dispute.From, dispute.To)))
-                issues.Add(ValidationError("second-opinion-dispute", $"Team member '{dispute.From}' gives second opinions for '{dispute.To}' and cannot decide its disputes."));
+                issues.Add(ValidationError("second-opinion-dispute", $"Team member '{dispute.From}' gives second opinions for '{dispute.To}' and cannot decide its disputes.", dispute.From, dispute.To));
         }
 
         foreach (var right in team.Rights)
@@ -146,7 +146,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
         {
             if (!members.TryGetValue(id, out var member))
             {
-                issues.Add(ValidationError("unknown-member", $"Team member '{id}' was not found in this workspace."));
+                issues.Add(ValidationError("unknown-member", $"Team member '{id}' was not found in this workspace.", id));
                 continue;
             }
             foreach (var handle in member.PreviousHandles.Prepend(member.Handle).OfType<string>())
@@ -157,7 +157,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
         foreach (var relation in team.Relations.Where(relation => relation.IsWorkspaceEscalation))
             if (workspaceMembers?.Contains(relation.To) != true)
                 issues.Add(ValidationError("workspace-escalation-member",
-                    $"Team member '{relation.From}' escalates to '{relation.To}', who is missing from the workspace team."));
+                    $"Team member '{relation.From}' escalates to '{relation.To}', who is missing from the workspace team.", relation.From, relation.To));
 
         var opinions = team.Relations.Where(relation => relation.Kind == TeamRelation.SecondOpinionFor)
             .Select(relation => relation.To).ToHashSet(StringComparer.Ordinal);
@@ -179,16 +179,16 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
         void CheckRight(TeamDecisionRight entry, string id, TeamMemberActivationV1? member)
         {
             if (!rights.Add((id, entry.DecisionKind)))
-                issues.Add(ValidationError("duplicate-right", $"'{entry.Holder}' has multiple rights for '{entry.DecisionKind}'."));
+                issues.Add(ValidationError("duplicate-right", $"'{entry.Holder}' has multiple rights for '{entry.DecisionKind}'.", id));
             if (entry.Right == TeamDecisionRight.OwnerOnly) return;
             if (member is null || !CanDelegate(entry.DecisionKind))
-                issues.Add(ValidationError("owner-only-operation", $"'{entry.Holder}' cannot hold '{entry.Right}' for the owner-only operation '{entry.DecisionKind}'."));
+                issues.Add(ValidationError("owner-only-operation", $"'{entry.Holder}' cannot hold '{entry.Right}' for the owner-only operation '{entry.DecisionKind}'.", id));
             else if (entry.Right is TeamDecisionRight.Alone or TeamDecisionRight.WithSecondOpinion
                 && !TeamMemberAutonomy.Grantable(member.Descriptor, member.Attributes.Autonomy).Contains(entry.DecisionKind))
-                issues.Add(ValidationError("role-limit", $"'{entry.Holder}' ({id}) exceeds the Agent role limit for '{entry.DecisionKind}'."));
+                issues.Add(ValidationError("role-limit", $"'{entry.Holder}' ({id}) exceeds the Agent role limit for '{entry.DecisionKind}'.", id));
             if (entry.Right == TeamDecisionRight.WithSecondOpinion && !opinions.Contains(id))
                 issues.Add(new("warning", "missing-second-opinion",
-                    $"'{entry.Holder}' ({id}) needs a second-opinion giver for '{entry.DecisionKind}'."));
+                    $"'{entry.Holder}' ({id}) needs a second-opinion giver for '{entry.DecisionKind}'.", id));
         }
     }
 
@@ -198,7 +198,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
 
     // Reuse the existing role-operation surface. Unknown and human-only operations
     // stay with the owner, including team.hire and team.edit.
-    private static bool CanDelegate(string kind) =>
+    internal static bool CanDelegate(string kind) =>
         (TeamMemberAutonomy.AllOperations.Contains(kind) || OperatorOperationCatalog.ScopedTeamMemberOperations.Contains(kind))
             && OperatorOperationCatalog.Find(kind) is { Tier: OperatorTier.T0 or OperatorTier.T1 }
         || kind == "dispatch.shadow.record";
@@ -224,8 +224,8 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
                 }
                 if (active.Contains(frame.Id))
                 {
-                    var cycle = path.Skip(path.IndexOf(frame.Id)).Append(frame.Id);
-                    issues.Add(ValidationError("hierarchy-cycle", $"The '{kind}' relations contain a cycle ({string.Join(" -> ", cycle)})."));
+                    var cycle = path.Skip(path.IndexOf(frame.Id)).ToArray();
+                    issues.Add(ValidationError("hierarchy-cycle", $"The '{kind}' relations contain a cycle ({string.Join(" -> ", cycle.Append(frame.Id))}).", cycle));
                 }
                 if (!visited.Add(frame.Id)) continue;
                 active.Add(frame.Id);
@@ -237,7 +237,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
         }
     }
 
-    private static TeamDefinitionIssue ValidationError(string code, string message) => new("error", code, message);
+    private static TeamDefinitionIssue ValidationError(string code, string message, params string[] memberIds) => new("error", code, message, memberIds);
 
     [GeneratedRegex(@"\A[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*\z")]
     private static partial Regex DecisionKindPattern();

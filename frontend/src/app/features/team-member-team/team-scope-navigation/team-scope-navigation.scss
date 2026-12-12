@@ -1,0 +1,11 @@
+@use '../team-controls' as team;
+
+:host { display: block; }
+
+section { margin: var(--studio-compat-space-18) 0; }
+
+h2 { @include team.section-heading; }
+
+.actions { @include team.actions; }
+
+button { @include team.control; }

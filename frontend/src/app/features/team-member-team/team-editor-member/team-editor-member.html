@@ -1,0 +1,134 @@
+<aside aria-label="Team member details" data-testid="team-member-inspector">
+  @let person = member();
+  <header class="member-header">
+    <h2>{{ person.name }}</h2>
+    <p>{{ person.handle }}</p>
+    <dl>
+      <div><dt>Agent role</dt><dd>{{ person.role }}</dd></div>
+      <div><dt>Role revision</dt><dd>{{ person.revision || 'Unavailable' }}</dd></div>
+    </dl>
+  </header>
+
+  @if (issues().length) {
+    <ul class="issues" aria-label="Team member check results">
+      @for (issue of issues(); track $index) {
+        <li><app-status-indicator [tone]="issue.severity === 'error' ? 'danger' : 'warning'" [label]="issue.severity" />{{ issue.message }}</li>
+      }
+    </ul>
+  }
+
+  <section class="pane-section">
+    <div class="section-head">
+      <h3>Relations</h3>
+      <button class="btn btn--ghost" type="button" [disabled]="disabled() || !!connection()" (click)="startRelation()">Add relation</button>
+    </div>
+
+    @if (connection(); as link) {
+      <div class="relation-form" data-testid="team-relation-form">
+        <h4>{{ link.index === undefined ? 'New relation' : 'Edit relation' }}</h4>
+        <p>From {{ name(link.from) }}</p>
+        <label>Relation kind
+          <select [ngModel]="link.kind ?? ''" (ngModelChange)="pickKind(link, $event)" [disabled]="disabled()">
+            <option value="" disabled>Choose a relation</option>
+            @for (option of kinds; track option) { <option [value]="option">{{ labels[option].label }}</option> }
+          </select>
+        </label>
+        <label>Destination
+          <select [ngModel]="link.targetTeam ? 'workspace:' + link.to : link.to"
+            (ngModelChange)="pickDestination(link, $event)" [disabled]="disabled()">
+            <option value="">Choose a team member</option>
+            @for (target of destinations(); track target.key) {
+              <option [value]="target.key">{{ name(target.id) }}{{ target.external ? ' · Workspace' : '' }}</option>
+            }
+          </select>
+        </label>
+        @if (link.kind === 'informs') {
+          <label>What
+            <select [ngModel]="link.what ?? 'report'" (ngModelChange)="connectionChange.emit({ ...link, what: $event })" [disabled]="disabled()">
+              <option value="report">Report</option><option value="handoff">Handoff</option><option value="alarm">Alarm</option>
+            </select>
+          </label>
+          <label>When
+            <input type="text" [ngModel]="link.when ?? ''" (ngModelChange)="connectionChange.emit({ ...link, when: $event })"
+              placeholder="After the weekly review" [disabled]="disabled()" />
+          </label>
+        }
+        <div class="form-actions">
+          <button type="button" class="btn btn--primary" [disabled]="disabled() || !link.kind || !link.to || (link.kind === 'informs' && !link.when?.trim())"
+            (click)="relationSave.emit(link)">Save relation</button>
+          <button type="button" class="btn btn--ghost" [disabled]="disabled()" (click)="connectionChange.emit(null)">Cancel</button>
+        </div>
+      </div>
+    }
+
+    <ul class="relation-list">
+      @for (row of rows(); track row.relation) {
+        <li>
+          <div>
+            <strong>{{ row.label }}</strong>
+            <span>{{ name(row.peer) }}{{ row.relation.targetTeam ? ' · Workspace' : '' }}</span>
+            @if (row.relation.kind === 'informs') { <span class="communication">{{ row.relation.what }} · {{ row.relation.when }}</span> }
+          </div>
+          <div class="row-actions">
+            <button type="button" class="btn btn--ghost" [attr.aria-label]="'Edit relation with ' + name(row.peer)"
+              [disabled]="disabled() || !!connection()" (click)="connectionChange.emit({ ...row.relation, index: row.index })">Edit</button>
+            <button type="button" class="btn btn--ghost" [attr.aria-label]="'Remove relation with ' + name(row.peer)"
+              [disabled]="disabled() || !!connection()" (click)="relationRemove.emit(row.index)">Remove</button>
+          </div>
+        </li>
+      } @empty {
+        <li class="empty">No relations</li>
+      }
+    </ul>
+  </section>
+
+  <section class="pane-section rights">
+    <h3>Decision rights</h3>
+    @if (person.handle && operation(); as selected) {
+      <label>Decision kind
+        <select [ngModel]="selected.id" (ngModelChange)="kind.set($event)" [disabled]="disabled()">
+          <optgroup label="Delegable">
+            @for (item of operationList(); track item.id) {
+              @if (!item.ownerOnly) { <option [value]="item.id">{{ item.title }}</option> }
+            }
+          </optgroup>
+          <optgroup label="Owner fixed">
+            @for (item of operationList(); track item.id) {
+              @if (item.ownerOnly) { <option [value]="item.id">{{ item.title }}</option> }
+            }
+          </optgroup>
+        </select>
+      </label>
+      <label>Decision right
+        <select [ngModel]="selected.ownerOnly ? 'owner-only' : explicitRight()?.right ?? 'owner-only'"
+          (ngModelChange)="updateRight(selected, $event)" [disabled]="disabled() || selected.ownerOnly">
+          @for (mode of modes; track mode) {
+            <option [value]="mode" [disabled]="(mode === 'alone' || mode === 'with-second-opinion') && !person.grantable.includes(selected.id)">
+              {{ modeLabel[mode] }}
+            </option>
+          }
+        </select>
+      </label>
+      @if (selected.ownerOnly) {
+        <app-status-indicator tone="neutral" label="Locked by the owner limits" />
+      }
+      @if (explicitRight()) {
+        <button type="button" class="btn btn--ghost clear-right" [disabled]="disabled()" (click)="updateRight(selected, null)">Clear explicit right</button>
+      }
+      @if (assigned().length) {
+        <ul class="assigned-rights" aria-label="Configured decision rights">
+          @for (right of assigned(); track right) {
+            <li><button type="button" class="btn btn--ghost" (click)="kind.set(right.decisionKind)">{{ right.decisionKind }}</button>
+              <span>{{ modeLabel[right.right] }}</span></li>
+          }
+        </ul>
+      }
+    } @else {
+      <p class="empty">Decision rights are unavailable for this team member.</p>
+    }
+  </section>
+
+  <div class="pane-section">
+    <button type="button" class="btn btn--ghost btn--danger" [disabled]="disabled()" (click)="removeMember.emit()">Remove team member</button>
+  </div>
+</aside>

@@ -1,0 +1,65 @@
+using System.Text.Json;
+using AgentStudio.Registry;
+using AgentStudio.Security;
+
+namespace AgentStudio.TeamMembers;
+
+internal static class TeamDefinitionEditorEndpoints
+{
+    internal static void MapTeamDefinitionEditorEndpoints(this IEndpointRouteBuilder app)
+    {
+        Map(app.MapGroup("/api/projects/{projectName}/team"), (context, services) =>
+        {
+            var name = (string)context.Request.RouteValues["projectName"]!;
+            var projects = services.GetRequiredService<ProjectRegistry>();
+            var project = projects.FindByIdOrDisplayName(name) ?? projects.FindByShortCode(name);
+            return project is null ? null : new(project.WorkspaceId, project.Id);
+        });
+        Map(app.MapGroup("/api/workspaces/{workspaceId}/team"), (context, services) =>
+        {
+            var id = (string)context.Request.RouteValues["workspaceId"]!;
+            var workspace = services.GetRequiredService<WorkspaceRegistry>().Find(id);
+            return workspace is null ? null : new(workspace.Id);
+        });
+    }
+
+    private static void Map(RouteGroupBuilder group, Func<HttpContext, IServiceProvider, TeamScope?> scope)
+    {
+        group.RequirePermission(IamPermissions.WorkspaceAdminister);
+        group.MapPost("/load", (HttpContext context, TeamDefinitionEditor editor) =>
+            Execute(context, scope, (team, owner) => Results.Ok(editor.Load(team, owner))));
+        group.MapPost("/check", (HttpContext context, JsonElement draft, TeamDefinitionEditor editor) =>
+            Execute(context, scope, (team, _) => Results.Ok(editor.Check(team, TeamDefinition.Parse(draft.GetRawText())))));
+        group.MapPost("/publish", (HttpContext context, JsonElement request, TeamDefinitionEditor editor) =>
+            Execute(context, scope, (team, owner) =>
+            {
+                var draft = request.Deserialize<TeamEditorDraft>(TeamDefinition.Json)
+                    ?? throw new JsonException("A draft is required.");
+                var result = editor.Publish(team, draft, owner);
+                return result.Issues.Any(TeamDefinitionValidator.IsError)
+                    ? Results.UnprocessableEntity(result) : Results.Ok(result);
+            }));
+    }
+
+    private static IResult Execute(HttpContext context, Func<HttpContext, IServiceProvider, TeamScope?> resolve,
+        Func<TeamScope, StudioUser, IResult> action) => AccessSecurityEndpoints.Execute(() =>
+    {
+        var services = context.RequestServices;
+        var security = services.GetRequiredService<AccessSecurityStore>();
+        var owner = AccessSecurityEndpoints.RequireHuman(context, security);
+        security.RequireTeamMemberOwner(owner);
+        if (resolve(context, services) is not { } scope) return Results.NotFound(new { error = "team-scope-not-found" });
+        try { return action(scope, owner.User); }
+        catch (JsonException)
+        {
+            return Results.BadRequest(new { error = "invalid-team-draft", message = "The team draft has an invalid JSON shape." });
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            services.GetRequiredService<ILogger<TeamDefinitionEditor>>().LogWarning(error,
+                "The Studio data repository could not serve the team editor for {Workspace} {Project}.", scope.WorkspaceId, scope.ProjectId);
+            return Results.Problem("The Studio data repository could not complete the request. Try again after checking its state.",
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+    });
+}
