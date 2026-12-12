@@ -82,7 +82,7 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
     }
 
     internal bool Append(string id, string operation, StudioDecisionStep step, Func<string, bool>? link = null,
-        string? linkedCard = null)
+        string? linkedCard = null, IReadOnlyList<string>? teamMembers = null)
     {
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
@@ -94,6 +94,15 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
                     SELECT 1 FROM json_each(places, '$.cardKeys') WHERE value = $card COLLATE NOCASE)
                 """, ("$id", id), ("$card", linkedCard));
             card.ExecuteNonQuery();
+        }
+        foreach (var member in teamMembers ?? [])
+        {
+            using var place = Command(connection, transaction, """
+                UPDATE decisions SET places = json_insert(places, '$.teamMemberIds[#]', $member)
+                WHERE id = $id AND NOT EXISTS (
+                    SELECT 1 FROM json_each(places, '$.teamMemberIds') WHERE value = $member)
+                """, ("$id", id), ("$member", member));
+            place.ExecuteNonQuery();
         }
         AddStep(connection, transaction, id, operation, step);
         if (link is not null && !link(id)) return false;

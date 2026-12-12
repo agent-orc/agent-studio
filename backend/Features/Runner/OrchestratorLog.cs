@@ -94,6 +94,17 @@ public class OrchestratorLog
         }
     }
 
+    internal string? OpenModelDecision(TaskInfo card, string correlation, string question) =>
+        _decisions?.Open(StudioDecisionWriter.Source("orchestrator-model", correlation), card.ProjectName,
+            question, DateTime.UtcNow, card.Key ?? card.Id);
+
+    internal void SettleModelDecision(string? id, string choice, string? reason)
+    {
+        if (id is not null)
+            _decisions?.Append(id, "verdict", StudioDecisionWriter.Step("orchestrator-model", DateTime.UtcNow,
+                choice, reason, "Orchestrator", "engine"));
+    }
+
     private bool AppendEntry(string watchPath, OrchestratorLogEntry entry, Predicate<OrchestratorLogEntry>? matchesReceipt,
         StudioDecisionDecider? decider)
     {

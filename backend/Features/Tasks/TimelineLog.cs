@@ -173,15 +173,16 @@ public sealed class TimelineLog : IDisposable
     internal List<TimelineEvent> ReadRecent(string jobFolderPath, int maxBytes)
         => ReadRecent(jobFolderPath, maxBytes, out _);
 
-    internal IEnumerable<TimelineEvent> ReadLaneHistory(string jobFolderPath)
+    internal IEnumerable<TimelineEvent> ReadLaneHistory(string jobFolderPath) =>
+        ReadHistory(jobFolderPath, row => row.Kind is TimelineEventKinds.PromptCreated or TimelineEventKinds.LaneChanged);
+
+    internal IEnumerable<TimelineEvent> ReadHistory(string jobFolderPath, Func<TimelineEvent, bool> matches)
     {
-        static bool IsLaneEvent(TimelineEvent row) =>
-            row.Kind is TimelineEventKinds.PromptCreated or TimelineEventKinds.LaneChanged;
 
         try
         {
             var recent = ReadRecent(jobFolderPath, BoundedFileRead.LedgerBytes, out var truncated);
-            return truncated ? ReadFullHistory() : recent.Where(IsLaneEvent);
+            return truncated ? ReadFullHistory() : recent.Where(matches);
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -195,7 +196,7 @@ public sealed class TimelineLog : IDisposable
             if (stream is null) yield break;
             using var reader = new StreamReader(stream);
             while (reader.ReadLine() is { } line)
-                if (ParseEvent(line) is { } row && IsLaneEvent(row))
+                if (ParseEvent(line) is { } row && matches(row))
                     yield return row;
         }
 

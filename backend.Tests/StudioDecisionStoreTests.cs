@@ -67,7 +67,7 @@ public sealed class StudioDecisionStoreTests : IDisposable
         var endpoints = factory.Services.GetServices<EndpointDataSource>().SelectMany(source => source.Endpoints)
             .OfType<RouteEndpoint>().Where(route =>
                 route.RoutePattern.RawText?.StartsWith("/api/decision-records", StringComparison.Ordinal) == true).ToArray();
-        Assert.Equal(3, endpoints.Length);
+        Assert.Equal(4, endpoints.Length);
         Assert.All(endpoints, endpoint => Assert.Equal(IamPermissions.ProjectRead,
             endpoint.Metadata.GetMetadata<RequiredPermissionMetadata>()?.Permission));
     }

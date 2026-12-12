@@ -10,7 +10,7 @@ step.
 
 ## Read API
 
-Both GET routes declare `project.read`. The handler checks that permission
+Read routes declare `project.read`. The handler checks that permission
 on each record's project. Installation records require workspace-wide
 `workspace.read`. Collection responses include only visible records.
 
@@ -138,3 +138,69 @@ a document or rule return 400. An inaccessible project returns 404. The
 index follows the decision timeline in the same database transaction. A
 source read without a citation does not increase the count. Wiki and Dossier
 pages, rule displays and team member memory link to `#/decisions/{id}`.
+
+## Cost API
+
+`GET /api/decision-records/{id}/cost` accepts the same ID and permissions as
+the record read. It returns 404 for an unknown or inaccessible decision.
+The response has `decisionId`, `ledgerAvailable`, and three sections.
+
+- `making` returns `total` and `byDecider` using the Model Calls ledger's
+  totals, including calls, known tokens, list-price USD and unpriced usage.
+  Each group has a `key` and `totals`. The match uses the call trigger's
+  exact decision ID, case-insensitively. A call without that ID is excluded.
+  Review triggers without a decider key are grouped under `review`.
+- `waiting` returns `affectedCards`, `totalMilliseconds` and `cards`.
+  Each card has its key, link, elapsed milliseconds and `held` flag. For a
+  brief check, findings start the hold. Release, pass, skip or an unavailable
+  verdict for the same ID closes it. Repeated findings during an open hold
+  leave the start unchanged. Open holds accrue time through the request.
+- `consequences` returns `total` and `items`. Each item has `kind`
+  (`card`, `round` or `deploy`), `id`, `link` and its own `usage`.
+  A card link opens the card, a round link opens its card timeline, and a
+  deploy link opens the deployment resource. Only directly marked records
+  in projects the caller can read are included. A call that matches two
+  linked items contributes once to the total. An item without observed
+  model usage remains in the list.
+
+If the installation has no ledger configured, `ledgerAvailable` is false
+and the waiting and consequence links are still returned, with empty
+usage. A configured ledger that fails to answer returns 503. Ledger
+totals use retained call-level evidence and follow ledger erasure. Older
+calls without a recorded decision ID, old timeline rows without a decision
+ID, and existing records without a trigger are not inferred.
+
+### Decision-triggered work
+
+The Studio accepts an optional `triggeredBy` decision ID on
+`POST /api/tasks` (and each card in its batch create),
+`POST /api/tasks/{id}/continue`, and
+`POST /api/projects/{project}/deploy/releases/{releaseId}/deployments`.
+The deploy environment’s `redeploy` and `rollback` requests accept the same field. The Decision Desk also records the command's decision ID on a
+send-back round or a newly created gap card.
+An unknown or inaccessible decision returns 404 with `decision-not-found`.
+The server stores the canonical ID with the card, continue round or
+deployment. Omission retains the existing command behavior. Runner and
+deployment host payloads carry their usual task, intent, or job identifiers.
+They do not receive the triggering decision field. The cost endpoint uses
+those identifiers to join direct consequences to observed usage.
+
+### Ledger correlation
+
+Studio allocates the ID before launching the brief check, engine decision
+job or team member run. The same brief-check ID covers guide and Card
+steward calls and rechecks of an open hold. Engine fallback jobs share
+their occurrence's ID. A team member run owns the cost of making its
+recommendations as a group. Each recommendation retains its own record
+for the subsequent item choice. Team version fields remain empty.
+
+The Studio model invocation envelope carries optional `decisionId` and
+`decider` fields in its context. Older producers can omit them. The ledger
+stores the decision trigger with observed responses. The service-only
+`POST /api/v1/model-calls/decision-cost` reads that trigger and existing
+review provenance. It accepts a decision ID and direct cost targets in the
+body, and a project or workspace query parameter for scope. Omitting both
+queries the installation's unscoped calls. The route requires a Studio
+service credential with `tasks:read` and rejects browser and delegated
+sessions. The Studio public handler applies record and target access
+checks before asking the ledger for the corresponding scopes.

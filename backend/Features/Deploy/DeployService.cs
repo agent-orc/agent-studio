@@ -1070,14 +1070,15 @@ public sealed class DeployService
             if (environment is null)
                 return DeployOutcome<Deployment>.NotFound($"Unknown environment '{request.EnvironmentId}'.");
             return Start(project, snapshot, record, environment, DeployIntent.Deploy, request.Approve, actor,
-                request.Tenant, request.GuidedFailure, confirmedMissingSecrets);
+                request.Tenant, request.GuidedFailure, confirmedMissingSecrets, request.TriggeredBy);
         }
     }
 
     public DeployOutcome<Deployment> Redeploy(string project, string environmentId, bool approve, DeployActor actor,
-        string? tenant = null, bool? guidedFailure = null, IReadOnlyList<string>? confirmedMissingSecrets = null)
+        string? tenant = null, bool? guidedFailure = null, IReadOnlyList<string>? confirmedMissingSecrets = null,
+        string? triggeredBy = null)
         => StartForEnvironment(project, environmentId, DeployIntent.Redeploy, approve, actor, tenant, guidedFailure,
-            confirmedMissingSecrets);
+            confirmedMissingSecrets, triggeredBy: triggeredBy);
 
     /// <param name="acceptIncidentTarget">
     /// The caller showed that the target had an incident while running (F13);
@@ -1085,9 +1086,9 @@ public sealed class DeployService
     /// </param>
     public DeployOutcome<Deployment> Rollback(string project, string environmentId, bool approve, DeployActor actor,
         string? tenant = null, bool? guidedFailure = null, IReadOnlyList<string>? confirmedMissingSecrets = null,
-        bool acceptIncidentTarget = false)
+        bool acceptIncidentTarget = false, string? triggeredBy = null)
         => StartForEnvironment(project, environmentId, DeployIntent.Rollback, approve, actor, tenant, guidedFailure,
-            confirmedMissingSecrets, acceptIncidentTarget);
+            confirmedMissingSecrets, acceptIncidentTarget, triggeredBy);
 
     /// <summary>
     /// Approves a waiting run. The lifecycle decides again, because another
@@ -1322,7 +1323,8 @@ public sealed class DeployService
 
     private DeployOutcome<Deployment> StartForEnvironment(string project, string environmentId, DeployIntent intent,
         bool approve, DeployActor actor, string? tenant, bool? guidedFailure = null,
-        IReadOnlyList<string>? confirmedMissingSecrets = null, bool acceptIncidentTarget = false)
+        IReadOnlyList<string>? confirmedMissingSecrets = null, bool acceptIncidentTarget = false,
+        string? triggeredBy = null)
     {
         lock (_gate)
         {
@@ -1347,13 +1349,14 @@ public sealed class DeployService
                     ? $"{environment.Name} has no previous release to roll back to."
                     : $"{environment.Name} has no successfully deployed release.");
             return Start(project, snapshot, snapshot.Records[release.Id], environment, intent, approve, actor,
-                tenant, guidedFailure, confirmedMissingSecrets);
+                tenant, guidedFailure, confirmedMissingSecrets, triggeredBy);
         }
     }
 
     private DeployOutcome<Deployment> Start(string project, Snapshot snapshot, ReleaseRecord record,
         DeployEnvironment environment, DeployIntent intent, bool approve, DeployActor actor,
-        string? tenant = null, bool? guidedFailure = null, IReadOnlyList<string>? confirmedMissingSecrets = null)
+        string? tenant = null, bool? guidedFailure = null, IReadOnlyList<string>? confirmedMissingSecrets = null,
+        string? triggeredBy = null)
     {
         var release = record.Release;
         if (tenant is not null && !record.Tenants.Any(item => item.Name == tenant
@@ -1386,7 +1389,7 @@ public sealed class DeployService
             job is null ? DeploymentStates.AwaitingApproval : DeploymentStates.Queued, trigger, actor.Id,
             decision.ApprovedBy, job, now, record.Lifecycle, guidedFailure, tenant);
         var incident = _incidentActions?.Open(project, environment.Id);
-        run = run with { IncidentId = incident?.IncidentId, IncidentCardId = incident?.CardId };
+        run = run with { IncidentId = incident?.IncidentId, IncidentCardId = incident?.CardId, TriggeredBy = triggeredBy };
         var log = new List<DeploymentLogEntry>();
         if (job is null)
             log.Add(new(run.Id, DeployStepNames.Approval, now,

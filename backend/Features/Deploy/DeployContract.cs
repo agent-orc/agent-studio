@@ -221,6 +221,8 @@ public sealed record DeployMatrixResponse(IReadOnlyList<string> EnvironmentKinds
 
 public sealed record DeploymentRequest(string EnvironmentId, bool Approve = false, bool? GuidedFailure = null)
 {
+    public string? TriggeredBy { get; init; }
+
     public string? Tenant { get; init; }
 
     /// <summary>F14: the approver saw the missing secret bindings and approves anyway.</summary>
@@ -231,6 +233,7 @@ public sealed record DeploymentRequest(string EnvironmentId, bool Approve = fals
 public sealed record EnvironmentActionRequest(bool Approve = false, bool? GuidedFailure = null,
     bool AcceptIncidentTarget = false)
 {
+    public string? TriggeredBy { get; init; }
     public string? Tenant { get; init; }
 
     /// <summary>F14: the approver saw the missing secret bindings and approves anyway.</summary>

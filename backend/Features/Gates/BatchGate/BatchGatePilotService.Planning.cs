@@ -170,7 +170,11 @@ public sealed partial class BatchGatePilotService
         var advisor = _advisor is null || facts.AdvisorMode == "off"
             ? null
             : await _advisor.EngineRequestAsync(facts.Project, settings, ct).ConfigureAwait(false);
-        return JsonSerializer.Serialize(new BatchPlanOccurrencePayload(facts, advisor), PlanJson);
+        var payload = new BatchPlanOccurrencePayload(facts, advisor);
+        var serialized = JsonSerializer.Serialize(payload, PlanJson);
+        return advisor is not null && _advisor!.OpenDecision(facts.Project, Digest(serialized)) is { } id
+            ? JsonSerializer.Serialize(payload with { Advisor = advisor with { DecisionId = id } }, PlanJson)
+            : serialized;
     }
 
     private static string ScopeKey<T>(T groupKey)

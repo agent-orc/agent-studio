@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -8,7 +9,7 @@ internal sealed record AssignmentModelReply(string Model, long Input, long Cache
     bool Completed, bool OutputLimitReached, string Text);
 
 internal sealed class InstallationAssignmentModel(IConfiguration configuration, IHttpClientFactory clients,
-    ModelInvocationPublisher? publisher = null)
+    ModelInvocationPublisher? publisher = null, StudioDecisionStore? decisions = null, TimeProvider? clock = null)
 {
     internal const string ClientName = "installation-assignment";
     private const string Responses = "https://api.openai.com/v1/responses";
@@ -29,15 +30,23 @@ internal sealed class InstallationAssignmentModel(IConfiguration configuration, 
             model = claim.Model, input, max_output_tokens = outputLimit, reasoning = new { effort = claim.Thinking },
             tools = Array.Empty<object>(), store = false, truncation = "disabled", service_tier = "default",
         };
+        var time = clock ?? TimeProvider.System;
+        var id = decisions?.Open(StudioDecisionWriter.Source("installation-assignment", claim.Key),
+            claim.Project, "What should the installation assignment report?", time.GetUtcNow().UtcDateTime,
+            claim.Card, "installation-assignment");
         using var capture = publisher?.Start("codex", claim.Model, claim.Thinking,
             new("team-member", null, claim.Project, claim.Card, claim.Key, ManifestId: "installation-assignment",
                 ManifestRevision: claim.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                TeamMember: "installation-assignment"), input, "turn");
+                TeamMember: "installation-assignment", DecisionId: id,
+                Decider: id is null ? null : "installation-assignment"), input, "turn");
         using var json = await SendAsync(Responses, payload, ct, capture);
         var body = json.RootElement;
         capture?.ObserveSingleResponse(body);
         var status = body.GetProperty("status").GetString();
         capture?.Finish(status == "completed" ? "completed" : status == "cancelled" ? "cancelled" : "failed");
+        if (id is not null)
+            decisions!.Append(id, "provider-reply", StudioDecisionWriter.Step("assignment-response",
+                time.GetUtcNow().UtcDateTime, status ?? "unavailable", null, "installation-assignment", "team-member"));
         var usage = body.GetProperty("usage");
         var text = string.Concat(body.GetProperty("output").EnumerateArray()
             .Where(item => item.GetProperty("type").GetString() == "message")

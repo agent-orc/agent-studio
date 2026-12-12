@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AgentStudio.DecisionRecords;
 using AgentStudio.Operator;
 using AgentStudio.Runner;
 using AgentStudio.Shared;
@@ -60,6 +61,10 @@ public sealed class DecisionDeskGapTransferTests : IDisposable
             $"/api/operator/attention/{Project}/receipts/{receiptId}");
         Assert.Equal("applied", persisted?.Status);
         Assert.Equal(childKey, persisted?.Gap?.TargetKey);
+        Assert.NotNull(persisted?.DecisionId);
+        var cost = await reader.GetFromJsonAsync<StudioDecisionCost>($"/api/decision-records/{persisted.DecisionId}/cost");
+        var consequence = Assert.Single(cost!.Consequences.Items);
+        Assert.Equal(("card", childKey), (consequence.Kind, consequence.Id));
     }
 
     [Fact]

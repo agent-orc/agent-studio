@@ -117,6 +117,8 @@ public sealed class ModelInvocationPublisher(
             ManifestRevision = Safe(context.ManifestRevision),
             TeamMember = Safe(context.TeamMember),
             SelectionId = Safe(context.SelectionId),
+            DecisionId = Safe(context.DecisionId),
+            Decider = Safe(context.Decider),
         };
     }
 

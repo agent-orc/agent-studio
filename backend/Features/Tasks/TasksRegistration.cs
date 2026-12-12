@@ -62,6 +62,7 @@ internal static class TasksRegistration
         registrations.AddSingleton<AcceptanceReadinessService>();
         registrations.AddSingleton<DecisionCardService>();
         registrations.AddSingleton<AgentStudio.DecisionRecords.StudioDecisionStore>();
+        registrations.AddSingleton<AgentStudio.DecisionRecords.StudioDecisionCostService>();
 
         // Decision cards, apply step and creation paths (Dossier decision-cards D3=C, D5=A).
         registrations.AddSingleton<DecisionApplyService>();

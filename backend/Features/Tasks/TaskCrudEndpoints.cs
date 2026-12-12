@@ -1990,6 +1990,12 @@ public static partial class TaskCrudEndpoints
         }
 
         var destination = mutations.ResolveCreationProject(req);
+        if (req.TriggeredBy is { } triggeredBy)
+        {
+            if (destination is null || StudioDecisionEndpoints.ResolveTrigger(ctx, triggeredBy) is not { } trigger)
+                return Results.NotFound(new { error = "decision-not-found" });
+            req = req with { TriggeredBy = trigger };
+        }
         if (destination is not null && req.Tags is { Count: > 0 })
         {
             var validation = areas.ValidateTags(destination.Name, req.Tags);

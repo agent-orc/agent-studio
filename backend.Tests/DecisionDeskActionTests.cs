@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using AgentStudio.DecisionRecords;
 using AgentStudio.Operator;
 using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Projects;
@@ -207,6 +208,10 @@ public sealed partial class DecisionDeskActionTests : IDisposable
         Assert.Contains(recovered.Evidence, link => link.Href == recovered.Timeline);
         Assert.Equal(id, (await Receipt(Command(retry, "send-back", detail, instruction: instruction), HttpStatusCode.OK)).Id);
         Assert.Contains(instruction, Find(restarted).PendingIntent!.Prompt);
+        Assert.NotNull(recovered.DecisionId);
+        var cost = await retry.GetFromJsonAsync<StudioDecisionCost>($"/api/decision-records/{recovered.DecisionId}/cost");
+        var round = Assert.Single(cost!.Consequences.Items);
+        Assert.Equal(("round", id), (round.Kind, round.Id));
         Assert.Single(Events(restarted), row => row.Kind == TimelineEventKinds.HumanReviewDecided);
         Assert.Single(Events(restarted), row => row.Kind == TimelineEventKinds.LaneChanged
             && row.Details?.GetValueOrDefault("operationId") == id);

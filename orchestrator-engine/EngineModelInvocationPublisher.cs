@@ -13,14 +13,15 @@ public sealed class EngineModelInvocationPublisher(EngineOptions options, Engine
         ? new(directory, $"engine:{options.ClientId}", message => logger.LogWarning("{ModelCallDiagnostic}", message))
         : null;
 
-    internal ModelInvocationCapture? Capture(OrchestrationRunDto run, string cli, string model)
+    internal ModelInvocationCapture? Capture(OrchestrationRunDto run, string cli, string model, string? decisionId)
     {
         if (outbox is null) return null;
         var id = Guid.NewGuid().ToString("N");
         // Batch scope is project-wide. The orchestration subject ID is a synthetic
         // batch subject, and the engine does not have a workspace prompt key.
         var context = new ModelInvocationContext("decision-job", null, run.ProjectId, null, run.RunId,
-            ManifestId: "batch-plan-advisor", Mode: "live");
+            ManifestId: "batch-plan-advisor", Mode: "live", DecisionId: decisionId,
+            Decider: decisionId is null ? null : "orchestrator-engine");
         return new(cli, (usage, ready) => outbox.Save(id, usage, ready, item =>
             new ModelInvocationDelivery(id, options.ClientId, Environment.MachineName, cli, model, "low",
                 null, context, item)));

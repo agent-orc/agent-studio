@@ -2965,6 +2965,8 @@ public partial class TaskMutationService
             ["agent"] = effectiveAgent,
             ["ownerClientId"] = ownerClientId
         };
+        if (req.TriggeredBy is { } triggeredBy)
+            jobJson["triggeredBy"] = triggeredBy;
         if (TaskSummaryText.Normalize(req.Summary) is { } summary)
             jobJson["summary"] = summary;
         if (initialReferences is not null)
@@ -3030,7 +3032,7 @@ public partial class TaskMutationService
             var promptPath = Path.Combine(jobDir, "prompt.md");
             var prompt = declaration is null ? req.PromptMarkdown
                 : MagazineDeliverableContract.Instructions(req.PromptMarkdown, declaration);
-            if (authenticatedTeamMember || declaration is not null || createExactReviewGap)
+            if (authenticatedTeamMember || declaration is not null || createExactReviewGap || req.TriggeredBy is not null)
             {
                 // The scanner only recognizes a card once its metadata is
                 // visible. Publish it after the required prompt is written.
@@ -3349,7 +3351,7 @@ public partial class TaskMutationService
         ModelFallbackInfo? modelFallback = null,
         string? author = null,
         RunTriggerMetadata? triggerMetadata = null,
-        string? intentId = null, bool protectExisting = false)
+        string? intentId = null, bool protectExisting = false, string? decisionId = null)
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return null;
@@ -3379,8 +3381,14 @@ public partial class TaskMutationService
                     return existing?.IntentId == intentId && existing?.Prompt == prompt ? existing : null;
                 }
             }
+            var document = JsonSerializer.SerializeToNode(intent, _pendingIntentWriteOpts)!.AsObject();
+            if (decisionId is not null)
+                document["decision"] = JsonSerializer.SerializeToNode(new { triggeredBy = decisionId });
+            if (File.Exists(path) && ReadDecisionRound(path) is { } previous &&
+                previous.Id != intent.IntentId && !RecordDecisionRound(info.FolderPath, previous.TriggeredBy, previous.Id))
+                return null;
             (_keyFileWriter ?? new AtomicJsonFileWriter()).ReplaceExisting(
-                path, JsonSerializer.Serialize(intent, _pendingIntentWriteOpts));
+                path, document.ToJsonString(_pendingIntentWriteOpts));
             // PendingIntent appears on TaskInfo (kanban card shows the intent),
             // so the snapshot must be invalidated for the next read to see it.
             _scanner.InvalidateCache(changedPath: path);
@@ -3393,6 +3401,26 @@ public partial class TaskMutationService
             return null;
         }
     }
+
+    internal static (string Id, string TriggeredBy)? ReadDecisionRound(string path)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            return DecisionRound(document.RootElement);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException) { return null; }
+    }
+
+    private static (string Id, string TriggeredBy)? DecisionRound(JsonElement value) =>
+        value.TryGetProperty("decision", out var nested) && nested.TryGetProperty("triggeredBy", out var trigger)
+            && trigger.GetString() is { } decision && value.TryGetProperty("intentId", out var id)
+            && id.GetString() is { } intent ? (intent, decision) : null;
+
+    internal bool RecordDecisionRound(string folder, string decisionId, string roundId, string? runId = null,
+        string? author = null) => _timeline?.Append(folder, TimelineEventKinds.FollowUpQueued,
+            author ?? TimelineActors.System, "Continue round linked to its triggering decision.", runId: runId,
+            details: new() { ["triggeredBy"] = decisionId, ["intentId"] = roundId }) == true;
 
     private static readonly JsonSerializerOptions _pendingIntentWriteOpts = new()
     {
@@ -3517,6 +3545,13 @@ public partial class TaskMutationService
             if (!string.Equals(actual, promptSha256, StringComparison.OrdinalIgnoreCase))
                 return PendingIntentAcknowledgeResult.HashMismatch;
 
+            var details = PendingIntentDetails(intent, actual, "delivered", source, intentId);
+            if (DecisionRound(stored.RootElement) is { } round)
+            {
+                details["triggeredBy"] = round.TriggeredBy;
+                if (source.StartsWith("local-process-start", StringComparison.Ordinal))
+                    details["ledgerRun"] = round.Id;
+            }
             if (_timeline is not null
                 && !_timeline.Append(
                     jobFolder,
@@ -3524,7 +3559,7 @@ public partial class TaskMutationService
                     string.IsNullOrWhiteSpace(intent.Author) ? TimelineActors.System : intent.Author!,
                     summary: $"Follow-up delivered to run {runId} ({intent.Mode}).",
                     runId: runId,
-                    details: PendingIntentDetails(intent, actual, "delivered", source, intentId)))
+                    details: details))
                 return PendingIntentAcknowledgeResult.HistoryWriteFailed;
 
             PendingIntentCheckpoint?.Invoke("acknowledgement-receipt");
@@ -3557,10 +3592,17 @@ public partial class TaskMutationService
         try
         {
             var evidencePath = File.Exists(canonical) ? canonical : stash;
-            var intent = JsonSerializer.Deserialize<PendingIntent>(File.ReadAllText(evidencePath), TaskJsonFile.ReadOpts);
+            using var stored = JsonDocument.Parse(File.ReadAllText(evidencePath));
+            var intent = stored.RootElement.Deserialize<PendingIntent>(TaskJsonFile.ReadOpts);
+            if (evidencePath == canonical && ReadDecisionRound(stash) is { } reserved &&
+                !RecordDecisionRound(jobFolder, reserved.TriggeredBy, reserved.Id))
+                return false;
             if (intent is not null)
             {
                 var hash = AgentStudio.TaskServer.Contracts.FollowUpPromptDigest.Compute(intent.Prompt);
+                var details = PendingIntentDetails(intent, hash, resolution, source, intent.IntentId);
+                if (DecisionRound(stored.RootElement) is { } round)
+                    details["triggeredBy"] = round.TriggeredBy;
                 if (_timeline is not null
                     && !_timeline.Append(
                         jobFolder,
@@ -3568,7 +3610,7 @@ public partial class TaskMutationService
                         TimelineActors.System,
                         summary: "Queued follow-up superseded by task completion.",
                         runId: runId,
-                        details: PendingIntentDetails(intent, hash, resolution, source, intent.IntentId)))
+                        details: details))
                     return false;
             }
             if (File.Exists(canonical)) File.Delete(canonical);
@@ -3629,6 +3671,10 @@ public partial class TaskMutationService
         {
             var canonical = Path.Combine(jobFolder, "pending-intent.json");
             var stash = Path.Combine(jobFolder, "pending-intent.consumed.json");
+            foreach (var path in new[] { canonical, stash })
+                if (ReadDecisionRound(path) is { } round &&
+                    !RecordDecisionRound(jobFolder, round.TriggeredBy, round.Id))
+                    return false;
             if (File.Exists(canonical)) File.Delete(canonical);
             if (File.Exists(stash)) File.Delete(stash);
             _scanner.InvalidateCache(changedPath: canonical);
@@ -3658,6 +3704,9 @@ public partial class TaskMutationService
         {
             if (File.Exists(canonical))
             {
+                if (ReadDecisionRound(stash) is { } round &&
+                    !RecordDecisionRound(jobFolder, round.TriggeredBy, round.Id))
+                    return;
                 File.Delete(stash);
             }
             else

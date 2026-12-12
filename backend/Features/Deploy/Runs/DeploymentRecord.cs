@@ -10,6 +10,8 @@ namespace AgentStudio.Deploy;
 /// </summary>
 public sealed record DeploymentRecord
 {
+    public string? TriggeredBy { get; init; }
+
     public required string Id { get; init; }
     public required string ReleaseId { get; init; }
     public required string EnvironmentId { get; init; }

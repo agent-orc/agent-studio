@@ -85,11 +85,12 @@ public sealed class MonolithOrchestrationApplier(
         var decision = plan.Deserialize<AgentStudio.TaskServer.Contracts.BatchGate.BatchPlanDecision>(Json)
             ?? throw new InvalidDataException("The engine batch plan is empty.");
         // An older engine names no considered cards; the occurrence carries the snapshot it planned on.
-        if (decision.Considered is null
-            && JsonSerializer.Deserialize<BatchPlanOccurrencePayload>(occurrence.Run.PayloadJson, Json)
-                is { Facts.Snapshot.Waiting: { } waiting })
+        var payload = JsonSerializer.Deserialize<BatchPlanOccurrencePayload>(occurrence.Run.PayloadJson, Json);
+        if (decision.Considered is null && payload is { Facts.Snapshot.Waiting: { } waiting })
             decision = decision with { Considered = waiting.Select(card => card.TaskKey).ToArray() };
         batches.AcceptEngineBatchPlan(occurrence.Run.RunId, occurrence.Run.TaskId, decision);
+        services.GetService<BatchGateAdvisorService>()?.RecordDecision(payload?.Advisor?.DecisionId, decision,
+            "orchestrator-engine");
     }
 
     private async Task ApplyTransitionAsync(MonolithOrchestrationOccurrence occurrence,
