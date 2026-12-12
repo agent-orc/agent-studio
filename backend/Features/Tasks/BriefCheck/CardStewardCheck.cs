@@ -82,7 +82,8 @@ public sealed class CardStewardCheck(
             && TeamMemberGroundsPolicy.PathAllowed(activation, TeamMemberNotesMarkdown.PathFor(activation.Handle!))
             && TeamMemberGroundsPolicy.PathAllowed(activation, notes.DataPath(activation)) ? notes.Read(activation) : [];
         var omitted = new List<string>();
-        var (groundNotes, _) = TeamMemberGroundsPolicy.NoteGrounds(noteRows, [CardStewardRole.Area],
+        var (groundNotes, _) = TeamMemberGroundsPolicy.NoteGrounds(
+            [.. noteRows, .. notes.DecisionLessons(activation, [project])], [CardStewardRole.Area],
             DateOnly.FromDateTime(now), GroundsBudget, Json, omitted, project.Id);
         var (groundDecisions, _) = TeamMemberGroundsPolicy.DecisionGrounds(items.List(scope)
             .Where(item => item.InstanceId == instance && TeamMemberDecisionV1.Includes(item))

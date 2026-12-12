@@ -2,6 +2,7 @@ using AgentStudio.DecisionRecords;
 using AgentStudio.Tokens;
 using CreateTaskRequest = AgentStudio.Shared.CreateTaskRequest;
 using AgentStudio.Cli;
+using AgentStudio.DecisionRecords;
 using AgentStudio.ModelRouting;
 using AgentStudio.Pipeline;
 using AgentStudio.Registry;
@@ -47,6 +48,16 @@ internal static class TeamMemberMemoryEndpoints
                 return Results.Ok(ReadDecisions(team, id, items, goals)
                     .OrderByDescending(entry => entry.OwnerDecision?.AtUtc ?? entry.CreatedAtUtc)
                     .ThenByDescending(entry => entry.Id, StringComparer.Ordinal).ToArray());
+            })).RequirePermission(IamPermissions.WorkspaceAdminister);
+
+        group.MapGet("/{instanceId}/decision-lessons", (string instanceId, HttpContext context,
+            AccessSecurityStore security, TeamMemberActivationStore activations, StudioDecisionStore decisions,
+            ProjectRegistry projects) => AccessSecurityEndpoints.Execute(() =>
+            {
+                owner(context, security);
+                var member = activations.RequireInstance(scope(context), instanceId);
+                return Results.Ok(decisions.ReadLessons(member.InstanceId!,
+                    project => StudioDecisionEndpoints.CanReadProject(context, project, projects)));
             })).RequirePermission(IamPermissions.WorkspaceAdminister);
 
         group.MapGet("/{instanceId}/log", (string instanceId, long? before, int? limit, HttpContext context,

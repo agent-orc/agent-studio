@@ -1,32 +1,222 @@
 <main>
   @if (record(); as value) {
-    <p class="meta">{{ value.id }} · {{ value.status | titlecase }}</p>
-    <h1>{{ value.question }}</h1>
-    <dl>
-      <dt>Choice</dt><dd>{{ choice(value) }}</dd>
-      @if (value.reasons) { <dt>Reasons</dt><dd>{{ value.reasons }}</dd> }
-      <dt>Deciders</dt>
-      <dd><ul>
-        @for (person of value.deciders; track $index) {
-          <li>{{ person.identity }} · {{ person.kind.replace('-', ' ') | titlecase }} · {{ person.verdict }}
-            @if (person.model) { · {{ person.model }}@if (person.thinkingLevel) { · {{ person.thinkingLevel }} } }
-            @if (person.shadow) { · Shadow }
-            · <time [attr.datetime]="person.atUtc">{{ person.atUtc | date:'medium' }}</time>
-          </li>
+    <header class="decision-header">
+      <div class="meta">
+        <span>{{ value.id }}</span>
+        <app-status-indicator [tone]="value.status === 'open' ? 'info' : 'neutral'" [label]="value.status | titlecase" />
+      </div>
+      <h1>{{ value.question }}</h1>
+      <dl class="headline-facts">
+        <div><dt>Current choice</dt><dd><strong>{{ choice(value) }}</strong></dd></div>
+        @if (value.sensitivity) { <div><dt>Sensitivity</dt><dd>{{ value.sensitivity | titlecase }}</dd></div> }
+        @for (team of teamVersions(); track team.id + ':' + team.version) {
+          <div><dt>Team version</dt><dd>{{ team.id }} · {{ team.version }}</dd></div>
         }
-      </ul></dd>
-    </dl>
-    @if (value.options.length) {
-      <h2>Options</h2>
-      <ul>
-        @for (option of value.options; track option.id) {
-          <li>{{ option.label }} @if (option.description) { <p>{{ option.description }}</p> }</li>
+      </dl>
+    </header>
+
+    <div class="decision-evidence">
+      <section aria-labelledby="decision-flow">
+        <h2 id="decision-flow">Decision flow</h2>
+        <ol class="timeline">
+          @for (step of value.timeline; track $index) {
+            <li>
+              <time [attr.datetime]="step.atUtc">{{ step.atUtc | date:'medium':'UTC' }} UTC</time>
+              <div class="step">
+                <strong>{{ (step.kind ?? value.status).replaceAll('-', ' ') | titlecase }}</strong>
+                @if (step.choice; as outcome) { <span> · {{ choice(value, outcome) }}</span> }
+                @if (step.reasons ?? (step.kind ? null : value.reasons); as reasons) { <p class="prose">{{ reasons }}</p> }
+                @for (person of (step.deciders ?? ($last ? value.deciders : [])); track $index) {
+                  <div class="decider">
+                    <span>{{ person.identity }} · {{ person.kind === 'team-member' ? 'Team member' : (person.kind | titlecase) }} · {{ choice(value, person.verdict) }}
+                      @if (person.model) { · {{ person.model }} }
+                      @if (person.thinkingLevel) { · {{ person.thinkingLevel }} }
+                      @if (person.shadow) { · Shadow }
+                    </span>
+                    @if (person.atUtc !== step.atUtc) {
+                      <time [attr.datetime]="person.atUtc">{{ person.atUtc | date:'medium':'UTC' }} UTC</time>
+                    }
+                  </div>
+                  @if (person.citations?.length) {
+                    <ul class="citations">
+                      @for (citation of person.citations; track $index) {
+                        <li>{{ citation.weight | titlecase }} · {{ citation.ref }}
+                          @if (citation.missingFromReadList) { <span> · Missing from read list</span> }
+                          <q>{{ citation.quote }}</q>
+                        </li>
+                      }
+                    </ul>
+                  }
+                }
+              </div>
+            </li>
+          }
+        </ol>
+      </section>
+
+      <section aria-labelledby="decision-sources">
+        <h2 id="decision-sources">Sources and influence</h2>
+        @if (sources().length) {
+          <table class="source-table" aria-labelledby="decision-sources" role="table">
+            <thead role="rowgroup"><tr role="row">
+              <th scope="col" role="columnheader">Source</th>
+              <th scope="col" role="columnheader">Revision</th>
+              <th scope="col" role="columnheader">Read by and influence</th>
+            </tr></thead>
+            <tbody role="rowgroup">
+              @for (row of sources(); track row.id) {
+                <tr role="row">
+                  <td role="cell"><span class="phone-label" aria-hidden="true">Source</span>
+                    <strong>{{ row.source.ref }}</strong><br><span class="muted">{{ row.source.kind | titlecase }}</span></td>
+                  <td role="cell"><span class="phone-label" aria-hidden="true">Revision</span><code>{{ row.source.revision }}</code></td>
+                  <td role="cell"><span class="phone-label" aria-hidden="true">Read by and influence</span>
+                    <ul class="readers">
+                      @for (reader of row.readers; track reader.kind + ':' + reader.identity) {
+                        <li>{{ reader.identity }} <span class="influence" [class.decisive]="reader.influence === 'decisive'">{{ reader.influence | titlecase }}</span></li>
+                      }
+                    </ul>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        } @else { <p class="muted">No source reads recorded.</p> }
+      </section>
+    </div>
+
+    <section aria-labelledby="decision-cost">
+      <h2 id="decision-cost">Cost</h2>
+      @if (cost(); as costs) {
+        @if (!costs.ledgerAvailable) { <p class="muted">The model call ledger is unavailable.</p> }
+        <div class="cost-grid">
+          <div>
+            <h3>Making</h3>
+            @if (costs.ledgerAvailable) {
+              <ng-container *ngTemplateOutlet="usage; context: { $implicit: costs.making.total }" />
+              <ul class="breakdown">
+                @for (group of costs.making.byDecider; track group.key) {
+                  <li><strong>{{ group.label || group.key }}</strong>
+                    <ng-container *ngTemplateOutlet="usage; context: { $implicit: group.totals }" />
+                  </li>
+                }
+              </ul>
+            }
+          </div>
+          <div>
+            <h3>Waiting</h3>
+            <p class="numeric"><strong>{{ duration(costs.waiting.totalMilliseconds) }}</strong> · {{ costs.waiting.affectedCards | number }}
+              {{ costs.waiting.affectedCards === 1 ? 'card' : 'cards' }}</p>
+            <ul class="breakdown">
+              @for (card of costs.waiting.cards; track card.card) {
+                <li><a [href]="card.link">{{ card.card }}</a> · {{ duration(card.milliseconds) }} @if (card.held) { · Still waiting }</li>
+              }
+            </ul>
+          </div>
+          <div>
+            <h3>Consequences</h3>
+            <p class="numeric">{{ costs.consequences.items.length | number }} {{ costs.consequences.items.length === 1 ? 'item' : 'items' }}</p>
+            @if (costs.ledgerAvailable) {
+              <ng-container *ngTemplateOutlet="usage; context: { $implicit: costs.consequences.total }" />
+            }
+            <ul class="breakdown">
+              @for (item of costs.consequences.items; track item.link + ':' + item.id) {
+                <li><span class="muted">{{ item.kind | titlecase }}</span> · <a [href]="item.link">{{ item.id }}</a>
+                  @if (costs.ledgerAvailable) { <ng-container *ngTemplateOutlet="usage; context: { $implicit: item.usage }" /> }
+                </li>
+              }
+            </ul>
+          </div>
+        </div>
+      } @else if (costError()) {
+        <p role="status">Decision cost could not be loaded.</p>
+        <button type="button" class="btn" [disabled]="saving()" (click)="reload()">Reload decision</button>
+      } @else {
+        <app-loading-surface kind="list" label="Loading decision cost" />
+      }
+    </section>
+
+    <section aria-labelledby="decision-afterwards">
+      <h2 id="decision-afterwards">Afterwards</h2>
+      @if (cost(); as costs) {
+        <ul class="aftermath">
+          @for (card of costs.aftermath ?? []; track card.card) {
+            <li>
+              <a [href]="card.link">{{ card.card }}</a>
+              <div>
+                <strong>{{ card.reviewOutcome ? (card.reviewOutcome.replaceAll('-', ' ') | titlecase) : 'No review outcome recorded' }}</strong>
+                @if (card.reviewedAt) { <time [attr.datetime]="card.reviewedAt">{{ card.reviewedAt | date:'medium':'UTC' }} UTC</time> }
+                @if (card.linkedBugs.length) {
+                  <p>Linked bugs
+                    @for (bug of card.linkedBugs; track bug) { <a [href]="cardLink(bug)">{{ bug }}</a>{{ $last ? '' : ', ' }} }
+                  </p>
+                }
+              </div>
+            </li>
+          } @empty { <li class="muted">No affected cards recorded.</li> }
+        </ul>
+      } @else if (costError()) {
+        <p class="muted">Review outcomes could not be loaded.</p>
+      }
+    </section>
+
+    <section aria-labelledby="decision-places">
+      <h2 id="decision-places">Where it appears</h2>
+      <ul class="places">
+        @for (place of visiblePlaces(); track place.kind + ':' + (place.href ?? place.label)) {
+          <li><span class="muted">{{ place.kind }}</span>
+            @if (place.href; as href) { <a [href]="href">{{ place.label }}</a> } @else { <span>{{ place.label }}</span> }
+          </li>
+        } @empty {
+          @if (context()) { <li class="muted">No linked places recorded.</li> }
         }
       </ul>
+      @if (contextError()) { <p role="status">Some decision links and actions could not be loaded.</p> }
+    </section>
+
+    @if (showOverride() || saved()) {
+      <section aria-labelledby="decision-override">
+        <h2 id="decision-override">Owner override</h2>
+        @if (saved()) { <p role="status">Override saved.</p> }
+        @if (showOverride()) {
+          <form (submit)="$event.preventDefault(); saveOverride()">
+            <p class="muted">The deciding team members receive your reason in a Lesson note.</p>
+            <div class="field"><label for="decision-override-choice">New outcome</label>
+              @if (value.options.length) {
+                <select id="decision-override-choice" required [value]="replacement()" [disabled]="saving()" (change)="replacement.set($any($event.target).value)">
+                  <option value="">Choose an outcome</option>
+                  @for (option of alternatives(); track option.id) {
+                    <option [value]="option.id">{{ option.label }}</option>
+                  }
+                </select>
+              } @else {
+                <input id="decision-override-choice" required maxlength="300" [value]="replacement()" [disabled]="saving()" (input)="replacement.set($any($event.target).value)">
+              }
+            </div>
+            <label>Reason
+              <textarea required maxlength="1600" rows="3" [value]="reason()" [disabled]="saving()" (input)="reason.set($any($event.target).value)"></textarea>
+            </label>
+            @if (saveError()) {
+              <p role="alert">{{ saveError() }}</p>
+              <button type="button" class="btn" (click)="reload()">Reload decision</button>
+            }
+            <button type="submit" class="btn btn--primary" [appPendingButton]="saving()" pendingLabel="Saving override…"
+              [disabled]="saving() || !reason().trim() || !replacement().trim() || replacement().trim() === value.choice">Save override</button>
+          </form>
+        }
+      </section>
     }
   } @else if (error()) {
     <p role="alert">{{ error() }}</p>
   } @else {
-    <p role="status">Loading decision…</p>
+    <app-loading-surface kind="list" label="Loading decision record" />
   }
 </main>
+
+<ng-template #usage let-totals>
+  <p class="numeric usage">
+    {{ totals.calls | number }} {{ totals.calls === 1 ? 'call' : 'calls' }} · {{ totals.tokens | number }} known tokens
+    @if (totals.listUsd !== null) { · {{ totals.listUsd | currency:'USD':'code':'1.2-6' }} list price }
+    @if (totals.unpricedTokens) { · {{ totals.unpricedTokens | number }} unpriced tokens }
+    @if (totals.missingUsage) { · {{ totals.missingUsage | number }} missing usage }
+  </p>
+</ng-template>

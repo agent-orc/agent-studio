@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Page, Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { captureDecisionSurface, releaseDecision } from '../fixtures/decision-record';
+import { captureDecisionSurface, releaseDecision, stubDecisionDetail } from '../fixtures/decision-record';
 import { setTheme } from '../helpers/theme';
 
 /**
@@ -369,6 +369,7 @@ test('Dossier decision section renders a shared decision by repository entry', a
     id: 'legacy-review', title: 'Legacy review', status: 'decided',
     options: { retain: 'Retain the archive' }, selectedOption: 'retain',
   }]);
+  await stubDecisionDetail(page);
   await seedTabs(page, 'light');
   let recorded = false;
   await page.route(/\/api\/decision-records\?/, route => {
@@ -413,4 +414,7 @@ test('Dossier decision section renders a shared decision by repository entry', a
       await captureDecisionSurface(register, testInfo, `dossier-${width}-${theme}.png`);
     }
   }
+  await summary.getByRole('link', { name: releaseDecision.id }).click();
+  await expect(page).toHaveURL(url => url.hash === '#/decisions/' + releaseDecision.id);
+  await expect(page.getByRole('heading', { name: releaseDecision.question })).toBeVisible();
 });

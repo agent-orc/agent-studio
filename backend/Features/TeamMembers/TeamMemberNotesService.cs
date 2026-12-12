@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using AgentStudio.Docs;
+using AgentStudio.DecisionRecords;
 using AgentStudio.Git;
 using AgentStudio.Registry;
 using AgentStudio.Security;
@@ -19,10 +20,11 @@ public sealed partial class TeamMemberNotesService
     private readonly TeamMemberSchedulingService scheduling;
     private readonly StudioDataRepository data;
     private readonly ILogger<TeamMemberNotesService> logger;
+    private readonly StudioDecisionStore? decisions;
 
     internal TeamMemberNotesService(GitService git, ManagedRepositoryMutationService mutations,
         ProjectRegistry projects, TaskScannerService scanner, TeamMemberSchedulingService scheduling,
-        StudioDataRepository data, ILogger<TeamMemberNotesService> logger)
+        StudioDataRepository data, ILogger<TeamMemberNotesService> logger, StudioDecisionStore? decisions = null)
     {
         this.git = git;
         this.mutations = mutations;
@@ -31,6 +33,7 @@ public sealed partial class TeamMemberNotesService
         this.scheduling = scheduling;
         this.data = data;
         this.logger = logger;
+        this.decisions = decisions;
     }
 
     internal const int ChangesPerRun = 3;
@@ -83,6 +86,11 @@ public sealed partial class TeamMemberNotesService
             return Views(repository, activation, Current(repository, activation, queue.Pending));
         }
     }
+
+    internal IReadOnlyList<TeamMemberNoteView> DecisionLessons(TeamMemberActivationV1 activation,
+        IReadOnlyCollection<ProjectRecord> allowed)
+        => decisions?.ReadLessons(Instance(activation), project => project is null
+            || allowed.Any(candidate => candidate.Id == project), activation.Scope.Areas.ToArray()) ?? [];
 
     private TeamMemberNoteView[] Views(Repository repository, TeamMemberActivationV1 activation, Document document)
     {

@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Locator, TestInfo } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import type { DecisionRecord } from '../../src/app/features/decision-records/decision-record';
 
 const decidedAt = '2026-12-10T10:42:00Z';
@@ -16,10 +16,69 @@ export const releaseDecision: DecisionRecord = {
   timeline: [{ atUtc: decidedAt }],
 };
 
-export async function captureDecisionSurface(surface: Locator, testInfo: TestInfo, file: string): Promise<void> {
+export async function captureDecisionSurface(surface: Locator | Page, testInfo: TestInfo, file: string): Promise<void> {
   const root = process.env.JOB_RESULTS_DIR ?? testInfo.outputDir;
   const round = process.env.DECISION_EVIDENCE_ROUND ?? 'final';
   const directory = join(root, 'decision-records', round);
   mkdirSync(directory, { recursive: true });
   await surface.screenshot({ path: join(directory, file) });
+}
+
+const authorAt = '2026-12-10T10:35:00Z';
+const sources = [
+  { ref: 'docs/release/checklist.md', kind: 'document', revision: 'git:41a8e55' },
+  { ref: 'docs/review/keyboard-navigation.md', kind: 'rule', revision: 'git:70fc201' },
+  { ref: 'AGT-183', kind: 'card', revision: 'brief:3' },
+];
+const review = {
+  kind: 'team-member' as const, identity: 'Quality lead', atUtc: authorAt, shadow: false,
+  verdict: 'rejected', readSources: sources,
+  citations: [
+    { ref: sources[0].ref, weight: 'decisive' as const, quote: 'The current checklist includes keyboard navigation.', missingFromReadList: false },
+    { ref: sources[1].ref, weight: 'cited' as const, quote: 'Use the common review criteria for each frontend release.', missingFromReadList: false },
+  ],
+};
+const owner = { ...releaseDecision.deciders[0], readSources: [sources[0]] };
+
+export const detailedDecision: DecisionRecord = {
+  ...releaseDecision,
+  project: 'PROJ-002',
+  sensitivity: 'Internal',
+  versions: [{ kind: 'team', id: 'Release team', version: 'v3' }],
+  places: { cardKeys: ['AGT-183'], documentPaths: [sources[0].ref], dossierEntries: [], teamMemberIds: ['prs_quality'] },
+  deciders: [review, owner],
+  timeline: [
+    { atUtc: authorAt, kind: 'recommendation', choice: 'rejected', status: 'open', deciders: [review],
+      reasons: 'Keep one checklist for every frontend release.' },
+    { atUtc: decidedAt, kind: 'chosen', choice: 'rejected', status: 'decided', deciders: [owner], reasons: releaseDecision.reasons },
+  ],
+};
+
+const noUsage = { calls: 0, tokens: 0, listUsd: null, unpricedTokens: 0, missingUsage: 0 };
+const inspect = { ...noUsage, calls: 2, tokens: 3800, listUsd: 0.024 };
+const confirm = { ...noUsage, calls: 1, tokens: 1100, listUsd: 0.009 };
+const followUp = { ...noUsage, calls: 1, tokens: 2400, listUsd: 0.018 };
+
+export async function stubDecisionDetail(page: Page, rich = false): Promise<void> {
+  const url = '**/api/decision-records/' + releaseDecision.id;
+  const record = rich ? detailedDecision : releaseDecision;
+  await page.route(url, route => route.fulfill({ json: record }));
+  await page.route(url + '/context', route => route.fulfill({ json: {
+    canOverride: rich, workspace: 'ws-demo', articles: rich
+      ? [{ scope: 'installation', slug: 'release-decision', title: 'The frontend release checklist' }] : [],
+  } }));
+  await page.route(url + '/cost', route => route.fulfill({ json: {
+    decisionId: record.id,
+    ledgerAvailable: rich,
+    making: { total: { ...noUsage, calls: 3, tokens: 4900, listUsd: 0.033 },
+      byDecider: [{ key: 'Quality lead', totals: inspect }, { key: 'Release review', totals: confirm }] },
+    waiting: { affectedCards: 1, totalMilliseconds: 420000,
+      cards: [{ card: 'AGT-183', link: '#/tasks/AGT-183', milliseconds: 420000, held: false }] },
+    consequences: { total: followUp, items: [
+      { kind: 'card', id: 'AGT-184', link: '#/tasks/AGT-184', usage: noUsage },
+      { kind: 'round', id: 'review-round-2', link: '#/tasks/AGT-183?view=timeline:protocol', usage: followUp },
+      { kind: 'deploy', id: 'deploy-12', link: '/api/projects/PROJ-002/deploy/deployments/deploy-12', usage: noUsage },
+    ] },
+    aftermath: [{ card: 'AGT-183', link: '#/tasks/AGT-183', reviewOutcome: 'passed', reviewedAt: decidedAt, linkedBugs: ['AGT-184'] }],
+  } }));
 }

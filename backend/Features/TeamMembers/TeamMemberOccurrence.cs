@@ -1099,6 +1099,10 @@ public sealed partial class TeamMemberOccurrenceService
             var fleetSources = new List<TeamMemberGroundsSourceV1>();
             var omitted = new List<string>();
             var (history, bytes) = TeamMemberGroundsPolicy.DecisionGrounds(decisions, maxInput - 2_000, StrictJson, omitted);
+            var (lessons, lessonBytes) = TeamMemberGroundsPolicy.NoteGrounds(
+                _notes?.DecisionLessons(activation, allowed) ?? [], activation.Scope.Areas,
+                DateOnly.FromDateTime(now), maxInput - 2_000, StrictJson, omitted);
+            bytes += lessonBytes;
             var candidates = available.Where(source => receipt.TriggerRefs.Contains(source.Ref, StringComparer.Ordinal)).ToArray();
             foreach (var source in candidates)
             {
@@ -1112,6 +1116,7 @@ public sealed partial class TeamMemberOccurrenceService
             {
                 ActivationRevision = activation.ActivationRevision,
                 Decisions = history,
+                Notes = lessons,
                 AllowedProjects = fleetSources.Select(source => source.Project!).Distinct().ToArray(),
                 AllowedAreas = fleetSources.Select(source => source.Area!).Distinct().ToArray(),
                 OmittedSourceCount = omitted.Count + candidates.Length - fleetSources.Count,
@@ -1137,6 +1142,9 @@ public sealed partial class TeamMemberOccurrenceService
                 SilentCatch.Warn(ex, "Team member grounds could not read notes or owner preferences.");
             }
         }
+        if (_notes is not null)
+            availableNotes = [.. availableNotes, .. _notes.DecisionLessons(activation, allowed)];
+
         if (activation.Descriptor.Kind == "manager")
         {
             // Keep manager evidence typed. Decision history is separate from citeable sources.

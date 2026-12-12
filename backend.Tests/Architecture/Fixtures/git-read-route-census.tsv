@@ -91,6 +91,7 @@
 /api/decision-records/	free	-	-	-
 /api/decision-records/citations	free	-	-	-
 /api/decision-records/{id}	free	-	-	-
+/api/decision-records/{id}/context	free	-	-	-
 /api/decision-records/{id}/cost	free	-	-	-
 /api/deploy/cards	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/deploy/hosts/{hostId}/containers	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
@@ -201,6 +202,7 @@
 /api/team-members/installation/duties/{duty}	free	-	-	-
 /api/team-members/installation/instances/	free	-	-	-
 /api/team-members/installation/instances/{instanceId}	free	-	-	-
+/api/team-members/installation/instances/{instanceId}/decision-lessons	free	-	-	-
 /api/team-members/installation/instances/{instanceId}/decisions	free	-	-	-
 /api/team-members/installation/instances/{instanceId}/log	free	-	-	-
 /api/team-members/installation/instances/{instanceId}/log/verify	free	-	-	-
@@ -612,6 +614,7 @@
 /api/workspaces/{id}/team-members/departments	free	-	-	-
 /api/workspaces/{id}/team-members/instances/	free	-	-	-
 /api/workspaces/{id}/team-members/instances/{instanceId}	free	-	-	-
+/api/workspaces/{id}/team-members/instances/{instanceId}/decision-lessons	free	-	-	-
 /api/workspaces/{id}/team-members/instances/{instanceId}/decisions	free	-	-	-
 /api/workspaces/{id}/team-members/instances/{instanceId}/log	free	-	-	-
 /api/workspaces/{id}/team-members/instances/{instanceId}/log/verify	free	-	-	-
