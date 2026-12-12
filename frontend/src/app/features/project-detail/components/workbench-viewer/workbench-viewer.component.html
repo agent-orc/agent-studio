@@ -60,6 +60,7 @@
         <p class="workbench-viewer__documentation-error" role="alert">{{ message }}</p>
       }
     </div>
+    <app-source-citations kind="document" [sourceKey]="doc.workbench.entryPath" [project]="projectName()" />
     <div class="workbench-viewer__views">
       @if (objectFocus()) {
         <button type="button" class="studio-button studio-button--ghost" (click)="showDocument()">Open document</button>

@@ -1,3 +1,5 @@
+using AgentStudio.DecisionRecords;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Pipeline;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
@@ -52,13 +54,15 @@ public sealed class TeamMemberProposalLifecycle
         _activations = activations;
     }
 
-    public TeamMemberItemV1 Decide(string workspaceId, string itemId, TeamMemberItemDecision request, DateTime now, string? actor = null, string? managerId = null)
+    public TeamMemberItemV1 Decide(string workspaceId, string itemId, TeamMemberItemDecision request, DateTime now, string? actor = null, string? managerId = null, IReadOnlyList<StudioDecisionSource>? managerSources = null,
+        IReadOnlyList<DecisionCitationV1>? managerCitations = null)
     {
-        lock (_decisionGate) return DecideLocked(workspaceId, itemId, request, now, actor, managerId);
+        lock (_decisionGate) return DecideLocked(workspaceId, itemId, request, now, actor, managerId, managerSources, managerCitations);
     }
 
     private TeamMemberItemV1 DecideLocked(string workspaceId, string itemId, TeamMemberItemDecision request,
-        DateTime now, string? actor, string? managerId)
+        DateTime now, string? actor, string? managerId, IReadOnlyList<StudioDecisionSource>? managerSources,
+        IReadOnlyList<DecisionCitationV1>? managerCitations)
     {
         var item = _items.Find(workspaceId, itemId) ?? throw new KeyNotFoundException("Team member item not found.");
         if (_activations?.FindByRecordKey(workspaceId, item.TeamMemberId)?.State == TeamMemberStates.Retired)
@@ -104,7 +108,7 @@ public sealed class TeamMemberProposalLifecycle
                 break;
         }
         return _items.RecordDecision(workspaceId, itemId, outcome, reason, now, deferredUntil, promoted, actor,
-                string.IsNullOrWhiteSpace(request.MeasuredResult) ? null : request.MeasuredResult.Trim(), managerId)
+                string.IsNullOrWhiteSpace(request.MeasuredResult) ? null : request.MeasuredResult.Trim(), managerId, managerSources, managerCitations)
             ?? throw new TeamMemberDecisionConflictException("team-member-item-already-decided", "The team member item is already decided.");
     }
 

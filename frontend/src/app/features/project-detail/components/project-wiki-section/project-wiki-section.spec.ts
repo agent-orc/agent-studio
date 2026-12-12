@@ -9,6 +9,7 @@ import { vi } from 'vitest';
 import { of } from 'rxjs';
 import { ProjectWikiSectionComponent } from './project-wiki-section';
 import { WikiStarsService } from './wiki-stars.service';
+import { DecisionRecordsService } from '../../../../services/decision-records.service';
 import { ProjectDocsService } from '../../../../services/project-docs.service';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { DossierReferenceHydratorService } from '../../../../services/dossier-reference-hydrator.service';
@@ -414,6 +415,7 @@ describe('ProjectWikiSectionComponent', () => {
     // WikiHomeLinksComponent has its own focused HTTP contract tests. Keep this
     // parent suite on a stable landing-page fixture across child remounts.
     vi.spyOn(ProjectDocsService.prototype, 'getWikiHome').mockReturnValue(of(HOME));
+    vi.spyOn(DecisionRecordsService.prototype, 'citing').mockReturnValue(of([]));
     // Deep-link tests drive the hash; reset it so each test starts clean and
     // the existing (hash-agnostic) tests never inherit a stale wiki route.
     window.history.replaceState(null, '', '/');

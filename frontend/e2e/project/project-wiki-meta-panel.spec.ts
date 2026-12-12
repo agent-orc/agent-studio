@@ -53,6 +53,17 @@ async function mockWiki(page: Page, projectName: string, options: WikiMockOption
     items: [], total: 0, offset: 0, limit: 50,
   }));
   await page.route('**/api/v1/studio/runner/status**', route => json(route, { projects: {} }));
+  await page.route('**/api/workspaces/WS-WIKI/quota/admission', route => json(route, {
+    workspaceId: 'WS-WIKI', projects: [],
+    workspace: { projectId: null, project: null, status: 'ok', message: null, overrideActive: false,
+      codingAllowed: true, hostingAllowed: true, limited: false },
+  }));
+  await page.route('**/api/usage/cockpit**', route => json(route, {
+    snapshotVersion: 1, workspaceId: 'WS-WIKI', timeZone: 'UTC', weekStart: 1,
+    generatedAt: '2026-08-10T00:00:00Z',
+    calendar: { timeZone: 'UTC', weekStart: 1, dayStartUtc: '', dayEndUtc: '', weekStartUtc: '', weekEndUtc: '' },
+    clis: [], cost: null, runs: [], slots: [], sources: {},
+  }));
   await page.route('**/api/cli/quota**', route => json(route, {
     at: '2026-08-10T00:00:00Z', ttlSeconds: 600, snapshots: [],
   }));
@@ -156,6 +167,11 @@ async function mockWiki(page: Page, projectName: string, options: WikiMockOption
     thinkingLevel: null,
   }));
   await page.route('**/api/tasks/reference-status', route => json(route, { items: [] }));
+  await page.route('**/api/product-state?**', route =>
+    json(route, { project: projectName, availability: 'complete', detail: null, computedAtUtc: null,
+      branch: null, tip: null, environments: [], releases: [], paths: [], cards: [], documents: [] }));
+  await page.route(`**/api/projects/${project}/dossier-item-references`, route =>
+    json(route, { projectName, prefixes: {}, dossiers: [] }));
   await page.route(`**/api/projects/${project}/wiki/files/**`, route => {
     const relPath = decodeURIComponent(route.request().url().split('/wiki/files/')[1] ?? '');
     if (relPath === options.failedPage) {
@@ -336,5 +352,46 @@ test('Lagebild opens from navigation and a missing source page shows its reason'
       path: evidencePath(testInfo, `wiki-source-error--mocked-${theme}.png`),
       fullPage: true,
     });
+  }
+});
+
+test('a document links to the decisions that cited it in either theme', async ({ page }, testInfo) => {
+  await mockWiki(page, PROJECT_NAME);
+  const decision = { id: 'DEC-WIK-7', question: 'Adopt the revised release checklist?' };
+  const earlier = { id: 'DEC-WIK-3', question: 'Require a release checklist?' };
+  await page.route('**/api/decision-records/citations?**', route => {
+    const params = new URL(route.request().url()).searchParams;
+    return json(route, params.get('kind') === 'document' && params.get('key') === 'docs/' + FIRST_PAGE
+      && params.get('project') === PROJECT_NAME ? [decision, earlier] : []);
+  });
+  await page.route('**/api/decision-records/DEC-WIK-7', route => json(route, {
+    ...decision, status: 'decided', options: [], choice: 'Adopt', reasons: 'The checklist covers both themes.',
+    deciders: [], timeline: [],
+  }));
+
+  for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    await page.goto(`/#/projects/${PROJECT_ID}/wiki?page=${encodeURIComponent(FIRST_PAGE)}`);
+    const projectNavigation = page.getByRole('button', { name: 'Collapse project navigation' });
+    if (await projectNavigation.isVisible()) await projectNavigation.click();
+    const categories = page.getByTestId('project-wiki-toggle-nav');
+    if (await page.getByTestId(`project-wiki-file-${FIRST_PAGE}`).isVisible()) await categories.click();
+    const count = page.getByText('Cited in 2 decisions', { exact: true });
+    await expect(count).toBeVisible();
+    await count.click();
+    const link = page.getByRole('link', { name: /DEC-WIK-7/ });
+    await expect(link).toHaveAttribute('href', '#/decisions/DEC-WIK-7');
+    await expect(link).toBeVisible();
+    await link.scrollIntoViewIfNeeded();
+    await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      const filename = `document-citations-${viewport.width}-${theme}.png`;
+      const screenshot = process.env['JOB_RESULTS_DIR']
+        ? path.join(process.env['JOB_RESULTS_DIR'], filename) : testInfo.outputPath(filename);
+      await page.screenshot({ path: screenshot });
+    }
+    await link.click();
+    await expect(page.getByRole('heading', { name: decision.question })).toBeVisible();
   }
 });

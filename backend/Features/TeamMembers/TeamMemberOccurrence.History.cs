@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
 
@@ -28,7 +29,7 @@ public sealed partial class TeamMemberOccurrenceService
             return (null, "stale-team-member-lease");
 
         var activation = _activations.FindByRecordKey(request.WorkspaceId, receipt.TeamMemberId);
-        var grounds = LoadGrounds(receipt.ClaimToken, receipt.GroundsDigest);
+        var grounds = LoadGrounds(_root, receipt.ClaimToken, receipt.GroundsDigest);
         if (grounds is null || grounds.HistoryFrom is null ||
             activation is not { State: TeamMemberStates.Active or TeamMemberStates.Shadow } ||
             activation.ActivationRevision != grounds.ActivationRevision ||
@@ -37,10 +38,18 @@ public sealed partial class TeamMemberOccurrenceService
             !_security.HasLiveTeamMemberGrant(request.WorkspaceId, activation.InstanceId ?? activation.TeamMemberId))
             return (null, "history-not-granted");
 
-        return _history.Read(request.WorkspaceId, activation, request.Query with
+        var result = _history.Read(request.WorkspaceId, activation, request.Query with
         {
             From = request.Query.From ?? grounds.HistoryFrom,
             To = request.Query.To ?? grounds.HistoryTo,
         });
+        if (result.Page is { } page)
+        {
+            var reference = request.Query.Source ?? "history:" + request.Query.Figure;
+            var source = StudioDecisionSource.Capture("history", reference, page);
+            if (!_scheduling.RecordHistorySource(request.WorkspaceId, receipt.Key, receipt.ClaimToken, source))
+                return (null, "stale-team-member-lease");
+        }
+        return result;
     }
 }

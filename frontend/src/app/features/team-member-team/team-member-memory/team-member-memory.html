@@ -17,6 +17,9 @@
             <h2>{{ note.id }}</h2>
             <span>{{ label(note.kind) }}</span>
           </div>
+          @if (row.citationKey; as key) {
+            <app-source-citations kind="note" [sourceKey]="key" [project]="row.citationProject ?? null" />
+          }
           <p class="memory-note-text">{{ note.text }}</p>
           <dl class="memory-facts">
             <dt>Source</dt><dd>{{ note.source }}</dd>

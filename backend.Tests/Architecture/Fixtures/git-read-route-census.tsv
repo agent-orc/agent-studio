@@ -89,6 +89,7 @@
 /api/concept-docs/{topic}	free	-	-	-
 /api/crash-recovery/pending	free	-	-	-
 /api/decision-records/	free	-	-	-
+/api/decision-records/citations	free	-	-	-
 /api/decision-records/{id}	free	-	-	-
 /api/deploy/cards	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/deploy/hosts/{hostId}/containers	reachable	gap	Deploy and environments	Environment declarations from the Git fact store

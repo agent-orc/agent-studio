@@ -535,8 +535,12 @@ public record SetJobTagsRequest
 /// Body for <c>POST /api/tasks/{id}/decision</c> (AGT-2795): the decider's
 /// chosen option and optional rationale.
 /// </summary>
+public sealed record DecisionCardSourceInput(string Kind, string Ref, string Revision, long? TokenCount = null);
+
 public record DecideCardRequest
 {
+    public IReadOnlyList<DecisionCardSourceInput>? ReadSources { get; init; }
+
     public string? OptionId { get; init; }
     public string? Rationale { get; init; }
 }

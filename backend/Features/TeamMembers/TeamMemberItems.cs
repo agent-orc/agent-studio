@@ -31,6 +31,8 @@ public sealed record TeamMemberItemDraftV1(string Kind, string Title, string Bod
     string? DossierKey = null, string? DossierSection = null,
     string? DraftTitle = null, string? DraftPrompt = null, string? Area = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<DecisionCitationV1>? Citations { get; init; }
     public string? Summary { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? GoalKeys { get; init; }
@@ -168,7 +170,7 @@ public sealed class TeamMemberItemStore
 
     public TeamMemberItemV1 Upsert(string workspaceId, string teamMemberId, string roleId,
         string occurrenceKey, TeamMemberItemDraftV1 draft, int floor, DateTime now,
-        TeamMemberGroundsV1? grounds = null, bool replaySafe = false)
+        TeamMemberGroundsV1? grounds = null, bool replaySafe = false, bool shadow = false)
     {
         var fingerprint = TeamMemberFingerprint.Compute(draft, grounds);
         var instanceId = TeamMemberActivationStore.InstanceKey(workspaceId, teamMemberId);
@@ -236,7 +238,39 @@ public sealed class TeamMemberItemStore
                 };
                 items.Add(item);
             }
-            Save(workspaceId, items);
+            bool Link(string? id)
+            {
+                if (id is not null)
+                {
+                    item = item with { DecisionId = id };
+                    items[priorIndex >= 0 ? priorIndex : items.Count - 1] = item;
+                }
+                Save(workspaceId, items);
+                return true;
+            }
+
+            if (_decisions is not null && grounds?.DecisionReadSources is { } sources && TeamMemberDecisionV1.Includes(item))
+            {
+                var step = new StudioDecisionStep("team-member-recommendation", now, StudioDecisionStatuses.Open,
+                    draft.RecommendedOption, draft.Body,
+                    [new StudioDecisionDecider("team-member", instanceId, draft.RecommendedOption ?? draft.Kind, now, shadow)
+                        .WithSources(sources, draft.Citations)]);
+                var operation = StudioDecisionWriter.Source("occurrence", occurrenceKey);
+                if (item.DecisionId is { } existingId)
+                    _decisions.Append(existingId, operation, step, Link);
+                else
+                    _decisions.Create(StudioDecisionWriter.Source("team-member-item", workspaceId, instanceId,
+                            occurrenceKey, draft.Kind, fingerprint),
+                        item.Project, item.Title, draft.Options?.Select(option => new StudioDecisionOption(option, option)).ToArray() ?? [],
+                        new StudioDecisionPlaces
+                        {
+                            TeamMemberIds = [instanceId],
+                            CardKeys = draft.Evidence.Where(e => e.Ref.StartsWith("card:", StringComparison.Ordinal))
+                                .Select(e => e.Ref[5..]).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+                        }, step, Link, operation: operation);
+            }
+            else
+                Link(null);
             _states[workspaceId] = items;
             return item;
         }
@@ -309,7 +343,8 @@ public sealed class TeamMemberItemStore
             var next = old with { Importance = score,
                 State = unaccept ? "draft" : unexpire ? "open" : old.State,
                 DecisionOutcome = unaccept ? null : old.DecisionOutcome,
-                DecisionId = unaccept ? null : old.DecisionId,
+                DecisionId = unaccept && old.DecisionId is { } acceptedId
+                    && _decisions?.Read(acceptedId)?.Timeline[0].Kind != "team-member-recommendation" ? null : old.DecisionId,
                 MeasuredResult = unaccept ? null : old.MeasuredResult,
                 PromotedTaskKey = unaccept ? null : old.PromotedTaskKey,
                 UpdatedAtUtc = now,
@@ -329,7 +364,8 @@ public sealed class TeamMemberItemStore
     /// </summary>
     public TeamMemberItemV1? RecordDecision(string workspaceId, string itemId, string outcome, string reason,
         DateTime now, DateTime? deferredUntil = null, string? promotedTaskKey = null,
-        string? actor = null, string? measuredResult = null, string? managerId = null)
+        string? actor = null, string? measuredResult = null, string? managerId = null,
+        IReadOnlyList<StudioDecisionSource>? managerSources = null, IReadOnlyList<DecisionCitationV1>? managerCitations = null)
     {
         lock (_gate)
         {
@@ -357,7 +393,15 @@ public sealed class TeamMemberItemStore
                 return true;
             }
 
-            if (_decisions is not null && outcome is ("accepted" or "rejected"))
+            var decider = new StudioDecisionDecider(managerId is null ? "owner" : "team-member",
+                actor ?? "owner", outcome, now);
+            if (managerId is not null)
+                decider = decider.WithSources(managerSources ?? [], managerCitations);
+            var step = new StudioDecisionStep("item-decision", now,
+                outcome == "deferred" ? StudioDecisionStatuses.Open : StudioDecisionStatuses.Decided, outcome, reason, [decider]);
+            if (_decisions is not null && current.DecisionId is { } existing)
+                _decisions.Append(existing, $"item-outcome:{current.History.Count}", step, Link, linkedCard: promotedTaskKey);
+            else if (_decisions is not null && outcome is ("accepted" or "rejected"))
             {
                 var place = new StudioDecisionPlaces
                 {
@@ -371,8 +415,7 @@ public sealed class TeamMemberItemStore
                 var options = new[] { new StudioDecisionOption("accepted", "Accept"), new("rejected", "Reject") };
                 _decisions.Create($"item:{workspaceId}:{itemId}:{current.History.Count}", current.Project,
                     current.Title, options, place,
-                    new("item-decision", now, StudioDecisionStatuses.Decided, outcome, reason,
-                        [new(managerId is null ? "owner" : "team-member", actor ?? "owner", outcome, now)]), Link);
+                    step, Link);
             }
             else
                 Link(current.DecisionId);
