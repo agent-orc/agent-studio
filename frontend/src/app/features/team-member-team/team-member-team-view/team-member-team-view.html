@@ -1,4 +1,6 @@
-@if (editorProject() !== undefined) {
+@if (teamMemberId() === 'catalog' && selectedWorkspaces()[0]; as workspace) {
+  <app-team-template-catalog [workspaceId]="workspace.id" [workspaceName]="workspace.displayName" (back)="open(null)" (openTeam)="open($event ? 'editor:' + $event : 'editor')" />
+} @else if (editorProject() !== undefined) {
   @if (editorLabel(); as label) {
     <app-team-editor [scope]="editorScope()" [scopeLabel]="label" (back)="open(null)" />
   } @else if (workspaces().length) {
@@ -9,9 +11,7 @@
   <app-installation-team [selected]="role" (selectRole)="openInstallationRole($event)" (back)="open(null)" />
 } @else {
 <ng-template #verification>
-  @if (showVerification()) {
-    <app-owner-step-up [disabled]="!!busy()" (verified)="verificationCompleted()" />
-  }
+  @if (showVerification()) { <app-owner-step-up [disabled]="!!busy()" (verified)="verificationCompleted()" /> }
 </ng-template>
   <header class="team-header">
     <div>

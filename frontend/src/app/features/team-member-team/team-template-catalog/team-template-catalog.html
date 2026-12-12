@@ -1,0 +1,116 @@
+<main class="catalog" data-testid="team-template-catalog">
+  <header class="catalog-header">
+    <div class="breadcrumb">
+      <button type="button" class="btn btn--ghost" (click)="back.emit()">Team</button>
+      <span>{{ workspaceName() }}</span>
+    </div>
+    <h1>Team catalog</h1>
+  </header>
+
+  @if (busy() === 'load') {
+    <app-loading-surface kind="list" label="Loading team templates…" />
+  }
+  @if (error()) {
+    <p class="request-error" role="alert">{{ error() }}
+      @if (!catalog()) { <button type="button" class="btn btn--ghost" (click)="reload()">Reload</button> }
+    </p>
+  }
+
+  @if (catalog(); as data) {
+    @if (data.templates.length) {
+      <div class="catalog-body">
+        <section class="versions" aria-label="Template versions">
+          <div class="version-columns studio-label" aria-hidden="true">
+            <span>Template version</span><span>Agent roles</span><span>Running in</span>
+          </div>
+          <ul>
+            @for (entry of data.templates; track versionKey(entry)) {
+              <li class="version-columns" [class.selected]="selectedKey() === versionKey(entry)">
+                <button type="button" class="version-choice" [disabled]="!!busy()" [attr.aria-current]="selectedKey() === versionKey(entry) ? true : null"
+                  (click)="select(entry)">{{ entry.name }} <span>v{{ entry.template.version }}</span></button>
+                <span class="role-list">{{ entry.roles.join(', ') || 'No agent roles' }}</span>
+                <span class="run-list"><span class="mobile-label" aria-hidden="true">Running in</span>@for (run of entry.runs; track run.projectId) {
+                  <button type="button" class="btn btn--ghost" (click)="openTeam.emit(run.projectId)">{{ run.name }}</button>
+                } @empty { <span>No placements</span> }</span>
+              </li>
+            }
+          </ul>
+        </section>
+
+        @if (selected(); as entry) {
+          <section class="template-actions" aria-label="Selected template">
+            <h2>{{ templateLabel(entry) }}</h2>
+            <div class="action-section">
+              <h3>Place team</h3>
+              @if (published(); as result) {
+                <p role="status">Published team version 1 in {{ result.label }}.</p>
+                <button type="button" class="btn" [title]="result.version" (click)="openTeam.emit(result.projectId)">Open placed team</button>
+              }
+              @if (destinations().length) {
+                <form (submit)="$event.preventDefault(); place()">
+                  <label>Destination
+                    <select [value]="destination()" [disabled]="!!busy()" (change)="chooseDestination($any($event.target).value)">
+                      <option value="">Choose a project or workspace</option>
+                      @for (place of destinations(); track place.projectId) {
+                        <option [value]="place.projectId ?? 'workspace'">{{ place.name }}{{ place.projectId ? '' : ' (workspace)' }}</option>
+                      }
+                    </select>
+                  </label>
+                  @if (verification()) {
+                    <app-owner-step-up [disabled]="!!busy()" (verified)="verification.set(false)" />
+                  }
+                  <button type="submit" class="btn btn--primary" [appPendingButton]="busy() === 'place'"
+                    [disabled]="!destination() || !!busy()">Place team</button>
+                </form>
+              } @else if (!published()) {
+                <p>Every place in this workspace has a published team.</p>
+              }
+            </div>
+            <div class="action-section">
+              <h3>Compare</h3>
+              <form (submit)="$event.preventDefault(); compare()">
+                <label>Compare with
+                  <select [value]="comparison()" [disabled]="!!busy()" (change)="chooseComparison($any($event.target).value)">
+                    <option value="">Choose a version or team</option>
+                    @if (alternatives().length) {
+                      <optgroup label="Template versions">
+                        @for (other of alternatives(); track versionKey(other)) {
+                          <option [value]="versionKey(other)">{{ templateLabel(other) }}</option>
+                        }
+                      </optgroup>
+                    }
+                    @if (publishedTeams().length) {
+                      <optgroup label="Published teams">
+                        @for (place of publishedTeams(); track place.projectId) {
+                          <option [value]="'place:' + (place.projectId ?? '')">{{ place.name }}{{ place.projectId ? '' : ' (workspace)' }}</option>
+                        }
+                      </optgroup>
+                    }
+                  </select>
+                </label>
+                <button type="submit" class="btn" [appPendingButton]="busy() === 'compare'" [disabled]="!comparison() || !!busy()">Compare</button>
+              </form>
+            </div>
+          </section>
+        }
+        @if (changes(); as differences) {
+          <section class="differences" aria-label="Comparison results">
+            <h2>Comparison results</h2>
+            @if (selected(); as entry) { <p>From {{ templateLabel(entry) }} to {{ comparisonLabel() }}</p> }
+            <ul aria-live="polite">
+              @for (change of differences; track $index) {
+                <li>
+                  <app-status-indicator [label]="change.change" [tone]="change.change === 'Added' ? 'success' : 'neutral'" />
+                  <div class="change-subject"><strong>{{ change.subject }}</strong><span>{{ change.category }}</span></div>
+                  <div>{{ changeValue(change.category, change.before) }} @if (change.before && change.after) { → } {{ changeValue(change.category, change.after) }}</div>
+                </li>
+              } @empty { <li>No differences in members, relations or rights.</li> }
+            </ul>
+          </section>
+        }
+      </div>
+    } @else {
+      <p>Save a team as a template from the team editor to start the catalog.</p>
+    }
+  }
+</main>
