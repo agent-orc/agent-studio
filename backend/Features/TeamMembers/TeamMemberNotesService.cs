@@ -269,6 +269,13 @@ public sealed partial class TeamMemberNotesService
         return scheduling.RunNoteSource(repository.WorkspaceId, Instance(activation), run);
     }
 
+    internal IReadOnlyList<TeamMemberNoteView> WorkspacePreferences(string workspace, TeamMemberActivationV1 member)
+    {
+        var path = TeamMemberNotesData.WorkspacePreferences(workspace, Instance(member));
+        return TeamMemberNotesMarkdown.Parse(data.ReadSnapshot(refreshRemote: false).Files.GetValueOrDefault(path), enforceLimit: true)
+            .Select(note => new TeamMemberNoteView(note, note.Revision, 0, null)).ToArray();
+    }
+
     internal void CopyPreferences(TeamMemberActivationV1 source, TeamMemberActivationV1 destination, DateTime now)
     {
         if (source.Place?.Kind != TeamMemberPlaces.Project) return;

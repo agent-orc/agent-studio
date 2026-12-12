@@ -1,3 +1,4 @@
+import { TeamTemplateCatalogComponent } from '../team-template-catalog/team-template-catalog';
 import { TeamEditorComponent } from '../team-editor/team-editor';
 import { TeamScopeNavigationComponent } from '../team-scope-navigation/team-scope-navigation';
 import { teamEditorProject } from '../team-editor.model';
@@ -33,7 +34,7 @@ import { TeamMemberInstructionsComponent } from '../team-member-instructions/tea
 import { TeamMemberStatsTemplateDirective } from './team-member-stats-template.directive';
 
 @Component({ selector: 'app-team-member-team-view', standalone: true,
-  imports: [TeamEditorComponent, TeamScopeNavigationComponent, RelatedLayoutComponent, AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, TeamMemberStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, TeamMemberReportCardComponent, TeamMemberReportContentComponent, AgentRoleCatalogueComponent, TeamMemberInstructionsComponent, GoalsViewComponent, TeamMemberMemoryComponent, DepartmentsViewComponent], templateUrl: './team-member-team-view.html', styleUrl: './team-member-team-view.scss',
+  imports: [TeamTemplateCatalogComponent, TeamEditorComponent, TeamScopeNavigationComponent, RelatedLayoutComponent, AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, TeamMemberStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, TeamMemberReportCardComponent, TeamMemberReportContentComponent, AgentRoleCatalogueComponent, TeamMemberInstructionsComponent, GoalsViewComponent, TeamMemberMemoryComponent, DepartmentsViewComponent], templateUrl: './team-member-team-view.html', styleUrl: './team-member-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class TeamMemberTeamViewComponent {
   readonly editorProject = computed(() => teamEditorProject(this.teamMemberId()));
@@ -163,13 +164,13 @@ export class TeamMemberTeamViewComponent {
       this.workspaceId.set(workspaces.some(entry => entry.id === workspace) ? workspace : fallback);
     });
     effect(onCleanup => {
-      if (this.workspaceId() && this.editorProject() === undefined && !this.installationRole() && !this.departments() && this.teamMemberId() !== 'magazine') {
+      if (this.workspaceId() && this.editorProject() === undefined && !this.installationRole() && !this.departments() && this.teamMemberId() !== 'magazine' && this.teamMemberId() !== 'catalog') {
         const request = untracked(() => this.load());
         onCleanup(() => request?.unsubscribe());
       }
     });
     effect(() => { const id = this.teamMemberId(); const workspace = this.workspaceId(); this.sheet.set(null);
-      if (id && workspace && this.editorProject() === undefined && !this.installationRole() && !this.departments() && id !== 'magazine' && id !== 'line-guardian' && !id.startsWith('dispatch:') && !id.startsWith('goals:')) this.loadSheet(workspace, id); });
+      if (id && workspace && this.editorProject() === undefined && !this.installationRole() && !this.departments() && id !== 'magazine' && id !== 'catalog' && id !== 'line-guardian' && !id.startsWith('dispatch:') && !id.startsWith('goals:')) this.loadSheet(workspace, id); });
     effect(() => { const active = this.current()?.activation;
       this.editedAttributes.set(active ? structuredClone(active.attributes) : null); });
   }

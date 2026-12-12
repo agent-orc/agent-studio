@@ -7,6 +7,7 @@ using AgentStudio.Security;
 using AgentStudio.Quota;
 using AgentStudio.Registry;
 using AgentStudio.Shared;
+using AgentStudio.StudioData;
 
 namespace AgentStudio.TeamMembers;
 
@@ -137,7 +138,12 @@ public sealed record TeamMemberForkV1(
     DateTime CreatedAt, string CreatedBy);
 
 public sealed record TeamMemberWorkspaceStateV1(
-    int SchemaVersion, string WorkspaceId, IReadOnlyList<TeamMemberActivationV1> Activations, IReadOnlyList<TeamMemberForkV1> Forks);
+    int SchemaVersion, string WorkspaceId, IReadOnlyList<TeamMemberActivationV1> Activations, IReadOnlyList<TeamMemberForkV1> Forks)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonInclude]
+    internal PendingTeamPublication? PendingPublication { get; init; }
+}
 
 /// <summary>
 /// One row of <c>GET /api/workspaces/{id}/team-members</c>. <see cref="AdoptableRevision"/>
@@ -180,6 +186,7 @@ public sealed partial class TeamMemberActivationStore
     private readonly TimeProvider _time;
     private readonly TeamMemberSchedulingService? _scheduling;
     private readonly TeamMemberNotesService? _notes;
+    private readonly string? _studioDataRoot;
     private readonly WorkspaceQuotaService? _quota;
     private readonly SteeringScopeResolver? _steering;
     private readonly TeamMemberCatalogue? _installationCatalogue;
@@ -199,6 +206,7 @@ public sealed partial class TeamMemberActivationStore
     {
         _scheduling = scheduling;
         _notes = notes;
+        _studioDataRoot = StudioDataGit.Root(config);
         _quota = quota;
         _steering = steering;
         _installationCatalogue = InstallationModelWatch.InstallationCatalogue(catalogue);
@@ -303,44 +311,11 @@ public sealed partial class TeamMemberActivationStore
             if (existing?.Place is { } savedPlace && savedPlace != place)
                 throw new SecurityOperationException(409, "team-member-place-fixed",
                     "Create a team member at the new place after retiring the previous team member.");
-            ValidatePlacement(state, descriptor, place, existing?.InstanceId);
-            var project = place.Kind == TeamMemberPlaces.Project ? _findProject(place.Id) : null;
-            var settings = new TeamMemberActivationSettingsV1(request.Attributes, request.Allowance,
-                steering is not null ? new([steering.ProjectId], [steering.Area])
-                    : place.Kind == TeamMemberPlaces.Project ? BindProject(descriptor, request.Scope, place.Id, project?.DisplayName)
-                    : request.Scope);
-            var (attributes, allowance, scope) = Effective(descriptor, settings, "invalid-activation");
-            if (place.Kind == TeamMemberPlaces.Project && steering is null)
-                scope = scope with { Projects = [place.Id] };
-            ValidatePool(state, existing?.TeamMemberId ?? "", allowance);
-            var legacyKey = (place.Kind is TeamMemberPlaces.Workspace or TeamMemberPlaces.Installation || steering is not null)
-                && !state.Activations.Any(value => value.TeamMemberId == teamMemberId);
-            var instanceId = existing?.InstanceId ?? NewInstanceId(state, descriptor.Id, place, legacyKey);
-            var recordKey = existing?.TeamMemberId ?? (legacyKey ? teamMemberId : instanceId);
-            var (displayName, handle) = existing is not null ? (existing.DisplayName!, existing.Handle!)
-                : TeamMemberIdentity(descriptor, place, instanceId, identity);
+            var activation = BuildActivation(state, request, ownerId, source, descriptor, digest, existing, steering, place, identity);
             stepUp?.Invoke();
-            var now = Now;
-            var lastRevision = existing?.ActivationRevision ?? 0;
-            if (steering is not null)
-                lastRevision = state.Activations.Where(value => value.Steering is not null)
-                    .Select(value => value.ActivationRevision).DefaultIfEmpty().Max();
-            var revision = lastRevision + 1;
-            var operations = TeamMemberAutonomy.Grantable(descriptor, attributes.Autonomy);
-            var activation = new TeamMemberActivationV1(recordKey, source, TeamMemberStates.Shadow, revision, descriptor.Revision, digest,
-                descriptor, settings, attributes, allowance, scope, operations, now, ownerId,
-                descriptor.Id == CardStewardRole.Id ? DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc)
-                    : now + (descriptor.Id == "operations-warden" ? TimeSpan.FromDays(14)
-                        : TeamMemberDescriptorValidator.ReportPeriod(descriptor.Cadence)), null, null,
-                [.. (existing?.History ?? []), new TeamMemberActivationEventV1(now, ownerId, "activate", TeamMemberStates.Shadow,
-                    revision, descriptor.Revision, digest, reason)])
-            {
-                InstanceId = instanceId, Place = place, DisplayName = displayName, Handle = handle,
-                RoleId = descriptor.Id, Steering = steering, PreviousHandles = existing?.PreviousHandles ?? [],
-            };
             if (copySource is not null)
             {
-                try { _notes?.CopyPreferences(copySource, activation, now); }
+                try { _notes?.CopyPreferences(copySource, activation, activation.ActivatedAt); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     SilentCatch.Warn(ex, "Could not copy the team member's owner preferences.");
@@ -350,14 +325,60 @@ public sealed partial class TeamMemberActivationStore
             }
             _security.ActivateTeamMemberPrincipal(state.WorkspaceId, activation, ownerId);
             SaveLocked(state with { Activations = Replace(state.Activations, activation) });
-            _security.AppendTeamMemberAudit(ownerId, "team-member.activate", state.WorkspaceId, recordKey, new
-            {
-                instanceId, source, state = activation.State, activationRevision = revision, descriptorRevision = descriptor.Revision,
-                descriptorDigest = digest, attributes, allowance, scope, operations, activation.ShadowUntil, reason, steering,
-            });
+            AuditActivation(state.WorkspaceId, activation, reason);
             return activation;
         }
     }
+
+    private TeamMemberActivationV1 BuildActivation(TeamMemberWorkspaceStateV1 state,
+        TeamMemberActivateRequest request, string ownerId, string source, TeamMemberDescriptorV1 descriptor, string digest,
+        TeamMemberActivationV1? existing, SteeringBinding? steering, TeamMemberPlace place, TeamMemberRenameRequest? identity,
+        bool preview = false, IReadOnlySet<string>? reservedHandles = null)
+    {
+        var project = place.Kind == TeamMemberPlaces.Project ? _findProject(place.Id) : null;
+        if (!preview) ValidatePlacement(state, descriptor, place, existing?.InstanceId);
+        var settings = new TeamMemberActivationSettingsV1(request.Attributes, request.Allowance,
+            steering is not null ? new([steering.ProjectId], [steering.Area])
+                : place.Kind == TeamMemberPlaces.Project ? BindProject(descriptor, request.Scope, place.Id, project?.DisplayName)
+                : request.Scope);
+        var (attributes, allowance, scope) = Effective(descriptor, settings, "invalid-activation");
+        if (place.Kind == TeamMemberPlaces.Project && steering is null)
+            scope = scope with { Projects = [place.Id] };
+        if (!preview) ValidatePool(state, existing?.TeamMemberId ?? "", allowance);
+        var legacyKey = (place.Kind is TeamMemberPlaces.Workspace or TeamMemberPlaces.Installation || steering is not null)
+            && !state.Activations.Any(value => value.TeamMemberId == descriptor.Id);
+        var instanceId = existing?.InstanceId ?? NewInstanceId(state, descriptor.Id, place, legacyKey);
+        var recordKey = existing?.TeamMemberId ?? (legacyKey ? descriptor.Id : instanceId);
+        var (displayName, handle) = existing is not null ? (existing.DisplayName!, existing.Handle!)
+            : TeamMemberIdentity(descriptor, place, instanceId, identity, reservedHandles);
+        var now = Now;
+        var lastRevision = existing?.ActivationRevision ?? 0;
+        if (steering is not null)
+            lastRevision = state.Activations.Where(value => value.Steering is not null)
+                .Select(value => value.ActivationRevision).DefaultIfEmpty().Max();
+        var revision = lastRevision + 1;
+        var operations = TeamMemberAutonomy.Grantable(descriptor, attributes.Autonomy);
+        return new TeamMemberActivationV1(recordKey, source, TeamMemberStates.Shadow, revision, descriptor.Revision, digest,
+            descriptor, settings, attributes, allowance, scope, operations, now, ownerId,
+            descriptor.Id == CardStewardRole.Id ? DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc)
+                : now + (descriptor.Id == "operations-warden" ? TimeSpan.FromDays(14)
+                    : TeamMemberDescriptorValidator.ReportPeriod(descriptor.Cadence)), null, null,
+            [.. (existing?.History ?? []), new TeamMemberActivationEventV1(now, ownerId, "activate", TeamMemberStates.Shadow,
+                revision, descriptor.Revision, digest, Reason(request.Reason))])
+        {
+            InstanceId = instanceId, Place = place, DisplayName = displayName, Handle = handle,
+            RoleId = descriptor.Id, Steering = steering, PreviousHandles = existing?.PreviousHandles ?? [],
+        };
+    }
+
+    private void AuditActivation(string workspaceId, TeamMemberActivationV1 activation, string? reason) =>
+        _security.AppendTeamMemberAudit(activation.ActivatedBy, "team-member.activate", workspaceId, activation.TeamMemberId, new
+        {
+            instanceId = activation.InstanceId, source = activation.Source, state = activation.State,
+            activationRevision = activation.ActivationRevision, descriptorRevision = activation.DescriptorRevision,
+            descriptorDigest = activation.DescriptorDigest, attributes = activation.Attributes, allowance = activation.Allowance,
+            scope = activation.Scope, operations = activation.Operations, activation.ShadowUntil, reason, steering = activation.Steering,
+        });
 
     public TeamMemberActivationV1 ChangeAttributes(string workspaceId, string teamMemberId,
         TeamMemberAttributeChangeRequest request, HumanPrincipal owner)
@@ -830,7 +851,7 @@ public sealed partial class TeamMemberActivationStore
     private TeamMemberWorkspaceStateV1 StateLocked(string workspaceId)
     {
         MigrateLocked();
-        return LoadLocked(workspaceId);
+        return RecoverTeamPublication(LoadLocked(workspaceId));
     }
 
     private TeamMemberWorkspaceStateV1 LoadLocked(string workspaceId)

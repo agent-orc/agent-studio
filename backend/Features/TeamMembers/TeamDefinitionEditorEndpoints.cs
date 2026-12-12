@@ -27,7 +27,7 @@ internal static class TeamDefinitionEditorEndpoints
     {
         group.RequirePermission(IamPermissions.WorkspaceAdminister);
         group.MapPost("/load", (HttpContext context, TeamDefinitionEditor editor) =>
-            Execute(context, scope, (team, owner) => Results.Ok(editor.Load(team, owner))));
+            Execute(context, scope, (team, owner) => Results.Ok(editor.Load(team, owner.User))));
         group.MapPost("/check", (HttpContext context, JsonElement draft, TeamDefinitionEditor editor) =>
             Execute(context, scope, (team, _) => Results.Ok(editor.Check(team, TeamDefinition.Parse(draft.GetRawText())))));
         group.MapPost("/publish", (HttpContext context, JsonElement request, TeamDefinitionEditor editor) =>
@@ -35,21 +35,35 @@ internal static class TeamDefinitionEditorEndpoints
             {
                 var draft = request.Deserialize<TeamEditorDraft>(TeamDefinition.Json)
                     ?? throw new JsonException("A draft is required.");
-                var result = editor.Publish(team, draft, owner);
-                return result.Issues.Any(TeamDefinitionValidator.IsError)
-                    ? Results.UnprocessableEntity(result) : Results.Ok(result);
+                var result = editor.Publish(team, draft, owner.User);
+                return Publication(result);
             }));
+        group.MapPost("/templates/save", (HttpContext context, JsonElement request, TeamTemplateCatalog catalog) =>
+            Execute(context, scope, (team, owner) => Results.Ok(catalog.Save(team, Read<TeamTemplateSave>(request), owner.User))));
+        group.MapPost("/templates/load", (HttpContext context, JsonElement request, TeamTemplateCatalog catalog) =>
+            Execute(context, scope, (team, owner) => Results.Ok(catalog.Preview(team, Read<TeamTemplateRef>(request), owner.User))));
+        group.MapPost("/templates/check", (HttpContext context, JsonElement request, TeamTemplateCatalog catalog) =>
+            Execute(context, scope, (team, owner) => Results.Ok(catalog.Check(team, Read<TeamTemplateDraft>(request), owner.User))));
+        group.MapPost("/templates/publish", (HttpContext context, JsonElement request, TeamTemplateCatalog catalog) =>
+            Execute(context, scope, (team, owner) => Publication(catalog.Publish(team, Read<TeamTemplateDraft>(request), owner))));
+
     }
 
-    private static IResult Execute(HttpContext context, Func<HttpContext, IServiceProvider, TeamScope?> resolve,
-        Func<TeamScope, StudioUser, IResult> action) => AccessSecurityEndpoints.Execute(() =>
+    internal static T Read<T>(JsonElement request) where T : class =>
+        request.Deserialize<T>(TeamDefinition.Json) ?? throw new JsonException("A request is required.");
+
+    internal static IResult Publication(TeamEditorPublication result) =>
+        result.Issues.Any(TeamDefinitionValidator.IsError) ? Results.UnprocessableEntity(result) : Results.Ok(result);
+
+    internal static IResult Execute(HttpContext context, Func<HttpContext, IServiceProvider, TeamScope?> resolve,
+        Func<TeamScope, HumanPrincipal, IResult> action) => AccessSecurityEndpoints.Execute(() =>
     {
         var services = context.RequestServices;
         var security = services.GetRequiredService<AccessSecurityStore>();
         var owner = AccessSecurityEndpoints.RequireHuman(context, security);
         security.RequireTeamMemberOwner(owner);
         if (resolve(context, services) is not { } scope) return Results.NotFound(new { error = "team-scope-not-found" });
-        try { return action(scope, owner.User); }
+        try { return action(scope, owner); }
         catch (JsonException)
         {
             return Results.BadRequest(new { error = "invalid-team-draft", message = "The team draft has an invalid JSON shape." });

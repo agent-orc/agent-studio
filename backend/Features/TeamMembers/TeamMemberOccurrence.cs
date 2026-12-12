@@ -481,7 +481,8 @@ public sealed partial class TeamMemberOccurrenceService
                     route.CliType, effort, selection.TeamMemberRouting,
                     grounds.Sources.Select(source => source.Ref)
                         .Concat(grounds.Decisions?.Select(decision => decision.Id) ?? [])
-                        .Concat(grounds.Notes?.Select(note => $"note:{grounds.NoteProject}:{note.Note.Id}") ?? [])
+                        .Concat(grounds.NoteProject is { } noteProject
+                            ? grounds.Notes?.Select(note => $"note:{noteProject}:{note.Note.Id}") ?? [] : [])
                         .Distinct().ToArray(), executionHostId: host.HostId, groundsReceipt: input);
                 if (claimed is null) continue;
                 string sessionId;
@@ -1087,17 +1088,21 @@ public sealed partial class TeamMemberOccurrenceService
         }
         IReadOnlyList<TeamMemberNoteView> availableNotes = [];
         string? noteProject = null;
-        if (_notes?.IsAvailable(activation) == true && activation.Place is { } place &&
-            allowed.Any(project => project.Id == place.Id))
+        if (_notes is not null && activation.Place is { } place)
         {
             try
             {
-                availableNotes = _notes.Read(activation);
-                noteProject = place.Id;
+                if (place.Kind == TeamMemberPlaces.Workspace)
+                    availableNotes = _notes.WorkspacePreferences(place.Id, activation);
+                else if (_notes.IsAvailable(activation) && allowed.Any(project => project.Id == place.Id))
+                {
+                    availableNotes = _notes.Read(activation);
+                    noteProject = place.Id;
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                SilentCatch.Warn(ex, "Team member grounds could not read project notes.");
+                SilentCatch.Warn(ex, "Team member grounds could not read notes or owner preferences.");
             }
         }
         if (activation.Descriptor.Kind == "manager")

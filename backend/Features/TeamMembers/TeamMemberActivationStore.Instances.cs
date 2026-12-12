@@ -31,7 +31,14 @@ public sealed partial class TeamMemberActivationStore
         // A repository validation must release its gate if activation is busy.
         if (!Monitor.TryEnter(_gate))
             throw new IOException("Team member settings are changing. Read the Studio data again.");
-        try { return Instances(workspaceId); }
+        try
+        {
+            MigrateLocked();
+            var state = LoadLocked(Workspace(workspaceId));
+            return state.Activations.Concat(
+                state.PendingPublication is { } pending && (_publishingTemplate == state.WorkspaceId || PublicationCommitted(state.WorkspaceId, pending))
+                    ? pending.Members : []).Select(member => Project(member, Now)).ToArray();
+        }
         finally { Monitor.Exit(_gate); }
     }
 
@@ -159,7 +166,8 @@ public sealed partial class TeamMemberActivationStore
                 project.WorkspaceId != state.WorkspaceId))
             throw new SecurityOperationException(404, "team-member-place-not-found", "The requested place was not found in this team.");
 
-        if (_states.Values.SelectMany(value => value.Activations).Count(value => value.RoleId == role.Id
+        if (_states.Values.Where(value => value.WorkspaceId != state.WorkspaceId).SelectMany(value => value.Activations)
+            .Concat(state.Activations).Count(value => value.RoleId == role.Id
             && value.InstanceId != currentId && value.Place == place && value.State != TeamMemberStates.Retired)
             >= (role.MaxPerPlace ?? 1))
             throw new SecurityOperationException(409, "team-member-place-limit", "This Agent role has reached its Team member limit at this place.");
@@ -190,7 +198,7 @@ public sealed partial class TeamMemberActivationStore
         => "prs_" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0', parts))))[..32];
 
     private (string DisplayName, string Handle) TeamMemberIdentity(TeamMemberDescriptorV1 role, TeamMemberPlace place,
-        string id, TeamMemberRenameRequest? request)
+        string id, TeamMemberRenameRequest? request, IReadOnlySet<string>? reservedHandles = null)
     {
         var project = place.Kind == TeamMemberPlaces.Project ? _findProject(place.Id) : null;
         var placeName = place.Kind == TeamMemberPlaces.Installation ? "Installation"
@@ -207,7 +215,7 @@ public sealed partial class TeamMemberActivationStore
         var basis = "@" + Slug(shortTitle, role.Id) + "-" + Slug(placeName, place.Id);
         if (basis.Length > 52) basis = basis[..52].TrimEnd('-');
         var candidate = basis;
-        for (var suffix = 2; HandleTaken(candidate, id); suffix++)
+        for (var suffix = 2; HandleTaken(candidate, id) || reservedHandles?.Contains(candidate) == true; suffix++)
             candidate = $"{basis}-{suffix}";
         return (displayName, candidate);
     }

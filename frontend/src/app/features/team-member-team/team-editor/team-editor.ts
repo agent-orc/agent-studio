@@ -1,5 +1,8 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, effect, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
+import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
+import { stepUpErrorCode } from '../../../services/step-up-error';
+import { templateLabel, templatePath, versionKey, type TemplateCatalog, type TemplateEntry, type TemplatePreview, type TemplateVersion } from '../team-template.model';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type { Observable } from 'rxjs';
 import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
@@ -15,7 +18,7 @@ const NO_ISSUES: readonly TeamIssue[] = [];
 @Component({
   selector: 'app-team-editor',
   imports: [LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, TeamEditorAddComponent,
-    TeamEditorCanvasComponent, TeamEditorMemberComponent],
+    TeamEditorCanvasComponent, TeamEditorMemberComponent, OwnerStepUpComponent],
   templateUrl: './team-editor.html',
   styleUrl: './team-editor.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -34,17 +37,30 @@ export class TeamEditorComponent {
   protected readonly selectedId = signal<string | null>(null);
   protected readonly connection = signal<RelationDraft | null>(null);
   protected readonly adding = signal(false);
-  protected readonly busy = signal<'load' | 'check' | 'publish' | null>('load');
+  protected readonly busy = signal<'load' | 'check' | 'publish' | 'templates' | 'save-template' | 'load-template' | null>('load');
   private readonly reloadCount = signal(0);
   protected readonly error = signal('');
   protected readonly stale = signal(false);
   protected readonly result = signal<TeamCheck | null>(null);
   protected readonly published = signal(false);
+  protected readonly templatePanel = signal<'save' | 'load' | null>(null);
+  protected readonly templateName = signal('');
+  protected readonly templateNotice = signal('');
+  protected readonly templates = signal<TemplateEntry[]>([]);
+  protected readonly templateChoice = signal('');
+  protected readonly templateLabel = templateLabel;
+  protected readonly versionKey = versionKey;
+  protected readonly verification = signal(false);
+  private readonly templateDraft = signal<{ template: TemplateVersion; preview: TemplatePreview } | null>(null);
+  private saveId = crypto.randomUUID();
 
-  protected readonly dirty = computed(() => JSON.stringify(this.definition()) !== JSON.stringify(this.loaded()?.definition));
+  protected readonly dirty = computed(() =>
+    !!this.templateDraft() || JSON.stringify(this.definition()) !== JSON.stringify(this.loaded()?.definition));
   protected readonly errors = computed(() => this.result()?.issues.filter(issue => issue.severity === 'error').length ?? 0);
   protected readonly warnings = computed(() => this.result()?.issues.filter(issue => issue.severity === 'warning').length ?? 0);
-  protected readonly members = computed(() => new Map(this.loaded()?.members.map(member => [member.id, member])));
+  protected readonly availableMembers = computed(() =>
+    [...(this.loaded()?.members ?? []), ...(this.templateDraft()?.preview.members ?? [])]);
+  protected readonly members = computed(() => new Map(this.availableMembers().map(member => [member.id, member])));
   protected readonly restrictedRights = computed(() => {
     const counts = new Map<string, number>();
     const holders = new Map<string, string>();
@@ -87,6 +103,9 @@ export class TeamEditorComponent {
       this.reloadCount();
       this.loaded.set(null);
       this.definition.set(null);
+      this.templateDraft.set(null);
+      this.templatePanel.set(null);
+      this.verification.set(false);
       this.select(null);
       this.invalidateCheck();
       this.stale.set(false);
@@ -113,6 +132,8 @@ export class TeamEditorComponent {
     const definition = this.loaded()?.definition;
     if (!definition || this.busy()) return;
     this.definition.set(definition);
+    this.templateDraft.set(null);
+    this.verification.set(false);
     this.select(definition.members[0] ?? null);
     this.invalidateCheck();
   }
@@ -196,18 +217,72 @@ export class TeamEditorComponent {
     this.edit({ ...definition, rights });
   }
 
+  protected showTemplates(panel: 'save' | 'load'): void {
+    this.templatePanel.set(panel);
+    this.templateChoice.set('');
+    this.templateNotice.set('');
+    this.error.set('');
+    if (panel === 'load') {
+      this.run('templates', this.http.post<TemplateCatalog>(templatePath(this.scope().workspaceId) + "/list", null),
+        result => this.templates.set(result.templates));
+    }
+  }
+
+  protected nameTemplate(name: string): void {
+    this.templateName.set(name);
+    this.saveId = crypto.randomUUID();
+  }
+
+  protected saveTemplate(): void {
+    const definition = this.definition();
+    if (!definition || !this.templateName().trim() || this.busy()) return;
+    const source = this.templateDraft();
+    this.run('save-template', this.http.post<TemplateVersion>(this.endpoint() + '/templates/save', {
+      name: this.templateName().trim(), saveId: this.saveId, definition,
+      source: source?.template ?? null, planToken: source?.preview.planToken ?? null,
+    }), result => {
+      this.templateNotice.set(`Saved ${this.templateName().trim()} · v${result.version}.`);
+      this.nameTemplate('');
+      this.templatePanel.set(null);
+    });
+  }
+
+  protected loadTemplate(): void {
+    const entry = this.templates().find(candidate => versionKey(candidate) === this.templateChoice());
+    if (!entry || this.busy()) return;
+    this.run('load-template', this.http.post<TemplatePreview>(this.endpoint() + '/templates/load', entry.template), preview => {
+      this.templateDraft.set({ template: entry.template, preview });
+      this.edit(preview.definition);
+      this.select(preview.definition.members[0] ?? null);
+      this.templateNotice.set(`Loaded ${templateLabel(entry)} as a draft.`);
+      this.templatePanel.set(null);
+    });
+  }
+
   protected check(): void {
     const draft = this.definition();
     if (!draft || this.busy()) return;
-    this.run('check', this.http.post<TeamCheck>(this.endpoint() + '/check', draft), check => this.result.set(check));
+    const template = this.templateDraft();
+    const payload = template ? { template: template.template, definition: draft, baseVersion: this.loaded()?.version,
+      planToken: template.preview.planToken } : draft;
+    this.run('check', this.http.post<TeamCheck>(this.endpoint() + (template ? '/templates/check' : '/check'), payload),
+      check => this.result.set(check));
   }
 
   protected publish(): void {
     const state = this.loaded();
     const definition = this.definition();
     if (!state || !definition || !this.canPublish()) return;
-    this.run('publish', this.http.post<TeamPublication>(this.endpoint() + '/publish', { definition, baseVersion: state.version }),
+    const template = this.templateDraft();
+    const draft = { definition, baseVersion: state.version };
+    const payload = template ? { ...draft, template: template.template, planToken: template.preview.planToken } : draft;
+    this.run('publish', this.http.post<TeamPublication>(this.endpoint() + (template ? '/templates/publish' : '/publish'), payload),
       result => {
+        if (template) {
+          this.templateNotice.set('Template draft published.');
+          this.reload();
+          return;
+        }
         this.loaded.set({ ...state, version: result.version, definition });
         this.result.set(result);
         this.published.set(true);
@@ -221,7 +296,7 @@ export class TeamEditorComponent {
     }, issue.message);
   }
 
-  private run<T>(action: 'check' | 'publish', request: Observable<T>, complete: (value: T) => void): void {
+  private run<T>(action: NonNullable<ReturnType<typeof this.busy>>, request: Observable<T>, complete: (value: T) => void): void {
     const endpoint = this.endpoint();
     this.busy.set(action);
     this.error.set('');
@@ -240,10 +315,19 @@ export class TeamEditorComponent {
           return;
         }
         if (action === 'check') this.result.set(null);
+        if (action === 'publish') this.verification.set(stepUpErrorCode(failure) === 'step-up-required');
         if (failure instanceof HttpErrorResponse && failure.error?.error === 'team-version-changed') {
           this.stale.set(true);
         }
-        this.error.set(editorMemberMessage(failure, action === 'check' ? 'The draft could not be checked.' : 'The draft could not be published.'));
+        const messages = {
+          load: 'The team could not be loaded.',
+          check: 'The draft could not be checked.',
+          publish: 'The draft could not be published.',
+          templates: 'The template catalog could not be loaded.',
+          'save-template': 'The template could not be saved.',
+          'load-template': 'The template draft could not be loaded.',
+        };
+        this.error.set(editorMemberMessage(failure, messages[action]));
       },
     });
   }

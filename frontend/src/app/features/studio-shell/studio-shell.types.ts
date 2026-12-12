@@ -165,6 +165,7 @@ export function teamTabLabel(tab: TeamTab, projects: readonly { id: string; disp
   if (!id) return 'Team';
   if (id === 'departments') return 'Departments';
   if (id === 'magazine') return 'Magazine';
+  if (id === 'catalog') return 'Team catalog';
   if (id === 'editor') return 'Workspace team editor';
   if (id.startsWith('editor:') || id.startsWith('goals:')) {
     const [page, project] = id.split(':', 2);

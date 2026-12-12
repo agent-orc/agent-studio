@@ -127,3 +127,89 @@ Malformed draft JSON returns HTTP 400, an unknown scope returns HTTP 404,
 and a repository failure returns HTTP 503. The data repository retains the
 last validated version and manages remote publication through its existing
 push queue.
+
+## Team catalog
+
+The Team view opens a catalog for the selected workspace. Template versions are
+installation-wide. Each row shows its Agent roles and the active teams in that
+workspace associated with the version. An archived project is omitted. Changes
+made in the team editor keep the team's association until a different template
+draft is published there.
+
+Save a version to `installation/team-templates/<id>/<version>.json`. A new
+name starts at version 1. Saving again under the same name, case-insensitively,
+adds the next integer version. The 24-character ID is the lowercase hexadecimal
+prefix of the SHA-256 of the invariant-uppercase name. Published version files
+are immutable. Each schema-1 file has `schemaVersion`, `id`, `version`,
+`name`, `saveId` and `shape`. The shape contains `members`, `relations` and
+`rights`. Members use template-local `id` slots with `roleId`, `role`,
+activation `settings` and `ownerPreferences`. Relations use slot IDs. Rights
+use a slot or the literal `owner` as `holder`, plus `decisionKind` and `right`.
+The copy keeps preference text, areas and dates. It excludes operational notes,
+source citations, activation history and decisions. Implicit project bindings
+are recreated at the destination. An explicitly project-filtered workspace
+member requires the owner to resolve those filters before template save.
+
+A workspace escalation in a template addresses a workspace member by role and
+ordinal. Project placement resolves that role and ordinal in the destination
+workspace team. Workspace placement resolves it among the template's slots and
+uses a local relation. A missing target must be corrected in the editor before
+publication. Roles that require a separate activation preview, such as Steering,
+require that flow and cannot be created by catalog placement.
+
+Placement creates new instances using the role's current revision and the
+normal activation settings, allowances, hard limits and naming rule. The
+destination must have no published team. One fresh Owner activation step-up
+authorizes the batch. The Studio writes the first team file, its origin and
+copied preferences in one data commit. The resulting team version uses the
+existing commit SHA contract. The adjacent `team-template.json` holds
+`template` (ID and version), `members` (template slot to instance ID) and
+`placementId` (UUID for a placement or null for a template draft publication).
+Project preferences enter the new member's notes file. Workspace preferences
+live at `workspaces/<workspaceId>/members/<instanceId>/owner-preferences.md`
+and are supplied to that member's grounds. They use the existing note format
+with owner-preference entries only.
+
+### Catalog API
+
+All operations require a human Owner with `workspace.administer`. Browser
+requests use the Studio's same-origin checks. A template reference is
+`{ "id": "...", "version": 1 }`. Requests and responses use JSON unless noted.
+
+| Method and route under `/api/workspaces/{workspaceId}/team-templates` | Request | HTTP 200 response |
+|---|---|---|
+| `POST /list` | No body | `templates` lists `template`, `name`, `roles` and `runs`. `places` lists current workspace destinations. Each run or place has a nullable `projectId`, `name` and nullable active file `version`. Null project ID means the workspace and null version means no published team. |
+| `POST /place` | `template`, nullable `projectId` and a client-generated UUID `placementId` | `version` and `issues` from publication. Retrying a completed placement with the same ID and template returns its original version. |
+| `POST /compare` | `before` plus either `after` (a template reference) or `place` (a team scope in this workspace) | Array of `category` (Member, Relation, Right), `change` (Added, Removed, Changed), `subject` and nullable `before` and `after` descriptions. Relations match by type and endpoints, rights by holder and decision kind, and members by slot. |
+
+A place outside the workspace, a missing team or an unknown template returns
+HTTP 404. Bad JSON or an ambiguous comparison returns HTTP 400. Placement at an
+occupied destination or a preference path already in use returns HTTP 409.
+Policy check errors return HTTP 422 with
+the publication issues. A missing step-up returns HTTP 403 with
+`step-up-required`. Repository failures return HTTP 503 and can be retried
+using the same placement ID.
+
+### Template drafts in the editor
+
+The following operations extend the project and workspace editor routes. Loading
+a template creates an unsaved draft and previews its role instances without
+activating them. The owner can edit the structure before checking or publishing.
+Publishing uses the same fixed checks and version guard as ordinary editor
+publication and requires a fresh step-up if it will activate members.
+
+| Method and suffix under the editor route | Request | HTTP 200 response |
+|---|---|---|
+| `POST /templates/save` | `name` (1 to 100 characters), UUID `saveId`, and `definition`. For a loaded template draft also pass `source` (the template reference) and its `planToken`. | The saved template reference. Retrying the same save ID with the same name returns the same version. |
+| `POST /templates/load` | Template reference | Draft `definition`, preview `members` in the editor member format, and a `planToken`. |
+| `POST /templates/check` | `template`, `definition`, `baseVersion` from editor load, and `planToken` | `issues` including activation limits for the selected preview members. |
+| `POST /templates/publish` | The same request as check | Successful publication `version` and `issues`. Reload the editor for committed team member state. |
+
+A missing template returns HTTP 404. A version conflict returns HTTP 409 with
+`team-version-changed`. A concurrent write can return HTTP 409 with
+`team-data-changed`. A preview whose member identities or role revisions
+changed returns HTTP 409 with `team-template-draft-changed`. Reload the template
+to generate a new plan. Check returns errors in its HTTP 200 body. Saving or
+publishing an invalid draft returns HTTP 422. Malformed JSON returns HTTP 400,
+missing step-up returns HTTP 403 when required and data repository failures
+return HTTP 503.

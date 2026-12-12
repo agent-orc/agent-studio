@@ -2,6 +2,7 @@
   <section>
     <h2>Team editor</h2>
     <div class="actions">
+      <button type="button" (click)="openView.emit('catalog')">Team catalog</button>
       <button type="button" (click)="openView.emit('editor')">Edit workspace team</button>
       @for (project of projects(); track project.id) {
         @if (!project.archived) {

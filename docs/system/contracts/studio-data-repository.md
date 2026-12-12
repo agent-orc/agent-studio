@@ -1,6 +1,6 @@
 # Studio data repository
 
-AGT-4961 implements the owner's decisions E49 to E51 of 10 December 2026. One private Git repository per installation holds configuration and curated knowledge. The runtime moves team member notes first. The goals and agent rules move in a later card. AGT-4962 adds project and workspace team definitions.
+AGT-4961 implements the owner's decisions E49 to E51 of 10 December 2026. One private Git repository per installation holds configuration and curated knowledge. The runtime moves team member notes first. The goals and agent rules move in a later card. AGT-4962 adds project and workspace team definitions. AGT-4964 adds the installation-wide team template catalog.
 
 ## Installation and layout
 
@@ -8,11 +8,15 @@ The API owns a Git checkout at `<TaskRepository>/.security/studio-data/`. This i
 
 ```text
 installation/
+  team-templates/<id>/<version>.json
   migrations/team-member-notes/<workspace>/<project>.json
 workspaces/<workspace>/
   team.json
+  team-template.json
+  members/<instanceId>/owner-preferences.md
   projects/<project>/
     team.json
+    team-template.json
     members/<handle>/notes.md
 ```
 
@@ -26,7 +30,7 @@ The maintenance worker fetches the configured origin. Use `main` when committing
 
 The access layer reads a path from one validated commit and returns its contents and that commit's full SHA. A missing file carries the same version. An empty repository has neither a file nor a version. A versioned storage read observes the configured remote and checks the local branch, including hand commits. Run grounds read the locally observed branch, so remote fetches stay off the run path. The worker publishes the validated snapshot for the Memory tab, which serves it without starting Git. It checks the local branch every ten seconds and fetches the configured remote on the maintenance sweep.
 
-File kinds register a path selector and validator. Team member notes use the [existing Markdown contract](team-member-notes.md#markdown-file). Every section holds one fact in its body and requires an ID, kind, source, creation date and expiry date or `never`. A file can hold up to 40 notes. The validator checks the Markdown structure and required fields. The author is responsible for making the prose express one fact. Project and workspace teams use the [team definition contract](team-definition.md#file-format), including checks on rights and cross-file escalation links. A validator rejects the entire candidate commit on the first invalid registered file and keeps serving the last valid commit. It raises one installation Activity item for the rejected commit, naming the file and error. Correct the file in a subsequent commit. Studio writes are held while the branch tip is invalid.
+File kinds register a path selector and validator. Team member notes use the [existing Markdown contract](team-member-notes.md#markdown-file). Every section holds one fact in its body and requires an ID, kind, source, creation date and expiry date or `never`. A file can hold up to 40 notes. The validator checks the Markdown structure and required fields. The author is responsible for making the prose express one fact. Project and workspace teams use the [team definition contract](team-definition.md#file-format), including checks on rights and cross-file escalation links. Template versions, placement origin and workspace preferences follow the [team catalog contract](team-definition.md#team-catalog). A validator rejects the entire candidate commit on the first invalid registered file and keeps serving the last valid commit. It raises one installation Activity item for the rejected commit, naming the file and error. Correct the file in a subsequent commit. Studio writes are held while the branch tip is invalid.
 
 Writes compare the read SHA to the current validated branch tip, validate the candidate files, and publish one Git commit for a changed tree. Explicit owner edits use the acting owner's display name and a synthetic email derived from the stable user ID. Background migration and maintenance use the Studio identity. Automatic note edits are projected from a durable queue and committed together across the installation at most once per UTC day. The batch consumes changes from closed UTC days. The branch update, daily marker and queue updates share one Git ref transaction.
 

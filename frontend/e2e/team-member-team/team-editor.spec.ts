@@ -61,11 +61,43 @@ async function capture(page: Page, editor: Locator, selected: string) {
   }
 }
 
+async function saveTemplate(editor: Locator, version: number) {
+  await editor.getByRole('button', { name: 'Save as template', exact: true }).click();
+  await editor.getByLabel('Template name').fill('Delivery team');
+  await editor.getByRole('button', { name: 'Save template version' }).click();
+  await expect(editor.getByRole('status').filter({ hasText: `Saved Delivery team · v${version}.` })).toBeVisible();
+}
+
+async function captureCatalog(page: Page, catalog: Locator) {
+  const directory = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'team-catalog');
+  mkdirSync(directory, { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await page.mouse.move(0, 0);
+      await catalog.getByRole('heading', { name: 'Team catalog', exact: true }).scrollIntoViewIfNeeded();
+      expect(await catalog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await page.screenshot({
+        path: join(directory, `team-catalog-${width}-${theme}.png`), animations: 'disabled',
+      });
+      if (width === 390) {
+        const compare = catalog.getByRole('region', { name: 'Comparison results' });
+        await compare.evaluate(element => element.scrollIntoView({ block: 'center' }));
+        await expect(compare.getByRole('heading')).toBeInViewport();
+        await page.screenshot({
+          path: join(directory, `team-catalog-${width}-${theme}-comparison.png`), animations: 'disabled',
+        });
+      }
+    }
+  }
+}
+
 test.describe.configure({ retries: 0 });
 
 test('the owner checks and publishes a project team and sees both members of a hierarchy cycle', async ({ page }) => {
   test.skip(process.env.PW_E2E_PROFILE !== 'team-editor', 'Requires the isolated networked demo profile.');
-  test.setTimeout(150_000);
+  test.setTimeout(210_000);
   const errors: string[] = [];
   page.on('pageerror', failure => errors.push(failure.message));
   const workspacePath = process.env.PW_E2E_WORKSPACE!;
@@ -110,7 +142,7 @@ test('the owner checks and publishes a project team and sees both members of a h
       { kind: 'second-opinion-for', from: editor.instanceId, to: cost.instanceId },
       { kind: 'decides-disputes-of', from: lead.instanceId, to: editor.instanceId },
     ],
-    rights: [{ decisionKind: 'team-member.report.publish', holder: editor.handle, right: 'upward-only', team: scope }],
+    rights: [{ decisionKind: 'team-member.report.publish', holder: cost.handle, right: 'upward-only', team: scope }],
   };
   const initialVersion = await json<TeamPublication>(await page.request.post(projectRoute + '/publish', {
     headers, data: { baseVersion: null, definition: initial },
@@ -123,6 +155,7 @@ test('the owner checks and publishes a project team and sees both members of a h
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   const currentVersion = surface.getByTestId('active-team-version');
   await expect(currentVersion).toHaveAttribute('title', initialVersion.version);
+  await saveTemplate(surface, 1);
   await dragConnection(page, cost.instanceId, lead.instanceId);
   const rights = surface.getByTestId('team-member-inspector');
   await rights.getByLabel('Decision kind').selectOption('team.hire');
@@ -144,6 +177,7 @@ test('the owner checks and publishes a project team and sees both members of a h
   await communication.click();
   await expect(communication).not.toBeChecked();
   await communication.click();
+  await saveTemplate(surface, 2);
   await capture(page, surface, cost.instanceId);
 
   await page.setViewportSize({ width: 1440, height: 960 });
@@ -172,5 +206,59 @@ test('the owner checks and publishes a project team and sees both members of a h
   await surface.getByLabel('Agent role').selectOption('documentation-editor');
   await surface.getByRole('button', { name: 'Activate and add' }).click();
   await expect(surface.getByTestId('team-member-inspector').getByRole('heading', { name: 'Documentation editor' })).toBeVisible();
+  // Remove the demonstration-only workspace role from the project draft before placing it elsewhere.
+  await surface.getByRole('button', { name: 'Team', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit Demo App team', exact: true }).click();
+  await surface.getByTestId(`team-node-${lead.instanceId}`).click();
+  await surface.getByRole('button', { name: 'Remove team member' }).click();
+  await saveTemplate(surface, 3);
+
+  const destination = workspace.projects.find(item => item.displayName === 'Demo Platform')!;
+  const destinationRoute = `/api/projects/${destination.id}/team`;
+  await surface.getByRole('button', { name: 'Team', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit Demo Platform team', exact: true }).click();
+  await surface.getByRole('button', { name: 'Load from catalog', exact: true }).click();
+  await surface.getByRole('combobox', { name: 'Template version', exact: true }).selectOption({ label: 'Delivery team · v3' });
+  await surface.getByRole('button', { name: 'Load draft' }).click();
+  await expect(surface.getByText('Loaded Delivery team · v3 as a draft.')).toBeVisible();
+  await expect(surface.getByTestId('active-team-version')).toHaveText('No active version');
+  await expect(surface.getByRole('heading', { name: 'Cost controller · Demo Platform' })).toBeVisible();
+  expect((await json<TeamEditorState>(await page.request.post(destinationRoute + '/load', { headers }))).members
+    .filter(member => member.place?.id === destination.id)).toHaveLength(0);
+
+  await surface.getByRole('button', { name: 'Team', exact: true }).click();
+  await page.getByRole('button', { name: 'Team catalog', exact: true }).click();
+  const catalog = page.getByTestId('team-template-catalog');
+  await expect(catalog.getByRole('heading', { name: 'Delivery team · v3' })).toBeVisible();
+  await catalog.getByRole('button', { name: 'Delivery team v1', exact: true }).click();
+  await catalog.getByLabel('Compare with').selectOption({ label: 'Delivery team · v2' });
+  await catalog.getByRole('button', { name: 'Compare', exact: true }).click();
+  const comparison = catalog.getByRole('region', { name: 'Comparison results' });
+  await expect(comparison).toContainText('Added');
+  await expect(comparison).toContainText('Changed');
+  await expect(comparison).toContainText('Upward only');
+  await expect(comparison).toContainText('With second opinion');
+
+  await catalog.getByRole('button', { name: 'Delivery team v3', exact: true }).click();
+  const ready = await page.request.post('/api/auth/step-up', { headers, data: { code: recoveryCodes[4] } });
+  expect(ready.ok(), await ready.text()).toBe(true);
+  await catalog.getByLabel('Destination').selectOption(destination.id);
+  await catalog.getByRole('button', { name: 'Place team', exact: true }).click();
+  await expect(catalog.getByRole('status').filter({ hasText: 'Published team version 1 in Demo Platform.' })).toBeVisible();
+  const placed = await json<TeamEditorState>(await page.request.post(destinationRoute + '/load', { headers }));
+  expect(placed.version).toMatch(/^[a-f0-9]{40}$/);
+  expect(placed.definition.members).toHaveLength(2);
+  expect(placed.members.filter(member => placed.definition.members.includes(member.id)).map(member => member.name).sort())
+    .toEqual(['Cost controller · Demo Platform', 'Documentation editor · Demo Platform']);
+  await expect(catalog.getByRole('button', { name: 'Demo Platform', exact: true })).toBeVisible();
+  await catalog.getByLabel('Compare with').selectOption({ label: 'Demo Platform' });
+  await catalog.getByRole('button', { name: 'Compare', exact: true }).click();
+  await expect(comparison).toContainText('No differences in members, relations or rights.');
+  await catalog.getByLabel('Compare with').selectOption({ label: 'Delivery team · v1' });
+  await catalog.getByRole('button', { name: 'Compare', exact: true }).click();
+  await expect(comparison).toContainText('Upward only');
+  await captureCatalog(page, catalog);
+  await catalog.getByRole('button', { name: 'Open placed team' }).click();
+  await expect(currentVersion).toHaveAttribute('title', placed.version!);
   expect(errors).toEqual([]);
 });
