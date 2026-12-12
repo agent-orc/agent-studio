@@ -532,7 +532,7 @@ function articleFile(name, { summary = '29 cards wait for you: 24 can be accepte
 
 test('magazine publish creates an article once, then refreshes it with the revision it read (MAG-1)', async () => {
   const home = makeHome();
-  const file = articleFile('decision-notes.md');
+  const file = articleFile('decision-notes.md', { extra: 'teamMember: Editor' });
   const created = await run(['magazine', 'publish', file, '--json'], { home });
   assert.equal(created.code, 0, created.stdout + created.stderr);
   assert.equal(created.json.created, true);
@@ -542,22 +542,28 @@ test('magazine publish creates an article once, then refreshes it with the revis
   assert.equal(firstPut.ifMatch, null);
   assert.equal(firstPut.body.kind, 'decision-brief');
   assert.equal(firstPut.body.title, 'Decision notes: 10 November');
+  assert.equal(firstPut.body.teamMember, 'Editor');
   assert.deepEqual(firstPut.body.sources, [
     { kind: 'card', ref: 'AGT-3714' }, { kind: 'dossier', ref: 'docs/dossiers/magazine.md' }, { kind: 'batch', ref: 'batch-17' }]);
   assert.equal(firstPut.body.body, '## Waiting\n\n- AGT-1 can be accepted.\n');
 
-  const refreshed = await run(['magazine', 'publish', articleFile('decision-notes.md', { body: '## Waiting\n\nAll accepted.\n' })], { home });
+  const updatedFile = articleFile('decision-notes.md', {
+    body: '## Waiting\n\nAll accepted.\n', extra: 'persona: Reviewing Editor',
+  });
+  const refreshed = await run(['magazine', 'publish', updatedFile], { home });
   assert.equal(refreshed.code, 0, refreshed.stderr);
   assert.match(refreshed.stdout, /Refreshed project:PROJ-002\/decision-notes at revision 2\./);
   const secondPut = studio.requests.filter(request => request.method === 'PUT' && request.path.startsWith('/api/magazine/')).at(-1);
   assert.equal(secondPut.ifMatch, '"1"');
+  assert.equal(secondPut.body.teamMember, 'Reviewing Editor');
   assert.equal(studio.articles.get('project:PROJ-002/decision-notes').length, 2);
 });
 
 test('magazine publish reports a stale revision as a conflict and refuses what Studio would refuse', async () => {
   const home = makeHome();
-  const file = articleFile('race.md', { extra: 'team member: Editor' });
-  assert.equal((await run(['magazine', 'publish', file, '--slug', 'race-notes'], { home })).code, 0);
+  const file = articleFile('race.md', { extra: 'teamMember: Editor' });
+  const created = await run(['magazine', 'publish', file, '--slug', 'race-notes'], { home });
+  assert.equal(created.code, 0, created.stdout + created.stderr);
   // A writer that lands between the read and the write makes Studio answer 409.
   studio.articleRaces.add('project:PROJ-002/race-notes');
   const conflict = await run(['magazine', 'publish', file, '--slug', 'race-notes', '--json'], { home });

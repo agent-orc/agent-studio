@@ -1157,7 +1157,8 @@ sources:
   `slug`, `title`, `summary` (one paragraph; `summary: >` folds indented
   lines), `kind` (`digest`, `decision-brief`, `report`, `note`), `sources`
   (`card:`, `dossier:` or `batch:` entries, as a `-` list or `[a, b]`) and
-  the optional `teamMember`.
+  the optional `teamMember`. Existing article files may use `persona` for
+  the same byline. An article file can specify the byline key only once.
 - `--scope`, `--slug` and `--team-member` override the front matter. An unknown
   key is a usage error (`front-matter-invalid`).
 - The rest of the file is the Markdown body, at most 256 KiB

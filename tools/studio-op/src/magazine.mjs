@@ -4,7 +4,7 @@ import { usage } from './args.mjs';
 export const MAX_BODY_BYTES = 256 * 1024;
 export const ARTICLE_KINDS = ['digest', 'decision-brief', 'report', 'note'];
 export const SOURCE_KINDS = ['card', 'dossier', 'batch'];
-const FRONT_MATTER_KEYS = new Set(['scope', 'slug', 'title', 'summary', 'kind', 'sources', 'team-member']);
+const FRONT_MATTER_KEYS = new Set(['scope', 'slug', 'title', 'summary', 'kind', 'sources', 'teamMember']);
 const LIST_KEYS = new Set(['sources']);
 
 /**
@@ -31,7 +31,8 @@ function parseFrontMatter(block) {
     if (line.trim() === '' || line.trimStart().startsWith('#')) continue;
     const pair = line.match(/^([A-Za-z][A-Za-z0-9_-]*):(?:[ \t]+(.*))?$/);
     if (!pair) throw usage('front-matter-invalid', `Front matter line ${index + 2} is not "key: value": ${line.trim()}`);
-    const key = pair[1];
+    // Normalize the legacy byline when reading saved articles.
+    const key = pair[1] === 'persona' ? 'teamMember' : pair[1];
     if (!FRONT_MATTER_KEYS.has(key))
       throw usage('front-matter-invalid', `Unknown front matter key "${key}". Allowed: ${[...FRONT_MATTER_KEYS].join(', ')}.`);
     if (Object.hasOwn(fields, key)) throw usage('front-matter-invalid', `Front matter key "${key}" appears twice.`);

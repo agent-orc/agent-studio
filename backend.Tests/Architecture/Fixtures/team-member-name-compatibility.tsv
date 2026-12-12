@@ -149,6 +149,8 @@ task-server.Tests/RemoteReviewAuthorityTests.cs	Summary = "Cannot read docs/pers
 task-server.Tests/RemoteReviewAuthorityTests.cs	Summary = "Cannot read docs/persona-team/index.html.", Verdicts = [],
 tools/studio-op/src/cli.mjs	const deprecated = tail[0] === 'persona';
 tools/studio-op/src/cli.mjs	if (parsed.deprecated) output.note('studio-op persona is deprecated. Use studio-op member.');
+tools/studio-op/src/magazine.mjs	const key = pair[1] === 'persona' ? 'teamMember' : pair[1];
+tools/studio-op/test/cli.test.mjs	body: '## Waiting\n\nAll accepted.\n', extra: 'persona: Reviewing Editor',
 tools/studio-op/test/team-members.test.mjs	'studio-op persona is deprecated. Use studio-op member.\n');
 tools/studio-op/test/team-members.test.mjs	assert.equal((await run(['list'], { command: 'persona' })).stderr,
 tools/studio-op/test/team-members.test.mjs	const legacy = await run(['list'], { command: 'persona' });
