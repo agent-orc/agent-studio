@@ -58,12 +58,17 @@ test('member create sends placements and copies with the source instance ID', as
 
 test('member rename, pause, resume and retire send the documented methods and bodies', async t => {
   const { run, requests } = await teamMemberStudio(t);
-  const renamed = await run(['rename', '@quality-agt', '--name', 'Quality', '--handle', '@quality-new']);
+  const renamed = await run(['rename', '@quality-agt', '--name', 'Quinn', '--handle', '@quinn-alias']);
   assert.equal(renamed.code, 0, renamed.stderr);
-  assert.equal(renamed.data.teamMember.handle, '@quality-new');
-  assert.deepEqual(requests.at(-1).body, { displayName: 'Quality', handle: '@quality-new' });
+  assert.equal(renamed.data.teamMember.handle, '@quinn-agt');
+  assert.deepEqual(requests.at(-1).body, { displayName: 'Quinn', handle: '@quinn-alias' });
   assert.equal(requests.at(-1).method, 'PUT');
   assert.equal(requests.at(-1).pathname, `${instance}/identity`);
+  assert.equal((await run(['show', '@quality-agt'])).data.teamMember.handle, '@quinn-agt');
+  assert.equal((await run(['show', '@quinn-alias'])).data.teamMember.handle, '@quinn-agt');
+  assert.equal((await run(['list', '--search', 'Quality'])).data.teamMembers[0].handle, '@quinn-agt');
+  const log = await run(['log', '@quality-agt']);
+  assert.deepEqual(log.data.nameHistory.map(change => [change.oldName, change.newName]), [['Quality · AGT', 'Quinn']]);
   for (const [action, state] of [['pause', 'paused'], ['resume', 'active'], ['retire', 'retired']]) {
     const changed = await run([action, '@quality-agt', '--reason', 'Owner request']);
     assert.equal(changed.code, 0, changed.stderr);

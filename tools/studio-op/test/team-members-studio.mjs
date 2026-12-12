@@ -50,6 +50,7 @@ export async function teamMemberStudio(t) {
   let stepUp = true;
   let notesUnavailable = false;
   let stale = false;
+  let current = primary;
 
   function route({ method, pathname, query, body, owner, origin }) {
     if (method === 'GET' && pathname === '/api/projects') return [200, [
@@ -57,8 +58,9 @@ export async function teamMemberStudio(t) {
       { id: 'PROJ-003', displayName: 'Website', shortCode: 'WEB', workspaceId: 'ws-test' },
     ]];
     if (method === 'GET' && pathname === '/api/workspaces') return [200, [{ id: 'ws-test', isDefault: true }]];
-    if (method === 'GET' && pathname === root) return [200, [primary, other, editor]];
-    if (method === 'GET' && pathname === instance) return [200, primary];
+    if (method === 'GET' && pathname === root) return [200, [current, other, editor].filter(member => !query.q
+      || member.nameHistory?.some(change => change.oldName.toLowerCase().includes(query.q.toLowerCase())))];
+    if (method === 'GET' && pathname === instance) return [200, current];
     if (!owner) return [403, { error: 'owner-required', message: 'Owner role is required.' }];
     if (method !== 'GET' && origin !== url) return [403, { error: 'origin-required' }];
     if (method === 'GET' && pathname === install) return [200, [installed]];
@@ -68,8 +70,13 @@ export async function teamMemberStudio(t) {
       return [201, { ...primary, instanceId: 'prs_new', roleId: body.roleId, place: body.place,
         displayName: body.displayName ?? primary.displayName }];
     }
-    if (method === 'PUT' && pathname === `${instance}/identity`)
-      return [200, { ...primary, handle: body.handle ?? primary.handle, displayName: body.displayName ?? primary.displayName }];
+    if (method === 'PUT' && pathname === `${instance}/identity`) {
+      current = { ...current, handle: body.displayName ? `@${body.displayName.toLowerCase().replaceAll(' ', '-')}-agt` : current.handle,
+        displayName: body.displayName ?? current.displayName,
+        previousHandles: [current.handle, body.handle].filter(Boolean),
+        nameHistory: [{ at: '2026-12-10T01:00:00Z', action: 'rename', oldName: current.displayName, newName: body.displayName }] };
+      return [200, current];
+    }
     for (const [action, state] of [['pause', 'paused'], ['resume', 'active'], ['retire', 'retired']]) {
       if (method === 'POST' && pathname === `${instance}/${action}`) return [200, { ...primary, state }];
     }
@@ -86,7 +93,7 @@ export async function teamMemberStudio(t) {
     if (method === 'GET' && pathname === `${instance}/log`) {
       if (query.before === '2') return [200, { entries: [logEntry(1, '2026-12-10T00:00:00Z')], nextBefore: null }];
       if (query.before === undefined) return [200, {
-        entries: [logEntry(3, '2026-12-11T00:00:00Z'), logEntry(2, '2026-12-09T00:00:00Z')], nextBefore: 2,
+        entries: [logEntry(3, '2026-12-11T00:00:00Z'), logEntry(2, '2026-12-09T00:00:00Z')], nextBefore: 2, nameHistory: current.nameHistory,
       }];
     }
     return [404, { error: 'unmatched-route' }];

@@ -2353,10 +2353,20 @@ records the Owner's decisions for PT-14.
 - **Instance routes (PT-14).** `GET /api/workspaces/{id}/team-members/instances`
   lists Team members at the workspace and its projects. The parallel collection
   `/api/team-members/installation/instances` lists installation Team members for the
-  Owner. `GET {collection}/{instanceId}` reads the instance by its `prs_*`
-  `instanceId`. Each instance includes `roleId`, `descriptorRevision`,
-  `descriptorDigest`, `place: { kind, id }`, `displayName`, `handle`, the
-  effective settings, state and activation history.
+  Owner. Both collections accept an optional `q` for a case-insensitive
+  substring of the current name, a historical name, the current handle or an
+  alias. An absent or blank query lists every readable instance. The detail
+  route resolves the stable `prs_*` instance ID or a current or previous
+  `@handle` in the requested collection. Each instance includes `roleId`,
+  `descriptorRevision`, `descriptorDigest`, `place: { kind, id }`, `name`,
+  the compatible `displayName` field, `handle`, `previousHandles`, `nameHistory`,
+  the effective settings, state and activation history. Follow-up requests may
+  use the returned stable instance ID.
+  The Owner's installation roster at `GET /api/team-members/installation/team`
+  and the `role` object in `GET /api/team-members/installation/team/{role}`
+  include `name` and `handle` for instantiated roles. These fields are null
+  for roles awaiting activation. The returned `instanceId` identifies the
+  instance on the installation identity route.
 - **Team member memory routes (PT-18).** The Owner can read memory under
   `{collection}/{instanceId}` on either instance collection above, including
   retired instances. An unknown instance in the requested scope returns 404.
@@ -2375,7 +2385,11 @@ records the Owner's decisions for PT-14.
   request. Omit `before` for the newest page. A non-positive cursor or limit
   outside 1 to 100 returns `400 invalid-team-member-log-page`. Each entry includes
   its schema version, instance ID, sequence, previous digest, event metadata
-  and digest. `GET .../log/verify` reports `valid`, `firstBrokenSequence` and
+  and digest. The newest page also returns `nameHistory` in recorded order.
+  Each entry includes `at`, `actor`, `action` (`rename` or `backfill`),
+  `oldName`, `newName`, `oldHandle` and `newHandle`. Requests with `before`
+  return an empty `nameHistory` array. The run log cursor and verification
+  cover the run log entries. `GET .../log/verify` reports `valid`, `firstBrokenSequence` and
   `occurrenceKey` from the saved chain. The last two fields are null on a valid
   chain. If an entry is missing or unreadable its occurrence key may be null.
   Both views are read-only and use the same instance ID as the instance page.
@@ -2399,16 +2413,33 @@ records the Owner's decisions for PT-14.
   workspace ID or an unarchived project ID in that workspace. The installation
   route takes `{ "kind": "installation", "id": "installation-model-watch" }`.
   Create needs Owner authority and fresh step-up, returns 201 in `shadow`,
-  and returns the instance URL in `Location`. Defaults are the short Agent
-  role title and place label, joined by ` · `, and an `@role-place` handle.
-  Automatic handles get a numeric suffix on collision. A role that disallows
-  the kind returns `400 team-member-place-not-allowed`. Production and Review
+  and returns the instance URL in `Location`. The
+  [team naming strategy](../contracts/team-definition.md#naming-strategy)
+  supplies the name when `displayName` is absent. A name is reserved within
+  its place for the lifetime of the installation, including after rename or
+  retirement. The canonical handle uses `@name-place` in lowercase ASCII.
+  Project handles use the project short code when available. If a name has no
+  letters or digits that reduce to ASCII, its handle uses lowercase Unicode
+  code points prefixed with `u` for the name part. Handle collisions add a
+  number before the place suffix. A role that disallows the kind returns `400 team-member-place-not-allowed`. Production and Review
   accept only a project place. Cost, Quality, Reliability, Security, Design,
   Documentation and Product also accept project places. A full place returns
   `409 team-member-place-limit`. Inactive Team members retain their slot and retired
-  Team members free it. `PUT {collection}/{instanceId}/identity` changes the name
-  or handle for the Owner, returns the updated instance, and rejects an
-  installation-wide handle collision with `409 team-member-handle-taken`.
+  Team members free it. The Owner can send `PUT {collection}/{instanceId}/identity`
+  with `displayName` to rename an instance in any state. A rename returns the
+  updated instance, regenerates the canonical handle, retains the old handle,
+  and records the old and new names in the installation name journal and
+  member log. For callers that still send `handle` on create or rename, Studio
+  registers it as an additional alias. Names use 1 to 200 characters. A name
+  already reserved by this team returns `409 team-member-name-taken`. An
+  installation-wide alias collision returns `409 team-member-handle-taken`.
+  On first runtime read, Studio assigns names to older unnamed instances and
+  retains their previous role-and-place labels and handles. Existing explicit
+  names are preserved when they are unique. The name journal is stored in
+  SQLite under the existing installation activation storage. It replays
+  pending projections after restart. Naming returns
+  `503 team-member-naming-settings-unavailable` when an existing data
+  repository has yet to publish its initial snapshot.
 - **Instance lifecycle.** `POST {collection}/{instanceId}/pause`, `/resume`,
   `/deactivate` and `/retire` take an optional `reason` and return the updated
   instance. `POST {collection}/{instanceId}/activate` reactivates an inactive

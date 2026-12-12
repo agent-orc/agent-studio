@@ -548,6 +548,9 @@ if (networkedSecurityProfile)
             "The access state could not be loaded at start; a pending IAM migration runs on the first request that reads it.");
     }
 }
+startupPhases.Run("TeamMemberNamingSettings.Prime",
+    () => app.Services.GetRequiredService<TeamMemberNamingSettings>()
+        .Prime(app.Services.GetRequiredService<ILogger<TeamMemberNamingSettings>>()));
 var projectScopedSignalRProfile = networkedSecurityProfile || publicDemoExecutionProfile;
 var includeExceptionDetails = SecurityProfiles.IsLocal(app.Configuration)
     && app.Configuration.GetValue<bool>("ErrorHandling:IncludeExceptionDetails");

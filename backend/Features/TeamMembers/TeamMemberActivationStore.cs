@@ -80,7 +80,8 @@ public sealed record TeamMemberActivationSettingsV1(
 
 public sealed record TeamMemberActivationEventV1(
     DateTime At, string Actor, string Action, string State, int ActivationRevision,
-    string DescriptorRevision, string DescriptorDigest, string? Reason);
+    string DescriptorRevision, string DescriptorDigest, string? Reason,
+    string? OldName = null, string? NewName = null);
 
 /// <summary>
 /// One team member's activation in one workspace. <see cref="Descriptor"/> is the
@@ -112,6 +113,8 @@ public sealed record TeamMemberActivationV1(
     public string? RoleId { get; init; }
     public TeamMemberPlace? Place { get; init; }
     public string? DisplayName { get; init; }
+    public string? Name { get; init; }
+    public IReadOnlyList<TeamMemberNameEvent> NameHistory { get; init; } = [];
     public string? Handle { get; init; }
     public SteeringBinding? Steering { get; init; }
     public IReadOnlyList<string> PreviousHandles { get; init; } = [];
@@ -185,17 +188,20 @@ public sealed partial class TeamMemberActivationStore
     private readonly TeamMemberCatalogue? _installationCatalogue;
     private readonly Func<string, ProjectRecord?> _findProject;
     private readonly Func<string, string?> _workspaceName;
-    private bool _migrated;
+    private readonly TeamMemberNameJournal _nameJournal;
+    private readonly TeamMemberNamingSettings? _namingSettings;
+    private bool _identitiesMigrated;
+    private bool _namesMigrated;
     private readonly Dictionary<string, TeamMemberWorkspaceStateV1> _states = new(StringComparer.Ordinal);
 
     public TeamMemberActivationStore(IConfiguration config, TeamMemberCatalogue catalogue, AccessSecurityStore security,
         AgentStudio.Registry.WorkspaceRegistry workspaces, TimeProvider time,
         TeamMemberSchedulingService scheduling, WorkspaceQuotaService quota, SteeringScopeResolver steering,
-        ProjectRegistry projects, TeamMemberNotesService? notes = null)
+        ProjectRegistry projects, TeamMemberNotesService? notes = null, TeamMemberNamingSettings? namingSettings = null)
         : this(string.IsNullOrWhiteSpace(config["TaskRepository"]) ? null
             : Path.Combine(config["TaskRepository"]!, ".metadata", "personas"),
             catalogue, security, id => workspaces.Find(id)?.Id, time, projects.FindById,
-            id => workspaces.Find(id)?.DisplayName)
+            id => workspaces.Find(id)?.DisplayName, namingSettings)
     {
         _scheduling = scheduling;
         _notes = notes;
@@ -207,9 +213,12 @@ public sealed partial class TeamMemberActivationStore
     /// <param name="resolveWorkspace">Returns the canonical workspace id, or null for an unknown workspace.</param>
     public TeamMemberActivationStore(string? root, TeamMemberCatalogue catalogue, AccessSecurityStore security,
         Func<string, string?> resolveWorkspace, TimeProvider time,
-        Func<string, ProjectRecord?>? findProject = null, Func<string, string?>? workspaceName = null)
+        Func<string, ProjectRecord?>? findProject = null, Func<string, string?>? workspaceName = null,
+        TeamMemberNamingSettings? namingSettings = null)
     {
         _root = root;
+        _nameJournal = new(root);
+        _namingSettings = namingSettings;
         _catalogue = catalogue;
         _security = security;
         _resolveWorkspace = resolveWorkspace;
@@ -317,8 +326,8 @@ public sealed partial class TeamMemberActivationStore
                 && !state.Activations.Any(value => value.TeamMemberId == teamMemberId);
             var instanceId = existing?.InstanceId ?? NewInstanceId(state, descriptor.Id, place, legacyKey);
             var recordKey = existing?.TeamMemberId ?? (legacyKey ? teamMemberId : instanceId);
-            var (displayName, handle) = existing is not null ? (existing.DisplayName!, existing.Handle!)
-                : TeamMemberIdentity(descriptor, place, instanceId, identity);
+            var (name, handle, alias) = existing is not null ? (existing.Name!, existing.Handle!, null)
+                : NewTeamMemberIdentity(state, descriptor, place, instanceId, identity);
             stepUp?.Invoke();
             var now = Now;
             var lastRevision = existing?.ActivationRevision ?? 0;
@@ -335,8 +344,10 @@ public sealed partial class TeamMemberActivationStore
                 [.. (existing?.History ?? []), new TeamMemberActivationEventV1(now, ownerId, "activate", TeamMemberStates.Shadow,
                     revision, descriptor.Revision, digest, reason)])
             {
-                InstanceId = instanceId, Place = place, DisplayName = displayName, Handle = handle,
-                RoleId = descriptor.Id, Steering = steering, PreviousHandles = existing?.PreviousHandles ?? [],
+                InstanceId = instanceId, Place = place, Name = name, DisplayName = name, Handle = handle,
+                RoleId = descriptor.Id, Steering = steering,
+                PreviousHandles = existing?.PreviousHandles ?? (alias is null ? [] : [alias]),
+                NameHistory = existing?.NameHistory ?? [],
             };
             if (copySource is not null)
             {
@@ -829,7 +840,8 @@ public sealed partial class TeamMemberActivationStore
 
     private TeamMemberWorkspaceStateV1 StateLocked(string workspaceId)
     {
-        MigrateLocked();
+        MigrateIdentitiesLocked();
+        MigrateNamesLocked();
         return LoadLocked(workspaceId);
     }
 

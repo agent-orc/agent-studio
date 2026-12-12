@@ -26,7 +26,8 @@ internal sealed record TeamDefinition(
     int SchemaVersion,
     IReadOnlyList<string> Members,
     IReadOnlyList<TeamRelation> Relations,
-    IReadOnlyList<TeamDecisionRight> Rights)
+    IReadOnlyList<TeamDecisionRight> Rights,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonElement? NamingStrategy = null)
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -36,8 +37,13 @@ internal sealed record TeamDefinition(
         AllowDuplicateProperties = false,
     };
 
-    internal static TeamDefinition Parse(string content) =>
-        JsonSerializer.Deserialize<TeamDefinition>(content, Json) ?? throw new JsonException("A team definition must be a JSON object.");
+    internal static TeamDefinition Parse(string content)
+    {
+        var definition = JsonSerializer.Deserialize<TeamDefinition>(content, Json)
+            ?? throw new JsonException("A team definition must be a JSON object.");
+        TeamMemberNamingStrategy.Parse(definition.NamingStrategy);
+        return definition;
+    }
 }
 
 internal sealed record TeamRelation(string Kind, string From, string To,

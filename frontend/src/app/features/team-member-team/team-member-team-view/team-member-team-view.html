@@ -16,7 +16,7 @@
         @if (selectedWorkspaces()[0]; as workspace) { <p>{{ workspace.displayName }}</p> }
       }
       @if (!departments() && current(); as person) {
-        <p>{{ person.activation?.handle ?? person.id }}@if (teamMemberPlace(person.activation); as place) { · {{ place }} }</p>
+        <p>{{ person.activation?.handle ?? person.id }}@if (!person.activation?.name && teamMemberPlace(person.activation); as place) { · {{ place }} }</p>
       }
     </div>
     <div class="team-actions">
@@ -91,11 +91,14 @@
         (projectCreated)="createProjectTeamMember($event)" (steeringPreviewed)="previewSteering()"
         (steeringConfirmed)="confirmSteering()" (closed)="tab.set('feed')" />
     }
+    @if (cards().length) {
+      <label class="team-search">Find a team member <input type="search" [value]="memberSearch()" (input)="memberSearch.set($any($event.target).value)" /></label>
+    }
     @for (group of roleGroups(); track group.role) {
       <section class="team-group" [attr.data-agent-role]="group.role"><h2>{{ group.title }}</h2><div class="team-grid">
         @for (card of group.cards; track card.entry.id) {
           <article class="team-card" [class.team-card--critical]="card.highest !== null && card.highest >= 90" [attr.data-testid]="'team-card-' + card.entry.id">
-            <div class="team-card-heading"><button type="button" class="team-card-title" (click)="open(card.entry.id)">{{ card.entry.title }}</button>
+            <div class="team-card-heading"><button type="button" class="team-card-title" (click)="open(card.entry.id)">{{ shortName(card.entry) }}</button>
               <app-status-indicator [tone]="card.entry.activation?.state === 'active' ? 'success' : card.entry.activation?.state === 'shadow' ? 'info' : 'neutral'" [label]="card.entry.activation?.state ?? 'inactive'" /></div>
             <p class="team-role">{{ card.entry.activation?.handle ?? card.entry.id }}@if (teamMemberPlace(card.entry.activation); as place) { · {{ place }} }</p>
             <div class="team-meter-label"><span>Allowance</span><strong>{{ card.used | number }} / {{ card.allowance | number }}</strong></div>
@@ -107,7 +110,9 @@
         }
       </div></section>
     }
-    @if (!loading() && cards().length === 0) { <p class="team-message">No team members are active in this workspace.</p> }
+    @if (!loading() && roleGroups().length === 0) {
+      <p class="team-message" role="status">{{ cards().length ? 'No names or handles match.' : 'No team members are active in this workspace.' }}</p>
+    }
   } @else if (current(); as person) {
     <app-related-layout [projects]="relationProjects()" [focus]="'team-member:' + (person.activation?.instanceId ?? person.id)">
     @if (person.activation?.roleId === 'fleet-operator') {
@@ -121,8 +126,7 @@
     <nav class="team-tabs" aria-label="Team member sections" data-testid="team-member-tabs">
       <app-segmented-control [options]="tabOptions()" [value]="tab()" ariaLabel="Team member sections" (valueChange)="tab.set($event)" />
     </nav>
-    @let section = tab();
-    @switch (section) {
+    @switch (tab()) {
       @case ('notes') {
         @if (noteEndpoint(); as endpoint) { <app-team-member-memory [endpoint]="endpoint" section="notes" [copyProjects]="copyProjects()" [copyBusy]="!!busy()" [verification]="verification" (copyRequested)="copyTeamMember($event)" /> }
       }
@@ -236,12 +240,9 @@
         }
       }
       @case ('charter') { <section class="team-charter"><h2>Charter</h2><p>{{ person.descriptor.charter }}</p><p>Agent role {{ person.activation?.roleId || person.id }} · Revision {{ person.activation?.descriptorRevision || person.revision }}</p>
-        @if (installationOwner() && person.activation?.instanceId && person.activation?.state !== 'retired' && person.activation; as instance) {
-          <form class="team-actions" (submit)="$event.preventDefault(); renameTeamMember(instance, name.value, handle.value)">
-            <label>Display name <input #name [value]="instance.displayName ?? person.title" required maxlength="200" /></label>
-            <label>Handle <input #handle [value]="instance.handle ?? ''" required maxlength="64" /></label>
-            <button type="submit" [disabled]="!!busy()">Save identity</button>
-          </form>
+        @if (installationOwner() && person.activation?.instanceId && person.activation; as instance) {
+          <app-team-member-name-form [name]="instance.name ?? instance.displayName ?? person.title"
+            [busy]="!!busy()" (renamed)="renameTeamMember(instance, $event)" />
         }
         @if ((person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired' && person.adoptableRevision) { <ng-container *ngTemplateOutlet="verification" /><button type="button" [disabled]="!!busy()" (click)="change(person, 'adopt')">Adopt revision {{ person.adoptableRevision }}</button> }
         <h2>Revision history</h2><ul>@for (event of person.activation?.history ?? []; track $index) { <li>{{ event.at | date:'medium' }} · {{ event.action }} · {{ event.descriptorRevision }}</li> }</ul>

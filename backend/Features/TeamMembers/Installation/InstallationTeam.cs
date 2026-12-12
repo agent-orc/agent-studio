@@ -5,7 +5,7 @@ namespace AgentStudio.TeamMembers;
 
 internal sealed record InstallationTeamRole(string Id, string Title, string Charter, string State,
     string GrantState, DateTime? GrantExpiresUtc, int? Revision, string CharterRevision,
-    IReadOnlyList<string> Operations, bool Available, string? InstanceId = null);
+    IReadOnlyList<string> Operations, bool Available, string? InstanceId = null, string? Name = null, string? Handle = null);
 
 internal sealed record InstallationTeamDuty(string Id, string Title, string State, DateTime? NextDueUtc,
     string? Reason, string? ReceiptKey);
@@ -143,7 +143,7 @@ internal sealed class InstallationTeam(InstallationModelWatch modelWatch, Instal
         return new(entry.Id, entry.Title, activation?.Descriptor.Charter ?? entry.Descriptor.Charter, state, grantState,
             grant?.ExpiresAt, activation?.ActivationRevision, activation?.DescriptorRevision ?? entry.Revision,
             livePrincipal ? grant?.Operations.Intersect(activation!.Operations, StringComparer.Ordinal).ToArray() ?? [] : [],
-            Available: true, InstanceId: activation?.InstanceId);
+            Available: true, InstanceId: activation?.InstanceId, Name: activation?.Name, Handle: activation?.Handle);
     }
 
     internal static string[] DutyIds(string role) => role switch

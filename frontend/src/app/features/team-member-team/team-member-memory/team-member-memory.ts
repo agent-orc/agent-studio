@@ -5,6 +5,7 @@ import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/comp
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { DecisionSummaryComponent } from '../../decision-records/decision-summary/decision-summary.component';
 import type { DecisionRecord } from '../../decision-records/decision-record';
+import type { TeamMemberNameEvent } from '../team-member-team-view/team-member-team.model';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 
 interface TeamMemberDecision {
@@ -42,7 +43,7 @@ interface LogEntry {
   };
 }
 
-interface LogPage { entries: LogEntry[]; nextBefore: number | null }
+interface LogPage { entries: LogEntry[]; nextBefore: number | null; nameHistory?: TeamMemberNameEvent[] }
 
 interface TeamMemberNote {
   id: string;
