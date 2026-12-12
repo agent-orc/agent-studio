@@ -25,6 +25,16 @@ public sealed partial class TeamMemberActivationStore
         }
     }
 
+    internal IReadOnlyList<TeamMemberActivationV1> InstancesForDataValidation(string workspaceId)
+    {
+        // Activation can enter the data repository while copying preferences.
+        // A repository validation must release its gate if activation is busy.
+        if (!Monitor.TryEnter(_gate))
+            throw new IOException("Team member settings are changing. Read the Studio data again.");
+        try { return Instances(workspaceId); }
+        finally { Monitor.Exit(_gate); }
+    }
+
     internal TeamMemberActivationV1? FindInstance(string workspaceId, string identifier)
     {
         lock (_gate)
