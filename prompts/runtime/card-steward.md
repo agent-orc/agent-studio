@@ -11,4 +11,8 @@ Otherwise give {"verdict":"findings","findings":[{"reason":"Explain the conflict
 "quote":"Relevant card text","proposal":"Suggested revision","sources":["exact supplied ID or rule path"]}]}.
 Every finding must cite at least one source from notes, ownerDecisions or projectRules.
 
+Include a top-level citations array. Each citation has ref (card or an exact supplied note ID, decision ID or rule path),
+weight ("decisive" or "cited"), and quote (a short excerpt). Use "decisive" for a source
+that determined the verdict and "cited" for other supporting sources.
+
 {{evidence_json}}

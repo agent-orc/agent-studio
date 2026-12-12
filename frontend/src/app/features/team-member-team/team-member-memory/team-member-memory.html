@@ -17,6 +17,9 @@
             <h2>{{ note.id }}</h2>
             <span>{{ label(note.kind) }}</span>
           </div>
+          @if (row.citationKey; as key) {
+            <app-source-citations kind="note" [sourceKey]="key" [project]="row.citationProject ?? null" />
+          }
           <p class="memory-note-text">{{ note.text }}</p>
           <dl class="memory-facts">
             <dt>Source</dt><dd>{{ note.source }}</dd>
@@ -90,6 +93,17 @@
     </ol>
     @if (!rows.length && !records().length) { <p>No decisions recorded.</p> }
   } @else if (log(); as page) {
+    @if (page.nameHistory?.length) {
+      <h2>Name history</h2>
+      <ol class="memory-list">
+        @for (change of page.nameHistory; track change) {
+          <li class="memory-row">
+            <time [attr.datetime]="change.at">{{ change.at | date:'medium' }}</time>
+            <div>{{ change.oldName }} → {{ change.newName }}</div>
+          </li>
+        }
+      </ol>
+    }
     <ol class="memory-list">
       @for (row of page.entries; track row.sequence) {
         @let event = row.event;
@@ -124,7 +138,7 @@
         </li>
       }
     </ol>
-    @if (!page.entries.length) { <p>No log entries recorded.</p> }
+    @if (!page.entries.length) { <p>No run log entries recorded.</p> }
     <div class="memory-actions">
       @if (before() !== null) { <button class="memory-button" type="button" (click)="before.set(null)">Newest entries</button> }
       @if (page.nextBefore; as cursor) { <button class="memory-button" type="button" (click)="before.set(cursor)">Older entries</button> }

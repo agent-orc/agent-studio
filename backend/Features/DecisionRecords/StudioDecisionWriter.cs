@@ -7,8 +7,12 @@ internal static class StudioDecisionWriter
     internal static string Source(string kind, params string?[] identity) => kind + ":" + JsonSerializer.Serialize(identity);
 
     internal static StudioDecisionStep Step(string kind, DateTime at, string? choice, string? reason,
-        string actor, string actorKind = "operator", string status = StudioDecisionStatuses.Decided, bool shadow = false) =>
-        new(kind, at, status, choice, reason, [new(actorKind, actor, choice ?? kind, at, shadow)]);
+        string actor, string actorKind = "operator", string status = StudioDecisionStatuses.Decided, bool shadow = false)
+    {
+        var decider = new StudioDecisionDecider(actorKind, actor, choice ?? kind, at, shadow);
+        if (actorKind == "engine") decider = decider.WithSources([]);
+        return new(kind, at, status, choice, reason, [decider]);
+    }
 
     internal static string? WriteChoice(this StudioDecisionStore? store, string source, string? project,
         string question, string? cardKey, StudioDecisionStep step, Func<string, bool>? link = null,

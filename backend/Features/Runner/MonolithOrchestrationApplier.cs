@@ -931,14 +931,19 @@ public sealed class MonolithOrchestrationApplier(
         if (task is null) return;
         var topic = "ai-operator:" + occurrence.Run.RunId;
         if (operatorLog.Read(task.WatchPath).Any(entry => entry.Topic == topic)) return;
+        var at = DateTime.UtcNow;
+        var facts = StudioDecisionSource.Capture("typed-fact", decision.SubjectKey, occurrence.Run.PayloadJson);
+        var decider = new StudioDecisionDecider("engine", decision.Decider, decision.Effect, at)
+            .WithSources([facts], [new(facts.Ref, DecisionCitationV1.Decisive, decision.ReasonCode)]);
         operatorLog.Append(task.WatchPath, new OrchestratorLogEntry
         {
             Kind = OrchestratorLogKinds.Decision,
             Topic = topic,
+            Ts = at,
             JobId = task.Id,
             Summary = $"{summary}: {decision.Decider} {decision.Effect} on {task.Key ?? task.Id} ({decision.Autonomy}).",
             Reasoning = decision.Detail,
-        });
+        }, null, decider);
     }
 
     private static string? TargetFromPayload(string payloadJson)

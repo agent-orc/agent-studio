@@ -27,11 +27,13 @@ const qualityRole = {
     title: 'Quality lead', places: ['workspace', 'project'], maxPerPlace: 1 },
   activation: null,
 };
-const qualityInstance = (placeId: string, placeName: string, allowance: number) => ({
+const qualityInstance = (placeId: string, placeName: string, allowance: number, name?: string, code = placeName) => ({
   ...makeEntry(`prs_${placeId.toLowerCase()}`, placeName, qualityRole.id, allowance).activation,
   instanceId: `prs_${placeId.toLowerCase()}`,
-  place: { kind: 'project', id: placeId }, displayName: `Quality · ${placeName}`,
-  handle: `@quality-${placeName.toLowerCase()}`, descriptor: qualityRole.descriptor,
+  place: { kind: 'project', id: placeId }, name, displayName: name ?? `Quality · ${placeName}`,
+  handle: `@${(name ?? 'quality').toLowerCase()}-${code.toLowerCase()}`, descriptor: qualityRole.descriptor,
+  previousHandles: [] as string[],
+  nameHistory: [] as { at: string; actor: string; action: 'rename'; oldName: string; newName: string }[],
 });
 const qualityProjects = [
   { ...project, displayName: 'AGT', shortCode: 'AGT' },
@@ -173,9 +175,11 @@ const exportedHtml = existsSync(exportFixture) ? readFileSync(exportFixture, 'ut
 
 interface Fixture { releaseStop(): void; releaseDecision(): void; decisions: { itemId: string; outcome: string }[] }
 
-async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactiveTeamMembers?: Set<string>; researchCatalogue?: boolean; reportIssues?: boolean; retiredTeamMember?: boolean; owner?: boolean; operator?: boolean; instanceTeam?: boolean } = {}): Promise<Fixture> {
+async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactiveTeamMembers?: Set<string>; researchCatalogue?: boolean; reportIssues?: boolean; retiredTeamMember?: boolean; owner?: boolean; operator?: boolean; instanceTeam?: boolean; names?: boolean } = {}): Promise<Fixture> {
   await page.route(url => url.pathname === '/healthz', route => route.fulfill({ status: 200, contentType: 'text/plain', body: 'Healthy' }));
-  let instances = [qualityInstance('PROJ-002', 'AGT', 120), qualityInstance('PROJ-003', 'Website', 180)];
+  let instances = options.names
+    ? [qualityInstance('PROJ-002', 'AGT', 120, 'Quinn'), qualityInstance('PROJ-003', 'Website', 180, 'River', 'WEB')]
+    : [qualityInstance('PROJ-002', 'AGT', 120), qualityInstance('PROJ-003', 'Website', 180)];
   let items = options.instanceTeam ? [
     { ...initialItems()[0], teamMemberId: 'prs_proj-002', title: 'AGT review gap' },
     { ...initialItems()[1], teamMemberId: 'prs_proj-003', title: 'Website review gap' },
@@ -283,16 +287,21 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
             tooFewDecisions: false }] } });
     if (options.instanceTeam && path.endsWith('/instances') && route.request().method() === 'POST') {
       expect(route.request().postDataJSON()).toEqual({ roleId: qualityRole.id, place: { kind: 'project', id: 'PROJ-004' } });
-      const instance = qualityInstance('PROJ-004', 'Tools', 120);
+      const instance = qualityInstance('PROJ-004', 'Tools', 120, options.names ? 'Quinn' : undefined);
       instances = [...instances, instance];
       return route.fulfill({ status: 201, json: instance });
     }
     if (options.instanceTeam && path.endsWith('/instances/prs_proj-003/identity')) {
       const identity = route.request().postDataJSON();
-      expect(identity).toEqual({ displayName: 'Quality · Website delivery', handle: '@quality-website' });
-      instances = instances.map(instance => instance.instanceId === 'prs_proj-003' ? { ...instance, ...identity } : instance);
+      expect(identity).toEqual({ displayName: 'Harper' });
+      const previous = instances[1];
+      instances[1] = { ...previous, displayName: identity.displayName, name: identity.displayName,
+        handle: '@harper-web', previousHandles: [previous.handle],
+        nameHistory: [{ at: stamp, actor: 'owner', action: 'rename', oldName: 'River', newName: 'Harper' }] };
       return route.fulfill({ json: instances[1] });
     }
+    if (options.names && path.endsWith('/instances/prs_proj-003/log'))
+      return route.fulfill({ json: { entries: [], nextBefore: null, nameHistory: instances[1].nameHistory } });
     if (path.endsWith('/attributes') && route.request().method() === 'PUT') return route.fulfill({ json: {} });
     if (path.endsWith('/reports/ratings')) return route.fulfill({ json: ratings });
     if (path.endsWith('/reports/r1/rating') && route.request().method() === 'POST') {
@@ -386,7 +395,7 @@ test('Owner previews exact installation research before it enters assignment his
   const panel = page.getByRole('region', { name: 'Installation assignments' });
   await panel.getByRole('button', { name: 'Assignments', exact: true }).click();
   await expect(panel).toContainText('Automated execution is unavailable.');
-  await panel.getByRole('combobox', { name: 'TeamMember', exact: true }).selectOption('cost-controller');
+  await panel.getByRole('combobox', { name: 'Team member', exact: true }).selectOption('cost-controller');
   await panel.getByRole('combobox', { name: 'Fact scope' }).selectOption('model.watch');
   await panel.getByLabel('Deliverable', { exact: true }).fill('Compare the cost and quality of the Codex review fallback.');
   await panel.getByLabel('Finish condition', { exact: true }).fill('Cite the effective route and list any evidence gaps.');
@@ -425,7 +434,7 @@ test('installation Team shows goals first with scoped evidence and budget in bot
     available: id !== 'chief-of-staff',
   });
   const roster = [
-    makeRole('cost-controller', 'Cost controller', 'shadow'),
+    { ...makeRole('cost-controller', 'Cost controller', 'shadow'), instanceId: 'prs_cost', name: 'Sage', handle: '@sage-installation' },
     makeRole('quality-lead', 'Quality lead', 'live'),
     makeRole('operations-warden', 'Operations warden', 'blocked', 'expired'),
     makeRole('chief-of-staff', 'Chief of staff', 'inactive', 'none'),
@@ -471,13 +480,21 @@ test('installation Team shows goals first with scoped evidence and budget in bot
     if (role?.id === detail.role.id) return route.fulfill({ json: { ...detail, role } });
     return route.fulfill({ json: { ...detail, role, goals: [], duties: [], assignments: [], actions: [], costs: [] } });
   });
+  await page.route('**/api/team-members/installation/instances/prs_cost/identity', route => {
+    expect(route.request().method()).toBe('PUT');
+    expect(route.request().postDataJSON()).toEqual({ displayName: 'Robin' });
+    roster[0] = { ...roster[0], name: 'Robin', handle: '@robin-installation' };
+    return route.fulfill({ json: roster[0] });
+  });
   mkdirSync(resultDir, { recursive: true });
   await page.screenshot({ path: join(resultDir, 'installation-team-workspace-entry.png') });
   const pageErrors: string[] = [];
   page.on('pageerror', error => pageErrors.push(error.message));
   await page.getByRole('button', { name: 'Open installation roster' }).click();
-  const view = page.getByRole('article', { name: 'Cost controller' });
+  const view = page.getByRole('article', { name: 'Sage · Cost controller · Installation', exact: true });
   await expect(view).toBeVisible();
+  await expect(view).toContainText('@sage-installation');
+  await expect(page.getByRole('navigation', { name: 'Installation roster' })).toContainText('Sage (Cost controller)');
   const headings = await view.getByRole('heading', { level: 3 }).allTextContents();
   expect(headings).toEqual(['Goals', 'Open duties', 'Individual assignments', 'Last actions', 'Cost and tokens']);
   const goal = view.locator('details.goal').filter({ hasText: 'Repeated wait-only calls' });
@@ -508,7 +525,7 @@ test('installation Team shows goals first with scoped evidence and budget in bot
   }
   const assignments = view.getByRole('region', { name: 'Installation assignments', exact: true });
   await assignments.getByRole('button', { name: 'Assignments', exact: true }).click();
-  await expect(assignments.getByRole('combobox', { name: 'TeamMember', exact: true })).toHaveValue('cost-controller');
+  await expect(assignments.getByRole('combobox', { name: 'Team member', exact: true })).toHaveValue('cost-controller');
   await assignments.getByRole('combobox', { name: 'Fact scope' }).selectOption('model.watch');
   await assignments.getByLabel('Deliverable', { exact: true }).fill('Compare current fallback receipts.');
   await assignments.getByLabel('Finish condition').fill('Cite the effective route.');
@@ -534,6 +551,9 @@ test('installation Team shows goals first with scoped evidence and budget in bot
   await view.getByText('Authority and audit', { exact: true }).click();
   await view.getByRole('button', { name: 'Pause', exact: true }).click();
   await expect(view.getByRole('button', { name: 'Resume', exact: true })).toBeVisible();
+  await view.getByLabel('Name', { exact: true }).fill('Robin');
+  await view.getByRole('button', { name: 'Rename', exact: true }).click();
+  await expect(page.getByRole('article', { name: 'Robin · Cost controller · Installation', exact: true })).toContainText('@robin-installation');
   expect(pageErrors).toEqual([]);
   await page.getByRole('button', { name: '← Team' }).click();
   await expect(page.getByTestId('team-card-mira')).toBeVisible();
@@ -962,44 +982,66 @@ test('monthly issue review shows each team member and Owner suggestions', async 
   await expect(review).toContainText('Suggestions require an Owner decision.');
 });
 
-test('groups project Team members by Agent role and opens each instance feed', async ({ page }) => {
+test('shows project member names, renames by the owner and finds the old name', async ({ page }) => {
   mkdirSync(resultDir, { recursive: true });
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await setup(page, { owner: true, instanceTeam: true });
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await setup(page, { owner: true, instanceTeam: true, names: true });
   const group = page.locator('[data-agent-role="quality-lead"]');
   await expect(group.getByRole('heading', { name: 'Quality lead' })).toBeVisible();
-  await expect(group.getByRole('button', { name: 'Quality · AGT' })).toBeVisible();
-  await expect(group.getByRole('button', { name: 'Quality · Website' })).toBeVisible();
-  await expect(group.getByTestId('team-card-prs_proj-002')).toContainText('@quality-agt');
-  await expect(group.getByTestId('team-card-prs_proj-003')).toContainText('@quality-website');
+  await expect(group.getByRole('button', { name: 'Quinn (Quality)' })).toBeVisible();
+  await expect(group.getByRole('button', { name: 'River (Quality)' })).toBeVisible();
+  await expect(group.getByTestId('team-card-prs_proj-002')).toContainText('@quinn-agt');
+  await expect(group.getByTestId('team-card-prs_proj-003')).toContainText('@river-web');
 
-  for (const [size, width] of [['desktop', 1280], ['phone', 390]] as const) {
+  for (const [size, width] of [['desktop', 1440], ['phone', 390]] as const) {
     await page.setViewportSize({ width, height: 900 });
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       const fits = await group.evaluate(element => element.scrollWidth <= element.clientWidth);
       expect(fits).toBe(true);
-      await group.screenshot({ path: join(resultDir, `team-member-instances-${size}-${theme}.png`) });
+      await group.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(resultDir, `naming-team-${size}-${theme}.png`) });
+
+      await group.getByRole('button', { name: 'Quinn (Quality)' }).click();
+      const heading = page.getByRole('heading', { name: 'Quinn · Quality lead · AGT', exact: true });
+      await expect(heading).toBeVisible();
+      await expect(page.getByTestId('team-member-page')).toContainText('@quinn-agt');
+      await openTab(page, 'Charter');
+      await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Quinn');
+      await page.getByTestId('team-member-page').screenshot({ path: join(resultDir, `naming-member-${size}-${theme}.png`) });
+      await page.getByRole('button', { name: '← Team' }).click();
+      await expect(group.getByRole('button', { name: 'River (Quality)' })).toBeVisible();
     }
   }
 
-  await group.getByRole('button', { name: 'Quality · Website' }).click();
+  await group.getByRole('button', { name: 'River (Quality)' }).click();
   await expect(page.getByText('Website review gap')).toBeVisible();
   await expect(page.getByText('AGT review gap')).toHaveCount(0);
   await openTab(page, 'Charter');
-  await page.getByLabel('Display name', { exact: true }).fill('Quality · Website delivery');
-  await page.getByRole('button', { name: 'Save identity' }).click();
-  await expect(page.getByRole('heading', { name: 'Quality · Website delivery', exact: true })).toBeVisible();
+  await page.getByLabel('Name', { exact: true }).fill('Harper');
+  await page.getByRole('button', { name: 'Rename', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Harper · Quality lead · WEB', exact: true })).toBeVisible();
   await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
 
+  await openTab(page, 'Log');
+  await expect(page.getByText('River → Harper')).toBeVisible();
   await page.getByRole('button', { name: '← Team' }).click();
+  const search = page.getByRole('searchbox', { name: 'Find a team member' });
+  await search.fill('river');
+  await expect(group.getByRole('button', { name: 'Harper (Quality)' })).toBeVisible();
+  await expect(group.getByRole('button', { name: 'Quinn (Quality)' })).toHaveCount(0);
+  await search.clear();
+
   await page.getByTestId('team-activate').click();
   const projectPicker = page.getByRole('combobox', { name: 'Project', exact: true });
   await expect(projectPicker.getByRole('option', { name: 'Tools' })).toHaveCount(1);
   await expect(projectPicker.getByRole('option', { name: 'Website' })).toHaveCount(0);
   await projectPicker.selectOption('PROJ-004');
   await page.getByRole('button', { name: 'Create project Team member' }).click();
-  await expect(group.getByRole('button', { name: 'Quality · Tools' })).toBeVisible();
+  await expect(group.getByTestId('team-card-prs_proj-004')).toContainText('Quinn (Quality)');
+  expect(pageErrors).toEqual([]);
 });
 
 test('team and team member pages render in light and dark', async ({ page }) => {

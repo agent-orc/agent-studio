@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 
@@ -32,7 +33,11 @@ public sealed record BriefCheckOutcome(
     long OutputTokens,
     decimal? CostUsd,
     long DurationMs,
-    string Hash);
+    string Hash)
+{
+    internal IReadOnlyList<StudioDecisionSource> ReadSources { get; init; } = [];
+    internal IReadOnlyList<DecisionCitationV1> Citations { get; init; } = [];
+}
 
 /// <summary>
 /// One brief check (AGT-4727): one model call that reads the card summary and
@@ -62,11 +67,11 @@ public sealed class BriefCheckRunner(
         RunAsync(input, null, null, null, null, ct);
 
     internal Task<BriefCheckOutcome> CheckStewardAsync(BriefCheckInput input, string prompt,
-        IReadOnlySet<string> sources, string thinking, string workspace, CancellationToken ct) =>
+        IReadOnlyList<StudioDecisionSource> sources, string thinking, string workspace, CancellationToken ct) =>
         RunAsync(input, prompt, sources, thinking, workspace, ct);
 
     private async Task<BriefCheckOutcome> RunAsync(BriefCheckInput input, string? stewardPrompt,
-        IReadOnlySet<string>? sources, string? stewardThinking, string? workspace, CancellationToken ct)
+        IReadOnlyList<StudioDecisionSource>? sources, string? stewardThinking, string? workspace, CancellationToken ct)
     {
         var setting = settings.Get(input.Project).BriefCheck ?? new BriefCheckSetting();
         var (cli, model, thinking) = (setting.EffectiveCliType, setting.EffectiveModel,
@@ -89,12 +94,24 @@ public sealed class BriefCheckRunner(
             return Outcome(BriefCheckStatuses.Unavailable, [], BriefCheckUnavailableReasons.ModelError,
                 $"No one-shot runner is registered for CLI '{cli}'.");
 
+        IReadOnlyList<IntakeConstraintSelection> rules = stewardPrompt is null ? RuleBlocks(input, repositoryRoot) : [];
+        var card = new { summary = input.Summary ?? "", brief = input.Brief };
+        var readSources = sources ??
+        [
+            StudioDecisionSource.Capture("brief", "card", card, hash),
+            StudioDecisionSource.Capture(guide!.ProjectSourcePath is null ? "guide" : "rule", "card-writing-guide",
+                guide.Markdown, guide.Hash, input.Project, guide.ProjectSourcePath),
+            .. rules.Select(rule => StudioDecisionSource.Capture(
+                rule.SourceVerification == "project-rule-file" ? "rule" : "platform-rule",
+                rule.Id, new { rule.Id, rule.Title, rule.Revision }, rule.Revision, input.Project, rule.Source)),
+        ];
         var prompt = stewardPrompt ?? prompts.Render(TemplateName, new Dictionary<string, string?>
         {
             ["checklist"] = guide!.ChecklistMarkdown,
             ["guide"] = guide.Markdown,
-            ["rule_blocks"] = RuleBlocks(input, repositoryRoot),
-            ["card"] = JsonSerializer.Serialize(new { summary = input.Summary ?? "", brief = input.Brief },
+            ["rule_blocks"] = rules.Count == 0 ? "None." :
+                string.Join("\n", rules.Select(rule => $"- `{rule.Id}` ({rule.Title}, version {rule.Revision})")),
+            ["card"] = JsonSerializer.Serialize(card,
                 new JsonSerializerOptions { WriteIndented = true }),
         }, new PromptCallContext(input.Project, StepId, model));
 
@@ -132,12 +149,12 @@ public sealed class BriefCheckRunner(
             || (ex is OperationCanceledException && !ct.IsCancellationRequested))
         {
             return Outcome(BriefCheckStatuses.Unavailable, [], BriefCheckUnavailableReasons.Timeout,
-                $"The check took longer than {Timeout.TotalMinutes:0.#} minutes.");
+                $"The check took longer than {Timeout.TotalMinutes:0.#} minutes.") with { ReadSources = readSources };
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
             return Outcome(BriefCheckStatuses.Unavailable, [], BriefCheckUnavailableReasons.ModelError,
-                Short(ex.Message, 500));
+                Short(ex.Message, 500)) with { ReadSources = readSources };
         }
         finally
         {
@@ -151,17 +168,24 @@ public sealed class BriefCheckRunner(
                 || result.Error?.StartsWith("timeout", StringComparison.OrdinalIgnoreCase) == true;
             return Outcome(BriefCheckStatuses.Unavailable, [],
                 timedOut ? BriefCheckUnavailableReasons.Timeout : BriefCheckUnavailableReasons.ModelError,
-                Short(result.Error ?? $"The CLI exited with code {result.ExitCode}.", 500), result);
+                Short(result.Error ?? $"The CLI exited with code {result.ExitCode}.", 500), result) with { ReadSources = readSources };
         }
 
-        if (!TryParse(result.ParsedText, out var verdict, out var findings, out var error, sources))
+        var allowed = sources?.Where(source => source.Kind != "brief").Select(source => source.Ref).ToHashSet(StringComparer.Ordinal);
+        if (!TryParse(result.ParsedText, out var verdict, out var findings, out var error, allowed, out var citations))
         {
             logger.LogWarning("brief-check verdict unparseable for {Card} in {Project}: {Error}",
                 input.CardKey, input.Project, error);
             return Outcome(BriefCheckStatuses.Unavailable, [], BriefCheckUnavailableReasons.UnparseableVerdict,
-                error, result);
+                error, result) with { ReadSources = readSources };
         }
-        return Outcome(verdict, findings, null, null, result);
+        return Outcome(verdict, findings, null, null, result) with
+        {
+            ReadSources = readSources,
+            Citations = citations ?? findings.Where(finding => finding.Quote.Length > 0)
+                .SelectMany(finding => (finding.Sources ?? ["card"]).Select(reference =>
+                    new DecisionCitationV1(reference, DecisionCitationV1.Cited, Short(finding.Quote, 500)))).ToArray(),
+        };
     }
 
     /// <summary>
@@ -170,8 +194,13 @@ public sealed class BriefCheckRunner(
     /// least one, and each finding needs an item, a quote and a proposal.
     /// </summary>
     internal static bool TryParse(string? text, out string verdict, out IReadOnlyList<BriefCheckFinding> findings,
-        out string? error, IReadOnlySet<string>? sources = null)
+        out string? error, IReadOnlySet<string>? sources = null) =>
+        TryParse(text, out verdict, out findings, out error, sources, out _);
+
+    private static bool TryParse(string? text, out string verdict, out IReadOnlyList<BriefCheckFinding> findings,
+        out string? error, IReadOnlySet<string>? sources, out IReadOnlyList<DecisionCitationV1>? citations)
     {
+        citations = null;
         verdict = "";
         findings = [];
         error = null;
@@ -186,7 +215,7 @@ public sealed class BriefCheckRunner(
         {
             using var document = JsonDocument.Parse(text![start..(end + 1)]);
             var root = document.RootElement;
-            if (!root.TryGetProperty("verdict", out var verdictElement) || verdictElement.ValueKind != JsonValueKind.String
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("verdict", out var verdictElement) || verdictElement.ValueKind != JsonValueKind.String
                 || verdictElement.GetString() is not (BriefCheckStatuses.Pass or BriefCheckStatuses.Findings))
             {
                 error = "The verdict must be \"pass\" or \"findings\".";
@@ -231,6 +260,11 @@ public sealed class BriefCheckRunner(
                     : "A findings verdict must list at least one finding.";
                 return false;
             }
+            if (!DecisionCitationV1.TryRead(root, out citations))
+            {
+                error = "Citations must have a reference, a weight and a short quote.";
+                return false;
+            }
             verdict = answer;
             findings = list;
             return true;
@@ -266,13 +300,12 @@ public sealed class BriefCheckRunner(
     }
 
     /// <summary>The ids of the rule blocks the card's launch would add, which the agent therefore receives.</summary>
-    private static string RuleBlocks(BriefCheckInput input, string? repositoryRoot)
+    private static IReadOnlyList<IntakeConstraintSelection> RuleBlocks(BriefCheckInput input, string? repositoryRoot)
     {
         var selection = AgentStudio.Runner.PromptRuleCatalogue.Default.Select(
             string.IsNullOrWhiteSpace(input.CliType) ? CliTypes.Codex : input.CliType,
             TaskModes.Normalize(input.Mode), input.Brief, repositoryRoot ?? "");
-        var lines = selection.Constraints.Select(rule => $"- `{rule.Id}` ({rule.Title}, version {rule.Revision})").ToList();
-        return lines.Count == 0 ? "None." : string.Join("\n", lines);
+        return selection.Constraints;
     }
 
     private decimal? Cost(CliOneShotResult? result)

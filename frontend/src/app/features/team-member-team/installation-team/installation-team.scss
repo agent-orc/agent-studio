@@ -171,3 +171,5 @@ a { text-underline-offset: .15em; }
 @media (pointer: coarse) {
   .link-button, summary { min-height: var(--studio-target-coarse-min); }
 }
+
+.roster-link strong, .heading-line h2 { overflow-wrap: anywhere; }

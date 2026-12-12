@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -53,6 +54,21 @@ public static class TeamMemberGroundsPolicy
         }
         return selected.Count == 0 ? (null, 0) : (selected, bytes);
     }
+
+    internal static IReadOnlyList<StudioDecisionSource> DecisionSources(TeamMemberGroundsV1 grounds) =>
+    [
+        .. grounds.Sources.Select(source => StudioDecisionSource.Capture(
+            source.DocumentPath is null ? source.Kind : "document", source.Ref, source,
+            project: source.Project, key: source.DocumentPath)),
+        .. (grounds.Decisions ?? []).Select(row => StudioDecisionSource.Capture("decision", row.Id, row)),
+        .. (grounds.Notes ?? []).Select(row => StudioDecisionSource.Capture(
+            "note", $"note:{grounds.NoteProject}:{row.Note.Id}", row.Note, row.Revision, project: grounds.NoteProject,
+            key: TeamMemberNoteView.Key(TeamMemberActivationStore.InstanceKey(grounds.WorkspaceId, grounds.TeamMemberId), row.Note.Id))),
+        .. (grounds.Goals ?? []).Select(row => StudioDecisionSource.Capture("goal", row.Key, row, project: row.Project)),
+        .. (grounds.UnreadEvents ?? []).Select(row => StudioDecisionSource.Capture("event", row.Ref, row)),
+        .. grounds.ManagerItems.Select(row => StudioDecisionSource.Capture("team-member-item", row.Id, row)),
+        .. grounds.TriggerRefs.Select(reference => StudioDecisionSource.Capture("trigger", reference, reference)),
+    ];
 
     internal static TeamMemberGroundsV1 ReceiptEvidence(TeamMemberGroundsV1 grounds, JsonSerializerOptions json)
         => grounds.Notes is { } notes ? grounds with

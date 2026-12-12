@@ -104,7 +104,7 @@ backend/Features/TeamMembers/TeamMemberOccurrence.cs	ParticipantId = "persona:" 
 backend/Features/TeamMembers/TeamMemberOccurrence.cs	ParticipantId = "persona:" + report.TeamMemberId, Role = "actor", Kind = "advisory",
 backend/Features/TeamMembers/TeamMemberOccurrence.cs	ParticipantId = "persona:" + teamMemberId, Role = "system", Kind = "lifecycle",
 backend/Features/TeamMembers/TeamMemberOccurrence.cs	var path = Path.Combine(_root!, ".metadata", "persona-grounds", token + ".json");
-backend/Features/TeamMembers/TeamMemberOccurrence.cs	var path = TeamMemberDataNames.ReadPath(Path.Combine(_root!, ".metadata", "persona-grounds", token + ".json"));
+backend/Features/TeamMembers/TeamMemberOccurrence.cs	var path = TeamMemberDataNames.ReadPath(Path.Combine(rootDirectory, ".metadata", "persona-grounds", token + ".json"));
 backend/Features/TeamMembers/TeamMemberProposalLifecycle.cs	}, "persona-proposal:" + item.Id);
 backend/Features/TeamMembers/TeamMemberReports.cs	: Path.Combine(configuration["TaskRepository"]!, ".metadata", "persona-reports")) { }
 backend/Features/TeamMembers/TeamMemberResearchCard.cs	private const string Source = "persona-research-card:";

@@ -1,3 +1,4 @@
+import { SourceCitationsComponent } from '../../../decision-records/source-citations/source-citations.component';
 import { DecisionSummaryComponent } from '../../../decision-records/decision-summary/decision-summary.component';
 import { DecisionRecordsService } from '../../../../services/decision-records.service';
 import { RelatedLayoutComponent } from '../../../focus-graph/related-layout/related-layout';
@@ -56,7 +57,7 @@ import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
 @Component({
   selector: 'app-workbench-viewer',
   standalone: true,
-  imports: [RelatedLayoutComponent,
+  imports: [SourceCitationsComponent, RelatedLayoutComponent,
     PendingButtonDirective,
     StudioIconComponent,
     WorkbenchViewerHeaderComponent,

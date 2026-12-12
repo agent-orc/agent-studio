@@ -1,3 +1,4 @@
+import { SourceCitationsComponent } from '../../../decision-records/source-citations/source-citations.component';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -164,7 +165,7 @@ interface WikiResizeState {
 @Component({
   selector: 'app-project-wiki-section',
   standalone: true,
-  imports: [
+  imports: [SourceCitationsComponent,
     FormsModule,
     WikiTagControlsComponent,
     TagChipsComponent,
@@ -334,7 +335,6 @@ export class ProjectWikiSectionComponent implements OnDestroy {
   readonly draggingRel = signal<string | null>(null);
   readonly draggingFolderRel = signal<string | null>(null);
   readonly dropTargetId = signal<string | null>(null);
-
   readonly driftModalOpen = signal(false);
   /**
    * Newest drift report for the open page, published by the drift dialog. The

@@ -381,6 +381,13 @@ public sealed class OrchestratorDecisionStore
         var step = StudioDecisionWriter.Step("orchestrator-receipt", receipt.EndedAt, choice,
             receipt.Reasoning ?? receipt.DeterministicReason, receipt.Call.Model ?? "Orchestrator Engine",
             "engine", shadow: receipt.Mode == DecisionReceiptPolicy.ShadowMode) with { OrchestratorEvidence = facts };
+        var sources = receipt.Grounds.Facts.Select(fact => StudioDecisionSource.Capture(
+                fact.Source.Kind, fact.Id, fact, fact.Source.Digest, receipt.Scope.ProjectId, fact.Source.Ref))
+            .Concat(receipt.Grounds.PriorDecisions.Select(prior =>
+                StudioDecisionSource.Capture("decision", prior.ReceiptId, prior))).ToArray();
+        var citations = receipt.Citations ?? receipt.Grounds.Facts.Where(fact => receipt.CitedFacts.Contains(fact.Id))
+            .Select(fact => new DecisionCitationV1(fact.Id, DecisionCitationV1.Cited, fact.Value)).ToArray();
+        step = step with { Deciders = [step.Deciders[0].WithSources(sources, citations)] };
         var options = receipt.Offered.DistinctBy(option => option.Action)
             .Select(option => new StudioDecisionOption(option.Action, option.Action, option.Target)).ToArray();
         _decisions.WriteChoice(StudioDecisionWriter.Source("orchestrator-receipt", receipt.OccurrenceId),

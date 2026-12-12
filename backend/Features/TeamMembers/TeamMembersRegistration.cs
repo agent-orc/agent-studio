@@ -22,6 +22,8 @@ internal static class TeamMembersRegistration
         registrations.AddSingleton<TeamMemberActivationStore>();
         registrations.AddSingleton<TeamMemberSchedulingService>();
         registrations.AddSingleton<StudioDataRepository>();
+        registrations.AddSingleton(sp => new TeamMemberNamingSettings(sp.GetRequiredService<StudioDataRepository>()));
+        registrations.AddSingleton<IStudioDataValidator, TeamMemberNamingSettingsValidator>();
         registrations.AddSingleton<IStudioDataValidator, TeamMemberNotesDataValidator>();
         registrations.AddSingleton<IStudioDataValidator, TeamMemberNotesMigrationValidator>();
         registrations.AddSingleton<IStudioDataValidator, TeamDefinitionValidator>();

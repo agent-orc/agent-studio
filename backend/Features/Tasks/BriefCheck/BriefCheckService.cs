@@ -145,19 +145,20 @@ public sealed class BriefCheckService(
                 card.Key ?? card.Id, card.CliType, card.Mode, Folder(card), card.WatchPath);
             var stewardship = steward?.Start(input, ct);
             var outcome = await runner.CheckAsync(input, ct).ConfigureAwait(false);
-            var guideVerdict = outcome.Status;
+            var guide = outcome;
+            var stewardOutcome = stewardship is { IsCompletedSuccessfully: true } ? stewardship.Result : null;
             // The guide verdict closes admission. A late advisory call cannot delay or change pickup.
-            if (stewardship is { IsCompletedSuccessfully: true } && stewardship.Result.Count > 0)
+            if (stewardOutcome is { Findings.Count: > 0 })
                 outcome = outcome with
                 {
                     Status = BriefCheckStatuses.Findings,
-                    Findings = [.. outcome.Findings, .. stewardship.Result],
+                    Findings = [.. outcome.Findings, .. stewardOutcome.Findings],
                     Reason = null,
                     Detail = null,
                 };
             else if (stewardship is { IsCompleted: false })
                 logger.LogDebug("The Card steward did not return before the brief check for {Card}", input.CardKey);
-            Apply(card, running, outcome, guideVerdict);
+            Apply(card, running, outcome, guide, stewardOutcome);
         }
         catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
         {
@@ -172,7 +173,8 @@ public sealed class BriefCheckService(
     }
 
     /// <summary>Records a verdict, unless the brief changed or the check was skipped meanwhile.</summary>
-    private void Apply(TaskInfo card, BriefCheckRecord running, BriefCheckOutcome outcome, string guideVerdict)
+    private void Apply(TaskInfo card, BriefCheckRecord running, BriefCheckOutcome outcome,
+        BriefCheckOutcome guide, BriefCheckOutcome? stewardOutcome)
     {
         string? currentHash = null;
         var written = Change(card, (current, raw, folder) =>
@@ -203,7 +205,7 @@ public sealed class BriefCheckService(
                 CostUsd = outcome.CostUsd,
                 DurationMs = outcome.DurationMs,
             };
-        }, guideVerdict: guideVerdict);
+        }, guide: guide, stewardOutcome: stewardOutcome);
         if (written is null || written.Status == BriefCheckStatuses.Pending) return;
 
         var cost = written.CostUsd is { } usd ? "$" + usd.ToString("0.0000", CultureInfo.InvariantCulture) : "cost unknown";
@@ -470,7 +472,7 @@ public sealed class BriefCheckService(
     /// record, or null when <paramref name="change"/> made no change.
     /// </summary>
     private BriefCheckRecord? Change(TaskInfo card, Func<BriefCheckRecord?, JsonElement, string, BriefCheckRecord?> change,
-        string? guideVerdict = null, string? deciderKind = null)
+        string? deciderKind = null, BriefCheckOutcome? guide = null, BriefCheckOutcome? stewardOutcome = null)
     {
         BriefCheckRecord? next;
         string folder;
@@ -492,7 +494,7 @@ public sealed class BriefCheckService(
 
             var written = next.Status is BriefCheckStatuses.Pending or BriefCheckStatuses.Running
                 ? Link(next.DecisionId)
-                : RecordDecision(card, previous, next, guideVerdict, deciderKind, Link);
+                : RecordDecision(card, previous, next, guide, stewardOutcome, deciderKind, Link);
             if (!written) return null;
         }
         scanner.InvalidateCache(changedPath: Path.Combine(folder, "task.json"));
@@ -503,7 +505,7 @@ public sealed class BriefCheckService(
     }
 
     private bool RecordDecision(TaskInfo card, BriefCheckRecord? previous, BriefCheckRecord next,
-        string? guideVerdict, string? deciderKind, Func<string, bool> link)
+        BriefCheckOutcome? guide, BriefCheckOutcome? stewardOutcome, string? deciderKind, Func<string, bool> link)
     {
         var cardKey = card.Key ?? card.Id;
         var time = next.ActorAt ?? next.CheckedAt ?? next.UpdatedAt;
@@ -515,9 +517,12 @@ public sealed class BriefCheckService(
             people.Add(new(deciderKind ?? StudioDecisionDecider.ActorKind(actor), actor, next.ActorAction ?? next.Status, time));
         else
         {
-            people.Add(new("engine", next.Model is { } model ? $"Brief check ({model})" : "Brief check",
-                guideVerdict ?? next.Status, time));
-            people.AddRange(stewardIds.Select(id => new StudioDecisionDecider("team-member", id, "findings", time)));
+            var check = new StudioDecisionDecider("engine", next.Model is { } model ? $"Brief check ({model})" : "Brief check",
+                guide?.Status ?? next.Status, time);
+            people.Add(check.WithSources(guide?.ReadSources ?? [], guide?.Citations));
+            if (stewardOutcome is not null)
+                people.AddRange(stewardIds.Select(id => new StudioDecisionDecider("team-member", id, "findings", time)
+                    .WithSources(stewardOutcome.ReadSources, stewardOutcome.Citations)));
         }
 
         var operation = $"brief-check:{card.TaskKey}:{previous?.UpdatedAt.Ticks ?? 0}:{next.Status}";

@@ -24,7 +24,9 @@ public sealed partial class BriefCheckTests : IDisposable
     private const string FindingsReply = """
         {"verdict":"findings","findings":[
           {"item":"3","quote":"Follow the concept.","proposal":"Write the concept's requirements into the brief."},
-          {"item":"4","quote":"A follow-up card handles the rest.","proposal":"Name the follow-up card by key."}]}
+          {"item":"4","quote":"A follow-up card handles the rest.","proposal":"Name the follow-up card by key."}],
+          "citations":[{"ref":"card","weight":"decisive","quote":"Follow the concept."},
+            {"ref":"missing","weight":"cited","quote":"Reference was absent."}]}
         """;
     private const string Brief = "## Goal\n\nAdd the export button.\n\n## Why\n\nOperators asked.\n\n## Do\n\n1. Add the button.\n\n## Not in this card\n\nNothing.\n\n## Acceptance\n\n- A test clicks the button.";
 
@@ -301,7 +303,11 @@ public sealed partial class BriefCheckTests : IDisposable
         var hold = Assert.Single(h.Records.List("card", heldCard.Key ?? heldCard.Id));
         Assert.Equal(heldCard.BriefCheck!.DecisionId, hold.Id);
         Assert.Equal("open", hold.Status);
-        Assert.Equal("findings", Assert.Single(hold.Deciders).Verdict);
+        var check = Assert.Single(hold.Deciders);
+        Assert.Equal("findings", check.Verdict);
+        Assert.Equal(heldCard.BriefCheck.Hash, Assert.Single(check.ReadSources!, source => source.Ref == "card").Revision);
+        Assert.Equal("decisive", Assert.Single(check.Citations!, citation => !citation.MissingFromReadList).Weight);
+        Assert.Equal("missing", Assert.Single(check.Citations!, citation => citation.MissingFromReadList).Ref);
 
         var result = h.Service.RunAnyway(h.Card(id), "human:owner", "The concept is attached as a file.");
 

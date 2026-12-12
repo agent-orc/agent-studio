@@ -8,6 +8,7 @@ The API owns a Git checkout at `<TaskRepository>/.security/studio-data/`. This i
 
 ```text
 installation/
+  settings.json
   team-templates/<id>/<version>.json
   migrations/team-member-notes/<workspace>/<project>.json
 workspaces/<workspace>/
@@ -25,6 +26,15 @@ Workspace and project directories use stable registry IDs. Handles retain the le
 Set the central API setting `StudioData:Remote` to a dedicated private repository. In a networked Compose install set `STUDIO_DATA_GIT_REMOTE` in the stack's `.env` and recreate the API service. Empty configuration uses the server checkout as the authority. To configure a remote, use its HTTPS or SSH URL, or an absolute path for a Git repository on the same host. Provide authentication through the Studio host's existing Git credential helper, SSH configuration, or the GitHub App connection. The GitHub App issues a token for the data repository to the Studio host only. Grant the App access to the private repository before enabling it. Keep credentials out of the remote URL.
 
 The maintenance worker fetches the configured origin. Use `main` when committing by hand. Without an origin, clone the server checkout and push the edit back to it. A fast-forward is taken over after validation. If both sides have advanced independently, the Studio reports the divergence on the installation Activity feed. Reconcile the histories in Git and publish a fast-forward from the managed checkout's current tip. Studio publication uses the existing exact-SHA outbox and a normal push. Diverged Studio data commits require a validated reconciliation before publication.
+
+## Installation settings
+
+The optional `installation/settings.json` holds a JSON object. Its
+`namingStrategy` uses the [same values as a team file](team-definition.md#naming-strategy).
+When the file or value is absent, or the value is null, Studio defaults to V2.
+Studio loads the local validated snapshot at startup and refreshes it during
+maintenance. Member creation and backfill read that published snapshot from
+memory.
 
 ## Reads, writes and validation
 

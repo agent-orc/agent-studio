@@ -56,9 +56,9 @@ async function collections(client) {
   return [...workspaces.map(workspace => workspacePath(workspace.id)), installation];
 }
 
-async function readCollection(client, path) {
+async function readCollection(client, path, query) {
   try {
-    return { path, teamMembers: await client.request('GET', path) };
+    return { path, teamMembers: await client.request('GET', path, { query }) };
   } catch (error) {
     if (isAccessRefusal(error)) return { path, error };
     throw error;
@@ -68,7 +68,7 @@ async function readCollection(client, path) {
 async function findTeamMember(client, handle, paths) {
   const found = await Promise.all((paths ?? await collections(client)).map(path => readCollection(client, path)));
   for (const { path, teamMembers } of found) {
-    const teamMember = teamMembers?.find(teamMember => teamMember.handle === handle);
+    const teamMember = teamMembers?.find(teamMember => teamMember.handle === handle || teamMember.previousHandles?.includes(handle));
     if (teamMember) return { teamMember, path: `${path}/${encodeURIComponent(teamMember.instanceId)}` };
   }
   const message = `Team member ${handle} was not found in the accessible collections.`;
@@ -122,14 +122,15 @@ async function changeNote(client, notesPath, noteId, action, reason) {
 
 const operations = {
   'member list': {
-    summary: 'List team member instances [--project P] [--role R].',
-    spec: { project: 'string', role: 'string' },
+    summary: 'List team member instances [--project P] [--role R] [--search TEXT].',
+    spec: { project: 'string', role: 'string', search: 'string' },
     async run({ client }, args, options) {
-      argumentsFor(args, 0, 'list [--project P] [--role R]');
+      argumentsFor(args, 0, 'list [--project P] [--role R] [--search TEXT]');
       const project = options.project === undefined ? null : await projectOf(client, required(options, 'project'));
       const role = options.role === undefined ? null : required(options, 'role');
       const paths = project ? [workspacePath(project.workspaceId)] : await collections(client);
-      const results = await Promise.all(paths.map(path => readCollection(client, path)));
+      const query = options.search === undefined ? undefined : { q: required(options, 'search') };
+      const results = await Promise.all(paths.map(path => readCollection(client, path, query)));
       const denied = results.filter(result => result.error);
       if (denied.length === results.length) throw denied[0].error;
       const teamMembers = [];
@@ -196,12 +197,12 @@ const operations = {
     },
   },
   'member rename': {
-    summary: 'Rename a team member @handle [--name N] [--handle @new-handle].',
+    summary: 'Rename a team member @handle [--name N] [--handle @alias].',
     spec: { name: 'string', handle: 'string' },
     async run({ client }, args, options) {
-      argumentsFor(args, 1, 'rename @handle [--name N] [--handle @new-handle]');
+      argumentsFor(args, 1, 'rename @handle [--name N] [--handle @alias]');
       if (options.name === undefined && options.handle === undefined)
-        throw usage('missing-option', 'Choose --name, --handle or both.');
+        throw usage('missing-option', 'Supply --name, --handle or both.');
       const displayName = options.name === undefined ? undefined : checkedText(required(options, 'name'), 'name');
       const handle = options.handle === undefined ? undefined : parseHandle(options.handle);
       const { path } = await findTeamMember(client, parseHandle(args[0]));
@@ -268,14 +269,20 @@ const operations = {
         throw usage('invalid-since', 'Use an ISO date or a timestamp with a time zone for --since.');
       const { path } = await findTeamMember(client, parseHandle(args[0]));
       const entries = [];
+      let nameHistory = [];
       let before;
       do {
         const page = await client.request('GET', `${path}/log`, { query: { before } });
+        if (before == null) nameHistory = (page.nameHistory ?? [])
+          .filter(change => since === null || Date.parse(change.at) >= since);
         entries.push(...page.entries.filter(entry => since === null || Date.parse(entry.event.atUtc) >= since));
         before = page.nextBefore;
       } while (since !== null && before != null);
-      return { data: { entries, nextBefore: before }, text: table(['Sequence', 'At', 'Kind', 'State', 'Occurrence'],
-        entries.map(({ sequence, event }) => [sequence, event.atUtc, event.kind, event.state, event.occurrenceKey])) };
+      const runLog = table(['Sequence', 'At', 'Kind', 'State', 'Occurrence'],
+        entries.map(({ sequence, event }) => [sequence, event.atUtc, event.kind, event.state, event.occurrenceKey]));
+      const names = nameHistory.length ? table(['At', 'Action', 'Old name', 'New name'],
+        nameHistory.map(change => [change.at, change.action, change.oldName, change.newName])) : '';
+      return { data: { entries, nextBefore: before, nameHistory }, text: [runLog, names].filter(Boolean).join('\n\n') };
     },
   },
 };

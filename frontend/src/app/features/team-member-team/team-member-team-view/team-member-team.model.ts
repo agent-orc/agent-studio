@@ -11,11 +11,33 @@ interface TeamMemberRoleDescriptor {
   dispatch?: { strategy: { id: string; revision: string }; mode: string; parameters: Record<string, unknown> };
 }
 export interface TeamMemberInstance {
-  teamMemberId: string; instanceId?: string; roleId?: string; displayName?: string; handle?: string;
+  teamMemberId: string; instanceId?: string; roleId?: string; name?: string; displayName?: string; handle?: string;
+  previousHandles?: string[]; nameHistory?: TeamMemberNameEvent[];
   place?: { kind: 'installation' | 'workspace' | 'project'; id: string };
   descriptor?: TeamMemberRoleDescriptor; state: string; descriptorRevision: string;
   activationRevision: number; attributes: TeamMemberAttributes; allowance: { tokensPerWeek: number };
   history: { at: string; action: string; state: string; descriptorRevision: string }[];
+}
+
+export interface TeamMemberNameEvent {
+  at: string; actor: string; action: 'rename' | 'backfill'; oldName: string; newName: string;
+}
+
+export function shortMemberName(name: string, roleId: string, role: string): string {
+  return `${name} (${roleId === 'quality-lead' ? 'Quality' : role})`;
+}
+
+export function longMemberName(name: string, role: string, place: string): string {
+  const end = ` · ${place}`;
+  const givenName = place && name.endsWith(end) ? name.slice(0, -end.length) : name;
+  return [givenName, role, place].filter(Boolean).join(' · ');
+}
+
+export function matchesMemberName(entry: TeamMemberEntry, query: string): boolean {
+  const member = entry.activation;
+  return [entry.title, member?.handle, ...(member?.previousHandles ?? []),
+    ...(member?.nameHistory ?? []).map(change => change.oldName)]
+    .some(value => value?.toLowerCase().includes(query));
 }
 
 export interface TeamMemberAttributes { focus: Record<string, number> | null; autonomy: string; riskAppetite: string;

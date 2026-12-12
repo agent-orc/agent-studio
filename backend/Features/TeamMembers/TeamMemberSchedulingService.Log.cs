@@ -12,7 +12,10 @@ public sealed record TeamMemberLogEventV1(string Kind, DateTime AtUtc, string Oc
 public sealed record TeamMemberLogEntryV1(int SchemaVersion, string InstanceId, long Sequence,
     string? PreviousDigest, TeamMemberLogEventV1 Event, string Digest);
 
-public sealed record TeamMemberLogPageV1(IReadOnlyList<TeamMemberLogEntryV1> Entries, long? NextBefore);
+public sealed record TeamMemberLogPageV1(IReadOnlyList<TeamMemberLogEntryV1> Entries, long? NextBefore)
+{
+    public IReadOnlyList<TeamMemberNameEvent> NameHistory { get; init; } = [];
+}
 public sealed record TeamMemberLogVerificationV1(bool Valid, long? FirstBrokenSequence, string? OccurrenceKey);
 
 public sealed partial class TeamMemberSchedulingService

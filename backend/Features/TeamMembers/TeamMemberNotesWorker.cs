@@ -25,6 +25,7 @@ internal sealed class TeamMemberNotesWorker(
                 }
 
                 nextMaintenance = now.AddMinutes(1);
+                notes.RefreshPublished();
                 var work = new List<(ProjectRecord, IReadOnlyList<TeamMemberActivationV1>)>();
                 foreach (var workspace in projects.List().Where(project => !project.Archived).GroupBy(project => project.WorkspaceId))
                 {
@@ -33,7 +34,6 @@ internal sealed class TeamMemberNotesWorker(
                     work.AddRange(workspace.Select(project => (project,
                         (IReadOnlyList<TeamMemberActivationV1>)members[project.Id].ToArray())));
                 }
-                notes.RefreshPublished();
                 notes.Maintain(work, now.UtcDateTime);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)

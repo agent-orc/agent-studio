@@ -137,7 +137,7 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
 
     private static string PlanToken(IReadOnlyDictionary<string, TeamMemberActivationV1> plan) =>
         Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            plan.Values.Select(member => new { member.InstanceId, member.Handle, member.DescriptorDigest }), TeamDefinition.Json)));
+            plan.Values.Select(member => new { member.InstanceId, member.Name, member.Handle, member.DescriptorDigest }), TeamDefinition.Json)));
 
     private TeamEditorPublication Publish(TeamScope scope, StudioDataSnapshot snapshot, TeamTemplate template,
         TeamDefinition definition, IReadOnlyDictionary<string, TeamMemberActivationV1> plan, HumanPrincipal owner, Guid? placementId)
@@ -242,7 +242,8 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
                 TargetTeam = scope.ProjectId is null ? null : relation.TargetTeam,
             }).ToArray(),
             template.Shape.Rights.Select(right => new TeamDecisionRight(right.DecisionKind, right.Right,
-                right.Holder == TeamDecisionRight.Owner ? TeamDecisionRight.Owner : plan[right.Holder].Handle!, scope)).ToArray());
+                right.Holder == TeamDecisionRight.Owner ? TeamDecisionRight.Owner : plan[right.Holder].Handle!, scope)).ToArray(),
+            TeamDefinitionEditor.Definition(snapshot, scope)?.NamingStrategy);
     }
 
     private static Dictionary<string, string> SlotIds(IReadOnlyList<string> ids,

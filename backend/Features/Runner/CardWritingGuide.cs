@@ -47,9 +47,14 @@ public sealed class CardWritingGuide(ProjectStyleGuideService? projects = null)
     /// The rule blocks for a card author outside a task launch, rendered as in a
     /// launch prompt. A null project yields the platform default alone.
     /// </summary>
-    public string RenderForAuthor(string? projectName) =>
-        Render(PromptRuleCatalogue.Default,
+    public string RenderForAuthor(string? projectName) => AuthorContext(projectName).Prompt;
+
+    internal (string Prompt, IReadOnlyList<PromptRuleReceipt> Rules) AuthorContext(string? projectName)
+    {
+        var selection = PromptRuleCatalogue.Default.SelectRole(PromptRuleRoles.CardAuthor,
             projectName is null ? null : projects?.GetRepositoryRoot(projectName));
+        return (Render(selection), selection.Receipts);
+    }
 
     internal static CardWritingGuideResponse Read(PromptRuleCatalogue catalogue, string? repositoryRoot)
     {
@@ -60,8 +65,10 @@ public sealed class CardWritingGuide(ProjectStyleGuideService? projects = null)
     }
 
     internal static string Render(PromptRuleCatalogue catalogue, string? repositoryRoot) =>
-        string.Concat(catalogue.SelectRole(PromptRuleRoles.CardAuthor, repositoryRoot).Constraints
-            .Select(IntakeRunner.RenderConstraintMarkdown)).TrimEnd();
+        Render(catalogue.SelectRole(PromptRuleRoles.CardAuthor, repositoryRoot));
+
+    private static string Render(PromptRuleCatalogue.Selection selection) =>
+        string.Concat(selection.Constraints.Select(IntakeRunner.RenderConstraintMarkdown)).TrimEnd();
 
     /// <summary>The checklist sections of the guide, used by the brief check.</summary>
     internal static string Checklist(string markdown)

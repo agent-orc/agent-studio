@@ -98,6 +98,7 @@
                     <span>{{ decision.title }}</span>
                     <small>{{ decision.status }}</small>
                     <small>{{ decision.source }}</small>
+                    <app-source-citations kind="rule" [sourceKey]="projectName() ? decision.rulePath ?? '' : ''" [project]="projectName()" />
                     @if (decision.digest) { <small>SHA-256 {{ decision.digest }}</small> }
                   </li>
                 } @empty {
@@ -223,7 +224,6 @@
       }
     </article>
   </div>
-
   @if (refinements().length > 0) {
     <section class="refinements" data-testid="task-refinement-history">
       <header class="refinements__head">

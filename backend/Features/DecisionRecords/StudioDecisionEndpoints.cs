@@ -13,6 +13,20 @@ internal static class StudioDecisionEndpoints
     internal static void MapStudioDecisionEndpoints(this IEndpointRouteBuilder app)
     {
         var records = app.MapGroup(Prefix);
+        records.MapGet("/citations", (string kind, string key, string? project, HttpContext context,
+            StudioDecisionStore store, ProjectRegistry projects) =>
+        {
+            if (kind is not ("document" or "rule" or "note") || string.IsNullOrWhiteSpace(key)
+                || (kind != "note" && string.IsNullOrWhiteSpace(project))
+                || (project is not null && string.IsNullOrWhiteSpace(project)))
+                return Results.BadRequest(new { error = "invalid-decision-source" });
+            if (project is not null && !CanReadProject(context, store.ProjectKey(project), projects))
+                return Results.NotFound();
+            return Results.Ok(store.ListCiting(kind, key, project)
+                .Where(record => CanRead(context, record, projects))
+                .Select(record => new { record.Id, record.Question }));
+        }).RequirePermission(IamPermissions.ProjectRead);
+
         records.MapGet("/{id}", (string id, HttpContext context, StudioDecisionStore store, ProjectRegistry projects) =>
             store.Read(id) is { } record && CanRead(context, record, projects)
                 ? Results.Ok(record) : Results.NotFound())
@@ -28,12 +42,15 @@ internal static class StudioDecisionEndpoints
     }
 
     private static bool CanRead(HttpContext context, StudioDecisionRecord record, ProjectRegistry projects)
+        => CanReadProject(context, record.Project, projects);
+
+    private static bool CanReadProject(HttpContext context, string? project, ProjectRegistry projects)
     {
         if (context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access)
-            return record.Project is { } project
+            return project is not null
                 ? access.AllowsProject(IamPermissions.ProjectRead, project)
                 : access.Allows(IamPermissions.WorkspaceRead, PermissionTarget.WorkspaceWide);
 
-        return ProjectAccessAuthorization.ShowsProject(context, record.Project, projects);
+        return ProjectAccessAuthorization.ShowsProject(context, project, projects);
     }
 }

@@ -1,0 +1,4 @@
+<form (submit)="$event.preventDefault(); renamed.emit(nameField.value.trim())">
+  <label>Name <input #nameField [value]="name()" required maxlength="200" /></label>
+  <button type="submit" [disabled]="busy()">Rename</button>
+</form>

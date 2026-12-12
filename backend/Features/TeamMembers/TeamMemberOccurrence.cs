@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using AgentStudio.Goals;
 using System.Security.Cryptography;
 using System.Text;
@@ -23,6 +24,8 @@ public sealed record TeamMemberGroundsSourceV1(string Ref, string Kind, string? 
     DateTime? ObservedAtUtc = null, string? Fingerprint = null)
 {
     public string? Area { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DocumentPath { get; init; }
 }
 public sealed record TeamMemberGroundDecisionV1(string Id, string Kind, string Title, string State,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason);
@@ -34,6 +37,8 @@ public sealed record TeamMemberGroundsV1(int SchemaVersion, string OccurrenceKey
     IReadOnlyList<TeamMemberGroundsSourceV1> Sources, IReadOnlyList<string> TriggerRefs,
     int MaxInputTokens = 12_000)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<StudioDecisionSource>? DecisionReadSources { get; init; }
     public int ActivationRevision { get; init; }
     public int OmittedSourceCount { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -472,7 +477,12 @@ public sealed partial class TeamMemberOccurrenceService
                     continue;
                 }
                 var json = JsonSerializer.Serialize(grounds, StrictJson);
-                var evidence = TeamMemberGroundsPolicy.ReceiptEvidence(grounds, StrictJson);
+                (string cardGuide, IReadOnlyList<StudioDecisionSource> rules) = fleet
+                    ? ("", []) : CardGuide(workspace, activation);
+                var evidence = TeamMemberGroundsPolicy.ReceiptEvidence(grounds, StrictJson) with
+                {
+                    DecisionReadSources = [.. TeamMemberGroundsPolicy.DecisionSources(grounds), .. rules],
+                };
                 var digest = GroundsDigest(evidence);
                 var effort = route.ThinkingLevel ?? activation.Descriptor.Model.Thinking;
                 var sourceProjects = grounds.AllowedProjects;
@@ -531,7 +541,6 @@ public sealed partial class TeamMemberOccurrenceService
                         Project: sourceProjects.Count == 1 ? sourceProjects[0] : null,
                         ModelMode: activation.State == TeamMemberStates.Shadow ? "shadow" : "live", Host: host.HostId, CliType: route.CliType);
                 }
-                var cardGuide = CardGuide(workspace, activation);
                 var goalPrompt = TeamMemberGoals.Prompt(grounds.RoleId, grounds.Goals is not null,
                     activation.Operations.Contains("team-member.report.publish", StringComparer.Ordinal));
                 if (TeamMemberGoals.CanDraft(activation)) goalPrompt += TeamMemberGoals.DraftPrompt;
@@ -546,6 +555,8 @@ public sealed partial class TeamMemberOccurrenceService
                     "and within one area; medium may cross areas; high may propose structural changes. " +
                     "Only report items meeting the signal threshold, except verified fact floors. " +
                     "\nReturn one JSON object: {\"items\":[{\"kind\":\"finding|proposal|decision-request|objection|report-line\",\"title\":\"...\",\"body\":\"...\",\"project\":null,\"area\":null,\"evidence\":[{\"ref\":\"case:id\",\"measured\":false}],\"impact\":1,\"urgency\":1,\"confidence\":0.5,\"fingerprintKey\":\"stable subject\",\"deadlineUtc\":null,\"draftCard\":false,\"options\":null,\"recommendedOption\":null,\"dossierKey\":null,\"dossierSection\":null,\"summary\":null,\"draftTitle\":null,\"draftPrompt\":null}]}. " +
+                    "For each recommendation include citations with ref, weight (cited or decisive) and a short quote. " +
+                    "Use source refs, decision ids, note refs (note:<project>:<id>), or exact rule IDs from the guide. " +
                     "Title at most 120 characters; body at most 1200. Cite only exact source refs in these grounds. " +
                     "Use only in-scope project names. Decision requests need 2 to 4 options, one recommended option, " +
                     "a deadline and say that no answer changes nothing. Proposals need an in-scope home Dossier key from a dossier: ref and a section; " +
@@ -584,13 +595,20 @@ public sealed partial class TeamMemberOccurrenceService
     /// addition applies when the team member's scope has exactly one project; a
     /// wider scope receives the platform default alone.
     /// </summary>
-    private string CardGuide(string workspace, TeamMemberActivationV1 activation)
+    private (string Prompt, IReadOnlyList<StudioDecisionSource> Sources) CardGuide(
+        string workspace, TeamMemberActivationV1 activation)
     {
-        if (_cardGuide is null) return "";
+        if (_cardGuide is null) return ("", []);
         var scoped = _projects.List().Where(p => p.WorkspaceId == workspace && !p.Archived
             && TeamMemberGroundsPolicy.AllowsProject(activation, p.Id, p.DisplayName)).Take(2).ToArray();
-        var guide = _cardGuide.RenderForAuthor(scoped.Length == 1 ? scoped[0].DisplayName : null);
-        return guide.Length == 0 ? "" : guide + "\n\n";
+        var project = scoped.Length == 1 ? scoped[0] : null;
+        var (guide, receipts) = _cardGuide.AuthorContext(project?.DisplayName);
+        return (guide.Length == 0 ? "" : guide + "\n\n", receipts.Where(receipt => receipt.Decision == "included")
+            .Select(receipt => StudioDecisionSource.Capture(
+                receipt.Source == PromptRuleCatalogue.Project ? "rule" : "platform-rule", receipt.Id, receipt,
+                receipt.DigestSha256 ?? receipt.Version,
+                project: receipt.Source == PromptRuleCatalogue.Project ? project?.Id : null,
+                key: receipt.SourcePath)).ToArray());
     }
 
     private string? FleetClaimRefusal(TeamMemberOccurrenceReceipt receipt, TeamMemberActivationV1? activation)
@@ -686,7 +704,7 @@ public sealed partial class TeamMemberOccurrenceService
                 || completion.OutputTokens > FleetOperatorPolicy.OutputLimit(strong))
                 return Fail("team-member-token-envelope-exceeded");
         }
-        var grounds = LoadGrounds(completion.ClaimToken, receipt.GroundsDigest);
+        var grounds = LoadGrounds(_root, completion.ClaimToken, receipt.GroundsDigest);
         if (activation is null || grounds is null)
             return Fail("grounds-unavailable");
         if (activation.State is not (TeamMemberStates.Active or TeamMemberStates.Shadow) ||
@@ -704,6 +722,9 @@ public sealed partial class TeamMemberOccurrenceService
         try { response = JsonSerializer.Deserialize<TeamMemberOccurrenceResponseV1>(completion.Response, StrictJson)!; }
         catch (JsonException) { return Fail("response-schema-invalid"); }
         if (response is null) return Fail("response-schema-invalid");
+        if (response.Items?.Any(item => item?.Citations is { } citations &&
+            (citations.Count > 40 || citations.Any(citation => citation?.IsValid() != true))) == true)
+            return Fail("invalid-decision-citations");
         response = DepartmentReport.WithMeasurements(response, grounds);
         if (response.NextWakeAt is { } wake && (fleet || wake.Kind != DateTimeKind.Utc))
             return Fail("next-wake-invalid");
@@ -847,8 +868,10 @@ public sealed partial class TeamMemberOccurrenceService
     {
         var activation = publication.Activation;
         var now = receipt.FinishedAtUtc!.Value;
-        var grounds = LoadGrounds(receipt.ClaimToken!, receipt.GroundsDigest) ??
+        var grounds = LoadGrounds(_root, receipt.ClaimToken!, receipt.GroundsDigest) ??
             throw new IOException("Grounds for the completed team member occurrence are unavailable.");
+        if (receipt.HistoryReadSources is { Count: > 0 } history)
+            grounds = grounds with { DecisionReadSources = [.. grounds.DecisionReadSources ?? [], .. history] };
         if (publication.Response.NoteChanges is { Count: > 0 } changes)
             _notes?.AcceptRun(activation, receipt.Key, now, grounds, changes);
         var completionItems = new List<TeamMemberReportItemV1>();
@@ -868,7 +891,8 @@ public sealed partial class TeamMemberOccurrenceService
             var floor = draft.HardLimitConflict ? 100 : EvidenceFloor(draft, grounds);
             if (!MeetsSignalThreshold(draft, floor, activation.Attributes.SignalThreshold)) continue;
             var item = _items.Upsert(receipt.WorkspaceId, activation.TeamMemberId,
-                receipt.RoleId, receipt.Key, draft, floor, now, grounds, replaySafe: true);
+                receipt.RoleId, receipt.Key, draft, floor, now, grounds, replaySafe: true,
+                shadow: receipt.WindowEndUtc <= activation.ShadowUntil);
             var change = item.History.First(change => change.OccurrenceKey == receipt.Key && change.AtUtc == now);
             completionItems.Add(new TeamMemberReportItemV1(item.Id, draft.Title, change.Importance) { Body = draft.Body });
             if (TeamMemberDecisionV1.Includes(item)) memoryWrites.Add(item.Id);
@@ -1161,8 +1185,15 @@ public sealed partial class TeamMemberOccurrenceService
                     var title = root.TryGetProperty("title", out var titleValue) ? titleValue.GetString() : key;
                     var area = TeamMemberGroundsPolicy.Area(activation, title ?? key);
                     if (area is null) continue;
+                    var file = root.TryGetProperty("entrypoint", out var entry) && entry.ValueKind == JsonValueKind.String
+                        ? entry.GetString() : null;
                     sources.Add(new("dossier:" + key, "dossier", project.DisplayName,
-                        0, Truncate(title ?? key, 160), false) { Area = area });
+                        0, Truncate(title ?? key, 160), false)
+                    {
+                        Area = area,
+                        DocumentPath = file is { Length: > 0 }
+                            ? Path.GetRelativePath(repository, Path.Combine(folder, file)).Replace('\\', '/') : null,
+                    });
                 }
                 catch (JsonException ex) { SilentCatch.Note(ex, "team member Dossier manifest is invalid"); }
                 catch (IOException ex) { SilentCatch.Note(ex, "team member Dossier manifest could not be read"); }
@@ -1295,10 +1326,10 @@ public sealed partial class TeamMemberOccurrenceService
         File.WriteAllText(path, JsonSerializer.Serialize(grounds, GroundsStorageJson));
     }
 
-    private TeamMemberGroundsV1? LoadGrounds(string token, string? expectedDigest)
+    internal static TeamMemberGroundsV1? LoadGrounds(string? rootDirectory, string token, string? expectedDigest)
     {
-        if (!Guid.TryParseExact(token, "N", out _) || expectedDigest is null) return null;
-        var path = TeamMemberDataNames.ReadPath(Path.Combine(_root!, ".metadata", "persona-grounds", token + ".json"));
+        if (rootDirectory is null || !Guid.TryParseExact(token, "N", out _) || expectedDigest is null) return null;
+        var path = TeamMemberDataNames.ReadPath(Path.Combine(rootDirectory, ".metadata", "persona-grounds", token + ".json"));
         if (!File.Exists(path)) return null;
 
         var bytes = File.ReadAllBytes(path);

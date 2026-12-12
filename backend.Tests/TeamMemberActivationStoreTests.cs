@@ -112,6 +112,50 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
     }
 
     [Fact]
+    public void First_read_backfills_a_name_and_rename_replays_after_restart()
+    {
+        var folder = Path.Combine(_root, "stored");
+        TeamMemberActivationStore Open() => new(folder, new TeamMemberCatalogue(), _security,
+            id => id == Workspace ? id : null, _clock);
+        var original = Open().Activate(Workspace, Warden, new(), SteppedUpOwner());
+        var old = original with { Name = null, DisplayName = "Operations warden · main", Handle = "@operations-warden-main" };
+        var snapshot = new TeamMemberWorkspaceStateV1(1, Workspace, [old], []);
+        var path = Path.Combine(folder, Workspace + ".json");
+        var serialized = JsonSerializer.Serialize(snapshot, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        File.WriteAllText(path, serialized);
+
+        var upgraded = Open();
+        var migrated = Assert.Single(upgraded.List(Workspace).Instances);
+        Assert.Equal(("Quinn", "@quinn-main"), (migrated.Name, migrated.Handle));
+        var backfill = Assert.Single(migrated.NameHistory);
+        Assert.Equal(("backfill", old.DisplayName), (backfill.Action, backfill.OldName));
+        Assert.Equal(original.InstanceId, upgraded.RequireInstance(Workspace, old.Handle!).InstanceId);
+
+        upgraded.Rename(Workspace, migrated.Handle!, new("Harper"), Owner());
+        var restarted = Open();
+        var renamed = restarted.RequireInstance(Workspace, migrated.Handle!);
+        Assert.Equal(("Harper", "@harper-main"), (renamed.Name, renamed.Handle));
+        Assert.Equal(["backfill", "rename"], renamed.NameHistory.Select(change => change.Action));
+        Assert.True(TeamMemberActivationStore.MatchesName(renamed, "Operations warden"));
+        Assert.Equal("team-member-name-taken",
+            Refused(() => restarted.Rename(Workspace, renamed.Handle!, new("Quinn"), Owner())).Code);
+        Assert.Equal(serialized, File.ReadAllText(path));
+
+        restarted.Pause(Workspace, renamed.InstanceId!, new(), Owner());
+        Assert.Equal(2, Open().RequireInstance(Workspace, renamed.Handle!).NameHistory.Count);
+    }
+
+    [Fact]
+    public void Names_without_latin_characters_still_produce_name_based_handles()
+    {
+        var store = Store();
+        var original = store.Activate(Workspace, Warden, new(), SteppedUpOwner());
+        var renamed = store.Rename(Workspace, original.InstanceId!, new("小宇"), Owner());
+        Assert.Equal("@u5c0f-u5b87-main", renamed.Handle);
+        Assert.Equal(original.InstanceId, store.RequireInstance(Workspace, original.Handle!).InstanceId);
+    }
+
+    [Fact]
     public void Installation_only_roles_refuse_project_creation()
     {
         var role = new TeamMemberCatalogue().Find("quality-lead")!.Descriptor with { Places = [TeamMemberPlaces.Installation] };

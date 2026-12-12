@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using AgentStudio.TeamMembers;
@@ -28,7 +29,7 @@ public sealed class CardStewardCheck(
 
     private readonly ConcurrentDictionary<Task, byte> _inFlight = new();
 
-    internal Task<IReadOnlyList<BriefCheckFinding>> Start(BriefCheckInput input, CancellationToken ct)
+    internal Task<BriefCheckOutcome?> Start(BriefCheckInput input, CancellationToken ct)
     {
         var run = Task.Run(() => CheckAsync(input, ct), CancellationToken.None);
         _inFlight.TryAdd(run, 0);
@@ -39,22 +40,22 @@ public sealed class CardStewardCheck(
 
     internal Task DrainAsync() => Task.WhenAll(_inFlight.Keys);
 
-    private async Task<IReadOnlyList<BriefCheckFinding>> CheckAsync(BriefCheckInput input, CancellationToken ct)
+    private async Task<BriefCheckOutcome?> CheckAsync(BriefCheckInput input, CancellationToken ct)
     {
         try
         {
             if (projects.FindByStorageLocation(input.WatchPath) is not { Archived: false } project
                 || security.OperatorKillRequested)
-                return [];
+                return null;
 
             var activation = activations.Instances(project.WorkspaceId).FirstOrDefault(candidate =>
                 candidate.Place == new TeamMemberPlace(TeamMemberPlaces.Project, project.Id) && Eligible(candidate)
                 && TeamMemberGroundsPolicy.AllowsProject(candidate, project.Id, input.Project));
-            if (activation is null) return [];
+            if (activation is null) return null;
             if (!_slots.Wait(0, ct))
             {
                 logger.LogWarning("Card steward unavailable for {Card}: one-shot capacity exhausted", input.CardKey);
-                return [];
+                return null;
             }
             try { return await CheckTeamMemberAsync(input, project, activation, ct).ConfigureAwait(false); }
             finally { _slots.Release(); }
@@ -62,16 +63,16 @@ public sealed class CardStewardCheck(
         catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
         {
             SilentCatch.Note(ex, "Card steward check cancelled by host shutdown.");
-            return [];
+            return null;
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "Card steward unavailable for {Card}", input.CardKey);
-            return [];
+            return null;
         }
     }
 
-    private async Task<IReadOnlyList<BriefCheckFinding>> CheckTeamMemberAsync(BriefCheckInput input, ProjectRecord project,
+    private async Task<BriefCheckOutcome?> CheckTeamMemberAsync(BriefCheckInput input, ProjectRecord project,
         TeamMemberActivationV1 activation, CancellationToken ct)
     {
         var scope = project.WorkspaceId;
@@ -93,8 +94,15 @@ public sealed class CardStewardCheck(
             TaskModes.Normalize(input.Mode), path => TeamMemberGroundsPolicy.PathAllowed(activation, path));
 
         var memory = (groundNotes ?? []).Select(row => row.Note).ToArray();
-        var sources = memory.Select(note => note.Id).Concat((groundDecisions ?? []).Select(row => row.Id))
-            .Concat(rules.Keys).ToHashSet(StringComparer.Ordinal);
+        StudioDecisionSource[] sources =
+        [
+            StudioDecisionSource.Capture("brief", "card", new { input.CardKey, input.Summary, input.Brief },
+                BriefCheckGate.Hash(input.Summary, input.Brief)),
+            .. (groundNotes ?? []).Select(row => StudioDecisionSource.Capture("note", row.Note.Id, row.Note, row.Revision,
+                project.Id, TeamMemberNoteView.Key(instance, row.Note.Id))),
+            .. (groundDecisions ?? []).Select(row => StudioDecisionSource.Capture("decision", row.Id, row)),
+            .. rules.Select(rule => StudioDecisionSource.Capture("rule", rule.Key, rule.Value, project: project.Id)),
+        ];
         var run = $"{CardStewardRole.Id}:{input.CardKey}:{Guid.CreateVersion7():N}";
         scheduling.RecordCardStewardRun(scope, activation, run, input.CardKey!, now,
             memory.Select(note => $"note:{project.Id}:{note.Id}")
@@ -110,12 +118,12 @@ public sealed class CardStewardCheck(
             {
                 logger.LogWarning("Card steward unavailable for {Card}: {Reason} {Detail}",
                     input.CardKey, outcome.Reason, outcome.Detail);
-                return [];
+                return null;
             }
-            if (outcome.Findings.Count == 0 || !StillCurrent(scope, activation)) return [];
+            if (outcome.Findings.Count == 0 || !StillCurrent(scope, activation)) return null;
 
             var findings = outcome.Findings.Select(finding => finding with { TeamMemberInstanceId = instance }).ToArray();
-            if (activation.State == TeamMemberStates.Active) return findings;
+            if (activation.State == TeamMemberStates.Active) return outcome with { Findings = findings };
 
             var body = string.Join("\n\n", findings.Select(finding => $"{finding.Reason}\n\n{finding.Proposal}"));
             var draft = new TeamMemberItemDraftV1(TeamMemberItemKinds.Finding,
@@ -124,7 +132,7 @@ public sealed class CardStewardCheck(
                     .Select(source => new TeamMemberEvidenceV1(source)).ToArray(),
                 3, 3, 0.7, $"{CardStewardRole.Id}:{input.CardKey}:{outcome.Hash}", Area: CardStewardRole.Area);
             outputs = [items.Upsert(scope, instance, CardStewardRole.Id, run, draft, 0, clock.GetUtcNow().UtcDateTime).Id];
-            return [];
+            return null;
         }
         finally
         {

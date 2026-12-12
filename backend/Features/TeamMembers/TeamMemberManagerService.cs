@@ -13,7 +13,7 @@ namespace AgentStudio.TeamMembers;
 public sealed record TeamMemberManagerRequest(string? ItemId = null, string? CardId = null,
     string? TargetState = null, string? Revision = null, int? TargetIndex = null,
     int? Adjustment = null, string? Reason = null, string? FromTeamMemberId = null,
-    string? ToTeamMemberId = null, int? Tokens = null);
+    string? ToTeamMemberId = null, int? Tokens = null, IReadOnlyList<DecisionCitationV1>? Citations = null);
 
 public sealed record TeamMemberManagerReceipt(string Id, string WorkspaceId, string Operation,
     string Actor, string GrantId, DateTime AtUtc, string Outcome, string? Refusal,
@@ -45,6 +45,7 @@ public sealed class TeamMemberManagerService
     private readonly AgentMessageBusStore _bus;
     private readonly TimeProvider _time;
     private readonly StudioDecisionStore _decisions;
+    private readonly TeamMemberSchedulingService? _scheduling;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         TypeInfoResolver = TeamMemberDataNames.StorageResolver,
@@ -56,13 +57,14 @@ public sealed class TeamMemberManagerService
         TaskStateMachine states,
         RunLeaseService leases,
         OperatorCoordinationStore attention, TimelineLog timeline,
-        AccessSecurityStore security, AgentMessageBusStore bus, TimeProvider time, StudioDecisionStore decisions)
+        AccessSecurityStore security, AgentMessageBusStore bus, TimeProvider time, StudioDecisionStore decisions,
+        TeamMemberSchedulingService? scheduling = null)
     {
         _root = config["TaskRepository"];
         _items = items; _activations = activations; _proposals = proposals;
         _cards = cards; _transitions = transitions; _states = states;
         _leases = leases; _attention = attention;
-        _timeline = timeline; _security = security; _bus = bus; _time = time; _decisions = decisions;
+        _timeline = timeline; _security = security; _bus = bus; _time = time; _decisions = decisions; _scheduling = scheduling;
     }
 
     public IReadOnlyList<TeamMemberManagerReceipt> List(string workspaceId)
@@ -77,7 +79,27 @@ public sealed class TeamMemberManagerService
             workspaceId, "team-member.decision.expire", "persona:" + teamMemberId + "/session:" + sessionId,
             grantId, now, "applied", null, itemId, null, null, null, null, null,
             null, null, null, null, null);
-        receipt = SaveDecision(receipt, teamMemberId);
+        var input = _items.Find(workspaceId, itemId);
+        StudioDecisionSource[] sources = input is null ? [] :
+        [
+            StudioDecisionSource.Capture("team-member-item", input.Id,
+                new { input.Id, input.DeadlineUtc, State = "open" }),
+        ];
+        if (input?.DecisionId is { } existing)
+        {
+            receipt = receipt with { DecisionId = existing };
+            var decider = new StudioDecisionDecider("team-member", receipt.Actor, "expired", now)
+                .WithSources(sources, [new(input.Id, DecisionCitationV1.Decisive, "The decision deadline elapsed.")]);
+            _decisions.Append(existing, $"item-expiry:{input.History.Count}",
+                new("item-expiry", now, StudioDecisionStatuses.Decided, "expired", "The decision deadline elapsed.", [decider]),
+                _ =>
+                {
+                    Write(workspaceId, all => all.Add(receipt));
+                    return true;
+                });
+        }
+        else
+            receipt = SaveDecision(receipt, teamMemberId, sources);
         var delegatedBy = _security.ListStandingGrants()
             .FirstOrDefault(g => g.Id == grantId)?.IssuedBy;
         _security.AppendTeamMemberAudit(receipt.Actor, "team-member.decision.expire", workspaceId,
@@ -241,6 +263,8 @@ public sealed class TeamMemberManagerService
             request.ItemId, request.CardId, null, request.TargetState, request.Revision,
             null, null, null, request.FromTeamMemberId, request.ToTeamMemberId, request.Tokens,
             Reason: request.Reason);
+        IReadOnlyList<StudioDecisionSource> sources = [];
+        IReadOnlyList<DecisionCitationV1>? citations = null;
         await _serial.WaitAsync(ct);
         try
         {
@@ -258,6 +282,18 @@ public sealed class TeamMemberManagerService
             TeamMemberManagerPolicy.RequireRole(activation.RoleId ?? activation.Descriptor.Id, operation);
             if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Length > 500)
                 throw new TeamMemberManagerRefusal("reason-required");
+            if (request.Citations is { } supplied &&
+                (supplied.Count > 40 || supplied.Any(citation => citation?.IsValid() != true)))
+                throw new TeamMemberManagerRefusal("invalid-decision-citations");
+            var run = _scheduling?.Receipts(workspaceId).FirstOrDefault(candidate =>
+                candidate.Key == principal.OccurrenceId && candidate.TeamMemberId == activation.TeamMemberId);
+            if (run?.ClaimToken is { } token)
+                sources =
+                [
+                    .. TeamMemberOccurrenceService.LoadGrounds(_root, token, run.GroundsDigest)?.DecisionReadSources ?? [],
+                    .. run.HistoryReadSources ?? [],
+                ];
+            citations = request.Citations;
             var prior = List(workspaceId);
             switch (operation)
             {
@@ -283,7 +319,7 @@ public sealed class TeamMemberManagerService
                             r.AtUtc.Date == now.Date && r.Actor.StartsWith("persona:" + teamMemberId + "/", StringComparison.Ordinal)));
                     var accepted = _proposals.Decide(workspaceId, item.Id,
                         new TeamMemberItemDecision(TeamMemberProposalLifecycle.Accepted, request.Reason), now, actor,
-                        activation.InstanceId ?? teamMemberId);
+                        activation.InstanceId ?? teamMemberId, sources, citations);
                     receipt = receipt with { PromotedTaskKey = accepted.PromotedTaskKey, DecisionId = accepted.DecisionId };
                     break;
                 }
@@ -385,7 +421,7 @@ public sealed class TeamMemberManagerService
         {
             receipt = receipt with { Outcome = "refused", Refusal = "manager-input-invalid" };
         }
-        receipt = SaveDecision(receipt, teamMemberId);
+        receipt = SaveDecision(receipt, teamMemberId, sources, citations);
         _security.AppendTeamMemberAudit(actor, "team-member.manager." + receipt.Outcome,
             workspaceId, teamMemberId, new { receipt.Id, receipt.Operation, receipt.GrantId,
                 delegatedBy = grant?.IssuedBy, receipt.Refusal, receipt.ItemId,
@@ -435,7 +471,8 @@ public sealed class TeamMemberManagerService
             throw new TeamMemberManagerRefusal("item-out-of-scope");
     }
 
-    private TeamMemberManagerReceipt SaveDecision(TeamMemberManagerReceipt receipt, string teamMemberId)
+    private TeamMemberManagerReceipt SaveDecision(TeamMemberManagerReceipt receipt, string teamMemberId,
+        IReadOnlyList<StudioDecisionSource> sources, IReadOnlyList<DecisionCitationV1>? citations = null)
     {
         bool Link(string id)
         {
@@ -483,7 +520,8 @@ public sealed class TeamMemberManagerService
             [new("applied", action), new("refused", "Refused"), new("owner-undo", "Undone by owner")], places,
             new("manager-decision", receipt.AtUtc, StudioDecisionStatuses.Decided, receipt.Outcome,
                 string.Join("\n", new[] { receipt.Reason, receipt.Refusal }.OfType<string>()),
-                [new("team-member", receipt.Actor, receipt.Outcome, receipt.AtUtc)]), Link);
+                [new StudioDecisionDecider("team-member", receipt.Actor, receipt.Outcome, receipt.AtUtc)
+                    .WithSources(sources, citations)]), Link);
         return receipt;
     }
 

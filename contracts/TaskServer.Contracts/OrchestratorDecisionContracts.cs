@@ -493,6 +493,9 @@ public sealed record OrchestratorDecisionReceiptV1(
     string? Report = null)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<DecisionCitationV1>? Citations { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DecisionId { get; init; }
 }
 

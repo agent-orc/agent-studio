@@ -102,7 +102,7 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Equal(placed.Version, active.Version);
         Assert.Equal(2, active.Definition.Members.Count);
         var placedQuality = Assert.Single(store.Instances(scope.WorkspaceId), member => member.Place?.Id == target.Id && member.RoleId == quality.RoleId);
-        Assert.Equal("Quality · Beta", placedQuality.DisplayName);
+        Assert.Equal("Quinn", placedQuality.Name);
         var notes = (await owner.GetFromJsonAsync<TeamMemberNoteView[]>($"{teamMembers}/instances/{placedQuality.InstanceId}/notes"))!;
         Assert.Equal(preference.Text, Assert.Single(notes).Note.Text);
         Assert.Empty(await Post<TeamTemplateChange[]>(catalog + "/compare",

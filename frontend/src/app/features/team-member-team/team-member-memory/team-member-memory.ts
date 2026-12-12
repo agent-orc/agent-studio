@@ -1,3 +1,4 @@
+import { SourceCitationsComponent } from '../../decision-records/source-citations/source-citations.component';
 import { DatePipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe } from '@angular/common';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, TemplateRef, effect, inject, input, output, signal } from '@angular/core';
@@ -5,6 +6,7 @@ import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/comp
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { DecisionSummaryComponent } from '../../decision-records/decision-summary/decision-summary.component';
 import type { DecisionRecord } from '../../decision-records/decision-record';
+import type { TeamMemberNameEvent } from '../team-member-team-view/team-member-team.model';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 
 interface TeamMemberDecision {
@@ -42,7 +44,7 @@ interface LogEntry {
   };
 }
 
-interface LogPage { entries: LogEntry[]; nextBefore: number | null }
+interface LogPage { entries: LogEntry[]; nextBefore: number | null; nameHistory?: TeamMemberNameEvent[] }
 
 interface TeamMemberNote {
   id: string;
@@ -58,6 +60,8 @@ interface NoteRow {
   note: TeamMemberNote;
   revision: string;
   useCount: number;
+  citationKey?: string;
+  citationProject?: string | null;
   lastUsedAtUtc: string | null;
 }
 
@@ -65,7 +69,7 @@ type NoteEdit = Pick<TeamMemberNote, 'kind' | 'source' | 'text'> & { expires: st
 
 @Component({
   selector: 'app-team-member-memory',
-  imports: [DatePipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe, LoadingSurfaceComponent, StatusIndicatorComponent, PendingButtonDirective, DecisionSummaryComponent],
+  imports: [SourceCitationsComponent, DatePipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe, LoadingSurfaceComponent, StatusIndicatorComponent, PendingButtonDirective, DecisionSummaryComponent],
   templateUrl: './team-member-memory.html',
   styleUrl: './team-member-memory.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

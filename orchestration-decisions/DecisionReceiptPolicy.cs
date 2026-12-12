@@ -15,7 +15,10 @@ public sealed record DecisionModelResponse(
     string? Prediction,
     string? Uncertainty,
     string? Assessment = null,
-    string? Report = null);
+    string? Report = null)
+{
+    public IReadOnlyList<DecisionCitationV1>? Citations { get; init; }
+}
 
 /// <summary>What the engine observed for one shadow decision occurrence.</summary>
 public sealed record DecisionReceiptFacts(
@@ -38,8 +41,8 @@ public sealed record DecisionReceiptFacts(
 public static class DecisionReceiptPolicy
 {
     public const string SchemaVersion = "orchestrator-decision-receipt.v1";
-    public const string PromptVersion = "od-s1.step-transition.v1";
-    public const string HostPromptVersion = "od-s6.host-occurrence.v1";
+    public const string PromptVersion = "od-s1.step-transition.v2";
+    public const string HostPromptVersion = "od-s6.host-occurrence.v2";
     public const string ShadowMode = "shadow";
     public const string ActiveMode = "active";
     public const string ShadowDispatch = "not-dispatched:shadow";
@@ -57,7 +60,7 @@ public static class DecisionReceiptPolicy
 
     public static string EvidenceRef(string receiptId) => ReceiptRoute + receiptId;
 
-    /// <summary>The card prompt stays byte-identical; a host occurrence has its own versioned prompt.</summary>
+    /// <summary>Card and host occurrences have separately versioned prompts.</summary>
     public static string PromptVersionFor(DecisionGroundsV1 grounds)
         => grounds.Scope.Kind == "card" ? PromptVersion : HostPromptVersion;
 
@@ -80,6 +83,7 @@ public static class DecisionReceiptPolicy
              "confidence":<0..1>,
              "reasoning":"<at most 120 words>",
              "citedFacts":["<fact id>"],
+             "citations":[{"ref":"<fact id>","weight":"cited|decisive","quote":"<short excerpt>"}],
              "prediction":"<expected next receipt, chance of completion, incremental spend and time>",
              "uncertainty":"<missing evidence or none>"}
 
@@ -102,6 +106,7 @@ public static class DecisionReceiptPolicy
              "confidence":<0..1>,
              "reasoning":"<at most 120 words>",
              "citedFacts":["<fact id>"],
+             "citations":[{"ref":"<fact id>","weight":"cited|decisive","quote":"<short excerpt>"}],
              "prediction":"<expected next receipt, chance of completion, incremental spend and time>",
              "uncertainty":"<missing evidence or none>",
              "assessment":"<periodic assessment>",
@@ -163,7 +168,9 @@ public static class DecisionReceiptPolicy
                 ? facts.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String)
                     .Select(item => item.GetString()!).Where(factIds.Contains).Distinct().ToArray()
                 : [];
-            if (cited.Length == 0)
+            if (!DecisionCitationV1.TryRead(root, out var citations))
+                return Invalid("invalid-citations", Rejected(chosen, "invalid-citations"));
+            if (cited.Length == 0 && citations?.Any(citation => factIds.Contains(citation.Ref)) != true)
                 return Invalid("insufficient-evidence", Rejected(chosen, "insufficient-evidence"));
             var considered = root.TryGetProperty("alternatives", out var alternatives)
                 && alternatives.ValueKind == JsonValueKind.Array
@@ -175,7 +182,10 @@ public static class DecisionReceiptPolicy
             return new(true, null, chosen.Select(choice => choice with { Outcome = ShadowDispatch }).ToArray(),
                 considered, confidence, Bound(reasoning, MaxReasoningChars), cited,
                 Bound(Text(root, "prediction"), 1_000), Bound(Text(root, "uncertainty"), 1_000),
-                Bound(Text(root, "assessment"), 1_000), Bound(Text(root, "report"), 600));
+                Bound(Text(root, "assessment"), 1_000), Bound(Text(root, "report"), 600))
+            {
+                Citations = citations,
+            };
         }
     }
 
@@ -268,7 +278,10 @@ public static class DecisionReceiptPolicy
             result?.StartedAt ?? grounds.Trigger.ObservedAt,
             result?.EndedAt ?? grounds.Trigger.ObservedAt,
             grounds,
-            Bound(result?.ResponseText, MaxResponseChars), response?.Assessment, response?.Report);
+            Bound(result?.ResponseText, MaxResponseChars), response?.Assessment, response?.Report)
+        {
+            Citations = response?.Citations,
+        };
     }
 
     private static IReadOnlyList<DecisionChoiceV1> Rejected(IReadOnlyList<DecisionChoiceV1> chosen, string reason)

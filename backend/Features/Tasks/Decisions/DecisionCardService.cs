@@ -86,6 +86,12 @@ public sealed class DecisionCardService
                 ? new(DecisionCardStatus.Conflict, Errors: errors, Message: errors[0].Message)
                 : new(DecisionCardStatus.InvalidRequest, Errors: errors);
 
+        if (req?.ReadSources is { } sources && (sources.Count > 40 || sources.Any(source => source is null
+            || source.Kind is not ("document" or "rule" or "note" or "other")
+            || string.IsNullOrWhiteSpace(source.Ref) || source.Ref.Length > 500
+            || string.IsNullOrWhiteSpace(source.Revision) || source.Revision.Length > 200 || source.TokenCount < 0)))
+            return new(DecisionCardStatus.InvalidRequest, Message: "Each source needs a kind, reference and revision.");
+
         var now = DateTime.UtcNow;
         var optionId = card.Decision.Options.First(option =>
             string.Equals(option.Id.Trim(), req.OptionId!.Trim(), StringComparison.OrdinalIgnoreCase)).Id.Trim();
@@ -100,6 +106,9 @@ public sealed class DecisionCardService
         var key = card.Key ?? card.Id;
         decided = decided with { RecordPath = $"{WikiProducerTargets.DecisionsFolder}/{key}.md" };
         var decider = new StudioDecisionDecider(DeciderKind(actorRole, actor), actor, optionId, now);
+        if (req.ReadSources is { } readSources)
+            decider = decider.WithSources(readSources.Select(source => new StudioDecisionSource(source.Kind, source.Ref,
+                source.Revision, source.TokenCount, source.Kind is "document" or "rule" ? card.ProjectName : null)).ToArray());
         var step = new StudioDecisionStep("choice-recorded", now, StudioDecisionStatuses.Decided,
             optionId, entry.Rationale, [decider]);
         var operation = $"card:{card.TaskKey}:{card.Decision.History.Count}";

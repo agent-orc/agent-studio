@@ -72,6 +72,30 @@ Example project team for `ws-default` and `PROJ-001`. The example assumes that t
 }
 ```
 
+## Naming strategy
+
+An optional `namingStrategy` selects how Studio names new team members placed
+at this team. A missing or null value uses the
+[installation default](studio-data-repository.md#installation-settings).
+Project and workspace placements each read their own team file. The
+installation team uses the installation default.
+
+| Value | Selection rule |
+|---|---|
+| `"V1"` | Short Agent role and place, such as `Quality · AGT`, then `Quality 2 · AGT` and onward. |
+| `"V2"` | Neutral international given names, starting with Quinn. |
+| `"V3"` | Neutral given names beginning with the Agent role's initial. |
+| `{"kind":"V4","theme":"stars"}` | One of `stars`, `rivers` or `minerals`. |
+| `{"kind":"V5","names":["Cypress","Kestrel"],"order":"in-order"}` | The team's list. Omit `order` for list order, or use `"random"` to select among unused entries. |
+
+V1 through V3 also accept an object with a `kind` field. V5 names must each
+have 1 to 200 characters and be distinct without regard to case. V3, V4 and V5
+fall back to V2 after their preferred pool is exhausted. Once every V2 name
+has been used, Studio looks for the first available name with a numeric suffix
+starting at 2. Current and old names of retired members stay reserved. The
+[instance routes](../domains/tasks.md#team-member-catalogue-and-workspace-activation-pt-1)
+describe rename, alias and search behavior.
+
 ## Validation and versions
 
 The repository checks the shape, each of the two hierarchy graphs for cycles, and each member for at most one reports-to destination. A dispute decider must differ from the member whose dispute they decide and from anyone giving a second opinion for that member. The repository checks a workspace team update or deletion against the project links that depend on it. Error messages name the affected members.
@@ -158,7 +182,8 @@ publication. Roles that require a separate activation preview, such as Steering,
 require that flow and cannot be created by catalog placement.
 
 Placement creates new instances using the role's current revision and the
-normal activation settings, allowances, hard limits and naming rule. The
+normal activation settings, allowances, hard limits and the destination’s
+[effective naming strategy](#naming-strategy). The
 destination must have no published team. One fresh Owner activation step-up
 authorizes the batch. The Studio writes the first team file, its origin and
 copied preferences in one data commit. The resulting team version uses the

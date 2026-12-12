@@ -205,7 +205,9 @@ test('the owner checks and publishes a project team and sees both members of a h
   await surface.getByRole('button', { name: 'Add team member' }).click();
   await surface.getByLabel('Agent role').selectOption('documentation-editor');
   await surface.getByRole('button', { name: 'Activate and add' }).click();
-  await expect(surface.getByTestId('team-member-inspector').getByRole('heading', { name: 'Documentation editor' })).toBeVisible();
+  const inspector = surface.getByTestId('team-member-inspector');
+  await expect(inspector.getByRole('heading', { name: 'Quinn', exact: true })).toBeVisible();
+  await expect(inspector.getByText('Documentation editor', { exact: true })).toBeVisible();
   // Remove the demonstration-only workspace role from the project draft before placing it elsewhere.
   await surface.getByRole('button', { name: 'Team', exact: true }).click();
   await page.getByRole('button', { name: 'Edit Demo App team', exact: true }).click();
@@ -222,7 +224,7 @@ test('the owner checks and publishes a project team and sees both members of a h
   await surface.getByRole('button', { name: 'Load draft' }).click();
   await expect(surface.getByText('Loaded Delivery team · v3 as a draft.')).toBeVisible();
   await expect(surface.getByTestId('active-team-version')).toHaveText('No active version');
-  await expect(surface.getByRole('heading', { name: 'Cost controller · Demo Platform' })).toBeVisible();
+  await expect(inspector.getByRole('heading', { name: 'Quinn', exact: true })).toBeVisible();
   expect((await json<TeamEditorState>(await page.request.post(destinationRoute + '/load', { headers }))).members
     .filter(member => member.place?.id === destination.id)).toHaveLength(0);
 
@@ -248,8 +250,10 @@ test('the owner checks and publishes a project team and sees both members of a h
   const placed = await json<TeamEditorState>(await page.request.post(destinationRoute + '/load', { headers }));
   expect(placed.version).toMatch(/^[a-f0-9]{40}$/);
   expect(placed.definition.members).toHaveLength(2);
-  expect(placed.members.filter(member => placed.definition.members.includes(member.id)).map(member => member.name).sort())
-    .toEqual(['Cost controller · Demo Platform', 'Documentation editor · Demo Platform']);
+  const placedMembers = placed.definition.members.map(id => placed.members.find(member => member.id === id));
+  expect(placedMembers.map(member => [member?.roleId, member?.name])).toEqual([
+    ['cost-controller', 'Quinn'], ['documentation-editor', 'Avery'],
+  ]);
   await expect(catalog.getByRole('button', { name: 'Demo Platform', exact: true })).toBeVisible();
   await catalog.getByLabel('Compare with').selectOption({ label: 'Demo Platform' });
   await catalog.getByRole('button', { name: 'Compare', exact: true }).click();

@@ -387,11 +387,13 @@ public static class TeamMemberEndpoints
             return owner;
         }
 
-        group.MapGet("", (HttpContext context, AccessSecurityStore security, TeamMemberActivationStore store) =>
+        group.MapGet("", (string? q, HttpContext context, AccessSecurityStore security, TeamMemberActivationStore store) =>
             AccessSecurityEndpoints.Execute(() =>
             {
                 if (installation) Owner(context, security);
-                return Results.Ok(store.Instances(Team(context)));
+                var instances = store.Instances(Team(context));
+                return Results.Ok(string.IsNullOrWhiteSpace(q) ? instances
+                    : instances.Where(member => TeamMemberActivationStore.MatchesName(member, q.Trim())).ToArray());
             })).RequirePermission(installation ? IamPermissions.WorkspaceAdminister : IamPermissions.WorkspaceRead);
 
         group.MapGet("/{instanceId}", (string instanceId, HttpContext context, AccessSecurityStore security,
@@ -446,8 +448,8 @@ public static class TeamMemberEndpoints
                 {
                     var owner = Owner(context, security);
                     var team = Team(context);
-                    store.RequireInstance(team, instanceId);
-                    return Results.Ok(change(store, team, instanceId, request ?? new(), owner));
+                    var member = store.RequireInstance(team, instanceId);
+                    return Results.Ok(change(store, team, member.InstanceId!, request ?? new(), owner));
                 })).RequirePermission(IamPermissions.WorkspaceAdminister);
         }
 
