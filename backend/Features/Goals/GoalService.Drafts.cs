@@ -20,7 +20,7 @@ public sealed partial class GoalService
         {
             if (context.Project is not { Archived: false } project || project.WorkspaceId != workspaceId
                 || teamMember.InstanceId is not { } instance || teamMember.Handle is not { } handle
-                || teamMember.State != TeamMemberStates.Active || !teamMember.Operations.Contains(OperatorOperationIds.GoalDraft)
+                || !TeamMemberGoals.CanDraft(teamMember)
                 || teamMember.Place is { Kind: TeamMemberPlaces.Project } place && place.Id != project.Id
                 || !TeamMemberGroundsPolicy.AllowsProject(teamMember, project.Id, project.DisplayName)
                 || !TeamMemberGroundsPolicy.PathAllowed(teamMember, Folder + "/"))

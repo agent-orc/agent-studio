@@ -17,3 +17,15 @@
     <li><strong>{{ item.title }}</strong>@if (item.body) { <p>{{ item.body }}</p> }</li>
   }</ul>
 }
+@if (value.wouldHaveDone?.length) {
+  <h4>Would have done</h4>
+  <ul class="team-report-items">
+    @for (effect of value.wouldHaveDone; track $index) { <li>{{ effect.description }}</li> }
+  </ul>
+}
+@if (value.shadowNotes?.length) {
+  <h4>Shadow notes</h4>
+  <ul class="team-report-items">
+    @for (note of value.shadowNotes; track $index) { <li>{{ note }}</li> }
+  </ul>
+}

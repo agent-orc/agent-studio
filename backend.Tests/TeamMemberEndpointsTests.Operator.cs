@@ -37,7 +37,7 @@ public sealed partial class TeamMemberEndpointsTests
         var choices = await client.GetFromJsonAsync<WorkspaceListItem[]>("/api/workspaces");
         Assert.Equal(workspace.Id, Assert.Single(choices!, row => row.IsDefault).Id);
         var list = await client.GetFromJsonAsync<TeamMemberListResponse>(path);
-        Assert.Equal(22, list!.TeamMembers.Count);
+        Assert.Equal(services.GetRequiredService<TeamMemberCatalogue>().Entries.Count, list!.TeamMembers.Count);
         Assert.Null(Assert.Single(list.TeamMembers, row => row.Id == role).Activation);
         Assert.Empty((await client.GetFromJsonAsync<TeamMemberReportRecordV1[]>($"{path}/reports"))!);
         using (var original = await client.PostAsJsonAsync($"{path}/{role}/activate", new { }))

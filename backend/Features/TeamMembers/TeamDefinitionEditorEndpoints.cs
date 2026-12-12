@@ -47,7 +47,41 @@ internal static class TeamDefinitionEditorEndpoints
         group.MapPost("/templates/publish", (HttpContext context, JsonElement request, TeamTemplateCatalog catalog) =>
             Execute(context, scope, (team, owner) => Publication(catalog.Publish(team, Read<TeamTemplateDraft>(request), owner))));
 
+        var hiring = group.MapGroup("/hiring");
+        hiring.MapPost("/brief", (HttpContext context, PeoplePartner partner) =>
+            Execute(context, scope, (team, owner) => Results.Ok(partner.Brief(team, owner.User))));
+        hiring.MapPost("/shortlist", (HttpContext context, HiringAnswers answers, PeoplePartner partner) =>
+            Execute(context, scope, (team, owner) => Results.Ok(partner.Shortlist(team, answers, owner.User))));
+        hiring.MapPost("/trial/quote", (HttpContext context, HiringSelection selection, TeamHiring service, HiringTrials trials) =>
+            Execute(context, scope, (team, _) =>
+            {
+                var (list, candidate) = service.Select(team, selection);
+                return Results.Ok(trials.Quote(list, candidate));
+            }));
+        hiring.MapPost("/trial", async (HttpContext context, HiringTrialConfirmation request, TeamHiring service, HiringTrials trials) =>
+        {
+            Task<HiringTrial>? run = null;
+            var refused = Execute(context, scope, (team, _) =>
+            {
+                var (list, candidate) = service.Select(team, new(request.Id, request.Candidate));
+                // RunAsync captures synchronous operation failures in its task. The result is handled below.
+                run = trials.RunAsync(team, list, candidate, request.EstimatedUsd);
+                return Results.Empty;
+            });
+            if (run is null) return refused;
+            try { return Results.Ok(await run); }
+            catch (SecurityOperationException error)
+            {
+                return AccessSecurityEndpoints.Execute(() => throw error);
+            }
+        });
+        hiring.MapPost("/hire", (HttpContext context, HiringSelection selection, TeamHiring service) =>
+            Execute(context, scope, (team, owner) => Results.Ok(service.Hire(team, selection, owner))));
+        hiring.MapPost("/review", (HttpContext context, HiringReview review, TeamHiring service) =>
+            Execute(context, scope, (team, owner) => Results.Ok(service.Review(team, review, owner))));
     }
+
+    internal sealed record HiringTrialConfirmation(string Id, string Candidate, decimal EstimatedUsd);
 
     internal static T Read<T>(JsonElement request) where T : class =>
         request.Deserialize<T>(TeamDefinition.Json) ?? throw new JsonException("A request is required.");

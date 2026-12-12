@@ -231,7 +231,7 @@ public sealed class TeamMemberSweepCoordinator
                 var modelReady = scopedHosts.Length == 0 || route.ShouldLaunch
                     || idleHosts.Length < scopedHosts.Length && Select(scopedHosts).Result.ShouldLaunch;
                 return new TeamMemberAdmissionFacts(status, quota.MeterComplete, idle,
-                    (!fleet || !_security.OperatorKillRequested) &&
+                    (!fleet || !_security.OperatorKillRequested) && activation.Hiring is not { Onboarded: false } &&
                         _security.HasLiveTeamMemberGrant(workspaceId, activation.InstanceId ?? activation.TeamMemberId),
                     modelReady, !fleet || now.DayOfWeek == DayOfWeek.Sunday && modelReady);
             }, zone, retryWaitingOnly);
@@ -244,7 +244,9 @@ public sealed class TeamMemberSweepCoordinator
         {
             Consumer = SelectionConsumers.TeamMember,
             Project = project,
-            Pins = new SelectionPins(null, null, activation.Descriptor.Model.Thinking),
+            Pins = activation.Hiring is { } hire
+                ? new SelectionPins("codex", hire.Model, hire.Level, SelectionPinMode.Hard)
+                : new SelectionPins(null, null, activation.Descriptor.Model.Thinking),
         }, "team-member-occurrence", HostAccepts: accepts, Preview: true,
             TeamMemberCategory: activation.Settings.Attributes?.ModelCategory ?? activation.Descriptor.Model.CapabilityClass));
 

@@ -53,7 +53,8 @@ public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards,
         IReadOnlyList<ProjectRecord> projects) => goals.DraftDecisions(teamMember, projects);
 
     internal static bool CanDraft(TeamMemberActivationV1 activation) =>
-        activation.State == TeamMemberStates.Active && activation.Operations.Contains(OperatorOperationIds.GoalDraft);
+        activation.State == TeamMemberStates.Active && activation.Operations.Contains(OperatorOperationIds.GoalDraft) ||
+        activation.State == TeamMemberStates.Shadow && TeamMemberActivationStore.IsHiringShadow(activation);
 
     internal string PublishDraft(TeamMemberActivationV1 activation, string workspace, string occurrence, GoalDraftRequest draft)
     {

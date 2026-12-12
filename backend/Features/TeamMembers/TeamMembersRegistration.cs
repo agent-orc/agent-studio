@@ -29,6 +29,14 @@ internal static class TeamMembersRegistration
         registrations.AddSingleton<IStudioDataValidator, TeamDefinitionValidator>();
         registrations.AddSingleton<TeamDefinitionReader>();
         registrations.AddSingleton<TeamDefinitionEditor>();
+        registrations.AddSingleton<HiringStore>();
+        registrations.AddSingleton<PeoplePartner>();
+        registrations.AddSingleton<HiringTrials>();
+        registrations.AddSingleton<TeamHiring>();
+        registrations.AddHttpClient(HiringTrials.ClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        if (!publicDemoExecutionProfile)
+            registrationOrder.Add(1436, () => registrations.AddHostedService<PeoplePartnerWorker>());
         registrations.AddSingleton<IStudioDataValidator, TeamTemplateValidator>();
         registrations.AddSingleton<TeamTemplateCatalog>();
         registrations.AddSingleton(sp => new TeamMemberNotesService(sp.GetRequiredService<GitService>(),

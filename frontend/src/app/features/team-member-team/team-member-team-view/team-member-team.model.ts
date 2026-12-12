@@ -74,6 +74,7 @@ export interface TeamMemberItem { id: string; teamMemberId: string; instanceId?:
 export interface TeamMemberReport { id: string; teamMemberId: string; instanceId?: string; publishedAtUtc: string; state: string;
   status?: DepartmentStatus; statusReason?: string; figures?: TeamMemberFigure[];
   goalReports?: { projectId: string; key: string; state: string; trend: string }[];
+  wouldHaveDone?: { kind: string; description: string }[]; shadowNotes?: string[];
   template: string; reason: string; openItems: { itemId: string; title: string; importance: number; body?: string | null }[];
   sourcesRead: string[]; sourcesMissing: string[]; tokensUsed: number; sessionsUsed?: number }
 export interface SteeringActivationPreview {

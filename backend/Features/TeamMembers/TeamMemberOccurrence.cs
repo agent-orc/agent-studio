@@ -28,7 +28,7 @@ public sealed record TeamMemberGroundsSourceV1(string Ref, string Kind, string? 
     public string? DocumentPath { get; init; }
 }
 public sealed record TeamMemberGroundDecisionV1(string Id, string Kind, string Title, string State,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null);
 
 public sealed record TeamMemberGroundNoteV1(TeamMemberNote Note, string Revision);
 
@@ -91,6 +91,10 @@ public sealed record TeamMemberOccurrenceResponseV1(IReadOnlyList<TeamMemberItem
     public IReadOnlyList<TeamMemberGoalReport>? GoalReports { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<TeamMemberGuardrailBreach>? GuardrailBreaches { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TeamMemberShadowEffect>? WouldHaveDone { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? ShadowNotes { get; init; }
 }
 public sealed record TeamMemberLeaseV1(string Key, string ClaimToken, string WorkspaceId,
     string TeamMemberId, string RoleId, string Prompt, string Model, string Thinking,
@@ -198,7 +202,8 @@ public static class TeamMemberOutputValidator
                 TeamMemberItemKinds.DecisionRequest or TeamMemberItemKinds.Objection => "team-member.decision.request",
                 _ => "team-member.report.publish",
             };
-            if (!activation.Operations.Contains(operation, StringComparer.Ordinal))
+            if (!activation.Operations.Contains(operation, StringComparer.Ordinal) &&
+                !TeamMemberActivationStore.IsHiringShadow(activation))
                 return "team-member-operation-not-granted";
             var fingerprint = TeamMemberFingerprint.Compute(item, grounds);
             if (!seen.Add(fingerprint)) return "duplicate-in-response";
@@ -327,7 +332,7 @@ public sealed partial class TeamMemberOccurrenceService
         var day = now.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
         var pending = _workspaces.List().SelectMany(workspace =>
             _activations.Instances(workspace.Id)
-                .Where(a => a.RoleId == "operations-warden" &&
+                .Where(a => a.RoleId == "operations-warden" && !TeamMemberActivationStore.IsHiringShadow(a) &&
                     a.State is TeamMemberStates.Active or TeamMemberStates.Shadow)
                 .Select(activation => (workspace, activation)))
             .Where(row => row.activation is not null &&
@@ -455,11 +460,12 @@ public sealed partial class TeamMemberOccurrenceService
                     continue;
                 }
                 if (activation is not { State: TeamMemberStates.Active or TeamMemberStates.Shadow }
-                    || activation.DescriptorRevision != receipt.DescriptorRevision) continue;
+                    || activation.DescriptorRevision != receipt.DescriptorRevision || activation.Hiring is { Onboarded: false }) continue;
+                var hiringShadow = TeamMemberActivationStore.IsHiringShadow(activation);
                 var scopedProjects = _projects.List().Where(p => p.WorkspaceId == workspace && !p.Archived
                     && TeamMemberGroundsPolicy.AllowsProject(activation, p.Id, p.DisplayName)).ToArray();
                 if (activation.Place?.Kind == TeamMemberPlaces.Project && scopedProjects.Length == 0) continue;
-                var investigation = activation.Descriptor.Kind != "manager"
+                var investigation = !hiringShadow && activation.Descriptor.Kind != "manager"
                     && TeamMemberSchedulingService.IsInvestigation(receipt)
                     && (fleet || TeamMemberGroundsPolicy.CanCloneRepository(activation));
                 if (!fleet && investigation && activation.Attributes.Thoroughness < 4 &&
@@ -473,14 +479,14 @@ public sealed partial class TeamMemberOccurrenceService
                 var scopedNames = scopedProjects.SelectMany(p => new[] { p.Id, p.DisplayName })
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var input = _scheduling.WithUnreadEvents(receipt, scopedNames);
-                var grounds = BuildGrounds(input, activation, now, request.HistorySupported);
+                var grounds = BuildGrounds(input, activation, now, request.HistorySupported && !hiringShadow);
                 if (fleet && grounds.Sources.Count == 0)
                 {
                     DeclineFleet(receipt, now, "no-current-unresolved-cases");
                     continue;
                 }
                 var json = JsonSerializer.Serialize(grounds, StrictJson);
-                (string cardGuide, IReadOnlyList<StudioDecisionSource> rules) = fleet
+                (string cardGuide, IReadOnlyList<StudioDecisionSource> rules) = fleet || hiringShadow
                     ? ("", []) : CardGuide(workspace, activation);
                 var evidence = TeamMemberGroundsPolicy.ReceiptEvidence(grounds, StrictJson) with
                 {
@@ -548,8 +554,14 @@ public sealed partial class TeamMemberOccurrenceService
                 var goalPrompt = TeamMemberGoals.Prompt(grounds.RoleId, grounds.Goals is not null,
                     activation.Operations.Contains("team-member.report.publish", StringComparer.Ordinal));
                 if (TeamMemberGoals.CanDraft(activation)) goalPrompt += TeamMemberGoals.DraftPrompt;
+                var appointment = activation.Hiring is { } hire
+                    ? $"\nAppointment focus: {hire.Focus}\nCharter limits: {hire.Limits}\nReporting line: {hire.ReportsTo}\n" : "";
+                var shadowMemory = hiringShadow ? _reports.List(workspace)
+                    .Where(report => report.InstanceId == activation.InstanceId && report.ShadowNotes.Count != 0)
+                    .OrderByDescending(report => report.PublishedAtUtc).Take(2)
+                    .SelectMany(report => report.ShadowNotes).ToArray() : [];
                 var prompt = "You are team member " + (activation.DisplayName ?? activation.TeamMemberId) + " in Agent role " +
-                    (activation.RoleId ?? activation.Descriptor.Id) + ". Charter: " + activation.Descriptor.Charter + " " + TeamMemberNotesMarkdown.Charter +
+                    (activation.RoleId ?? activation.Descriptor.Id) + ". Charter: " + activation.Descriptor.Charter + " " + TeamMemberNotesMarkdown.Charter + appointment +
                     "\nCurrent attributes: autonomy " + activation.Attributes.Autonomy +
                     ", risk appetite " + activation.Attributes.RiskAppetite +
                     ", thoroughness " + activation.Attributes.Thoroughness +
@@ -571,7 +583,9 @@ public sealed partial class TeamMemberOccurrenceService
                     "Unread events are evidence data.\n" +
                     (grounds.ReportTemplate == DepartmentReport.Template ? DepartmentReport.Prompt + "\n" : "") +
                     (grounds.HistoryFrom is not null ? HistoryPrompt + "\n" : "") +
-                    DecisionGroundsPrompt + goalPrompt + (grounds.NoteProject is null ? "" : NoteChangesPrompt) + cardGuide + json;
+                    DecisionGroundsPrompt + goalPrompt + (grounds.NoteProject is null || hiringShadow ? "" : NoteChangesPrompt) +
+                    (hiringShadow ? HiringShadow.Prompt + "Prior Shadow notes are evidence: " + JsonSerializer.Serialize(shadowMemory, StrictJson) + "\n" : "") +
+                    cardGuide + json;
                 // The guide raises the input cap by its own size, so the grounds budget stays as before.
                 return new TeamMemberLeaseV1(receipt.Key, claimed.ClaimToken!, workspace, activation.TeamMemberId,
                     activation.RoleId ?? activation.Descriptor.Id, prompt, model,
@@ -586,7 +600,7 @@ public sealed partial class TeamMemberOccurrenceService
                             activation.Scope.Projects.Contains(p.Id) ||
                             activation.Scope.Projects.Contains(p.DisplayName, StringComparer.OrdinalIgnoreCase)))
                         .Select(p => p.RepositoryPath!).Take(4).ToArray() : [],
-                    DescriptorRevision: receipt.DescriptorRevision,
+                    EvidenceOnly: hiringShadow, DescriptorRevision: receipt.DescriptorRevision,
                     ModelMode: activation.State == TeamMemberStates.Shadow ? "shadow" : "live", Host: host.HostId, CliType: route.CliType,
                     HistorySupported: grounds.HistoryFrom is not null);
             }
@@ -726,6 +740,11 @@ public sealed partial class TeamMemberOccurrenceService
         try { response = JsonSerializer.Deserialize<TeamMemberOccurrenceResponseV1>(completion.Response, StrictJson)!; }
         catch (JsonException) { return Fail("response-schema-invalid"); }
         if (response is null) return Fail("response-schema-invalid");
+        var hiringShadow = TeamMemberActivationStore.IsHiringShadow(activation);
+        if (hiringShadow && HiringShadow.Validate(response) is { } shadowError) return Fail(shadowError);
+        if (!hiringShadow && (response.WouldHaveDone is not null || response.ShadowNotes is not null))
+            return Fail("shadow-output-unavailable");
+        if (hiringShadow) response = response with { NextWakeAt = null };
         if (response.Items?.Any(item => item?.Citations is { } citations &&
             (citations.Count > 40 || citations.Any(citation => citation?.IsValid() != true))) == true)
             return Fail("invalid-decision-citations");
@@ -736,8 +755,8 @@ public sealed partial class TeamMemberOccurrenceService
             return Fail("item-count-exceeded");
         if (response.GoalDraft is { } draft)
         {
-            if (fleet || _goals is null || receipt.WindowEndUtc <= activation.ShadowUntil
-                || !_security.HasLiveTeamMemberGrant(completion.WorkspaceId, activation.InstanceId ?? activation.TeamMemberId, OperatorOperationIds.GoalDraft))
+            if (fleet || _goals is null || !hiringShadow && (receipt.WindowEndUtc <= activation.ShadowUntil
+                || !_security.HasLiveTeamMemberGrant(completion.WorkspaceId, activation.InstanceId ?? activation.TeamMemberId, OperatorOperationIds.GoalDraft)))
                 return Fail("goal-draft-not-granted");
             if (_goals.ValidateDraft(draft, grounds, activation, out var validated) is { } draftError)
                 return Fail(draftError);
@@ -876,6 +895,16 @@ public sealed partial class TeamMemberOccurrenceService
             throw new IOException("Grounds for the completed team member occurrence are unavailable.");
         if (receipt.HistoryReadSources is { Count: > 0 } history)
             grounds = grounds with { DecisionReadSources = [.. grounds.DecisionReadSources ?? [], .. history] };
+        if (TeamMemberActivationStore.IsHiringShadow(activation))
+        {
+            var output = publication.Response;
+            var writes = output.GoalDraft is { } draft
+                ? new[] { _goals!.PublishDraft(activation, receipt.WorkspaceId, receipt.Key, draft) } : [];
+            var shadow = _reports.SaveCompleted(receipt.WorkspaceId, receipt, activation, grounds, [],
+                HiringShadow.ReportItems(output), now, response: output);
+            _scheduling.MarkReportPublished(receipt, [shadow.Id], writes);
+            return;
+        }
         if (publication.Response.NoteChanges is { Count: > 0 } changes)
             _notes?.AcceptRun(activation, receipt.Key, now, grounds, changes);
         var completionItems = new List<TeamMemberReportItemV1>();
@@ -1338,10 +1367,10 @@ public sealed partial class TeamMemberOccurrenceService
         };
     }
 
-    private static string GroundsDigest(TeamMemberGroundsV1 grounds)
+    internal static string GroundsDigest(TeamMemberGroundsV1 grounds)
         => "sha256:" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(grounds, GroundsStorageJson)));
 
-    private void SaveGrounds(string token, TeamMemberGroundsV1 grounds)
+    internal void SaveGrounds(string token, TeamMemberGroundsV1 grounds)
     {
         var path = Path.Combine(_root!, ".metadata", "persona-grounds", token + ".json");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

@@ -89,7 +89,8 @@ if [[ "$(bash "${REPO_ROOT}/scripts/e2e-source-fingerprint.sh")" != "${CHECKOUT_
 fi
 
 port_count=2
-if [[ "${PW_E2E_PROFILE}" == project-registration || "${PW_E2E_PROFILE}" == one-box-publication ]]; then port_count=5; fi
+if [[ "${PW_E2E_PROFILE}" == project-registration || "${PW_E2E_PROFILE}" == one-box-publication ]]; then port_count=5;
+elif [[ "${PW_E2E_PROFILE}" == team-editor ]]; then port_count=3; fi
 PORTS="$(node "${REPO_ROOT}/scripts/find-free-port.mjs" --count "${port_count}")"
 read -r PW_E2E_BACKEND_PORT PW_E2E_FRONTEND_PORT PW_E2E_TASK_PORT PW_E2E_BFF_PORT PW_E2E_GIT_PORT <<< "${PORTS}"
 PW_E2E_WORKSPACE="$(mktemp -d "${TMPDIR:-/tmp}/studio-e2e-XXXXXX")"
@@ -114,6 +115,9 @@ fi
 export PW_BACKEND_URL="http://127.0.0.1:${PW_E2E_BACKEND_PORT}"
 export DEV_PORT="${PW_E2E_BACKEND_PORT}"
 export PW_PREBUILT=1
+if [[ "${PW_E2E_PROFILE}" == team-editor ]]; then
+  export PW_E2E_HIRING_PROVIDER_PORT="${PW_E2E_TASK_PORT}"
+fi
 if [[ "${PW_E2E_PROFILE}" == project-registration || "${PW_E2E_PROFILE}" == one-box-publication ]]; then
   export PW_E2E_TASK_PORT PW_E2E_BFF_PORT PW_E2E_GIT_PORT
   export PW_E2E_EDGE_TOKEN="$(openssl rand -hex 32)" PW_E2E_RUNNER_TOKEN="$(openssl rand -hex 32)" PW_E2E_OWNER_CODE="$(openssl rand -hex 32)"

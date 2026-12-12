@@ -73,7 +73,7 @@ export interface TeamEditorMember {
   grantable: string[];
 }
 
-export interface TeamEditorRole { id: string; title: string; revision: string; availableSlots: number }
+interface TeamEditorRole { id: string; title: string; revision: string; availableSlots: number }
 export interface TeamEditorOperation { id: string; title: string; ownerOnly: boolean }
 
 export interface TeamEditorState {
