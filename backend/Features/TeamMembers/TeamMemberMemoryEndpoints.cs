@@ -23,9 +23,9 @@ internal static class TeamMemberMemoryEndpoints
             {
                 owner(context, security);
                 var team = scope(context);
-                activations.RequireInstance(team, instanceId);
-                return Results.Ok(items.List(team).Where(item => item.InstanceId == instanceId && TeamMemberDecisionV1.Includes(item))
-                    .Select(TeamMemberDecisionV1.FromItem).Concat(goals.Read(instanceId))
+                var id = activations.RequireInstance(team, instanceId).InstanceId!;
+                return Results.Ok(items.List(team).Where(item => item.InstanceId == id && TeamMemberDecisionV1.Includes(item))
+                    .Select(TeamMemberDecisionV1.FromItem).Concat(goals.Read(id))
                     .OrderByDescending(entry => entry.OwnerDecision?.AtUtc ?? entry.CreatedAtUtc)
                     .ThenByDescending(entry => entry.Id, StringComparer.Ordinal).ToArray());
             })).RequirePermission(IamPermissions.WorkspaceAdminister);
@@ -36,10 +36,11 @@ internal static class TeamMemberMemoryEndpoints
             {
                 owner(context, security);
                 var team = scope(context);
-                activations.RequireInstance(team, instanceId);
+                var member = activations.RequireInstance(team, instanceId);
                 if (before is <= 0 || limit is < 1 or > 100)
                     return Results.BadRequest(new { error = "invalid-team-member-log-page" });
-                return Results.Ok(scheduling.ReadLog(team, instanceId, before, limit ?? 50));
+                var page = scheduling.ReadLog(team, member.InstanceId!, before, limit ?? 50);
+                return Results.Ok(page with { NameHistory = before is null ? member.NameHistory : [] });
             })).RequirePermission(IamPermissions.WorkspaceAdminister);
 
         group.MapGet("/{instanceId}/log/verify", (string instanceId, HttpContext context,
@@ -48,8 +49,8 @@ internal static class TeamMemberMemoryEndpoints
             {
                 owner(context, security);
                 var team = scope(context);
-                activations.RequireInstance(team, instanceId);
-                return Results.Ok(scheduling.VerifyLog(team, instanceId));
+                var member = activations.RequireInstance(team, instanceId);
+                return Results.Ok(scheduling.VerifyLog(team, member.InstanceId!));
             })).RequirePermission(IamPermissions.WorkspaceAdminister);
     }
 

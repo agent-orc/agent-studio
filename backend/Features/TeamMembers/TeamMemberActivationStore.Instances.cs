@@ -1,7 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
-using AgentStudio.Registry;
 using AgentStudio.Shared;
 using AgentStudio.Security;
 
@@ -31,7 +29,11 @@ public sealed partial class TeamMemberActivationStore
         // A repository validation must release its gate if activation is busy.
         if (!Monitor.TryEnter(_gate))
             throw new IOException("Team member settings are changing. Read the Studio data again.");
-        try { return Instances(workspaceId); }
+        try
+        {
+            MigrateIdentitiesLocked();
+            return LoadLocked(Workspace(workspaceId)).Activations;
+        }
         finally { Monitor.Exit(_gate); }
     }
 
@@ -41,7 +43,7 @@ public sealed partial class TeamMemberActivationStore
         {
             var state = StateLocked(Workspace(workspaceId));
             var activation = ActivationOf(state, identifier)
-                ?? state.Activations.FirstOrDefault(value => value.TeamMemberId == identifier);
+                ?? state.Activations.FirstOrDefault(value => value.TeamMemberId == identifier || MatchesHandle(value, identifier));
             return activation is null ? null : Project(activation, Now);
         }
     }
@@ -60,7 +62,8 @@ public sealed partial class TeamMemberActivationStore
         => activation.Place is { Kind: TeamMemberPlaces.Project } place ? _findProject(place.Id)?.DisplayName : null;
 
     internal TeamMemberActivationV1 RequireInstance(string workspaceId, string instanceId)
-        => instanceId.StartsWith("prs_", StringComparison.Ordinal) && FindInstance(workspaceId, instanceId) is { } instance
+        => (instanceId.StartsWith("prs_", StringComparison.Ordinal) || instanceId.StartsWith('@'))
+            && FindInstance(workspaceId, instanceId) is { } instance
             ? instance
             : throw new SecurityOperationException(404, "team-member-instance-not-found", "Team member instance not found.");
 
@@ -98,7 +101,7 @@ public sealed partial class TeamMemberActivationStore
             {
                 if (current.State == TeamMemberStates.Active) return current;
                 _security.ConsumeTeamMemberActivationStepUp(owner);
-                return Transition(workspaceId, instanceId, new(request.Reason), owner.User.Id, "activate",
+                return Transition(workspaceId, current.InstanceId!, new(request.Reason), owner.User.Id, "activate",
                     (activation, now) =>
                     {
                         var active = activation with { State = TeamMemberStates.Active, ShadowUntil = now };
@@ -113,35 +116,7 @@ public sealed partial class TeamMemberActivationStore
                 Scope = request.Scope ?? settings.Scope,
             } : request;
             return Activate(workspaceId, current.RoleId!, activation, owner.User.Id,
-                () => _security.ConsumeTeamMemberActivationStepUp(owner), requestedPlace: current.Place, existingInstanceId: instanceId);
-        }
-    }
-
-    public TeamMemberActivationV1 Rename(string workspaceId, string instanceId, TeamMemberRenameRequest request, HumanPrincipal owner)
-    {
-        _security.RequireTeamMemberOwner(owner);
-        lock (_gate)
-        {
-            var current = RequireInstance(workspaceId, instanceId);
-            if (current.State == TeamMemberStates.Retired) throw NotActive();
-            var state = StateLocked(Workspace(workspaceId));
-            var name = request.DisplayName is null ? current.DisplayName! : DisplayName(request.DisplayName);
-            var handle = request.Handle is null ? current.Handle! : Handle(request.Handle);
-            if (name == current.DisplayName && handle == current.Handle) return current;
-            RequireFreeHandle(handle, instanceId);
-            var updated = current with
-            {
-                DisplayName = name, Handle = handle,
-                PreviousHandles = handle == current.Handle
-                    ? current.PreviousHandles
-                    : new[] { current.Handle! }.Concat(current.PreviousHandles).Where(old => old != handle)
-                        .Distinct(StringComparer.Ordinal).ToArray(),
-                History = [.. current.History, new(Now, owner.User.Id, "rename", current.State,
-                    current.ActivationRevision, current.DescriptorRevision, current.DescriptorDigest, null)],
-            };
-            SaveLocked(state with { Activations = Replace(state.Activations, updated) });
-            _security.AppendTeamMemberAudit(owner.User.Id, "team-member.rename", state.WorkspaceId, instanceId, new { name, handle });
-            return updated;
+                () => _security.ConsumeTeamMemberActivationStepUp(owner), requestedPlace: current.Place, existingInstanceId: current.InstanceId);
         }
     }
 
@@ -188,88 +163,4 @@ public sealed partial class TeamMemberActivationStore
 
     private static string InstanceId(params string[] parts)
         => "prs_" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\0', parts))))[..32];
-
-    private (string DisplayName, string Handle) TeamMemberIdentity(TeamMemberDescriptorV1 role, TeamMemberPlace place,
-        string id, TeamMemberRenameRequest? request)
-    {
-        var project = place.Kind == TeamMemberPlaces.Project ? _findProject(place.Id) : null;
-        var placeName = place.Kind == TeamMemberPlaces.Installation ? "Installation"
-            : project?.DisplayName ?? (place.Kind == TeamMemberPlaces.Workspace ? _workspaceName(place.Id) : null) ?? place.Id;
-        var shortTitle = role.Id == "quality-lead" ? "Quality" : role.Title;
-        var displayName = DisplayName(request?.DisplayName ?? $"{shortTitle} · {placeName}");
-        if (request?.Handle is { } requested)
-        {
-            var handle = Handle(requested);
-            RequireFreeHandle(handle, id);
-            return (displayName, handle);
-        }
-
-        var basis = "@" + Slug(shortTitle, role.Id) + "-" + Slug(placeName, place.Id);
-        if (basis.Length > 52) basis = basis[..52].TrimEnd('-');
-        var candidate = basis;
-        for (var suffix = 2; HandleTaken(candidate, id); suffix++)
-            candidate = $"{basis}-{suffix}";
-        return (displayName, candidate);
-    }
-
-    private static string Slug(string value, string fallback)
-    {
-        var slug = SlugSeparators().Replace(value.ToLowerInvariant(), "-").Trim('-');
-        return slug.Length == 0 ? SlugSeparators().Replace(fallback.ToLowerInvariant(), "-").Trim('-') : slug;
-    }
-
-    private static string DisplayName(string value)
-        => value.Trim() is { Length: >= 1 and <= 200 } name && !name.Any(char.IsControl) ? name
-            : throw new SecurityOperationException(400, "invalid-team-member-name", "A Team member name must have 1 to 200 characters.");
-
-    private static string Handle(string value)
-        => value.Trim().ToLowerInvariant() is { Length: <= 64 } handle && HandlePattern().IsMatch(handle) ? handle
-            : throw new SecurityOperationException(400, "invalid-team-member-handle", "Use an @handle with letters, numbers and single hyphens.");
-
-    private bool HandleTaken(string handle, string id)
-        => _states.Values.SelectMany(state => state.Activations)
-            .Any(value => value.InstanceId != id && (value.Handle == handle || value.PreviousHandles.Contains(handle)));
-
-    private void RequireFreeHandle(string handle, string id)
-    {
-        if (HandleTaken(handle, id))
-            throw new SecurityOperationException(409, "team-member-handle-taken", "This Team member handle is already in use.");
-    }
-
-    // Each legacy key maps to the same ID after any retry. Records and IAM grants retain their original keys and timestamps.
-    private void MigrateLocked()
-    {
-        if (_migrated) return;
-        var workspaceIds = _root is not null && Directory.Exists(_root)
-            ? Directory.EnumerateFiles(_root, "*.json").Select(Path.GetFileNameWithoutExtension).OfType<string>()
-                .Where(id => SafeId().IsMatch(id)).Order(StringComparer.Ordinal).ToArray()
-            : [];
-        foreach (var id in workspaceIds) LoadLocked(id);
-        if (_installationCatalogue is not null) LoadLocked(InstallationModelWatch.ScopeId);
-        foreach (var state in _states.Values.OrderBy(value => value.WorkspaceId, StringComparer.Ordinal).ToArray())
-        {
-            foreach (var old in state.Activations.Where(value => value.InstanceId is null))
-            {
-                var place = old.Steering is { } binding ? new TeamMemberPlace(TeamMemberPlaces.Project, binding.ProjectId)
-                    : DefaultPlace(state.WorkspaceId);
-                var id = InstanceKey(state.WorkspaceId, old.TeamMemberId);
-                var (name, handle) = TeamMemberIdentity(old.Descriptor, place, id, null);
-                var migrated = old with
-                {
-                    InstanceId = id, RoleId = old.RoleId ?? old.Descriptor.Id, Place = place, DisplayName = name, Handle = handle,
-                };
-                _security?.BindTeamMemberInstance(state.WorkspaceId, old.TeamMemberId, id);
-                var current = _states[state.WorkspaceId];
-                SaveLocked(current with { Activations = current.Activations.Select(value =>
-                    value.TeamMemberId == old.TeamMemberId ? migrated : value).ToArray() });
-            }
-        }
-        _migrated = true;
-    }
-
-    [GeneratedRegex("[^a-z0-9]+")]
-    private static partial Regex SlugSeparators();
-
-    [GeneratedRegex("^@[a-z0-9]+(?:-[a-z0-9]+)*$")]
-    private static partial Regex HandlePattern();
 }

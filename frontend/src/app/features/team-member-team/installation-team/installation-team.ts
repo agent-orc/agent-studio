@@ -1,3 +1,4 @@
+import { TeamMemberNameFormComponent } from '../team-member-name-form/team-member-name-form';
 import { DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
@@ -8,9 +9,10 @@ import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
 import { AuthService } from '../../../services/auth.service';
-import { stepUpMessage } from '../../../services/step-up-error';
+import { stepUpErrorCode, stepUpMessage } from '../../../services/step-up-error';
 import { TaskReferenceNavigationService } from '../../../services/task-reference-navigation.service';
 import { AssignmentPanelComponent } from '../assignment-panel/assignment-panel';
+import { longMemberName, shortMemberName } from '../team-member-team-view/team-member-team.model';
 import type { InstallationCard, InstallationDetail, InstallationRole } from './installation-team.model';
 
 const endpoint = '/api/team-members/installation/team';
@@ -41,7 +43,7 @@ const statuses: Record<string, { label: string; tone: StatusTone }> = {
 
 @Component({
   selector: 'app-installation-team',
-  imports: [AssignmentPanelComponent, DecimalPipe, NgTemplateOutlet, LoadingSurfaceComponent, OwnerStepUpComponent,
+  imports: [TeamMemberNameFormComponent, AssignmentPanelComponent, DecimalPipe, NgTemplateOutlet, LoadingSurfaceComponent, OwnerStepUpComponent,
     PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, TeamMemberMemoryComponent],
   templateUrl: './installation-team.html',
   styleUrl: './installation-team.scss',
@@ -99,6 +101,30 @@ export class InstallationTeamComponent {
     this.verification.set(false);
     this.actionError.set('');
     this.selectRole.emit(role);
+  }
+
+  shortName(role: InstallationRole): string {
+    return role.name ? shortMemberName(role.name, role.id, role.title) : role.title;
+  }
+
+  longName(role: InstallationRole): string {
+    return role.name ? longMemberName(role.name, role.title, 'Installation') : role.title;
+  }
+
+  async rename(displayName: string): Promise<void> {
+    const endpoint = this.memoryEndpoint();
+    if (!this.owner() || this.pending() || !endpoint) return;
+    this.pending.set('rename');
+    this.actionError.set('');
+    try {
+      await firstValueFrom(this.http.put(endpoint + '/identity', { displayName }));
+      this.retry();
+    } catch (error) {
+      this.actionError.set(stepUpErrorCode(error) === 'team-member-name-taken'
+        ? 'This name has already been used in this team.' : 'The team member could not be renamed.');
+    } finally {
+      this.pending.set('');
+    }
   }
 
   async changeAuthority(action: string): Promise<void> {

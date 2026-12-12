@@ -10,6 +10,8 @@ export interface InstallationRole {
   operations: string[];
   available: boolean;
   instanceId?: string | null;
+  name?: string | null;
+  handle?: string | null;
 }
 
 interface MeasurementRule {

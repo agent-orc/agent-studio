@@ -14,7 +14,7 @@
       @for (role of view.roster; track role.id) {
         <button type="button" class="roster-link" [attr.aria-current]="selected() === role.id ? 'page' : null"
           (click)="changeRole(role.id)">
-          <strong>{{ role.title }}</strong>
+          <strong>{{ shortName(role) }}</strong>
           @let state = status(role.grantState === 'expired' && role.state === 'blocked' ? 'expired' : role.state);
           <app-status-indicator [tone]="state.tone" [label]="state.label" [compact]="true" />
         </button>
@@ -27,10 +27,11 @@
       <article class="team-member" aria-labelledby="installation-team-member-title">
         <header class="team-member-heading">
           <div class="heading-line">
-            <h2 id="installation-team-member-title">{{ role.title }}</h2>
+            <h2 id="installation-team-member-title">{{ longName(role) }}</h2>
             @let roleStatus = status(role.state);
             <app-status-indicator [tone]="roleStatus.tone" [label]="roleStatus.label" />
           </div>
+          @if (role.handle) { <p>{{ role.handle }}</p> }
           <p>{{ role.charter }}</p>
           <details>
             <summary>Authority and audit</summary>
@@ -62,6 +63,9 @@
                   <button type="button" [disabled]="!!pending()" [appPendingButton]="pending() === 'stop'" (click)="changeAuthority('stop')">Revoke and deactivate</button>
                 }
               </div>
+            }
+            @if (owner() && role.instanceId) {
+              <app-team-member-name-form [name]="role.name ?? role.title" [busy]="!!pending()" (renamed)="rename($event)" />
             }
             @if (actionError()) { <p role="alert">{{ actionError() }}</p> }
             @if (detail.authorityHistory.length) {

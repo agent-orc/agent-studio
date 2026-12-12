@@ -6,6 +6,7 @@ using AgentStudio.TeamMembers;
 using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.Shared;
+using AgentStudio.StudioData;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -19,7 +20,7 @@ public sealed partial class TeamMemberEndpointsTests
         using var factory = BuildFactory();
         var services = factory.Services;
         var projects = services.GetRequiredService<ProjectRegistry>();
-        var agt = projects.Rename(RegisterAlpha(factory).Id, "AGT");
+        var agt = projects.SetShortCode(projects.Rename(RegisterAlpha(factory).Id, "AGT").Id, "AGT");
         var website = projects.EnsureProjectForStorage(Path.Combine(_workspace, "projects", "website"),
             "Website", agt.WorkspaceId, _clock);
         var path = $"/api/workspaces/{agt.WorkspaceId}/team-members";
@@ -43,8 +44,8 @@ public sealed partial class TeamMemberEndpointsTests
 
         var left = await Create(agt, 18_000);
         var right = await Create(website, 21_000);
-        Assert.Equal(("Quality · AGT", "@quality-agt"), (left.DisplayName, left.Handle));
-        Assert.Equal(("Quality · Website", "@quality-website"), (right.DisplayName, right.Handle));
+        Assert.Equal(("Quinn", "@quinn-agt"), (left.Name, left.Handle));
+        Assert.Equal(("Quinn", $"@quinn-{website.ShortCode.ToLowerInvariant()}"), (right.Name, right.Handle));
         Assert.StartsWith("prs_", left.InstanceId);
         Assert.NotEqual(left.InstanceId, right.InstanceId);
         Assert.Equal(left.InstanceId, left.TeamMemberId);
@@ -64,7 +65,7 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
         Assert.Equal("team-member-place-limit", (await Body(rejected)).GetProperty("error").GetString());
         using var duplicate = await owner.PutAsJsonAsync($"{path}/instances/{right.InstanceId}/identity",
-            new TeamMemberRenameRequest(Handle: "@QUALITY-AGT"));
+            new TeamMemberRenameRequest(Handle: "@QUINN-AGT"));
         Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
 
         var scheduling = services.GetRequiredService<TeamMemberSchedulingService>();
@@ -103,16 +104,67 @@ public sealed partial class TeamMemberEndpointsTests
         }
 
         await ReadOk(owner.PutAsJsonAsync($"{path}/instances/{left.InstanceId}/identity",
-            new TeamMemberRenameRequest("Quality · Delivery")));
+            new TeamMemberRenameRequest("Rémy")));
         var updated = (await owner.GetFromJsonAsync<TeamMemberActivationV1>($"{path}/instances/{left.InstanceId}"))!;
         var unchanged = (await owner.GetFromJsonAsync<TeamMemberActivationV1>($"{path}/instances/{right.InstanceId}"))!;
-        Assert.Equal("Quality · Delivery", updated.DisplayName);
+        Assert.Equal(("Rémy", "@remy-agt"), (updated.Name, updated.Handle));
         Assert.Equal(["activate", "rename"], updated.History.Select(change => change.Action));
+        var alias = (await owner.GetFromJsonAsync<TeamMemberActivationV1>($"{path}/instances/{left.Handle}"))!;
+        Assert.Equal(updated.InstanceId, alias.InstanceId);
+        Assert.Equal(updated.Handle, alias.Handle);
+        var search = (await owner.GetFromJsonAsync<TeamMemberActivationV1[]>($"{path}/instances?q=QUINN"))!;
+        Assert.Equal(new[] { left.InstanceId, right.InstanceId }.Order(), search.Select(member => member.InstanceId).Order());
+        var log = (await owner.GetFromJsonAsync<TeamMemberLogPageV1>($"{path}/instances/{left.Handle}/log"))!;
+        var rename = Assert.Single(log.NameHistory);
+        Assert.Equal(("rename", "Quinn", "Rémy"), (rename.Action, rename.OldName, rename.NewName));
         Assert.Equal("activate", Assert.Single(unchanged.History).Action);
         Assert.Equal(leftPrincipal.Id, security.FindTeamMemberPrincipal(agt.WorkspaceId, updated.InstanceId!)!.Id);
         var legacy = (await owner.GetFromJsonAsync<TeamMemberListResponse>(path))!;
         Assert.Null(legacy.TeamMembers.Single(entry => entry.Id == "quality-lead").Activation);
         Assert.Equal(2, legacy.Instances.Count);
+    }
+
+    [Theory]
+    [InlineData("\"V1\"", "Quality · AGT", "Quality 2 · AGT")]
+    [InlineData("\"V2\"", "Quinn", "Avery")]
+    [InlineData("\"V3\"", "Quinn", "Qing")]
+    [InlineData("""{"kind":"V4","theme":"stars"}""", "Achernar", "Achird")]
+    [InlineData("""{"kind":"V5","names":["Cypress","Kestrel"],"order":"in-order"}""", "Cypress", "Kestrel")]
+    public async Task A_team_file_selects_the_strategy_and_retired_names_stay_reserved(
+        string strategy, string firstName, string nextName)
+    {
+        using var factory = BuildFactory();
+        var projects = factory.Services.GetRequiredService<ProjectRegistry>();
+        var project = projects.SetShortCode(RegisterAlpha(factory).Id, "AGT");
+        var data = factory.Services.GetRequiredService<StudioDataRepository>();
+        var scope = new TeamScope(project.WorkspaceId, project.Id);
+        var commit = data.Write(null, new Dictionary<string, string?>
+        {
+            [scope.Path] = $$"""{"schemaVersion":1,"members":[],"relations":[],"rights":[],"namingStrategy":{{strategy}}}""",
+            [TeamMemberNamingSettings.Path] = """{"namingStrategy":{"kind":"V5","names":["Installation default"]}}""",
+        }, StudioDataAuthor.Studio, "Test team naming configuration");
+        var snapshot = data.ReadSnapshot(refreshRemote: false);
+        Assert.Equal(commit, snapshot.CommitSha);
+
+        using var owner = await OwnerClientAsync(factory);
+        var collection = $"/api/workspaces/{project.WorkspaceId}/team-members/instances";
+        var request = new TeamMemberCreateRequest("quality-lead", new(TeamMemberPlaces.Project, project.Id));
+        var first = await CreateNoteTeamMember(owner, collection, request);
+        Assert.Equal(firstName, first.Name);
+        Assert.EndsWith("-agt", first.Handle, StringComparison.Ordinal);
+        await ReadOk(owner.PostAsJsonAsync($"{collection}/{first.InstanceId}/retire", new TeamMemberChangeRequest()));
+        var second = await CreateNoteTeamMember(owner, collection, request);
+        Assert.Equal(nextName, second.Name);
+        Assert.NotEqual(first.Handle, second.Handle);
+        using var reused = await owner.PutAsJsonAsync($"{collection}/{second.InstanceId}/identity",
+            new TeamMemberRenameRequest(firstName.ToUpperInvariant()));
+        Assert.Equal(HttpStatusCode.Conflict, reused.StatusCode);
+        Assert.Equal("team-member-name-taken", (await Body(reused)).GetProperty("error").GetString());
+
+        var inherited = await CreateNoteTeamMember(owner, collection,
+            request with { Place = new(TeamMemberPlaces.Workspace, project.WorkspaceId) });
+        Assert.Equal("Installation default", inherited.Name);
+        Assert.Equal(commit, data.ReadSnapshot(refreshRemote: false).CommitSha);
     }
 
     [Fact]

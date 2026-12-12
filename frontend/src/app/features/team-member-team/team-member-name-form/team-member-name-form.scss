@@ -1,0 +1,24 @@
+@use '../team-controls' as team;
+
+:host {
+  display: block;
+  margin-block: var(--studio-spacing-3);
+}
+
+form { @include team.actions; }
+label {
+  @include team.action-label;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+input {
+  min-inline-size: 0;
+  min-block-size: 34px;
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+  background: var(--studio-bg-editor);
+  color: var(--studio-text-primary);
+  border: 1px solid var(--studio-card-muted-border);
+  border-radius: var(--studio-compat-radius-13);
+}
+button { @include team.control; }
+button:disabled { cursor: default; opacity: .5; }

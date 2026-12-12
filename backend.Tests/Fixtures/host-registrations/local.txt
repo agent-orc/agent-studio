@@ -663,6 +663,7 @@ AgentStudio.Security.WorkloadProbeExchange | Singleton | AgentStudio.Security.Wo
 AgentStudio.SecurityReview.SecurityReviewService | Singleton | AgentStudio.SecurityReview.SecurityReviewService
 AgentStudio.Shared.AppendOnlyLogCache | Singleton | AgentStudio.Shared.AppendOnlyLogCache
 AgentStudio.Shared.ITaskScanner | Singleton | factory -> AgentStudio.Shared.ITaskScanner
+AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamMemberNamingSettingsValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamMemberNotesDataValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamMemberNotesMigrationValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamDefinitionValidator
@@ -806,6 +807,7 @@ AgentStudio.TeamMembers.TeamMemberGoals | Singleton | AgentStudio.TeamMembers.Te
 AgentStudio.TeamMembers.TeamMemberHistory | Singleton | AgentStudio.TeamMembers.TeamMemberHistory
 AgentStudio.TeamMembers.TeamMemberItemStore | Singleton | AgentStudio.TeamMembers.TeamMemberItemStore
 AgentStudio.TeamMembers.TeamMemberManagerService | Singleton | AgentStudio.TeamMembers.TeamMemberManagerService
+AgentStudio.TeamMembers.TeamMemberNamingSettings | Singleton | factory -> AgentStudio.TeamMembers.TeamMemberNamingSettings
 AgentStudio.TeamMembers.TeamMemberNotesService | Singleton | factory -> AgentStudio.TeamMembers.TeamMemberNotesService
 AgentStudio.TeamMembers.TeamMemberOccurrenceService | Singleton | AgentStudio.TeamMembers.TeamMemberOccurrenceService
 AgentStudio.TeamMembers.TeamMemberProposalLifecycle | Singleton | AgentStudio.TeamMembers.TeamMemberProposalLifecycle
