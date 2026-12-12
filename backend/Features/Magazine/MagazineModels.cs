@@ -76,7 +76,7 @@ public static partial class MagazineLimits
     public const int MaxTeamMemberLength = 80;
 
     public static readonly IReadOnlyList<string> Kinds = ["digest", "decision-brief", "report", "note"];
-    public static readonly IReadOnlyList<string> SourceKinds = ["card", "dossier", "batch"];
+    public static readonly IReadOnlyList<string> SourceKinds = ["card", "dossier", "batch", "decision"];
 
     [GeneratedRegex("^[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?$", RegexOptions.CultureInvariant)]
     public static partial Regex SlugPattern();

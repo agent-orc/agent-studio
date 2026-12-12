@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Text.Json;
 using AgentStudio.Prompts;
 
@@ -45,7 +46,8 @@ public sealed class TagMaintenanceSynthesis(CliOneShotRegistry oneShots, Runtime
 
 /// <summary>One serialized coordinator, durable run reports and a write-ahead decision audit.</summary>
 public sealed class TagMaintenanceService(ITagMaintenanceWorkspace workspace, ITagMaintenanceSynthesis synthesis,
-    TagGoldenSetEvaluator goldenSets, IConfiguration configuration, TimeProvider? clock = null)
+    TagGoldenSetEvaluator goldenSets, IConfiguration configuration, TimeProvider? clock = null,
+    StudioDecisionStore? decisions = null)
 {
     private readonly TimeProvider time = clock ?? TimeProvider.System;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -194,7 +196,7 @@ public sealed class TagMaintenanceService(ITagMaintenanceWorkspace workspace, IT
                 if (decision.Status != "pending") throw new InvalidOperationException("A partially applied decision must be resumed, not rejected.");
                 decision.Status = "rejected";
                 state.Audit.Add(new(time.GetUtcNow(), id, actor, "rejected", "Operator chose keep."));
-                Save(project, state);
+                SaveChoice("Operator chose keep.");
                 return decision;
             }
             // Validate every preimage before the first side effect, including retries after interruption.
@@ -221,7 +223,7 @@ public sealed class TagMaintenanceService(ITagMaintenanceWorkspace workspace, IT
             decision.Status = "applying";
             decision.Error = null;
             state.Audit.Add(new(time.GetUtcNow(), id, actor, "approved", "Operator chose apply; exact before/after plan retained in decision."));
-            Save(project, state); // Approval must be durable before mutation.
+            SaveChoice("Operator chose apply."); // Approval must be durable before mutation.
             try
             {
                 foreach (var change in decision.Changes)
@@ -255,6 +257,24 @@ public sealed class TagMaintenanceService(ITagMaintenanceWorkspace workspace, IT
             }
             Save(project, state);
             return decision;
+
+            void SaveChoice(string reason)
+            {
+                if (decisions is null || decision.DecisionId is not null)
+                {
+                    Save(project, state);
+                    return;
+                }
+                var source = StudioDecisionWriter.Source("tag-proposal", decisions.ProjectKey(project), decision.Id);
+                var step = StudioDecisionWriter.Step("tag-proposal", time.GetUtcNow().UtcDateTime, option, reason,
+                    actor, StudioDecisionDecider.ActorKind(actor));
+                decisions.WriteChoice(source, project, $"Tag proposal for {decision.Proposal.Target}", decision.CardId, step, recordId =>
+                {
+                    decision.DecisionId = recordId;
+                    Save(project, state);
+                    return true;
+                });
+            }
         }
         finally { _gate.Release(); }
     }

@@ -1,6 +1,10 @@
 import { JsonPipe, KeyValuePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
+import { firstValueFrom, forkJoin, map, of, switchMap } from 'rxjs';
+import { DecisionSummaryComponent } from '../../../decision-records/decision-summary/decision-summary.component';
+import type { DecisionRecord } from '../../../decision-records/decision-record';
+import { DecisionRecordsService } from '../../../../services/decision-records.service';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import type {
   DocumentDecisionChange, DocumentDecisionEntry, WorkbenchOverviewItem,
@@ -21,7 +25,7 @@ interface DecisionEdit {
 @Component({
   selector: 'app-document-decisions',
   standalone: true,
-  imports: [StatusIndicatorComponent, JsonPipe, KeyValuePipe],
+  imports: [StatusIndicatorComponent, JsonPipe, KeyValuePipe, DecisionSummaryComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './document-decisions.component.html',
   styleUrl: './document-decisions.component.scss',
@@ -43,6 +47,29 @@ export class DocumentDecisionsComponent {
         && (!this.decisionId() || entry.id === this.decisionId()));
     return decisions.length ? [{ document, decisions }] : [];
   }));
+  private readonly decisionRecords = inject(DecisionRecordsService);
+  private readonly records = toSignal(toObservable(this.groups).pipe(
+    switchMap(groups => groups.length ? forkJoin(groups.map(({ document }) =>
+      this.decisionRecords.forDossier(document.projectName, document.workbench.entryPath).pipe(
+        map(records => ({ document, records }))),
+    )).pipe(map(groupsWithRecords => {
+      const byEntry = new Map<string, DecisionRecord>();
+      for (const { document, records } of groupsWithRecords) {
+        for (const record of records) {
+          for (const place of record.places?.dossierEntries ?? []) {
+            if (place.kind === 'decision' && place.path === document.workbench.entryPath)
+              byEntry.set(this.key(document, place.entryId), record);
+          }
+        }
+      }
+      return byEntry;
+    })) : of(new Map<string, DecisionRecord>())),
+  ), { initialValue: new Map<string, DecisionRecord>() });
+
+  recordFor(document: WorkbenchOverviewItem, entry: DocumentDecisionEntry): DecisionRecord | undefined {
+    return this.records().get(this.key(document, entry.id));
+  }
+
   readonly selection = signal<ReadonlySet<string>>(new Set());
   readonly selectable = computed(() => this.groups().flatMap(({ document, decisions }) =>
     document.workbench.decisionRevision ? decisions

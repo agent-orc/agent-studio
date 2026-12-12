@@ -1,3 +1,5 @@
+import { DecisionSummaryComponent } from '../../../decision-records/decision-summary/decision-summary.component';
+import { DecisionRecordsService } from '../../../../services/decision-records.service';
 import { RelatedLayoutComponent } from '../../../focus-graph/related-layout/related-layout';
 import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
 import { initialDecisionResponses, reworkRevisionSettled } from './workbench-viewer-decisions';
@@ -60,6 +62,7 @@ import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
     WorkbenchViewerHeaderComponent,
     WorkbenchDecisionPanelComponent,
     DocumentDecisionsComponent,
+    DecisionSummaryComponent,
     DossierCardListComponent,
     ConceptPromotionComponent,
     DossierPromotionNoticeComponent, DossierFrameAnchorsDirective, MarkdownViewComponent,
@@ -110,6 +113,7 @@ export class WorkbenchViewerComponent implements OnDestroy {
     const workbench = this.document()?.workbench;
     return workbench ? [{ workbench, projectName: this.projectName() }] : [];
   });
+  readonly gateRecord = inject(DecisionRecordsService).dossierGate(this.document, this.projectName);
   showDocument(): void {
     this.tabs.open({ kind: 'workbench', projectName: this.projectName(), workbenchId: this.workbenchId() }, 'replace-current');
   }

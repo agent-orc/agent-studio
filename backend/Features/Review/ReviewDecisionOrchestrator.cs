@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using AgentStudio.OrchestrationDecisions;
 using System.Diagnostics;
 using System.Text;
@@ -265,6 +266,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
     /// </summary>
     internal const string AspectInfraCrashReasonPrefix = "aspect-verdict infra crash: ";
 
+    private readonly StudioDecisionStore? _decisionRecords;
+
     public ReviewDecisionOrchestrator(
         TaskScannerService scanner,
         TaskStateMachine stateMachine,
@@ -308,7 +311,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         ReportContentReviewService? reportReview = null,
         AgentStudio.Quota.WorkspaceQuotaService? workspaceQuota = null,
         V1ReviewExecutorRegistry? blockerExecutors = null,
-        IHttpClientFactory? blockerHttpClients = null)
+        IHttpClientFactory? blockerHttpClients = null, StudioDecisionStore? decisionRecords = null)
     {
         _scanner = scanner;
         _stateMachine = stateMachine;
@@ -353,6 +356,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         _workspaceQuota = workspaceQuota;
         _blockerExecutors = blockerExecutors;
         _blockerHttpClients = blockerHttpClients;
+        _decisionRecords = decisionRecords;
         _reportReview = reportReview
             ?? new ReportContentReviewService(aspectRunner, configuration, projectSettings, attemptAuthority,
                 pipelineLog: pipelineLog);
@@ -8136,7 +8140,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             AttemptEpoch = record.AttemptEpoch
                 ?? OperatorReviewRequeueService.ReadEpoch(epochFolder),
         };
-        ReviewDecisionLog.Append(workspace, record);
+        ReviewDecisionLog.Append(workspace, record, _decisionRecords);
         var result = _workspaceArtifactCommits?.TryCommitRunBoundary(
             workspace,
             record.JobId,

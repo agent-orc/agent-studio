@@ -6,6 +6,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.Bus;
 using AgentStudio.Cli;
+using AgentStudio.DecisionRecords;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Orchestrator;
 using AgentStudio.Projects;
@@ -931,7 +932,10 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
     {
         var clock = new FakeTimeProvider(new DateTimeOffset(At));
         var directory = Path.Combine(_workspace, "store");
-        var store = new OrchestratorDecisionStore(directory, clock, new RatePricing());
+        var config = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["TaskRepository"] = _workspace }).Build();
+        var decisions = new StudioDecisionStore(config, new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance));
+        var store = new OrchestratorDecisionStore(directory, clock, new RatePricing(), decisions);
         var input = Shadow("orch_cap");
         input = input with { Grounds = input.Grounds with { ModelRoute = input.Grounds.ModelRoute with
         {
@@ -958,7 +962,15 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         var grounds = DecisionGroundsPolicy.Freeze(input.Grounds);
         var receipt = DecisionReceiptPolicy.Build(new(grounds, DecisionGroundsPolicyTests.Deterministic,
             "settled", store.GetJob(job.JobId), 1, false, null));
-        store.PutReceipt(receipt);
+        var stored = store.PutReceipt(receipt);
+        Assert.NotNull(stored.DecisionId);
+        Assert.Equal(stored.DecisionId, store.PutReceipt(receipt).DecisionId);
+        var decision = decisions.Read(stored.DecisionId)!;
+        var evidence = Assert.Single(decision.Timeline).OrchestratorEvidence!;
+        Assert.Equal(receipt.Call.Tokens, evidence.Call.Tokens);
+        Assert.Equal(receipt.Call.Price, evidence.Call.Price);
+        Assert.Equal(receipt.Call.ProviderCallIds, evidence.Call.ProviderCallIds);
+        Assert.Equal(receipt.Grounds.Facts, evidence.Facts);
         Assert.Equal(DecisionJobStatuses.Failed, store.GetJob(open.JobId)!.Status);
         Assert.Equal(DecisionJobClaimStatuses.Empty, store.Claim(new("runner-one", "runner")).Status);
         store.FreezeInputs(Shadow("orch_other"));
@@ -979,7 +991,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         Assert.Contains("call cap", capped.Error);
 
         var reloaded = new OrchestratorDecisionStore(directory, clock, new RatePricing());
-        Assert.Equal(receipt.ReceiptId, reloaded.GetReceipt(receipt.ReceiptId)!.ReceiptId);
+        Assert.Equal(stored.DecisionId, reloaded.GetReceipt(receipt.ReceiptId)!.DecisionId);
         Assert.Equal(DecisionJobStatuses.CapExhausted, reloaded.GetJob(capped.JobId)!.Status);
     }
 

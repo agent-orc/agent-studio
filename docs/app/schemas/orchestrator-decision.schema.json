@@ -68,6 +68,10 @@
       "type": ["string", "null"],
       "description": "Optional typed failure classification."
     },
+    "decisionId": {
+      "type": ["string", "null"],
+      "description": "Optional installation decision record ID for a new review journal entry."
+    },
     "attemptEpoch": {
       "type": ["integer", "null"],
       "minimum": 0,

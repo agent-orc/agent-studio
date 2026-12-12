@@ -41,7 +41,8 @@ public static class StudioEndpoints
         });
         studio.MapPost("/operator-log", (HttpContext context, TaskServerOperatorLogWrite write,
             TaskServerStore store, CancellationToken ct) => TaskServerEndpoints.InvokeAsync(
-                () => store.AppendOperatorLogAsync(write, TaskServerEndpoints.Actor(context), ct)))
+                () => store.AppendOperatorLogAsync(context.TaskServerPrincipal() is { Kind: TaskServerPrincipalKinds.Studio }
+                    ? write : write with { DecisionId = null }, TaskServerEndpoints.Actor(context), ct)))
             .RequireTaskServerScope(TaskServerScopes.TasksWrite);
         var journal = studio.MapGroup("/internal/operator-log").RequireTaskServerScope(TaskServerScopes.Management);
         journal.MapPost("/project-decision", (HttpContext context, TaskServerOperatorLogEntry entry,

@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Text.Json;
 using AgentStudio.Security;
 
@@ -12,11 +13,13 @@ public sealed class OperatorAttentionDismissals
     private readonly object _gate = new();
     private readonly string _file;
     private readonly ControlPlaneAuditLog _audit;
+    private readonly StudioDecisionStore? _decisions;
     private Dictionary<string, string> _dismissed;
 
-    public OperatorAttentionDismissals(IConfiguration config, ControlPlaneAuditLog audit)
+    public OperatorAttentionDismissals(IConfiguration config, ControlPlaneAuditLog audit, StudioDecisionStore? decisions = null)
     {
         _audit = audit;
+        _decisions = decisions;
         _file = Path.Combine(OperatorDecisionOptions.Folder(config), "attention-dismissals.json");
         _dismissed = File.Exists(_file)
             ? JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(_file))! : [];
@@ -47,6 +50,10 @@ public sealed class OperatorAttentionDismissals
             foreach (var item in items) next[item.Id] = item.Type;
             _audit.Append(new(ControlPlaneAuditStreams.Operator, actor, OperatorOperationIds.AttentionDismiss, "dismissed",
                 Details: new { reason, items = items.Select(item => new { item.Id, item.Type, item.Project }).ToArray() }));
+            foreach (var item in items)
+                if (item.Type != OperatorDecisionTypes.DecisionCardOpened && item.DecisionId is { } id)
+                    _decisions?.ResolveOpen(id, StudioDecisionWriter.Step("dismissed", DateTime.UtcNow, "dismissed",
+                        reason, actor, StudioDecisionDecider.ActorKind(actor)));
             Save(next);
         }
     }

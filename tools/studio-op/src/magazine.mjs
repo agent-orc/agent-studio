@@ -3,7 +3,7 @@ import { usage } from './args.mjs';
 /** Mirrors the Studio limits (backend/Features/Magazine/MagazineModels.cs). */
 export const MAX_BODY_BYTES = 256 * 1024;
 export const ARTICLE_KINDS = ['digest', 'decision-brief', 'report', 'note'];
-export const SOURCE_KINDS = ['card', 'dossier', 'batch'];
+export const SOURCE_KINDS = ['card', 'dossier', 'batch', 'decision'];
 const FRONT_MATTER_KEYS = new Set(['scope', 'slug', 'title', 'summary', 'kind', 'sources', 'teamMember']);
 const LIST_KEYS = new Set(['sources']);
 

@@ -66,6 +66,9 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
             Assert.Equal(1, json.RootElement.GetProperty("revision").GetInt32());
             Assert.Equal(scope, json.RootElement.GetProperty("scope").GetString());
             Assert.Equal("markdown", json.RootElement.GetProperty("bodyFormat").GetString());
+            var cited = Assert.Single(json.RootElement.GetProperty("sources").EnumerateArray(),
+                source => source.GetProperty("kind").GetString() == "decision");
+            Assert.Equal("DEC-AGT-17", cited.GetProperty("ref").GetString());
             Assert.StartsWith("human:", json.RootElement.GetProperty("author").GetProperty("principal").GetString(), StringComparison.Ordinal);
             Assert.Equal("Editor", json.RootElement.GetProperty("author").GetProperty("teamMember").GetString());
         }
@@ -398,7 +401,8 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
     private static object Article(string title, string summary, string body) => new
     {
         title, summary, body, kind = "decision-brief", teamMember = "Editor",
-        sources = new[] { new { kind = "card", @ref = "AGT-3714" }, new { kind = "batch", @ref = "batch-17" } },
+        sources = new[] { new { kind = "card", @ref = "AGT-3714" }, new { kind = "batch", @ref = "batch-17" },
+            new { kind = "decision", @ref = "DEC-AGT-17" } },
     };
 
     private static string? Error(Reply reply)

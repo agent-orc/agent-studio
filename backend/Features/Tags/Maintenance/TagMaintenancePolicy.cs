@@ -39,6 +39,8 @@ public sealed record TagMaintenanceDecision
 {
     public string Id { get; init; } = "";
     public string CardId { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; set; }
     public TagMaintenanceProposal Proposal { get; init; } = new();
     public List<TagMaintenanceChange> Changes { get; init; } = [];
     public string Status { get; set; } = "pending";

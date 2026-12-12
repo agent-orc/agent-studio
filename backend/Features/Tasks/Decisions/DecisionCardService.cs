@@ -113,7 +113,7 @@ public sealed class DecisionCardService
             : _studioDecisions.Create(operation, card.ProjectName, decided.Question,
                 decided.Options.Select(option => new StudioDecisionOption(option.Id.Trim(), option.Label,
                     string.Join("\n", new[] { option.Consequences, option.Effort, option.Risk }.OfType<string>()))).ToArray(),
-                new StudioDecisionPlaces { CardKeys = [key] }, step, Link) is not null;
+                new StudioDecisionPlaces { CardKeys = [key] }, step, Link, operation: "choice-recorded") is not null;
         if (!written)
             return new(DecisionCardStatus.Conflict, Message: "Decision card could not be updated.");
         return await FinishDecisionAsync(card, decided, actor, ct);
@@ -142,6 +142,7 @@ public sealed class DecisionCardService
         {
             Kind = OrchestratorLogKinds.Decision,
             Topic = OrchestratorLogTopics.DecisionCard,
+            DecisionId = decided.DecisionId,
             Summary = $"Decision decided: {card.Key ?? card.Id} chose {optionId}",
             Reasoning = decided.Rationale,
             JobId = jobId,
@@ -215,6 +216,7 @@ public sealed class DecisionCardService
             Kind = result.Outcome == DecisionApplyOutcomes.Failed ? OrchestratorLogKinds.Alert : OrchestratorLogKinds.Decision,
             Topic = OrchestratorLogTopics.DecisionCard,
             Summary = summary,
+            DecisionId = applied.DecisionId,
             Reasoning = notes,
             JobId = card.Id,
         }))
@@ -289,6 +291,7 @@ public sealed class DecisionCardService
         {
             Kind = OrchestratorLogKinds.Decision,
             Topic = OrchestratorLogTopics.DecisionCard,
+            DecisionId = reopened.DecisionId,
             Summary = $"Decision reopened: {card.Key ?? card.Id}",
             Reasoning = req?.Note?.Trim(),
             JobId = jobId,

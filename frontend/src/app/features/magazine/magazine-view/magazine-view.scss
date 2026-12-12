@@ -73,6 +73,10 @@
 .magazine__support { margin-top: var(--studio-spacing-6); padding-top: var(--studio-spacing-4); border-top: 1px solid var(--studio-border); }
 .magazine__support ul, .magazine__support ol { padding-left: var(--studio-spacing-5); }
 .magazine__support li { margin: var(--studio-spacing-2) 0; }
+.magazine__support .magazine__decision-source {
+  list-style: none;
+  margin-inline-start: calc(-1 * var(--studio-spacing-5));
+}
 .magazine__support li span { color: var(--studio-fg-muted); margin-left: var(--studio-spacing-2); }
 .magazine__earlier { padding: var(--studio-spacing-3); background: var(--studio-bg-elevated); border-radius: var(--studio-compat-radius-5); }
 @media (max-width: 600px) {

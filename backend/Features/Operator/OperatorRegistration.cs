@@ -27,7 +27,7 @@ internal static class OperatorRegistration
         registrations.AddSingleton(sp => new OperatorDecisionLog(
             OperatorDecisionOptions.Folder(sp.GetRequiredService<IConfiguration>()),
             sp.GetRequiredService<OperatorDecisionOptions>().Retention, sp.GetRequiredService<TimeProvider>(),
-            sp.GetService<ILogger<OperatorDecisionLog>>()));
+            sp.GetService<ILogger<OperatorDecisionLog>>(), sp.GetRequiredService<DecisionRecords.StudioDecisionStore>()));
         registrations.AddSingleton(sp => new WatcherLeaseService(
             OperatorDecisionOptions.Folder(sp.GetRequiredService<IConfiguration>()),
             sp.GetRequiredService<OperatorDecisionOptions>(), sp.GetRequiredService<OperatorDecisionLog>(),

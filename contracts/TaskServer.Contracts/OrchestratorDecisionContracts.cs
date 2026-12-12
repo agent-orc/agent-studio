@@ -490,7 +490,11 @@ public sealed record OrchestratorDecisionReceiptV1(
     DecisionGroundsV1 Grounds,
     string? ResponseContent,
     string? Assessment = null,
-    string? Report = null);
+    string? Report = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
+}
 
 /// <summary>Compact Studio row; <see cref="EvidenceRef"/> opens the full receipt in one click.</summary>
 public sealed record OrchestratorDecisionReceiptSummary(
@@ -518,7 +522,11 @@ public sealed record OrchestratorDecisionReceiptSummary(
     long OutputTokens = 0,
     int UnknownPriceCalls = 0,
     string? HostId = null,
-    string? WorkspaceId = null);
+    string? WorkspaceId = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
+}
 
 public sealed record OrchestratorDecisionSpendSummary(
     string Scope,

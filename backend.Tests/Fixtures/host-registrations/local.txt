@@ -58,6 +58,7 @@ AgentStudio.Concept.ConceptDeliveryPostSteps | Singleton | AgentStudio.Concept.C
 AgentStudio.Concept.ConceptPromotionService | Singleton | AgentStudio.Concept.ConceptPromotionService
 AgentStudio.Configuration.OrchestratorConfigService | Singleton | AgentStudio.Configuration.OrchestratorConfigService
 AgentStudio.Configuration.WorkspaceManagementService | Singleton | AgentStudio.Configuration.WorkspaceManagementService
+AgentStudio.DecisionRecords.StudioDecisionStore | Singleton | AgentStudio.DecisionRecords.StudioDecisionStore
 AgentStudio.Deploy.CardPreviewService | Singleton | AgentStudio.Deploy.CardPreviewService
 AgentStudio.Deploy.DeployRecordStore | Singleton | AgentStudio.Deploy.DeployRecordStore
 AgentStudio.Deploy.DeploySecretReadiness | Singleton | AgentStudio.Deploy.DeploySecretReadiness
@@ -371,48 +372,6 @@ AgentStudio.Orchestrator.OrchestratorTaskPromptContextComposer | Singleton | Age
 AgentStudio.Orchestrator.OrchestratorTurnService | Singleton | AgentStudio.Orchestrator.OrchestratorTurnService
 AgentStudio.Orchestrator.OrchestratorWorkbenchPromptContextComposer | Singleton | AgentStudio.Orchestrator.OrchestratorWorkbenchPromptContextComposer
 AgentStudio.Orchestrator.TaskServerOrchestratorChatPersistence | Singleton | AgentStudio.Orchestrator.TaskServerOrchestratorChatPersistence
-AgentStudio.TeamMembers.DepartmentSources | Singleton | AgentStudio.TeamMembers.DepartmentSources
-AgentStudio.TeamMembers.FleetDiagnosisGrounds | Singleton | AgentStudio.TeamMembers.FleetDiagnosisGrounds
-AgentStudio.TeamMembers.FleetOperatorJournal | Singleton | AgentStudio.TeamMembers.FleetOperatorJournal
-AgentStudio.TeamMembers.FleetOperatorScope | Singleton | AgentStudio.TeamMembers.FleetOperatorScope
-AgentStudio.TeamMembers.IFleetOperatorFacts | Singleton | AgentStudio.TeamMembers.FleetOperatorFacts
-AgentStudio.TeamMembers.ILineGuardianClassifier | Singleton | AgentStudio.TeamMembers.LineGuardianClassifier
-AgentStudio.TeamMembers.ISteeringProjectRevision | Singleton | AgentStudio.TeamMembers.GitSteeringProjectRevision
-AgentStudio.TeamMembers.ISteeringRevisionHistory | Singleton | AgentStudio.TeamMembers.GitSteeringRevisionHistory
-AgentStudio.TeamMembers.InstallationAssignmentFacts | Singleton | AgentStudio.TeamMembers.InstallationAssignmentFacts
-AgentStudio.TeamMembers.InstallationAssignmentModel | Singleton | AgentStudio.TeamMembers.InstallationAssignmentModel
-AgentStudio.TeamMembers.InstallationAssignments | Singleton | AgentStudio.TeamMembers.InstallationAssignments
-AgentStudio.TeamMembers.InstallationChiefOfStaff | Singleton | factory -> AgentStudio.TeamMembers.InstallationChiefOfStaff
-AgentStudio.TeamMembers.InstallationDuties | Singleton | AgentStudio.TeamMembers.InstallationDuties
-AgentStudio.TeamMembers.InstallationModelWatch | Singleton | AgentStudio.TeamMembers.InstallationModelWatch
-AgentStudio.TeamMembers.InstallationOperationsDuty | Singleton | AgentStudio.TeamMembers.InstallationOperationsDuty
-AgentStudio.TeamMembers.InstallationOperationsSources | Singleton | AgentStudio.TeamMembers.InstallationOperationsSources
-AgentStudio.TeamMembers.InstallationQualitySources | Singleton | AgentStudio.TeamMembers.InstallationQualitySources
-AgentStudio.TeamMembers.InstallationResearchCards | Singleton | AgentStudio.TeamMembers.InstallationResearchCards
-AgentStudio.TeamMembers.InstallationSpendSources | Singleton | AgentStudio.TeamMembers.InstallationSpendSources
-AgentStudio.TeamMembers.InstallationTeam | Singleton | AgentStudio.TeamMembers.InstallationTeam
-AgentStudio.TeamMembers.LineGuardianStore | Singleton | factory -> AgentStudio.TeamMembers.LineGuardianStore
-AgentStudio.TeamMembers.ModelWatchInventory | Singleton | AgentStudio.TeamMembers.ModelWatchInventory
-AgentStudio.TeamMembers.ModelWatchSources | Singleton | AgentStudio.TeamMembers.ModelWatchSources
-AgentStudio.TeamMembers.OpsPostureSnapshotStore | Singleton | AgentStudio.TeamMembers.OpsPostureSnapshotStore
-AgentStudio.TeamMembers.TeamMemberActivationStore | Singleton | AgentStudio.TeamMembers.TeamMemberActivationStore
-AgentStudio.TeamMembers.TeamMemberCatalogue | Singleton | factory -> AgentStudio.TeamMembers.TeamMemberCatalogue
-AgentStudio.TeamMembers.TeamMemberGoalDecisionStore | Singleton | AgentStudio.TeamMembers.TeamMemberGoalDecisionStore
-AgentStudio.TeamMembers.TeamMemberGoals | Singleton | AgentStudio.TeamMembers.TeamMemberGoals
-AgentStudio.TeamMembers.TeamMemberHistory | Singleton | AgentStudio.TeamMembers.TeamMemberHistory
-AgentStudio.TeamMembers.TeamMemberItemStore | Singleton | AgentStudio.TeamMembers.TeamMemberItemStore
-AgentStudio.TeamMembers.TeamMemberManagerService | Singleton | AgentStudio.TeamMembers.TeamMemberManagerService
-AgentStudio.TeamMembers.TeamMemberNotesService | Singleton | AgentStudio.TeamMembers.TeamMemberNotesService
-AgentStudio.TeamMembers.TeamMemberOccurrenceService | Singleton | AgentStudio.TeamMembers.TeamMemberOccurrenceService
-AgentStudio.TeamMembers.TeamMemberProposalLifecycle | Singleton | AgentStudio.TeamMembers.TeamMemberProposalLifecycle
-AgentStudio.TeamMembers.TeamMemberReportRatingStore | Singleton | AgentStudio.TeamMembers.TeamMemberReportRatingStore
-AgentStudio.TeamMembers.TeamMemberReportStore | Singleton | AgentStudio.TeamMembers.TeamMemberReportStore
-AgentStudio.TeamMembers.TeamMemberSchedulingService | Singleton | AgentStudio.TeamMembers.TeamMemberSchedulingService
-AgentStudio.TeamMembers.TeamMemberSweepCoordinator | Singleton | AgentStudio.TeamMembers.TeamMemberSweepCoordinator
-AgentStudio.TeamMembers.SteeringCaseCards | Singleton | AgentStudio.TeamMembers.SteeringCaseCards
-AgentStudio.TeamMembers.SteeringCaseLedger | Singleton | AgentStudio.TeamMembers.SteeringCaseLedger
-AgentStudio.TeamMembers.SteeringEvidence | Singleton | AgentStudio.TeamMembers.SteeringEvidence
-AgentStudio.TeamMembers.SteeringScopeResolver | Singleton | AgentStudio.TeamMembers.SteeringScopeResolver
 AgentStudio.Pipeline.IPipelineHealthSensor | Singleton | factory -> AgentStudio.Pipeline.IPipelineHealthSensor
 AgentStudio.Pipeline.IPipelineModelCatalogueProvider | Singleton | AgentStudio.Pipeline.CliPipelineModelCatalogueProvider
 AgentStudio.Pipeline.IQualityAnalysisStepRunner | Singleton | AgentStudio.Pipeline.QualityAnalysisStepRunner
@@ -807,6 +766,48 @@ AgentStudio.Tasks.TaskTransitionService | Singleton | AgentStudio.Tasks.TaskTran
 AgentStudio.Tasks.TaskWatcherService | Singleton | AgentStudio.Tasks.TaskWatcherService
 AgentStudio.Tasks.TimelineLog | Singleton | AgentStudio.Tasks.TimelineLog
 AgentStudio.Tasks.TitleGenerationService | Singleton | AgentStudio.Tasks.TitleGenerationService
+AgentStudio.TeamMembers.DepartmentSources | Singleton | AgentStudio.TeamMembers.DepartmentSources
+AgentStudio.TeamMembers.FleetDiagnosisGrounds | Singleton | AgentStudio.TeamMembers.FleetDiagnosisGrounds
+AgentStudio.TeamMembers.FleetOperatorJournal | Singleton | AgentStudio.TeamMembers.FleetOperatorJournal
+AgentStudio.TeamMembers.FleetOperatorScope | Singleton | AgentStudio.TeamMembers.FleetOperatorScope
+AgentStudio.TeamMembers.IFleetOperatorFacts | Singleton | AgentStudio.TeamMembers.FleetOperatorFacts
+AgentStudio.TeamMembers.ILineGuardianClassifier | Singleton | AgentStudio.TeamMembers.LineGuardianClassifier
+AgentStudio.TeamMembers.ISteeringProjectRevision | Singleton | AgentStudio.TeamMembers.GitSteeringProjectRevision
+AgentStudio.TeamMembers.ISteeringRevisionHistory | Singleton | AgentStudio.TeamMembers.GitSteeringRevisionHistory
+AgentStudio.TeamMembers.InstallationAssignmentFacts | Singleton | AgentStudio.TeamMembers.InstallationAssignmentFacts
+AgentStudio.TeamMembers.InstallationAssignmentModel | Singleton | AgentStudio.TeamMembers.InstallationAssignmentModel
+AgentStudio.TeamMembers.InstallationAssignments | Singleton | AgentStudio.TeamMembers.InstallationAssignments
+AgentStudio.TeamMembers.InstallationChiefOfStaff | Singleton | factory -> AgentStudio.TeamMembers.InstallationChiefOfStaff
+AgentStudio.TeamMembers.InstallationDuties | Singleton | AgentStudio.TeamMembers.InstallationDuties
+AgentStudio.TeamMembers.InstallationModelWatch | Singleton | AgentStudio.TeamMembers.InstallationModelWatch
+AgentStudio.TeamMembers.InstallationOperationsDuty | Singleton | AgentStudio.TeamMembers.InstallationOperationsDuty
+AgentStudio.TeamMembers.InstallationOperationsSources | Singleton | AgentStudio.TeamMembers.InstallationOperationsSources
+AgentStudio.TeamMembers.InstallationQualitySources | Singleton | AgentStudio.TeamMembers.InstallationQualitySources
+AgentStudio.TeamMembers.InstallationResearchCards | Singleton | AgentStudio.TeamMembers.InstallationResearchCards
+AgentStudio.TeamMembers.InstallationSpendSources | Singleton | AgentStudio.TeamMembers.InstallationSpendSources
+AgentStudio.TeamMembers.InstallationTeam | Singleton | AgentStudio.TeamMembers.InstallationTeam
+AgentStudio.TeamMembers.LineGuardianStore | Singleton | factory -> AgentStudio.TeamMembers.LineGuardianStore
+AgentStudio.TeamMembers.ModelWatchInventory | Singleton | AgentStudio.TeamMembers.ModelWatchInventory
+AgentStudio.TeamMembers.ModelWatchSources | Singleton | AgentStudio.TeamMembers.ModelWatchSources
+AgentStudio.TeamMembers.OpsPostureSnapshotStore | Singleton | AgentStudio.TeamMembers.OpsPostureSnapshotStore
+AgentStudio.TeamMembers.SteeringCaseCards | Singleton | AgentStudio.TeamMembers.SteeringCaseCards
+AgentStudio.TeamMembers.SteeringCaseLedger | Singleton | AgentStudio.TeamMembers.SteeringCaseLedger
+AgentStudio.TeamMembers.SteeringEvidence | Singleton | AgentStudio.TeamMembers.SteeringEvidence
+AgentStudio.TeamMembers.SteeringScopeResolver | Singleton | AgentStudio.TeamMembers.SteeringScopeResolver
+AgentStudio.TeamMembers.TeamMemberActivationStore | Singleton | AgentStudio.TeamMembers.TeamMemberActivationStore
+AgentStudio.TeamMembers.TeamMemberCatalogue | Singleton | factory -> AgentStudio.TeamMembers.TeamMemberCatalogue
+AgentStudio.TeamMembers.TeamMemberGoalDecisionStore | Singleton | AgentStudio.TeamMembers.TeamMemberGoalDecisionStore
+AgentStudio.TeamMembers.TeamMemberGoals | Singleton | AgentStudio.TeamMembers.TeamMemberGoals
+AgentStudio.TeamMembers.TeamMemberHistory | Singleton | AgentStudio.TeamMembers.TeamMemberHistory
+AgentStudio.TeamMembers.TeamMemberItemStore | Singleton | AgentStudio.TeamMembers.TeamMemberItemStore
+AgentStudio.TeamMembers.TeamMemberManagerService | Singleton | AgentStudio.TeamMembers.TeamMemberManagerService
+AgentStudio.TeamMembers.TeamMemberNotesService | Singleton | AgentStudio.TeamMembers.TeamMemberNotesService
+AgentStudio.TeamMembers.TeamMemberOccurrenceService | Singleton | AgentStudio.TeamMembers.TeamMemberOccurrenceService
+AgentStudio.TeamMembers.TeamMemberProposalLifecycle | Singleton | AgentStudio.TeamMembers.TeamMemberProposalLifecycle
+AgentStudio.TeamMembers.TeamMemberReportRatingStore | Singleton | AgentStudio.TeamMembers.TeamMemberReportRatingStore
+AgentStudio.TeamMembers.TeamMemberReportStore | Singleton | AgentStudio.TeamMembers.TeamMemberReportStore
+AgentStudio.TeamMembers.TeamMemberSchedulingService | Singleton | AgentStudio.TeamMembers.TeamMemberSchedulingService
+AgentStudio.TeamMembers.TeamMemberSweepCoordinator | Singleton | AgentStudio.TeamMembers.TeamMemberSweepCoordinator
 AgentStudio.Telemetry.DeployTelemetryCredentials | Singleton | AgentStudio.Telemetry.DeployTelemetryCredentials
 AgentStudio.Telemetry.ITelemetryEnvironmentDirectory | Singleton | AgentStudio.Telemetry.DeclaredTelemetryEnvironments
 AgentStudio.Telemetry.ITelemetryIngestCredentials | Singleton | AgentStudio.Telemetry.AccessStoreTelemetryIngestCredentials
