@@ -1,5 +1,6 @@
 using AgentStudio.Secrets;
 using AgentStudio.Security;
+using AgentStudio.StudioData;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Management;
@@ -84,6 +85,10 @@ public sealed record BackupOptions(
                 : Path.Combine(Path.GetDirectoryName(workspace)!, Path.GetFileName(workspace) + "-backups");
         var keyFile = section["KeyFile"] is { Length: > 0 } key ? Path.GetFullPath(key) : null;
         var secretKey = configuration["Secrets:KeyFile"] is { Length: > 0 } kek ? Path.GetFullPath(kek) : null;
+        var sources = ReadSources(section.GetSection("Sources"), workspace);
+        if (File.Exists(Path.Combine(StudioDataGit.Root(configuration), ".git", "HEAD")) &&
+            !SameDirectory(workspace, sources.Single(source => source.Name == WorkspaceSource).Path))
+            throw new BackupException("backup-studio-data-missing", "The workspace backup source must include the Studio data Git repository.");
         return new BackupOptions(
             section.GetValue("Enabled", true),
             Path.GetFullPath(directory),
@@ -95,7 +100,7 @@ public sealed record BackupOptions(
             TimeSpan.FromSeconds(Math.Clamp(section.GetValue("MaxWriteHoldSeconds", 120), 0, 3600)),
             TimeSpan.FromSeconds(Math.Clamp(section.GetValue("MaxRequestHoldSeconds", 60), 0, 600)),
             Math.Clamp(section.GetValue("RetentionCount", configuration.GetValue("Management:BackupRetention", 12)), 1, 500),
-            ReadSources(section.GetSection("Sources"), workspace),
+            sources,
             ReadTarget(section.GetSection("Target")),
             secretKey);
     }

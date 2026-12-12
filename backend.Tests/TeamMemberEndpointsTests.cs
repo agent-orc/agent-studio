@@ -2082,7 +2082,8 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
 
     private WebApplicationFactory<Program> BuildFactory(string creationSource = "human",
         Func<HttpMessageHandler>? taskServer = null, Func<HttpMessageHandler>? hostInventory = null,
-        string? maintenanceProject = null, bool bootstrapOwner = true, Action<IServiceCollection>? configureServices = null)
+        string? maintenanceProject = null, bool bootstrapOwner = true, Action<IServiceCollection>? configureServices = null,
+        string? studioDataRemote = null)
     {
         Directory.CreateDirectory(_workspace);
         var projectPath = Path.Combine(_workspace, "projects", "alpha");
@@ -2102,6 +2103,8 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TaskRepository"] = _workspace,
+                ["StudioData:Remote"] = studioDataRemote,
+                ["WorkspaceArtifacts:PushOutboxPath"] = Path.Combine(_workspace + "-state", "push-outbox"),
                 ["InstallationTeamMembers:MaintenanceProject"] = maintenanceProject,
                 ["InstallationTeamMembers:ModelCallLedgerUrl"] = taskServer is null ? null : "https://task-server.test",
                 ["TaskServer:BaseUrl"] = hostInventory is null ? null : "https://task-server.test",

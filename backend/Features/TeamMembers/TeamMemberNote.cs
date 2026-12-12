@@ -11,8 +11,13 @@ public sealed record TeamMemberNote(string Id, string Kind, string Source, DateO
     internal const string OwnerPreference = "owner-preference";
     internal bool IsExpired(DateOnly today) => Expires <= today;
 
-    internal string Revision => Convert.ToHexStringLower(SHA256.HashData(
-        Encoding.UTF8.GetBytes(TeamMemberNotesMarkdown.Render([this]))));
+    internal string Revision => RevisionFor(legacyHeading: false);
+
+    internal bool HasRevision(string? revision) =>
+        revision is not null && (Revision == revision || RevisionFor(legacyHeading: true) == revision);
+
+    private string RevisionFor(bool legacyHeading) => Convert.ToHexStringLower(SHA256.HashData(
+        Encoding.UTF8.GetBytes(TeamMemberNotesMarkdown.Render([this], legacyHeading))));
 }
 
 public sealed record TeamMemberNoteChange(string? Action = null, string? Id = null, string? Kind = null,
@@ -23,28 +28,38 @@ public sealed record TeamMemberNoteView(TeamMemberNote Note, string Revision, in
 public sealed record TeamMemberNoteEdit(string Kind, string Source, DateOnly? Expires, string[] Areas,
     string Text, string Revision);
 
-internal sealed class TeamMemberNotesFormatException(string message) : IOException(message);
+internal sealed class TeamMemberNotesFormatException(string message, Exception? inner = null) : IOException(message, inner);
 
 internal static partial class TeamMemberNotesMarkdown
 {
+    private const string Heading = "# Team member notes";
+    private const string LegacyHeading = "# Persona notes";
+    internal const int MaxNotes = 40;
     internal const string Root = ".agent-studio/personas";
     internal const string Charter = "Propose a rule that binds the team as a project rule through a card. Never keep a team rule as a note.";
 
     internal static string PathFor(string handle)
     {
-        if (!Handle().IsMatch(handle)) throw new IOException("The team member handle cannot address a notes file.");
+        RequireHandle(handle);
         return $"{Root}/{handle}/notes.md";
     }
 
-    internal static IReadOnlyList<TeamMemberNote> Parse(string? markdown)
+    internal static bool IsHandle(string handle) => Handle().IsMatch(handle);
+
+    internal static void RequireHandle(string handle)
+    {
+        if (!IsHandle(handle)) throw new IOException("The team member handle cannot address a notes file.");
+    }
+
+    internal static IReadOnlyList<TeamMemberNote> Parse(string? markdown, bool enforceLimit = false)
     {
         if (markdown is null) return [];
         var lines = markdown.ReplaceLineEndings("\n").Split('\n');
         var headings = Enumerable.Range(0, lines.Length).Where(i => lines[i].StartsWith("## N-", StringComparison.Ordinal))
             .Append(lines.Length).ToArray();
-        if (headings.Length == 1 && lines.Any(line => line.Trim() is not ("" or "# Team member notes")))
+        if (headings.Length == 1 && lines.Any(line => line.Trim() is not ("" or Heading or LegacyHeading)))
             throw new TeamMemberNotesFormatException("The team member notes file does not use the documented Markdown format.");
-        if (lines.Take(headings[0]).Any(line => line.Trim() is not ("" or "# Team member notes")))
+        if (lines.Take(headings[0]).Any(line => line.Trim() is not ("" or Heading or LegacyHeading)))
             throw new TeamMemberNotesFormatException("The team member notes file has unexpected content before its first note.");
 
         var notes = new List<TeamMemberNote>();
@@ -68,13 +83,15 @@ internal static partial class TeamMemberNotesMarkdown
                 expiry == "never" ? null : ParseDate(expiry, id), areas, body));
             if (note is null || notes.Any(existing => existing.Id == id)) throw Invalid(id);
             notes.Add(note);
+            if (enforceLimit && notes.Count > MaxNotes)
+                throw new TeamMemberNotesFormatException($"A team member can have at most {MaxNotes} notes.");
         }
         return notes;
     }
 
-    internal static string Render(IEnumerable<TeamMemberNote> notes)
+    internal static string Render(IEnumerable<TeamMemberNote> notes, bool legacyHeading = false)
     {
-        var markdown = new StringBuilder("# Team member notes\n");
+        var markdown = new StringBuilder(legacyHeading ? LegacyHeading : Heading).Append('\n');
         foreach (var note in notes)
         {
             markdown.Append(CultureInfo.InvariantCulture, $"\n## {note.Id}\nkind: {note.Kind}\nsource: {note.Source}\ncreated: {note.Created:yyyy-MM-dd}\n");
@@ -90,7 +107,7 @@ internal static partial class TeamMemberNotesMarkdown
         if (!NoteId().IsMatch(note.Id) || note.Kind is not (TeamMemberNote.OwnerPreference or "observation" or "lesson")
             || string.IsNullOrWhiteSpace(note.Source) || note.Source.Length > 180 || note.Source.Any(char.IsControl)
             || note.Areas is null || note.Areas.Length > 16 || note.Areas.Any(area => area is null || !Area().IsMatch(area))
-            || string.IsNullOrWhiteSpace(note.Text) || note.Text.Length > 1600
+            || string.IsNullOrWhiteSpace(note.Text) || note.Text.Length > 1600 || note.Text.Contains('\0')
             || note.Text.ReplaceLineEndings("\n").Split('\n').Any(line => line.StartsWith("## N-", StringComparison.Ordinal)))
             return null;
         return note with

@@ -71,7 +71,7 @@ internal static class TeamMemberMemoryEndpoints
             {
                 var actor = owner(context, security);
                 notes.ChangeByOwner(activations.RequireInstance(scope(context), instanceId), noteId,
-                    edit.Revision, edit, actor.User.Id, time.GetUtcNow().UtcDateTime);
+                    edit.Revision, edit, actor.User, time.GetUtcNow().UtcDateTime);
                 return Results.NoContent();
             })).RequirePermission(IamPermissions.WorkspaceAdminister);
 
@@ -81,7 +81,7 @@ internal static class TeamMemberMemoryEndpoints
             {
                 var actor = owner(context, security);
                 notes.ChangeByOwner(activations.RequireInstance(scope(context), instanceId), noteId,
-                    revision, null, actor.User.Id, time.GetUtcNow().UtcDateTime);
+                    revision, null, actor.User, time.GetUtcNow().UtcDateTime);
                 return Results.NoContent();
             })).RequirePermission(IamPermissions.WorkspaceAdminister);
 
@@ -98,10 +98,10 @@ internal static class TeamMemberMemoryEndpoints
                 var note = notes.Read(teamMember).FirstOrDefault(row => row.Note.Id == noteId);
                 if (note is null)
                     return Results.NotFound(new { error = "team-member-note-not-found", message = "Team member note not found." });
-                if (note.Revision != proposal.Revision)
+                if (!note.Note.HasRevision(proposal.Revision))
                     return Results.Conflict(new { error = "team-member-note-changed", message = "The note changed. Reload it and try again." });
-                var path = TeamMemberNotesMarkdown.PathFor(teamMember.Handle!);
-                var link = path + "#" + noteId.ToLowerInvariant();
+                var path = notes.DataPath(teamMember);
+                var reference = path + "#" + noteId.ToLowerInvariant();
                 var quoted = string.Join('\n', note.Note.Text.Split('\n').Select(line => "> " + line));
                 card = new()
                 {
@@ -110,13 +110,12 @@ internal static class TeamMemberMemoryEndpoints
                     TargetState = TaskStates.Backlog,
                     Summary = $"Review team member note {noteId} and record the proposed team rule in the project's rule data.",
                     CreationSource = $"team-member-note-rule:{instanceId}:{noteId}:{note.Revision}",
-                    CitedPaths = [path],
                     PromptMarkdown = $"""
                         ## Goal
 
-                        Review [teamMember note {noteId}]({link}) and record the approved rule as
-                        project data using the project's established rule format. Review the
-                        wording and scope before making the change.
+                        Review team member note {noteId} in the Studio data repository at `{reference}`.
+                        Record the approved rule using the project's established rule format.
+                        Review the wording and scope before making the change.
 
                         ## Source note
 
@@ -159,7 +158,7 @@ internal static class TeamMemberMemoryEndpoints
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             SilentCatch.Warn(ex, "Team member notes repository operation failed.");
-            return Results.Problem("The project notes could not be read or changed. Check the project checkout and try again.",
+            return Results.Problem("The team member notes could not be read or changed. Check the Studio data repository and try again.",
                 statusCode: StatusCodes.Status503ServiceUnavailable);
         }
     }

@@ -95,10 +95,9 @@ backend/Features/TeamMembers/TeamMemberManagerService.cs	return Path.Combine(_ro
 backend/Features/TeamMembers/TeamMemberManagerService.cs	workspaceId, "team-member.decision.expire", "persona:" + teamMemberId + "/session:" + sessionId,
 backend/Features/TeamMembers/TeamMemberManagerService.cs	{ Id = "persona:" + teamMemberId, Kind = "TeamMember", DisplayName = teamMemberId }, ct);
 backend/Features/TeamMembers/TeamMemberManagerService.cs	{ Id = "persona:" + teamMemberId, Kind = "TeamMember", DisplayName = teamMemberId }, ct);
+backend/Features/TeamMembers/TeamMemberNote.cs	private const string LegacyHeading = "# Persona notes";
 backend/Features/TeamMembers/TeamMemberNote.cs	internal const string Root = ".agent-studio/personas";
-backend/Features/TeamMembers/TeamMemberNotesService.cs	public string Ref => "refs/agent-studio/persona-notes/" + ProjectId;
-backend/Features/TeamMembers/TeamMemberNotesService.cs	var result = mutations.Execute(repository.ProjectId, repository.Root, "persona-notes-batch",
-backend/Features/TeamMembers/TeamMemberNotesService.cs	var subject = $"chore(personas): batch notes for {repository.ProjectId} on {batch:yyyy-MM-dd}";
+backend/Features/TeamMembers/TeamMemberNotesData.cs	internal static string LegacyQueueRef(string project) => "refs/agent-studio/persona-notes/" + project;
 backend/Features/TeamMembers/TeamMemberOccurrence.cs	Id = "persona:" + item.TeamMemberId, Kind = "TeamMember", DisplayName = item.TeamMemberId,
 backend/Features/TeamMembers/TeamMemberOccurrence.cs	Id = "persona:" + teamMemberId, Kind = "TeamMember", DisplayName = teamMemberId,
 backend/Features/TeamMembers/TeamMemberOccurrence.cs	ParticipantId = "persona:" + item.TeamMemberId, Role = "actor",

@@ -1,30 +1,44 @@
+using AgentStudio.Management;
 using AgentStudio.Registry;
 
 namespace AgentStudio.TeamMembers;
 
 internal sealed class TeamMemberNotesWorker(
     ProjectRegistry projects, TeamMemberActivationStore activations, TeamMemberNotesService notes,
-    TimeProvider time, ILogger<TeamMemberNotesWorker> logger) : BackgroundService
+    BackupWritePause backupPause, TimeProvider time, ILogger<TeamMemberNotesWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(15), time);
+        var nextMaintenance = DateTimeOffset.MinValue;
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10), time);
         do
         {
-            foreach (var workspace in projects.List().Where(project => !project.Archived).GroupBy(project => project.WorkspaceId))
+            using var admission = await backupPause.EnterAsync(TimeSpan.Zero, stoppingToken);
+            if (admission is null) continue;
+            try
             {
-                var team = activations.Instances(workspace.Key).Where(activation => activation.Place?.Kind == TeamMemberPlaces.Project).ToLookup(
-                    activation => activation.Place!.Id, StringComparer.Ordinal);
-                foreach (var project in workspace)
+                var now = time.GetUtcNow();
+                if (now < nextMaintenance)
                 {
-                    if (stoppingToken.IsCancellationRequested) return;
-                    if (!team.Contains(project.Id)) continue;
-                    try { notes.Maintain(project, team[project.Id].ToArray(), time.GetUtcNow().UtcDateTime); }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                    {
-                        logger.LogWarning(ex, "Could not maintain team member notes for project {Project}", project.Id);
-                    }
+                    notes.RefreshPublished();
+                    continue;
                 }
+
+                nextMaintenance = now.AddMinutes(1);
+                var work = new List<(ProjectRecord, IReadOnlyList<TeamMemberActivationV1>)>();
+                foreach (var workspace in projects.List().Where(project => !project.Archived).GroupBy(project => project.WorkspaceId))
+                {
+                    var members = activations.Instances(workspace.Key).Where(activation => activation.Place?.Kind == TeamMemberPlaces.Project)
+                        .ToLookup(activation => activation.Place!.Id, StringComparer.Ordinal);
+                    work.AddRange(workspace.Select(project => (project,
+                        (IReadOnlyList<TeamMemberActivationV1>)members[project.Id].ToArray())));
+                }
+                notes.RefreshPublished();
+                notes.Maintain(work, now.UtcDateTime);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning(error, "Could not refresh the Studio data repository or publish team member notes.");
             }
         }
         while (await timer.WaitForNextTickAsync(stoppingToken));
