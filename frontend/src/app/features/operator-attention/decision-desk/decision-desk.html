@@ -113,9 +113,7 @@
             </label>
           }
           <h2 #questionHeading id="desk-question" data-testid="decision-question" tabindex="-1">{{ data?.question || row.title }}</h2>
-          @if (row.item.decisionId; as decisionId) {
-            <a [href]="'#/decisions/' + decisionId">Decision trail · {{ decisionId }}</a>
-          }
+          @if (row.item.decisionId; as decisionId) { <a [href]="'#/decisions/' + decisionId">Decision trail · {{ decisionId }}</a> }
           @if (row.item.enrollmentRequest; as request) {
             <app-decision-enrollment [request]="request" [reason]="row.item.reason" [actionLabel]="ownerLabel()" (review)="goToOwner(row)" />
           } @else if (data) {
@@ -223,9 +221,7 @@
             <p role="status">You do not have access to this decision’s evidence.</p>
           } @else if (current()?.state === 'unavailable') {
             <p role="status">Decision evidence is unavailable. Refresh to check whether this decision is still open.</p>
-          } @else {
-            <p role="status">Loading decision evidence…</p>
-          }
+          } @else { <p role="status">Loading decision evidence…</p> }
         </article>
       } @else {
         <p class="desk-state" role="status">
