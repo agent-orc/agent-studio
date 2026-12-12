@@ -93,8 +93,7 @@ public sealed class SecretProviderGitHubAppVault(ISecretProvider secrets, string
 }
 
 /// <summary>
-/// Every non-archived project and the repository it registers, plus the workspace
-/// repository this host pushes its evidence to.
+/// Registered project repositories and the installation repositories used only by the Studio host.
 /// </summary>
 public sealed class ProjectRegistryRepositoryCatalog(ProjectRegistry projects, IConfiguration configuration)
     : IRegisteredRepositoryCatalog
@@ -109,6 +108,8 @@ public sealed class ProjectRegistryRepositoryCatalog(ProjectRegistry projects, I
             .ToList();
         if (WorkspaceOrigin(configuration["TaskRepository"]) is { } workspace)
             repositories.Add(new RegisteredRepository("Workspace evidence", workspace, StudioOnly: true));
+        if (configuration["StudioData:Remote"]?.Trim() is { Length: > 0 } dataRemote)
+            repositories.Add(new RegisteredRepository("Studio data", dataRemote, StudioOnly: true));
         return Task.FromResult<IReadOnlyList<RegisteredRepository>>(repositories);
     }
 

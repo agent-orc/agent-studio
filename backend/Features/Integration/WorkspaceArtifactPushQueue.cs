@@ -12,7 +12,8 @@ public sealed record WorkspaceArtifactPushRequest(
     string JobId,
     string TargetBranch = "main",
     string? Sha = null,
-    string? Project = null);
+    string? Project = null,
+    bool AllowReplay = true);
 
 internal sealed record WorkspaceArtifactPushIntent(WorkspaceArtifactPushRequest Request, string Marker);
 

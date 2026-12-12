@@ -14,28 +14,4 @@ public partial class GitService
         return (oid.Trim(), data);
     }
 
-    internal string WriteTeamMemberNoteQueue(string root, string reference, string? previous, string contents)
-    {
-        var (oid, error, code) = RunGitArgs(root, ["hash-object", "-w", "--stdin"], contents);
-        if (code != 0) throw new IOException($"Could not write the team member notes queue: {error.Trim()}");
-        var next = oid.Trim();
-        var (_, updateError, updateCode) = RunGitArgs(root, "update-ref", reference, next, previous ?? new string('0', next.Length));
-        if (updateCode != 0) throw new IOException($"Could not update the team member notes queue: {updateError.Trim()}");
-        return next;
-    }
-
-    internal bool IsTeamMemberNotePathIgnored(string root, string path)
-    {
-        var (_, error, code) = RunGitArgs(root, "check-ignore", "--quiet", "--", path);
-        if (code > 1) throw new IOException($"Could not check the team member notes path: {error.Trim()}");
-        return code == 0;
-    }
-
-    internal bool HasTeamMemberNoteBatch(string root, string subject)
-    {
-        var (value, error, code) = RunGitArgs(root, "log", "--first-parent", "--format=%s", "-n", "1",
-            "--fixed-strings", "--grep=" + subject, "HEAD");
-        if (code != 0) throw new IOException($"Could not check the team member notes batch: {error.Trim()}");
-        return value.Trim() == subject;
-    }
 }

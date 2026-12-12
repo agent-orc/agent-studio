@@ -917,6 +917,17 @@ public sealed class AgentMessageBusBridge
             payload: new { warning.GitDirectory, warning.ExitCode },
             tags: ["git-maintenance", "installation"]) with { Id = warning.Id }, ct);
 
+    internal Task<bool> EmitStudioDataIssueAsync(string id, string kind, string sha, string path, string error)
+    {
+        if (Workspace() is not { Length: > 0 } workspace) return Task.FromResult(false);
+        if (_store.GetById(workspace, null, id) is not null) return Task.FromResult(true);
+        var summary = $"Studio data repository: {path}. {error}";
+        return TryEmitAsync(NewMessage(participantId: ParticipantRuntime, role: "system", kind: "advisory",
+            severity: "Warn", project: null, topic: "studio_data_repository_" + kind,
+            summary: TruncateSummary(summary), body: summary, payload: new { sha, path, error },
+            tags: ["studio-data", "installation"]) with { Id = id }, default);
+    }
+
     public Task<bool> EmitApiLatencyWarningAsync(AgentStudio.Diagnostics.ApiLatencyCrossing crossing, CancellationToken ct = default)
     {
         var summary = string.Create(System.Globalization.CultureInfo.InvariantCulture,

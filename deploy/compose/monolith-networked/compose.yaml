@@ -67,6 +67,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       TaskRepository: /data/workspace
+      StudioData__Remote: ${STUDIO_DATA_GIT_REMOTE:-}
       ServingGeneration__Requested: ${STUDIO_SERVING_GENERATION:-}
       HOME: /data/home
       Security__Profile: networked

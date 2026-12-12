@@ -8,6 +8,7 @@ using System.Text.Json;
 using AgentStudio.Management;
 using AgentStudio.Secrets;
 using AgentStudio.Security;
+using AgentStudio.StudioData;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
@@ -50,6 +51,34 @@ public sealed class StudioBackupTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(key.Id, archived.SecretKeyId);
         Assert.Equal(Start, archived.BackupKeyEscrowConfirmedAt);
         Assert.Equal(Start, archived.SecretKeyEscrowConfirmedAt);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Backup_captures_the_Studio_data_repository_and_restore_checks_its_refs()
+    {
+        var root = StudioDataGit.Root(_fixture.Configuration());
+        Directory.CreateDirectory(root);
+        StudioDataGit.Run(root, ["init", "--bare", "--initial-branch=main", ".git"]);
+        var tree = StudioDataGit.Run(root, ["mktree"], "").Trim();
+        var commit = StudioDataGit.Run(root, ["commit-tree", tree], "Data\n", author: StudioDataAuthor.Studio).Trim();
+        var queue = StudioDataGit.Run(root, ["hash-object", "-w", "--stdin"], "pending notes").Trim();
+        const string pending = "refs/agent-studio/data-notes/PROJ-001";
+        StudioDataGit.Run(root, ["update-ref", "--stdin"], StudioDataGit.RefUpdate(StudioDataGit.Branch, commit, null)
+            + StudioDataGit.RefUpdate(pending, queue, null));
+
+        var service = _fixture.Service(_clock, target: null);
+        var record = await service.CreateAsync("test", default);
+        Assert.Contains($"workspace/{StudioDataGit.RelativeRoot}/.git/HEAD", _fixture.ReadArchive(record.Id).Keys);
+        Assert.Equal("verified", (await service.VerifyAsync(record.Id, "test", default)).Outcome);
+
+        var staging = Path.Combine(_fixture.Root, "restore");
+        BackupRestore.Restore(_fixture.Catalog.ArchivePath(record.Id), BackupKey.Load(_fixture.KeyFile),
+            new BackupRestorePlan(new Dictionary<string, string>(), CloneCheckouts: false, EverySourceUnder: staging));
+        var restored = Path.Combine(staging, "workspace", StudioDataGit.RelativeRoot);
+        Assert.Equal(commit, StudioDataGit.Ref(restored, StudioDataGit.Branch));
+        Assert.Equal(queue, StudioDataGit.Ref(restored, pending));
+        Assert.Equal("pending notes", StudioDataGit.Blob(restored, queue));
     }
 
     [Fact]

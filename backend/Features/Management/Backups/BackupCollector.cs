@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Formats.Tar;
 using AgentStudio.Secrets;
 using AgentStudio.Pipeline;
+using AgentStudio.StudioData;
 
 namespace AgentStudio.Management;
 
@@ -83,6 +84,9 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
                         var source = options.Sources.Single(source => source.Name == declared.Name);
                         RequireSourceDirectory(source);
                         var symlinksBefore = stats.Symlinks;
+                        var dataHead = $"{StudioDataGit.RelativeRoot}/.git/HEAD";
+                        var hasStudioData = source.Name == BackupOptions.WorkspaceSource &&
+                            File.Exists(Path.Combine(source.Path, dataHead));
                         var checkouts = source.Projects ? CheckoutRoots(source.Path) : [];
                         var roots = new List<string> { source.Path };
                         if (source.Projects)
@@ -92,6 +96,8 @@ public sealed class BackupCollector(BackupCatalog catalog, BackupWritePause paus
                         foreach (var root in roots)
                             Walk(writer, request, source, root, checkouts, contents, stats, ReleaseWhenOverdue, cancellationToken);
                         RequireSourceDirectory(source);
+                        if (hasStudioData && !contents.Any(entry => entry.Path == $"{source.Name}/{dataHead}"))
+                            throw new BackupException("backup-studio-data-missing", "The Studio data Git repository was not captured.");
                         if (source.Name == "operations" && stats.Unreadable.Any(entry => entry.Path == "operations"
                                 || entry.Path.StartsWith("operations/", StringComparison.Ordinal)))
                             throw new BackupException("backup-operations-unreadable",

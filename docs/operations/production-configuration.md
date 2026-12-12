@@ -513,6 +513,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>StuckLoop:MaxIterations</code> | <code>d.MaxIterations</code> | Default | Default | Default | [TaskRunnerService.cs](../../backend/Features/Runner/TaskRunnerService.cs) |
 | <code>StuckLoop:MaxOrchestratorTokens</code> | <code>d.MaxOrchestratorTokens</code> | Default | Default | Default | [TaskRunnerService.cs](../../backend/Features/Runner/TaskRunnerService.cs) |
 | <code>STUDIO_DOMAIN</code> | unset | <code>&lt;domain&gt;</code> | Default | Default | Deployment files above |
+| <code>StudioData:Remote</code> | <code>unset</code> | <code>""</code> | Default | Default | [SecretProviderGitHubAppVault.cs](../../backend/Features/GitHubApp/SecretProviderGitHubAppVault.cs), [StudioDataRepository.cs](../../backend/Features/StudioData/StudioDataRepository.cs) |
 | <code>SummaryGeneration:AcknowledgementBudgetSeconds</code> | <code>20</code> | Default | Default | Default | [RemoteResultFinalizationService.cs](../../backend/Features/Review/RemoteResultFinalizationService.cs) |
 | <code>SummaryGeneration:FinalizationMaxAttempts</code> | <code>3</code> | Default | Default | Default | [SummaryGenerationService.cs](../../backend/Features/Review/SummaryGenerationService.cs) |
 | <code>SummaryGeneration:MaxRetries</code> | <code>5</code> | Default | Default | Default | [RemoteResultFinalizationService.cs](../../backend/Features/Review/RemoteResultFinalizationService.cs) |
