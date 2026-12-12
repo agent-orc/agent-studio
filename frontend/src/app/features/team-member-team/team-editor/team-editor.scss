@@ -102,3 +102,20 @@ h1 {
 }
 
 @include controls.touch-targets;
+
+.template-tools {
+  @include controls.fields;
+  display: grid;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+  border-block-end: 1px solid var(--studio-border);
+
+  form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--studio-spacing-2);
+  }
+
+  label { min-width: 0; }
+}

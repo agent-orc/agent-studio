@@ -60,13 +60,14 @@ public sealed partial class TeamMemberActivationStore
     }
 
     private (string Name, string Handle, string? Alias) NewTeamMemberIdentity(TeamMemberWorkspaceStateV1 state,
-        TeamMemberDescriptorV1 role, TeamMemberPlace place, string id, TeamMemberRenameRequest? request)
+        TeamMemberDescriptorV1 role, TeamMemberPlace place, string id, TeamMemberRenameRequest? request,
+        IReadOnlySet<string>? reservedHandles = null, Random? namingRandom = null)
     {
         var used = UsedNames(state, place);
         var name = request?.DisplayName is { } supplied ? DisplayName(supplied)
-            : TeamMemberNames.Next(Strategy(_namingSettings?.Read(), state, place), ShortRole(role), PlaceLabel(place), used);
+            : TeamMemberNames.Next(Strategy(_namingSettings?.Read(), state, place), ShortRole(role), PlaceLabel(place), used, namingRandom);
         if (used.Contains(name)) throw NameTaken();
-        var handle = GeneratedHandle(name, place, id);
+        var handle = GeneratedHandle(name, place, id, reservedHandles);
         return (name, handle, RequestedAlias(request?.Handle, handle, id, []));
     }
 
@@ -86,7 +87,7 @@ public sealed partial class TeamMemberActivationStore
         return used;
     }
 
-    private string GeneratedHandle(string name, TeamMemberPlace place, string id)
+    private string GeneratedHandle(string name, TeamMemberPlace place, string id, IReadOnlySet<string>? reservedHandles = null)
     {
         var label = PlaceLabel(place);
         var ending = $" · {label}";
@@ -104,7 +105,7 @@ public sealed partial class TeamMemberActivationStore
             var maxName = 62 - placeSlug.Length - suffix.Length;
             var stemSlug = nameSlug[..Math.Min(nameSlug.Length, maxName)].TrimEnd('-');
             var candidate = $"@{stemSlug}{suffix}-{placeSlug}";
-            if (!HandleTaken(candidate, id)) return candidate;
+            if (!HandleTaken(candidate, id) && reservedHandles?.Contains(candidate) != true) return candidate;
         }
     }
 

@@ -17,6 +17,9 @@ internal static class TeamMemberNotesData
         return $"workspaces/{StudioDataRepository.Segment(workspace)}/projects/{StudioDataRepository.Segment(project)}/members/{handle}/notes.md";
     }
 
+    internal static string WorkspacePreferences(string workspace, string instance) =>
+        $"workspaces/{StudioDataRepository.Segment(workspace)}/members/{StudioDataRepository.Segment(instance)}/owner-preferences.md";
+
     internal static string ReceiptPath(string workspace, string project) =>
         $"installation/migrations/team-member-notes/{StudioDataRepository.Segment(workspace)}/{StudioDataRepository.Segment(project)}.json";
 
@@ -47,14 +50,18 @@ internal static class TeamMemberNotesData
 
 internal sealed class TeamMemberNotesDataValidator : IStudioDataValidator
 {
-    public bool Matches(string path) => path.Split('/') is ["workspaces", _, "projects", _, "members", _, "notes.md"];
+    public bool Matches(string path) => path.Split('/') is ["workspaces", _, "projects", _, "members", _, "notes.md"]
+        or ["workspaces", _, "members", _, "owner-preferences.md"];
 
     public string? Error(string path, string content)
     {
         try
         {
-            TeamMemberNotesMarkdown.RequireHandle(path.Split('/')[5]);
-            TeamMemberNotesMarkdown.Parse(content, enforceLimit: true);
+            var workspace = path.EndsWith("/owner-preferences.md", StringComparison.Ordinal);
+            if (!workspace) TeamMemberNotesMarkdown.RequireHandle(path.Split('/')[5]);
+            var notes = TeamMemberNotesMarkdown.Parse(content, enforceLimit: true);
+            if (workspace && notes.Any(note => note.Kind != TeamMemberNote.OwnerPreference))
+                return "Workspace preference files contain only owner preferences.";
             return null;
         }
         catch (IOException error) { return error.Message; }

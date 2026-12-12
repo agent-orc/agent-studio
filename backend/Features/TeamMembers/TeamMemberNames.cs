@@ -7,7 +7,7 @@ internal static class TeamMemberNames
     internal static bool IsValid(string? value) =>
         value?.Trim() is { Length: >= 1 and <= 200 } name && !name.Any(char.IsControl);
 
-    internal static string Next(TeamMemberNamingStrategy strategy, string role, string place, HashSet<string> used)
+    internal static string Next(TeamMemberNamingStrategy strategy, string role, string place, HashSet<string> used, Random? random = null)
     {
         if (strategy.Kind == "V1")
         {
@@ -30,7 +30,7 @@ internal static class TeamMemberNames
         if (strategy is { Kind: "V5", Order: "random" })
         {
             var choices = unused.ToArray();
-            if (choices.Length != 0) return choices[Random.Shared.Next(choices.Length)];
+            if (choices.Length != 0) return choices[(random ?? Random.Shared).Next(choices.Length)];
         }
         else if (unused.FirstOrDefault() is { } first)
         {
