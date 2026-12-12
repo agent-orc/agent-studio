@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Text.Json;
 using AgentStudio.Git;
 using AgentStudio.TeamMembers;
@@ -26,6 +27,9 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
         var item = fixture.Proposal();
 
         var accepted = fixture.Lifecycle.Decide("main", item.Id, new TeamMemberItemDecision("accepted"), Now);
+        var decision = Assert.Single(fixture.Records.List("team-member", accepted.InstanceId!));
+        Assert.Equal((accepted.DecisionId, "accepted"), (decision.Id, decision.Choice));
+        Assert.Equal(decision.Id, accepted.History[^1].DecisionId);
 
         Assert.Equal("accepted", accepted.State);
         var card = fixture.Scanner.FindJob(accepted.PromotedTaskKey!, fixture.TaskStore)!;
@@ -149,7 +153,7 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
 
     private sealed record Fixture(TeamMemberProposalLifecycle Lifecycle, TeamMemberItemStore Items,
         WatcherSuppressionStore Suppressions, TaskScannerService Scanner, TaskInfo Source, string TaskStore,
-        ConceptPromotionService Promotion)
+        ConceptPromotionService Promotion, StudioDecisionStore Records)
     {
         public TeamMemberItemV1 Proposal() => Items.Upsert("main", "warden-1", "operations-warden", "occ-1",
             Draft() with { Kind = TeamMemberItemKinds.Proposal, DossierKey = Source.Key ?? Source.Id, DraftCard = true }, 0, Now);
@@ -206,10 +210,11 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
             new ManagedRepositoryMutationService(new GitService(NullLogger<GitService>.Instance, scanner, config)),
             new WorkbenchChangeNotifier(NullLogger<WorkbenchChangeNotifier>.Instance),
             NullLogger<ConceptPromotionService>.Instance);
-        var items = new TeamMemberItemStore(Path.Combine(_root, "team-member-items"));
+        var records = new StudioDecisionStore(config, new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance));
+        var items = new TeamMemberItemStore(config, records);
         var suppressions = new WatcherSuppressionStore(NullLogger<WatcherSuppressionStore>.Instance);
         return new Fixture(new TeamMemberProposalLifecycle(items, suppressions, scanner, promotion, config),
-            items, suppressions, scanner, source, taskStore, promotion);
+            items, suppressions, scanner, source, taskStore, promotion, records);
     }
 
     public void Dispose()

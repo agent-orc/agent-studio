@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { captureDecisionSurface, releaseDecision } from '../fixtures/decision-record';
 import { contrastRatio } from '../helpers/contrast';
 import { sampleColours, setTheme } from '../helpers/theme';
 import type { InstallationCost, InstallationDetail, InstallationRole } from '../../src/app/features/team-member-team/installation-team/installation-team.model';
@@ -201,6 +202,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
   await page.context().route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
     const json = (body: unknown) => route.fulfill({ json: body });
+    if (path === '/api/decision-records') return json([]);
     if (path === '/api/auth/iam/operator-agents') return json([]);
     if (path.endsWith('/focus-graph')) return json({
       project: project.displayName, focus: new URL(route.request().url()).searchParams.get('focus'),
@@ -1387,7 +1389,7 @@ test('non-operator team member detail has no brief link', async ({ page }) => {
   await expect(page.getByTestId('operator-brief-open')).toHaveCount(0);
 });
 
-test('team member memory shows decisions and pages the log in both themes', async ({ page }) => {
+test('shared decision record links from team member memory and the log pages in both themes', async ({ page }, testInfo) => {
   mkdirSync(resultDir, { recursive: true });
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -1396,9 +1398,16 @@ test('team member memory shows decisions and pages the log in both themes', asyn
   await setup(page, { owner: true, instanceTeam: true });
   const instance = 'prs_proj-003';
   const base = `**/api/workspaces/ws-demo/team-members/instances/${instance}`;
+  await page.route(url => url.pathname === '/api/decision-records', route => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('place')).toBe('team-member');
+    expect(params.get('key')).toBe(instance);
+    return route.fulfill({ json: [releaseDecision] });
+  });
+  await page.route(`**/api/decision-records/${releaseDecision.id}`, route => route.fulfill({ json: releaseDecision }));
   await page.route(base + '/decisions', route => route.fulfill({ json: [
     { id: 'pit_rejected', kind: 'draft-card', title: 'Add a second review checklist',
-      text: 'Create a separate checklist for frontend changes.', state: 'rejected', createdAtUtc: stamp,
+      text: 'Create a separate checklist for frontend changes.', decisionId: releaseDecision.id, state: 'rejected', createdAtUtc: stamp,
       ownerDecision: { outcome: 'rejected', reason: 'The existing review checklist covers frontend changes.',
         actor: 'owner', atUtc: stamp }, links: ['card:WEB-14', 'dossier:WEB-6'] },
     { id: 'pit_open', kind: 'decision-request', title: 'Choose the review evidence window',
@@ -1428,19 +1437,16 @@ test('team member memory shows decisions and pages the log in both themes', asyn
       await setTheme(page, theme);
       await openTab(page, 'Decisions');
       const decisions = page.getByRole('region', { name: 'Team member decisions' });
-      await expect(decisions.getByRole('heading')).toHaveText([
-        'Add a second review checklist', 'Choose the review evidence window',
-      ]);
-      await expect(decisions.getByText('The existing review checklist covers frontend changes.')).toBeVisible();
+      await expect(decisions.getByRole('heading')).toHaveText('Choose the review evidence window');
+      await expect(decisions.getByTestId('decision-summary')).toContainText('Keep the existing checklist');
       expect(await decisions.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-      await page.getByTestId('team-member-page').screenshot({ path: join(resultDir, `team-member-decisions-${size}-${theme}.png`) });
+      await captureDecisionSurface(page.getByTestId('team-member-page'), testInfo, `team-member-${size}-${theme}.png`);
       await openTab(page, 'Log');
       const log = page.getByRole('region', { name: 'Team member log' });
       await expect(log.getByRole('heading')).toHaveText('Run end');
       await expect(log.getByText('report:quality-website-12, pit_open')).toBeVisible();
       await log.getByText('Chain details').click();
       expect(await log.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-      await page.getByTestId('team-member-page').screenshot({ path: join(resultDir, `team-member-log-${size}-${theme}.png`) });
       await log.getByRole('button', { name: 'Older entries' }).click();
       await expect(log.getByRole('heading')).toHaveText('Run start');
       await expect(log.getByText('card:WEB-14, dossier:WEB-6')).toBeVisible();
@@ -1448,6 +1454,9 @@ test('team member memory shows decisions and pages the log in both themes', asyn
       await expect(log.getByRole('heading')).toHaveText('Run end');
     }
   }
+  await openTab(page, 'Decisions');
+  await page.getByRole('link', { name: releaseDecision.id }).click();
+  await expect(page.getByRole('heading', { name: releaseDecision.question })).toBeVisible();
   expect(errors).toEqual([]);
 });
 

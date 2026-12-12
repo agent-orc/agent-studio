@@ -61,6 +61,7 @@ internal static class TasksRegistration
         // AGT-3564: Human Review acceptance readiness (a dry run of the completion checks).
         registrations.AddSingleton<AcceptanceReadinessService>();
         registrations.AddSingleton<DecisionCardService>();
+        registrations.AddSingleton<AgentStudio.DecisionRecords.StudioDecisionStore>();
 
         // Decision cards, apply step and creation paths (Dossier decision-cards D3=C, D5=A).
         registrations.AddSingleton<DecisionApplyService>();

@@ -77,6 +77,7 @@ import { StudioKeyboardEntryComponent } from './components/studio-keyboard-entry
 import { OrchestratorFeedStore } from '../orchestrator';
 import { ChatSessionsPanelComponent } from '../orchestrator/lazy';
 import { OperatorAttentionService } from '../operator-attention';
+import { DecisionRecordViewComponent } from '../decision-records/decision-record-view/decision-record-view.component';
 import { DecisionDeskComponent } from '../operator-attention/lazy';
 import { UsageDetailSurfaceComponent } from '../usage-cockpit/lazy';
 import { WorkspaceQuotaBannerComponent } from '../quota';
@@ -107,7 +108,7 @@ import { cliColorFor, normalizeStorage } from './studio-shell.utils';
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [NgComponentOutlet, StudioIconComponent, StudioSidebarHeaderComponent, EmptyStateComponent, StudioWelcomeComponent, SectionHeaderComponent, CountBadgeComponent, ListRowComponent, StudioActivityBarComponent, MenuComponent, TooltipDirective, AppTooltipDirective, TaskStatusPopoverDirective, ExplorerWorkspaceTreeComponent, ProjectDetailComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, StudioNavigationHeaderComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, StatusIndicatorComponent, StudioTabOverflowComponent, FocusGraphComponent],
+  imports: [NgComponentOutlet, StudioIconComponent, StudioSidebarHeaderComponent, EmptyStateComponent, StudioWelcomeComponent, SectionHeaderComponent, CountBadgeComponent, ListRowComponent, StudioActivityBarComponent, MenuComponent, TooltipDirective, AppTooltipDirective, TaskStatusPopoverDirective, ExplorerWorkspaceTreeComponent, ProjectDetailComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, StudioNavigationHeaderComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, DecisionRecordViewComponent, StatusIndicatorComponent, StudioTabOverflowComponent, FocusGraphComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -1128,13 +1129,12 @@ export class StudioShellComponent {
     return null;
   }
 
-  /** Map a tab to its displayable label so the template stays terse. */
   tabLabel(tab: StudioTab): string {
     switch (tab.kind) {
       case 'board':
         return tab.projectName === '__all__' ? 'All projects · Board' : `${this.projectShortLabel(tab.projectName)} · Board`;
-      case 'decision-desk':
-        return 'Decision Desk';
+      case 'decision-record': return tab.id;
+      case 'decision-desk': return 'Decision Desk';
       case 'feed':
         return 'Activity across projects';
       case 'magazine':

@@ -525,6 +525,11 @@
               <ng-container *ngComponentOutlet="component; inputs: { teamMemberId: tab.teamMemberId, requestedWorkspaceId: tab.workspaceId, issueId: tab.issueId, reportId: tab.reportId, goalKey: tab.goalKey ?? null, workspaces: registryWorkspaces() }" />
             }
           }
+          @if (tab.kind === 'decision-record') {
+            @defer (on immediate) {
+              <app-decision-record-view [id]="tab.id" />
+            }
+          }
           @if (tab.kind === 'graph') {
             @defer (on immediate) {
               <app-focus-graph [projectName]="tab.projectName" [options]="tab.options" [projects]="knownProjectNames()" />
@@ -557,7 +562,7 @@
             }
           } @placeholder { <p>Loading structure…</p> }
         }
-        @if (activeTab() === null || (productWithoutProject() && activeTab()?.kind !== 'decision-desk')) {
+        @if (activeTab() === null || (productWithoutProject() && activeTab()?.kind !== 'decision-desk' && activeTab()?.kind !== 'decision-record')) {
           @defer (on immediate) {
             <app-studio-welcome
               [projects]="projectRows()"

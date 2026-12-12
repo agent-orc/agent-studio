@@ -11,7 +11,7 @@ import type { GraphOptions } from '../focus-graph/focus-graph.model';
  */
 
 /** Discrete tab kinds the editor area can host. */
-export type StudioTabKind = 'board' | 'feed' | 'decision-desk' | 'task' | 'hub' | 'magazine' | 'workbenches' | 'graph' | 'workbench' | 'diff' | 'activity' | 'url-preview' | 'workspace-settings' | 'deployment-dashboard' | 'structure' | 'team' | 'welcome';
+export type StudioTabKind = 'board' | 'feed' | 'decision-desk' | 'decision-record' | 'task' | 'hub' | 'magazine' | 'workbenches' | 'graph' | 'workbench' | 'diff' | 'activity' | 'url-preview' | 'workspace-settings' | 'deployment-dashboard' | 'structure' | 'team' | 'welcome';
 
 /** Sidebar panel kinds reachable from the ActivityBar. */
 export type StudioPanelKind = 'explorer' | 'filters' | 'cli' | 'activity' | 'settings' | 'chats';
@@ -22,6 +22,7 @@ export interface BoardTab { kind: 'board'; projectName: string; }
 /** Workspace-wide orchestrator Feed; singleton key `feed`. */
 export interface FeedTab { kind: 'feed'; }
 export interface DecisionDeskTab { kind: 'decision-desk' }
+export interface DecisionRecordTab { kind: 'decision-record'; id: string; }
 
 export interface IssueLocation { workspaceId: string; issueId: string }
 
@@ -162,7 +163,7 @@ export interface TeamTab {
 /** Welcome screen — no real tab, no key. */
 export interface WelcomeTab { kind: 'welcome'; }
 
-export type StudioTab = BoardTab | FeedTab | DecisionDeskTab | MagazineTab | TaskTab | HubTab | WorkbenchesTab | GraphTab | WorkbenchTab | DiffTab | ActivityTab | UrlPreviewTab | WorkspaceSettingsTab | DeploymentDashboardTab | StructureTab | TeamTab | WelcomeTab;
+export type StudioTab = BoardTab | FeedTab | DecisionDeskTab | DecisionRecordTab | MagazineTab | TaskTab | HubTab | WorkbenchesTab | GraphTab | WorkbenchTab | DiffTab | ActivityTab | UrlPreviewTab | WorkspaceSettingsTab | DeploymentDashboardTab | StructureTab | TeamTab | WelcomeTab;
 
 /**
  * Build the stable target identity for a tab. Replaceable substate is omitted:
@@ -174,6 +175,7 @@ export function studioTabKey(tab: StudioTab): string {
     case 'board':    return `board:${tab.projectName}`;
     case 'feed':     return 'feed';
     case 'decision-desk': return 'decision-desk';
+    case 'decision-record': return `decision-record:${tab.id}`;
     case 'magazine': return `magazine:${tab.scope}`;
     case 'task':     return `task:${tab.taskKey}`;
     case 'hub': {

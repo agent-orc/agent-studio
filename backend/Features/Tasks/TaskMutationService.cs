@@ -2773,6 +2773,7 @@ public partial class TaskMutationService
                 DecidedBy = null,
                 DecidedAt = null,
                 RecordPath = null,
+                DecisionId = null,
                 History = [],
                 Dependants = (req.Decision?.Dependants ?? [])
                     .Where(key => !string.IsNullOrWhiteSpace(key))

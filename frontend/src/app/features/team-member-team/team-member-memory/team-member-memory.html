@@ -62,6 +62,9 @@
     @if (!rows.length) { <p>No notes recorded.</p> }
   } @else if (decisions(); as rows) {
     <ol class="memory-list">
+      @for (record of records(); track record.id) {
+        <li class="decision-link-row"><app-decision-summary [record]="record" /></li>
+      }
       @for (row of rows; track row.id) {
         <li class="memory-row">
           <div class="memory-meta">
@@ -85,7 +88,7 @@
         </li>
       }
     </ol>
-    @if (!rows.length) { <p>No decisions recorded.</p> }
+    @if (!rows.length && !records().length) { <p>No decisions recorded.</p> }
   } @else if (log(); as page) {
     <ol class="memory-list">
       @for (row of page.entries; track row.sequence) {

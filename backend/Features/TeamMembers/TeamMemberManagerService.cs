@@ -1,6 +1,7 @@
 using AgentStudio.TaskServer.Contracts;
 using System.Text.Json;
 using AgentStudio.Bus;
+using AgentStudio.DecisionRecords;
 using AgentStudio.Operator;
 using AgentStudio.Runner;
 using AgentStudio.Security;
@@ -21,7 +22,9 @@ public sealed record TeamMemberManagerReceipt(string Id, string WorkspaceId, str
     int? NextImportance, string? FromTeamMemberId, string? ToTeamMemberId, int? Tokens,
     string? PromotedTaskKey = null,
     DateTime? UndoneAtUtc = null, bool CalibrationReversal = false,
-    int? PreviousIndex = null, string? Reason = null);
+    int? PreviousIndex = null, string? Reason = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? DecisionId = null);
 
 /// <summary>Applies manager T1 bounds after the access middleware has admitted the grant.</summary>
 public sealed class TeamMemberManagerService
@@ -41,6 +44,7 @@ public sealed class TeamMemberManagerService
     private readonly AccessSecurityStore _security;
     private readonly AgentMessageBusStore _bus;
     private readonly TimeProvider _time;
+    private readonly StudioDecisionStore _decisions;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         TypeInfoResolver = TeamMemberDataNames.StorageResolver,
@@ -52,13 +56,13 @@ public sealed class TeamMemberManagerService
         TaskStateMachine states,
         RunLeaseService leases,
         OperatorCoordinationStore attention, TimelineLog timeline,
-        AccessSecurityStore security, AgentMessageBusStore bus, TimeProvider time)
+        AccessSecurityStore security, AgentMessageBusStore bus, TimeProvider time, StudioDecisionStore decisions)
     {
         _root = config["TaskRepository"];
         _items = items; _activations = activations; _proposals = proposals;
         _cards = cards; _transitions = transitions; _states = states;
         _leases = leases; _attention = attention;
-        _timeline = timeline; _security = security; _bus = bus; _time = time;
+        _timeline = timeline; _security = security; _bus = bus; _time = time; _decisions = decisions;
     }
 
     public IReadOnlyList<TeamMemberManagerReceipt> List(string workspaceId)
@@ -73,7 +77,7 @@ public sealed class TeamMemberManagerService
             workspaceId, "team-member.decision.expire", "persona:" + teamMemberId + "/session:" + sessionId,
             grantId, now, "applied", null, itemId, null, null, null, null, null,
             null, null, null, null, null);
-        Save(receipt);
+        receipt = SaveDecision(receipt, teamMemberId);
         var delegatedBy = _security.ListStandingGrants()
             .FirstOrDefault(g => g.Id == grantId)?.IssuedBy;
         _security.AppendTeamMemberAudit(receipt.Actor, "team-member.decision.expire", workspaceId,
@@ -84,7 +88,7 @@ public sealed class TeamMemberManagerService
             if (_cards.FindJob(link) is { } card)
                 _timeline.Append(card.FolderPath, "team-member-manager", receipt.Actor,
                     "Decision request expired", details: new Dictionary<string, string>
-                    { ["receiptId"] = receipt.Id, ["grantId"] = grantId });
+                    { ["receiptId"] = receipt.Id, ["grantId"] = grantId, ["decisionId"] = receipt.DecisionId ?? "" });
         if (_root is not null)
         {
             await _bus.RegisterParticipantAsync(_root, new AgentParticipant
@@ -180,12 +184,23 @@ public sealed class TeamMemberManagerService
             Actor = actor, AtUtc = now, Outcome = "owner-undo", UndoneAtUtc = now,
             CalibrationReversal = true, PreviousRevision = original.NextRevision,
             NextRevision = restoredRevision ?? original.NextRevision };
-        Write(workspaceId, all =>
+        bool LinkUndo(string _)
         {
-            var index = all.FindIndex(r => r.Id == receiptId);
-            all[index] = original with { UndoneAtUtc = now };
-            all.Add(undo);
-        });
+            Write(workspaceId, all =>
+            {
+                var index = all.FindIndex(r => r.Id == receiptId);
+                all[index] = original with { UndoneAtUtc = now };
+                all.Add(undo);
+            });
+            return true;
+        }
+
+        if (original.DecisionId is { } id)
+            _decisions.Append(id, "manager-undo:" + receiptId,
+                new("manager-undo", now, StudioDecisionStatuses.Overridden, "owner-undo",
+                    "Owner undid manager action.", [new("owner", actor, "owner-undo", now)]), LinkUndo);
+        else
+            LinkUndo("");
         _security.AppendTeamMemberAudit(actor, "team-member.manager.owner-undo", workspaceId,
             original.Actor, new { receiptId, undoId = undo.Id, original.GrantId });
         IEnumerable<string> itemCards = original.ItemId is { } linkedItemId
@@ -197,7 +212,7 @@ public sealed class TeamMemberManagerService
             if (_cards.FindJob(linkedCard) is { } cardAfter)
                 _timeline.Append(cardAfter.FolderPath, "team-member-manager-undo", actor,
                     "Owner undid manager action", details: new Dictionary<string, string>
-                    { ["receiptId"] = receiptId, ["grantId"] = original.GrantId });
+                    { ["receiptId"] = receiptId, ["grantId"] = original.GrantId, ["decisionId"] = undo.DecisionId ?? "" });
         if (_root is not null)
             await _bus.AppendAsync(_root, new AgentMessage
             {
@@ -267,8 +282,9 @@ public sealed class TeamMemberManagerService
                         prior.Count(r => r.Operation == operation && r.Outcome == "applied" &&
                             r.AtUtc.Date == now.Date && r.Actor.StartsWith("persona:" + teamMemberId + "/", StringComparison.Ordinal)));
                     var accepted = _proposals.Decide(workspaceId, item.Id,
-                        new TeamMemberItemDecision(TeamMemberProposalLifecycle.Accepted, request.Reason), now, actor);
-                    receipt = receipt with { PromotedTaskKey = accepted.PromotedTaskKey };
+                        new TeamMemberItemDecision(TeamMemberProposalLifecycle.Accepted, request.Reason), now, actor,
+                        activation.InstanceId ?? teamMemberId);
+                    receipt = receipt with { PromotedTaskKey = accepted.PromotedTaskKey, DecisionId = accepted.DecisionId };
                     break;
                 }
                 case "card.requeue":
@@ -369,7 +385,7 @@ public sealed class TeamMemberManagerService
         {
             receipt = receipt with { Outcome = "refused", Refusal = "manager-input-invalid" };
         }
-        Save(receipt);
+        receipt = SaveDecision(receipt, teamMemberId);
         _security.AppendTeamMemberAudit(actor, "team-member.manager." + receipt.Outcome,
             workspaceId, teamMemberId, new { receipt.Id, receipt.Operation, receipt.GrantId,
                 delegatedBy = grant?.IssuedBy, receipt.Refusal, receipt.ItemId,
@@ -386,7 +402,7 @@ public sealed class TeamMemberManagerService
                 _timeline.Append(cardAfter.FolderPath, "team-member-manager", actor,
                     $"Manager {operation}: {receipt.Outcome}", details: new Dictionary<string, string>
                     { ["receiptId"] = receipt.Id, ["grantId"] = receipt.GrantId,
-                        ["refusal"] = receipt.Refusal ?? "" });
+                        ["refusal"] = receipt.Refusal ?? "", ["decisionId"] = receipt.DecisionId ?? "" });
         if (_root is not null)
         {
             await _bus.RegisterParticipantAsync(_root, new AgentParticipant
@@ -419,7 +435,57 @@ public sealed class TeamMemberManagerService
             throw new TeamMemberManagerRefusal("item-out-of-scope");
     }
 
-    private void Save(TeamMemberManagerReceipt receipt) => Write(receipt.WorkspaceId, all => all.Add(receipt));
+    private TeamMemberManagerReceipt SaveDecision(TeamMemberManagerReceipt receipt, string teamMemberId)
+    {
+        bool Link(string id)
+        {
+            receipt = receipt with { DecisionId = id };
+            Write(receipt.WorkspaceId, all => all.Add(receipt));
+            return true;
+        }
+
+        if (receipt.DecisionId is { } shared)
+        {
+            Link(shared);
+            return receipt;
+        }
+
+        var item = receipt.ItemId is { } itemId ? _items.Find(receipt.WorkspaceId, itemId) : null;
+        var cardRefs = item?.Evidence.Select(e => e.Ref)
+            .Where(reference => reference.StartsWith("card:", StringComparison.Ordinal))
+            .Select(reference => reference[5..]) ?? [];
+        var cards = cardRefs.Concat(receipt.CardId is { } cardId ? [cardId] : [])
+            .Distinct(StringComparer.OrdinalIgnoreCase).Select(reference => _cards.FindJob(reference))
+            .OfType<TaskInfo>().ToArray();
+        var projects = cards.Select(card => card.ProjectName).Concat(item?.Project is { } project ? [project] : [])
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var subject = item?.Title ?? cards.FirstOrDefault()?.Title;
+        var question = subject is null ? $"Should the manager apply {receipt.Operation}?"
+            : $"Should the manager apply {receipt.Operation} to {subject}?";
+        var places = new StudioDecisionPlaces
+        {
+            CardKeys = cards.Select(card => card.Key ?? card.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+            TeamMemberIds = new[] { teamMemberId, item?.InstanceId, receipt.FromTeamMemberId, receipt.ToTeamMemberId }
+                .OfType<string>().Select(id => _activations.FindInstance(receipt.WorkspaceId, id)?.InstanceId ?? id)
+                .Distinct(StringComparer.Ordinal).ToArray(),
+        };
+        var action = receipt.Operation switch
+        {
+            "card.requeue" when receipt.TargetLane is { } lane => $"Queue in {lane}",
+            "team-member.importance.adjust" when receipt.NextImportance is { } score => $"Set importance to {score}",
+            "team-member.proposal.accept" => "Accept proposal",
+            "team-member.decision.expire" => "Expire decision request",
+            "team-member.budget.rebalance" when receipt.Tokens is { } tokens => $"Transfer {tokens} tokens",
+            "team-member.pause" => "Pause team member",
+            _ => "Apply",
+        };
+        _decisions.Create("manager:" + receipt.Id, projects.Length == 1 ? projects[0] : null, question,
+            [new("applied", action), new("refused", "Refused"), new("owner-undo", "Undone by owner")], places,
+            new("manager-decision", receipt.AtUtc, StudioDecisionStatuses.Decided, receipt.Outcome,
+                string.Join("\n", new[] { receipt.Reason, receipt.Refusal }.OfType<string>()),
+                [new("team-member", receipt.Actor, receipt.Outcome, receipt.AtUtc)]), Link);
+        return receipt;
+    }
 
     /// <summary>The one receipt write path: load, change and replace the ledger atomically.</summary>
     private void Write(string workspaceId, Action<List<TeamMemberManagerReceipt>> change)

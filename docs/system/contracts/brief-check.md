@@ -65,6 +65,7 @@ unchanged and stay claimable until an eligible entry records a check.
 | Field | Meaning |
 |---|---|
 | `status` | `pending`, `running`, `pass`, `findings`, `unavailable`, `released` or `skipped` |
+| `decisionId` | ID of the [installation decision record](decision-records.md), present on new verdicts and releases |
 | `hash` | Hash of the summary and brief the status belongs to |
 | `updatedAt` | Last status change; the pickup hold ends ten minutes after it |
 | `checkedAt` | When the model answered |

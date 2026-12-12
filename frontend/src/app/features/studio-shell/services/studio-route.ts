@@ -1,7 +1,7 @@
 import { graphQuery, readGraphOptions, workbenchItemFocus, type GraphOptions } from '../../focus-graph/focus-graph.model';
 import { routeSegmentOf, withRouteSegment } from '../../../services/url-hash.util';
 import { studioProjectSlug } from '../../../services/studio-project-slug.util';
-import type { MagazineLocation, StudioTab, TeamTab } from '../studio-shell.types';
+import type { DecisionRecordTab, MagazineLocation, StudioTab, TeamTab } from '../studio-shell.types';
 
 export { studioProjectSlug } from '../../../services/studio-project-slug.util';
 
@@ -20,6 +20,7 @@ export type StudioRoute =
   | { kind: 'board'; projectSlug: string | null }
   | { kind: 'feed' }
   | { kind: 'decision-desk' }
+  | DecisionRecordTab
   | ({ kind: 'magazine' } & MagazineLocation)
   /** Retired Chat History tab; the app redirects it to the sidebar Chats panel. */
   | { kind: 'chat-history' }
@@ -54,6 +55,9 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   }
   if (segments.length === 1 && segments[0] === 'decision-desk') {
     return { kind: 'decision-desk' };
+  }
+  if (segments.length === 2 && segments[0] === 'decisions' && /^DEC-[A-Z0-9]+-[0-9]+$/i.test(segments[1])) {
+    return { kind: 'decision-record', id: segments[1].toUpperCase() };
   }
   if (segments.length === 1 && segments[0] === 'feed') {
     return { kind: 'feed' };
@@ -157,6 +161,8 @@ export function studioRouteForTab(
         : `/projects/${studioProjectSlug(tab.projectName)}/board`;
     case 'feed':
       return '/feed';
+    case 'decision-record':
+      return `/decisions/${tab.id}`;
     case 'decision-desk':
       return '/decision-desk';
     case 'magazine':

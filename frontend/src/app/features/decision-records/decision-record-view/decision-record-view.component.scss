@@ -1,0 +1,12 @@
+main {
+  max-inline-size: 70ch;
+  padding: var(--studio-spacing-5);
+  overflow-wrap: anywhere;
+  color: var(--studio-text-primary);
+}
+
+.meta { color: var(--studio-text-muted); }
+dt { font-weight: 600; }
+dd { margin: 0 0 var(--studio-spacing-3); white-space: pre-line; }
+ul { margin-block: 0; padding-inline-start: var(--studio-spacing-5); }
+time { font-variant-numeric: tabular-nums; }

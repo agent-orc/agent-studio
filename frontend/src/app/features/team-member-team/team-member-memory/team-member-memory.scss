@@ -12,6 +12,10 @@
   margin: 0;
 }
 
+.decision-link-row {
+  margin-block-start: var(--studio-spacing-2);
+}
+
 .memory-row {
   display: grid;
   gap: var(--studio-spacing-2);

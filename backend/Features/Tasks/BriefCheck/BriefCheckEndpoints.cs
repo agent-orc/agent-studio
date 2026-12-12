@@ -25,7 +25,7 @@ public static class BriefCheckEndpoints
             BriefCheckActionRequest? request, HttpContext context, TaskScannerService scanner,
             AgentStudio.Registry.ProjectRegistry projects, BriefCheckService briefCheck) =>
             Act(jobId, project, watchPath, context, scanner, projects,
-                card => briefCheck.RunAnyway(card, TaskCrudEndpoints.OperatorActor(context), request?.Reason)));
+                card => briefCheck.RunAnyway(card, TaskCrudEndpoints.OperatorActor(context), request?.Reason, DeciderKind(context))));
 
         tasks.MapPost("/{jobId}/brief-check/disagree", (string jobId, string? project, string? watchPath,
             BriefCheckActionRequest? request, HttpContext context, TaskScannerService scanner,
@@ -42,7 +42,7 @@ public static class BriefCheckEndpoints
             BriefCheckActionRequest? request, HttpContext context, TaskScannerService scanner,
             AgentStudio.Registry.ProjectRegistry projects, BriefCheckService briefCheck) =>
             Act(jobId, project, watchPath, context, scanner, projects,
-                card => briefCheck.Skip(card, TaskCrudEndpoints.OperatorActor(context), request?.Reason)));
+                card => briefCheck.Skip(card, TaskCrudEndpoints.OperatorActor(context), request?.Reason, DeciderKind(context))));
     }
 
     /// <summary>The project setting and the evaluation of a brief without a card.</summary>
@@ -104,6 +104,9 @@ public static class BriefCheckEndpoints
             : Results.Json(new { code = "brief-check-action", error = result.Error, briefCheck = result.Record },
                 statusCode: result.StatusCode);
     }
+
+    private static string DeciderKind(HttpContext context) =>
+        ProjectAccessAuthorization.DecisionRole(context) == StudioRoles.Owner ? "owner" : "operator";
 
     private static bool KnownProject(TaskScannerService scanner, string projectName) =>
         scanner.GetWatchPaths().Any(entry => string.Equals(entry.Name, projectName, StringComparison.OrdinalIgnoreCase));
