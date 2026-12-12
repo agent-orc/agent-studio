@@ -23,7 +23,11 @@ internal interface IStudioDataValidator
     bool Matches(string path);
     bool Immutable => false;
     string? Error(string path, string content);
+    StudioDataValidationError? CandidateError(IReadOnlyDictionary<string, string> previous,
+        IReadOnlyDictionary<string, string> candidate) => null;
 }
+
+internal sealed record StudioDataValidationError(string Path, string Message);
 
 internal sealed record StudioDataFile(string? Content, string? CommitSha);
 
@@ -64,6 +68,19 @@ internal sealed class StudioDataRepository(
         }
     }
 
+    internal StudioDataSnapshot ReadSnapshot(bool refreshRemote)
+    {
+        if (refreshRemote && HasRemote) RefreshRemote();
+        return Exists ? Observe() : StudioDataSnapshot.Empty;
+    }
+
+    internal string FileVersion(string path, string snapshotSha)
+    {
+        CheckPath(path);
+        var sha = StudioDataGit.Run(Root, ["--literal-pathspecs", "log", "-1", "--format=%H", snapshotSha, "--", path]).Trim();
+        return sha.Length > 0 ? sha : throw new IOException("The Studio data file has no commit history.");
+    }
+
     internal StudioDataSnapshot Observe()
     {
         lock (Gate)
@@ -79,7 +96,7 @@ internal sealed class StudioDataRepository(
             try
             {
                 var snapshot = LoadSnapshot(head);
-                ValidateImmutableFiles(Published!, snapshot);
+                ValidateCandidate(Published!, snapshot);
                 ChangeRefs($"verify {StudioDataGit.Branch} {head}\n" + StudioDataGit.RefUpdate(ValidRef, head, valid));
                 Volatile.Write(ref _published, snapshot);
                 _rejected = null;
@@ -116,7 +133,7 @@ internal sealed class StudioDataRepository(
                 {
                     _remoteDiverged = true;
                     if (incoming == _rejected) return false;
-                    try { ValidateImmutableFiles(Observe(), LoadSnapshot(incoming)); }
+                    try { ValidateCandidate(Observe(), LoadSnapshot(incoming)); }
                     catch (InvalidDataFile error)
                     {
                         if (Report("invalid", incoming, error.Path, error.Message)) _rejected = incoming;
@@ -191,6 +208,8 @@ internal sealed class StudioDataRepository(
                     return expected;
                 }
 
+                var next = LoadSnapshot(tree);
+                ValidateCandidate(snapshot, next);
                 var request = PushRequest();
                 if (HasRemote)
                 {
@@ -199,11 +218,9 @@ internal sealed class StudioDataRepository(
                 }
                 var commit = StudioDataGit.Run(Root, expected is null ? ["commit-tree", tree] : ["commit-tree", tree, "-p", expected],
                     message + "\n", author: author).Trim();
-                var next = LoadSnapshot(commit);
-                ValidateImmutableFiles(snapshot, next);
                 ChangeRefs(StudioDataGit.RefUpdate(StudioDataGit.Branch, commit, expected)
                     + StudioDataGit.RefUpdate(ValidRef, commit, expected) + localRefUpdates);
-                Volatile.Write(ref _published, next);
+                Volatile.Write(ref _published, next with { CommitSha = commit });
                 if (intent is not null && QueuePublication(request, commit))
                 {
                     try { publication.CompleteIntent(intent); }
@@ -363,7 +380,11 @@ internal sealed class StudioDataRepository(
         foreach (var sha in ancestors.Skip(1))
         {
             StudioDataSnapshot snapshot;
-            try { snapshot = LoadSnapshot(sha); }
+            try
+            {
+                snapshot = LoadSnapshot(sha);
+                ValidateCandidate(StudioDataSnapshot.Empty, snapshot);
+            }
             catch (InvalidDataFile) { continue; }
             ChangeRefs($"verify {StudioDataGit.Branch} {head}\n" + StudioDataGit.RefUpdate(ValidRef, sha, null));
             Volatile.Write(ref _published, snapshot);
@@ -371,12 +392,15 @@ internal sealed class StudioDataRepository(
         }
     }
 
-    private void ValidateImmutableFiles(StudioDataSnapshot previous, StudioDataSnapshot candidate)
+    private void ValidateCandidate(StudioDataSnapshot previous, StudioDataSnapshot candidate)
     {
         foreach (var (path, content) in previous.Files)
             if (validators.Any(validator => validator.Immutable && validator.Matches(path)) &&
                 candidate.Files.GetValueOrDefault(path) != content)
                 throw new InvalidDataFile(path, "The migration receipt is immutable.");
+        foreach (var validator in validators)
+            if (validator.CandidateError(previous.Files, candidate.Files) is { } error)
+                throw new InvalidDataFile(error.Path, error.Message);
     }
 
     private StudioDataSnapshot LoadSnapshot(string sha)

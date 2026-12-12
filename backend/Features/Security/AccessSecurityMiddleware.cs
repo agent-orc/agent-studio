@@ -1702,6 +1702,8 @@ public sealed class AccessSecurityMiddleware
                || path.Equals(AgentStudio.Operator.DecisionDeskReadEndpoints.ReadPath, StringComparison.OrdinalIgnoreCase)
                || path.Equals("/api/operator" + DecisionDeskActionEndpoints.AcceptanceDispositionPath, StringComparison.OrdinalIgnoreCase)
                || path.Equals("/api/operator/deploy/plan", StringComparison.OrdinalIgnoreCase)
+               || AgentStudio.TeamMembers.TeamDefinitionEndpoints.IsProjectResolution(path)
+               || AgentStudio.TeamMembers.TeamDefinitionEndpoints.IsWorkspaceResolution(path)
                || IsProjectionPost(method, path));
 
     // Keep this list narrow: a declared read permission alone never makes a
@@ -1838,6 +1840,8 @@ public sealed class AccessSecurityMiddleware
             || path.Equals("/api/workspace/tokens/expensive-jobs/cached", StringComparison.OrdinalIgnoreCase))
             return ProjectRouteAddress.WorkspaceWide;
         if (path.StartsWith("/api/runner/global", StringComparison.OrdinalIgnoreCase))
+            return ProjectRouteAddress.WorkspaceWide;
+        if (AgentStudio.TeamMembers.TeamDefinitionEndpoints.IsWorkspaceResolution(path))
             return ProjectRouteAddress.WorkspaceWide;
         if (path.StartsWith("/api/tasks/", StringComparison.OrdinalIgnoreCase)
             && path.EndsWith("/core", StringComparison.OrdinalIgnoreCase))

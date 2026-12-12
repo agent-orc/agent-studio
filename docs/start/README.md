@@ -301,6 +301,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Team member descriptor schema, starter catalogue and workspace activation (PT-1) | [schemas/team-member.schema.json](../app/schemas/team-member.schema.json) · [tasks domain](../system/domains/tasks.md#team-member-catalogue-and-workspace-activation-pt-1) · [Dossier](../persona-team/index.html) |
 | Team member project notes, daily Git batches, grounds and Owner operations (AGT-4907) | [team-member-notes.md](../system/contracts/team-member-notes.md) |
 | Studio data repository layout, validation, migration, backup and project Git write inventory (AGT-4961) | [system/contracts/studio-data-repository.md](../system/contracts/studio-data-repository.md) |
+| Versioned team files, validation and resolution API (AGT-4962) | [system/contracts/team-definition.md](../system/contracts/team-definition.md) |
 | Team member occurrence and item contract (PT-4) | [schemas/team-member-item.schema.json](../app/schemas/team-member-item.schema.json) · [runner domain](../system/domains/runner.md) · [Dossier](../persona-team/index.html) |
 | Fleet operator shadow cases, diagnosis leases and metering (FO-2 to FO-4) | [operator API](../system/contracts/operator-api.md#fleet-operator-shadow-records) · [runner domain](../system/domains/runner.md#fleet-operator-diagnosis-leases) · [Dossier](../operator-persona/index.html) |
 | Wiki page lifecycle schema | [schemas/wiki-page-lifecycle.schema.json](../app/schemas/wiki-page-lifecycle.schema.json) |

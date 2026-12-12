@@ -58,6 +58,7 @@ AgentStudio.Concept.ConceptDeliveryPostSteps | Singleton | AgentStudio.Concept.C
 AgentStudio.Concept.ConceptPromotionService | Singleton | AgentStudio.Concept.ConceptPromotionService
 AgentStudio.Configuration.OrchestratorConfigService | Singleton | AgentStudio.Configuration.OrchestratorConfigService
 AgentStudio.Configuration.WorkspaceManagementService | Singleton | AgentStudio.Configuration.WorkspaceManagementService
+AgentStudio.DecisionRecords.StudioDecisionStore | Singleton | AgentStudio.DecisionRecords.StudioDecisionStore
 AgentStudio.Deploy.CardPreviewService | Singleton | AgentStudio.Deploy.CardPreviewService
 AgentStudio.Deploy.DeployRecordStore | Singleton | AgentStudio.Deploy.DeployRecordStore
 AgentStudio.Deploy.DeploySecretReadiness | Singleton | AgentStudio.Deploy.DeploySecretReadiness
@@ -664,6 +665,7 @@ AgentStudio.Shared.AppendOnlyLogCache | Singleton | AgentStudio.Shared.AppendOnl
 AgentStudio.Shared.ITaskScanner | Singleton | factory -> AgentStudio.Shared.ITaskScanner
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamMemberNotesDataValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamMemberNotesMigrationValidator
+AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamDefinitionValidator
 AgentStudio.StudioData.StudioDataRepository | Singleton | AgentStudio.StudioData.StudioDataRepository
 AgentStudio.Supervisor.ProjectObservationService | Singleton | AgentStudio.Supervisor.ProjectObservationService
 AgentStudio.Supervisor.SupervisorInterventionService | Singleton | AgentStudio.Supervisor.SupervisorInterventionService
@@ -796,6 +798,7 @@ AgentStudio.TeamMembers.SteeringCaseCards | Singleton | AgentStudio.TeamMembers.
 AgentStudio.TeamMembers.SteeringCaseLedger | Singleton | AgentStudio.TeamMembers.SteeringCaseLedger
 AgentStudio.TeamMembers.SteeringEvidence | Singleton | AgentStudio.TeamMembers.SteeringEvidence
 AgentStudio.TeamMembers.SteeringScopeResolver | Singleton | AgentStudio.TeamMembers.SteeringScopeResolver
+AgentStudio.TeamMembers.TeamDefinitionReader | Singleton | AgentStudio.TeamMembers.TeamDefinitionReader
 AgentStudio.TeamMembers.TeamMemberActivationStore | Singleton | AgentStudio.TeamMembers.TeamMemberActivationStore
 AgentStudio.TeamMembers.TeamMemberCatalogue | Singleton | factory -> AgentStudio.TeamMembers.TeamMemberCatalogue
 AgentStudio.TeamMembers.TeamMemberGoalDecisionStore | Singleton | AgentStudio.TeamMembers.TeamMemberGoalDecisionStore

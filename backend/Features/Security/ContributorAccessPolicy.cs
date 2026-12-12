@@ -113,6 +113,7 @@ public static class ContributorAccessPolicy
             && segments[4].Equals(AgentStudio.Magazine.MagazineEndpoints.ReadStateSuffix, StringComparison.OrdinalIgnoreCase))
             return true;
         if (HttpMethods.IsPost(method) && path == "/api/tasks/reference-status") return true;
+        if (HttpMethods.IsPost(method) && AgentStudio.TeamMembers.TeamDefinitionEndpoints.IsProjectResolution(path)) return true;
         if (HttpMethods.IsPost(method) && path == "/api/tasks") return true;
         if (HttpMethods.IsPost(method) && path.StartsWith("/api/runner/", StringComparison.OrdinalIgnoreCase))
             return path.Contains("/orchestrator-chat", StringComparison.OrdinalIgnoreCase)
