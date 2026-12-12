@@ -9,6 +9,7 @@
       <dd><ul>
         @for (person of value.deciders; track $index) {
           <li>{{ person.identity }} · {{ person.kind.replace('-', ' ') | titlecase }} · {{ person.verdict }}
+            @if (person.model) { · {{ person.model }}@if (person.thinkingLevel) { · {{ person.thinkingLevel }} } }
             @if (person.shadow) { · Shadow }
             · <time [attr.datetime]="person.atUtc">{{ person.atUtc | date:'medium' }}</time>
           </li>

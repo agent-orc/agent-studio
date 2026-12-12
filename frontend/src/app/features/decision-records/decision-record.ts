@@ -4,6 +4,8 @@ interface DecisionDecider {
   verdict: string;
   atUtc: string;
   shadow: boolean;
+  model?: string | null;
+  thinkingLevel?: string | null;
 }
 
 export interface DecisionRecord {

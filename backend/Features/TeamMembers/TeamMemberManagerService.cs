@@ -265,6 +265,7 @@ public sealed class TeamMemberManagerService
             Reason: request.Reason);
         IReadOnlyList<StudioDecisionSource> sources = [];
         IReadOnlyList<DecisionCitationV1>? citations = null;
+        TeamMemberOccurrenceReceipt? run = null;
         await _serial.WaitAsync(ct);
         try
         {
@@ -285,7 +286,7 @@ public sealed class TeamMemberManagerService
             if (request.Citations is { } supplied &&
                 (supplied.Count > 40 || supplied.Any(citation => citation?.IsValid() != true)))
                 throw new TeamMemberManagerRefusal("invalid-decision-citations");
-            var run = _scheduling?.Receipts(workspaceId).FirstOrDefault(candidate =>
+            run = _scheduling?.Receipts(workspaceId).FirstOrDefault(candidate =>
                 candidate.Key == principal.OccurrenceId && candidate.TeamMemberId == activation.TeamMemberId);
             if (run?.ClaimToken is { } token)
                 sources =
@@ -319,7 +320,7 @@ public sealed class TeamMemberManagerService
                             r.AtUtc.Date == now.Date && r.Actor.StartsWith("persona:" + teamMemberId + "/", StringComparison.Ordinal)));
                     var accepted = _proposals.Decide(workspaceId, item.Id,
                         new TeamMemberItemDecision(TeamMemberProposalLifecycle.Accepted, request.Reason), now, actor,
-                        activation.InstanceId ?? teamMemberId, sources, citations);
+                        activation.InstanceId ?? teamMemberId, sources, citations, run);
                     receipt = receipt with { PromotedTaskKey = accepted.PromotedTaskKey, DecisionId = accepted.DecisionId };
                     break;
                 }
@@ -421,7 +422,7 @@ public sealed class TeamMemberManagerService
         {
             receipt = receipt with { Outcome = "refused", Refusal = "manager-input-invalid" };
         }
-        receipt = SaveDecision(receipt, teamMemberId, sources, citations);
+        receipt = SaveDecision(receipt, teamMemberId, sources, citations, run);
         _security.AppendTeamMemberAudit(actor, "team-member.manager." + receipt.Outcome,
             workspaceId, teamMemberId, new { receipt.Id, receipt.Operation, receipt.GrantId,
                 delegatedBy = grant?.IssuedBy, receipt.Refusal, receipt.ItemId,
@@ -472,7 +473,8 @@ public sealed class TeamMemberManagerService
     }
 
     private TeamMemberManagerReceipt SaveDecision(TeamMemberManagerReceipt receipt, string teamMemberId,
-        IReadOnlyList<StudioDecisionSource> sources, IReadOnlyList<DecisionCitationV1>? citations = null)
+        IReadOnlyList<StudioDecisionSource> sources, IReadOnlyList<DecisionCitationV1>? citations = null,
+        TeamMemberOccurrenceReceipt? run = null)
     {
         bool Link(string id)
         {
@@ -520,8 +522,9 @@ public sealed class TeamMemberManagerService
             [new("applied", action), new("refused", "Refused"), new("owner-undo", "Undone by owner")], places,
             new("manager-decision", receipt.AtUtc, StudioDecisionStatuses.Decided, receipt.Outcome,
                 string.Join("\n", new[] { receipt.Reason, receipt.Refusal }.OfType<string>()),
-                [new StudioDecisionDecider("team-member", receipt.Actor, receipt.Outcome, receipt.AtUtc)
-                    .WithSources(sources, citations)]), Link);
+                [new StudioDecisionDecider("team-member", run?.InstanceId ?? teamMemberId, receipt.Outcome, receipt.AtUtc)
+                    .WithSources(sources, citations) with
+                    { Model = run?.ActualModel ?? run?.Model, ThinkingLevel = run?.ThinkingLevel }]), Link);
         return receipt;
     }
 

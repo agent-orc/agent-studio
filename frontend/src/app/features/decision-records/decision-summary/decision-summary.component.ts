@@ -13,5 +13,6 @@ export class DecisionSummaryComponent {
   readonly record = input.required<DecisionRecord>();
   readonly choice = computed(() => decisionChoice(this.record()));
   readonly deciders = computed(() => [...new Set(this.record().deciders.map(person =>
-    person.shadow ? `${person.identity} (shadow)` : person.identity))].join(', '));
+    [person.identity + (person.shadow ? ' (shadow)' : ''), person.model, person.thinkingLevel]
+      .filter(Boolean).join(' · ')))].join(', '));
 }

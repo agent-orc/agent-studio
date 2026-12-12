@@ -76,13 +76,16 @@
               </ul>
             }
           </details>
+          @if (owner() && memoryEndpoint(); as endpoint) {
+            <app-team-member-profile [endpoint]="endpoint" [refresh]="role" />
+          }
         </header>
         @if (memoryEndpoint()) {
           <app-segmented-control [options]="sections" [value]="section()" ariaLabel="Team member sections" (valueChange)="section.set($event)" />
         }
         @let activeSection = section();
         @if (activeSection !== 'overview' && memoryEndpoint(); as memoryUrl) {
-          <app-team-member-memory [endpoint]="memoryUrl" [section]="activeSection" />
+          <app-team-member-memory [endpoint]="memoryUrl" [instanceId]="role.instanceId ?? undefined" [section]="activeSection" />
         } @else {
 
         <section aria-labelledby="installation-goals">

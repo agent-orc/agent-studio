@@ -247,7 +247,8 @@ public sealed partial class TeamMemberSchedulingService
     /// An interrupted call keeps its reservation; retrying the receipt never spends twice.</summary>
     public bool ReserveRecut(string workspaceId, string key, string project, DateTime now,
         IReadOnlyList<TeamMemberActivationV1> activations, long envelope, string teamMemberId = "packer",
-        string? model = null, IReadOnlyList<string>? sourceIds = null)
+        string? model = null, IReadOnlyList<string>? sourceIds = null,
+        IReadOnlyList<StudioDecisionSource>? readSources = null, IReadOnlyList<string>? omittedSources = null)
     {
         lock (_gate)
         {
@@ -269,7 +270,7 @@ public sealed partial class TeamMemberSchedulingService
                 Model = model, TriggerKinds = ["dispatch.recut.text"],
             };
             state = AppendRunEvent(state, row with { State = TeamMemberOccurrenceStates.Claimed },
-                "run-start", now, sourceIds);
+                "run-start", now, sourceIds, readSources: readSources, omittedSources: omittedSources);
             Save(workspaceId, state with { Receipts = [.. state.Receipts, row] });
             return true;
         }
@@ -552,7 +553,8 @@ public sealed partial class TeamMemberSchedulingService
         string groundsDigest, string model, string? project = null, string? cliType = null,
         string? thinkingLevel = null, TeamMemberRouteEvidence? modelRouting = null,
         IReadOnlyList<string>? sourceIds = null, string? executionHostId = null,
-        TeamMemberOccurrenceReceipt? groundsReceipt = null)
+        TeamMemberOccurrenceReceipt? groundsReceipt = null,
+        IReadOnlyList<StudioDecisionSource>? readSources = null, IReadOnlyList<string>? omittedSources = null)
     {
         lock (_gate)
         {
@@ -569,7 +571,8 @@ public sealed partial class TeamMemberSchedulingService
                 ExecutionHostId = executionHostId,
                 GroundsDigest = groundsDigest, HistoryReadSources = null, Model = model, Project = project ?? current.Project,
                 CliType = cliType, ThinkingLevel = thinkingLevel, ModelRouting = modelRouting };
-            state = AppendRunEvent(state, claimed, "run-start", now, sourceIds);
+            state = AppendRunEvent(state, claimed, "run-start", now, sourceIds,
+                readSources: readSources, omittedSources: omittedSources);
             Save(workspaceId, state with { Receipts = state.Receipts.Select(r => r.Key == key ? claimed : r).ToArray() });
             return claimed;
         }
@@ -698,7 +701,7 @@ public sealed partial class TeamMemberSchedulingService
         }
     }
 
-    internal bool RecordHistorySource(string workspaceId, string key, string claimToken, StudioDecisionSource source)
+    internal bool RecordHistorySource(string workspaceId, string key, string claimToken, StudioDecisionSource source, DateTime now)
     {
         lock (_gate)
         {
@@ -708,6 +711,7 @@ public sealed partial class TeamMemberSchedulingService
                 return false;
             var sources = current.HistoryReadSources ?? [];
             if (sources.Contains(source)) return true;
+            state = AppendRunEvent(state, current, "context-read", now, readSources: [source]);
             Save(workspaceId, state with
             {
                 Receipts = state.Receipts.Select(r => r.Key == key
@@ -774,7 +778,7 @@ public sealed partial class TeamMemberSchedulingService
         return new(start, end, pool, week.Sum(r => r.BudgetTokens), week.Count(UsesSession), byTeamMember);
     }
 
-    private static DateTime WeekStart(DateTime now) => now.Date.AddDays(-(((int)now.DayOfWeek + 6) % 7));
+    internal static DateTime WeekStart(DateTime now) => now.Date.AddDays(-(((int)now.DayOfWeek + 6) % 7));
 
     private static bool UsesSession(TeamMemberOccurrenceReceipt receipt)
         => receipt.State != TeamMemberOccurrenceStates.Waiting &&

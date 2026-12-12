@@ -152,6 +152,47 @@ from the Studio that refused publication. The runtime asset contract describes
 the permission, response fields and catalog match rules.
 [Operator catalog diagnostics](runtime-assets.md#operator-catalog-diagnostics)
 
+### Read a team member profile
+
+`GET /api/workspaces/{id}/team-members/instances/{instanceId}/profile` and
+`GET /api/team-members/installation/instances/{instanceId}/profile` accept
+the same scoped instance ID or handle as the instance read. Both require
+`workspace.administer` and a human owner. An unknown instance returns
+`404 team-member-instance-not-found`. A project notes read failure returns
+503 so the caller can retry.
+
+The response contains `memberSinceUtc`, `runs`, `activeDays`, `notes`,
+`lessons`, `decisions`, `weeks`, `models`, `lastContext`, `costs` and
+`names`. Active days are UTC days with a run start during active or shadow
+service. Experience counts the retained notes and lessons visible to the
+Owner. The decision counts cover the trailing 28 days. They include decisions
+opened or accepted, rejected, changed or overridden in that period. Rejections
+and changes count as overrides and the rate divides accepted by all resolved
+outcomes. A window with no resolved outcomes has a null rate. The four weekly
+rows start on Monday UTC and include the current partial week. Each reports
+notes added, acceptance by outcome date, priced USD and the number of unpriced
+sessions.
+
+Model history is newest first, with model, reasoning level, from and to dates,
+and the count of distinct decisions attributed to that model in each period.
+Cost comes from the member's occurrence ledger, including recorded costs and
+historical pricing of metered usage. The average uses priced sessions. Last
+session cost and average are nullable. The current-week token budget and its
+used tokens use the existing scheduling allowance, including reservations
+where applicable. Name history starts with the current name and includes its
+handle, effective dates and the actor who set each name.
+
+`lastContext` is null until a run starts. Otherwise it gives the start time,
+source list and omitted references. Source token counts are character-based
+estimates of the supplied context, with zero for model-free facts and null for
+historical sources without attribution. A null omitted list means no omissions
+were recorded for that run. An empty list means no eligible sources were left
+out for room. The existing `GET .../{instanceId}/log` adds optional
+`readSources`, `omittedSources`, `thinkingLevel` and `costUsd` event fields,
+a `context-read` event for a history response, and a `model-change` event
+when a completed model run changes the model or recorded reasoning level.
+Older entries retain their original digest and remain readable.
+
 ### List and change workspace team members
 
 `GET /api/workspaces` returns workspace rows with `id` and `isDefault`.

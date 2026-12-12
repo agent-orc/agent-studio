@@ -164,3 +164,11 @@ End elevation and End session actions, links to and focuses Elevated sessions
 after its data renders, and shows
 a quiet last-hour arming notice. It is a global navigation child, so it does
 not belong in `TASK_HEADER_SLOTS`. No task header repeats this fact.
+
+## Team member page
+
+The team member header places the identity and actions first, the owner-only
+profile figures and session details next, and name history immediately below
+them. The section switcher comes after the header. The profile uses one flat
+Deck-Panel surface with tabular figures and wraps its sections as the header
+narrows. Workspace and installation views share `app-team-member-profile`.
