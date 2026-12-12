@@ -27,6 +27,8 @@ public sealed record TeamMemberReportRecordV1(string Id, string TeamMemberId, st
     /// <summary>Published article refs (<c>magazine:scope/slug@revision</c>) this report contributes to the team issue.</summary>
     public IReadOnlyList<string> ReportRefs { get; init; } = [];
     public IReadOnlyList<TeamMemberPublishedGoalReport> GoalReports { get; init; } = [];
+    public IReadOnlyList<TeamMemberShadowEffect> WouldHaveDone { get; init; } = [];
+    public IReadOnlyList<string> ShadowNotes { get; init; } = [];
     internal bool IsCompleted => State is "published" or "shadow";
 }
 
@@ -96,6 +98,11 @@ public sealed class TeamMemberReportStore
     {
         var report = BuildCompleted(receipt, activation, grounds, items, now, completionItems)
             with { GoalReports = goalReports ?? [] };
+        if (TeamMemberActivationStore.IsHiringShadow(activation) && response is not null)
+        {
+            report = report with { State = "shadow", OpenItems = completionItems,
+                WouldHaveDone = HiringShadow.Effects(response), ShadowNotes = response.ShadowNotes ?? [] };
+        }
         if (report.Template == DepartmentReport.Template && response is not null)
         {
             report = report with

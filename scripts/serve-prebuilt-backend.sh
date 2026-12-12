@@ -210,6 +210,8 @@ case "${PW_E2E_PROFILE:-standard}" in
       export Security__BootstrapCode="${PW_E2E_WORKSPACE##*/}-owner-code"
     fi
     if [[ "${PW_E2E_PROFILE}" == team-editor ]]; then
+      export DOTNET_ENVIRONMENT=Testing ASPNETCORE_ENVIRONMENT=Testing
+      export Hiring__LocalTrialEndpoint="http://127.0.0.1:${PW_E2E_HIRING_PROVIDER_PORT:?}/responses"
       source "${REPO_ROOT}/scripts/networked-https-e2e-key.sh"
       e2e_networked_https_key_prepare
     fi

@@ -144,10 +144,15 @@ public sealed partial class AccessSecurityStore
             }
             // Dispatcher grants stay in its narrow allow list until PT-15 imports them.
             // Observe-only dispatchers have no generic IAM write grant.
-            var operations = activation.Operations.Where(id => id != OperatorOperationIds.Observe
+            var probation = TeamMemberActivationStore.IsHiringShadow(activation);
+            var allowed = probation
+                ? activation.Operations.Where(id => id is "team-member.report.publish" or "team-member.item.publish")
+                : activation.Operations;
+            var operations = allowed.Where(id => id != OperatorOperationIds.Observe
                 && !AgentStudio.Dispatch.DispatcherCapabilities.Operations.Contains(id)).ToList();
             var grant = operations.Count == 0 ? null : NewTeamMemberGrant(account.Id,
-                ValidateGrantOperations(operations), activation.Scope.Projects, ownerId, now);
+                ValidateGrantOperations(operations), activation.Scope.Projects, ownerId, now,
+                probation ? MaxStandingGrantDays : DefaultStandingGrantDays);
             if (grant is not null) next.StandingGrants.Add(grant);
             SaveLocked(next);
             foreach (var oldGrant in oldGrants) AuditTeamMemberGrant(ownerId, "standing-grant.revoke", oldGrant);
@@ -326,13 +331,13 @@ public sealed partial class AccessSecurityStore
            ?? throw new SecurityOperationException(404, "team-member-principal-not-found", "Active team member principal not found.");
 
     private static StandingGrant NewTeamMemberGrant(string principalId, IReadOnlyList<string> operations,
-        IReadOnlyList<string> projects, string ownerId, DateTime now)
+        IReadOnlyList<string> projects, string ownerId, DateTime now, int days = DefaultStandingGrantDays)
         => new()
         {
             Id = "sgr_" + Guid.NewGuid().ToString("N"), PrincipalId = principalId, Operations = [.. operations],
             Scope = new StandingGrantScope(OperatorScopeKinds.Workspace, Projects: [.. projects]),
             RatePerHour = DefaultStandingGrantRatePerHour,
-            IssuedBy = ownerId, IssuedAt = now, ExpiresAt = now.AddDays(DefaultStandingGrantDays),
+            IssuedBy = ownerId, IssuedAt = now, ExpiresAt = now.AddDays(days),
             Reason = "Team member role activation",
         };
 

@@ -118,6 +118,8 @@ public sealed record TeamMemberActivationV1(
     public IReadOnlyList<TeamMemberNameEvent> NameHistory { get; init; } = [];
     public string? Handle { get; init; }
     public SteeringBinding? Steering { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TeamMemberHiring? Hiring { get; init; }
     public IReadOnlyList<string> PreviousHandles { get; init; } = [];
 
     internal bool OwnsRecord(string teamMemberId, string? instanceId)
@@ -295,7 +297,7 @@ public sealed partial class TeamMemberActivationStore
     private TeamMemberActivationV1 Activate(string workspaceId, string teamMemberId, TeamMemberActivateRequest request,
         string ownerId, Action? stepUp, TeamMemberSteeringChangePreview? approvedSteering = null,
         TeamMemberPlace? requestedPlace = null, TeamMemberRenameRequest? identity = null,
-        string? existingInstanceId = null, TeamMemberActivationV1? copySource = null)
+        string? existingInstanceId = null, TeamMemberActivationV1? copySource = null, TeamMemberHiring? hiring = null)
     {
         var reason = Reason(request.Reason);
         _security.RequireTeamMemberOwner(ownerId);
@@ -320,7 +322,16 @@ public sealed partial class TeamMemberActivationStore
             if (existing?.Place is { } savedPlace && savedPlace != place)
                 throw new SecurityOperationException(409, "team-member-place-fixed",
                     "Create a team member at the new place after retiring the previous team member.");
+            hiring ??= existing?.Hiring;
+            if (hiring is not null)
+            {
+                descriptor = hiring.Apply(descriptor);
+                digest = TeamMemberDescriptorDigest.Compute(descriptor);
+            }
             var activation = BuildActivation(state, request, ownerId, source, descriptor, digest, existing, steering, place, identity);
+            if (hiring is not null)
+                activation = activation with { Hiring = hiring, ShadowUntil = hiring.IsShadow
+                    ? DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc) : activation.ShadowUntil };
             stepUp?.Invoke();
             if (copySource is not null)
             {
@@ -430,6 +441,7 @@ public sealed partial class TeamMemberActivationStore
         {
             var state = StateLocked(Workspace(workspaceId));
             var current = ActivationOf(state, teamMemberId) ?? throw NotActive();
+            RequireNormalLifecycle(current);
             if (current.Steering is not null) throw SteeringReactivationRequired();
             if (current.State is TeamMemberStates.Inactive or TeamMemberStates.Retired) throw NotActive();
             if (request.Attributes is null || request.ResetModelCategory && request.Attributes.ModelCategory is not null)
@@ -630,6 +642,7 @@ public sealed partial class TeamMemberActivationStore
         {
             var state = StateLocked(Workspace(workspaceId));
             var activation = ActivationOf(state, teamMemberId);
+            if (activation is not null) RequireNormalLifecycle(activation);
             teamMemberId = activation?.RoleId ?? teamMemberId;
             if (teamMemberId == SteeringPolicy.Id && !HasSteeringIdFork(state)) throw SteeringReactivationRequired();
             var now = Now;
@@ -674,6 +687,11 @@ public sealed partial class TeamMemberActivationStore
             {
                 var place = activation!.Place!;
                 ValidatePlacement(state, descriptor, place, activation.InstanceId);
+                if (activation.Hiring is { } hire)
+                {
+                    descriptor = hire.Apply(descriptor);
+                    digest = TeamMemberDescriptorDigest.Compute(descriptor);
+                }
                 var settings = activation.Settings;
                 if (place.Kind == TeamMemberPlaces.Project)
                     settings = settings with { Scope = BindProject(descriptor, settings.Scope is { } saved
@@ -744,7 +762,7 @@ public sealed partial class TeamMemberActivationStore
 
     /// <summary>The shadow period ends by time; reads report it as active from then on.</summary>
     private static TeamMemberActivationV1 Project(TeamMemberActivationV1 activation, DateTime now)
-        => activation.State == TeamMemberStates.Shadow && now >= activation.ShadowUntil
+        => activation.State == TeamMemberStates.Shadow && !IsHiringShadow(activation) && now >= activation.ShadowUntil
             ? activation with { State = TeamMemberStates.Active }
             : activation;
 

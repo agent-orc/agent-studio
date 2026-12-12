@@ -22,7 +22,7 @@ public sealed partial class TeamMemberSchedulingService
         IReadOnlyList<TeamMemberOccurrenceReceipt> receipts, DateTime now, TimeZoneInfo zone)
     {
         if (activation.State is not (TeamMemberStates.Active or TeamMemberStates.Shadow) ||
-            activation.Steering is not null || FleetOperatorPolicy.Is(activation) || CardStewardRole.Is(activation))
+            activation.Hiring is { Onboarded: false } || activation.Steering is not null || FleetOperatorPolicy.Is(activation) || CardStewardRole.Is(activation))
             return null;
 
         var history = receipts.Where(r => Owns(activation, r)).ToArray();
