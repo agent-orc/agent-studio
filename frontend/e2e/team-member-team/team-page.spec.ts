@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { captureDecisionSurface, releaseDecision } from '../fixtures/decision-record';
+import { captureDecisionSurface, releaseDecision, stubDecisionDetail } from '../fixtures/decision-record';
 import { contrastRatio } from '../helpers/contrast';
 import { sampleColours, setTheme } from '../helpers/theme';
 import type { InstallationCost, InstallationDetail, InstallationRole } from '../../src/app/features/team-member-team/installation-team/installation-team.model';
@@ -249,6 +249,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     if (path.endsWith('/decks')) return route.fulfill({ json: [deck] });
     if (path.endsWith('/decks/weekly-2026-11-09/export')) return route.fulfill({ contentType: 'text/html', body: '<html><body>Weekly review</body></html>' });
     if (path.endsWith('/issues')) return route.fulfill({ json: [issue, priorIssue] });
+    if (path.endsWith('/decision-lessons')) return route.fulfill({ json: [] });
     if (path.endsWith('/sheet')) return route.fulfill({ json: { experience: 72.4, rank: 'Member',
       eligibility: 'Rank does not change grants or allowance',
       value: { weightedAcceptedPer100kTokens: 112.5, costPerAcceptedUsd: .12,
@@ -1446,7 +1447,12 @@ test('shared decision record links from team member memory and the log pages in 
     expect(params.get('key')).toBe(instance);
     return route.fulfill({ json: [releaseDecision] });
   });
-  await page.route(`**/api/decision-records/${releaseDecision.id}`, route => route.fulfill({ json: releaseDecision }));
+  await stubDecisionDetail(page);
+  await page.route(base + '/decision-lessons', route => route.fulfill({ json: [{
+    note: { id: 'N-42', kind: 'lesson', source: releaseDecision.id, created: '2026-12-10',
+      expires: null, areas: [], text: 'Include screen-reader review in the next checklist.' },
+    revision: '42', useCount: 0, lastUsedAtUtc: null,
+  }] }));
   await page.route(base + '/decisions', route => route.fulfill({ json: [
     { id: 'pit_rejected', kind: 'draft-card', title: 'Add a second review checklist',
       text: 'Create a separate checklist for frontend changes.', decisionId: releaseDecision.id, state: 'rejected', createdAtUtc: stamp,
@@ -1479,7 +1485,8 @@ test('shared decision record links from team member memory and the log pages in 
       await setTheme(page, theme);
       await openTab(page, 'Decisions');
       const decisions = page.getByRole('region', { name: 'Team member decisions' });
-      await expect(decisions.getByRole('heading')).toHaveText('Choose the review evidence window');
+      await expect(decisions.getByRole('heading', { name: 'Choose the review evidence window' })).toBeVisible();
+      await expect(decisions.getByRole('heading', { name: 'Lesson' })).toBeVisible();
       await expect(decisions.getByTestId('decision-summary')).toContainText('Keep the existing checklist');
       expect(await decisions.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       await captureDecisionSurface(page.getByTestId('team-member-page'), testInfo, `team-member-${size}-${theme}.png`);
@@ -1497,7 +1504,7 @@ test('shared decision record links from team member memory and the log pages in 
     }
   }
   await openTab(page, 'Decisions');
-  await page.getByRole('link', { name: releaseDecision.id }).click();
+  await page.getByTestId('decision-summary').getByRole('link', { name: releaseDecision.id }).click();
   await expect(page.getByRole('heading', { name: releaseDecision.question })).toBeVisible();
   expect(errors).toEqual([]);
 });

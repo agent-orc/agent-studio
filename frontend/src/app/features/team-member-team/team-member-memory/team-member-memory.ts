@@ -79,6 +79,8 @@ export class TeamMemberMemoryComponent {
   readonly endpoint = input.required<string>();
   readonly instanceId = input<string>();
   readonly records = signal<DecisionRecord[]>([]);
+  readonly lessons = signal<NoteRow[]>([]);
+  readonly lessonsUnavailable = signal(false);
   readonly section = input.required<'log' | 'decisions' | 'notes'>();
   readonly copyProjects = input<readonly { id: string; displayName: string }[]>([]);
   readonly copyBusy = input(false);
@@ -106,10 +108,17 @@ export class TeamMemberMemoryComponent {
       this.unavailable.set(false);
       this.decisions.set(null);
       this.records.set([]);
+      this.lessons.set([]);
+      this.lessonsUnavailable.set(false);
       this.log.set(null);
       this.notes.set(null);
       const error = () => this.unavailable.set(true);
       if (section === 'decisions') {
+        const lessons = this.http.get<NoteRow[]>(this.endpoint() + '/decision-lessons').subscribe({
+          next: rows => this.lessons.set(rows),
+          error: () => this.lessonsUnavailable.set(true),
+        });
+        onCleanup(() => lessons.unsubscribe());
         const key = this.instanceId()!;
         const request = forkJoin({
           items: this.http.get<TeamMemberDecision[]>(endpoint),

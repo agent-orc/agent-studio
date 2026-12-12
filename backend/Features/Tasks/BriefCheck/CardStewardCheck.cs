@@ -81,7 +81,8 @@ public sealed class CardStewardCheck(
         var noteRows = notes.IsAvailable(activation)
             && TeamMemberGroundsPolicy.PathAllowed(activation, TeamMemberNotesMarkdown.PathFor(activation.Handle!))
             && TeamMemberGroundsPolicy.PathAllowed(activation, notes.DataPath(activation)) ? notes.Read(activation) : [];
-        var (groundNotes, _) = TeamMemberGroundsPolicy.NoteGrounds(noteRows, [CardStewardRole.Area],
+        var (groundNotes, _) = TeamMemberGroundsPolicy.NoteGrounds(
+            [.. noteRows, .. notes.DecisionLessons(activation, [project])], [CardStewardRole.Area],
             DateOnly.FromDateTime(now), GroundsBudget, Json);
         var (groundDecisions, _) = TeamMemberGroundsPolicy.DecisionGrounds(items.List(scope)
             .Where(item => item.InstanceId == instance && TeamMemberDecisionV1.Includes(item))

@@ -6,7 +6,7 @@ using Microsoft.Data.Sqlite;
 namespace AgentStudio.DecisionRecords;
 
 /// <summary>Installation-owned decision identities and immutable timeline entries.</summary>
-public sealed class StudioDecisionStore(IConfiguration configuration, ProjectRegistry projects)
+public sealed partial class StudioDecisionStore(IConfiguration configuration, ProjectRegistry projects)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly string? _path = string.IsNullOrWhiteSpace(configuration["TaskRepository"]) ? null
@@ -143,15 +143,17 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
                     WHERE json_extract(value, '$.path') = $key
                     AND ($entry IS NULL OR json_extract(value, '$.entryId') = $entry))
                 """, key, entryId: entryId, project: ProjectKey(project));
-        var path = kind switch
+        return kind switch
         {
-            "card" => "$.cardKeys",
-            "team-member" => "$.teamMemberIds",
-            "document" => "$.documentPaths",
+            "card" => ReadWhere("EXISTS (SELECT 1 FROM json_each(d.places, '$.cardKeys') WHERE value = $key COLLATE NOCASE)", key),
+            "document" => ReadWhere("EXISTS (SELECT 1 FROM json_each(d.places, '$.documentPaths') WHERE value = $key)", key),
+            "team-member" => ReadWhere("""
+                EXISTS (SELECT 1 FROM json_each(d.places, '$.teamMemberIds') WHERE value = $key)
+                OR EXISTS (SELECT 1 FROM decision_lessons l
+                    JOIN decision_steps s ON s.sequence = l.sequence WHERE s.id = d.id AND l.member = $key)
+                """, key),
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
-        return ReadWhere("EXISTS (SELECT 1 FROM json_each(d.places, $path) WHERE value = $key"
-            + (kind == "card" ? " COLLATE NOCASE)" : ")"), key, path);
     }
 
     internal IReadOnlyList<StudioDecisionRecord> ListCiting(string kind, string key, string? project) =>
@@ -160,7 +162,7 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
                 AND c.kind = $kind AND c.source = $key AND c.project = $project)
             """, key, project: ProjectKey(project) ?? "", sourceKind: kind);
 
-    private IReadOnlyList<StudioDecisionRecord> ReadWhere(string filter, string key, string? path = null,
+    private IReadOnlyList<StudioDecisionRecord> ReadWhere(string filter, string key,
         string? entryId = null, string? project = null, string? sourceKind = null)
     {
         if (_path is null || !File.Exists(_path)) return [];
@@ -172,7 +174,6 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
             FROM decisions d WHERE {filter}
             ORDER BY (SELECT MAX(sequence) FROM decision_steps WHERE id = d.id) DESC
             """, ("$key", key));
-        if (path is not null) command.Parameters.AddWithValue("$path", path);
         if (filter.Contains("$entry", StringComparison.Ordinal))
         {
             command.Parameters.AddWithValue("$entry", (object?)entryId ?? DBNull.Value);
@@ -216,6 +217,10 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
                     sequence INTEGER PRIMARY KEY, id TEXT NOT NULL REFERENCES decisions(id),
                     operation TEXT NOT NULL, body TEXT NOT NULL, UNIQUE(id, operation)
                 );
+                CREATE TABLE IF NOT EXISTS decision_lessons (
+                    member TEXT NOT NULL, sequence INTEGER NOT NULL REFERENCES decision_steps(sequence),
+                    PRIMARY KEY(member, sequence)
+                ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS decision_citations (
                     kind TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
                     id TEXT NOT NULL REFERENCES decisions(id), PRIMARY KEY(kind, project, source, id)

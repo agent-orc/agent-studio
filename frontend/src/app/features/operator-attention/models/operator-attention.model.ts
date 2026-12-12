@@ -8,6 +8,7 @@ export interface OperatorAttentionItem {
   id: string;
   type: string;
   isDecision?: boolean;
+  decisionId?: string | null;
   canDismiss?: boolean;
   project: string | null;
   cardKey: string | null;

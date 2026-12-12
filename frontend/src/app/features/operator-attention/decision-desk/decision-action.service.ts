@@ -36,6 +36,7 @@ export interface DeliveryCommand {
 
 export interface DecisionReceipt {
   id: string;
+  decisionId?: string | null;
   status: string;
   intent: {
     project: string;

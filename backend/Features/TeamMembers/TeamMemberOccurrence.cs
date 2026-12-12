@@ -1092,6 +1092,10 @@ public sealed partial class TeamMemberOccurrenceService
             var available = _fleetGrounds?.Read(receipt.WorkspaceId, activation, _projects.List()) ?? [];
             var fleetSources = new List<TeamMemberGroundsSourceV1>();
             var (history, bytes) = TeamMemberGroundsPolicy.DecisionGrounds(decisions, maxInput - 2_000, StrictJson);
+            var (lessons, lessonBytes) = TeamMemberGroundsPolicy.NoteGrounds(
+                _notes?.DecisionLessons(activation, allowed) ?? [], activation.Scope.Areas,
+                DateOnly.FromDateTime(now), maxInput - 2_000, StrictJson);
+            bytes += lessonBytes;
             foreach (var source in available.Where(source => receipt.TriggerRefs.Contains(source.Ref, StringComparer.Ordinal)))
             {
                 var size = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(source, StrictJson));
@@ -1103,7 +1107,7 @@ public sealed partial class TeamMemberOccurrenceService
                 activation.DescriptorDigest, fleetSources, fleetSources.Select(source => source.Ref).ToArray(), maxInput)
             {
                 ActivationRevision = activation.ActivationRevision,
-                Decisions = history,
+                Decisions = history, Notes = lessons,
                 AllowedProjects = fleetSources.Select(source => source.Project!).Distinct().ToArray(),
                 AllowedAreas = fleetSources.Select(source => source.Area!).Distinct().ToArray(),
                 OmittedSourceCount = available.Count - fleetSources.Count,
@@ -1124,6 +1128,9 @@ public sealed partial class TeamMemberOccurrenceService
                 SilentCatch.Warn(ex, "Team member grounds could not read project notes.");
             }
         }
+        if (_notes is not null)
+            availableNotes = [.. availableNotes, .. _notes.DecisionLessons(activation, allowed)];
+
         if (activation.Descriptor.Kind == "manager")
         {
             // Keep manager evidence typed. Decision history is separate from citeable sources.

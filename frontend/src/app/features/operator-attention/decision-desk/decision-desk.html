@@ -113,6 +113,9 @@
             </label>
           }
           <h2 #questionHeading id="desk-question" data-testid="decision-question" tabindex="-1">{{ data?.question || row.title }}</h2>
+          @if (row.item.decisionId; as decisionId) {
+            <a [href]="'#/decisions/' + decisionId">Decision trail · {{ decisionId }}</a>
+          }
           @if (row.item.enrollmentRequest; as request) {
             <app-decision-enrollment [request]="request" [reason]="row.item.reason" [actionLabel]="ownerLabel()" (review)="goToOwner(row)" />
           } @else if (data) {

@@ -82,7 +82,7 @@
         }
         @let activeSection = section();
         @if (activeSection !== 'overview' && memoryEndpoint(); as memoryUrl) {
-          <app-team-member-memory [endpoint]="memoryUrl" [section]="activeSection" />
+          <app-team-member-memory [endpoint]="memoryUrl" [instanceId]="role.instanceId ?? undefined" [section]="activeSection" />
         } @else {
 
         <section aria-labelledby="installation-goals">

@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { setTheme } from '../helpers/theme';
-import { captureDecisionSurface, releaseDecision } from '../fixtures/decision-record';
+import { captureDecisionSurface, releaseDecision, stubDecisionDetail } from '../fixtures/decision-record';
 
 const resultDir = process.env.JOB_RESULTS_DIR || 'test-results/magazine';
 test.setTimeout(120_000);
@@ -583,7 +583,7 @@ test('model usage issue keeps its cutoffs and evidence links visible across revi
 });
 
 test('a Magazine decision source renders and opens its decision record', async ({ page }, testInfo) => {
-  await page.route('**/api/decision-records/' + releaseDecision.id, route => route.fulfill({ json: releaseDecision }));
+  await stubDecisionDetail(page);
   await setup(page, { revision: 1 }, '/#/magazine/installation/release-decision');
   const sources = page.getByRole('region', { name: 'Article sources' });
   const summary = sources.getByTestId('decision-summary');
