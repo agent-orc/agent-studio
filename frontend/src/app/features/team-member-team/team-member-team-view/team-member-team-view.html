@@ -1,4 +1,6 @@
-@if (editorProject() !== undefined) {
+@if (teamMemberId() === 'catalog' && selectedWorkspaces()[0]; as workspace) {
+  <app-team-template-catalog [workspaceId]="workspace.id" [workspaceName]="workspace.displayName" (back)="open(null)" (openTeam)="open($event ? 'editor:' + $event : 'editor')" />
+} @else if (editorProject() !== undefined) {
   @if (editorLabel(); as label) {
     <app-team-editor [scope]="editorScope()" [scopeLabel]="label" (back)="open(null)" />
   } @else if (workspaces().length) {
@@ -9,14 +11,11 @@
   <app-installation-team [selected]="role" (selectRole)="openInstallationRole($event)" (back)="open(null)" />
 } @else {
 <ng-template #verification>
-  @if (showVerification()) {
-    <app-owner-step-up [disabled]="!!busy()" (verified)="verificationCompleted()" />
-  }
+  @if (showVerification()) { <app-owner-step-up [disabled]="!!busy()" (verified)="verificationCompleted()" /> }
 </ng-template>
   <header class="team-header">
     <div>
       @if (teamMemberId()) { <button type="button" class="team-link" (click)="open(null)">← Team</button> }
-      @if (!departments()) { <p class="team-kicker">{{ current()?.activation ? "Team member" : "Workspace team members" }}</p> }
       <h1>{{ pageTitle() }}</h1>
       @if (teamMemberId() === 'magazine') {
         @if (selectedWorkspaces()[0]; as workspace) { <p>{{ workspace.displayName }}</p> }
@@ -49,6 +48,7 @@
         }
       }
     </div>
+    @if (memoryEndpoint(); as endpoint) { <app-team-member-profile [endpoint]="endpoint" [refresh]="current()?.activation" /> }
   </header>
   @if (!departments() && teamMemberId() !== 'magazine' && loading()) { <app-loading-surface kind="list" label="Loading team…" /> }
   @if (!departments() && teamMemberId() !== 'magazine' && error()) { <p class="team-error" role="alert">{{ error() }} <button type="button" (click)="load()">Reload team</button></p> }

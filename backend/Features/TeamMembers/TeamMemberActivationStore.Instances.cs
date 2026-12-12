@@ -32,7 +32,10 @@ public sealed partial class TeamMemberActivationStore
         try
         {
             MigrateIdentitiesLocked();
-            return LoadLocked(Workspace(workspaceId)).Activations;
+            var state = LoadLocked(Workspace(workspaceId));
+            return state.Activations.Concat(
+                state.PendingPublication is { } pending && (_publishingTemplate == state.WorkspaceId || PublicationCommitted(state.WorkspaceId, pending))
+                    ? pending.Members : []).ToArray();
         }
         finally { Monitor.Exit(_gate); }
     }
@@ -134,7 +137,8 @@ public sealed partial class TeamMemberActivationStore
                 project.WorkspaceId != state.WorkspaceId))
             throw new SecurityOperationException(404, "team-member-place-not-found", "The requested place was not found in this team.");
 
-        if (_states.Values.SelectMany(value => value.Activations).Count(value => value.RoleId == role.Id
+        if (_states.Values.Where(value => value.WorkspaceId != state.WorkspaceId).SelectMany(value => value.Activations)
+            .Concat(state.Activations).Count(value => value.RoleId == role.Id
             && value.InstanceId != currentId && value.Place == place && value.State != TeamMemberStates.Retired)
             >= (role.MaxPerPlace ?? 1))
             throw new SecurityOperationException(409, "team-member-place-limit", "This Agent role has reached its Team member limit at this place.");

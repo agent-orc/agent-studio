@@ -170,7 +170,8 @@ public sealed class TeamMemberItemStore
 
     public TeamMemberItemV1 Upsert(string workspaceId, string teamMemberId, string roleId,
         string occurrenceKey, TeamMemberItemDraftV1 draft, int floor, DateTime now,
-        TeamMemberGroundsV1? grounds = null, bool replaySafe = false, bool shadow = false)
+        TeamMemberGroundsV1? grounds = null, bool replaySafe = false, bool shadow = false,
+        string? model = null, string? thinkingLevel = null)
     {
         var fingerprint = TeamMemberFingerprint.Compute(draft, grounds);
         var instanceId = TeamMemberActivationStore.InstanceKey(workspaceId, teamMemberId);
@@ -254,7 +255,7 @@ public sealed class TeamMemberItemStore
                 var step = new StudioDecisionStep("team-member-recommendation", now, StudioDecisionStatuses.Open,
                     draft.RecommendedOption, draft.Body,
                     [new StudioDecisionDecider("team-member", instanceId, draft.RecommendedOption ?? draft.Kind, now, shadow)
-                        .WithSources(sources, draft.Citations)]);
+                        .WithSources(sources, draft.Citations) with { Model = model, ThinkingLevel = thinkingLevel }]);
                 var operation = StudioDecisionWriter.Source("occurrence", occurrenceKey);
                 if (item.DecisionId is { } existingId)
                     _decisions.Append(existingId, operation, step, Link);
@@ -365,7 +366,8 @@ public sealed class TeamMemberItemStore
     public TeamMemberItemV1? RecordDecision(string workspaceId, string itemId, string outcome, string reason,
         DateTime now, DateTime? deferredUntil = null, string? promotedTaskKey = null,
         string? actor = null, string? measuredResult = null, string? managerId = null,
-        IReadOnlyList<StudioDecisionSource>? managerSources = null, IReadOnlyList<DecisionCitationV1>? managerCitations = null)
+        IReadOnlyList<StudioDecisionSource>? managerSources = null, IReadOnlyList<DecisionCitationV1>? managerCitations = null,
+        TeamMemberOccurrenceReceipt? managerRun = null)
     {
         lock (_gate)
         {
@@ -394,9 +396,10 @@ public sealed class TeamMemberItemStore
             }
 
             var decider = new StudioDecisionDecider(managerId is null ? "owner" : "team-member",
-                actor ?? "owner", outcome, now);
+                managerId ?? actor ?? "owner", outcome, now);
             if (managerId is not null)
-                decider = decider.WithSources(managerSources ?? [], managerCitations);
+                decider = decider.WithSources(managerSources ?? [], managerCitations) with
+                { Model = managerRun?.ActualModel ?? managerRun?.Model, ThinkingLevel = managerRun?.ThinkingLevel };
             var step = new StudioDecisionStep("item-decision", now,
                 outcome == "deferred" ? StudioDecisionStatuses.Open : StudioDecisionStatuses.Decided, outcome, reason, [decider]);
             if (_decisions is not null && current.DecisionId is { } existing)

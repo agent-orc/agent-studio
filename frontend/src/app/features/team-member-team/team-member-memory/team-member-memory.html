@@ -64,7 +64,21 @@
     </ol>
     @if (!rows.length) { <p>No notes recorded.</p> }
   } @else if (decisions(); as rows) {
+    @if (lessonsUnavailable()) {
+      <p role="status">Lesson notes could not be loaded.</p>
+      <button class="memory-button" type="button" (click)="retryLoad()">Retry</button>
+    }
     <ol class="memory-list">
+      @for (lesson of lessons(); track lesson.note.id) {
+        <li class="memory-row">
+          <div class="memory-meta">
+            <h2>Lesson</h2>
+            <time [attr.datetime]="lesson.note.created">{{ lesson.note.created | date:'mediumDate':'UTC' }}</time>
+          </div>
+          <p class="memory-note-text">{{ lesson.note.text }}</p>
+          <a [href]="'#/decisions/' + lesson.note.source">{{ lesson.note.source }}</a>
+        </li>
+      }
       @for (record of records(); track record.id) {
         <li class="decision-link-row"><app-decision-summary [record]="record" /></li>
       }
@@ -91,19 +105,8 @@
         </li>
       }
     </ol>
-    @if (!rows.length && !records().length) { <p>No decisions recorded.</p> }
+    @if (!rows.length && !records().length && !lessons().length) { <p>No decisions recorded.</p> }
   } @else if (log(); as page) {
-    @if (page.nameHistory?.length) {
-      <h2>Name history</h2>
-      <ol class="memory-list">
-        @for (change of page.nameHistory; track change) {
-          <li class="memory-row">
-            <time [attr.datetime]="change.at">{{ change.at | date:'medium' }}</time>
-            <div>{{ change.oldName }} → {{ change.newName }}</div>
-          </li>
-        }
-      </ol>
-    }
     <ol class="memory-list">
       @for (row of page.entries; track row.sequence) {
         @let event = row.event;
@@ -118,11 +121,19 @@
           </div>
           <dl class="memory-facts">
             <dt>Trigger</dt><dd>{{ event.triggers.join(', ') || event.triggerRefs.join(', ') || 'Unavailable' }}</dd>
-            @if (event.model) { <dt>Model</dt><dd>{{ event.model }}</dd> }
+            @if (event.model) { <dt>Model</dt><dd>{{ event.model }}@if (event.thinkingLevel) { · {{ event.thinkingLevel }} }</dd> }
             @if (event.kind !== 'run-start') {
               <dt>Tokens</dt><dd>{{ event.inputTokens | number }} in · {{ event.outputTokens | number }} out · {{ event.cacheReadTokens | number }} cache read · {{ event.cacheWriteTokens | number }} cache write</dd>
             }
-            @if (event.sourceIds.length) { <dt>Sources</dt><dd>{{ event.sourceIds.join(', ') }}</dd> }
+            @if (event.readSources?.length) {
+              <dt>Context</dt>
+              <dd>
+                @for (source of event.readSources; track source.kind + source.ref + source.revision) {
+                  <div>{{ source.ref }} · {{ (source.tokenCount | number) ?? 'Unavailable' }} estimated tokens</div>
+                }
+              </dd>
+            } @else if (event.sourceIds.length) { <dt>Sources</dt><dd>{{ event.sourceIds.join(', ') }}</dd> }
+            @if (event.omittedSources?.length) { <dt>Left out for lack of room</dt><dd>{{ event.omittedSources?.join(', ') }}</dd> }
             @if (event.outputIds.length) { <dt>Outputs</dt><dd>{{ event.outputIds.join(', ') }}</dd> }
             @if (event.memoryWrites.length) { <dt>Memory writes</dt><dd>{{ event.memoryWrites.join(', ') }}</dd> }
           </dl>

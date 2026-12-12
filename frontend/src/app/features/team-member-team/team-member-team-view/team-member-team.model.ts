@@ -19,7 +19,7 @@ export interface TeamMemberInstance {
   history: { at: string; action: string; state: string; descriptorRevision: string }[];
 }
 
-export interface TeamMemberNameEvent {
+interface TeamMemberNameEvent {
   at: string; actor: string; action: 'rename' | 'backfill'; oldName: string; newName: string;
 }
 

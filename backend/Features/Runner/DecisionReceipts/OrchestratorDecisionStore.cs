@@ -394,7 +394,8 @@ public sealed class OrchestratorDecisionStore
                 StudioDecisionSource.Capture("decision", prior.ReceiptId, prior))).ToArray();
         var citations = receipt.Citations ?? receipt.Grounds.Facts.Where(fact => receipt.CitedFacts.Contains(fact.Id))
             .Select(fact => new DecisionCitationV1(fact.Id, DecisionCitationV1.Cited, fact.Value)).ToArray();
-        step = step with { Deciders = [step.Deciders[0].WithSources(sources, citations)] };
+        step = step with { Deciders = [step.Deciders[0].WithSources(sources, citations) with
+        { Model = receipt.Call.Model, ThinkingLevel = receipt.Call.ThinkingLevel }] };
         var options = receipt.Offered.DistinctBy(option => option.Action)
             .Select(option => new StudioDecisionOption(option.Action, option.Action, option.Target)).ToArray();
         _decisions.Create(StudioDecisionWriter.Source("orchestrator-receipt", receipt.OccurrenceId),

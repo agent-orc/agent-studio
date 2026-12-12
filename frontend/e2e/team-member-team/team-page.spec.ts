@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { captureDecisionSurface, releaseDecision } from '../fixtures/decision-record';
+import { captureDecisionSurface, releaseDecision, stubDecisionDetail } from '../fixtures/decision-record';
 import { contrastRatio } from '../helpers/contrast';
 import { sampleColours, setTheme } from '../helpers/theme';
 import type { InstallationCost, InstallationDetail, InstallationRole } from '../../src/app/features/team-member-team/installation-team/installation-team.model';
@@ -35,6 +35,31 @@ const qualityInstance = (placeId: string, placeName: string, allowance: number, 
   previousHandles: [] as string[],
   nameHistory: [] as { at: string; actor: string; action: 'rename'; oldName: string; newName: string }[],
 });
+const profileFixture = {
+  memberSinceUtc: '2026-10-19T08:00:00Z', runs: 32, activeDays: 26, notes: 14, lessons: 6,
+  decisions: { count: 15, accepted: 9, overridden: 3, acceptancePercent: 75 },
+  weeks: [
+    { startUtc: '2026-11-16T00:00:00Z', notes: 2, acceptancePercent: 50, pricedUsd: .19, unknownPriceSessions: 0 },
+    { startUtc: '2026-11-23T00:00:00Z', notes: 4, acceptancePercent: 75, pricedUsd: .31, unknownPriceSessions: 0 },
+    { startUtc: '2026-11-30T00:00:00Z', notes: 3, acceptancePercent: 80, pricedUsd: .27, unknownPriceSessions: 0 },
+    { startUtc: '2026-12-07T00:00:00Z', notes: 2, acceptancePercent: 100, pricedUsd: .23, unknownPriceSessions: 0 },
+  ],
+  models: [
+    { model: 'gpt-5.3-codex', thinkingLevel: 'medium', fromUtc: '2026-12-02T09:00:00Z', toUtc: null, decisions: 5 },
+    { model: 'gpt-5.2-codex', thinkingLevel: 'low', fromUtc: '2026-10-19T08:00:00Z', toUtc: '2026-12-02T09:00:00Z', decisions: 19 },
+  ],
+  lastContext: { atUtc: '2026-12-10T09:15:00Z', sources: [
+    { kind: 'card', ref: 'card:WEB-14', revision: '4', tokenCount: 620 },
+    { kind: 'note', ref: 'note:PROJ-003:N-14', revision: '1', tokenCount: 146 },
+    { kind: 'history', ref: 'history:Review outcomes', revision: '2', tokenCount: 284 },
+  ], omitted: ['card:WEB-6'] },
+  costs: { lastSessionUsd: .041, averageSessionUsd: .052, thisWeekPricedUsd: .23,
+    thisWeekUnknownPriceSessions: 0, thisWeekTokens: 16420, weeklyBudgetTokens: 40000 },
+  names: [
+    { name: 'River', handle: '@river-web', fromUtc: '2026-12-02T09:00:00Z', toUtc: null, actor: 'owner' },
+    { name: 'Sage', handle: '@sage-web', fromUtc: '2026-10-19T08:00:00Z', toUtc: '2026-12-02T09:00:00Z', actor: 'owner' },
+  ],
+};
 const qualityProjects = [
   { ...project, displayName: 'AGT', shortCode: 'AGT' },
   { ...project, id: 'PROJ-003', displayName: 'Website', shortCode: 'WEB' },
@@ -249,6 +274,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     if (path.endsWith('/decks')) return route.fulfill({ json: [deck] });
     if (path.endsWith('/decks/weekly-2026-11-09/export')) return route.fulfill({ contentType: 'text/html', body: '<html><body>Weekly review</body></html>' });
     if (path.endsWith('/issues')) return route.fulfill({ json: [issue, priorIssue] });
+    if (path.endsWith('/decision-lessons')) return route.fulfill({ json: [] });
     if (path.endsWith('/sheet')) return route.fulfill({ json: { experience: 72.4, rank: 'Member',
       eligibility: 'Rank does not change grants or allowance',
       value: { weightedAcceptedPer100kTokens: 112.5, costPerAcceptedUsd: .12,
@@ -299,6 +325,15 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
         handle: '@harper-web', previousHandles: [previous.handle],
         nameHistory: [{ at: stamp, actor: 'owner', action: 'rename', oldName: 'River', newName: 'Harper' }] };
       return route.fulfill({ json: instances[1] });
+    }
+    if (path.endsWith('/profile')) {
+      const current = instances.find(instance => path.endsWith(`/instances/${instance.instanceId}/profile`));
+      const names = current?.name === 'Harper' ? [
+        { name: 'Harper', handle: '@harper-web', fromUtc: stamp, toUtc: null, actor: 'owner' },
+        { ...profileFixture.names[0], toUtc: stamp },
+        profileFixture.names[1],
+      ] : profileFixture.names;
+      return route.fulfill({ json: { ...profileFixture, names } });
     }
     if (options.names && path.endsWith('/instances/prs_proj-003/log'))
       return route.fulfill({ json: { entries: [], nextBefore: null, nameHistory: instances[1].nameHistory } });
@@ -480,6 +515,7 @@ test('installation Team shows goals first with scoped evidence and budget in bot
     if (role?.id === detail.role.id) return route.fulfill({ json: { ...detail, role } });
     return route.fulfill({ json: { ...detail, role, goals: [], duties: [], assignments: [], actions: [], costs: [] } });
   });
+  await page.route('**/api/team-members/installation/instances/*/profile', route => route.fulfill({ json: profileFixture }));
   await page.route('**/api/team-members/installation/instances/prs_cost/identity', route => {
     expect(route.request().method()).toBe('PUT');
     expect(route.request().postDataJSON()).toEqual({ displayName: 'Robin' });
@@ -1025,8 +1061,9 @@ test('shows project member names, renames by the owner and finds the old name', 
   await expect(page.getByRole('heading', { name: 'Harper · Quality lead · WEB', exact: true })).toBeVisible();
   await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
 
-  await openTab(page, 'Log');
-  await expect(page.getByText('River → Harper')).toBeVisible();
+  const names = page.getByRole('region', { name: 'Name history' }).getByRole('listitem');
+  await expect(names.first()).toContainText('@harper-web');
+  await expect(names.nth(1)).toContainText('@river-web');
   await page.getByRole('button', { name: '← Team' }).click();
   const search = page.getByRole('searchbox', { name: 'Find a team member' });
   await search.fill('river');
@@ -1446,7 +1483,12 @@ test('shared decision record links from team member memory and the log pages in 
     expect(params.get('key')).toBe(instance);
     return route.fulfill({ json: [releaseDecision] });
   });
-  await page.route(`**/api/decision-records/${releaseDecision.id}`, route => route.fulfill({ json: releaseDecision }));
+  await stubDecisionDetail(page);
+  await page.route(base + '/decision-lessons', route => route.fulfill({ json: [{
+    note: { id: 'N-42', kind: 'lesson', source: releaseDecision.id, created: '2026-12-10',
+      expires: null, areas: [], text: 'Include screen-reader review in the next checklist.' },
+    revision: '42', useCount: 0, lastUsedAtUtc: null,
+  }] }));
   await page.route(base + '/decisions', route => route.fulfill({ json: [
     { id: 'pit_rejected', kind: 'draft-card', title: 'Add a second review checklist',
       text: 'Create a separate checklist for frontend changes.', decisionId: releaseDecision.id, state: 'rejected', createdAtUtc: stamp,
@@ -1479,7 +1521,8 @@ test('shared decision record links from team member memory and the log pages in 
       await setTheme(page, theme);
       await openTab(page, 'Decisions');
       const decisions = page.getByRole('region', { name: 'Team member decisions' });
-      await expect(decisions.getByRole('heading')).toHaveText('Choose the review evidence window');
+      await expect(decisions.getByRole('heading', { name: 'Choose the review evidence window' })).toBeVisible();
+      await expect(decisions.getByRole('heading', { name: 'Lesson' })).toBeVisible();
       await expect(decisions.getByTestId('decision-summary')).toContainText('Keep the existing checklist');
       expect(await decisions.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       await captureDecisionSurface(page.getByTestId('team-member-page'), testInfo, `team-member-${size}-${theme}.png`);
@@ -1497,7 +1540,7 @@ test('shared decision record links from team member memory and the log pages in 
     }
   }
   await openTab(page, 'Decisions');
-  await page.getByRole('link', { name: releaseDecision.id }).click();
+  await page.getByTestId('decision-summary').getByRole('link', { name: releaseDecision.id }).click();
   await expect(page.getByRole('heading', { name: releaseDecision.question })).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -1560,3 +1603,47 @@ test('owner can edit, draft a rule from, and delete a Team member note', async (
   await memory.getByRole('button', { name: 'Delete note' }).click();
   await expect(memory.getByText('No notes recorded.')).toBeVisible();
 });
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const width of [1440, 390]) {
+    test(`team member profile at ${width} in ${theme}`, async ({ page }) => {
+      const errors: string[] = [];
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await setup(page, { owner: true, instanceTeam: true, names: true });
+      await setTheme(page, theme);
+      await page.getByTestId('team-card-prs_proj-003').getByRole('button').first().click();
+
+      const header = page.getByTestId('team-member-page').locator('header').first();
+      const profile = header.getByTestId('team-member-profile');
+      await expect(profile.getByText('26 active days', { exact: false })).toBeVisible();
+      await expect(profile.getByText('6 lessons')).toBeVisible();
+      await expect(profile.getByText('75% acceptance')).toBeVisible();
+      await expect(profile.getByRole('heading', { name: 'Weekly development' })).toBeVisible();
+      await expect(profile.getByText('gpt-5.3-codex · medium')).toBeVisible();
+      await expect(profile.getByText('620', { exact: true })).toBeVisible();
+      await expect(profile.getByText('card:WEB-6')).toBeVisible();
+      await expect(profile.getByText('16,420 / 40,000 tokens this week')).toBeVisible();
+      await expect(header.getByRole('region', { name: 'Name history' }).getByRole('listitem').first()).toContainText('@river-web');
+      expect(await header.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      if (width === 1440) {
+        await page.setViewportSize({ width: 1024, height: 900 });
+        expect(await header.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+        expect(await page.getByTestId('team-member-tabs').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+        await page.setViewportSize({ width, height: 900 });
+      }
+      mkdirSync(resultDir, { recursive: true });
+      const capture = `team-member-profile-${theme}-${width}-${process.env.PROFILE_CAPTURE_ROUND || 'round2'}`;
+      await header.getByRole('heading', { level: 1 }).scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(resultDir, capture + '.png') });
+      if (width === 390) {
+        await profile.getByRole('heading', { name: 'Model history' })
+          .evaluate(element => element.scrollIntoView({ block: 'start' }));
+        await page.screenshot({ path: join(resultDir, capture + '-continued.png') });
+      }
+      expect(errors).toEqual([]);
+    });
+  }
+}

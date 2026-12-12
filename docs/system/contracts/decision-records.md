@@ -16,7 +16,7 @@ on each record's project. Installation records require workspace-wide
 `workspace.read`. Collection responses include only visible records.
 
 - `GET /api/decision-records/{id}` returns the record or 404 for an unknown
-  or inaccessible ID. Studio opens the read-only view at `#/decisions/{id}`.
+  or inaccessible ID. Studio opens the detail page at `#/decisions/{id}`.
 - `GET /api/decision-records?place=card&key=AGT-100` returns records newest
   by last timeline entry. `place=team-member` takes the instance ID and
   `place=document` takes the document path. The response is an array.
@@ -38,7 +38,9 @@ optional sensitivity and override reference, `deciders`, `timeline`,
 `places` (card keys, team member IDs, Dossier paths, document paths and
 magazine slugs) and `versions`. A decider has `kind` (`owner`,
 `team-member`, `engine` or `operator`), `identity`, `verdict`, `atUtc`
-and `shadow`. Each version is `{ kind, id, version }`. Team versions use
+and `shadow`. A model-backed decider can also carry `model` and
+`thinkingLevel` from its run. Human, deterministic and older entries may
+omit both fields. Each version is `{ kind, id, version }`. Team versions use
 kind `team` when available. Current writers emit an empty array.
 
 ## Writer references
@@ -214,3 +216,48 @@ queries the installation's unscoped calls. The route requires a Studio
 service credential with `tasks:read` and rejects browser and delegated
 sessions. The Studio public handler applies record and target access
 checks before asking the ledger for the corresponding scopes.
+
+## Decision detail and Owner overrides
+
+Studio opens the same detail page at `#/decisions/{id}` from the card timeline,
+Magazine citations, the document decision register and team member decisions.
+The Decision Desk links to that page from its queue, receipts and journal.
+
+- `GET /api/decision-records/{id}/context` uses the record read permissions
+  and returns 404 for an unknown or inaccessible decision. It supplies
+  `canOverride` (active human Owner session), the decision project's
+  `workspace` ID if known, and `articles` with `scope`, `slug` and `title`
+  for visible Magazine articles whose current revision cites the record.
+- The cost response also returns `aftermath`. Each row includes the
+  affected `card`, its `link`, the latest `reviewOutcome` and `reviewedAt`
+  (both nullable, shown for reviews received during or after the decision
+  trail), and `linkedBugs` from explicit card relationships.
+  Affected cards are the recorded card places, cards with recorded waits,
+  and cards directly triggered by the decision or carrying a triggered
+  round. Card and bug rows are filtered by project read access.
+- `POST /api/decision-records/{id}/override` requires `workspace.administer`,
+  an active human Owner session and read access to the record. It takes
+  `expectedSteps` from the length of the displayed `timeline`, `choice`
+  (a recorded option ID, or a label of up to 300 characters for a record
+  without options), and a required `reason` of up to 1,600 characters.
+  Text is trimmed. Control characters in the choice, NUL in the reason and
+  Markdown note headings in the reason are refused with 400
+  `invalid-decision-override`, as are other invalid fields. A caller without
+  Owner authority is refused. An unknown or inaccessible record returns 404.
+  The server returns 409 `decision-changed` for stale history and 409
+  `decision-override-unavailable` for an open decision or unchanged choice.
+  Success returns the record with an appended `owner-override` step and
+  `overridden` status. Earlier choices and reasons stay in the timeline.
+  Retrying the same Owner, expected step count, choice and reason returns
+  the current record without writing another step or lesson.
+- The override and its lesson recipients commit in a single transaction in
+  the installation decision database. Each distinct deciding team member
+  receives one Lesson note per override. Shadow verdicts do not get a lesson.
+  `GET /api/workspaces/{workspace}/team-members/instances/{member}/decision-lessons`
+  and `GET /api/team-members/installation/instances/{member}/decision-lessons`
+  return the existing note view shape for these read-only notes. They require
+  the same Owner authority as team member decisions and filter by decision read
+  access. The reason comes from the override step and the note source is the
+  decision ID. A recipient's `place=team-member` view also includes the
+  overridden decision. No card transition or follow-up work is triggered by
+  saving the override.

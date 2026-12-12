@@ -1,4 +1,6 @@
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.DecisionRecords;
+using System.Text.Json.Serialization;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -7,7 +9,18 @@ namespace AgentStudio.TeamMembers;
 public sealed record TeamMemberLogEventV1(string Kind, DateTime AtUtc, string OccurrenceKey,
     IReadOnlyList<string> Triggers, IReadOnlyList<string> TriggerRefs, IReadOnlyList<string> SourceIds,
     IReadOnlyList<string> OutputIds, IReadOnlyList<string> MemoryWrites, string? Model, string State,
-    long InputTokens, long OutputTokens, long CacheReadTokens, long CacheWriteTokens);
+    long InputTokens, long OutputTokens, long CacheReadTokens, long CacheWriteTokens)
+{
+    // Null fields are omitted to preserve the digest of entries written before these fields existed.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ThinkingLevel { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<StudioDecisionSource>? ReadSources { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? OmittedSources { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? CostUsd { get; init; }
+}
 
 public sealed record TeamMemberLogEntryV1(int SchemaVersion, string InstanceId, long Sequence,
     string? PreviousDigest, TeamMemberLogEventV1 Event, string Digest);
@@ -40,6 +53,17 @@ public sealed partial class TeamMemberSchedulingService
             for (var index = last; index >= first; index--)
                 page.Add(entries[index]);
             return new(page, first > 0 ? page[^1].Sequence : null);
+        }
+    }
+
+    internal (IReadOnlyList<TeamMemberLogEntryV1> Log, IReadOnlyList<TeamMemberOccurrenceReceipt> Ledger)
+        ProfileRecords(string scope, TeamMemberActivationV1 member)
+    {
+        lock (_gate)
+        {
+            var state = Load(scope);
+            return (state.Logs.GetValueOrDefault(member.InstanceId ?? member.TeamMemberId)?.Entries ?? [],
+                state.Receipts.Where(row => Owns(member, row)).ToArray());
         }
     }
 
@@ -161,23 +185,52 @@ public sealed partial class TeamMemberSchedulingService
     // The receipt and its appended entries are committed by the same atomic store replacement.
     private static State AppendRunEvent(State state, TeamMemberOccurrenceReceipt row, string kind, DateTime at,
         IReadOnlyList<string>? sources = null, IReadOnlyList<string>? outputs = null,
-        IReadOnlyList<string>? memoryWrites = null)
+        IReadOnlyList<string>? memoryWrites = null,
+        IReadOnlyList<StudioDecisionSource>? readSources = null, IReadOnlyList<string>? omittedSources = null)
     {
         var chain = state.Logs.GetValueOrDefault(row.InstanceId);
         var evt = new TeamMemberLogEventV1(kind, at, row.Key, row.TriggerKinds, row.TriggerRefs,
             sources ?? [], outputs ?? [], memoryWrites ?? [], row.ActualModel ?? row.Model, row.State,
             kind == "run-start" ? 0 : row.InputTokens, kind == "run-start" ? 0 : row.OutputTokens,
-            kind == "run-start" ? 0 : row.CacheReadTokens, kind == "run-start" ? 0 : row.CacheWriteTokens);
-        var entry = new TeamMemberLogEntryV1(1, row.InstanceId, (chain?.Count ?? 0) + 1, chain?.HeadDigest, evt, "");
+            kind == "run-start" ? 0 : row.CacheReadTokens, kind == "run-start" ? 0 : row.CacheWriteTokens)
+        {
+            ThinkingLevel = row.ThinkingLevel,
+            ReadSources = readSources,
+            OmittedSources = omittedSources,
+            CostUsd = kind == "run-end" ? row.CostUsd : null,
+        };
+        if (IsModelRun(evt))
+        {
+            var prior = chain?.Entries.LastOrDefault(entry => IsModelRun(entry.Event))?.Event;
+            if (prior is not null && (prior.Model != evt.Model ||
+                prior.ThinkingLevel is not null && prior.ThinkingLevel != evt.ThinkingLevel))
+            {
+                state = AppendLogEntry(state, row.InstanceId, chain, new("model-change", at, row.Key,
+                    [], [], [], [], [], evt.Model, row.State, 0, 0, 0, 0) { ThinkingLevel = evt.ThinkingLevel });
+                chain = state.Logs[row.InstanceId];
+            }
+        }
+        return AppendLogEntry(state, row.InstanceId, chain, evt);
+    }
+
+    internal static bool IsModelRun(TeamMemberLogEventV1 evt) =>
+        evt.Kind == "run-end" && evt.Model is not null &&
+        (evt.State == TeamMemberOccurrenceStates.Completed || evt.InputTokens > 0 || evt.OutputTokens > 0 ||
+            evt.CacheReadTokens > 0 || evt.CacheWriteTokens > 0);
+
+    private static State AppendLogEntry(State state, string instanceId, LogChain? chain, TeamMemberLogEventV1 evt)
+    {
+        var entry = new TeamMemberLogEntryV1(1, instanceId, (chain?.Count ?? 0) + 1, chain?.HeadDigest, evt, "");
         entry = entry with { Digest = Digest(entry) };
         var logs = state.Logs.ToDictionary();
-        logs[row.InstanceId] = new([.. chain?.Entries ?? [], entry], entry.Sequence, entry.Digest);
+        logs[instanceId] = new([.. chain?.Entries ?? [], entry], entry.Sequence, entry.Digest);
         return state with { Logs = logs };
     }
 
     internal void RecordCardStewardRun(string scope, TeamMemberActivationV1 activation, string key, string card,
         DateTime now, IReadOnlyList<string> sources, IReadOnlyList<string>? outputs = null,
-        AgentStudio.Tasks.BriefCheckOutcome? outcome = null, bool finished = false, bool holdReview = false)
+        AgentStudio.Tasks.BriefCheckOutcome? outcome = null, bool finished = false, bool holdReview = false,
+        IReadOnlyList<StudioDecisionSource>? readSources = null, IReadOnlyList<string>? omittedSources = null)
     {
         var state = !finished ? TeamMemberOccurrenceStates.Claimed :
             outcome is { Status: BriefCheckStatuses.Pass or BriefCheckStatuses.Findings }
@@ -188,13 +241,16 @@ public sealed partial class TeamMemberSchedulingService
         {
             TriggerKinds = [holdReview ? "card.brief-check-hold" : "card.ready"],
             ActualModel = outcome?.Model,
+            ThinkingLevel = outcome?.ThinkingLevel,
+            CostUsd = (double?)outcome?.CostUsd,
         };
         lock (_gate)
-            Save(scope, AppendRunEvent(Load(scope), row, finished ? "run-end" : "run-start", now, sources, outputs));
+            Save(scope, AppendRunEvent(Load(scope), row, finished ? "run-end" : "run-start", now, sources, outputs,
+                readSources: readSources, omittedSources: omittedSources));
     }
 
     internal DateTime? StartWardenRun(string scope, TeamMemberActivationV1 activation, string key,
-        DateTime now, IReadOnlyList<string> sources)
+        DateTime now, IReadOnlyList<StudioDecisionSource> sources)
     {
         lock (_gate)
         {
@@ -203,7 +259,8 @@ public sealed partial class TeamMemberSchedulingService
             var last = state.Logs.GetValueOrDefault(row.InstanceId)?.Entries
                 .LastOrDefault(entry => entry.Event.OccurrenceKey == key)?.Event;
             if (last is not null) return last.Kind == "run-start" ? last.AtUtc : null;
-            Save(scope, AppendRunEvent(state, row, "run-start", now, sources));
+            Save(scope, AppendRunEvent(state, row, "run-start", now,
+                sources.Select(source => source.Ref).ToArray(), readSources: sources, omittedSources: []));
             return now;
         }
     }
@@ -231,5 +288,7 @@ public sealed partial class TeamMemberSchedulingService
     private static State RecordFactRun(State state, TeamMemberOccurrenceReceipt row, DateTime at,
         IReadOnlyList<string> sources, IReadOnlyList<string> outputs)
         => AppendRunEvent(AppendRunEvent(state, row with { State = TeamMemberOccurrenceStates.Claimed },
-            "run-start", at, sources), row, "run-end", at, outputs: outputs);
+            "run-start", at, sources,
+            readSources: sources.Select(reference => StudioDecisionSource.Capture("fact", reference, reference,
+                tokenCount: 0)).ToArray(), omittedSources: []), row, "run-end", at, outputs: outputs);
 }

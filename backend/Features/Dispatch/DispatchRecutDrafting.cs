@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.TeamMembers;
@@ -35,7 +36,8 @@ public sealed class DispatchRecutDrafting(TeamMemberSchedulingService scheduling
                 (item.Project is null || string.Equals(item.Project, receipt.Project, StringComparison.OrdinalIgnoreCase)) &&
                 (item.Area is null || TeamMemberGroundsPolicy.AllowsArea(activation, item.Area)))
             .Select(TeamMemberDecisionV1.FromItem).ToArray();
-        var (decisions, _) = TeamMemberGroundsPolicy.DecisionGrounds(memory, GroundsBudget, Json);
+        var omitted = new List<string>();
+        var (decisions, _) = TeamMemberGroundsPolicy.DecisionGrounds(memory, GroundsBudget, Json, omitted);
         if (decisions is not null)
         {
             var grounds = JsonSerializer.Serialize(new { cuts = stubs, decisions }, Json);
@@ -45,8 +47,13 @@ public sealed class DispatchRecutDrafting(TeamMemberSchedulingService scheduling
         var model = configuration["Dispatch:RecutModel"] ?? ModelFamilyResolver.Resolve(ModelFamilies.ClaudeHaiku);
         var sourceIds = receipt.Plan.Actions.SelectMany(action => action.Cards)
             .Concat(decisions?.Select(decision => decision.Id) ?? []).Distinct().ToArray();
+        StudioDecisionSource[] sources =
+        [
+            .. stubs.Select(cut => StudioDecisionSource.CaptureContext("cut", cut.Key, cut.Value, json: Json)),
+            .. (decisions ?? []).Select(decision => StudioDecisionSource.CaptureContext("decision", decision.Id, decision, json: Json)),
+        ];
         if (!scheduling.ReserveRecut(receipt.Workspace, key, receipt.Project, time.GetUtcNow().UtcDateTime,
-            teamMembers, envelope, teamMemberId, model, sourceIds)) return stubs;
+            teamMembers, envelope, teamMemberId, model, sourceIds, sources, omitted)) return stubs;
 
         long inputTokens = envelope, outputTokens = 0, cacheRead = 0, cacheWrite = 0;
         var drafts = new Dictionary<string, DispatchRecutText>();

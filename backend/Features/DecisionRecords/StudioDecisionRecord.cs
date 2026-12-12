@@ -13,6 +13,10 @@ public sealed record StudioDecisionOption(string Id, string Label, string? Descr
 public sealed record StudioDecisionVersion(string Kind, string Id, string Version);
 public sealed record StudioDecisionDecider(string Kind, string Identity, string Verdict, DateTime AtUtc, bool Shadow = false)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Model { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ThinkingLevel { get; init; }
     public IReadOnlyList<StudioDecisionSource>? ReadSources { get; init; }
     public IReadOnlyList<StudioDecisionCitation>? Citations { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]

@@ -5,7 +5,6 @@
 .team-header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--studio-spacing-4); padding-bottom: var(--studio-compat-space-15); border-bottom: 1px solid var(--studio-card-muted-border, var(--studio-compat-border-21)); }
 .team-header h1 { margin: var(--studio-compat-space-4) 0 var(--studio-spacing-1); font-size: clamp(var(--studio-compat-type-48), var(--studio-compat-type-49), var(--studio-compat-type-50)); line-height: 1.1; }
 .team-header p { margin: 0; color: var(--studio-text-muted, var(--studio-compat-ink-22)); }
-.team-kicker { font-size: var(--studio-compat-type-6); font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
 .team-actions, .team-filters { @include team.actions; }
 .team-actions button, .team-actions select, .team-filters select, .team-link, .team-charter button { @include team.control; }
 .team-actions button:disabled { cursor: default; opacity: .5; }

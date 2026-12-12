@@ -41,6 +41,8 @@ public sealed record TeamMemberGroundsV1(int SchemaVersion, string OccurrenceKey
     public IReadOnlyList<StudioDecisionSource>? DecisionReadSources { get; init; }
     public int ActivationRevision { get; init; }
     public int OmittedSourceCount { get; init; }
+    [JsonIgnore]
+    internal IReadOnlyList<string> OmittedSources { get; init; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<TeamMemberTrigger>? UnreadEvents { get; init; }
     public IReadOnlyList<string> AllowedProjects { get; init; } = [];
@@ -350,7 +352,8 @@ public sealed partial class TeamMemberOccurrenceService
             try
             {
                 var started = _scheduling.StartWardenRun(workspace.Id, activation, runKey, now,
-                    snapshot.Facts.Select(fact => fact.Id).ToArray());
+                    snapshot.Facts.Select(fact =>
+                        StudioDecisionSource.Capture("fact", fact.Id, fact, tokenCount: 0)).ToArray());
                 if (started is not { } observedAt) continue;
                 var written = new List<TeamMemberItemV1>();
                 var roleId = activation.RoleId ?? activation.Descriptor.Id;
@@ -481,7 +484,7 @@ public sealed partial class TeamMemberOccurrenceService
                     ? ("", []) : CardGuide(workspace, activation);
                 var evidence = TeamMemberGroundsPolicy.ReceiptEvidence(grounds, StrictJson) with
                 {
-                    DecisionReadSources = [.. TeamMemberGroundsPolicy.DecisionSources(grounds), .. rules],
+                    DecisionReadSources = [.. TeamMemberGroundsPolicy.DecisionSources(grounds, StrictJson), .. rules],
                 };
                 var digest = GroundsDigest(evidence);
                 var effort = route.ThinkingLevel ?? activation.Descriptor.Model.Thinking;
@@ -491,8 +494,10 @@ public sealed partial class TeamMemberOccurrenceService
                     route.CliType, effort, selection.TeamMemberRouting,
                     grounds.Sources.Select(source => source.Ref)
                         .Concat(grounds.Decisions?.Select(decision => decision.Id) ?? [])
-                        .Concat(grounds.Notes?.Select(note => $"note:{grounds.NoteProject}:{note.Note.Id}") ?? [])
-                        .Distinct().ToArray(), executionHostId: host.HostId, groundsReceipt: input);
+                        .Concat(grounds.NoteProject is { } noteProject
+                            ? grounds.Notes?.Select(note => $"note:{noteProject}:{note.Note.Id}") ?? [] : [])
+                        .Distinct().ToArray(), executionHostId: host.HostId, groundsReceipt: input,
+                    readSources: evidence.DecisionReadSources, omittedSources: grounds.OmittedSources);
                 if (claimed is null) continue;
                 string sessionId;
                 try
@@ -601,13 +606,13 @@ public sealed partial class TeamMemberOccurrenceService
         var scoped = _projects.List().Where(p => p.WorkspaceId == workspace && !p.Archived
             && TeamMemberGroundsPolicy.AllowsProject(activation, p.Id, p.DisplayName)).Take(2).ToArray();
         var project = scoped.Length == 1 ? scoped[0] : null;
-        var (guide, receipts) = _cardGuide.AuthorContext(project?.DisplayName);
+        var (guide, receipts, tokens) = _cardGuide.AuthorContext(project?.DisplayName);
         return (guide.Length == 0 ? "" : guide + "\n\n", receipts.Where(receipt => receipt.Decision == "included")
             .Select(receipt => StudioDecisionSource.Capture(
                 receipt.Source == PromptRuleCatalogue.Project ? "rule" : "platform-rule", receipt.Id, receipt,
                 receipt.DigestSha256 ?? receipt.Version,
                 project: receipt.Source == PromptRuleCatalogue.Project ? project?.Id : null,
-                key: receipt.SourcePath)).ToArray());
+                key: receipt.SourcePath, tokenCount: tokens.GetValueOrDefault(receipt.Id))).ToArray());
     }
 
     private string? FleetClaimRefusal(TeamMemberOccurrenceReceipt receipt, TeamMemberActivationV1? activation)
@@ -891,7 +896,8 @@ public sealed partial class TeamMemberOccurrenceService
             if (!MeetsSignalThreshold(draft, floor, activation.Attributes.SignalThreshold)) continue;
             var item = _items.Upsert(receipt.WorkspaceId, activation.TeamMemberId,
                 receipt.RoleId, receipt.Key, draft, floor, now, grounds, replaySafe: true,
-                shadow: receipt.WindowEndUtc <= activation.ShadowUntil);
+                shadow: receipt.WindowEndUtc <= activation.ShadowUntil,
+                model: receipt.ActualModel ?? receipt.Model, thinkingLevel: receipt.ThinkingLevel);
             var change = item.History.First(change => change.OccurrenceKey == receipt.Key && change.AtUtc == now);
             completionItems.Add(new TeamMemberReportItemV1(item.Id, draft.Title, change.Importance) { Body = draft.Body });
             if (TeamMemberDecisionV1.Includes(item)) memoryWrites.Add(item.Id);
@@ -1091,8 +1097,14 @@ public sealed partial class TeamMemberOccurrenceService
             var maxInput = FleetOperatorPolicy.InputLimit(TeamMemberSchedulingService.IsInvestigation(receipt));
             var available = _fleetGrounds?.Read(receipt.WorkspaceId, activation, _projects.List()) ?? [];
             var fleetSources = new List<TeamMemberGroundsSourceV1>();
-            var (history, bytes) = TeamMemberGroundsPolicy.DecisionGrounds(decisions, maxInput - 2_000, StrictJson);
-            foreach (var source in available.Where(source => receipt.TriggerRefs.Contains(source.Ref, StringComparer.Ordinal)))
+            var omitted = new List<string>();
+            var (history, bytes) = TeamMemberGroundsPolicy.DecisionGrounds(decisions, maxInput - 2_000, StrictJson, omitted);
+            var (lessons, lessonBytes) = TeamMemberGroundsPolicy.NoteGrounds(
+                _notes?.DecisionLessons(activation, allowed) ?? [], activation.Scope.Areas,
+                DateOnly.FromDateTime(now), maxInput - 2_000, StrictJson, omitted);
+            bytes += lessonBytes;
+            var candidates = available.Where(source => receipt.TriggerRefs.Contains(source.Ref, StringComparer.Ordinal)).ToArray();
+            foreach (var source in candidates)
             {
                 var size = Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(source, StrictJson));
                 if (bytes + size > maxInput - 2_000) break;
@@ -1104,37 +1116,48 @@ public sealed partial class TeamMemberOccurrenceService
             {
                 ActivationRevision = activation.ActivationRevision,
                 Decisions = history,
+                Notes = lessons,
                 AllowedProjects = fleetSources.Select(source => source.Project!).Distinct().ToArray(),
                 AllowedAreas = fleetSources.Select(source => source.Area!).Distinct().ToArray(),
-                OmittedSourceCount = available.Count - fleetSources.Count,
+                OmittedSourceCount = omitted.Count + candidates.Length - fleetSources.Count,
+                OmittedSources = [.. omitted, .. candidates.Skip(fleetSources.Count).Select(source => source.Ref)],
             };
         }
         IReadOnlyList<TeamMemberNoteView> availableNotes = [];
         string? noteProject = null;
-        if (_notes?.IsAvailable(activation) == true && activation.Place is { } place &&
-            allowed.Any(project => project.Id == place.Id))
+        if (_notes is not null && activation.Place is { } place)
         {
             try
             {
-                availableNotes = _notes.Read(activation);
-                noteProject = place.Id;
+                if (place.Kind == TeamMemberPlaces.Workspace)
+                    availableNotes = _notes.WorkspacePreferences(place.Id, activation);
+                else if (_notes.IsAvailable(activation) && allowed.Any(project => project.Id == place.Id))
+                {
+                    availableNotes = _notes.Read(activation);
+                    noteProject = place.Id;
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                SilentCatch.Warn(ex, "Team member grounds could not read project notes.");
+                SilentCatch.Warn(ex, "Team member grounds could not read notes or owner preferences.");
             }
         }
+        if (_notes is not null)
+            availableNotes = [.. availableNotes, .. _notes.DecisionLessons(activation, allowed)];
+
         if (activation.Descriptor.Kind == "manager")
         {
             // Keep manager evidence typed. Decision history is separate from citeable sources.
             var grounds = TeamMemberManagerPolicy.Grounds(receipt, activation, items);
-            var goals = _goals?.Grounds(allowed, activation, receipt.RoleId, 6_000, StrictJson);
-            var (history, _) = TeamMemberGroundsPolicy.DecisionGrounds(decisions, grounds.MaxInputTokens, StrictJson);
+            var omitted = new List<string>();
+            var goals = _goals?.Grounds(allowed, activation, receipt.RoleId, 6_000, StrictJson, omitted);
+            var (history, _) = TeamMemberGroundsPolicy.DecisionGrounds(decisions, grounds.MaxInputTokens, StrictJson, omitted);
             var (notes, _) = TeamMemberGroundsPolicy.NoteGrounds(availableNotes, activation.Scope.Areas,
-                DateOnly.FromDateTime(now), grounds.MaxInputTokens, StrictJson);
+                DateOnly.FromDateTime(now), grounds.MaxInputTokens, StrictJson, omitted, noteProject);
             return grounds with
             {
                 Decisions = history, Notes = notes, NoteProject = noteProject, Goals = goals,
+                OmittedSourceCount = omitted.Count, OmittedSources = omitted,
                 UnreadEvents = receipt.UnreadEvents.Count == 0 ? null : receipt.UnreadEvents,
                 AllowedProjects = allowed.Select(project => project.DisplayName).ToArray(),
             };
@@ -1277,18 +1300,21 @@ public sealed partial class TeamMemberOccurrenceService
         var selected = new List<TeamMemberGroundsSourceV1>();
         var sourceByteLimit = (activation.RoleId ?? activation.Descriptor.Id) == "improvement-scout"
             ? 9_000 : 18_000;
-        var (decisionHistory, decisionBytes) = TeamMemberGroundsPolicy.DecisionGrounds(decisions, sourceByteLimit, StrictJson);
+        var omissions = new List<string>();
+        var (decisionHistory, decisionBytes) = TeamMemberGroundsPolicy.DecisionGrounds(decisions, sourceByteLimit, StrictJson, omissions);
         var (pickedNotes, noteBytes) = TeamMemberGroundsPolicy.NoteGrounds(availableNotes, activation.Scope.Areas,
-            DateOnly.FromDateTime(now), sourceByteLimit, StrictJson);
-        var goalGrounds = _goals?.Grounds(allowed, activation, receipt.RoleId, sourceByteLimit / 3, StrictJson);
+            DateOnly.FromDateTime(now), sourceByteLimit, StrictJson, omissions, noteProject);
+        var goalGrounds = _goals?.Grounds(allowed, activation, receipt.RoleId, sourceByteLimit / 3, StrictJson, omissions);
         var goalBytes = goalGrounds is null ? 0 : JsonSerializer.SerializeToUtf8Bytes(goalGrounds, StrictJson).Length;
-        foreach (var source in TeamMemberGroundsPolicy.Filter(activation, sources)
-                     .OrderByDescending(s => s.FocusWeight))
+        var candidatesByFocus = TeamMemberGroundsPolicy.Filter(activation, sources)
+            .OrderByDescending(source => source.FocusWeight).ToArray();
+        foreach (var source in candidatesByFocus)
         {
             if (Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(selected, StrictJson)) +
                 Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(source, StrictJson)) > sourceByteLimit - decisionBytes - noteBytes - goalBytes) break;
             selected.Add(source);
         }
+        omissions.AddRange(candidatesByFocus.Skip(selected.Count).Select(source => source.Ref));
         return new(1, receipt.Key, receipt.TeamMemberId, receipt.RoleId, receipt.WorkspaceId,
             receipt.DescriptorRevision, activation.DescriptorDigest, selected,
             receipt.TriggerRefs.Take(50).ToArray())
@@ -1299,7 +1325,8 @@ public sealed partial class TeamMemberOccurrenceService
             Goals = goalGrounds,
             Notes = pickedNotes,
             NoteProject = noteProject,
-            OmittedSourceCount = Math.Max(0, sources.Count - selected.Count),
+            OmittedSourceCount = omissions.Count,
+            OmittedSources = omissions,
             AllowedProjects = allowed.Select(p => p.DisplayName).ToArray(),
             AllowedAreas = activation.Scope.Areas,
             ReportTemplate = department ? DepartmentReport.Template : null,

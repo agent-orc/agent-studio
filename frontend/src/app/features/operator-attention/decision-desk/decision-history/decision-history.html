@@ -45,6 +45,9 @@
       <p class="journal-text">{{ row.text }}</p>
     }
     <div class="journal-links">
+      @if (row.decisionId; as decisionId) {
+        <a [href]="'#/decisions/' + decisionId">Decision trail · {{ decisionId }}</a>
+      }
       @if (row.decision; as decision) {
         @if (decision.timeline; as timeline) {
           <a [href]="timeline" target="_blank" rel="noopener">{{ decision.followUp ? 'Follow-up timeline' : 'Task timeline' }}</a>

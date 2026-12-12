@@ -1,4 +1,6 @@
+using AgentStudio.Magazine;
 using AgentStudio.Registry;
+using AgentStudio.TeamMembers;
 using AgentStudio.Security;
 
 namespace AgentStudio.DecisionRecords;
@@ -36,6 +38,18 @@ internal static class StudioDecisionEndpoints
             return cost is null ? Results.StatusCode(StatusCodes.Status503ServiceUnavailable) : Results.Ok(cost);
         }).RequirePermission(IamPermissions.ProjectRead);
 
+        records.MapGet("/{id}/context", (string id, HttpContext context, StudioDecisionStore store,
+            ProjectRegistry projects, WorkspaceRegistry workspaces, MagazineStore magazine, AccessSecurityStore security) =>
+            store.Read(id) is { } record && CanRead(context, record, projects)
+                ? Results.Ok(StudioDecisionContext.Read(record, context, security, projects, workspaces, magazine))
+                : Results.NotFound()).RequirePermission(IamPermissions.ProjectRead);
+
+        records.MapPost("/{id}/override", (string id, DecisionOverrideRequest request, HttpContext context,
+            StudioDecisionStore store, ProjectRegistry projects, AccessSecurityStore security, TimeProvider clock,
+            TeamMemberActivationStore activations) =>
+            Override(id, request, context, store, projects, security, clock, activations))
+            .RequirePermission(IamPermissions.WorkspaceAdminister);
+
         records.MapGet("/{id}", (string id, HttpContext context, StudioDecisionStore store, ProjectRegistry projects) =>
             store.Read(id) is { } record && CanRead(context, record, projects)
                 ? Results.Ok(record) : Results.NotFound())
@@ -50,6 +64,43 @@ internal static class StudioDecisionEndpoints
             .RequirePermission(IamPermissions.ProjectRead);
     }
 
+    private static IResult Override(string id, DecisionOverrideRequest request, HttpContext context,
+        StudioDecisionStore store, ProjectRegistry projects, AccessSecurityStore security, TimeProvider clock,
+        TeamMemberActivationStore activations)
+    {
+        if (StudioDecisionContext.Owner(context, security) is not { } owner)
+            return Results.Json(new { error = "owner-required", message = "Only the Owner can override a decision." }, statusCode: 403);
+        if (store.Read(id) is not { } record || !CanRead(context, record, projects))
+            return Results.NotFound();
+
+        var choice = request.Choice?.Trim();
+        var reason = request.Reason?.Trim().ReplaceLineEndings("\n");
+        if (request.ExpectedSteps < 1 || string.IsNullOrEmpty(choice) || choice.Length > 300 || choice.Any(char.IsControl)
+            || string.IsNullOrEmpty(reason) || reason.Length > 1600 || reason.Contains('\0')
+            || reason.Split('\n').Any(line => line.StartsWith("## N-", StringComparison.Ordinal))
+            || record.Options.Count > 0 && !record.Options.Any(option => option.Id == choice))
+            return Results.BadRequest(new { error = "invalid-decision-override",
+                message = "Choose a valid outcome and write a reason of up to 1,600 characters." });
+
+        if (record.Timeline.Count == request.ExpectedSteps
+            && (record.Status == StudioDecisionStatuses.Open || record.Choice == choice))
+            return Results.Conflict(new { error = "decision-override-unavailable", message = "A settled decision needs a different outcome." });
+
+        var workspace = record.Project is { } project ? projects.FindById(project)?.WorkspaceId : null;
+        var recipients = record.Deciders.Where(decider => decider.Kind == "team-member" && !decider.Shadow)
+            .Select(decider => StudioDecisionContext.MemberKey(decider.Identity))
+            .Select(member => workspace is not null && !member.StartsWith("prs_", StringComparison.Ordinal)
+                ? activations.FindByRecordKey(workspace, member)?.InstanceId ?? member : member)
+            .Distinct(StringComparer.Ordinal).ToArray();
+        var now = clock.GetUtcNow().UtcDateTime;
+        var step = new StudioDecisionStep("owner-override", now, StudioDecisionStatuses.Overridden, choice, reason,
+            [new("owner", "human:" + owner.User.Id, choice, now)],
+            OverrideReference: $"override:{request.ExpectedSteps}");
+        return store.Override(record, request.ExpectedSteps, step, recipients)
+            ? Results.Ok(store.Read(record.Id))
+            : Results.Conflict(new { error = "decision-changed", message = "The decision changed. Reload it before overriding." });
+    }
+
     internal static string? ResolveTrigger(HttpContext context, string? id)
     {
         if (id is null) return null;
@@ -61,7 +112,7 @@ internal static class StudioDecisionEndpoints
     private static bool CanRead(HttpContext context, StudioDecisionRecord record, ProjectRegistry projects)
         => CanReadProject(context, record.Project, projects);
 
-    private static bool CanReadProject(HttpContext context, string? project, ProjectRegistry projects)
+    internal static bool CanReadProject(HttpContext context, string? project, ProjectRegistry projects)
     {
         if (context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access)
             return project is not null

@@ -4,6 +4,7 @@ import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http'
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
+import { TeamMemberProfileComponent } from '../team-member-profile/team-member-profile';
 import { TeamMemberMemoryComponent } from '../team-member-memory/team-member-memory';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { firstValueFrom, forkJoin } from 'rxjs';
@@ -44,7 +45,7 @@ const statuses: Record<string, { label: string; tone: StatusTone }> = {
 @Component({
   selector: 'app-installation-team',
   imports: [TeamMemberNameFormComponent, AssignmentPanelComponent, DecimalPipe, NgTemplateOutlet, LoadingSurfaceComponent, OwnerStepUpComponent,
-    PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, TeamMemberMemoryComponent],
+    PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, TeamMemberMemoryComponent, TeamMemberProfileComponent],
   templateUrl: './installation-team.html',
   styleUrl: './installation-team.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

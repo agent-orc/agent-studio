@@ -32,9 +32,7 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
     {
         var snapshot = data.ReadSnapshot(refreshRemote: true);
         var catalogue = activations.List(scope.WorkspaceId);
-        var members = catalogue.Instances.Select(member => new TeamEditorMember(member.InstanceId!, member.DisplayName!,
-            member.Handle!, member.PreviousHandles, member.RoleId!, member.Descriptor.Title, member.DescriptorRevision,
-            member.State, member.Place, TeamMemberAutonomy.Grantable(member.Descriptor, member.Attributes.Autonomy))).ToArray();
+        var members = catalogue.Instances.Select(Member).ToArray();
         var place = new TeamMemberPlace(scope.ProjectId is null ? TeamMemberPlaces.Workspace : TeamMemberPlaces.Project,
             scope.ProjectId ?? scope.WorkspaceId);
         var roles = catalogue.TeamMembers.Select(role => new TeamEditorRole(role.Id, role.Title, role.Revision,
@@ -45,6 +43,11 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
         return new(scope, owner.DisplayName, Definition(snapshot, scope) ?? EmptyTeam, Version(snapshot, scope),
             members, roles, Operations, scope.ProjectId is null ? [] : Definition(snapshot, scope.Workspace)?.Members ?? []);
     }
+
+    internal static TeamEditorMember Member(TeamMemberActivationV1 member) =>
+        new(member.InstanceId!, member.DisplayName!, member.Handle!, member.PreviousHandles, member.RoleId!,
+            member.Descriptor.Title, member.DescriptorRevision, member.State, member.Place,
+            TeamMemberAutonomy.Grantable(member.Descriptor, member.Attributes.Autonomy));
 
     internal TeamEditorCheck Check(TeamScope scope, TeamDefinition definition)
     {
@@ -70,8 +73,10 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
         string? commit;
         try
         {
-            commit = data.Write(snapshot.CommitSha, new Dictionary<string, string?> { [scope.Path] = content },
-                StudioDataAuthor.For(owner), $"Publish team for {scope.ProjectId ?? scope.WorkspaceId}");
+            var changes = new Dictionary<string, string?> { [scope.Path] = content };
+            if (current is null && snapshot.Files.ContainsKey(TeamTemplateOrigin.PathFor(scope)))
+                changes[TeamTemplateOrigin.PathFor(scope)] = null;
+            commit = data.Write(snapshot.CommitSha, changes, StudioDataAuthor.For(owner), $"Publish team for {scope.ProjectId ?? scope.WorkspaceId}");
         }
         catch (IOException)
         {
@@ -91,12 +96,14 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
         return new(commit, issues);
     }
 
-    private IReadOnlyList<TeamDefinitionIssue> Issues(TeamScope scope, TeamDefinition definition, StudioDataSnapshot snapshot)
+    internal IReadOnlyList<TeamDefinitionIssue> Issues(TeamScope scope, TeamDefinition definition, StudioDataSnapshot snapshot,
+        IReadOnlyList<TeamMemberActivationV1>? planned = null)
     {
         var issues = TeamDefinitionValidator.CheckStructure(scope, definition).ToList();
         if (definition.Members.Any(string.IsNullOrWhiteSpace) || definition.Relations.Any(relation => relation is null)
             || definition.Rights.Any(right => right is null)) return issues;
-        var members = TeamDefinitionValidator.Members(activations, scope.WorkspaceId);
+        var members = TeamDefinitionValidator.Members(activations, scope.WorkspaceId).Values
+            .Concat(planned ?? []).ToDictionary(member => member.InstanceId!, StringComparer.Ordinal);
         var workspace = scope.ProjectId is null ? definition : Definition(snapshot, scope.Workspace);
         issues.AddRange(TeamDefinitionValidator.CheckMembers(definition, members, workspace).Issues);
         if (scope.ProjectId is not null) return issues;
@@ -111,9 +118,9 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
         return issues;
     }
 
-    private static TeamDefinition? Definition(StudioDataSnapshot snapshot, TeamScope scope) =>
+    internal static TeamDefinition? Definition(StudioDataSnapshot snapshot, TeamScope scope) =>
         snapshot.Files.TryGetValue(scope.Path, out var content) ? TeamDefinition.Parse(content) : null;
 
-    private string? Version(StudioDataSnapshot snapshot, TeamScope scope) =>
+    internal string? Version(StudioDataSnapshot snapshot, TeamScope scope) =>
         snapshot.CommitSha is { } sha && snapshot.Files.ContainsKey(scope.Path) ? data.FileVersion(scope.Path, sha) : null;
 }

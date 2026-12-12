@@ -144,15 +144,17 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
                     WHERE json_extract(value, '$.path') = $key
                     AND ($entry IS NULL OR json_extract(value, '$.entryId') = $entry))
                 """, key, entryId: entryId, project: ProjectKey(project));
-        var path = kind switch
+        return kind switch
         {
-            "card" => "$.cardKeys",
-            "team-member" => "$.teamMemberIds",
-            "document" => "$.documentPaths",
+            "card" => ReadWhere("EXISTS (SELECT 1 FROM json_each(d.places, '$.cardKeys') WHERE value = $key COLLATE NOCASE)", key),
+            "document" => ReadWhere("EXISTS (SELECT 1 FROM json_each(d.places, '$.documentPaths') WHERE value = $key)", key),
+            "team-member" => ReadWhere("""
+                EXISTS (SELECT 1 FROM json_each(d.places, '$.teamMemberIds') WHERE value = $key)
+                OR EXISTS (SELECT 1 FROM decision_lessons l
+                    JOIN decision_steps s ON s.sequence = l.sequence WHERE s.id = d.id AND l.member = $key)
+                """, key),
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
-        return ReadWhere("EXISTS (SELECT 1 FROM json_each(d.places, $path) WHERE value = $key"
-            + (kind == "card" ? " COLLATE NOCASE)" : ")"), key, path);
     }
 
     internal IReadOnlyList<StudioDecisionRecord> ListCiting(string kind, string key, string? project) =>
@@ -161,7 +163,7 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
                 AND c.kind = $kind AND c.source = $key AND c.project = $project)
             """, key, project: ProjectKey(project) ?? "", sourceKind: kind);
 
-    private IReadOnlyList<StudioDecisionRecord> ReadWhere(string filter, string key, string? path = null,
+    private IReadOnlyList<StudioDecisionRecord> ReadWhere(string filter, string key,
         string? entryId = null, string? project = null, string? sourceKind = null)
     {
         if (_path is null || !File.Exists(_path)) return [];
@@ -173,7 +175,6 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
             FROM decisions d WHERE {filter}
             ORDER BY (SELECT MAX(sequence) FROM decision_steps WHERE id = d.id) DESC
             """, ("$key", key));
-        if (path is not null) command.Parameters.AddWithValue("$path", path);
         if (filter.Contains("$entry", StringComparison.Ordinal))
         {
             command.Parameters.AddWithValue("$entry", (object?)entryId ?? DBNull.Value);
@@ -220,6 +221,10 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
                 CREATE TABLE IF NOT EXISTS brief_hold_reviews (
                     id TEXT PRIMARY KEY REFERENCES decisions(id), body TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS decision_lessons (
+                    member TEXT NOT NULL, sequence INTEGER NOT NULL REFERENCES decision_steps(sequence),
+                    PRIMARY KEY(member, sequence)
+                ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS decision_citations (
                     kind TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
                     id TEXT NOT NULL REFERENCES decisions(id), PRIMARY KEY(kind, project, source, id)

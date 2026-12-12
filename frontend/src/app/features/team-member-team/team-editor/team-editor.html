@@ -31,6 +31,44 @@
     }
   </header>
 
+  @if (loaded()) {
+    <section class="template-tools" aria-label="Team templates">
+      <div class="editor-actions">
+        <button type="button" class="btn" [disabled]="!!busy() || adding() || !!connection()" (click)="showTemplates('save')">Save as template</button>
+        <button type="button" class="btn" [appPendingButton]="busy() === 'templates'" [disabled]="!!busy() || adding() || !!connection()"
+          (click)="showTemplates('load')">Load from catalog</button>
+      </div>
+      @if (templatePanel() === 'save') {
+        <form (submit)="$event.preventDefault(); saveTemplate()">
+          <label>Template name <input [value]="templateName()" (input)="nameTemplate($any($event.target).value)" maxlength="100" required /></label>
+          <div class="editor-actions">
+            <button type="submit" class="btn btn--primary" [appPendingButton]="busy() === 'save-template'"
+              [disabled]="!!busy() || !templateName().trim()">Save template version</button>
+            <button type="button" class="btn btn--ghost" [disabled]="!!busy()" (click)="templatePanel.set(null)">Cancel</button>
+          </div>
+        </form>
+      } @else if (templatePanel() === 'load' && busy() !== 'templates') {
+        <form (submit)="$event.preventDefault(); loadTemplate()">
+          <label>Template version
+            <select [value]="templateChoice()" (change)="templateChoice.set($any($event.target).value)">
+              <option value="">{{ templates().length ? 'Choose a template version' : 'No templates saved' }}</option>
+              @for (entry of templates(); track versionKey(entry)) {
+                <option [value]="versionKey(entry)">{{ templateLabel(entry) }}</option>
+              }
+            </select>
+          </label>
+          <div class="editor-actions">
+            <button type="submit" class="btn btn--primary" [appPendingButton]="busy() === 'load-template'"
+              [disabled]="!!busy() || !templateChoice()">{{ dirty() ? 'Replace draft' : 'Load draft' }}</button>
+            <button type="button" class="btn btn--ghost" [disabled]="!!busy()" (click)="templatePanel.set(null)">Cancel</button>
+          </div>
+        </form>
+      }
+      @if (verification()) { <app-owner-step-up [disabled]="!!busy()" (verified)="verification.set(false)" /> }
+      @if (templateNotice()) { <p role="status">{{ templateNotice() }}</p> }
+    </section>
+  }
+
   @if (busy() === 'load') {
     <app-loading-surface kind="list" label="Loading team definition…" />
   }
@@ -70,7 +108,7 @@
           (selectedChange)="selectFromStructure($event)" (connect)="startConnection($event)" />
         <div class="inspector" #inspector tabindex="-1" role="region" aria-label="Team member inspector">
           @if (adding()) {
-            <app-team-editor-add [scope]="state.scope" [roles]="state.roles" [members]="state.members" [inTeam]="draft.members"
+            <app-team-editor-add [scope]="state.scope" [roles]="state.roles" [members]="availableMembers()" [inTeam]="draft.members"
               (closed)="adding.set(false)" (added)="add($event)" />
           } @else {
             <div class="inspector-actions">

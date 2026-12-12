@@ -2396,6 +2396,11 @@ records the Owner's decisions for PT-14.
   `occurrenceKey` from the saved chain. The last two fields are null on a valid
   chain. If an entry is missing or unreadable its occurrence key may be null.
   Both views are read-only and use the same instance ID as the instance page.
+- **Team member profile (AGT-4969).** The profile header reads
+  `GET .../{instanceId}/profile` on either instance collection for runs and
+  active days, note and decision counts, weekly development, model history,
+  the last context, session costs and name history. Its permission and
+  projection fields are defined in the [profile API contract](../contracts/operator-api.md#read-a-team-member-profile).
 - **Team member decision writes (PT-18).** The existing Owner operation
   `POST /api/workspaces/{id}/team-members/items/{itemId}/decision` records the actor,
   reason and time with the item state. `accepted` still promotes eligible

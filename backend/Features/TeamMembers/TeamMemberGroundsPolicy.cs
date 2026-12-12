@@ -11,13 +11,15 @@ public static class TeamMemberGroundsPolicy
     private const int RecentDecisionCount = 10;
 
     internal static (IReadOnlyList<TeamMemberGroundDecisionV1>? Decisions, int Bytes) DecisionGrounds(
-        IEnumerable<TeamMemberDecisionV1> decisions, int groundsBudget, JsonSerializerOptions json)
+        IEnumerable<TeamMemberDecisionV1> decisions, int groundsBudget, JsonSerializerOptions json,
+        List<string>? omitted = null)
     {
         var rows = decisions.ToArray();
         var ordered = rows.Where(row => TeamMemberItemStates.IsDecidable(row.State))
             .OrderByDescending(row => row.CreatedAtUtc)
             .Concat(rows.Where(row => row.OwnerDecision is not null)
                 .OrderByDescending(row => row.OwnerDecision!.AtUtc).Take(RecentDecisionCount));
+        var omittedBefore = omitted?.Count ?? 0;
         var selected = new List<TeamMemberGroundDecisionV1>();
         // Include the property name, colon, separator and array brackets in the share.
         var budget = (long)groundsBudget * DecisionGroundsPercent / 100;
@@ -27,7 +29,12 @@ public static class TeamMemberGroundsPolicy
             var entry = new TeamMemberGroundDecisionV1(row.Id, row.Kind, row.Title,
                 row.OwnerDecision?.Outcome ?? row.State, row.OwnerDecision?.Reason);
             var cost = JsonSerializer.SerializeToUtf8Bytes(entry, json).Length + (selected.Count == 0 ? 0 : 1);
-            if (bytes + cost > budget) break;
+            if (bytes + cost > budget || omitted?.Count > omittedBefore)
+            {
+                if (omitted is null) break;
+                omitted.Add(row.Id);
+                continue;
+            }
             selected.Add(entry);
             bytes += cost;
         }
@@ -36,8 +43,9 @@ public static class TeamMemberGroundsPolicy
 
     internal static (IReadOnlyList<TeamMemberGroundNoteV1>? Notes, int Bytes) NoteGrounds(
         IEnumerable<TeamMemberNoteView> notes, IReadOnlyList<string> areas, DateOnly today,
-        int groundsBudget, JsonSerializerOptions json)
+        int groundsBudget, JsonSerializerOptions json, List<string>? omitted = null, string? noteProject = null)
     {
+        var omittedBefore = omitted?.Count ?? 0;
         var selected = new List<TeamMemberGroundNoteV1>();
         var budget = (long)groundsBudget / 5;
         var bytes = "\"notes\":[],"u8.Length;
@@ -48,26 +56,32 @@ public static class TeamMemberGroundsPolicy
         {
             var entry = new TeamMemberGroundNoteV1(row.Note, row.Revision);
             var cost = JsonSerializer.SerializeToUtf8Bytes(entry, json).Length + (selected.Count == 0 ? 0 : 1);
-            if (bytes + cost > budget) break;
+            if (bytes + cost > budget || omitted?.Count > omittedBefore)
+            {
+                if (omitted is null) break;
+                omitted.Add($"note:{noteProject}:{row.Note.Id}");
+                continue;
+            }
             selected.Add(entry);
             bytes += cost;
         }
         return selected.Count == 0 ? (null, 0) : (selected, bytes);
     }
 
-    internal static IReadOnlyList<StudioDecisionSource> DecisionSources(TeamMemberGroundsV1 grounds) =>
+    internal static IReadOnlyList<StudioDecisionSource> DecisionSources(TeamMemberGroundsV1 grounds, JsonSerializerOptions? json = null) =>
     [
-        .. grounds.Sources.Select(source => StudioDecisionSource.Capture(
+        .. grounds.Sources.Select(source => StudioDecisionSource.CaptureContext(
             source.DocumentPath is null ? source.Kind : "document", source.Ref, source,
-            project: source.Project, key: source.DocumentPath)),
-        .. (grounds.Decisions ?? []).Select(row => StudioDecisionSource.Capture("decision", row.Id, row)),
-        .. (grounds.Notes ?? []).Select(row => StudioDecisionSource.Capture(
-            "note", $"note:{grounds.NoteProject}:{row.Note.Id}", row.Note, row.Revision, project: grounds.NoteProject,
-            key: TeamMemberNoteView.Key(TeamMemberActivationStore.InstanceKey(grounds.WorkspaceId, grounds.TeamMemberId), row.Note.Id))),
-        .. (grounds.Goals ?? []).Select(row => StudioDecisionSource.Capture("goal", row.Key, row, project: row.Project)),
-        .. (grounds.UnreadEvents ?? []).Select(row => StudioDecisionSource.Capture("event", row.Ref, row)),
-        .. grounds.ManagerItems.Select(row => StudioDecisionSource.Capture("team-member-item", row.Id, row)),
-        .. grounds.TriggerRefs.Select(reference => StudioDecisionSource.Capture("trigger", reference, reference)),
+            project: source.Project, key: source.DocumentPath, json: json)),
+        .. (grounds.Decisions ?? []).Select(row => StudioDecisionSource.CaptureContext("decision", row.Id, row, json: json)),
+        .. (grounds.Notes ?? []).Select(row => StudioDecisionSource.CaptureContext(
+            "note", $"note:{grounds.NoteProject}:{row.Note.Id}", row, row.Revision, project: grounds.NoteProject,
+            key: TeamMemberNoteView.Key(TeamMemberActivationStore.InstanceKey(grounds.WorkspaceId, grounds.TeamMemberId), row.Note.Id),
+            json: json)),
+        .. (grounds.Goals ?? []).Select(row => StudioDecisionSource.CaptureContext("goal", row.Key, row, project: row.Project, json: json)),
+        .. (grounds.UnreadEvents ?? []).Select(row => StudioDecisionSource.CaptureContext("event", row.Ref, row, json: json)),
+        .. grounds.ManagerItems.Select(row => StudioDecisionSource.CaptureContext("team-member-item", row.Id, row, json: json)),
+        .. grounds.TriggerRefs.Select(reference => StudioDecisionSource.CaptureContext("trigger", reference, reference, json: json)),
     ];
 
     internal static TeamMemberGroundsV1 ReceiptEvidence(TeamMemberGroundsV1 grounds, JsonSerializerOptions json)
