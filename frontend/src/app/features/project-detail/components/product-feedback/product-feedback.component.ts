@@ -6,7 +6,7 @@ import { laneName } from '../../../../models/lane-presentation';
 import type { TaskScreenshot } from '../../../screenshots';
 import { TaskService } from '../../../../services/task.service';
 import { OrchestratorPanelStateService } from '../../../orchestrator/state/orchestrator-panel-state.service';
-import { StudioPanelStateService } from '../../../studio-shell/services/studio-panel-state.service';
+import { StudioPanelStateService } from '../../../../core/navigation/studio-panel-state.service';
 
 export function productStatus(task: TaskInfo): { label: string; next: string } {
   switch (task.state) {

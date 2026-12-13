@@ -90,7 +90,11 @@ installation team uses the installation default.
 
 V1 through V3 also accept an object with a `kind` field. V5 names must each
 have 1 to 200 characters and be distinct without regard to case. V3, V4 and V5
-fall back to V2 after their preferred pool is exhausted. Once every V2 name
+fall back to V2 after their preferred pool is exhausted. An invalid value is
+reported by the editor check as the `naming-strategy` error. The team editor
+(AGT-4985) offers the installation default and V1 to V5; choosing the
+installation default removes the field. A changed strategy applies to members
+added afterwards; existing members keep their names. Once every V2 name
 has been used, Studio looks for the first available name with a numeric suffix
 starting at 2. Current and old names of retired members stay reserved. The
 [instance routes](../domains/tasks.md#team-member-catalogue-and-workspace-activation-pt-1)
@@ -138,7 +142,7 @@ as resolution.
 
 | Method and suffix | Request | Successful response |
 |---|---|---|
-| `POST /load` | No body | `scope`, the `owner` display name, `definition`, the active file `version`, and the workspace's `members`, Agent `roles`, decision `operations` and `workspaceMembers` eligible as cross-team escalation targets. An unpublished scope returns an empty schema-1 definition and null version. `members` includes stable IDs, current and previous handles, role revisions, and grantable operations. `roles` includes available activation slots at the requested place. `operations` marks the decisions reserved for the Owner. |
+| `POST /load` | No body | `scope`, the `owner` display name, `definition`, the active file `version`, and the workspace's `members`, Agent `roles`, decision `operations` and `workspaceMembers` eligible as cross-team escalation targets. An unpublished scope returns an empty schema-1 definition and null version. `members` includes stable IDs, current and previous handles, role revisions, and grantable operations. `roles` includes available activation slots at the requested place. `operations` marks the decisions reserved for the Owner. `installationNamingStrategy` is the installation default strategy as `{kind, theme, names, order}`, which the editor shows as the preselected value. |
 | `POST /check` | The draft definition in file format | `issues` from the fixed limits. Every issue has `severity`, `code`, `message` and `memberIds` with the affected instance IDs when available. Resolution warnings also include `memberIds`. A workspace check includes errors in dependent project teams. |
 | `POST /publish` | `definition` plus `baseVersion` copied from the read, including null for a first publication, and optional `reason` | `version` and `issues`. The server checks again and commits under the caller's name through the data repository. An identical active definition returns its existing version, including on retry after an interrupted response. Use the returned `version` as the base for the next edit. |
 | `POST /members/{memberId}/retire` | Stable instance ID and optional body with `reason` | The retired member, with its identity and notes retained. An unknown member in this team returns 404. A retirement that would violate a fixed limit of the team checks returns 422 `change-fixed-limit` ([change impact](change-impact.md)). |

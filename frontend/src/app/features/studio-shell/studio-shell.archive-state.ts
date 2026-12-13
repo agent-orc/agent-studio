@@ -1,5 +1,5 @@
 import type { RegistryProjectSummary, RegistryWorkspaceListItem } from '../../models/task.model';
-import type { StudioTab } from './studio-shell.types';
+import type { StudioTab } from '../../core/navigation/studio-tab';
 import { buildProjectSidebarRows } from './studio-shell.project-rows';
 import type { GroupedJobs } from '../../models/task.model';
 

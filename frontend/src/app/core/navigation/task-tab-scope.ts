@@ -1,4 +1,4 @@
-import type { StudioTab, TaskTab, TaskTabScope } from '../studio-shell.types';
+import type { StudioTab, TaskTab, TaskTabScope } from './studio-tab';
 
 /** Sentinel `projectName` carried by the cross-project ("All projects") board tab. */
 export const ALL_PROJECTS_BOARD_NAME = '__all__';

@@ -1,5 +1,5 @@
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
-import { replaceStudioRouteQuery } from '../../../studio-shell/services/studio-route';
+import { replaceStudioRouteQuery } from '../../../../core/navigation/studio-route';
 import { overviewRouteQuery } from '../../state/document-overview-route';
 
 export const DOCUMENT_FILTER_GROUPS = ['kind', 'area', 'facet', 'owner'] as const;

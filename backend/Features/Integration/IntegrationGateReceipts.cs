@@ -218,6 +218,37 @@ public static class IntegrationGateReceipts
         }
     }
 
+    /// <summary>
+    /// The failed declared stage recorded in one gate receipt's resource
+    /// evidence, or null when the receipt is absent, unreadable, or its red
+    /// step ran no declared stage.
+    /// </summary>
+    internal static FailedGateStage? ReadFailedStage(string jobFolderPath, string? evidenceRef)
+    {
+        if (string.IsNullOrWhiteSpace(evidenceRef)) return null;
+        try
+        {
+            var path = Path.GetFullPath(Path.Combine(jobFolderPath, evidenceRef));
+            var root = Path.GetFullPath(jobFolderPath).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!path.StartsWith(root, StringComparison.Ordinal) || !File.Exists(path)) return null;
+            var body = File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal);
+            var entries = ReadBlock<List<ResourceEvidenceEntry>>(body, "resource-evidence.json");
+            return FailedGateStage.From(entries?.Select(entry => new BuildTestGateProcessEvidence
+            {
+                Command = entry.Command ?? "",
+                Phase = entry.Phase ?? "verification",
+                Stage = entry.Stage,
+            }));
+        }
+        catch (Exception ex)
+        {
+            SilentCatch.Note(ex, "IntegrationGateReceipts: unreadable stage evidence keeps the generic follow-up");
+            return null;
+        }
+    }
+
+    private sealed record ResourceEvidenceEntry(string? Command, string? Phase, GateStageEvidence? Stage);
+
     private static T? ReadBlock<T>(string body, string name) where T : class
     {
         var marker = $"--- {name} ---\n";

@@ -17,6 +17,7 @@ public sealed partial class TaskServerStore
         (CodexCliRelease.Gpt61Terra, "codex", CodexCliRelease.Gpt61MinimumVersion),
         (CodexCliRelease.Gpt62Sol, "codex", CodexCliRelease.Gpt62MinimumVersion),
         (CodexCliRelease.Gpt62Astra, "codex", CodexCliRelease.Gpt62MinimumVersion),
+        (CodexCliRelease.Gpt63Astra, "codex", CodexCliRelease.Gpt63MinimumVersion),
         ("claude-opus-5", "claude", "2.1.281"),
     ];
 

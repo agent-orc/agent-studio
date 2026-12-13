@@ -1,8 +1,8 @@
 import { DestroyRef, computed, effect, inject, signal, untracked, type OutputEmitterRef, type Signal, type WritableSignal } from '@angular/core';
 
 import type { RegistryWorkspaceListItem } from '../../models/task.model';
-import { StudioPanelStateService } from './services/studio-panel-state.service';
-import { StudioTabStateService } from './services/studio-tab-state.service';
+import { StudioPanelStateService } from '../../core/navigation/studio-panel-state.service';
+import { StudioTabStateService } from '../../core/navigation/studio-tab-state.service';
 import { ShellAccessService } from '../../services/shell-access.service';
 import { clearVisibleInterval, setVisibleInterval } from '../../utils/visible-interval';
 import { WorkspaceQuotaBoardState } from '../quota';

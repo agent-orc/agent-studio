@@ -536,6 +536,93 @@ public static class RunnerEndpoints
                 SendContextChat($"task:{projectId}/{taskKey}", req, ctx, scanner, chatService, ct))
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
 
+        // Streamed chat turns (CH-1, decision CH-D1 option A). The POST
+        // accepts a turn with the same admission and envelope validation as
+        // the synchronous POST above and returns 202 before the model
+        // finishes. Step and text events go to the project's TaskHub group as
+        // `orchestratorChatTurnEvent`; the events route replays a turn's
+        // bounded in-memory log after a sequence number, and stop cancels the
+        // turn and kills the CLI process tree. Turns are not kept across a
+        // backend restart, so an earlier turn id answers 404, never running.
+        static IResult StartContextTurn(
+            string rawContextKey, SendOrchestratorChatRequest req, HttpContext ctx,
+            TaskScannerService scanner, OrchestratorChatTurnService turns)
+        {
+            if (req == null || string.IsNullOrWhiteSpace(req.Text))
+                return Results.BadRequest(new { error = "text is required" });
+            if (!OrchestratorContextKey.TryParse(rawContextKey, out var key))
+                return Results.BadRequest(new { error = "Invalid orchestrator context key." });
+            var entry = scanner.GetWatchPaths().FirstOrDefault(e => e.Name == key.ProjectId);
+            if (entry == null) return Results.NotFound(new { error = $"Unknown project '{key.ProjectId}'" });
+            try
+            {
+                var accepted = turns.Start(key.ProjectId!, entry.Path, req, ctx.Items["ClientId"] as string, key);
+                return Results.Accepted(value: new { contextKey = accepted.ContextKey, turnId = accepted.TurnId, status = accepted.Status });
+            }
+            catch (OrchestratorContextEnvelopeException exception)
+            {
+                return Results.BadRequest(new { code = exception.Code, error = exception.Message });
+            }
+        }
+
+        static IResult ReadContextTurnEvents(
+            string rawContextKey, string turnId, long? after, OrchestratorChatTurnService turns)
+        {
+            if (!OrchestratorContextKey.TryParse(rawContextKey, out var key))
+                return Results.BadRequest(new { error = "Invalid orchestrator context key." });
+            var page = turns.Events(key.Value, turnId, after ?? 0);
+            return page is null
+                ? Results.NotFound(new { error = "Unknown chat turn. Turns are not kept across a backend restart." })
+                : Results.Ok(page);
+        }
+
+        static async Task<IResult> StopContextTurn(
+            string rawContextKey, string turnId, OrchestratorChatTurnService turns)
+        {
+            if (!OrchestratorContextKey.TryParse(rawContextKey, out var key))
+                return Results.BadRequest(new { error = "Invalid orchestrator context key." });
+            var stopped = await turns.StopAsync(key.Value, turnId, TimeSpan.FromSeconds(5));
+            return stopped is null
+                ? Results.NotFound(new { error = "Unknown chat turn. Turns are not kept across a backend restart." })
+                : Results.Ok(new { contextKey = stopped.ContextKey, turnId = stopped.TurnId, status = stopped.Status });
+        }
+
+        runnerGroup.MapPost("/project:{projectId}/orchestrator-chat/turns",
+            (string projectId, SendOrchestratorChatRequest req, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns) =>
+                StartContextTurn($"project:{projectId}", req, ctx, scanner, turns))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+        runnerGroup.MapPost("/workbench:{projectId}/{workbenchKey}/orchestrator-chat/turns",
+            (string projectId, string workbenchKey, SendOrchestratorChatRequest req, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns) =>
+                StartContextTurn($"workbench:{projectId}/{workbenchKey}", req, ctx, scanner, turns))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+        runnerGroup.MapPost("/task:{projectId}/{taskKey}/orchestrator-chat/turns",
+            (string projectId, string taskKey, SendOrchestratorChatRequest req, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns) =>
+                StartContextTurn($"task:{projectId}/{taskKey}", req, ctx, scanner, turns))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+
+        runnerGroup.MapGet("/project:{projectId}/orchestrator-chat/turns/{turnId}/events",
+            (string projectId, string turnId, long? after, OrchestratorChatTurnService turns) =>
+                ReadContextTurnEvents($"project:{projectId}", turnId, after, turns));
+        runnerGroup.MapGet("/workbench:{projectId}/{workbenchKey}/orchestrator-chat/turns/{turnId}/events",
+            (string projectId, string workbenchKey, string turnId, long? after, OrchestratorChatTurnService turns) =>
+                ReadContextTurnEvents($"workbench:{projectId}/{workbenchKey}", turnId, after, turns));
+        runnerGroup.MapGet("/task:{projectId}/{taskKey}/orchestrator-chat/turns/{turnId}/events",
+            (string projectId, string taskKey, string turnId, long? after, OrchestratorChatTurnService turns) =>
+                ReadContextTurnEvents($"task:{projectId}/{taskKey}", turnId, after, turns));
+
+        runnerGroup.MapPost("/project:{projectId}/orchestrator-chat/turns/{turnId}/stop",
+            (string projectId, string turnId, OrchestratorChatTurnService turns) =>
+                StopContextTurn($"project:{projectId}", turnId, turns))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+        runnerGroup.MapPost("/workbench:{projectId}/{workbenchKey}/orchestrator-chat/turns/{turnId}/stop",
+            (string projectId, string workbenchKey, string turnId, OrchestratorChatTurnService turns) =>
+                StopContextTurn($"workbench:{projectId}/{workbenchKey}", turnId, turns))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+        runnerGroup.MapPost("/task:{projectId}/{taskKey}/orchestrator-chat/turns/{turnId}/stop",
+            (string projectId, string taskKey, string turnId, OrchestratorChatTurnService turns) =>
+                StopContextTurn($"task:{projectId}/{taskKey}", turnId, turns))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+
         // Image upload + serving for the orchestrator chat composer.
         // Files land under <watchPath>/.orchestrator/chat-attachments/.
         // The frontend uploads each pasted/dropped image first, then sends

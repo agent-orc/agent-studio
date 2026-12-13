@@ -90,7 +90,7 @@ public static class RuntimeAssetContracts
             "Private snapshot matching the approved script digests", "Claimed runbook")]);
 
     public static readonly RuntimeAssetContract ProjectPromptRule = new(PromptRuleFolder + "/*.md", [1], [],
-        [new("Prompt enrichment", RuntimeAssetSource.Checkout, "Planner's configured project repository", "Skip the unreadable rule and record a warning")]);
+        [new("Prompt enrichment", RuntimeAssetSource.Checkout, "Legacy files in the configured project repository until the project's rules migrate to the Studio data repository (AGT-4983)", "Skip the unreadable rule and record a warning")]);
 
     public static readonly RuntimeAssetContract PlatformPromptRule = new(PlatformPromptRulePattern, [1], [],
         [new("Prompt enrichment", RuntimeAssetSource.EmbeddedResource, "Installed Studio assembly", "Reject host startup")]);

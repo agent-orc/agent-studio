@@ -902,7 +902,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>TaskServer:BootstrapRunnerAuthToken</code> | <code>unset</code> | Default | Default | Default | [TaskServerBootstrapOptions.cs](../../task-server/TaskServerBootstrapOptions.cs) |
 | <code>TaskServer:BootstrapRunnerAuthTokenFile</code> | <code>unset</code> | Default | Default | Default | [TaskServerBootstrapOptions.cs](../../task-server/TaskServerBootstrapOptions.cs) |
 | <code>TaskServer:ClaudeCliTargetVersion</code> | <code>2.1.332</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs), [appsettings.json](../../task-server/appsettings.json) |
-| <code>TaskServer:CodexCliTargetVersion</code> | <code>0.172.0</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs), [appsettings.json](../../task-server/appsettings.json) |
+| <code>TaskServer:CodexCliTargetVersion</code> | <code>0.177.4</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs), [appsettings.json](../../task-server/appsettings.json) |
 | <code>TaskServer:ContentInlineLimitBytes</code> | <code>1024 * 1024</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:ContentObjectStorePath</code> | <code>unset</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:DataDirectory</code> | <code>data</code> | Default | Default | Default | [TaskServerBootstrapOptions.cs](../../task-server/TaskServerBootstrapOptions.cs), [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs), [appsettings.json](../../task-server/appsettings.json) |

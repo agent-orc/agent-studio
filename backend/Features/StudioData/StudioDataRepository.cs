@@ -22,6 +22,8 @@ internal interface IStudioDataValidator
 {
     bool Matches(string path);
     bool Immutable => false;
+    /// <summary>The published snapshot keeps the data-repository file version of matching files.</summary>
+    bool Versioned => false;
     string? Error(string path, string content);
     StudioDataValidationError? CandidateError(IReadOnlyDictionary<string, string> previous,
         IReadOnlyDictionary<string, string> candidate) => null;
@@ -34,6 +36,12 @@ internal sealed record StudioDataFile(string? Content, string? CommitSha);
 internal sealed record StudioDataSnapshot(string? CommitSha, IReadOnlyDictionary<string, string> Files)
 {
     internal static readonly StudioDataSnapshot Empty = new(null, new Dictionary<string, string>());
+
+    /// <summary>
+    /// The file version (<see cref="StudioDataRepository.FileVersion"/>) of every file whose
+    /// validator is versioned, computed when the snapshot is published so reads start no Git.
+    /// </summary>
+    internal IReadOnlyDictionary<string, string> Versions { get; init; } = new Dictionary<string, string>();
 }
 
 internal sealed class StudioDataRepository(
@@ -90,13 +98,14 @@ internal sealed class StudioDataRepository(
             var valid = StudioDataGit.Ref(Root, ValidRef);
             var published = Published;
             if (published is null || published.CommitSha != valid)
-                Volatile.Write(ref _published, valid is null ? StudioDataSnapshot.Empty : LoadSnapshot(valid));
+                Volatile.Write(ref _published, valid is null ? StudioDataSnapshot.Empty : WithVersions(LoadSnapshot(valid), published));
             if (head is null || head == valid || head == _rejected) return Published!;
 
             try
             {
                 var snapshot = LoadSnapshot(head);
                 ValidateCandidate(Published!, snapshot);
+                snapshot = WithVersions(snapshot, Published);
                 ChangeRefs($"verify {StudioDataGit.Branch} {head}\n" + StudioDataGit.RefUpdate(ValidRef, head, valid));
                 Volatile.Write(ref _published, snapshot);
                 _rejected = null;
@@ -218,9 +227,13 @@ internal sealed class StudioDataRepository(
                 }
                 var commit = StudioDataGit.Run(Root, expected is null ? ["commit-tree", tree] : ["commit-tree", tree, "-p", expected],
                     message + "\n", author: author).Trim();
+                var versions = new Dictionary<string, string>(snapshot.Versions, StringComparer.Ordinal);
+                foreach (var (path, content) in changes)
+                    if (content is null || !IsVersioned(path)) versions.Remove(path);
+                    else if (snapshot.Files.GetValueOrDefault(path) != content) versions[path] = commit;
                 ChangeRefs(StudioDataGit.RefUpdate(StudioDataGit.Branch, commit, expected)
                     + StudioDataGit.RefUpdate(ValidRef, commit, expected) + localRefUpdates);
-                Volatile.Write(ref _published, next with { CommitSha = commit });
+                Volatile.Write(ref _published, next with { CommitSha = commit, Versions = versions });
                 if (intent is not null && QueuePublication(request, commit))
                 {
                     try { publication.CompleteIntent(intent); }
@@ -386,6 +399,7 @@ internal sealed class StudioDataRepository(
                 ValidateCandidate(StudioDataSnapshot.Empty, snapshot);
             }
             catch (InvalidDataFile) { continue; }
+            snapshot = WithVersions(snapshot, null);
             ChangeRefs($"verify {StudioDataGit.Branch} {head}\n" + StudioDataGit.RefUpdate(ValidRef, sha, null));
             Volatile.Write(ref _published, snapshot);
             return;
@@ -401,6 +415,29 @@ internal sealed class StudioDataRepository(
         foreach (var validator in validators)
             if (validator.CandidateError(previous.Files, candidate.Files) is { } error)
                 throw new InvalidDataFile(error.Path, error.Message);
+    }
+
+    private bool IsVersioned(string path) => validators.Any(validator => validator.Versioned && validator.Matches(path));
+
+    /// <summary>
+    /// Adds the file versions of versioned files. Files that no commit since the previous
+    /// snapshot touched keep their version; the others ask Git for the file's last commit.
+    /// Merge commits list their paths against every parent, so a merge resolution counts as a touch.
+    /// </summary>
+    private StudioDataSnapshot WithVersions(StudioDataSnapshot next, StudioDataSnapshot? previous)
+    {
+        if (next.CommitSha is not { } sha) return next;
+        var paths = next.Files.Keys.Where(IsVersioned).ToArray();
+        if (paths.Length == 0) return next;
+        HashSet<string>? touched = null;
+        if (previous?.CommitSha is { } old && previous.Versions.Count > 0 && (old == sha || Contains(sha, old)))
+            touched = old == sha ? [] : StudioDataGit.Run(Root, ["-c", "core.quotePath=off", "log", "-m", "--format=", "--name-only", "--no-renames", old + ".." + sha])
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
+        var versions = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var path in paths)
+            versions[path] = touched is not null && !touched.Contains(path) && previous!.Versions.TryGetValue(path, out var kept)
+                ? kept : FileVersion(path, sha);
+        return next with { Versions = versions };
     }
 
     private StudioDataSnapshot LoadSnapshot(string sha)

@@ -1,4 +1,4 @@
-import { routeSegmentOf } from '../../../services/url-hash.util';
+import { routeSegmentOf } from '../../../core/navigation/url-hash.util';
 import type { OperatorTier } from './standing-grant.model';
 
 /**

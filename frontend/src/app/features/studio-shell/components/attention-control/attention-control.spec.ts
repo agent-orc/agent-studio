@@ -6,7 +6,7 @@ import { provideRouter } from '@angular/router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { WorkspaceOverlaysService } from '../../../shell';
-import { StudioTabStateService } from '../../services/studio-tab-state.service';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import type { OperatorAttentionItem } from '../../../operator-attention';
 import { NowTickService } from '../../../../services/now-tick.service';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';

@@ -14,7 +14,7 @@ namespace AgentStudio.Runner;
 internal sealed class PromptRuleCatalogue
 {
     internal const int CharacterLimit = 12_000;
-    private const int FileByteLimit = 16_384;
+    internal const int FileByteLimit = 16_384;
     private const string Platform = "platform-default";
     internal const string Project = "project";
     private const string ResourcePrefix = "backend/Policies/prompt-rules/";
@@ -58,13 +58,13 @@ internal sealed class PromptRuleCatalogue
     }
 
     /// <summary>Rules for a task launch, matched by launch CLI and card mode.</summary>
-    internal Selection Select(string cli, string mode, string brief, string repositoryRoot)
+    internal Selection Select(string cli, string mode, string brief, ProjectRuleFiles? project)
     {
         var headings = Markdown.Parse(brief).OfType<HeadingBlock>()
             .Select(heading => string.Concat(heading.Inline!.FindDescendants<LiteralInline>()
                 .Select(literal => literal.Content.ToString())).Trim())
             .ToArray();
-        return Choose(repositoryRoot, headings, "matched-cli-and-mode",
+        return Choose(project, headings, "matched-cli-and-mode",
             rule => Matches(rule.AppliesTo.Cli, cli) && Matches(rule.AppliesTo.Mode, mode));
     }
 
@@ -72,54 +72,64 @@ internal sealed class PromptRuleCatalogue
     /// Rules for a prompt that is not a task launch, such as a team member run or a
     /// one-shot drafter, matched by the author role it declares.
     /// </summary>
-    internal Selection SelectRole(string role, string? repositoryRoot) =>
-        Choose(repositoryRoot ?? "", [], "matched-role",
+    internal Selection SelectRole(string role, ProjectRuleFiles? project) =>
+        Choose(project, [], "matched-role",
             rule => rule.AppliesTo.Role?.Contains(role, StringComparer.Ordinal) == true);
 
     /// <summary>
     /// The text of one platform rule with the project addition, if the project
     /// has a valid one. Returns null for an unknown id.
     /// </summary>
-    internal EffectiveRule? Effective(string id, string? repositoryRoot)
+    internal EffectiveRule? Effective(string id, ProjectRuleFiles? project)
     {
         var platform = _platform.FirstOrDefault(rule => rule.Constraint.Id == id);
         if (platform is null) return null;
         var selection = new Selection();
-        var rule = Merge(platform, ReadProject(repositoryRoot ?? "", selection).Additions);
+        var rule = Merge(platform, ReadProject(project, selection).Additions);
         var constraint = rule.Constraint;
+        var additionPath = project?.Files.FirstOrDefault(file => file.Id == id)?.SourcePath;
         return new(constraint.Id, constraint.Title, constraint.Revision, constraint.Text,
             Hash(StrictUtf8.GetBytes(IntakeRunner.RenderConstraintMarkdown(constraint))),
             platform.Constraint.Revision, rule.Addition?.Version, rule.Addition?.SourcePath,
-            selection.Warnings.Where(warning => warning.SourcePath == AdditionPath(id)).ToList());
+            selection.Warnings.Where(warning => warning.SourcePath == additionPath).ToList())
+        {
+            ProjectFileVersion = rule.Addition?.FileVersion,
+        };
     }
 
-    /// <summary>Repository-owned rules and additions, with their citable paths.</summary>
-    internal IReadOnlyDictionary<string, string> ProjectRules(string repositoryRoot, string cli, string mode,
+    /// <summary>
+    /// Project-owned rules and additions, with their citable paths and file versions. A rule is
+    /// offered only when <paramref name="pathAllowed"/> allows both its path and its legacy path.
+    /// </summary>
+    internal IReadOnlyList<ProjectRuleText> ProjectRules(ProjectRuleFiles? files, string cli, string mode,
         Func<string, bool> pathAllowed)
     {
-        var project = ReadProject(repositoryRoot, new Selection());
+        var project = ReadProject(files, new Selection());
         var reserved = _platform.Select(rule => rule.Constraint.Id).ToHashSet(StringComparer.Ordinal);
         var rules = project.Rules.Where(rule => OmissionReason(rule, reserved,
                 candidate => Matches(candidate.AppliesTo.Cli, cli) && Matches(candidate.AppliesTo.Mode, mode),
                 [], CharacterLimit) is null)
-            .Select(rule => (Path: rule.Constraint.Source, Text: rule.Constraint.Text))
-            .Concat(project.Additions.Values.Select(addition => (Path: addition.SourcePath, addition.Text)));
+            .Select(rule => new ProjectRuleText(rule.Constraint.Source, rule.LegacyPath, rule.Constraint.Text, rule.Constraint.FileVersion))
+            .Concat(project.Additions.Values.Select(addition =>
+                new ProjectRuleText(addition.SourcePath, addition.LegacyPath, addition.Text, addition.FileVersion)));
         var remaining = CharacterLimit;
-        var result = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (path, body) in rules)
+        var result = new List<ProjectRuleText>();
+        foreach (var rule in rules)
         {
-            if (!pathAllowed(path) || path.Length + body.Length > remaining) continue;
-            if (result.TryAdd(path, body)) remaining -= path.Length + body.Length;
+            if (!pathAllowed(rule.Path) || !pathAllowed(rule.LegacyPath) ||
+                rule.Path.Length + rule.Text.Length > remaining || result.Any(kept => kept.Path == rule.Path)) continue;
+            result.Add(rule);
+            remaining -= rule.Path.Length + rule.Text.Length;
         }
         return result;
     }
 
-    private Selection Choose(string repositoryRoot, string[] headings, string matched, Func<Rule, bool> applies)
+    private Selection Choose(ProjectRuleFiles? files, string[] headings, string matched, Func<Rule, bool> applies)
     {
         var result = new Selection();
         var remaining = CharacterLimit;
         var reserved = _platform.Select(rule => rule.Constraint.Id).ToHashSet(StringComparer.Ordinal);
-        var project = ReadProject(repositoryRoot, result);
+        var project = ReadProject(files, result);
 
         foreach (var candidate in _platform.Concat(project.Rules))
         {
@@ -148,16 +158,16 @@ internal sealed class PromptRuleCatalogue
             }
 
             result.Receipts.Add(new(constraint.Id, constraint.Revision, rule.Source, constraint.Source,
-                rule.Hash, reason is null ? "included" : "skipped", reason ?? matched));
+                rule.Hash, reason is null ? "included" : "skipped", reason ?? matched) { FileVersion = constraint.FileVersion });
             if (rule.Addition is { } addition)
                 result.Receipts.Add(new(constraint.Id, addition.Version, Project, addition.SourcePath,
-                    addition.Hash, reason is null ? "included" : "skipped", reason ?? ProjectAddition));
+                    addition.Hash, reason is null ? "included" : "skipped", reason ?? ProjectAddition) { FileVersion = addition.FileVersion });
             if (dropped is not null)
             {
                 result.Warnings.Add(new("rule-character-limit", dropped.SourcePath,
                     "The project addition exceeds the remaining mandatory rule character allowance; the platform default applies alone."));
                 result.Receipts.Add(new(constraint.Id, dropped.Version, Project, dropped.SourcePath,
-                    dropped.Hash, "skipped", "rule-character-limit"));
+                    dropped.Hash, "skipped", "rule-character-limit") { FileVersion = dropped.FileVersion });
             }
         }
 
@@ -198,18 +208,57 @@ internal sealed class PromptRuleCatalogue
         };
     }
 
-    private static string AdditionPath(string id) => $"{RuntimeAssetContracts.PromptRuleFolder}/{id}.md";
-
-    private ProjectFiles ReadProject(string repositoryRoot, Selection result)
+    private ProjectFiles ReadProject(ProjectRuleFiles? files, Selection result)
     {
-        var files = new ProjectFiles();
-        if (string.IsNullOrWhiteSpace(repositoryRoot)) return files;
+        var project = new ProjectFiles();
+        if (files is null) return project;
+        result.Warnings.AddRange(files.Warnings);
+        var extensible = _platform.Where(rule => rule.AcceptsProjectAddition)
+            .Select(rule => rule.Constraint.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var file in files.Files.OrderBy(file => file.Id + ".md", StringComparer.Ordinal))
+        {
+            string? hash = null;
+            try
+            {
+                if (file.Error is { } error) throw new InvalidDataException(error);
+                var bytes = file.Bytes!;
+                if (bytes.Length > FileByteLimit)
+                    throw new InvalidDataException($"A rule file may contain at most {FileByteLimit} bytes.");
+                hash = Hash(bytes);
+                if (extensible.Contains(file.Id))
+                    project.Additions[file.Id] = ParseAddition(file, bytes, hash);
+                else
+                {
+                    var rule = Parse(file.Id, file.SourcePath, Project, bytes, hash);
+                    project.Rules.Add(rule with
+                    {
+                        LegacyPath = file.LegacyPath,
+                        Constraint = rule.Constraint with { FileVersion = file.FileVersion },
+                    });
+                }
+            }
+            catch (Exception ex) when (IsReadError(ex))
+            {
+                const string reason = "invalid-project-rule";
+                result.Warnings.Add(new(reason, file.SourcePath, ex.Message));
+                result.Receipts.Add(new(file.Id, null, Project, file.SourcePath, hash, "skipped", reason) { FileVersion = file.FileVersion });
+            }
+        }
+        return project;
+    }
 
+    /// <summary>
+    /// The legacy rule files of a project checkout, read until the project's rules are
+    /// migrated into the Studio data repository (AGT-4983).
+    /// </summary>
+    internal static ProjectRuleFiles ReadCheckout(string? repositoryRoot)
+    {
+        if (string.IsNullOrWhiteSpace(repositoryRoot)) return ProjectRuleFiles.None;
         var folder = Path.Combine(repositoryRoot, RuntimeAssetContracts.PromptRuleFolder);
         string[] paths;
         try
         {
-            if (!Directory.Exists(folder)) return files;
+            if (!Directory.Exists(folder)) return ProjectRuleFiles.None;
             if (!ProjectStyleGuideService.IsSafeDescendant(repositoryRoot, folder))
                 throw new InvalidDataException("The rule directory must be inside the repository and contain no symbolic links in its path.");
             paths = Directory.GetFiles(folder, "*.md")
@@ -217,42 +266,58 @@ internal sealed class PromptRuleCatalogue
         }
         catch (Exception ex) when (IsReadError(ex))
         {
-            result.Warnings.Add(new("project-rule-directory-unreadable", RuntimeAssetContracts.PromptRuleFolder, ex.Message));
-            return files;
+            return new([], [new("project-rule-directory-unreadable", RuntimeAssetContracts.PromptRuleFolder, ex.Message)]);
         }
 
-        var extensible = _platform.Where(rule => rule.AcceptsProjectAddition)
-            .Select(rule => rule.Constraint.Id).ToHashSet(StringComparer.Ordinal);
+        var files = new List<ProjectRuleFile>();
         foreach (var path in paths)
         {
             var id = Path.GetFileNameWithoutExtension(path);
             var sourcePath = $"{RuntimeAssetContracts.PromptRuleFolder}/{Path.GetFileName(path)}";
-            string? hash = null;
             try
             {
                 if (!ProjectStyleGuideService.IsSafeDescendant(repositoryRoot, path))
                     throw new InvalidDataException("A rule file must be inside the repository and cannot be a symbolic link.");
-                var bytes = ReadProjectBytes(repositoryRoot, Path.GetFileName(path));
-                hash = Hash(bytes);
-                if (extensible.Contains(id))
-                    files.Additions[id] = ParseAddition(id, sourcePath, bytes, hash);
-                else
-                    files.Rules.Add(Parse(id, sourcePath, Project, bytes, hash));
+                files.Add(new(id, sourcePath, sourcePath, ReadProjectBytes(repositoryRoot, Path.GetFileName(path)), null));
             }
             catch (Exception ex) when (IsReadError(ex))
             {
-                const string reason = "invalid-project-rule";
-                result.Warnings.Add(new(reason, sourcePath, ex.Message));
-                result.Receipts.Add(new(id, null, Project, sourcePath, hash, "skipped", reason));
+                files.Add(new(id, sourcePath, sourcePath, null, null, ex.Message));
             }
         }
-        return files;
+        return new(files, []);
     }
 
     private static byte[] ReadProjectBytes(string repositoryRoot, string file)
     {
         using var stream = File.OpenRead(Path.Combine(repositoryRoot, RuntimeAssetContracts.PromptRuleFolder, file));
         return Read(stream);
+    }
+
+    /// <summary>The file error of a project rule as the data repository validates it, or null.</summary>
+    internal static string? DataFileError(string id, string content)
+    {
+        if (!Regex.IsMatch(id, @"\A[a-z0-9]+(?:-[a-z0-9]+)*\z"))
+            return "A rule file name is a lowercase id with hyphens and the .md extension.";
+        return StrictUtf8.GetByteCount(content) > FileByteLimit
+            ? $"A rule file may contain at most {FileByteLimit} bytes." : null;
+    }
+
+    /// <summary>The parse error of a project rule file, as a launch would skip it, or null.</summary>
+    internal string? ProjectFileError(string id, string content)
+    {
+        if (DataFileError(id, content) is { } error) return error;
+        try
+        {
+            var bytes = StrictUtf8.GetBytes(content);
+            if (_platform.Any(rule => rule.AcceptsProjectAddition && rule.Constraint.Id == id))
+                ParseAddition(new ProjectRuleFile(id, id + ".md", id + ".md", bytes, null), bytes, Hash(bytes));
+            else if (_platform.Any(rule => rule.Constraint.Id == id) || IntakeRunner.IsBuiltInConstraintId(id))
+                return "This id is reserved by a platform rule.";
+            else Parse(id, id + ".md", Project, bytes);
+            return null;
+        }
+        catch (Exception ex) when (IsReadError(ex)) { return ex.Message; }
     }
 
     private static byte[] Read(Stream stream)
@@ -282,15 +347,16 @@ internal sealed class PromptRuleCatalogue
         metadata.Version is { } version &&
         Regex.IsMatch(version, @"\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\z");
 
-    private static Addition ParseAddition(string id, string path, byte[] bytes, string hash)
+    private static Addition ParseAddition(ProjectRuleFile file, byte[] bytes, string hash)
     {
+        var id = file.Id;
         var (metadata, body) = Split(bytes);
         if (!ValidIdentity(metadata, id) || metadata!.Heading is not null || metadata.LegacyHeading is not null ||
             metadata.AppliesTo is not null || metadata.ProjectAddition is not null || body.Length == 0)
         {
             throw new InvalidDataException("A project addition to a platform rule expects schemaVersion 1, the platform rule id as filename and id, a MAJOR.MINOR.PATCH version, no heading or selectors, and Markdown instructions.");
         }
-        return new(metadata.Version!, path, hash, body);
+        return new(metadata.Version!, file.SourcePath, file.LegacyPath, hash, body, file.FileVersion);
     }
 
     private static Rule Parse(string id, string path, string source, byte[] bytes, string? hash = null)
@@ -351,8 +417,9 @@ internal sealed class PromptRuleCatalogue
         string Source, string Hash, int RenderedLength, bool AcceptsProjectAddition)
     {
         public Addition? Addition { get; init; }
+        public string LegacyPath { get; init; } = Constraint.Source;
     }
-    private sealed record Addition(string Version, string SourcePath, string Hash, string Text);
+    private sealed record Addition(string Version, string SourcePath, string LegacyPath, string Hash, string Text, string? FileVersion);
 
     private sealed class ProjectFiles
     {
@@ -362,7 +429,13 @@ internal sealed class PromptRuleCatalogue
 
     /// <summary>One platform rule as an author receives it, with the project addition when present.</summary>
     internal sealed record EffectiveRule(string Id, string Heading, string Version, string Markdown, string Hash,
-        string PlatformVersion, string? ProjectVersion, string? ProjectSourcePath, IReadOnlyList<PromptRuleWarning> Warnings);
+        string PlatformVersion, string? ProjectVersion, string? ProjectSourcePath, IReadOnlyList<PromptRuleWarning> Warnings)
+    {
+        public string? ProjectFileVersion { get; init; }
+    }
+
+    /// <summary>One project rule or addition body with its citable path, legacy path and file version.</summary>
+    internal sealed record ProjectRuleText(string Path, string LegacyPath, string Text, string? FileVersion);
 
     internal sealed record Selection
     {
@@ -370,4 +443,17 @@ internal sealed class PromptRuleCatalogue
         public List<PromptRuleReceipt> Receipts { get; } = [];
         public List<PromptRuleWarning> Warnings { get; } = [];
     }
+}
+
+/// <summary>
+/// One project rule file: its id, the path a prompt cites, the legacy checkout path that
+/// scope rules check, the bytes and the data-repository file version (AGT-4983).
+/// </summary>
+internal sealed record ProjectRuleFile(string Id, string SourcePath, string LegacyPath, byte[]? Bytes, string? FileVersion,
+    string? Error = null);
+
+/// <summary>The rule files of one project, with warnings for an unreadable source.</summary>
+internal sealed record ProjectRuleFiles(IReadOnlyList<ProjectRuleFile> Files, IReadOnlyList<PromptRuleWarning> Warnings)
+{
+    internal static readonly ProjectRuleFiles None = new([], []);
 }

@@ -4,7 +4,7 @@ import { PendingButtonDirective } from '@studio/ui/components/async-feedback/ind
 import { laneName } from '../../../../models/lane-presentation';
 import type { TaskInfo } from '../../../../models/task.model';
 import { TaskService } from '../../../../services/task.service';
-import { studioProjectSlug } from '../../../../services/studio-project-slug.util';
+import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
 import { serverErrorMessage } from '../../../../utils/server-error-message';
 import { serverCheckoutReady } from '../../state/triage-actions.model';
 

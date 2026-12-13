@@ -71,7 +71,7 @@ import {
 import { UiPreferencesService } from '../../../shell/state/ui-preferences.service';
 import { PlanStripComponent } from '../../../plan-strip';
 import { OrchestratorTaskPlanStore } from '../../state/orchestrator-task-plan.store';
-import { StudioPanelStateService } from '../../../studio-shell/services/studio-panel-state.service';
+import { StudioPanelStateService } from '../../../../core/navigation/studio-panel-state.service';
 import { ConversationScrollFocusDirective } from '../../../../directives/conversation-scroll-focus.directive';
 
 /**

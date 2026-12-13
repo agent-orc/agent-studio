@@ -298,7 +298,7 @@ this schema.
 | `maxPerHost` | Optional integer from 1 to 64. Limits simultaneous instances of this project and stage across gate workers on the same host. |
 | `measuredFloor`, `peakMarginPercent` | Optional pair. The floor uses the same units as `memory` and ranges from 1 MiB to the startup reservation. The margin is an integer from 0 to 100. A warm reservation uses the greater of the floor and the recorded peak plus the margin, rounded up to a byte and then charged in host lease units. |
 | `measurementGroup` | Optional ID in the same format as `id`. Requires the measurement pair. Compatible stages sharing the group share peak evidence, including suite and shard invocations. |
-| `timeoutSeconds` | Optional integer from 1 to 43,200. Limits execution within the remaining gate-run budget, which also includes time waiting for admission. |
+| `timeoutSeconds` | Optional integer from 1 to 43,200. Limits execution within the remaining gate-run budget, which also includes time waiting for admission. Remote review carries the value into the stage's review command, clamped to its 7,200-second ceiling; commands without a declaration, and preparation, keep 7,200 seconds. |
 | `environment` | Optional indented mapping of non-secret scalar strings. Names have 1 to 64 ASCII letters, digits or underscores and start with a letter or underscore. Names are unique regardless of case, and values are at most 4,096 characters with no control characters. Credential names, executor-owned variables and loader injection variables are reserved. |
 
 A valid repository definition takes precedence over the central build

@@ -72,6 +72,8 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
             issues.Add(ValidationError("schema-version", "The team definition schemaVersion must be 1."));
         if (team.WeeklyBudgetUsd is < 0)
             issues.Add(ValidationError("weekly-budget", "The weekly team budget must be zero or greater."));
+        try { TeamMemberNamingStrategy.Parse(team.NamingStrategy); }
+        catch (JsonException error) { issues.Add(ValidationError("naming-strategy", error.Message)); }
         var members = new HashSet<string>(StringComparer.Ordinal);
         foreach (var member in team.Members)
         {

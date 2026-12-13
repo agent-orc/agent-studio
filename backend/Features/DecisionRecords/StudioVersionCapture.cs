@@ -138,8 +138,8 @@ public sealed class StudioVersionCapture(IServiceProvider services)
     }
 
     /// <summary>
-    /// The fact producer: records the current version of every team and owner preference file
-    /// of a published data snapshot, so "today" on the decision page reads stored facts.
+    /// The fact producer: records the current version of every team, owner preference, goal and
+    /// rule file of a published data snapshot, so "today" on the decision page reads stored facts.
     /// </summary>
     internal void KeepDataSnapshot()
     {
@@ -148,6 +148,11 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         {
             ["workspaces", var workspace, "members", var instance, "owner-preferences.md"] =>
                 (StudioVersionKinds.OwnerPreference, workspace + ":" + instance, path),
+            // AGT-4983: goals and rules for agents are data repository files; a rule's id is its path.
+            ["workspaces", _, "projects", var project, "goals", _] when StudioProjectDataPaths.GoalKey(path) is { } key =>
+                (StudioVersionKinds.Goal, project + ":" + key, path),
+            ["workspaces", _, "projects", _, "rules", _] when StudioProjectDataPaths.RuleId(path) is not null =>
+                (StudioVersionKinds.Rule, path, path),
             _ when TeamScope.FromPath(path) is { } scope && path.EndsWith("/team.json", StringComparison.Ordinal) =>
                 (StudioVersionKinds.Team, StudioVersionIdentity.TeamId(scope), path),
             _ => default,

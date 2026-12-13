@@ -185,6 +185,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | PeoplePartnerWorker | !PD | report | Scans workspace and project teams for coverage gaps on the People partner rhythm and marks interrupted trial reservations on startup. |
 | OrganisationWorker | !PD | report | Hourly; writes the monthly Organisation department assessment of each team that includes one into the team archive and as its department report (AGT-4965). Model-free. |
 | TeamMemberNotesWorker | !PD | apply-recover | Consolidates project team member notes and flushes the daily Git batch through the managed repository writer. |
+| StudioProjectDataWorker | !PD | apply-recover | Copies each project's legacy goals and rules into the Studio data repository with an immutable receipt and removes the copied files through the managed repository writer (AGT-4983). |
 | GateEnvironmentRetryHostedService | !PD | decide, operator | AI Operator decider `gate-environment-retry` (`GateEnvironmentRetryPolicy`). Effect: `GateEnvironmentRetryService` replays or parks. The operator's Retry integration intent is validated, not decided. |
 | OperatorSweepHostedService | !PD | decide, switched | `OperatorSweep` profile (`OperatorSweepPolicy`). Effect: `MonolithOrchestrationApplier` with `OperatorSweepActions`. |
 | WatcherHostedService | !PD, off by default | report | Authority host (drafts proposals, no lane move) |

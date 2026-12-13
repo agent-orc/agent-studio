@@ -144,6 +144,14 @@ public sealed record CliOneShotRequest(
     /// must never receive task-server observability files.
     /// </summary>
     public string? WatchPath { get; init; }
+
+    /// <summary>
+    /// Called with every complete stdout line while the CLI runs, before the
+    /// process exits. Streamed chat turns use it to publish step events; the
+    /// result still parses the whole output. Implementations that cannot
+    /// stream ignore it. The callback must not block or throw.
+    /// </summary>
+    public Action<string>? OutputLineObserver { get; init; }
 }
 
 /// <summary>

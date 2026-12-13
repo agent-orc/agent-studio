@@ -260,9 +260,10 @@ completions from the replaced runner as separate calls attributed to the same
 job; duplicate reports do not add spend. A refused job stays `cap-exhausted`. Each call carries an
 envelope of at most 8,000 input and 1,000 output tokens. The runner refuses a
 prompt whose conservative estimate with framing margin exceeds it before
-spawning. It passes the output cap to the CLI (`CLAUDE_CODE_MAX_OUTPUT_TOKENS`,
-Codex `model_max_output_tokens`) and the total context window to Codex as
-`model_context_window`. The
+spawning. It passes the output cap to Claude Code as
+`CLAUDE_CODE_MAX_OUTPUT_TOKENS` and the total context window to Codex as
+`model_context_window`. Codex has no output-cap override: codex-cli 0.175 and
+later refuse to start on `-c model_max_output_tokens`. The
 store rejects a completion whose measured usage broke the envelope. It keeps
 the usage and price but does not accept the answer, so the receipt records
 `ask(reason=decision-unavailable)`. Receipts are immutable: the store checks the grounds

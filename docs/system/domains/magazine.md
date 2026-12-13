@@ -249,7 +249,7 @@ Issue stories, Feed notices and decision receipts can pass their
 `{ scope, slug, revision }` reference to `magazineHref`. Omit the revision
 for a link that always opens the latest version. The reader checks access
 through the existing Magazine API on every open, including reloads and browser
-history traversal. [Studio route formatter](../../../frontend/src/app/features/studio-shell/services/studio-route.ts)
+history traversal. [Studio route formatter](../../../frontend/src/app/core/navigation/studio-route.ts)
 
 ## Owner notifications
 

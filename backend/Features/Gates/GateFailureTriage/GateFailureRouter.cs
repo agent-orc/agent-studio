@@ -341,7 +341,8 @@ public sealed class GateFailureRouter
             status.IntegrationBranch ?? "develop",
             step?.StepId ?? IntegrationGateJournal.PreDevelopBuildGateStep,
             triage,
-            step?.EvidenceRef);
+            step?.EvidenceRef,
+            IntegrationGateReceipts.ReadFailedStage(card.FolderPath, step?.EvidenceRef));
         try
         {
             if (_fixRoundStarter is not null)
@@ -448,7 +449,8 @@ public static class GateFailureFixRoundPrompt
         string integrationBranch,
         string stage,
         GateFailureTriage triage,
-        string? evidenceRef)
+        string? evidenceRef,
+        FailedGateStage? failedStage = null)
         => IntegrationContinuationPrompt.Build(
             taskKey,
             deliveryRef,
@@ -458,5 +460,6 @@ public static class GateFailureFixRoundPrompt
             triage.ReasonLine.TrimEnd('.'),
             gateEvidence: triage.Kind == GateProductKinds.Definition
                 ? null : "failing items: " + string.Join("; ", triage.FailingItems),
-            evidenceRef: evidenceRef);
+            evidenceRef: evidenceRef,
+            failedStage: failedStage);
 }

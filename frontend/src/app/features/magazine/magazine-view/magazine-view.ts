@@ -17,9 +17,9 @@ import { DossierCatalogueService } from '../../../services/dossier-catalogue.ser
 import { DossierReferenceNavigationService } from '../../../services/dossier-reference-navigation.service';
 import { resolveDossierReference } from '../../../services/dossier-reference.util';
 import { withProjectHubRoute } from '../../project-detail/route';
-import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
-import { magazineHref, teamHref } from '../../studio-shell/services/studio-route';
-import type { IssueLocation, MagazineLocation } from '../../studio-shell/studio-shell.types';
+import { StudioTabStateService } from '../../../core/navigation/studio-tab-state.service';
+import { magazineHref, teamHref } from '../../../core/navigation/studio-route';
+import type { IssueLocation, MagazineLocation } from '../../../core/navigation/studio-tab';
 import { WeeklyIssueViewComponent } from '../../team-member-team/weekly-issue-view/weekly-issue-view';
 import { BatchPanelComponent } from '../../batch-gate/batch-panel/batch-panel';
 

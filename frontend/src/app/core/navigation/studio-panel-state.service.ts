@@ -1,6 +1,14 @@
 import { Injectable, signal } from '@angular/core';
-import type { StudioPanelKind } from '../studio-shell.types';
-import type { StudioActivityMarkerOwner } from '../components/studio-activity-bar/studio-activity-bar.active-key';
+
+/** Sidebar panel kinds reachable from the ActivityBar. */
+export type StudioPanelKind = 'explorer' | 'filters' | 'cli' | 'activity' | 'settings' | 'chats';
+
+/**
+ * Which surface was activated last: a sidebar panel or an editor tab. The
+ * ActivityBar presentation reads it to place its single active marker
+ * (AGT-3351); the posture itself carries no presentation types.
+ */
+export type StudioActivityMarkerOwner = 'panel' | 'editor';
 
 const PANEL_STATE_STORAGE_KEY = 'atp.studio.panelState.v1';
 const STUDIO_PANEL_KINDS = new Set<StudioPanelKind>([

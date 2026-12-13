@@ -10,6 +10,8 @@ namespace AgentStudio.Tasks;
 /// discards no work. A card whose delivery is not in the integration branch
 /// stays with the Owner: the move is refused, and the request is recorded on
 /// the card so the Owner confirms it there. People keep the existing path.
+/// AGT-5016 (Owner decision 13.12.2026): a team member's occurrence session
+/// archives by the same rule; overrides and acceptance stay with the Owner.
 /// </summary>
 public static class OperatorArchivePolicy
 {
@@ -18,14 +20,36 @@ public static class OperatorArchivePolicy
     public const int MaxReasonLength = 500;
 
     /// <summary>
-    /// The plain archive of an operator principal: an API token or an operator
-    /// agent session. Overrides, recut archives, people and other service
-    /// accounts keep their own rules.
+    /// The plain archive of an operator principal: an API token, an operator
+    /// agent session, or a team member's occurrence session (AGT-5016), which
+    /// carries an operator actor too. Overrides, recut archives, people and
+    /// other service accounts keep their own rules.
     /// </summary>
     public static bool Applies(HttpContext context, MoveJobRequest request)
         => request.TargetState == TaskStates.Archive && !request.ArchiveOverride && request.DispatchRecutId is null
            && context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is ServiceAccountPrincipal account
            && (account.Operator is not null || account.Origin == ServiceAccountOrigins.ApiToken);
+
+    /// <summary>
+    /// A team member's occurrence session. It carries an operator actor (the
+    /// team member and its session) but keeps the standing-grant
+    /// path of the operator policy, so the access middleware admits its
+    /// <c>card.archive</c> through <see cref="AdmitsTeamMemberArchive"/>.
+    /// </summary>
+    public static bool IsTeamMember(ServiceAccountPrincipal account)
+        => account.Origin == ServiceAccountOrigins.TeamMember && account.Operator is not null;
+
+    /// <summary>
+    /// AGT-5016: a team member needs no standing grant for <c>card.archive</c>
+    /// while the Owner keeps that operation at level <c>free</c>, as an
+    /// operator token or session does (AGT-4747). The move handler then applies
+    /// the reason rule and the delivery refusal of <see cref="Refusal"/>. At a
+    /// raised level the team member keeps its grant path, which holds no
+    /// archive, so the request is refused.
+    /// </summary>
+    public static bool AdmitsTeamMemberArchive(ServiceAccountPrincipal account, string? operationId, string? level)
+        => IsTeamMember(account) && operationId == OperatorOperationIds.CardArchive
+           && level == OperatorConfirmationLevels.Free;
 
     public static bool IsUsableReason(string? reason)
         => reason?.Trim() is { } text && CompletionContractPolicy.IsUsableReason(text)

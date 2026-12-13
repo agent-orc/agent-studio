@@ -31,6 +31,10 @@
     }
   </header>
   @if (publishPreview(); as request) {
+    @if (namingChanged()) {
+      <p class="editor-preview-note" role="note" data-testid="team-naming-preview">
+        Naming strategy: applies to members added from now on, existing names stay.</p>
+    }
     <app-change-preview class="editor-preview" [request]="request" confirmLabel="Publish version"
       [busy]="busy() === 'publish'" (confirmed)="publish($event)" (cancelled)="publishPreview.set(null)" />
   }
@@ -41,6 +45,8 @@
         <input type="number" min="0" step="any" [value]="definition()?.weeklyBudgetUsd ?? ''"
           [disabled]="!!busy() || adding()" (change)="setWeeklyBudget($any($event.target).valueAsNumber)" />
       </label>
+      <app-team-editor-naming [value]="definition()?.namingStrategy" [installation]="loaded()?.installationNamingStrategy"
+        [disabled]="!!busy() || adding()" (changed)="setNamingStrategy($event)" />
       <div class="editor-actions">
         <button type="button" class="btn" [disabled]="!!busy() || adding() || !!connection()" (click)="showTemplates('save')">Save as template</button>
         <button type="button" class="btn" [appPendingButton]="busy() === 'templates'" [disabled]="!!busy() || adding() || !!connection()"

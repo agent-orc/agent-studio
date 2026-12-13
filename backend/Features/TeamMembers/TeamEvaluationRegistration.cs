@@ -16,6 +16,6 @@ internal static class TeamEvaluationRegistration
         registrations.AddSingleton<TeamEvaluationService>();
         registrations.AddSingleton<OrganisationDepartment>();
         if (!publicDemoExecutionProfile)
-            registrationOrder.Add(1437, () => registrations.AddHostedService<OrganisationWorker>());
+            registrationOrder.Add(1438, () => registrations.AddHostedService<OrganisationWorker>());
     }
 }

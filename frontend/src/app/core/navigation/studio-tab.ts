@@ -1,7 +1,9 @@
-import type { GraphOptions } from '../focus-graph/focus-graph.model';
+import type { GraphOptions } from './graph-route-options';
 
 /**
- * Studio-Shell tab + activity-panel taxonomy (Agent Software Studio redesign).
+ * Studio editor tab taxonomy (Agent Software Studio redesign). Navigation
+ * owns it since frontend layering F02 so routing and persisted tab state work
+ * without mounting either shell.
  *
  * The new shell is a VS-Code-inspired editor surface: a left ActivityBar
  * swaps the Sidebar panel, the main pane shows tabs that map to one of
@@ -13,15 +15,12 @@ import type { GraphOptions } from '../focus-graph/focus-graph.model';
 /** Discrete tab kinds the editor area can host. */
 export type StudioTabKind = 'board' | 'feed' | 'decision-desk' | 'decision-record' | 'task' | 'hub' | 'magazine' | 'workbenches' | 'graph' | 'workbench' | 'diff' | 'activity' | 'url-preview' | 'workspace-settings' | 'deployment-dashboard' | 'structure' | 'team' | 'welcome';
 
-/** Sidebar panel kinds reachable from the ActivityBar. */
-export type StudioPanelKind = 'explorer' | 'filters' | 'cli' | 'activity' | 'settings' | 'chats';
-
 /** Board tab - one per project; key `board:<projectName>` or `board:__all__`. */
 export interface BoardTab { kind: 'board'; projectName: string; }
 
 /** Workspace-wide orchestrator Feed; singleton key `feed`. */
-export interface FeedTab { kind: 'feed'; }
-export interface DecisionDeskTab { kind: 'decision-desk' }
+interface FeedTab { kind: 'feed'; }
+interface DecisionDeskTab { kind: 'decision-desk' }
 export interface DecisionRecordTab { kind: 'decision-record'; id: string; }
 
 export interface IssueLocation { workspaceId: string; issueId: string }
@@ -91,7 +90,7 @@ export interface DocumentTabHistory {
  * section in place. Wiki targets are first-class internal destinations, keyed
  * by project plus exact page or folder path.
  */
-export interface HubTab {
+interface HubTab {
   kind: 'hub';
   projectName: string;
   section?: string;
@@ -109,10 +108,10 @@ export interface HubTab {
 /** Shared overview, workspace-wide or filtered to one project. */
 interface GraphTab { kind: 'graph'; projectName: string | null; options: GraphOptions; }
 
-export interface WorkbenchesTab { kind: 'workbenches'; projectName: string | null; }
+interface WorkbenchesTab { kind: 'workbenches'; projectName: string | null; }
 
 /** Isolated read-only Dossier viewer, one tab per project + Dossier id. */
-export interface WorkbenchTab {
+interface WorkbenchTab {
   kind: 'workbench';
   projectName: string;
   /** Immutable registry id used by the canonical Project Hub URL. */
@@ -132,10 +131,10 @@ export interface WikiTabNavigationRequest {
 }
 
 /** Full-screen diff tab; key `diff:<commitSha>`. */
-export interface DiffTab { kind: 'diff'; commitSha: string; }
+interface DiffTab { kind: 'diff'; commitSha: string; }
 
 /** Full-screen activity tab; key `activity:<taskKey>`. */
-export interface ActivityTab { kind: 'activity'; taskKey: string; }
+interface ActivityTab { kind: 'activity'; taskKey: string; }
 
 /**
  * Embedded Project-URL preview tab (AGT-2067) — one per configured URL;
@@ -143,14 +142,14 @@ export interface ActivityTab { kind: 'activity'; taskKey: string; }
  * sandboxed iframe (split-view beside the Orchestrator side sheet) instead
  * of jumping to an external browser tab.
  */
-export interface UrlPreviewTab { kind: 'url-preview'; projectName: string; urlId: string; }
+interface UrlPreviewTab { kind: 'url-preview'; projectName: string; urlId: string; }
 
 /** Workspace settings tab — global settings surface opened from the ActivityBar gear. */
-export interface WorkspaceSettingsTab { kind: 'workspace-settings'; }
+interface WorkspaceSettingsTab { kind: 'workspace-settings'; }
 
 /** Workspace deployment matrix, independent of the selected project. */
-export interface DeploymentDashboardTab { kind: 'deployment-dashboard'; }
-export interface StructureTab { kind: 'structure'; projectName?: string; }
+interface DeploymentDashboardTab { kind: 'deployment-dashboard'; }
+interface StructureTab { kind: 'structure'; projectName?: string; }
 export interface TeamTab {
   kind: 'team';
   teamMemberId: string | null;
@@ -160,25 +159,8 @@ export interface TeamTab {
   reportId?: string;
 }
 
-export function teamTabLabel(tab: TeamTab, projects: readonly { id: string; displayName: string }[]): string {
-  const id = tab.teamMemberId;
-  if (!id) return 'Team';
-  if (id === 'departments') return 'Departments';
-  if (id === 'magazine') return 'Magazine';
-  if (id === 'catalog') return 'Team catalog';
-  if (id === 'editor') return 'Workspace team editor';
-  if (id === 'evaluation') return 'Workspace team evaluation';
-  if (id.startsWith('editor:') || id.startsWith('goals:') || id.startsWith('evaluation:')) {
-    const [page, project] = id.split(':', 2);
-    const name = projects.find(row => row.id === project)?.displayName ?? project;
-    const title = page === 'editor' ? 'Team editor' : page === 'evaluation' ? 'Team evaluation' : 'Goals';
-    return `${title} · ${name}`;
-  }
-  return 'Team member · ' + id;
-}
-
 /** Welcome screen — no real tab, no key. */
-export interface WelcomeTab { kind: 'welcome'; }
+interface WelcomeTab { kind: 'welcome'; }
 
 export type StudioTab = BoardTab | FeedTab | DecisionDeskTab | DecisionRecordTab | MagazineTab | TaskTab | HubTab | WorkbenchesTab | GraphTab | WorkbenchTab | DiffTab | ActivityTab | UrlPreviewTab | WorkspaceSettingsTab | DeploymentDashboardTab | StructureTab | TeamTab | WelcomeTab;
 

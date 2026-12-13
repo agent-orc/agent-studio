@@ -526,6 +526,36 @@ public sealed class VerifyCommandPlannerTests : IDisposable
             command => Assert.Equal(ReviewBaselineModes.TestFailures, command.BaselineMode));
     }
 
+    /// <summary>
+    /// AGT-4989: a fallback review command carries the timeout its execution
+    /// stage declares, keeps 7200 s without a declaration, and is clamped to the
+    /// 7200 s ceiling the review library and the runner enforce.
+    /// </summary>
+    [Fact]
+    public void RemoteReviewFallbackPlan_CarriesDeclaredStageTimeoutsWithinTheCeiling()
+    {
+        var profile = new BuildProfile
+        {
+            InstallCmd = "npm ci",
+            BuildCmds = ["npm run build"],
+            TestCmds = ["npm run test:unit", "npm run test:e2e"],
+            Stages =
+            [
+                new("build", ProjectStageKind.Build, "npm run build", TimeoutSeconds: 900),
+                new("unit", ProjectStageKind.Test, "npm run test:unit", TimeoutSeconds: 9000),
+            ],
+        };
+
+        var plan = V1ReviewPlaneEndpoints.FallbackPlan(_root, profile, "refs/heads/main");
+
+        int Timeout(string command) => Assert.Single(plan.Commands,
+            candidate => candidate.Arguments.Contains(command)).TimeoutSeconds;
+        Assert.Equal(900, Timeout("npm run build"));
+        Assert.Equal(V1ReviewPlaneEndpoints.ReviewCommandTimeoutCeilingSeconds, Timeout("npm run test:unit"));
+        Assert.Equal(7200, Timeout("npm run test:e2e"));
+        Assert.Equal(7200, Assert.Single(plan.Preparation!).TimeoutSeconds);
+    }
+
     [Fact]
     public void RemoteReviewFallbackPlan_CarriesMixedBuildProfilePreparationLockfilesAndPreserveGlobs()
     {

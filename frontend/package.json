@@ -48,6 +48,7 @@
     "tools-contract": "node ../tools/studio-op/tools-contract.mjs",
     "lint:studio-op": "npm run tools-contract",
     "lint:structure": "node scripts/lint/run.mjs structure",
+    "lint:import-graph:update": "node scripts/check-import-graph.mjs --update-baseline",
     "audit:components": "node scripts/audit-components.mjs --md",
     "audit:orphan-css": "node scripts/find-orphan-css-classes.mjs",
     "ui:inventory": "node scripts/style-inventory.mjs",

@@ -1,4 +1,7 @@
+using AgentStudio.Bus;
 using AgentStudio.Clients;
+using AgentStudio.Integration;
+using AgentStudio.StudioData;
 using AgentStudio.Registry;
 using AgentStudio.RunnerProtocol;
 using AgentStudio.Shared;
@@ -35,6 +38,7 @@ public sealed class GoalServiceTests : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(_root, true); } catch { /* best-effort */ }
+        try { Directory.Delete(_root + "-outbox", true); } catch { /* best-effort */ }
     }
 
     [Fact]
@@ -80,7 +84,9 @@ public sealed class GoalServiceTests : IDisposable
         var key = created.Goal!.Key;
         Assert.Equal($"{shortCode}-G1", key);
         Assert.Equal("proposed", created.Goal.State);
-        Assert.True(File.Exists(Path.Combine(_root, "docs", "goals", key + ".json")));
+        // AGT-4983: the goal is a data repository file; nothing is written into the project.
+        Assert.NotNull(DataFile(key));
+        Assert.False(Directory.Exists(Path.Combine(_root, "docs", "goals")));
 
         var active = goals.Move("Project", key, new MoveGoalRequest { To = "active", Reason = "Work started.", ExpectedRevision = created.Goal.Revision });
         Assert.True(active.Success, active.Error);
@@ -144,13 +150,12 @@ public sealed class GoalServiceTests : IDisposable
         var created = goals.Create("Project", new CreateGoalRequest { Type = "outcome", Title = "Original", Owner = "product-manager" });
         var key = created.Goal!.Key;
         Assert.True(goals.Set("Project", key, new SetGoalFieldsRequest { Title = "First edit" }).Success);
-        var path = Path.Combine(_root, "docs", "goals", key + ".json");
-        var before = File.ReadAllText(path);
+        var before = DataFile(key);
 
         var stale = goals.Set("Project", key, new SetGoalFieldsRequest { Title = "Lost edit", ExpectedRevision = created.Goal.Revision });
 
         Assert.Equal("stale-revision", stale.ErrorCode);
-        Assert.Equal(before, File.ReadAllText(path));
+        Assert.Equal(before, DataFile(key));
     }
 
     [Fact]
@@ -218,20 +223,42 @@ public sealed class GoalServiceTests : IDisposable
     }
 
     [Fact]
-    public void A_hand_edited_goal_file_with_a_wrong_field_type_is_listed_as_invalid_and_refuses_writes()
+    public void A_legacy_goal_file_with_a_wrong_field_type_is_listed_as_invalid_and_refuses_writes()
     {
-        var (goals, _, _) = Services();
-        var key = CreateGuardrail(goals, rank: 1);
-        var path = Path.Combine(_root, "docs", "goals", key + ".json");
-        var goal = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
-        goal["hardLimit"] = "yes";
-        File.WriteAllText(path, goal.ToJsonString());
+        var (goals, _, shortCode) = Services();
+        var key = $"{shortCode}-G1";
+        var directory = Directory.CreateDirectory(Path.Combine(_root, "docs", "goals"));
+        File.WriteAllText(Path.Combine(directory.FullName, key + ".json"),
+            $$"""{"schemaVersion":1,"key":"{{key}}","type":"outcome","title":"T","state":"proposed","owner":"product-manager","hardLimit":"yes"}""");
 
         var list = goals.List("Project")!;
 
         Assert.Empty(list.Items);
         Assert.Contains("hardLimit", Assert.Single(list.Invalid).Error);
         Assert.Equal("not-found", goals.SetGovernance("Project", key, new SetGoalGovernanceRequest { HardLimit = true, Reason = "Fix." }).ErrorCode);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void A_hand_edit_with_a_wrong_field_type_is_rejected_by_the_data_repository_and_the_last_valid_goal_stays()
+    {
+        var (goals, _, _) = Services();
+        var key = CreateGuardrail(goals, rank: 1);
+        var valid = goals.Get("Project", key)!;
+        var goal = JsonNode.Parse(DataFile(key)!)!.AsObject();
+        goal["hardLimit"] = "yes";
+        var checkout = Path.Combine(_root, "hand-edit");
+        Git(_root, $"clone -q -- \"{_data!.Root}\" \"{checkout}\"");
+        File.WriteAllText(Path.Combine(checkout, DataPath(key)), goal.ToJsonString());
+        Git(checkout, "-c user.name=Owner -c user.email=owner@example.test commit -qam hand-edit");
+        Git(checkout, "push -q origin main");
+
+        var list = goals.List("Project")!;
+
+        Assert.Equal(valid.Revision, Assert.Single(list.Items).Revision);
+        Assert.Empty(list.Invalid);
+        var item = Assert.Single(_feed.Query(_root, null, new()), message => message.Topic == "studio_data_repository_invalid");
+        Assert.Contains("hardLimit", item.Body);
     }
 
     [Fact]
@@ -480,19 +507,52 @@ public sealed class GoalServiceTests : IDisposable
 
     private (ProjectRegistry Registry, WorkbenchCatalogueService Catalogue, TaskScannerService Scanner, GitService Git) Core()
     {
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["TaskRepository"] = _root,
-            ["WatchPaths:0:Name"] = "Project",
-            ["WatchPaths:0:RootPath"] = _root,
-            ["WatchPaths:0:Path"] = Path.Combine(_root, ".orchestrator", "jobs"),
-        }).Build();
+        var config = Config();
         var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
         var registry = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
         registry.EnsureProjectForStorage(Path.Combine(_root, ".orchestrator", "jobs"), "Project", DefaultWorkspace.Id);
         var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
         return (registry, new WorkbenchCatalogueService(scanner, registry, git, configuration: config), scanner, git);
+    }
+
+    private IConfiguration Config() => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+    {
+        ["TaskRepository"] = _root,
+        ["WatchPaths:0:Name"] = "Project",
+        ["WatchPaths:0:RootPath"] = _root,
+        ["WatchPaths:0:Path"] = Path.Combine(_root, ".orchestrator", "jobs"),
+        ["WorkspaceArtifacts:PushOutboxPath"] = _root + "-outbox",
+    }).Build();
+
+    private readonly AgentMessageBusStore _feed = new();
+    private StudioDataRepository? _data;
+
+    /// <summary>AGT-4983: the installation data repository that holds the goal files.</summary>
+    private StudioProjectData ProjectData(ProjectRegistry registry, TaskScannerService scanner, GitService git)
+    {
+        var config = Config();
+        _data = new StudioDataRepository(config,
+            [new GoalDataValidator(), new RuleDataValidator(), new GoalsAndRulesMigrationValidator()],
+            new WorkspaceArtifactPushQueue(config),
+            new AgentMessageBusBridge(_feed, config, NullLogger<AgentMessageBusBridge>.Instance), registry, scanner,
+            NullLogger<StudioDataRepository>.Instance);
+        return new StudioProjectData(_data, registry, scanner, git, new ManagedRepositoryMutationService(git),
+            NullLogger<StudioProjectData>.Instance);
+    }
+
+    private string DataPath(string key)
+    {
+        var project = new ProjectRegistry(Config(), NullLogger<ProjectRegistry>.Instance).FindByIdOrDisplayName("Project")!;
+        return StudioProjectDataPaths.Goal(project.WorkspaceId, project.Id, key);
+    }
+
+    private string? DataFile(string key) => _data!.Read(DataPath(key)).Content;
+
+    private static void Git(string root, string arguments)
+    {
+        var (_, error, code) = WorktreeRepositorySeed.RunGit(root, arguments);
+        Assert.True(code == 0, error);
     }
 
     private (ProjectRegistry, WorkbenchCatalogueService) Catalogue()
@@ -545,8 +605,8 @@ public sealed class GoalServiceTests : IDisposable
     {
         var (registry, catalogue, scanner, git) = Core();
         var docs = new ProjectDocsService(scanner, registry, NullLogger<ProjectDocsService>.Instance, git, catalogue);
-        var goals = new GoalService(scanner, registry, git, docs, new TeamMemberCatalogue(), clock ?? new FakeTimeProvider(Now), reports: reports,
-            versions: versions?.Invoke(registry));
+        var goals = new GoalService(scanner, registry, docs, new TeamMemberCatalogue(), ProjectData(registry, scanner, git),
+            clock ?? new FakeTimeProvider(Now), reports: reports, versions: versions?.Invoke(registry));
         var shortCode = registry.FindByIdOrDisplayName("Project")!.ShortCode;
         return (goals, new WorkbenchGoalService(catalogue, goals, git), shortCode, docs);
     }
