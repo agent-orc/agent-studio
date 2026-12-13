@@ -472,7 +472,6 @@ fixed-date backend.Tests/WikiPublicationPolicyTests.cs
 fixed-date backend.Tests/WikiPulseTests.cs
 fixed-date backend.Tests/WikiTaskCrossReferenceServiceTests.cs
 fixed-date backend.Tests/WithheldCommitCandidatePolicyTests.cs
-fixed-date backend.Tests/WorkbenchCatalogueTests.cs
 fixed-date backend.Tests/WorkbenchDecisionServiceTests.cs
 fixed-date backend.Tests/WorkbenchLifecycleServiceTests.cs
 fixed-date backend.Tests/WorkbenchOverviewPolicyTests.cs

@@ -245,6 +245,14 @@ internal static class PromptUsageCatalog
         {
             new PromptUsageRef("CardStewardCheck", "RenderPrompt", "Reviews a brief-check hold in Shadow."),
         },
+        ["hiring-shadow.md"] = new[]
+        {
+            new PromptUsageRef("HiringShadow", "Prompt", "Limits a hired team member in probation Shadow to proposals and suppressed effects."),
+        },
+        ["hiring-trial.md"] = new[]
+        {
+            new PromptUsageRef("HiringTrials", "RenderPrompt", "Asks a hiring candidate for one sample status report as the optional trial task."),
+        },
         ["task-spawner-relevance.md"] = new[]
         {
             new PromptUsageRef("TaskSpawnerPostStepRunner", "BuildPrompt", "Decides whether a completed change should spawn a related task."),
