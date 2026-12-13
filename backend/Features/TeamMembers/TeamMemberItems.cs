@@ -255,7 +255,8 @@ public sealed class TeamMemberItemStore
                 var step = new StudioDecisionStep("team-member-recommendation", now, StudioDecisionStatuses.Open,
                     draft.RecommendedOption, draft.Body,
                     [new StudioDecisionDecider("team-member", instanceId, draft.RecommendedOption ?? draft.Kind, now, shadow)
-                        .WithSources(sources, draft.Citations) with { Model = model, ThinkingLevel = thinkingLevel }]);
+                        .WithSources(sources, draft.Citations).WithRun(StudioRunIds.TeamMember(workspaceId, occurrenceKey))
+                        with { Model = model, ThinkingLevel = thinkingLevel }]);
                 var operation = StudioDecisionWriter.Source("occurrence", occurrenceKey);
                 if (item.DecisionId is { } existingId)
                     _decisions.Append(existingId, operation, step, Link);
@@ -398,7 +399,8 @@ public sealed class TeamMemberItemStore
             var decider = new StudioDecisionDecider(managerId is null ? "owner" : "team-member",
                 managerId ?? actor ?? "owner", outcome, now);
             if (managerId is not null)
-                decider = decider.WithSources(managerSources ?? [], managerCitations) with
+                decider = decider.WithSources(managerSources ?? [], managerCitations)
+                    .WithRun(managerRun is null ? null : StudioRunIds.TeamMember(managerRun.WorkspaceId, managerRun.Key)) with
                 { Model = managerRun?.ActualModel ?? managerRun?.Model, ThinkingLevel = managerRun?.ThinkingLevel };
             var step = new StudioDecisionStep("item-decision", now,
                 outcome == "deferred" ? StudioDecisionStatuses.Open : StudioDecisionStatuses.Decided, outcome, reason, [decider]);

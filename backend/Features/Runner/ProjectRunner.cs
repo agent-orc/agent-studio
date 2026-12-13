@@ -129,6 +129,7 @@ public class ProjectRunner
     private readonly SummaryGenerationService _summaryService;
     private readonly RemoteResultFinalizationService? _resultFinalization;
     private readonly RuntimePromptService _prompts;
+    private readonly AgentStudio.DecisionRecords.StudioDecisionStore? _versions;
 
     // Runtime prompt-registry template names. Every instruction/role prose
     // string ProjectRunner emits lives in one of these files under
@@ -507,8 +508,10 @@ public class ProjectRunner
         TaskIntegrationStatusService? dependencyIntegration = null,
         TaskListGitProjectionCache? dependencyGitProjection = null,
         OverlapDispatchGuard? overlapGuard = null,
-        RemoteResultFinalizationService? resultFinalization = null)
+        RemoteResultFinalizationService? resultFinalization = null,
+        AgentStudio.DecisionRecords.StudioDecisionStore? versions = null)
     {
+        _versions = versions;
         ProjectName = projectName;
         Entry = entry;
         _logger = logger;
@@ -1824,6 +1827,27 @@ public class ProjectRunner
     /// withheld files leaves exactly what is still waiting in the worktree, so
     /// the park reason and the operator action have a subject.
     /// </summary>
+    /// <summary>
+    /// AGT-4975: a coding run stores the versions it knows when its CLI starts (team, prompt
+    /// template, model and platform) under its own run id. The set is not put into the prompt.
+    /// </summary>
+    private void StartCodingRunVersions(TaskInfo info, string jobId, string? template, string? cliType,
+        string? model, string? thinking, string? runKey)
+    {
+        if (_versions?.Capture is not { } capture) return;
+        var now = DateTime.UtcNow;
+        try
+        {
+            _versions.StartRun(AgentStudio.DecisionRecords.StudioRunIds.Coding(info.ProjectName ?? ProjectName, jobId,
+                    runKey ?? now.ToString("O", System.Globalization.CultureInfo.InvariantCulture)),
+                capture.Run(info.ProjectName ?? ProjectName, template, cliType, model, thinking, now), now);
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
+        {
+            _logger.LogWarning(ex, "Coding run versions could not be stored for {Project}/{JobId}", ProjectName, jobId);
+        }
+    }
+
     private void RecordWithheldCommitCandidates(TaskInfo info, GitCommitResult commit)
     {
         var record = WithheldCommitCandidatePolicy.Describe(commit.Gate);
@@ -3595,6 +3619,8 @@ public class ProjectRunner
                         plan.TriggerMetadata.TriggeredBy,
                         plan.PromptTemplate, plan.PromptTemplate is { } template ? _prompts.TryGetEffectiveVersion(template) : null,
                         SelectionId: admissionPlan.SelectionEventId));
+                    StartCodingRunVersions(info, jobId, plan.PromptTemplate, cli.CliType, runModel, runThinkingLevel,
+                        consumedIntent?.IntentId ?? activeRunForSpawn?.SelectionEventId);
                     startResult = await cli.StartAsync(
                         jobId, GetJobKey(jobId), prompt, runWorkingDir,
                         effSessionToResume, effResumeFlag, runModel, runThinkingLevel,

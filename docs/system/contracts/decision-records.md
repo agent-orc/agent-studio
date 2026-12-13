@@ -40,8 +40,9 @@ magazine slugs) and `versions`. A decider has `kind` (`owner`,
 `team-member`, `engine` or `operator`), `identity`, `verdict`, `atUtc`
 and `shadow`. A model-backed decider can also carry `model` and
 `thinkingLevel` from its run. Human, deterministic and older entries may
-omit both fields. Each version is `{ kind, id, version }`. Team versions use
-kind `team` when available. Current writers emit an empty array.
+omit both fields. Each version is `{ kind, id, version }`; see
+[Version sets](#version-sets). Records written before AGT-4975 keep an empty
+array. A decider that a run made can also carry `runId`.
 
 ## Writer references
 
@@ -204,7 +205,8 @@ job or team member run. The same brief-check ID covers guide and Card
 steward calls and rechecks of an open hold. Engine fallback jobs share
 their occurrence's ID. A team member run owns the cost of making its
 recommendations as a group. Each recommendation retains its own record
-for the subsequent item choice. Team version fields remain empty.
+for the subsequent item choice. The versions of each run join its records
+as described in [Version sets](#version-sets).
 
 The Studio model invocation envelope carries optional `decisionId` and
 `decider` fields in its context. Older producers can omit them. The ledger
@@ -261,6 +263,79 @@ The Decision Desk links to that page from its queue, receipts and journal.
   decision ID. A recipient's `place=team-member` view also includes the
   overridden decision. No card transition or follow-up work is triggered by
   saving the override.
+
+## Version sets
+
+Owner decision E53 (AGT-4975): everything that shapes a run or a decision has
+versions, and a decision refers to the concrete versions it used. Version sets,
+team member settings revisions and kept version content live in the same
+installation decision database. Only the Studio API reads them; project data
+and the data repository are unchanged.
+
+| `kind` | `id` | `version` |
+|---|---|---|
+| `team` | workspace ID, or `<workspace>:<project>` | commit of the team file in the data repository |
+| `team-member` | instance ID | settings revision number (model, thinking level, budget, attributes, scope) |
+| `owner-preference` | `<workspace>:<instance>` | commit of the owner preference file |
+| `rule` | rule source path or ID | revision the run read |
+| `agent-role` | role ID | descriptor revision |
+| `goal` | `<project>:<goal key>` | goal file revision |
+| `prompt` | template name, or `team-member-occurrence:<instance>` for the assembled team member instructions | effective prompt version, or SHA-256 of the instructions |
+| `skill`, `agent-doc`, `charter` | instructions catalog ID | commit the catalog resolves for the file |
+| `document` | document key or source reference | revision of the read source |
+| `model` | model | `<provider>:<model>:<thinking level>` |
+| `platform` | `studio` | commit of the running Studio build, as in the deploy release record |
+
+A team member run, coding run, review decision call, brief check, Card steward
+call and engine decision call stores the versions it knows when it starts,
+including the team version, under its run ID. It adds the revisions of
+the sources it reads and the model it uses as it proceeds. The set is
+stored, not put into the prompt. A restarted run keeps its first capture.
+
+A decider entry with `runId` contributes that run's complete set to the
+record's `versions`. The writer never looks up the team version again, so a
+team version published after the run started does not enter (E33). A
+decision based on several runs keeps every team version those runs captured.
+The same kind and ID with two versions keep both entries. An Owner decider
+without a run adds the team version current at the Owner's action and the
+platform. Owner decisions are also written from read paths, so this match
+never starts Git: it compares the published snapshot in memory with kept team
+versions, and omits the team entry until a run capture or the fact producer
+has kept that version.
+
+**Team version of a decision (AGT-4965):** the entry with `kind` `team` in the
+record's `versions` list. A project team member's run captures the workspace
+team and the project team when both files exist.
+
+A settings change of a team member, which lives only in the Studio database,
+gets the next revision number. Earlier revisions stay readable.
+
+### Version API
+
+Both routes declare `project.read`, like the other decision record routes.
+The handler checks the object's project for `team` with a project and for
+`goal`, and workspace-wide read for workspace teams, team members and owner
+preferences.
+
+- `GET /api/versions/{kind}/{id}/{version}` returns `kind`, `id`, `version`,
+  `retained`, `content`, `number`, `atUtc` and `reason`. An `id` can contain
+  slashes, for example an instruction path; the last segment is the version.
+  The content is the one kept when the version was captured: the file at
+  that commit for repository files and the stored revision for database
+  objects. `model` and `platform` answer `retained: false` with
+  `reason: "not-retained"`, as does a version whose content was never kept.
+  An unknown kind or a missing version segment returns 400.
+- `GET /api/decision-records/{id}/versions` returns one row per entry with
+  `then` and `today` (`version`, `number`, `atUtc`), `changed`, `between`
+  (versions in between when both numbers are known) and `retained`. `today` is
+  null when an object has no tracked current version.
+
+A read request never starts Git. Captures keep content, numbers from the
+file's commit history and commit dates. A background fact producer keeps the
+current team and owner preference versions when the published data snapshot
+changes, at most every five minutes. The detail page shows a `Versions`
+section with "Version then" and "Today" as `v7 · 10.12.`, the raw commit or
+digest in a tooltip, and opens kept content inline.
 
 ## Team changes
 

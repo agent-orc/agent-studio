@@ -1,0 +1,61 @@
+<section aria-labelledby="decision-versions" data-testid="decision-versions">
+  <h2 id="decision-versions">Versions</h2>
+  <p class="muted">What shaped this decision, as it was then and as it is today.</p>
+  @if (rows(); as entries) {
+    <table class="version-table" aria-labelledby="decision-versions" role="table">
+      <thead role="rowgroup"><tr role="row">
+        <th scope="col" role="columnheader">Object</th>
+        <th scope="col" role="columnheader">Version then</th>
+        <th scope="col" role="columnheader">Today</th>
+      </tr></thead>
+      <tbody role="rowgroup">
+        @for (row of entries; track key(row)) {
+          <tr role="row" [class.changed]="row.changed">
+            <td role="cell"><span class="phone-label" aria-hidden="true">Object</span>
+              <strong>{{ kindLabel(row.kind) }}</strong><br><span class="muted">{{ row.id }}</span></td>
+            <td role="cell" class="numeric"><span class="phone-label" aria-hidden="true">Version then</span>
+              @if (row.retained) {
+                <a [href]="contentUrl(row)" [title]="row.then.version" [attr.aria-expanded]="opened()?.key === key(row)"
+                  (click)="toggle($event, row)"><app-disclosure-marker [open]="opened()?.key === key(row)" [size]="10" />{{ label(row.then) }}</a>
+              } @else {
+                <code [title]="row.then.version">{{ label(row.then) }}</code><span class="muted"> · Not retained</span>
+              }
+            </td>
+            <td role="cell" class="numeric"><span class="phone-label" aria-hidden="true">Today</span>
+              @if (row.today; as today) {
+                <span [title]="today.version">{{ label(today) }}</span>
+                @if (row.changed) {
+                  <app-status-indicator tone="info" label="Changed" />
+                  @if (row.between) { <span class="muted">{{ row.between }} {{ row.between === 1 ? 'version' : 'versions' }} later</span> }
+                } @else { <span class="muted"> · Unchanged</span> }
+              } @else { <span class="muted">Not tracked</span> }
+            </td>
+          </tr>
+          @if (opened(); as open) {
+            @if (open.key === key(row)) {
+              <tr role="row" class="version-content">
+                <td role="cell" colspan="3">
+                  <div class="version-content__head">
+                    <strong>{{ kindLabel(row.kind) }} {{ row.id }} · {{ label(row.then) }}</strong>
+                    <button type="button" class="btn btn--ghost" (click)="close()">Close</button>
+                  </div>
+                  @if (open.content; as content) {
+                    <pre>{{ content.content }}</pre>
+                  } @else if (open.error) {
+                    <p role="status">This version could not be opened.</p>
+                  } @else {
+                    <app-loading-surface kind="list" label="Loading version" />
+                  }
+                </td>
+              </tr>
+            }
+          }
+        }
+      </tbody>
+    </table>
+  } @else if (error()) {
+    <p role="status">Versions could not be compared with today.</p>
+  } @else {
+    <app-loading-surface kind="list" label="Loading versions" />
+  }
+</section>

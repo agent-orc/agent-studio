@@ -199,6 +199,7 @@ public sealed partial class TeamMemberActivationStore
     private readonly Func<string, string?> _workspaceName;
     private readonly TeamMemberNameJournal _nameJournal;
     private readonly TeamMemberNamingSettings? _namingSettings;
+    private readonly AgentStudio.DecisionRecords.StudioDecisionStore? _versions;
     private bool _identitiesMigrated;
     private bool _namesMigrated;
     private readonly Dictionary<string, TeamMemberWorkspaceStateV1> _states = new(StringComparer.Ordinal);
@@ -206,7 +207,8 @@ public sealed partial class TeamMemberActivationStore
     public TeamMemberActivationStore(IConfiguration config, TeamMemberCatalogue catalogue, AccessSecurityStore security,
         AgentStudio.Registry.WorkspaceRegistry workspaces, TimeProvider time,
         TeamMemberSchedulingService scheduling, WorkspaceQuotaService quota, SteeringScopeResolver steering,
-        ProjectRegistry projects, TeamMemberNotesService? notes = null, TeamMemberNamingSettings? namingSettings = null)
+        ProjectRegistry projects, TeamMemberNotesService? notes = null, TeamMemberNamingSettings? namingSettings = null,
+        AgentStudio.DecisionRecords.StudioDecisionStore? versions = null)
         : this(string.IsNullOrWhiteSpace(config["TaskRepository"]) ? null
             : Path.Combine(config["TaskRepository"]!, ".metadata", "personas"),
             catalogue, security, id => workspaces.Find(id)?.Id, time, projects.FindById,
@@ -218,6 +220,7 @@ public sealed partial class TeamMemberActivationStore
         _quota = quota;
         _steering = steering;
         _installationCatalogue = InstallationModelWatch.InstallationCatalogue(catalogue);
+        _versions = versions;
     }
 
     /// <param name="resolveWorkspace">Returns the canonical workspace id, or null for an unknown workspace.</param>
@@ -930,7 +933,36 @@ public sealed partial class TeamMemberActivationStore
                 if (File.Exists(temp)) File.Delete(temp);
             }
         }
+        var previous = _states.GetValueOrDefault(state.WorkspaceId);
         _states[state.WorkspaceId] = state;
+        RecordSettingsRevisions(previous, state);
+    }
+
+    /// <summary>
+    /// AGT-4975: team member settings live only in this store, so every change of them gets
+    /// the next revision in the version store and earlier revisions stay readable. A failed
+    /// record is caught up by the next run capture, which compares the same digest.
+    /// </summary>
+    private void RecordSettingsRevisions(TeamMemberWorkspaceStateV1? previous, TeamMemberWorkspaceStateV1 state)
+    {
+        if (_versions is null) return;
+        foreach (var activation in state.Activations)
+        {
+            var before = previous?.Activations.FirstOrDefault(row =>
+                (row.InstanceId ?? row.TeamMemberId) == (activation.InstanceId ?? activation.TeamMemberId));
+            var (digest, content) = AgentStudio.DecisionRecords.StudioVersionCapture.TeamMemberSettings(activation);
+            if (before is not null && AgentStudio.DecisionRecords.StudioVersionCapture.TeamMemberSettings(before).Digest == digest)
+                continue;
+            try
+            {
+                _versions.Revision(AgentStudio.DecisionRecords.StudioVersionKinds.TeamMember,
+                    activation.InstanceId ?? activation.TeamMemberId, digest, _time.GetUtcNow().UtcDateTime, content);
+            }
+            catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
+            {
+                SilentCatch.Warn(ex, "Team member settings revision could not be recorded.");
+            }
+        }
     }
 
     private string? PathFor(string workspaceId) => _root is null ? null

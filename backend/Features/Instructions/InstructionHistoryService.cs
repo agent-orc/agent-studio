@@ -55,6 +55,9 @@ public sealed class InstructionHistoryService
     /// The published snapshot, possibly stale, and whether a refresh is
     /// running. Never starts Git on the calling thread.
     /// </summary>
+    /// <summary>The last published snapshot without starting a refresh, for read paths that must not start Git.</summary>
+    internal InstructionHistorySnapshot? Current => Volatile.Read(ref _snapshot);
+
     public InstructionHistoryRead Read()
     {
         var snapshot = Volatile.Read(ref _snapshot);

@@ -105,7 +105,7 @@ public sealed partial class CardStewardCheck
         }
         var now = clock.GetUtcNow().UtcDateTime;
         var decider = new StudioDecisionDecider("team-member", activation.InstanceId!, verdict.Verdict, now, Shadow: true)
-            .WithSources(outcome.ReadSources, outcome.Citations);
+            .WithSources(outcome.ReadSources, outcome.Citations).WithRun(outcome.VersionRun);
         decisionRecords.CompleteBriefHold(hold.Id, new("brief-check-shadow", now, StudioDecisionStatuses.Open,
             verdict.Verdict, verdict.Reason, [decider], verdict.Sensitivity)
         {

@@ -17,6 +17,11 @@ public sealed record TeamMemberGoalGround(string ProjectId, string Project, stri
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? OwnerInstanceId { get; init; }
+    /// <summary>The goal file revision the run read (AGT-4975). Stored in the version set, not put into the prompt.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? Revision { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? Content { get; init; }
 }
 
 public sealed record TeamMemberGoalReport(string Key, string State, string Trend);
@@ -97,6 +102,8 @@ public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards,
                 goal.History.Count(entry => entry.Field is null), goal.LastReport)
             {
                 OwnerInstanceId = goal.OwnerInstanceId,
+                Revision = goal.Revision,
+                Content = JsonSerializer.Serialize(goal, json),
             }))
             .GroupBy(goal => goal.Key, StringComparer.Ordinal).Where(group => group.Count() == 1)
             .Select(group => group.Single())

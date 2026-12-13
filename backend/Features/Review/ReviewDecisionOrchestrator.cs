@@ -375,11 +375,12 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
     }
 
     private async Task<(string Response, StepModelUsage Usage, string Cli)> RunReviewDecisionAsync(
-        string prompt, TaskInfo task, string project, CancellationToken ct)
+        string prompt, TaskInfo task, string project, CancellationToken ct, string? promptTemplate = null)
     {
         var settings = PipelineTypeSettings.ForTask(_projectSettings?.Get(project), task);
         var step = PipelineCatalogue.FindStep(PipelineCatalogue.OrchestratorDecisionStepId)!;
         var (route, source) = PipelineStepModelDefaults.ResolveRoute(settings, step, _configuration);
+        var versionRun = StartReviewRunVersions(project, task.Id, promptTemplate, route.CliType, route.Model, route.ThinkingLevel);
         const string usageSource = AgentStudio.AdHoc.AdHocUsageSources.ReviewDecision;
         var request = new CliOneShotRequest(route.CliType, route.Model, prompt)
         {
@@ -427,7 +428,17 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             _usage, usageSource, route.Model, callUsage, sw.ElapsedMilliseconds,
             ok, cliType: cli, project: project, jobId: task.Id, thinkingLevel: route.ThinkingLevel);
         RecordRateLimitedCall();
-        return (response, StepModelUsage.From(callUsage, route.Model, route.ThinkingLevel, source), cli);
+        if (versionRun is not null && callUsage?.Model is { Length: > 0 } usedModel)
+            try
+            {
+                _decisionRecords!.AddRunVersions(versionRun, [StudioVersionIdentity.Model(cli, usedModel,
+                    callUsage.ThinkingLevel ?? route.ThinkingLevel)]);
+            }
+            catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
+            {
+                _logger.LogWarning(ex, "Review decision run model could not be stored for {Project}/{JobId}", project, task.Id);
+            }
+        return (response, StepModelUsage.From(callUsage, route.Model, route.ThinkingLevel, source) with { VersionRun = versionRun }, cli);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -1507,7 +1518,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         string cli;
         try
         {
-            (response, decisionUsage, cli) = await RunReviewDecisionAsync(prompt, pending.Job, entry.Name, ct);
+            (response, decisionUsage, cli) = await RunReviewDecisionAsync(prompt, pending.Job, entry.Name, ct,
+                "orchestrator-review-decision.md");
         }
         catch (Exception ex)
         {
@@ -1828,7 +1840,8 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             var prompt = BuildNoCompletionSignalPrompt(entry, pending, workspace);
             try
             {
-                var (response, usage, cli) = await RunReviewDecisionAsync(prompt, pending.Job, entry.Name, ct);
+                var (response, usage, cli) = await RunReviewDecisionAsync(prompt, pending.Job, entry.Name, ct,
+                    "orchestrator-no-completion-signal.md");
                 using var decisionScope = DecisionModelContext.Use(usage);
 
                 var verdict = ReviewDecisionParsing.ParseDecision(response);
@@ -8094,6 +8107,28 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             FollowUp: string.Empty),
             current.FolderPath,
             movedFolderPath);
+    }
+
+    /// <summary>
+    /// AGT-4975: a review decision call stores the versions it knows when it starts. The
+    /// returned run id travels with the decision model scope into the decision record.
+    /// </summary>
+    private string? StartReviewRunVersions(string project, string job, string? template, string? cli, string? model,
+        string? thinking)
+    {
+        if (_decisionRecords?.Capture is not { } capture) return null;
+        var run = StudioRunIds.Review(project, job, Guid.NewGuid().ToString("N"));
+        var now = DateTime.UtcNow;
+        try
+        {
+            _decisionRecords.StartRun(run, capture.Run(project, template, cli, model, thinking, now), now);
+            return run;
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
+        {
+            _logger.LogWarning(ex, "Review decision run versions could not be stored for {Project}/{JobId}", project, job);
+            return null;
+        }
     }
 
     private string BuildPrompt(WatchPathEntry entry, PendingDecision pending, string workspace)

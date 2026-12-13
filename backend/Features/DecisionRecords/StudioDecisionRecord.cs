@@ -20,6 +20,9 @@ public sealed record StudioDecisionDecider(string Kind, string Identity, string 
     public string? ThinkingLevel { get; init; }
     public IReadOnlyList<StudioDecisionSource>? ReadSources { get; init; }
     public IReadOnlyList<StudioDecisionCitation>? Citations { get; init; }
+    /// <summary>The run whose version set this decider contributes to the decision record (AGT-4975).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RunId { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public IEnumerable<StudioDecisionInfluence>? SourceInfluence => ReadSources?.Select(source =>
         new StudioDecisionInfluence(source, Citations?.Any(citation =>
@@ -34,6 +37,8 @@ public sealed record StudioDecisionDecider(string Kind, string Identity, string 
         Citations = (citations ?? []).Select(citation => new StudioDecisionCitation(
             citation.Ref, citation.Weight, citation.Quote, !sources.Any(source => source.Ref == citation.Ref))).ToArray(),
     };
+
+    internal StudioDecisionDecider WithRun(string? run) => run is null ? this : this with { RunId = run };
 
     internal static string ActorKind(string? actor) => actor switch
     {

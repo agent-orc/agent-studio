@@ -536,11 +536,11 @@ public sealed class BriefCheckService(
         {
             var check = new StudioDecisionDecider("engine", next.Model is { } model ? $"Brief check ({model})" : "Brief check",
                 guide?.Status ?? next.Status, time);
-            people.Add(check.WithSources(guide?.ReadSources ?? [], guide?.Citations) with
+            people.Add(check.WithSources(guide?.ReadSources ?? [], guide?.Citations).WithRun(guide?.VersionRun) with
             { Model = next.Model, ThinkingLevel = guide?.ThinkingLevel });
             if (stewardOutcome is not null)
                 people.AddRange(stewardIds.Select(id => new StudioDecisionDecider("team-member", id, "findings", time)
-                    .WithSources(stewardOutcome.ReadSources, stewardOutcome.Citations) with
+                    .WithSources(stewardOutcome.ReadSources, stewardOutcome.Citations).WithRun(stewardOutcome.VersionRun) with
                     { Model = stewardOutcome.Model, ThinkingLevel = stewardOutcome.ThinkingLevel }));
         }
 
