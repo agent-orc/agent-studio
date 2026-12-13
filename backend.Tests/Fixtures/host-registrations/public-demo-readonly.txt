@@ -561,6 +561,7 @@ AgentStudio.Runner.OrchestrationRolloutStore | Singleton | AgentStudio.Runner.Or
 AgentStudio.Runner.OrchestratorChat | Singleton | AgentStudio.Runner.OrchestratorChat
 AgentStudio.Runner.OrchestratorChatLog | Singleton | AgentStudio.Runner.OrchestratorChatLog
 AgentStudio.Runner.OrchestratorChatService | Singleton | AgentStudio.Runner.OrchestratorChatService
+AgentStudio.Runner.OrchestratorChatTurnGate | Singleton | factory -> AgentStudio.Runner.OrchestratorChatTurnGate
 AgentStudio.Runner.OrchestratorChatTurnService | Singleton | AgentStudio.Runner.OrchestratorChatTurnService
 AgentStudio.Runner.OrchestratorDecisionStore | Singleton | AgentStudio.Runner.OrchestratorDecisionStore
 AgentStudio.Runner.OrchestratorLog | Singleton | AgentStudio.Runner.OrchestratorLog
