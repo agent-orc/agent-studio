@@ -48,6 +48,7 @@ internal static class StudioVersionEndpoints
         {
             StudioVersionKinds.Team => StudioVersionIdentity.TeamScopeOf(id)?.ProjectId,
             StudioVersionKinds.Goal => id.Split(':', 2)[0],
+            StudioVersionKinds.Rule => AgentStudio.StudioData.StudioProjectDataPaths.RuleProject(id),
             _ => null,
         };
         var workspaceBound = kind is StudioVersionKinds.Team or StudioVersionKinds.TeamMember or StudioVersionKinds.OwnerPreference;

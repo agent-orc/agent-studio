@@ -65,29 +65,52 @@ Drafts and rejections do not participate in goal reports or Ready ordering.
 
 ## Storage
 
-- One JSON file per goal in the project repository: `docs/goals/<KEY>.json`,
-  for example `docs/goals/AGT-G1.json`.
+- One JSON file per goal in the installation's
+  [Studio data repository](../system/contracts/studio-data-repository.md):
+  `workspaces/<workspace>/projects/<project>/goals/<KEY>.json`, with the
+  stable registry IDs of the workspace and project (AGT-4983).
+  Studio writes no goal file into the project repository. Goals keep their
+  links to Documents; the Documents stay in the project repository, and a
+  Dossier names its goals in `workbench.json` `goals[]`.
 - Keys read `<ShortCode>-G<n>`, for example `AGT-G1`. The project registry
   issues them from a per-project counter, the same way it issues Dossier keys
   (`AGT-W12`).
-- Studio writes every change as one managed, path-scoped commit. Do not edit
-  the files by hand.
-- Every goal read returns a `revision`. The writes to an existing goal
-  (`PUT .../goals/{key}`, `move`, `continue-as-guardrail`, `governance`)
-  accept it as the optional `expectedRevision`. When it is given and another
-  writer changed the goal since that read, Studio answers 409
-  `stale-revision`; read again and repeat. Without `expectedRevision` the
-  write applies to the goal as it is now. In both cases a change of the goal
-  file that lands while the write runs, for example a pull of the project
-  branch, is refused with 409 `stale-revision`. `studio-op` reads the goal
-  first and sends the revision.
-- `POST .../goals` and `continue-as-guardrail` issue a new key. When a file
-  with that key appears while the write runs, Studio answers 409
-  `stale-revision` and writes nothing; repeat the request.
+- Studio writes every change as one data repository commit. A write from a
+  signed-in person is committed under that person's display name; drafts,
+  breach records and API-token writes use the Studio identity. A hand edit
+  committed to the data repository is taken over after it passes the goal
+  schema check (`GoalContracts`). An invalid hand commit is rejected as a
+  whole and raises one installation Activity item.
+- Every goal read returns a `revision`: the data-repository file version,
+  the full SHA of the last data commit that changed the goal file. Runs store
+  the same value as the goal entry of their version set. The writes to an
+  existing goal (`PUT .../goals/{key}`, `move`, `continue-as-guardrail`,
+  `governance`) accept it as the optional `expectedRevision`. When it is
+  given and another writer changed the goal since that read, Studio answers
+  409 `stale-revision`; read again and repeat. Without `expectedRevision` the
+  write applies to the goal as it is now. `studio-op` reads the goal first
+  and sends the revision.
+- `GoalList.folder` and team member scope rules keep naming the legacy folder
+  `docs/goals`. A team member whose scope excludes that folder neither reads
+  nor drafts goals. `GoalView.path` is the data repository path.
 - `PUT /api/projects/{p}/workbenches/{id}/goals` takes no revision. It
   replaces the list as a whole. It is refused with 409 `stale-revision` when
   another write to the Dossier's `workbench.json` (tags, review, state) lands
   while it runs; repeat the request.
+
+### Migration from the project repository
+
+Projects created before AGT-4983 kept goals in `docs/goals/<KEY>.json` of the
+project repository. The data worker copies the committed files into one data
+commit with an immutable receipt
+(`installation/migrations/goals-and-rules/<workspace>/<project>.json`),
+together with the project's rule files. Until that commit exists, reads add the
+legacy files for keys the data repository does not hold, and the first goal
+write runs the copy before it commits. Studio then removes the copied files from
+the project with one managed, path-scoped commit. A legacy file that changed
+after the copy, or that fails the goal schema, is kept in the project and raises
+one installation Activity item; merge it into the data repository by hand and
+remove it from the project.
 
 ## States
 
@@ -239,7 +262,7 @@ carries `errorCode` and an `error` sentence:
 | 409 | `stale-revision` | See [Storage](#storage). |
 | 409 | `invalid-transition` | The move is not allowed from the current state, or the Outcome is not achieved or already continues as a Guardrail. |
 | 409 | `rank-taken` | Another Guardrail holds the rank. |
-| 409 | `write-failed` | The goal folder or file could not be read or written, the commit failed, or no key could be issued. Read the goal again before you repeat the change. |
+| 409 | `write-failed` | The goals could not be read or written, the data commit failed (for example another write moved the data branch), or no key could be issued. Read the goal again before you repeat the change. |
 
 A caller without the operator role or `project.cards.write`, or a caller
 other than the Owner on an Owner-only route, gets 403 from the access check.
