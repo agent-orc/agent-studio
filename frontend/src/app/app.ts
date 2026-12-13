@@ -62,6 +62,9 @@ import {
   acceptanceHoldReason,
   triageDecisionRefusal,
   triageDecisionRowState,
+  exclusiveMenuItems,
+  exclusiveTriageButton,
+  ExclusiveMarkActions,
   taskDetailPrimaryShortcutTooltip,
   type MergeAcceptView,
   type TriageButton,
@@ -373,6 +376,7 @@ export class App implements OnInit, OnDestroy {
   readonly archivingInProgress = this.boardMutations.archiving;
   /** Cycle 10c: triage panel + j/k navigation + auto-advance live here. */
   readonly triage = inject(TriageController);
+  private readonly exclusiveMark = inject(ExclusiveMarkActions);
   private readonly acceptanceRefusals = inject(AcceptanceRefusalStore);
   private readonly acceptanceReadiness = inject(AcceptanceReadinessStore);
   readonly showCreate = this.createJobForm.visible;
@@ -1450,6 +1454,8 @@ export class App implements OnInit, OnDestroy {
       ...(info ? triageDecisionRowState(info, b) : {}),
     }));
     if (info?.projectName) items.push({ kind: 'row', id: 'show-in-graph', label: 'Show in graph' });
+    // AGT-5029: the operator mark "run alone in this project".
+    if (info) items.push(...exclusiveMenuItems(info, blocked, items.length > 0));
     if (this.studioCommitActionsAvailable()) {
       if (items.length > 0) items.push({ kind: 'separator' });
       items.push(
@@ -1497,7 +1503,7 @@ export class App implements OnInit, OnDestroy {
       this.jobDetailRef?.addCommitFromMenu();
       return;
     }
-    const button = this.studioTriageOverflow().find(b => b.id === ev.id);
+    const button = exclusiveTriageButton(ev.id) ?? this.studioTriageOverflow().find(b => b.id === ev.id);
     const sel = this.selectedJob();
     if (!sel || !button) return;
     if (button.id === 'delete') {
@@ -1524,6 +1530,7 @@ export class App implements OnInit, OnDestroy {
         this.onTriageStart(info, { actionId: id });
         return;
       case 'stop': this.jobDetailRef?.stopJob(); return;
+      case 'exclusive': this.onTriageExclusive(info, button.intent.on); return;
       case 'editPrompt':
       case 'showActivity':
         return;
@@ -1542,6 +1549,10 @@ export class App implements OnInit, OnDestroy {
   }
   onTriageStart(info: TaskInfo, ev: { actionId: string }) {
     this.triage.start(info, ev);
+  }
+  /** AGT-5029: mark the card to run alone in its project, or allow parallel runs again. */
+  onTriageExclusive(info: TaskInfo, on: boolean) {
+    void this.exclusiveMark.apply(info, on).then(changed => { if (changed) this.onFileSaved(); });
   }
   onTriageNext(info: TaskInfo) {
     // Pager / cursor navigation reuses the current task tab (see the

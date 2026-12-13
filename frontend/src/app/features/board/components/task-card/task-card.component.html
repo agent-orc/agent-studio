@@ -105,6 +105,12 @@
     }
     <app-batch-member [project]="job().projectName" [taskKey]="job().taskKey" [referenceKey]="job().key" [displayKey]="job().displayKey" [taskId]="job().id" />
     <app-review-queue-pill [task]="job()" />
+    @if (job().exclusive; as exclusive) {
+      <!-- AGT-5029: an operator marked the card to run alone in its project. -->
+      <app-status-indicator data-testid="task-card-exclusive" role="status" tone="info" label="runs alone"
+                            [cacTooltip]="exclusive.reason"
+                            [compact]="true" testId="task-card-exclusive-status" />
+    }
     @if (stalledState(); as stalled) {
       <app-status-indicator data-testid="task-card-stalled" [attr.data-reason]="stalled.reason" role="status"
                             tone="warning" [label]="stalled.label" [cacTooltip]="stalled.tooltip"

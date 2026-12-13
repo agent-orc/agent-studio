@@ -23,6 +23,7 @@ import type {
   TaskFileSourceScope,
   TaskDetail,
   TaskInfo,
+  ExclusiveMark,
   FileGenerationMeta,
   WatchPathEntry,
   RegistryWorkspaceListItem,
@@ -1613,6 +1614,18 @@ export class TaskService {
       { released },
       this.withWatchPath(watchPath),
     );
+  }
+
+  /**
+   * AGT-5029: mark the card to run alone in its project with a reason, or
+   * clear the mark. The answer carries the stored mark (null once cleared).
+   */
+  setExclusive(jobId: string, exclusive: boolean, reason: string | null, watchPath?: string) {
+    return this.http.put<{ key: string; state: string; exclusive: ExclusiveMark | null; changed: boolean }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/exclusive`,
+      exclusive ? { exclusive, reason } : { exclusive },
+      this.withWatchPath(watchPath),
+    ).pipe(this.afterMutation(jobId, watchPath));
   }
 
   /** AGT-3580: clear a recorded runner refusal so the next dispatch tick offers the card again. */

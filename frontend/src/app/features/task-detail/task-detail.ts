@@ -195,6 +195,7 @@ export class TaskDetailComponent implements OnDestroy {
   readonly triageDeleteRequested = output<{ actionId: string }>();
   /** "Run now" — start the CLI for a 2-ready job. Parent has runner state. */
   readonly triageStartRequested = output<{ actionId: string }>();
+  readonly triageExclusiveRequested = output<boolean>(); // AGT-5029: run alone (true) or in parallel again
   /** Walk to the next peer in the current lane (j / ↓ / → / Next button). */
   readonly nextInLaneRequested = output<void>();
   /** Walk to the previous peer in the current lane (k / ↑ / ← / Prev button). */
@@ -1167,6 +1168,7 @@ export class TaskDetailComponent implements OnDestroy {
         this.activeInspectorTab.set('activity');
         this.userTouchedInspectorTab = true;
         return;
+      case 'exclusive': this.triageExclusiveRequested.emit(intent.on); return;
     }
   }
 
