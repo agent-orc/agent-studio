@@ -112,4 +112,22 @@ public sealed class ModelPinAdmissionPolicyTests
         Assert.True(decision.IsAllowed);
     }
 
+    [Theory]
+    [InlineData("codex-cli 0.177.0", false)]
+    [InlineData("codex-cli 0.177.1", true)]
+    [InlineData("codex-cli 0.177.4", true)]
+    public void Gpt63Astra_pin_is_admitted_only_from_codex_cli_0177_1(string installed, bool allowed)
+    {
+        var decision = ModelPinAdmissionPolicy.Evaluate(
+            CliTypes.Codex, ModelIds.Gpt63Astra, explicitlyPinned: true,
+            installedCliVersion: installed, supportedModels: [ModelIds.Gpt63Astra, ModelIds.Gpt62Sol]);
+
+        Assert.Equal(allowed, decision.IsAllowed);
+        if (!allowed)
+        {
+            Assert.Equal(ModelPinAdmissionPolicy.RejectionCode, decision.Code);
+            Assert.Contains("requires 0.177.1", decision.Reason);
+        }
+    }
+
 }

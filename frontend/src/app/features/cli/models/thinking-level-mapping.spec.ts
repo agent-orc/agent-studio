@@ -24,6 +24,15 @@ describe('mapThinkingLevel (AGT-2903)', () => {
     expect(mapThinkingLevel([], 'medium', 'ultra')).toEqual({ level: null, mappedFrom: null });
   });
 
+  it('keeps GPT-6.3 Astra on the general rule, so persistent lands on its default', () => {
+    const astraLadder = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+    expect(mapThinkingLevel(astraLadder, 'medium', 'ultra', 'gpt-6.3-astra')).toEqual({ level: 'ultra', mappedFrom: null });
+    expect(mapThinkingLevel(astraLadder, 'medium', 'persistent', 'gpt-6.3-astra'))
+      .toEqual({ level: 'medium', mappedFrom: 'persistent' });
+    expect(mapThinkingLevel(astraLadder, 'medium', 'minimal', 'gpt-6.3-astra'))
+      .toEqual({ level: 'medium', mappedFrom: 'minimal' });
+  });
+
   it('describes a mapping for the operator', () => {
     expect(mappedThinkingLevelNote({ level: 'max', mappedFrom: 'ultra' }, 'gpt-6-luna'))
       .toBe('Pinned ultra is not offered by gpt-6-luna; runs at max.');

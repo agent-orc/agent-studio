@@ -24,7 +24,7 @@ public sealed class HostCliLifecycleTests
         var update = await store.RequestHostCliUpdateAsync("host-a", "operator", default);
 
         Assert.Equal(CliUpdateStates.Ready, update.State);
-        Assert.Equal("0.172.0", update.CodexTargetVersion);
+        Assert.Equal("0.177.4", update.CodexTargetVersion);
         Assert.Equal("2.1.332", update.ClaudeTargetVersion);
     }
 
@@ -139,12 +139,14 @@ public sealed class HostCliLifecycleTests
             .Where(item => item.Kind == "host.model-cli-version.blocked")
             .Select(item => JsonSerializer.Serialize(item.Payload))
             .ToArray();
-        Assert.Equal(6, modelEvents.Length);
+        Assert.Equal(7, modelEvents.Length);
         Assert.Contains(modelEvents, payload => payload.Contains("gpt-6-astra needs codex-cli", StringComparison.Ordinal));
         Assert.Contains(modelEvents, payload => payload.Contains("gpt-6.1-sol needs codex-cli", StringComparison.Ordinal));
         Assert.Contains(modelEvents, payload => payload.Contains("gpt-6.1-terra needs codex-cli", StringComparison.Ordinal));
         Assert.Contains(modelEvents, payload => payload.Contains("gpt-6.2-sol needs codex-cli", StringComparison.Ordinal));
         Assert.Contains(modelEvents, payload => payload.Contains("gpt-6.2-astra needs codex-cli", StringComparison.Ordinal));
+        Assert.Contains(modelEvents, payload => payload.Contains("gpt-6.3-astra needs codex-cli", StringComparison.Ordinal)
+            && payload.Contains("0.177.1 (host has 0.144.1)", StringComparison.Ordinal));
         Assert.Contains(modelEvents, payload => payload.Contains("host has 0.144.1", StringComparison.Ordinal));
         Assert.Contains(modelEvents, payload => payload.Contains("claude-opus-5 needs claude-cli", StringComparison.Ordinal));
         Assert.Contains(modelEvents, payload => payload.Contains("host has 2.1.202", StringComparison.Ordinal));

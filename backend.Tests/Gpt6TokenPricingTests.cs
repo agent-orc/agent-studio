@@ -81,6 +81,46 @@ public sealed class Gpt6TokenPricingTests
     }
 
     [Fact]
+    public void Gpt63Astra_IsPricedLikeGpt62Astra_FromItsRelease()
+    {
+        var released = new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc);
+        var estimate = TokenTestServices.Pricing().Estimate(
+            ModelIds.Gpt63Astra, 1_000_000, 1_000_000, 1_000_000, 1_000_000, released);
+
+        Assert.True(estimate.ModelKnown);
+        Assert.Equal(8.00m, estimate.PriceBasis!.InputPerMillion);
+        Assert.Equal(0.40m, estimate.PriceBasis.CacheReadPerMillion);
+        Assert.Equal(10.00m, estimate.PriceBasis.CacheWritePerMillion);
+        Assert.Equal(40.00m, estimate.PriceBasis.OutputPerMillion);
+        Assert.Equal(58.40m, estimate.Total);
+        Assert.Equal("OpenAI release of 11 December 2026, pricing unchanged from GPT-6.2 Astra",
+            estimate.PriceBasis.Source);
+        Assert.Equal(released, estimate.PriceBasis.ValidFrom);
+        Assert.Contains("$16 input, $0.80 cached input, $20 cache write, $60 output", estimate.PriceBasis.Note);
+        Assert.Contains("Codex credits: 200 input, 10 cached input, 1000 output per MTok", estimate.PriceBasis.Note);
+
+        var beforeRelease = TokenTestServices.Pricing().Estimate(ModelIds.Gpt63Astra, 1, 1, 0, 0, released.AddTicks(-1));
+        Assert.Equal(TokenEconomy.PriceStatus.NoPriceForDate, beforeRelease.Status);
+    }
+
+    [Fact]
+    public void Gpt63Astra_PricesUpTo272KPromptAndLeavesLongContextUnpriced()
+    {
+        var at = new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc);
+        var pricing = TokenTestServices.Pricing();
+        var limit = AgentStudio.Tokens.TokenEconomyPriceProvider.Gpt62ShortContextMaxPromptTokens;
+
+        var shortContext = pricing.EstimateRequest(ModelIds.Gpt63Astra, 72_000, 1_000, 200_000, 0, limit, at);
+        Assert.True(shortContext.ModelKnown);
+        Assert.Null(shortContext.IncompleteReason);
+        Assert.Equal(8.00m, shortContext.PriceBasis!.InputPerMillion);
+
+        var longContext = pricing.EstimateRequest(ModelIds.Gpt63Astra, 72_001, 1_000, 200_000, 0, limit + 1, at);
+        Assert.False(longContext.ModelKnown);
+        Assert.Equal(AgentStudio.Tokens.TokenEconomyPriceProvider.UnsupportedLongContext, longContext.IncompleteReason);
+    }
+
+    [Fact]
     public void Gpt61Sol_UsesThePublishedCacheWritePrice()
     {
         var estimate = TokenTestServices.Pricing().Estimate(ModelIds.Gpt61Sol, 0, 0, 0, 100_000, AfterRelease);

@@ -3074,6 +3074,7 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
     [InlineData(CodexCliRelease.Gpt61Terra)]
     [InlineData(CodexCliRelease.Gpt62Sol)]
     [InlineData(CodexCliRelease.Gpt62Astra)]
+    [InlineData(CodexCliRelease.Gpt63Astra)]
     public async Task Version_gated_codex_claim_below_cli_floor_reports_version_instead_of_account(string model)
     {
         using var temp = _fixture.CreateDirectory();
@@ -3096,8 +3097,39 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         var refusal = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
         Assert.Equal("empty", refusal.Status);
         Assert.Contains($"This CLI version does not offer {model}", refusal.Message);
-        Assert.Contains("codex-cli 0.155.0 requires 0.166.0", refusal.Message);
+        Assert.Contains($"codex-cli 0.155.0 requires {CodexCliRelease.MinimumVersionForModel(model)}", refusal.Message);
         Assert.DoesNotContain("login", refusal.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("0.177.0", "empty")]
+    [InlineData("0.177.4", "claimed")]
+    public async Task Gpt63Astra_pin_is_claimed_only_by_a_host_at_or_above_codex_cli_0177_1(
+        string installed, string expected)
+    {
+        using var temp = _fixture.CreateDirectory();
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch.AddDays(1));
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.SetTaskCliTypeAsync(project.ProjectId, task.TaskId,
+            new SetTaskCliTypeRequest("codex", 0), "operator", default);
+        await store.SetTaskModelAsync(project.ProjectId, task.TaskId,
+            new SetTaskModelRequest(CodexCliRelease.Gpt63Astra, 1), "operator", default);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        // Even a stale "ready" acceptance from a too-old CLI must not admit the model.
+        await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "runner-a", "instance-a", 2, clock.GetUtcNow().UtcDateTime, 180, 1,
+            [
+                new(CapabilityProtocol.CliExecution("codex"), "cli-execution", Version: installed),
+                new(CapabilityProtocol.ModelAcceptance("codex", CodexCliRelease.Gpt63Astra), "model-acceptance", "ready",
+                    CredentialGeneration: "login-1", CredentialObservedAt: clock.GetUtcNow().UtcDateTime, ProbeSequence: 1),
+            ]), "runner-a", default);
+
+        var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+        Assert.Equal(expected, claim.Status);
+        if (expected == "claimed") Assert.Equal(task.TaskId, claim.Task?.TaskId);
+        else Assert.Contains($"codex-cli {installed} requires 0.177.1 or newer", claim.Message);
     }
 
     [Theory]
