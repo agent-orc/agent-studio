@@ -1,6 +1,7 @@
 /**
- * Cycle 9 run-timeline feature models. Lifted out of `models/job.model.ts`
- * per ADR-0034. Re-exported from the legacy file.
+ * Run-timeline wire contracts. Moved from features/run-timeline to
+ * domain/tokens (AGT-5001, frontend layering slice F04); the run-timeline
+ * feature entry re-exports them for existing consumers.
  *
  * RunTimeline is the per-job ordered list of CLI invocations between
  * user inputs (start / continue / recovery / restart). Backend lives
@@ -8,8 +9,8 @@
  * 1-based indices into cli-output.log so the drill-down activity-log
  * filter does not have to re-derive the boundaries.
  */
-import type { TaskTokenSummary } from '../../tokens';
-import type { ContextUsageMetric, TaskExecutionLocation } from '../../../models/task.model';
+import type { ContextUsageMetric, TaskExecutionLocation } from '../tasks/task-primitives';
+import type { TaskTokenSummary } from './task-token-summary.model';
 
 export interface RunRecord {
   index: number;
@@ -129,7 +130,7 @@ export interface CliExecutionContext {
   sources: CliContextSource[];
 }
 
-export interface RunPromptContextSnapshot {
+interface RunPromptContextSnapshot {
   source: string;
   ref: string | null;
   at: string | null;
