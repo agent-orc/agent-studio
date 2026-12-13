@@ -38,10 +38,19 @@ internal static class TeamDefinitionEditorEndpoints
                 var result = editor.Publish(team, draft, actor);
                 return Publication(result);
             })).WithMetadata(new TeamDelegation(TeamAuthority.Edit));
-        group.MapPost("/members/{memberId}/retire", (string memberId, TeamMemberChangeRequest? request,
+        group.MapPost("/members/{memberId}/retire", (string memberId, TeamMemberRetireRequest? request,
             HttpContext context, TeamRetirements retirements) =>
             ExecuteTeam(context, scope, (team, actor) =>
                 Results.Ok(retirements.Retire(team, memberId, request ?? new(), actor))))
+            .WithMetadata(new TeamDelegation(TeamAuthority.Edit));
+        // AGT-4984: People partner proposals of the team, decided by the Owner or the team top holding team.edit.
+        group.MapPost("/proposals/{decisionId}/accept", (string decisionId, TeamMemberRetireRequest? request,
+            HttpContext context, PeoplePartnerReviews reviews) =>
+            ExecuteTeam(context, scope, (team, actor) => Results.Ok(reviews.Accept(team, decisionId, actor, request))))
+            .WithMetadata(new TeamDelegation(TeamAuthority.Edit));
+        group.MapPost("/proposals/{decisionId}/decline", (string decisionId, TeamMemberChangeRequest? request,
+            HttpContext context, PeoplePartnerReviews reviews) =>
+            ExecuteTeam(context, scope, (team, actor) => Results.Ok(reviews.Decline(team, decisionId, actor, request?.Reason))))
             .WithMetadata(new TeamDelegation(TeamAuthority.Edit));
         group.MapPost("/templates/save", (HttpContext context, JsonElement request, TeamTemplateCatalog catalog) =>
             Execute(context, scope, (team, owner) => Results.Ok(catalog.Save(team, Read<TeamTemplateSave>(request), owner.User))));

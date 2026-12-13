@@ -37,12 +37,14 @@ import { TeamMemberStatsTemplateDirective } from './team-member-stats-template.d
 import { ChangePreviewComponent } from '../../change-impact/change-preview/change-preview.component';
 import { changePreviewHeaders, type ChangePreviewRequest } from '../../change-impact/change-impact.model';
 import { TeamMemberSettingsComponent } from '../team-member-settings/team-member-settings';
+import { TeamMemberHandoverComponent, type Handover } from '../team-member-handover/team-member-handover';
+import { TeamMonthlyReviewsComponent, type ReviewMember } from '../team-monthly-reviews/team-monthly-reviews';
 
-/** A retirement or role adoption waiting for its consequences to be confirmed (AGT-4977). */
+/** A role adoption waiting for its consequences to be confirmed (AGT-4977). */
 interface PendingChange { request: ChangePreviewRequest; label: string; save: (previewId: string) => void }
 
 @Component({ selector: 'app-team-member-team-view', standalone: true,
-  imports: [TeamTemplateCatalogComponent, TeamEditorComponent, TeamScopeNavigationComponent, TeamMemberNameFormComponent, RelatedLayoutComponent, AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, TeamMemberStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, TeamMemberReportCardComponent, TeamMemberReportContentComponent, AgentRoleCatalogueComponent, TeamMemberInstructionsComponent, GoalsViewComponent, TeamMemberMemoryComponent, TeamMemberProfileComponent, DepartmentsViewComponent, ChangePreviewComponent, TeamMemberSettingsComponent], templateUrl: './team-member-team-view.html', styleUrl: './team-member-team-view.scss',
+  imports: [TeamTemplateCatalogComponent, TeamEditorComponent, TeamScopeNavigationComponent, TeamMemberNameFormComponent, RelatedLayoutComponent, AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, TeamMemberStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, TeamMemberReportCardComponent, TeamMemberReportContentComponent, AgentRoleCatalogueComponent, TeamMemberInstructionsComponent, GoalsViewComponent, TeamMemberMemoryComponent, TeamMemberProfileComponent, DepartmentsViewComponent, ChangePreviewComponent, TeamMemberSettingsComponent, TeamMemberHandoverComponent, TeamMonthlyReviewsComponent], templateUrl: './team-member-team-view.html', styleUrl: './team-member-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class TeamMemberTeamViewComponent {
   readonly editorProject = computed(() => teamEditorProject(this.teamMemberId()));
@@ -96,6 +98,12 @@ export class TeamMemberTeamViewComponent {
   readonly wakeLabels = teamMemberWakeLabels;
   readonly modelCategories = signal<string[]>([]);
   readonly pendingChange = signal<PendingChange | null>(null);
+  /** AGT-4984: a retirement waiting for its successor and relation choices. */
+  readonly pendingRetire = signal<TeamMemberEntry | null>(null);
+  /** Members by instance id, as the monthly reviews and the handover name them. */
+  readonly reviewMembers = computed<ReviewMember[]>(() => this.entries().flatMap(entry => entry.activation?.instanceId
+    ? [{ id: entry.activation.instanceId, label: this.shortName(entry),
+      serving: ['active', 'shadow', 'paused'].includes(entry.activation.state) }] : []));
   readonly memoryEndpoint = computed(() => {
     const id = this.current()?.activation?.instanceId;
     return this.installationOwner() && id
@@ -188,7 +196,7 @@ export class TeamMemberTeamViewComponent {
     });
     effect(() => { const id = this.teamMemberId(); const workspace = this.workspaceId(); this.sheet.set(null);
       if (id && workspace && this.editorProject() === undefined && !this.installationRole() && !this.departments() && id !== 'magazine' && id !== 'catalog' && id !== 'line-guardian' && !id.startsWith('dispatch:') && !id.startsWith('goals:')) this.loadSheet(workspace, id); });
-    effect(() => { this.current(); this.pendingChange.set(null); });
+    effect(() => { this.current(); this.pendingChange.set(null); this.pendingRetire.set(null); });
   }
   changeWorkspace(id: string): void {
     this.steeringPreview.set(null);
@@ -323,13 +331,13 @@ export class TeamMemberTeamViewComponent {
   openDepartments(): void { this.tabs.open({ kind: 'team', teamMemberId: 'departments' }); }
 
   open(id: string | null): void { this.tabs.open({ kind: 'team', teamMemberId: id, workspaceId: this.workspaceId() }); this.tab.set('feed'); }
-  async action(path: string, key: string, rollback?: () => void, previewId?: string): Promise<void> {
+  async action(path: string, key: string, rollback?: () => void, previewId?: string, body: object = {}): Promise<void> {
     if (!this.workspaceId()) return;
     this.busy.set(key); this.error.set('');
     try {
-      await firstValueFrom(this.http.post(`/api/workspaces/${encodeURIComponent(this.workspaceId())}/team-members/${path}`, {},
+      await firstValueFrom(this.http.post(`/api/workspaces/${encodeURIComponent(this.workspaceId())}/team-members/${path}`, body,
         { headers: changePreviewHeaders(previewId) }));
-      this.pendingChange.set(null);
+      this.pendingChange.set(null); this.pendingRetire.set(null);
       this.load();
     } catch (failure) {
       rollback?.();
@@ -401,10 +409,15 @@ export class TeamMemberTeamViewComponent {
       : encodeURIComponent(entry.id);
     void this.action(`${path}/${verb}`, verb, undefined, previewId);
   }
-  /** AGT-4977: retiring and adopting a new Agent role revision show their consequences first. */
-  reviewChange(entry: TeamMemberEntry, verb: 'retire' | 'adopt'): void {
+  /** AGT-4984: a retirement hands over notes, goals and relations as chosen, after its consequences are shown. */
+  retire(entry: TeamMemberEntry, handover: Handover): void {
+    void this.action(`${encodeURIComponent(entry.id)}/retire`, 'retire', undefined, handover.previewId,
+      { successor: handover.successor, relations: handover.relations });
+  }
+  /** AGT-4977: adopting a new Agent role revision shows its consequences first. */
+  reviewChange(entry: TeamMemberEntry, verb: 'adopt'): void {
     this.pendingChange.set({
-      label: verb === 'retire' ? 'Retire' : `Adopt revision ${entry.adoptableRevision}`,
+      label: `Adopt revision ${entry.adoptableRevision}`,
       request: this.memberRequest(entry, { action: verb }),
       save: previewId => this.change(entry, verb, previewId),
     });

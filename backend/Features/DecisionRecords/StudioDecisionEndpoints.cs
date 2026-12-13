@@ -84,9 +84,9 @@ internal static class StudioDecisionEndpoints
 
         records.MapPost("/{id}/override", (string id, DecisionOverrideRequest request, HttpContext context,
             StudioDecisionStore store, ProjectRegistry projects, AccessSecurityStore security, TimeProvider clock,
-            TeamMemberActivationStore activations, TeamDefinitionEditor editor, TeamChangeLog changes) =>
+            TeamMemberActivationStore activations, TeamDefinitionEditor editor, TeamChangeLog changes, TeamRetirements retirements) =>
             AccessSecurityEndpoints.Execute(() => Override(id, request, context, store, projects, security, clock,
-                activations, editor, changes)))
+                activations, editor, changes, retirements)))
             .RequirePermission(IamPermissions.WorkspaceAdminister);
 
         // AGT-4975: each listed version then and today, marked when it changed since.
@@ -113,7 +113,7 @@ internal static class StudioDecisionEndpoints
 
     private static IResult Override(string id, DecisionOverrideRequest request, HttpContext context,
         StudioDecisionStore store, ProjectRegistry projects, AccessSecurityStore security, TimeProvider clock,
-        TeamMemberActivationStore activations, TeamDefinitionEditor editor, TeamChangeLog changes)
+        TeamMemberActivationStore activations, TeamDefinitionEditor editor, TeamChangeLog changes, TeamRetirements retirements)
     {
         if (StudioDecisionContext.Owner(context, security) is not { } owner)
             return Results.Json(new { error = "owner-required", message = "Only the Owner can override a decision." }, statusCode: 403);
@@ -158,8 +158,7 @@ internal static class StudioDecisionEndpoints
                 {
                     var before = teamChange.Action == "retire"
                         ? teamChange.Before?.Deserialize<TeamRetirementSnapshot>(TeamDefinition.Json) : null;
-                    activations.UndoTeamChange(scope.WorkspaceId, teamChange.MemberId!, teamChange.MemberHistoryCount!.Value,
-                        before, owner.User.Id, record.Id);
+                    retirements.Undo(teamChange, before, owner, record.Id);
                 }
             }));
 

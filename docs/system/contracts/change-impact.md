@@ -46,7 +46,7 @@ version set kind and id and the proposed change:
 
 | `kind` | `id` | `change` |
 |---|---|---|
-| `team-member` | instance ID; `workspaceId` is required | `action` `settings` (default) with `modelCategory` or `resetModelCategory`, `adopt`, or `retire` |
+| `team-member` | instance ID; `workspaceId` is required | `action` `settings` (default) with `modelCategory` or `resetModelCategory`, `adopt`, or `retire` with optional `successor` and `relations` (AGT-4984) |
 | `team` | `<workspace>` or `<workspace>:<project>` | `action` `publish` (default) with the draft `definition` and `templateDraft` for a draft loaded from a template, or `hire` with `shortlistId` and `candidate` |
 | `agent-role` | role ID | none |
 | `goal` | `<project>:<goal key>` | none |
@@ -66,6 +66,7 @@ The answer is kept and returned:
 | `weeklyCost` | `beforeUsd`, `afterUsd` and `basis`, or null where the change has no cost |
 | `violations` | fixed-limit violations: `code`, `message`, `memberIds` |
 | `blocked` | true when `violations` is not empty |
+| `successors` | a retirement only: the serving members of the same Agent role in the member's team, as `usedBy` rows (AGT-4984) |
 
 Each list holds at most 50 rows. A malformed request returns 400 with
 `invalid-change-preview`; an unknown team member returns 404.
@@ -87,12 +88,16 @@ candidate's estimate (`candidate-estimate`).
 creates; its limits come from the template check (`POST /templates/check`),
 which the editor passes before it offers publishing, so its preview reports
 none and the publication checks again. A hire reports a candidate above the hire's weekly budget. A
-retirement runs the existing team checks on every team of the workspace that
-lists the member, with the member, its relations and its rights removed as the
-editor removes them; a workspace team check includes its project teams. Errors
+retirement runs the existing team checks on every team its handover changes,
+as the [handover](people-partner-review.md#retirement-with-handover) leaves
+them: the member removed from the teams that list it, and each relation and
+right it holds reassigned as chosen in `successor` and `relations` or dropped;
+a relation in a team that does not list the member stays unless a holder is
+chosen. A workspace team check includes its project teams. Errors
 that were present before are not the retirement's. The retire routes refuse a
 retirement with such a violation with 422 `change-fixed-limit`. A relation
-left without a holder is shown and does not block.
+left without a holder in a team that lists the member is shown and does not
+block.
 
 ## Storing what was shown
 

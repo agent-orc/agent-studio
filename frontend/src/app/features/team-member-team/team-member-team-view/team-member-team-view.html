@@ -44,12 +44,17 @@
             <button type="button" [disabled]="!!busy()" (click)="change(person, 'activate')">Reactivate</button>
           } @else { <button type="button" [disabled]="!!busy() || !person.activation" (click)="change(person, 'pause')">Pause</button> }
           <button type="button" [disabled]="!!busy() || !person.activation" (click)="change(person, 'deactivate')">Deactivate</button>
-          <button type="button" [disabled]="!!busy() || !person.activation" (click)="reviewChange(person, 'retire')" data-testid="team-member-retire">Retire</button>
+          <button type="button" [disabled]="!!busy() || !person.activation" (click)="pendingRetire.set(person)" data-testid="team-member-retire">Retire</button>
         }
       }
     </div>
     @if (memoryEndpoint(); as endpoint) { <app-team-member-profile [endpoint]="endpoint" [refresh]="current()?.activation" /> }
   </header>
+  @if (pendingRetire(); as person) {
+    <app-team-member-handover class="team-change-preview" [workspaceId]="workspaceId()"
+      [memberId]="person.activation?.instanceId ?? person.id" [holders]="reviewMembers()" [busy]="!!busy()"
+      (confirmed)="retire(person, $event)" (cancelled)="pendingRetire.set(null)" />
+  }
   @if (pendingChange(); as pending) {
     <app-change-preview class="team-change-preview" [request]="pending.request" [confirmLabel]="pending.label"
       [busy]="!!busy()" (confirmed)="pending.save($event)" (cancelled)="pendingChange.set(null)" />
@@ -115,6 +120,10 @@
       </div></section>
     } @empty {
       @if (!loading()) { <p class="team-message" role="status">{{ cards().length ? 'No names or handles match.' : 'No team members are active in this workspace.' }}</p> }
+    }
+    @if (installationOwner() && workspaceId()) {
+      <app-team-monthly-reviews class="team-group" [workspaceId]="workspaceId()" [members]="reviewMembers()"
+        [verification]="verification" (changed)="load()" />
     }
   } @else if (current(); as person) {
     <app-related-layout [projects]="relationProjects()" [focus]="'team-member:' + (person.activation?.instanceId ?? person.id)">

@@ -29,10 +29,12 @@ internal static class TeamMembersRegistration
         registrations.AddSingleton<IStudioDataValidator, TeamDefinitionValidator>();
         registrations.AddSingleton<TeamDefinitionReader>();
         registrations.AddSingleton<TeamChangeLog>();
+        registrations.AddSingleton<TeamHandover>();
         registrations.AddSingleton<TeamRetirements>();
         registrations.AddSingleton<TeamDefinitionEditor>();
         registrations.AddSingleton<HiringStore>();
         registrations.AddSingleton<PeoplePartner>();
+        registrations.AddSingleton<PeoplePartnerReviews>();
         registrations.AddSingleton<HiringTrials>();
         registrations.AddSingleton<TeamHiring>();
         registrations.AddSingleton<ChangeImpactService>();
