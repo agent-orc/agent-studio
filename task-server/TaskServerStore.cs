@@ -454,7 +454,7 @@ public sealed partial class TaskServerStore
                 version,
                 _serverId,
                 ["studio", "runner", "review-runner", TaskServerProtocol.EngineClientKind, "management"],
-                ["coding-plane", "review-plane", "orchestration-plane", "host-orchestrator", "management-plane", "credential-observation-v2", "credential-health-v2", "credential-registry-github-v1", HostPlacementProtocol.Capability],
+                ["coding-plane", "review-plane", "orchestration-plane", "host-orchestrator", "management-plane", "credential-observation-v2", "credential-health-v2", "credential-registry-github-v1", HostPlacementProtocol.Capability, LiveProbeAdmissionProtocol.Capability],
                 [TaskServerHubProtocol.StudioRange()]),
             _startedAt,
             _outboxBacklog,
@@ -4391,6 +4391,18 @@ public sealed partial class TaskServerStore
                 canary_started_at TEXT,
                 canary_until TEXT
             );
+            CREATE TABLE IF NOT EXISTS live_probe_admissions(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                meter_label TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                runner_id TEXT NOT NULL,
+                instance_id TEXT NOT NULL,
+                admitted_at TEXT NOT NULL,
+                active_until TEXT NOT NULL,
+                cost_micro_usd INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS ix_live_probe_admissions_admitted
+                ON live_probe_admissions(meter_label, admitted_at);
             CREATE TABLE IF NOT EXISTS provider_health_items(
                 cohort_key TEXT NOT NULL,
                 credential_generation TEXT NOT NULL,

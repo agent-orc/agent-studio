@@ -906,6 +906,11 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>TaskServer:ContentInlineLimitBytes</code> | <code>1024 * 1024</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:ContentObjectStorePath</code> | <code>unset</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:DataDirectory</code> | <code>data</code> | Default | Default | Default | [TaskServerBootstrapOptions.cs](../../task-server/TaskServerBootstrapOptions.cs), [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs), [appsettings.json](../../task-server/appsettings.json) |
+| <code>TaskServer:DevLiveProbeCap:DailySpendCapUsd</code> | <code>0</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
+| <code>TaskServer:DevLiveProbeCap:EstimatedProbeCostUsd</code> | <code>0</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
+| <code>TaskServer:DevLiveProbeCap:LeaseSeconds</code> | <code>45</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
+| <code>TaskServer:DevLiveProbeCap:MaxConcurrentProbes</code> | <code>0</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
+| <code>TaskServer:DevLiveProbeCap:MeterLabel</code> | <code>""</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:DynamicPlacementCanaryHostIds</code> | <code>[]</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:DynamicPlacementCanaryProjectId</code> | <code>unset</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:DynamicPlacementMode</code> | <code>"shadow"</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
@@ -917,6 +922,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>TaskServer:GateGrantCanaryHostIds</code> | <code>[]</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:GateGrantHalfCores</code> | <code>2</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:GitCommand</code> | <code>"git"</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
+| <code>TaskServer:InstallationEnvironment</code> | <code>"prod"</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:InvariantReconciliationSeconds</code> | <code>30</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:InventoryGraceSeconds</code> | <code>120</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:ListenUrl</code> | <code>http://127.0.0.1:5071</code> | Default | Default | Default | [Program.cs](../../task-server/Program.cs), [TaskServerBootstrapOptions.cs](../../task-server/TaskServerBootstrapOptions.cs), [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs), [appsettings.json](../../task-server/appsettings.json) |

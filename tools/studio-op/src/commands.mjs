@@ -234,9 +234,11 @@ export const COMMANDS = {
         ? [credential.mode && `mode ${credential.mode}`, permissions,
           credential.ownedByUser === false && 'owned by another user'].filter(Boolean).join(', ')
         : 'missing';
-      const data = { credential, server, session, access, asksOwner: asked, levelSwitch: access?.switch ?? LEVEL_SWITCH,
+      const profile = { name: ctx.config.profile ?? null, clientId: ctx.config.clientId ?? 'local-default', configFile: ctx.configFile };
+      const data = { profile, credential, server, session, access, asksOwner: asked, levelSwitch: access?.switch ?? LEVEL_SWITCH,
         refusedRoutes: REFUSED_ROUTES, ownerKeeps: OWNER_KEEPS, securityModel: 'docs/security-model/index.html' };
       return { exitCode, ok: exitCode === EXIT.OK, data, text: lines(
+        profile.name ? `Profile:     ${profile.name} (client id ${profile.clientId}, ${profile.configFile})` : null,
         `Studio:      ${ctx.url}`,
         `Credential:  ${credential.file} (${fileStatus})`,
         credential.prefix ? `Token:       ${credential.kind}, prefix ${credential.prefix}${credential.id ? `, id ${credential.id}` : ''}, bound to ${credential.origin}` : null,

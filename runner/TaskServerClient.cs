@@ -41,6 +41,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     private bool _supportsCapabilityAdvertisement;
     private bool _supportsCredentialObservationV2;
     private bool _supportsCredentialHealthV2;
+    private bool _supportsLiveProbeAdmission;
     private bool _supportsHostOrchestrator;
     private readonly bool _usesServiceCredential;
     private readonly SemaphoreSlim _hostProtocolGate = new(1, 1);
@@ -195,6 +196,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             _supportsCapabilityAdvertisement = false;
             _supportsCredentialObservationV2 = false;
             _supportsCredentialHealthV2 = false;
+            _supportsLiveProbeAdmission = false;
             _supportsHostOrchestrator = false;
             return;
         }
@@ -211,6 +213,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         _supportsCredentialObservationV2 = serverCapabilities.Contains("credential-observation-v2", StringComparer.Ordinal);
         _supportsCredentialHealthV2 = _supportsCredentialObservationV2
             && serverCapabilities.Contains("credential-health-v2", StringComparer.Ordinal);
+        _supportsLiveProbeAdmission = serverCapabilities.Contains(
+            Contract.LiveProbeAdmissionProtocol.Capability, StringComparer.Ordinal);
         _supportsCapabilityAdvertisement =
             serverCapabilities.Contains("capability-advertisement", StringComparer.Ordinal)
             || serverCapabilities.Contains("coding-plane", StringComparer.Ordinal);
@@ -1911,6 +1915,22 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             $"/api/v1/runners/{Uri.EscapeDataString(options.RunnerId)}/provider-canary/{Uri.EscapeDataString(provider)}?instanceId={Uri.EscapeDataString(RunnerInstanceId)}",
             new { }, ct);
         return permit ?? new(false, null, "permit-unavailable");
+    }
+
+    /// <summary>
+    /// AGT-5031: asks the Task Server right before one real provider request of a
+    /// live probe. A server that does not announce the admission keeps the old
+    /// behaviour and admits it; a DEV server answers under its spend and concurrency cap.
+    /// </summary>
+    public async Task<Contract.LiveProbeAdmissionDto> AdmitLiveProbeAsync(string provider, CancellationToken ct)
+    {
+        if (!_supportsLiveProbeAdmission)
+            return new(true, null, Contract.LiveProbeAdmissionProtocol.ServerWithoutAdmission);
+        var options = _options ?? throw new InvalidOperationException("Runner options are unavailable.");
+        var admission = await PostJsonAsync<object, Contract.LiveProbeAdmissionDto>(
+            $"/api/v1/runners/{Uri.EscapeDataString(options.RunnerId)}/live-probe/{Uri.EscapeDataString(provider)}?instanceId={Uri.EscapeDataString(RunnerInstanceId)}",
+            new { }, ct);
+        return admission ?? new(false, null, "admission-unavailable");
     }
 
     public async Task ReportCapabilityFailureAsync(
