@@ -47,6 +47,9 @@ public sealed class HostRouteClassificationTests : IDisposable
 
     private sealed record HostRoute(string Methods, string Template, Monolith Monolith, string? Reason = null);
 
+    private const string ExecutionChoiceReason =
+        "The executor choice is a field of standalone Task Server attempt records; without the route the host launches with its persisted choice (AGT-5038).";
+
     private static readonly HostRoute[] Classified =
     [
         new("GET", "/healthz", Monolith.Anonymous),
@@ -95,6 +98,7 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", "/api/v1/author-checks/attempts/{}/contained", Monolith.Optional, "Remote author checks require the standalone authority for source staging and receipt settlement."),
         new("GET,POST", "/api/v1/failure-fingerprints", Monolith.Optional, "Fingerprint history and cross-host aggregation require the standalone failure ledger."),
         new("POST", "/api/v1/gates/attempts/{}/containment", Monolith.RunnerScope),
+        new("POST", "/api/v1/gates/attempts/{}/execution-choice", Monolith.Optional, ExecutionChoiceReason),
         new("POST", "/api/v1/gates/attempts/{}/phase", Monolith.RunnerScope),
         new("POST", "/api/v1/gates/attempts/{}/renew", Monolith.RunnerScope),
         new("POST", "/api/v1/gates/attempts/{}/report", Monolith.RunnerScope),
@@ -115,6 +119,7 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", "/api/v1/protocol/compatibility", Monolith.RunnerScope),
         new("GET", "/api/v1/reviews/attempts/{}", Monolith.RunnerScope),
         new("POST", "/api/v1/reviews/attempts/{}/cleanup", Monolith.RunnerScope),
+        new("POST", "/api/v1/reviews/attempts/{}/execution-choice", Monolith.Optional, ExecutionChoiceReason),
         new("POST", "/api/v1/reviews/attempts/{}/lease/renew", Monolith.RunnerScope),
         new("POST", "/api/v1/reviews/attempts/{}/reclaim", Monolith.RunnerScope),
         new("POST", "/api/v1/reviews/attempts/{}/report", Monolith.RunnerScope),
@@ -156,6 +161,7 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", "/api/v1/runs/{}/credentials/{}", Monolith.Optional, "The work-container canary requires the standalone attempt credential broker and executor receipt authority."),
         new("POST", "/api/v1/runs/{}/events", Monolith.Optional, "Host-owned orchestration requires the standalone permit and run ledger, including restart reconciliation."),
         new("POST", "/api/v1/runners/{}/clean-context/terminal", Monolith.RunnerScope),
+        new("POST", "/api/v1/runs/{}/execution-choice", Monolith.Optional, ExecutionChoiceReason),
         new("POST", "/api/v1/runs/{}/executor-receipt", Monolith.Optional, "The work-container canary requires the standalone attempt credential broker and executor receipt authority."),
         new("POST", "/api/v1/runs/{}/lease/release", Monolith.Optional, "Host-owned orchestration requires the standalone permit and run ledger, including restart reconciliation."),
         new("POST", "/api/v1/runs/{}/lease/renew", Monolith.Optional, "Host-owned orchestration requires the standalone permit and run ledger, including restart reconciliation."),

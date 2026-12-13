@@ -337,7 +337,9 @@ public sealed record ReviewAttemptDto(
     DateTime? ReportedAt,
     DateTime? CleanedAt,
     string? Outcome,
-    string? FailureClassification);
+    string? FailureClassification,
+    // AGT-5038: executor and capability choice recorded before launch; absent on older attempts.
+    AttemptExecutionRecord? Execution = null);
 
 public sealed record ReviewLeaseDto(
     string LeaseId,
