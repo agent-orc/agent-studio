@@ -212,8 +212,13 @@ public static class TeamMemberEndpoints
                     completion.Key)) is { } decisionId)
             {
                 var choice = completion.Success ? "completed" : "failed";
-                decisions.Append(decisionId, "completed", StudioDecisionWriter.Step("team-member-run", DateTime.UtcNow,
-                    choice, null, decisions.Read(decisionId)?.Places.TeamMemberIds.FirstOrDefault() ?? "Team member", "team-member"));
+                var step = StudioDecisionWriter.Step("team-member-run", DateTime.UtcNow,
+                    choice, null, decisions.Read(decisionId)?.Places.TeamMemberIds.FirstOrDefault() ?? "Team member", "team-member");
+                var run = StudioRunIds.TeamMember(completion.WorkspaceId, completion.Key);
+                decisions.Append(decisionId, "completed", step with
+                {
+                    Deciders = [step.Deciders[0].WithRun(run) with { Model = completion.Model }],
+                });
             }
             await occurrences.PublishCompletionLifecycleAsync(completion, error, ct);
             return accepted ? Results.Ok(new { accepted = true })

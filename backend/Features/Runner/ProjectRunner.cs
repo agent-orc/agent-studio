@@ -64,7 +64,7 @@ public sealed record RunnerCircuitBreakerOptions(
 /// this class is intentionally thin so the lifecycle and the planning concerns
 /// can be read and tested independently.
 /// </summary>
-public class ProjectRunner
+public partial class ProjectRunner
 {
     private const string AgentCliFooterUsageSource = "AGENT (CLI FOOTER) / reported";
     private const string AgentSessionTranscriptUsageSource = "AGENT (SESSION TRANSCRIPT) / reconstructed";
@@ -507,8 +507,10 @@ public class ProjectRunner
         TaskIntegrationStatusService? dependencyIntegration = null,
         TaskListGitProjectionCache? dependencyGitProjection = null,
         OverlapDispatchGuard? overlapGuard = null,
-        RemoteResultFinalizationService? resultFinalization = null)
+        RemoteResultFinalizationService? resultFinalization = null,
+        AgentStudio.DecisionRecords.StudioDecisionStore? versions = null)
     {
+        _versions = versions;
         ProjectName = projectName;
         Entry = entry;
         _logger = logger;
@@ -3595,6 +3597,8 @@ public class ProjectRunner
                         plan.TriggerMetadata.TriggeredBy,
                         plan.PromptTemplate, plan.PromptTemplate is { } template ? _prompts.TryGetEffectiveVersion(template) : null,
                         SelectionId: admissionPlan.SelectionEventId));
+                    StartCodingRunVersions(info, jobId, plan.PromptTemplate, cli.CliType, runModel, runThinkingLevel,
+                        consumedIntent?.IntentId ?? activeRunForSpawn?.SelectionEventId);
                     startResult = await cli.StartAsync(
                         jobId, GetJobKey(jobId), prompt, runWorkingDir,
                         effSessionToResume, effResumeFlag, runModel, runThinkingLevel,

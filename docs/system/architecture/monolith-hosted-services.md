@@ -91,6 +91,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | OrchestratorChatLegacyMigrationHostedService | !PD | infra | Authority host |
 | ProjectChatStartupService | always | infra | Authority host. Migrates legacy project chat and refreshes indexes; shutdown cancels the scan and awaits the active file or SQLite operation. |
 | DecisionReminderSweepHostedService | always | report | Authority host |
+| StudioVersionFacts | always | infra | Authority host. Keeps the current team and owner preference file versions with their content when the published Studio data snapshot changes, checked every five minutes, so decision version comparisons read stored facts (AGT-4975). Makes no transition decision. |
 | DeliveryChainReconciler | always | decide, operator | AI Operator decider `delivery-chain` (`DeliveryChainPolicy`). Effect: `DeliveryChainReconciler` moves the card; a red merge gate is still routed by `GateFailureRouter` before it may park (gate triage, a host rule in the baseline). |
 | BatchMoveJobCoordinator | !PD | apply-recover | Authority (applies an operator command) |
 | TaskIndexCacheDiagnosticsService | always | infra | Authority host |

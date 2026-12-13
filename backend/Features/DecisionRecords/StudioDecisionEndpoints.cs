@@ -78,6 +78,14 @@ internal static class StudioDecisionEndpoints
                 activations, editor, changes)))
             .RequirePermission(IamPermissions.WorkspaceAdminister);
 
+        // AGT-4975: each listed version then and today, marked when it changed since.
+        records.MapGet("/{id}/versions", (string id, HttpContext context, StudioDecisionStore store,
+            ProjectRegistry projects, StudioVersionReader versions) =>
+            store.Read(id) is { } record && CanRead(context, record, projects)
+                ? Results.Ok(versions.Compare(record.Versions)
+                    .Where(entry => StudioVersionEndpoints.CanRead(context, entry.Kind, entry.Id, projects)))
+                : Results.NotFound()).RequirePermission(IamPermissions.ProjectRead);
+
         records.MapGet("/{id}", (string id, HttpContext context, StudioDecisionStore store, ProjectRegistry projects) =>
             store.Read(id) is { } record && CanRead(context, record, projects)
                 ? Results.Ok(record) : Results.NotFound())

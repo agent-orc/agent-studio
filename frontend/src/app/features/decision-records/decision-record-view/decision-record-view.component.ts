@@ -7,6 +7,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Subscription } from 'rxjs';
 import { magazineHref, teamHref } from '../../studio-shell/services/studio-route';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
+import { DecisionVersionsComponent } from '../decision-versions/decision-versions.component';
 import { stepUpErrorCode } from '../../../services/step-up-error';
 import { decisionChoice, decisionRecordUrl, sourceRows, type DecisionContext, type DecisionCost, type DecisionRecord } from '../decision-record';
 
@@ -14,7 +15,7 @@ import { decisionChoice, decisionRecordUrl, sourceRows, type DecisionContext, ty
   selector: 'app-decision-record-view',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [DatePipe, TitleCasePipe, DecimalPipe, CurrencyPipe, JsonPipe, NgTemplateOutlet,
-    LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, OwnerStepUpComponent],
+    LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, OwnerStepUpComponent, DecisionVersionsComponent],
   templateUrl: './decision-record-view.component.html',
   styleUrl: './decision-record-view.component.scss',
 })

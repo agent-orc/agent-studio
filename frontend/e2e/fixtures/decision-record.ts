@@ -25,6 +25,23 @@ export async function captureDecisionSurface(surface: Locator | Page, testInfo: 
 }
 
 const authorAt = '2026-12-10T10:35:00Z';
+const teamThen = '3c'.repeat(20);
+
+/** AGT-4975: the versions then and today; the team changed twice since. */
+export const decisionVersions = [
+  { kind: 'team', id: 'ws-demo:PROJ-002', then: { version: teamThen, number: 7, atUtc: '2026-12-10T08:12:00Z' },
+    today: { version: '8d'.repeat(20), number: 9, atUtc: '2026-12-12T16:40:00Z' }, changed: true, between: 2, retained: true },
+  { kind: 'team-member', id: 'prs_quality', then: { version: '4', number: 4, atUtc: '2026-12-09T13:00:00Z' },
+    today: { version: '4', number: 4, atUtc: '2026-12-09T13:00:00Z' }, changed: false, between: null, retained: true },
+  { kind: 'prompt', id: 'team-member-occurrence:prs_quality', then: { version: 'sha256:' + '5e'.repeat(32), number: 12, atUtc: '2026-12-08T09:30:00Z' },
+    today: { version: 'sha256:' + '5e'.repeat(32), number: 12, atUtc: '2026-12-08T09:30:00Z' }, changed: false, between: null, retained: true },
+  { kind: 'document', id: 'docs/release/checklist.md', then: { version: 'git:41a8e55', number: null, atUtc: null },
+    today: null, changed: false, between: null, retained: false },
+  { kind: 'model', id: 'gpt-6-sol', then: { version: 'codex:gpt-6-sol:high', number: null, atUtc: null },
+    today: null, changed: false, between: null, retained: false },
+  { kind: 'platform', id: 'studio', then: { version: '9f'.repeat(20), number: null, atUtc: null },
+    today: { version: '9f'.repeat(20), number: null, atUtc: null }, changed: false, between: null, retained: false },
+];
 const sources = [
   { ref: 'docs/release/checklist.md', kind: 'document', revision: 'git:41a8e55' },
   { ref: 'docs/review/keyboard-navigation.md', kind: 'rule', revision: 'git:70fc201' },
@@ -44,7 +61,14 @@ export const detailedDecision: DecisionRecord = {
   ...releaseDecision,
   project: 'PROJ-002',
   sensitivity: 'Internal',
-  versions: [{ kind: 'team', id: 'Release team', version: 'v3' }],
+  versions: [
+    { kind: 'team', id: 'ws-demo:PROJ-002', version: teamThen },
+    { kind: 'team-member', id: 'prs_quality', version: '4' },
+    { kind: 'prompt', id: 'team-member-occurrence:prs_quality', version: 'sha256:' + '5e'.repeat(32) },
+    { kind: 'document', id: 'docs/release/checklist.md', version: 'git:41a8e55' },
+    { kind: 'model', id: 'gpt-6-sol', version: 'codex:gpt-6-sol:high' },
+    { kind: 'platform', id: 'studio', version: '9f'.repeat(20) },
+  ],
   places: { cardKeys: ['AGT-183'], documentPaths: [sources[0].ref], dossierEntries: [], teamMemberIds: ['prs_quality'] },
   deciders: [review, owner],
   timeline: [
@@ -66,6 +90,11 @@ export async function stubDecisionDetail(page: Page, rich = false): Promise<void
   await page.route(url + '/context', route => route.fulfill({ json: {
     canOverride: rich, workspace: 'ws-demo', articles: rich
       ? [{ scope: 'installation', slug: 'release-decision', title: 'The frontend release checklist' }] : [],
+  } }));
+  await page.route(url + '/versions', route => route.fulfill({ json: decisionVersions }));
+  await page.route(`**/api/versions/team/ws-demo%3APROJ-002/${teamThen}`, route => route.fulfill({ json: {
+    kind: 'team', id: 'ws-demo:PROJ-002', version: teamThen, retained: true, number: 7, atUtc: '2026-12-10T08:12:00Z',
+    content: JSON.stringify({ schemaVersion: 1, members: ['prs_quality', 'prs_release'], relations: [], rights: [] }, null, 2),
   } }));
   await page.route(url + '/cost', route => route.fulfill({ json: {
     decisionId: record.id,

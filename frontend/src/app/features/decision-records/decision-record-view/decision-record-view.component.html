@@ -113,6 +113,8 @@
       </section>
     </div>
 
+    @if (value.versions?.length) { <app-decision-versions [recordId]="value.id" /> }
+
     <section aria-labelledby="decision-cost">
       <h2 id="decision-cost">Cost</h2>
       @if (cost(); as costs) {

@@ -40,8 +40,9 @@ magazine slugs) and `versions`. A decider has `kind` (`owner`,
 `team-member`, `engine` or `operator`), `identity`, `verdict`, `atUtc`
 and `shadow`. A model-backed decider can also carry `model` and
 `thinkingLevel` from its run. Human, deterministic and older entries may
-omit both fields. Each version is `{ kind, id, version }`. Team versions use
-kind `team` when available. Current writers emit an empty array.
+omit both fields. Each version is `{ kind, id, version }`; see
+[Version sets](decision-record-versions.md). Records written before
+AGT-4975 keep an empty array. A decider that a run made can also carry `runId`.
 
 ## Writer references
 
@@ -204,7 +205,8 @@ job or team member run. The same brief-check ID covers guide and Card
 steward calls and rechecks of an open hold. Engine fallback jobs share
 their occurrence's ID. A team member run owns the cost of making its
 recommendations as a group. Each recommendation retains its own record
-for the subsequent item choice. Team version fields remain empty.
+for the subsequent item choice. The versions of each run join its records
+as described in [Version sets](decision-record-versions.md).
 
 The Studio model invocation envelope carries optional `decisionId` and
 `decider` fields in its context. Older producers can omit them. The ledger

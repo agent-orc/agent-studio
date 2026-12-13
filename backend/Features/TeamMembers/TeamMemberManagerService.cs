@@ -523,7 +523,7 @@ public sealed class TeamMemberManagerService
             new("manager-decision", receipt.AtUtc, StudioDecisionStatuses.Decided, receipt.Outcome,
                 string.Join("\n", new[] { receipt.Reason, receipt.Refusal }.OfType<string>()),
                 [new StudioDecisionDecider("team-member", run?.InstanceId ?? teamMemberId, receipt.Outcome, receipt.AtUtc)
-                    .WithSources(sources, citations) with
+                    .WithSources(sources, citations).WithRun(run is null ? null : StudioRunIds.TeamMember(run.WorkspaceId, run.Key)) with
                     { Model = run?.ActualModel ?? run?.Model, ThinkingLevel = run?.ThinkingLevel }]), Link);
         return receipt;
     }

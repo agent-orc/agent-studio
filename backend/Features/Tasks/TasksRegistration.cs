@@ -61,7 +61,9 @@ internal static class TasksRegistration
         // AGT-3564: Human Review acceptance readiness (a dry run of the completion checks).
         registrations.AddSingleton<AcceptanceReadinessService>();
         registrations.AddSingleton<DecisionCardService>();
+        registrations.AddSingleton<AgentStudio.DecisionRecords.StudioVersionCapture>();
         registrations.AddSingleton<AgentStudio.DecisionRecords.StudioDecisionStore>();
+        registrations.AddSingleton<AgentStudio.DecisionRecords.StudioVersionReader>();
         registrations.AddSingleton<AgentStudio.DecisionRecords.StudioDecisionCostService>();
 
         // Decision cards, apply step and creation paths (Dossier decision-cards D3=C, D5=A).
@@ -69,6 +71,7 @@ internal static class TasksRegistration
         registrations.AddSingleton<DecisionCardRequests>();
         registrations.AddSingleton<DecisionReminderSweep>();
         registrationOrder.Add(450, () => registrations.AddHostedService<DecisionReminderSweepHostedService>());
+        registrationOrder.Add(455, () => registrations.AddHostedService<AgentStudio.DecisionRecords.StudioVersionFacts>());
         registrations.AddSingleton<DeliveryChainReconciler>();
         registrationOrder.Add(470, () => registrations.AddHostedService(sp => sp.GetRequiredService<DeliveryChainReconciler>()));
         registrations.AddSingleton<IBatchMoveItemExecutor, BatchMoveItemExecutor>();

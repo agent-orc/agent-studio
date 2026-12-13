@@ -43,6 +43,8 @@ public sealed record BriefCheckOutcome(
     internal BriefHoldVerdict? HoldVerdict { get; init; }
     internal IReadOnlyList<StudioDecisionSource> ReadSources { get; init; } = [];
     internal IReadOnlyList<DecisionCitationV1> Citations { get; init; } = [];
+    /// <summary>The run whose version set this check's decider entry records (AGT-4975).</summary>
+    internal string? VersionRun { get; init; }
 }
 
 /// <summary>
@@ -59,7 +61,8 @@ public sealed class BriefCheckRunner(
     ProjectSettingsService settings,
     ILogger<BriefCheckRunner> logger,
     ProjectStyleGuideService? repositories = null,
-    ITokenPricing? pricing = null)
+    ITokenPricing? pricing = null,
+    StudioDecisionStore? versions = null)
 {
     public const string StepId = AdHocUsageSources.BriefCheck;
     public const string TemplateName = "brief-check.md";
@@ -68,6 +71,28 @@ public sealed class BriefCheckRunner(
 
     /// <summary>Wall-clock cap of one call; tests shorten it.</summary>
     internal TimeSpan Timeout { get; init; } = BriefCheckGate.CallTimeout;
+
+    /// <summary>
+    /// AGT-4975: a brief check or Card steward call stores the versions it knows when it
+    /// starts: team, prompt template, model and platform. Its read sources join at the decision.
+    /// </summary>
+    private string? StartRunVersions(BriefCheckInput input, string? template, string cli, string model, string thinking,
+        string hash)
+    {
+        if (versions?.Capture is not { } capture) return null;
+        var run = StudioRunIds.BriefCheck(input.Project, input.CardKey ?? input.TaskId ?? "card", hash + ":" + Guid.NewGuid().ToString("N"));
+        var now = DateTime.UtcNow;
+        try
+        {
+            versions.StartRun(run, capture.Run(input.Project, template, cli, model, thinking, now), now);
+            return run;
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
+        {
+            logger.LogWarning(ex, "Brief check run versions could not be stored for {Card}", input.CardKey);
+            return null;
+        }
+    }
 
     public Task<BriefCheckOutcome> CheckAsync(BriefCheckInput input, CancellationToken ct) =>
         RunAsync(input, null, null, null, null, false, ct);
@@ -88,12 +113,14 @@ public sealed class BriefCheckRunner(
             ? CardWritingGuide.Read(AgentStudio.Runner.PromptRuleCatalogue.Default, repositoryRoot) : null;
         var step = stewardPrompt is null ? StepId : AgentStudio.TeamMembers.CardStewardRole.Id;
         var started = DateTime.UtcNow;
+        string? versionRun = null;
 
         BriefCheckOutcome Outcome(string status, IReadOnlyList<BriefCheckFinding> findings, string? reason, string? detail,
             CliOneShotResult? result = null) =>
             new(status, findings, reason, detail, result?.EffectiveCliType ?? cli, result?.EffectiveModel ?? model,
                 result?.EffectiveThinkingLevel ?? thinking, guide?.Version ?? "", result?.Usage?.InputTokens ?? 0,
-                result?.Usage?.OutputTokens ?? 0, Cost(result), (long)(DateTime.UtcNow - started).TotalMilliseconds, hash);
+                result?.Usage?.OutputTokens ?? 0, Cost(result), (long)(DateTime.UtcNow - started).TotalMilliseconds, hash)
+            { VersionRun = versionRun };
 
         var oneShot = oneShots.Get(cli);
         if (oneShot is null)
@@ -121,6 +148,7 @@ public sealed class BriefCheckRunner(
                 new JsonSerializerOptions { WriteIndented = true }),
         }, new PromptCallContext(input.Project, StepId, model));
 
+        versionRun = StartRunVersions(input, stewardPrompt is null ? TemplateName : null, cli, model, thinking, hash);
         // No repository checkout: the call runs in an empty directory.
         var workingDirectory = Directory.CreateTempSubdirectory("brief-check-").FullName;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);

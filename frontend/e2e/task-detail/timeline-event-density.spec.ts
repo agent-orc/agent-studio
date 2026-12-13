@@ -439,10 +439,11 @@ test('shared decision record links from the card timeline in both themes', async
   await expect(page.getByText(releaseDecision.reasons!)).toBeVisible();
   await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
   const detail = page.locator('app-decision-record-view');
-  await expect(detail.getByRole('table').getByRole('row')).toHaveCount(4);
-  await expect(detail.getByRole('table')).toContainText('Decisive');
-  await expect(detail.getByRole('table')).toContainText('Cited');
-  await expect(detail.getByRole('table').getByText('Read', { exact: true })).toHaveCount(2);
+  const sourceTable = detail.getByRole('table', { name: 'Sources and influence' });
+  await expect(sourceTable.getByRole('row')).toHaveCount(4);
+  await expect(sourceTable).toContainText('Decisive');
+  await expect(sourceTable).toContainText('Cited');
+  await expect(sourceTable.getByText('Read', { exact: true })).toHaveCount(2);
   await expect(detail.getByRole('heading', { name: 'Making' })).toBeVisible();
   await expect(detail.getByRole('heading', { name: 'Waiting' })).toBeVisible();
   await expect(detail.getByRole('heading', { name: 'Consequences' })).toBeVisible();

@@ -10,6 +10,7 @@ public sealed partial class StudioDecisionStore
     internal bool Override(StudioDecisionRecord record, int expectedSteps, StudioDecisionStep step,
         IReadOnlyCollection<string> recipients, Action? apply = null)
     {
+        var owner = OwnerVersions(step, record.Project);
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
         var operation = "owner-override:" + expectedSteps.ToString(CultureInfo.InvariantCulture);
@@ -30,7 +31,7 @@ public sealed partial class StudioDecisionStore
             return false;
 
         apply?.Invoke();
-        AddStep(connection, transaction, record.Id, operation, step);
+        AddStep(connection, transaction, record.Id, operation, step, owner);
         foreach (var member in recipients)
         {
             using var lesson = Command(connection, transaction, """

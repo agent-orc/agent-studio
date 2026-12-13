@@ -6,7 +6,8 @@ using Microsoft.Data.Sqlite;
 namespace AgentStudio.DecisionRecords;
 
 /// <summary>Installation-owned decision identities and immutable timeline entries.</summary>
-public sealed partial class StudioDecisionStore(IConfiguration configuration, ProjectRegistry projects)
+public sealed partial class StudioDecisionStore(IConfiguration configuration, ProjectRegistry projects,
+    StudioVersionCapture? capture = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly string? _path = string.IsNullOrWhiteSpace(configuration["TaskRepository"]) ? null
@@ -18,9 +19,10 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         StudioDecisionPlaces places, StudioDecisionStep step, Func<string, bool>? link = null,
         IReadOnlyList<StudioDecisionVersion>? versions = null, string? operation = null)
     {
+        var owner = OwnerVersions(step, project);
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
-        var id = Write(connection, transaction, new(source, project, question, options, places, step, operation), versions)!;
+        var id = Write(connection, transaction, new(source, project, question, options, places, step, operation), versions, owner)!;
         if (link is not null && !link(id)) return null;
         transaction.Commit();
         return id;
@@ -29,9 +31,10 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
     internal bool WriteAll(IReadOnlyList<StudioDecisionWrite> writes, Func<bool> link)
     {
         if (writes.Count == 0) return link();
+        var owners = writes.Select(write => OwnerVersions(write.Step, write.Project)).ToArray();
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
-        foreach (var write in writes) Write(connection, transaction, write);
+        for (var index = 0; index < writes.Count; index++) Write(connection, transaction, writes[index], owner: owners[index]);
         if (!link()) return false;
         transaction.Commit();
         return true;
@@ -52,7 +55,7 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
     }
 
     private string? Write(SqliteConnection connection, SqliteTransaction transaction, StudioDecisionWrite write,
-        IReadOnlyList<StudioDecisionVersion>? versions = null)
+        IReadOnlyList<StudioDecisionVersion>? versions = null, IReadOnlyList<StudioDecisionVersion>? owner = null)
     {
         var (source, project, question, options, places, step, operation, existingOnly) = write;
         var id = FindId(connection, transaction, source);
@@ -72,11 +75,11 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
                 ("$project", registered?.Id ?? project), ("$question", question),
                 ("$options", Serialize(options)), ("$places", Serialize(places)), ("$versions", Serialize(versions ?? [])));
             insert.ExecuteNonQuery();
-            AddStep(connection, transaction, id, operation ?? "created", step);
+            AddStep(connection, transaction, id, operation ?? "created", step, owner);
         }
         else if (operation is not null)
         {
-            AddStep(connection, transaction, id, operation, step);
+            AddStep(connection, transaction, id, operation, step, owner);
         }
         return id;
     }
@@ -84,6 +87,7 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
     internal bool Append(string id, string operation, StudioDecisionStep step, Func<string, bool>? link = null,
         string? linkedCard = null, IReadOnlyList<string>? teamMembers = null, BriefHoldReview? hold = null)
     {
+        var owner = capture is null ? [] : OwnerVersions(step, StoredProject(id));
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
         if (linkedCard is not null)
@@ -104,7 +108,7 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
                 """, ("$id", id), ("$member", member));
             place.ExecuteNonQuery();
         }
-        AddStep(connection, transaction, id, operation, step);
+        AddStep(connection, transaction, id, operation, step, owner);
         if (hold is not null) QueueBriefHold(connection, transaction, id, hold);
         if (link is not null && !link(id)) return false;
         transaction.Commit();
@@ -113,6 +117,7 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
 
     internal void ResolveOpen(string id, StudioDecisionStep step)
     {
+        var owner = capture is null ? [] : OwnerVersions(step, StoredProject(id));
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
         using var open = Command(connection, transaction, """
@@ -121,7 +126,7 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
             ) WHERE json_extract(body, '$.status') = 'open'
             """, ("$id", id));
         if (open.ExecuteScalar() is long sequence)
-            AddStep(connection, transaction, id, "resolve:" + sequence.ToString(CultureInfo.InvariantCulture), step);
+            AddStep(connection, transaction, id, "resolve:" + sequence.ToString(CultureInfo.InvariantCulture), step, owner);
         transaction.Commit();
     }
 
@@ -247,13 +252,14 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
     }
 
     private void AddStep(SqliteConnection connection, SqliteTransaction transaction, string id,
-        string operation, StudioDecisionStep step)
+        string operation, StudioDecisionStep step, IReadOnlyList<StudioDecisionVersion>? owner = null)
     {
         using var command = Command(connection, transaction, """
             INSERT INTO decision_steps (id, operation, body) VALUES ($id, $operation, $body)
             ON CONFLICT(id, operation) DO NOTHING
             """, ("$id", id), ("$operation", operation), ("$body", Serialize(step)));
         if (command.ExecuteNonQuery() == 0) return;
+        MergeStepVersions(connection, transaction, id, step, owner ?? []);
         foreach (var decider in step.Deciders)
         {
             var references = (decider.Citations ?? []).Where(citation => !citation.MissingFromReadList)

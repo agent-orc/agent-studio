@@ -1919,7 +1919,8 @@ public sealed class AccessSecurityMiddleware
             return ProjectRouteAddress.WorkspaceWide;
         }
         // A decision record resolves its project in the store, including on list reads.
-        if (AgentStudio.DecisionRecords.StudioDecisionEndpoints.Owns(path))
+        if (AgentStudio.DecisionRecords.StudioDecisionEndpoints.Owns(path)
+            || AgentStudio.DecisionRecords.StudioVersionEndpoints.Owns(path))
             return ProjectRouteAddress.DeferredToHandler;
 
         if (path.Equals("/api/workspace/model-calls/reports", StringComparison.OrdinalIgnoreCase))

@@ -133,3 +133,62 @@ export function sourceRows(deciders: DecisionDecider[]): SourceRow[] {
   }
   return [...rows.values()];
 }
+
+/** AGT-4975: one version of an object with its sequential number and date when known. */
+export interface DecisionVersionPoint {
+  version: string;
+  number: number | null;
+  atUtc: string | null;
+}
+
+/** A version set entry with the version then and the current version today. */
+export interface DecisionVersionComparison {
+  kind: string;
+  id: string;
+  then: DecisionVersionPoint;
+  today: DecisionVersionPoint | null;
+  changed: boolean;
+  between: number | null;
+  retained: boolean;
+}
+
+export interface DecisionVersionContent {
+  kind: string;
+  id: string;
+  version: string;
+  retained: boolean;
+  content: string | null;
+  number: number | null;
+  atUtc: string | null;
+  reason?: string | null;
+}
+
+const versionKindLabels: Record<string, string> = {
+  'team': 'Team', 'team-member': 'Team member', 'owner-preference': 'Owner preferences', 'rule': 'Rule',
+  'agent-role': 'Agent role', 'goal': 'Goal', 'prompt': 'Prompt', 'skill': 'Skill', 'agent-doc': 'Agent doc',
+  'charter': 'Charter', 'document': 'Document', 'model': 'Model', 'platform': 'Platform',
+};
+
+export function versionKindLabel(kind: string): string {
+  return versionKindLabels[kind] ?? kind;
+}
+
+/** The version API path; an id may hold slashes, so each of its segments is encoded on its own. */
+export function versionContentUrl(entry: Pick<DecisionVersionComparison, 'kind' | 'id'>, version: string): string {
+  return `/api/versions/${encodeURIComponent(entry.kind)}/${entry.id.split('/').map(encodeURIComponent).join('/')}/`
+    + encodeURIComponent(version);
+}
+
+/** "v7 · 10.12." from the version history; a raw commit or digest is shortened, its full value goes to the tooltip. */
+export function versionLabel(point: DecisionVersionPoint): string {
+  if (point.number !== null) {
+    if (!point.atUtc) return `v${point.number}`;
+    const at = new Date(point.atUtc);
+    const day = String(at.getUTCDate()).padStart(2, '0');
+    const month = String(at.getUTCMonth() + 1).padStart(2, '0');
+    return `v${point.number} · ${day}.${month}.`;
+  }
+  if (/^[0-9a-f]{40,64}$/.test(point.version)) return point.version.slice(0, 12);
+  if (/^sha256:[0-9a-f]{64}$/.test(point.version)) return point.version.slice(0, 19);
+  return point.version;
+}

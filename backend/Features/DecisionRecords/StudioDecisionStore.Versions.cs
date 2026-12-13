@@ -1,0 +1,244 @@
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+
+namespace AgentStudio.DecisionRecords;
+
+/// <summary>A version whose content the Studio database keeps, with its sequential number per object.</summary>
+public sealed record StudioKeptVersion(string Kind, string Id, string Version, int Number, DateTime AtUtc, string? Content);
+
+/// <summary>
+/// AGT-4975: the version set of every run and the versions of database objects. Both live
+/// in the Studio API's own database beside the decision records; only the Studio API reads
+/// them. A separate file lets a team member settings save record its revision while a
+/// decision transaction (for example an undo) holds the decision database.
+/// </summary>
+public sealed partial class StudioDecisionStore
+{
+    private readonly string? _versionsPath = string.IsNullOrWhiteSpace(configuration["TaskRepository"]) ? null
+        : Path.Combine(configuration["TaskRepository"]!, ".metadata", "decision-versions.sqlite");
+
+    private const string VersionSchema = """
+        CREATE TABLE IF NOT EXISTS run_versions (
+            run TEXT PRIMARY KEY, started_at TEXT NOT NULL, body TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS object_versions (
+            kind TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL, number INTEGER NOT NULL,
+            digest TEXT, at TEXT NOT NULL, content TEXT, PRIMARY KEY(kind, id, version)
+        ) WITHOUT ROWID;
+        """;
+
+    internal StudioVersionCapture? Capture => capture;
+
+    /// <summary>
+    /// Stores the versions a run knows when it starts. A repeated start after a restart keeps
+    /// the first capture, so a team version published later never enters this run (E33).
+    /// </summary>
+    internal void StartRun(string run, IEnumerable<StudioDecisionVersion> versions, DateTime at)
+    {
+        if (_versionsPath is null) return;
+        using var connection = OpenVersions();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        using var insert = Command(connection, transaction, """
+            INSERT INTO run_versions (run, started_at, body) VALUES ($run, $at, $body)
+            ON CONFLICT(run) DO NOTHING
+            """, ("$run", run), ("$at", at.ToString("O", CultureInfo.InvariantCulture)),
+            ("$body", Serialize(StudioVersionIdentity.Union(versions))));
+        insert.ExecuteNonQuery();
+        transaction.Commit();
+    }
+
+    /// <summary>Adds the revisions of sources a run read and the model settings it used as it proceeds.</summary>
+    internal void AddRunVersions(string run, IEnumerable<StudioDecisionVersion> versions)
+    {
+        if (_versionsPath is null) return;
+        using var connection = OpenVersions();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        AddRunVersions(connection, transaction, run, versions.ToArray());
+        transaction.Commit();
+    }
+
+    public IReadOnlyList<StudioDecisionVersion> RunVersions(string run)
+    {
+        if (_versionsPath is null || !File.Exists(_versionsPath)) return [];
+        using var connection = OpenVersions();
+        return RunVersions(connection, null, run) ?? [];
+    }
+
+    private static IReadOnlyList<StudioDecisionVersion>? RunVersions(SqliteConnection connection,
+        SqliteTransaction? transaction, string run)
+    {
+        using var query = Command(connection, transaction, "SELECT body FROM run_versions WHERE run = $run", ("$run", run));
+        return query.ExecuteScalar() is string body
+            ? JsonSerializer.Deserialize<StudioDecisionVersion[]>(body, Json) : null;
+    }
+
+    private static IReadOnlyList<StudioDecisionVersion> AddRunVersions(SqliteConnection connection,
+        SqliteTransaction transaction, string run, IReadOnlyList<StudioDecisionVersion> added)
+    {
+        var current = RunVersions(connection, transaction, run);
+        var merged = StudioVersionIdentity.Union(current, added);
+        if (current is not null && merged.Count == current.Count) return current;
+        using var upsert = Command(connection, transaction, """
+            INSERT INTO run_versions (run, started_at, body) VALUES ($run, $at, $body)
+            ON CONFLICT(run) DO UPDATE SET body = excluded.body
+            """, ("$run", run), ("$at", DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture)),
+            ("$body", Serialize(merged)));
+        upsert.ExecuteNonQuery();
+        return merged;
+    }
+
+    /// <summary>
+    /// Keeps the content of one version of a database object. The first capture wins and
+    /// gets the next sequential number of that object.
+    /// </summary>
+    internal void KeepVersion(string kind, string id, string version, DateTime at, string? content, int? number = null)
+    {
+        if (_versionsPath is null) return;
+        using var connection = OpenVersions();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        InsertVersion(connection, transaction, kind, id, version, null, at, content, number);
+        transaction.Commit();
+    }
+
+    /// <summary>
+    /// The revision of database-only settings: it increases whenever the digest changes and
+    /// keeps every earlier revision readable.
+    /// </summary>
+    internal int Revision(string kind, string id, string digest, DateTime at, string content)
+    {
+        if (_versionsPath is null) return 0;
+        using var connection = OpenVersions();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        using var latest = Command(connection, transaction, """
+            SELECT number, digest FROM object_versions WHERE kind = $kind AND id = $id ORDER BY number DESC LIMIT 1
+            """, ("$kind", kind), ("$id", id));
+        int number;
+        using (var reader = latest.ExecuteReader())
+        {
+            if (reader.Read() && !reader.IsDBNull(1) && reader.GetString(1) == digest)
+                return reader.GetInt32(0);
+        }
+        number = InsertVersion(connection, transaction, kind, id, null, digest, at, content);
+        transaction.Commit();
+        return number;
+    }
+
+    /// <summary>
+    /// A repository file passes its number in the file's commit history; a database object
+    /// takes the next number of that object.
+    /// </summary>
+    private static int InsertVersion(SqliteConnection connection, SqliteTransaction transaction, string kind, string id,
+        string? version, string? digest, DateTime at, string? content, int? known = null)
+    {
+        using var next = Command(connection, transaction,
+            "SELECT COALESCE(MAX(number), 0) + 1 FROM object_versions WHERE kind = $kind AND id = $id",
+            ("$kind", kind), ("$id", id));
+        var number = known ?? Convert.ToInt32(next.ExecuteScalar(), CultureInfo.InvariantCulture);
+        using var insert = Command(connection, transaction, """
+            INSERT INTO object_versions (kind, id, version, number, digest, at, content)
+            VALUES ($kind, $id, $version, $number, $digest, $at, $content)
+            ON CONFLICT(kind, id, version) DO NOTHING
+            """, ("$kind", kind), ("$id", id), ("$version", version ?? number.ToString(CultureInfo.InvariantCulture)),
+            ("$number", number), ("$digest", digest), ("$at", at.ToString("O", CultureInfo.InvariantCulture)),
+            ("$content", content));
+        insert.ExecuteNonQuery();
+        return number;
+    }
+
+    public StudioKeptVersion? KeptVersion(string kind, string id, string version) =>
+        KeptVersions(kind, id, version).SingleOrDefault();
+
+    public IReadOnlyList<StudioKeptVersion> KeptVersions(string kind, string id) => KeptVersions(kind, id, null);
+
+    private IReadOnlyList<StudioKeptVersion> KeptVersions(string kind, string id, string? version)
+    {
+        if (_versionsPath is null || !File.Exists(_versionsPath)) return [];
+        using var connection = OpenVersions();
+        using var query = Command(connection, null, """
+            SELECT version, number, at, content FROM object_versions
+            WHERE kind = $kind AND id = $id AND ($version IS NULL OR version = $version) ORDER BY number
+            """, ("$kind", kind), ("$id", id), ("$version", version));
+        using var reader = query.ExecuteReader();
+        var rows = new List<StudioKeptVersion>();
+        while (reader.Read())
+            rows.Add(new(kind, id, reader.GetString(0), reader.GetInt32(1),
+                DateTime.Parse(reader.GetString(2), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+                reader.IsDBNull(3) ? null : reader.GetString(3)));
+        return rows;
+    }
+
+    /// <summary>
+    /// Owner decisions carry no run: they get the team version current at the owner's action
+    /// and the platform. Read before the write transaction so no data repository lock is
+    /// taken while the decision database is locked.
+    /// </summary>
+    private IReadOnlyList<StudioDecisionVersion> OwnerVersions(StudioDecisionStep step, string? project) =>
+        capture is not null && step.Deciders.Any(decider => decider.Kind == "owner" && decider.RunId is null)
+            ? capture.Owner(ProjectKey(project)) : [];
+
+    private SqliteConnection OpenVersions()
+    {
+        if (_versionsPath is null) throw new InvalidOperationException("Version sets require the installation task repository.");
+        Directory.CreateDirectory(Path.GetDirectoryName(_versionsPath)!);
+        var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = _versionsPath }.ToString());
+        try
+        {
+            connection.Open();
+            using var schema = Command(connection, null, VersionSchema);
+            schema.ExecuteNonQuery();
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
+    }
+
+    private string? StoredProject(string id)
+    {
+        if (_path is null || !File.Exists(_path)) return null;
+        using var connection = Open();
+        using var query = Command(connection, null, "SELECT project FROM decisions WHERE id = $id", ("$id", id));
+        return query.ExecuteScalar() as string;
+    }
+
+    /// <summary>
+    /// Fills the decision's versions with the union of the sets of the runs whose decider
+    /// entries this step records. Each run first stores the sources it read and the model it
+    /// used, so the set is complete before the decision consumes it. The team version is
+    /// never looked up again here.
+    /// </summary>
+    private void MergeStepVersions(SqliteConnection connection, SqliteTransaction transaction, string id,
+        StudioDecisionStep step, IReadOnlyList<StudioDecisionVersion> extra)
+    {
+        var contributed = new List<StudioDecisionVersion>(extra);
+        var runs = step.Deciders.Where(decider => decider.RunId is { Length: > 0 }).ToArray();
+        if (runs.Length > 0 && _versionsPath is not null)
+        {
+            // The run sets commit first: what a run read and used belongs to the run either way.
+            using var versions = OpenVersions();
+            using var write = versions.BeginTransaction(deferred: false);
+            foreach (var decider in runs)
+            {
+                var current = RunVersions(versions, write, decider.RunId!) ?? [];
+                var used = (decider.ReadSources ?? []).Select(StudioVersionIdentity.FromSource).OfType<StudioDecisionVersion>().ToList();
+                if (StudioVersionIdentity.FromDecider(decider) is { } model
+                    && !current.Any(entry => entry.Kind == StudioVersionKinds.Model && entry.Id == model.Id))
+                    used.Add(model);
+                contributed.AddRange(AddRunVersions(versions, write, decider.RunId!, used));
+            }
+            write.Commit();
+        }
+        if (contributed.Count == 0) return;
+        using var read = Command(connection, transaction, "SELECT versions FROM decisions WHERE id = $id", ("$id", id));
+        var existing = read.ExecuteScalar() is string body
+            ? JsonSerializer.Deserialize<StudioDecisionVersion[]>(body, Json) ?? [] : [];
+        var merged = StudioVersionIdentity.Union(existing, contributed);
+        if (merged.Count == existing.Length) return;
+        using var update = Command(connection, transaction, "UPDATE decisions SET versions = $versions WHERE id = $id",
+            ("$id", id), ("$versions", Serialize(merged)));
+        update.ExecuteNonQuery();
+    }
+}
