@@ -5,6 +5,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ProjectDetailComponent, liveDecisionTone } from './project-detail';
+import { WORKSPACE_DIRECTORY_PROVIDER } from '../../../../services/workspace-directory.provider';
 
 /**
  * Cycle 11c smoke. Compiles + instantiates the standalone component.
@@ -22,7 +23,7 @@ describe('ProjectDetailComponent (smoke)', () => {
   it.each(['develop', 'main'])('names the configured %s integration branch in auto-push settings', async (branch) => {
     await TestBed.configureTestingModule({
       imports: [ProjectDetailComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(ProjectDetailComponent);
     fixture.componentRef.setInput('projectName', 'demo');
@@ -40,6 +41,7 @@ describe('ProjectDetailComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [ProjectDetailComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(), provideHttpClient(),
         provideHttpClientTesting(), provideRouter([]),
       ],
@@ -73,6 +75,7 @@ describe('ProjectDetailComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [ProjectDetailComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -96,6 +99,7 @@ describe('ProjectDetailComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [ProjectDetailComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -122,6 +126,7 @@ describe('ProjectDetailComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [ProjectDetailComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -154,6 +159,7 @@ describe('ProjectDetailComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [ProjectDetailComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(), provideHttpClient(),
         provideHttpClientTesting(), provideRouter([]),
       ],
@@ -192,6 +198,7 @@ describe('ProjectDetailComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [ProjectDetailComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(), provideHttpClient(),
         provideHttpClientTesting(), provideRouter([]),
       ],
@@ -257,6 +264,7 @@ describe('ProjectDetailComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [ProjectDetailComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -293,7 +301,7 @@ describe('ProjectDetailComponent settings refresh', () => {
   async function open() {
     await TestBed.configureTestingModule({
       imports: [ProjectDetailComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(ProjectDetailComponent);
     fixture.componentRef.setInput('projectName', 'demo');

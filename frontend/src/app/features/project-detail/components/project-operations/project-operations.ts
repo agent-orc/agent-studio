@@ -9,7 +9,7 @@ import { take } from 'rxjs';
 import { hostStateLabel, hostStateTone, metric, ratio, type IntegrationConflictReservation, type OperationsLogResult, type OperationsTrace, type OperationsSpan, type ProjectOperations } from './project-operations.model';
 import { OperationsTrendComponent } from '../operations-trend/operations-trend';
 import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
-import { studioProjectSlug } from '../../../../services/studio-project-slug.util';
+import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
 import type { PostMergeCoverage, ProjectTesting } from '../../../../models/task.model';
 
 interface AfterMergeRun {

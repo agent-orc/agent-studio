@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { TaskState, type TaskInfo } from '../../../../models/task.model';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { withRouteSegment } from '../../../../services/url-hash.util';
+import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
 import { AcceptanceReadinessStore } from '../../state/acceptance-readiness.store';
 import { readinessPresentation } from '../../models/acceptance-readiness.model';
 import { acceptancePrimaryReason } from '../../models/acceptance-primary-reason';

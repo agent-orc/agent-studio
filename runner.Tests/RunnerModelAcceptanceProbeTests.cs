@@ -279,7 +279,8 @@ public sealed class RunnerModelAcceptanceProbeTests
     [Theory]
     [InlineData(CodexCliRelease.Gpt62Sol)]
     [InlineData(CodexCliRelease.Gpt62Astra)]
-    public async Task Gpt62_route_gets_its_own_host_acceptance_evidence(string model)
+    [InlineData(CodexCliRelease.Gpt63Astra)]
+    public async Task Version_gated_codex_route_gets_its_own_host_acceptance_evidence(string model)
     {
         var probe = new RunnerModelAcceptanceProbe();
         probe.Configure((provider, probed, _) =>

@@ -61,6 +61,22 @@ list price x `TokenEconomyPriceProvider.CodexCreditsPerUsd` (25). Studio has no
 Codex credit meter, so the rate is carried on the price basis only. Calls
 before 2026-11-17 stay `NoPriceForDate`.
 
+GPT-6.3 Astra (`gpt-6.3-astra`) has a local listing of the same kind. TokenEconomy
+0.3.9 has no listing for it. OpenAI kept the GPT-6.2 Astra API price, so the
+listing uses the same rates. It is effective 2026-12-11 and was verified on
+2026-12-13. Its price basis names the source
+`OpenAI release of 11 December 2026, pricing unchanged from GPT-6.2 Astra`:
+
+| Model | Input | Cached input | Cache write (30 min) | Output |
+|---|---:|---:|---:|---:|
+| `gpt-6.3-astra` | 8.00 | 0.40 | 10.00 | 40.00 |
+
+The GPT-6.2 Astra long-context rates (16 / 0.80 / 20 / 60) are in its note
+only. A request with known prompt size above 272K input is
+`unsupported-long-context`, the same as GPT-6.2. The Fast service tier is not
+priced. Calls before 2026-12-11 stay `NoPriceForDate`. The coverage rules
+below apply to it as well.
+
 ### GPT-6.2 reporting coverage (AGT-4388)
 
 While the GPT-6.2 seeds are in force, every reported GPT-6.2 amount is a

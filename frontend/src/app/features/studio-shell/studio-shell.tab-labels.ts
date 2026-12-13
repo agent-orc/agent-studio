@@ -4,6 +4,7 @@
  * its baseline budget, same reason as studio-shell.menu-builders.ts.
  */
 import { nameWithVisibleText } from '@studio/ui/utils/accessible-name';
+import type { TeamTab } from '../../core/navigation/studio-tab';
 
 /** Keep compact tab titles readable by cutting at a word boundary. */
 export function truncateTabTitle(title: string, maxCharacters = 38): string {
@@ -50,4 +51,21 @@ export interface CompactTabLabelInputs {
  */
 export function tabAccessibleName(prefix: string | null, title: string, fullLabel: string): string {
   return nameWithVisibleText(prefix ? `${prefix} ${title}` : title, fullLabel);
+}
+
+export function teamTabLabel(tab: TeamTab, projects: readonly { id: string; displayName: string }[]): string {
+  const id = tab.teamMemberId;
+  if (!id) return 'Team';
+  if (id === 'departments') return 'Departments';
+  if (id === 'magazine') return 'Magazine';
+  if (id === 'catalog') return 'Team catalog';
+  if (id === 'editor') return 'Workspace team editor';
+  if (id === 'evaluation') return 'Workspace team evaluation';
+  if (id.startsWith('editor:') || id.startsWith('goals:') || id.startsWith('evaluation:')) {
+    const [page, project] = id.split(':', 2);
+    const name = projects.find(row => row.id === project)?.displayName ?? project;
+    const title = page === 'editor' ? 'Team editor' : page === 'evaluation' ? 'Team evaluation' : 'Goals';
+    return `${title} · ${name}`;
+  }
+  return 'Team member · ' + id;
 }

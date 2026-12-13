@@ -2,7 +2,7 @@ import { SourceCitationsComponent } from '../../../decision-records/source-citat
 import { DecisionSummaryComponent } from '../../../decision-records/decision-summary/decision-summary.component';
 import { DecisionRecordsService } from '../../../../services/decision-records.service';
 import { RelatedLayoutComponent } from '../../../focus-graph/related-layout/related-layout';
-import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { initialDecisionResponses, reworkRevisionSettled } from './workbench-viewer-decisions';
 import { DocumentDecisionsComponent } from '../document-decisions/document-decisions.component';
 import {

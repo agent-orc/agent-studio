@@ -654,7 +654,7 @@ public sealed partial class TeamMemberOccurrenceService
         return (guide.Length == 0 ? "" : guide + "\n\n", receipts.Where(receipt => receipt.Decision == "included")
             .Select(receipt => StudioDecisionSource.Capture(
                 receipt.Source == PromptRuleCatalogue.Project ? "rule" : "platform-rule", receipt.Id, receipt,
-                receipt.DigestSha256 ?? receipt.Version,
+                receipt.FileVersion ?? receipt.DigestSha256 ?? receipt.Version,
                 project: receipt.Source == PromptRuleCatalogue.Project ? project?.Id : null,
                 key: receipt.SourcePath, tokenCount: tokens.GetValueOrDefault(receipt.Id))).ToArray());
     }

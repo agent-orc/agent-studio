@@ -3710,6 +3710,34 @@ public static class V1ReviewPlaneEndpoints
             settings.Get(task.ProjectName).IntegrationBranch,
             RemoteProjectRepositoryResolver.ReadRepositoryDefaultBranch(project));
 
+    /// <summary>
+    /// Ceiling the review library and the runner enforce on every review
+    /// command; a declared stage timeout above it is clamped, never raised.
+    /// </summary>
+    internal const int ReviewCommandTimeoutCeilingSeconds = 7200;
+
+    /// <summary>The declared stage timeout within the ceiling, or the ceiling when none is declared.</summary>
+    internal static int CommandTimeoutSeconds(Contract.ProjectExecutionStage? stage)
+        => stage?.TimeoutSeconds is { } seconds
+            ? Math.Clamp(seconds, 1, ReviewCommandTimeoutCeilingSeconds)
+            : ReviewCommandTimeoutCeilingSeconds;
+
+    /// <summary>
+    /// AGT-4990: the declared memory and environment of the command's execution
+    /// stage, so the review executor admits and starts it as the Integration
+    /// check does. A command without a stage, or a stage without them, is unchanged.
+    /// </summary>
+    internal static Contract.ReviewCommandDto WithStageDeclarations(
+        Contract.ReviewCommandDto command, Contract.ProjectExecutionStage? stage)
+        => command with
+        {
+            StageMemory = Contract.ReviewStageMemoryDto.From(stage?.Resources),
+            // Ordinal order keeps the sealed library payload independent of declaration order.
+            StageEnvironment = stage?.Environment is { Count: > 0 } environment
+                ? new SortedDictionary<string, string>(environment.ToDictionary(StringComparer.Ordinal), StringComparer.Ordinal)
+                : null,
+        };
+
     internal static Contract.ReviewPlanDto FallbackPlan(
         string? repositoryPath,
         string? projectName,
@@ -3765,7 +3793,8 @@ public static class V1ReviewPlaneEndpoints
                 "bash",
                 ["-lc", command.Command],
                 command.WorkingSubdir,
-                TimeoutSeconds: 7200,
+                // Preparation is not bound to an execution stage, so it keeps the default.
+                TimeoutSeconds: CommandTimeoutSeconds(null),
                 command.DependencyScopes
                     .Select(scope => new Contract.ReviewDependencyScopeDto(
                         scope.WorkingSubdir,
@@ -3796,6 +3825,8 @@ public static class V1ReviewPlaneEndpoints
                 // "<unparsed failure in verify-2>" ProductFailure (subject).
                 // Build/test verify commands get the full clamp window instead;
                 // the runner-side hard clamp (7200s) stays the ceiling.
+                // AGT-4989: a command whose execution stage declares
+                // TimeoutSeconds carries that value, clamped to the ceiling.
                 // AGT-2819: every deterministic gate is compared against the
                 // merge base before its failure is charged to the delivery. A
                 // lint or build gate has no failure names to diff, so it is
@@ -3807,18 +3838,19 @@ public static class V1ReviewPlaneEndpoints
                 var isToolsContract = command == toolsContract;
                 var stepId = isToolsContract ? "tools-contract" : command.RequiredTests is null ? $"verify-{index + 1}"
                     : "verify-required-" + HashId(command.WorkingSubdir + "\n" + command.Command);
-                return new Contract.ReviewCommandDto(
+                var stage = command.Stage ?? declared.Listed(command)?.Stage;
+                return WithStageDeclarations(new Contract.ReviewCommandDto(
                     stepId,
                     command.Kind == VerifyCommandKind.Lint ? "lint" : "build-tests",
                     "sh",
                     ["-lc", command.Command],
-                    TimeoutSeconds: 7200,
+                    TimeoutSeconds: CommandTimeoutSeconds(stage),
                     CompareToBaseline: !isToolsContract,
                     BaselineMode: command.Kind == VerifyCommandKind.Test
                         ? Contract.ReviewBaselineModes.TestFailures
                         : Contract.ReviewBaselineModes.ExitStatus,
                     WorkingSubdir: command.WorkingSubdir,
-                    RequiredTests: command.RequiredTests);
+                    RequiredTests: command.RequiredTests), stage);
             })
             .ToList();
         // AGT-2981: a delivery that can change the Compose stack renders it.

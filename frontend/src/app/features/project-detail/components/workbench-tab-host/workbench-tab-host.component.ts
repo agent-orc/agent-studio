@@ -1,8 +1,8 @@
 import { ChangeDetectionStrategy, Component, inject, input, output } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import type { WorkbenchDocument, WorkbenchOverviewItem } from '../../../../models/project-docs.model';
-import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
-import { studioTabKey } from '../../../studio-shell/studio-shell.types';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
+import { studioTabKey } from '../../../../core/navigation/studio-tab';
 import { WorkbenchOverviewComponent } from '../workbench-overview/workbench-overview.component';
 import { WorkbenchViewerComponent } from '../workbench-viewer/workbench-viewer.component';
 

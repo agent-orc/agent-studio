@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, HostListene
 import { FormsModule } from '@angular/forms';
 import type { TaskInfo } from '../../../../models/task.model';
 import { BoardFiltersService } from '../../../board';
-import { StudioTabStateService } from '../../services/studio-tab-state.service';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { DossierReferenceChipComponent } from '../../../../components/dossier-reference-chip/dossier-reference-chip';
 import { DossierCatalogueService } from '../../../../services/dossier-catalogue.service';
 import { resolveDossierReference, type DossierReference } from '../../../../services/dossier-reference.util';

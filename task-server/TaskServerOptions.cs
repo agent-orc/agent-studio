@@ -99,7 +99,7 @@ public sealed class TaskServerOptions
     public bool WorkspaceExportPush { get; set; }
     public string WorkspaceExportBranch { get; set; } = "main";
     public int WorkspaceExportPushTimeoutSeconds { get; set; } = 600;
-    public string CodexCliTargetVersion { get; set; } = "0.172.0";
+    public string CodexCliTargetVersion { get; set; } = "0.177.4";
     public string ClaudeCliTargetVersion { get; set; } = "2.1.332";
 
     internal void ValidateModelRouteAdmission()

@@ -123,6 +123,22 @@
         }
       }
     },
+    "integration": {
+      "description": "Integration lane settings.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "buildAnchors": {
+          "description": "Repository-relative files that integration scope recovery probes in addition to root *.sln, *.slnx and frontend/package.json when the delivery diff is unavailable.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?![/~])(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)(?!.*/$)[^\\\\*?\\[\\]]+$"
+          }
+        }
+      }
+    },
     "integrationBuild": {
       "description": "Path-scoped build indices and preparation commands for integration compile checks only. Unmapped inputs keep the full build.",
       "type": "array",

@@ -280,7 +280,7 @@ type / motion rules. New components should be added to this list.
   (workspaces / projects tree), search results, or other navigation
   surfaces.
 - **Editor / tab host**
-  [frontend/src/app/features/studio-shell/services/studio-tab-state.service.ts](../../../frontend/src/app/features/studio-shell/services/studio-tab-state.service.ts)
+  [frontend/src/app/core/navigation/studio-tab-state.service.ts](../../../frontend/src/app/core/navigation/studio-tab-state.service.ts)
   — tab strip with drag-reorder + localStorage persistence, projected
   content per tab kind (board, Deck, task detail, diff,
   activity).

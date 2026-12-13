@@ -135,25 +135,21 @@ internal static class ReadOnlyCarTurn
             ? new() { ["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = maxOutputTokens.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) }
             : null;
 
-    /// <summary>Codex applies a tuning entry as its <c>-c model_max_output_tokens=N</c> override.</summary>
-    internal static Dictionary<string, string>? OutputCapTuning(string cliType, int? maxOutputTokens)
-        => maxOutputTokens is > 0 && string.Equals(cliType, "codex", StringComparison.OrdinalIgnoreCase)
-            ? new() { ["model_max_output_tokens"] = maxOutputTokens.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) }
-            : null;
-
-    /// <summary>Codex accepts the total context window, including output and framing.</summary>
+    /// <summary>
+    /// Codex accepts the total context window, including output and framing, as
+    /// <c>-c model_context_window=N</c>. Codex has no output-cap key: 0.166 ignored
+    /// <c>model_max_output_tokens</c> and 0.175 and later refuse to start with it
+    /// (only legacy keys pass <c>-c</c>), so the store enforces the output envelope.
+    /// </summary>
     internal static Dictionary<string, string>? DecisionCapTuning(string cliType,
         int? maxOutputTokens, int? maxInputTokens)
-    {
-        var tuning = OutputCapTuning(cliType, maxOutputTokens);
-        if (maxInputTokens is > 0 && string.Equals(cliType, "codex", StringComparison.OrdinalIgnoreCase))
-        {
-            tuning ??= new();
-            tuning["model_context_window"] = (maxInputTokens.Value + Math.Max(0, maxOutputTokens ?? 0))
-                .ToString(System.Globalization.CultureInfo.InvariantCulture);
-        }
-        return tuning;
-    }
+        => maxInputTokens is > 0 && string.Equals(cliType, "codex", StringComparison.OrdinalIgnoreCase)
+            ? new()
+            {
+                ["model_context_window"] = (maxInputTokens.Value + Math.Max(0, maxOutputTokens ?? 0))
+                    .ToString(System.Globalization.CultureInfo.InvariantCulture),
+            }
+            : null;
 
     /// <summary>Keeps CAR's per-run output log inside a per-turn temp folder that is deleted with the turn.</summary>
     private sealed class TurnLogPathProvider(string directory) : IRunLogPathProvider

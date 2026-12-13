@@ -9,12 +9,12 @@ import {
   resolveProjectSection,
   withProjectHubRoute,
 } from '../../project-detail/route';
-import { WorkspaceManagerService } from '../../shell';
+import { WorkspaceManagerService } from '../../../core/workspace/workspace-manager.service';
 import { FeatureFlagsService } from '../../../services/feature-flags.service';
 import { TaskService } from '../../../services/task.service';
-import { withRouteSegment } from '../../../services/url-hash.util';
-import type { StudioTab, StudioTabReusePolicy, WikiTabTarget } from '../studio-shell.types';
-import { StudioTabStateService } from './studio-tab-state.service';
+import { withRouteSegment } from '../../../core/navigation/url-hash.util';
+import type { StudioTab, StudioTabReusePolicy, WikiTabTarget } from '../../../core/navigation/studio-tab';
+import { StudioTabStateService } from '../../../core/navigation/studio-tab-state.service';
 
 /**
  * Owns the canonical Project Hub route in Studio mode. Keeping registry

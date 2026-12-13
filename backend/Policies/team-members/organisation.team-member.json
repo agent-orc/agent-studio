@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "organisation",
+  "revision": "2026.12.1",
+  "places": ["workspace", "project"],
+  "maxPerPlace": 1,
+  "title": "Organisation",
+  "aspect": "management",
+  "kind": "team-member",
+  "charter": "Assess the team itself. Once a month read the fixed figures of every team version: time to effect, owner overrides, disagreement, escalations, cost, follow-up cost, later errors, skipped checks and department status. Write the status, three to five figures with their trend against the previous month and one recommendation into the team archive. Work on no card and call no model.",
+  "scope": { "projects": ["*"], "areas": ["team.figures", "team.versions"] },
+  "attributes": { "autonomy": "A0", "riskAppetite": "low", "thoroughness": 3, "signalThreshold": 40 },
+  "operations": ["observe", "team-member.report.publish"],
+  "model": { "thinking": "low" },
+  "cadence": { "report": "P30D", "window": "P30D", "review": "P1M" },
+  "triggers": [],
+  "budget": { "tokensPerWeek": 0, "sessionsPerWeek": 0, "proposalsPerWeek": 0, "draftCardsPerWeek": 0, "minutesPerSession": 1 },
+  "report": { "template": "department-v1", "maxItems": 1 },
+  "floors": []
+}

@@ -127,7 +127,8 @@ instance. Existing team member placement and lifecycle permissions apply. The
 role has no scheduled runs.
 
 The one-shot call uses the project's brief-check CLI and model, with the role's thinking level. It supplies
-the card text, applicable repository rule data from `.agent-studio/prompt-rules/`,
+the card text, the applicable project rules from the Studio data repository (legacy
+`.agent-studio/prompt-rules/` files until the project's migration),
 the Team member's unexpired notes and its recorded Owner outcomes with reasons.
 The call uses source and step `card-steward` in the usage ledger. The Team member
 log records the run and its source IDs. The model must name one or more

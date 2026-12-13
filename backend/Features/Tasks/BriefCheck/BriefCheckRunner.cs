@@ -62,7 +62,8 @@ public sealed class BriefCheckRunner(
     ILogger<BriefCheckRunner> logger,
     ProjectStyleGuideService? repositories = null,
     ITokenPricing? pricing = null,
-    StudioDecisionStore? versions = null)
+    StudioDecisionStore? versions = null,
+    AgentStudio.StudioData.StudioProjectData? projectData = null)
 {
     public const string StepId = AdHocUsageSources.BriefCheck;
     public const string TemplateName = "brief-check.md";
@@ -109,8 +110,11 @@ public sealed class BriefCheckRunner(
             stewardThinking ?? setting.EffectiveThinkingLevel);
         var hash = BriefCheckGate.Hash(input.Summary, input.Brief);
         var repositoryRoot = stewardPrompt is null ? repositories?.GetRepositoryRoot(input.Project) : null;
+        var ruleFiles = stewardPrompt is null
+            ? projectData?.Rules(input.Project, repositoryRoot) ?? AgentStudio.Runner.PromptRuleCatalogue.ReadCheckout(repositoryRoot)
+            : null;
         var guide = stewardPrompt is null
-            ? CardWritingGuide.Read(AgentStudio.Runner.PromptRuleCatalogue.Default, repositoryRoot) : null;
+            ? CardWritingGuide.Read(AgentStudio.Runner.PromptRuleCatalogue.Default, ruleFiles) : null;
         var step = stewardPrompt is null ? StepId : AgentStudio.TeamMembers.CardStewardRole.Id;
         var started = DateTime.UtcNow;
         string? versionRun = null;
@@ -127,16 +131,16 @@ public sealed class BriefCheckRunner(
             return Outcome(BriefCheckStatuses.Unavailable, [], BriefCheckUnavailableReasons.ModelError,
                 $"No one-shot runner is registered for CLI '{cli}'.");
 
-        IReadOnlyList<IntakeConstraintSelection> rules = stewardPrompt is null ? RuleBlocks(input, repositoryRoot) : [];
+        IReadOnlyList<IntakeConstraintSelection> rules = stewardPrompt is null ? RuleBlocks(input, ruleFiles) : [];
         var card = new { summary = input.Summary ?? "", brief = input.Brief };
         var readSources = sources ??
         [
             StudioDecisionSource.Capture("brief", "card", card, hash),
             StudioDecisionSource.Capture(guide!.ProjectSourcePath is null ? "guide" : "rule", "card-writing-guide",
-                guide.Markdown, guide.Hash, input.Project, guide.ProjectSourcePath),
+                guide.Markdown, guide.ProjectFileVersion ?? guide.Hash, input.Project, guide.ProjectSourcePath),
             .. rules.Select(rule => StudioDecisionSource.Capture(
                 rule.SourceVerification == "project-rule-file" ? "rule" : "platform-rule",
-                rule.Id, new { rule.Id, rule.Title, rule.Revision }, rule.Revision, input.Project, rule.Source)),
+                rule.Id, new { rule.Id, rule.Title, rule.Revision }, rule.FileVersion ?? rule.Revision, input.Project, rule.Source)),
         ];
         var prompt = stewardPrompt ?? prompts.Render(TemplateName, new Dictionary<string, string?>
         {
@@ -356,11 +360,12 @@ public sealed class BriefCheckRunner(
     }
 
     /// <summary>The ids of the rule blocks the card's launch would add, which the agent therefore receives.</summary>
-    private static IReadOnlyList<IntakeConstraintSelection> RuleBlocks(BriefCheckInput input, string? repositoryRoot)
+    private static IReadOnlyList<IntakeConstraintSelection> RuleBlocks(BriefCheckInput input,
+        AgentStudio.Runner.ProjectRuleFiles? ruleFiles)
     {
         var selection = AgentStudio.Runner.PromptRuleCatalogue.Default.Select(
             string.IsNullOrWhiteSpace(input.CliType) ? CliTypes.Codex : input.CliType,
-            TaskModes.Normalize(input.Mode), input.Brief, repositoryRoot ?? "");
+            TaskModes.Normalize(input.Mode), input.Brief, ruleFiles);
         return selection.Constraints;
     }
 

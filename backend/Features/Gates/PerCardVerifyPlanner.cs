@@ -25,7 +25,8 @@ public static class PerCardVerifyPlanner
 
         var reasons = new List<string>();
         var candidates = DotNetReviewCandidates(repositoryPath, declared, changedFiles, referenceSelection, reasons);
-        return WithDotNetReviewCandidates(declared, selection, changedFiles, candidates, reasons, useBudgetedScope);
+        return WithDotNetReviewCandidates(declared, DotNetBuiltProjects.Read(repositoryPath, declared), selection,
+            changedFiles, candidates, reasons, useBudgetedScope);
     }
 
     internal static IReadOnlyList<DotNetFastReviewCandidates> DotNetReviewCandidates(string repositoryPath,
@@ -52,7 +53,8 @@ public static class PerCardVerifyPlanner
         return candidates;
     }
 
-    internal static StagedVerifyPlan WithDotNetReviewCandidates(VerifyPlan declared, StagedVerifyPlan selection,
+    internal static StagedVerifyPlan WithDotNetReviewCandidates(VerifyPlan declared, DotNetBuiltProjects built,
+        StagedVerifyPlan selection,
         IReadOnlyList<string>? changedFiles, IReadOnlyList<DotNetFastReviewCandidates> candidates,
         List<string> reasons, bool useBudgetedScope, bool measurement = false)
     {
@@ -70,7 +72,7 @@ public static class PerCardVerifyPlanner
         {
             var legacy = selection.Audit.ReferenceSelections.FirstOrDefault(entry =>
                 entry.TestProject == project.TestProject)?.SelectedClasses ?? [];
-            var declaredLegacy = DeterministicTestScope.DotNetProjectCommand(declared, project.TestProject, legacy);
+            var declaredLegacy = DeterministicTestScope.DotNetProjectCommand(declared, built, project.TestProject, legacy);
             var generatedLegacy = $"dotnet test \"{project.TestProject}\""
                 + TestSelectionPlanner.DotNetFilterSuffix(declared, legacy);
             var existing = legacy.Count == 0 ? [] : commands.Where(command =>
@@ -93,7 +95,7 @@ public static class PerCardVerifyPlanner
             var classes = trialOnly;
             if (measurement || canReplace && legacyOnly.Length > 0
                 && (trial.Length == 0 || DeterministicTestScope.DotNetProjectCommand(
-                    declared, project.TestProject, trial, excludeMachineBound: true) is not null))
+                    declared, built, project.TestProject, trial, excludeMachineBound: true) is not null))
             {
                 commands.RemoveAll(existing.Contains);
                 selectedClasses.ExceptWith(legacyOnly);
@@ -109,14 +111,14 @@ public static class PerCardVerifyPlanner
             // Top-level identifiers can be long. Keep mandatory selections
             // intact even if a single composed filter would exceed the limit.
             var batch = new List<string>();
-            var commandLength = DeterministicTestScope.DotNetProjectCommand(declared, project.TestProject, [])?.Command.Length ?? 0;
+            var commandLength = DeterministicTestScope.DotNetProjectCommand(declared, built, project.TestProject, [])?.Command.Length ?? 0;
             var batchLength = commandLength;
             foreach (var name in classes)
             {
                 var length = "FullyQualifiedName~|".Length + name.Length;
                 if (batch.Count > 0 && batchLength + length > DotNetReferenceSelectionPlanner.MaxFilterCharacters)
                 {
-                    if (AddDotNetReviewCommand(declared, commands, project.TestProject, batch))
+                    if (AddDotNetReviewCommand(declared, built, commands, project.TestProject, batch))
                         selectedClasses.UnionWith(batch);
                     batch = [];
                     batchLength = commandLength;
@@ -126,7 +128,7 @@ public static class PerCardVerifyPlanner
             }
             if (batch.Count > 0)
             {
-                if (AddDotNetReviewCommand(declared, commands, project.TestProject, batch))
+                if (AddDotNetReviewCommand(declared, built, commands, project.TestProject, batch))
                     selectedClasses.UnionWith(batch);
                 else
                     reasons.Add($"fast .NET review: no test invocation for {project.TestProject}; post-merge verification required");
@@ -162,10 +164,10 @@ public static class PerCardVerifyPlanner
         });
     }
 
-    private static bool AddDotNetReviewCommand(VerifyPlan declared, List<VerifyCommand> commands,
+    private static bool AddDotNetReviewCommand(VerifyPlan declared, DotNetBuiltProjects built, List<VerifyCommand> commands,
         string project, List<string> classes)
     {
-        var command = DeterministicTestScope.DotNetProjectCommand(declared, project, classes, excludeMachineBound: true);
+        var command = DeterministicTestScope.DotNetProjectCommand(declared, built, project, classes, excludeMachineBound: true);
         if (command is null) return false;
         commands.Add(command with
         {

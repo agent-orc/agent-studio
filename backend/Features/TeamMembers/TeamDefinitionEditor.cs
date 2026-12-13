@@ -13,7 +13,8 @@ internal sealed record TeamEditorRole(string Id, string Title, string Revision, 
 internal sealed record TeamEditorOperation(string Id, string Title, bool OwnerOnly);
 internal sealed record TeamEditorState(TeamScope Scope, string Owner, TeamDefinition Definition, string? Version,
     IReadOnlyList<TeamEditorMember> Members, IReadOnlyList<TeamEditorRole> Roles,
-    IReadOnlyList<TeamEditorOperation> Operations, IReadOnlyList<string> WorkspaceMembers);
+    IReadOnlyList<TeamEditorOperation> Operations, IReadOnlyList<string> WorkspaceMembers,
+    TeamMemberNamingStrategy? InstallationNamingStrategy = null);
 internal sealed record TeamEditorDraft(TeamDefinition Definition, string? BaseVersion, string? Reason = null);
 internal sealed record TeamEditorCheck(IReadOnlyList<TeamDefinitionIssue> Issues);
 internal sealed record TeamEditorPublication(string? Version, IReadOnlyList<TeamDefinitionIssue> Issues);
@@ -46,8 +47,15 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
                     member.RoleId == role.Id && member.Place == place && member.State != TeamMemberStates.Retired))
                 : 0)).OrderBy(role => role.Title, StringComparer.Ordinal).ToArray();
         return new(scope, owner, Definition(snapshot, scope) ?? EmptyTeam, Version(snapshot, scope),
-            members, roles, Operations, scope.ProjectId is null ? [] : Definition(snapshot, scope.Workspace)?.Members ?? []);
+            members, roles, Operations, scope.ProjectId is null ? [] : Definition(snapshot, scope.Workspace)?.Members ?? [],
+            InstallationNaming(snapshot));
     }
+
+    // AGT-4985: the editor shows the installation default as the preselected strategy.
+    private static TeamMemberNamingStrategy InstallationNaming(StudioDataSnapshot snapshot) =>
+        snapshot.Files.TryGetValue(TeamMemberNamingSettings.Path, out var settings)
+            ? TeamMemberNamingSettings.Parse(settings) ?? TeamMemberNamingStrategy.Default
+            : TeamMemberNamingStrategy.Default;
 
     internal static TeamEditorMember Member(TeamMemberActivationV1 member) =>
         new(member.InstanceId!, member.DisplayName!, member.Handle!, member.PreviousHandles, member.RoleId!,

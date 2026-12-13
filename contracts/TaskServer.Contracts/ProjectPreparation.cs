@@ -297,6 +297,12 @@ public sealed record ProjectExecutionDefinition(
     public IReadOnlyList<ProjectTestSelectionArea> IntegrationBuild { get; init; } = [];
     /// <summary>Exact paths or directory prefixes outside this project's build and test inputs.</summary>
     public IReadOnlyList<string> VerificationNeutralPaths { get; init; } = [];
+    /// <summary>
+    /// <c>integration.buildAnchors</c> (GAT-1): repository-relative files that
+    /// integration scope recovery probes, next to its root solution and
+    /// <c>frontend/package.json</c> defaults, when the delivery diff is unavailable.
+    /// </summary>
+    public IReadOnlyList<string> IntegrationBuildAnchors { get; init; } = [];
     public string? DeliveryFullSuite { get; init; }
 
     /// <summary>
@@ -407,6 +413,7 @@ public static partial class ProjectDefinitionReader
             "cachePaths", "capabilities", "environment", "devServer", "image", "release",
             "project", "quality", "stages", "pipeline", "artifacts", "environments", "lifecycles", "deploy",
             "variables", "tenants", "channels", "runbooks", "databases", "delivery", "structure", "testSelection", "integrationBuild",
+            "integration",
         };
         foreach (var line in lines.Where(line => line.Indent == 0))
         {
@@ -441,6 +448,11 @@ public static partial class ProjectDefinitionReader
         foreach (var line in deliveryLines.Where(line => line.Indent == 2))
             if (KeyValue(line.Text).Key is not ("fullSuite" or "deployAfterGreenWindow" or "verificationNeutralPaths"))
                 issues.Add(new("delivery", "unknown-field", "Delivery contains an unsupported field."));
+        foreach (var line in Section(lines, "integration").Where(line => line.Indent == 2
+                     && !line.Text.StartsWith("- ", StringComparison.Ordinal)))
+            if (KeyValue(line.Text).Key is not "buildAnchors")
+                issues.Add(new($"integration.{KeyValue(line.Text).Key}", "unknown-field",
+                    $"Integration field '{KeyValue(line.Text).Key}' is not supported."));
         var fullSuite = NestedScalar(lines, "delivery", "fullSuite");
         if (fullSuite is not null && fullSuite is not ("required" or "optional" or "off"))
             issues.Add(new("delivery.fullSuite", "delivery-full-suite-invalid",
@@ -463,6 +475,7 @@ public static partial class ProjectDefinitionReader
             TestSelection = ParseTestSelection(lines, issues),
             IntegrationBuild = ParseTestSelection(lines, issues, "integrationBuild"),
             VerificationNeutralPaths = NestedStringList(lines, "delivery", "verificationNeutralPaths"),
+            IntegrationBuildAnchors = NestedStringList(lines, "integration", "buildAnchors"),
             DeliveryFullSuite = fullSuite,
             DeliveryDeployAfterGreenWindow = deployAfterGreenWindow == "true",
         };
@@ -1064,6 +1077,11 @@ public static partial class ProjectDefinitionValidator
             if (!SafeRelativePath(path.TrimEnd('/')) || path.Contains('\\') || path.Split('/').Contains("."))
                 issues.Add(new("delivery.verificationNeutralPaths", "neutral-path-invalid",
                     "Verification-neutral paths must be repository-relative files or directory prefixes."));
+        foreach (var path in definition.IntegrationBuildAnchors)
+            if (!SafeRelativePath(path) || path.Contains('\\') || path.Split('/').Contains(".")
+                || path.IndexOfAny(['*', '?', '[', ']']) >= 0)
+                issues.Add(new("integration.buildAnchors", "build-anchor-invalid",
+                    $"Build anchor '{path}' must be a repository-relative file path without traversal or wildcards."));
         foreach (var path in definition.CachePaths.Where(path => !SafeRelativePath(path)))
             issues.Add(new("cachePaths", "cache-path-invalid", $"Cache path '{path}' must be repository-relative without traversal."));
         foreach (var entry in definition.Environment)

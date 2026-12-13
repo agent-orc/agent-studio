@@ -6,7 +6,7 @@ import { AuthService } from '../../../../services/auth.service';
 import { AccessElevatedSessionsComponent } from '../../../access/components/access-elevated-sessions/access-elevated-sessions.component';
 import { OperatorAgentsService } from '../../../access/services/operator-agents.service';
 import { armingRemaining } from '../../../access/models/operator-agent.model';
-import { WorkspaceOverlaysService } from '../../../shell';
+import { WorkspaceOverlaysService } from '../../../../core/workspace/workspace-overlays.service';
 
 /** One global owner for live class visibility; the dialog reuses Access actions on desktop and phone. */
 @Component({

@@ -2,38 +2,91 @@
 
 14 turns run one after another across project, task and Dossier contexts;
 6 turns are fired at once to observe the process-wide session gate.
+
+When the backend has the streamed turns route (CH-1), each turn is posted to
+.../orchestrator-chat/turns and its events route is polled every 50 ms:
+firstEventSeconds is the time to the first step or text event,
+firstTextSeconds the time to the first answer text, and clientWallSeconds the
+time to the terminal event. A backend without that route answers 404 and the
+script uses the synchronous POST, where the first visible output is the final
+answer. CHAT_TURN_MODE=sync forces the synchronous route.
 """
-import json, os, sys, time, threading, urllib.request, urllib.parse
+import json, os, sys, time, threading, urllib.error, urllib.request, urllib.parse
 from datetime import datetime, timezone
 
 BASE = os.environ['BACKEND_URL']
 OUT = sys.argv[1]
+MODE = {'mode': os.environ.get('CHAT_TURN_MODE', 'turns')}
+HEADERS = {'Content-Type': 'application/json', 'X-Client-Id': 'local-default'}
 
 def iso(s):
     return datetime.fromisoformat(s.replace('Z', '+00:00')) if s else None
 
+def request(url, body=None, timeout=400):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, method='GET' if body is None else 'POST', headers=HEADERS)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+def streamed(url, text, t0):
+    """Post to the turns route and poll its events until the turn ends."""
+    accepted = request(url + '/turns', {"text": text})
+    events_url = f"{url}/turns/{accepted['turnId']}/events"
+    after, first_event, first_text, page = 0, None, None, {}
+    while time.time() - t0 < 400:
+        page = request(f"{events_url}?after={after}", timeout=30)
+        for event in page['events']:
+            after = event['seq']
+            if event['type'].startswith(('step.', 'text.')) and first_event is None:
+                first_event = time.time() - t0
+            if event['type'].startswith('text.') and first_text is None:
+                first_text = time.time() - t0
+        if page['status'] != 'running':
+            break
+        time.sleep(0.05)
+    t1 = time.time()
+    terminal = page['events'][-1] if page.get('events') else {}
+    turns = request(url)['turns']
+    reply = next((t for t in turns if t.get('id') == terminal.get('replyTurnId')), {})
+    steps = after - len([1 for e in page.get('events', []) if e['type'].startswith('turn.')])
+    return reply, t1, first_event, first_text, page.get('status'), steps
+
+
 def send(n, ctx, text, batch):
     seg = '/'.join(urllib.parse.quote(p) for p in ctx.split('/'))
     url = f"{BASE}/api/runner/{seg}/orchestrator-chat"
-    body = json.dumps({"text": text}).encode()
-    req = urllib.request.Request(url, data=body, method='POST', headers={
-        'Content-Type': 'application/json', 'X-Client-Id': 'local-default'})
     t0 = time.time()
-    err = None
-    try:
-        with urllib.request.urlopen(req, timeout=400) as r:
-            data = json.load(r)
-    except Exception as e:  # keep the failed turn in the sample
-        data, err = {}, repr(e)
-    t1 = time.time()
-    reply = data.get('reply') or {}
+    err, first_event, first_text, status, events = None, None, None, None, None
+    reply, t1 = {}, None
+    if MODE['mode'] == 'turns':
+        try:
+            reply, t1, first_event, first_text, status, events = streamed(url, text, t0)
+        except urllib.error.HTTPError as e:
+            if e.code not in (404, 405):
+                err, t1 = repr(e), time.time()
+            else:  # a backend before CH-1 has no turns route
+                MODE['mode'] = 'sync'
+                t0 = time.time()
+        except Exception as e:  # keep the failed turn in the sample
+            err, t1 = repr(e), time.time()
+    if MODE['mode'] == 'sync':
+        try:
+            reply = request(url, {"text": text}).get('reply') or {}
+        except Exception as e:  # keep the failed turn in the sample
+            err = repr(e)
+        t1 = time.time()
     md = reply.get('metadata') or {}
     q, s, f = iso(reply.get('queuedAt')), iso(reply.get('startedAt')), iso(reply.get('finishedAt'))
+    first_visible = first_event if first_event is not None else t1 - t0
     return {
-        'n': n, 'batch': batch, 'context': ctx, 'question': text,
+        'n': n, 'batch': batch, 'context': ctx, 'question': text, 'route': MODE['mode'],
         'clientSentAt': datetime.fromtimestamp(t0, timezone.utc).isoformat(),
         'clientWallSeconds': round(t1 - t0, 2),
-        'firstVisibleOutputSeconds': round(t1 - t0, 2),
+        'firstVisibleOutputSeconds': round(first_visible, 2),
+        'firstEventSeconds': None if first_event is None else round(first_event, 2),
+        'firstTextSeconds': None if first_text is None else round(first_text, 2),
+        'turnStatus': status, 'events': events,
         'queueSeconds': round((s - q).total_seconds(), 2) if q and s else None,
         'runSeconds': round((f - s).total_seconds(), 2) if s and f else None,
         'configuredModel': reply.get('configuredModel'), 'cliType': reply.get('cliType'),

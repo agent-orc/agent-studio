@@ -47,12 +47,12 @@ public sealed class EpicRemovalGuardTests
             [
                 "return task.kind?.toLowerCase() === 'epic';",
             ],
-            ["frontend/src/app/features/studio-shell/services/studio-route.ts"] =
+            ["frontend/src/app/core/navigation/studio-route.ts"] =
             [
                 "if (segments.length === 1 && segments[0] === 'epics') {",
                 "if (segments.length === 3 && segments[2] === 'epics') {",
             ],
-            ["frontend/src/app/features/studio-shell/services/studio-tab-state.service.ts"] =
+            ["frontend/src/app/core/navigation/studio-tab-state.service.ts"] =
             [
                 "return legacy?.kind === 'epics'",
                 "const activeKey = parsed.activeKey?.startsWith('epics:')",

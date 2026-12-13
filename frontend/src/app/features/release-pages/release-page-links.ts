@@ -1,4 +1,4 @@
-import { routeSegmentOf } from '../../services/url-hash.util';
+import { routeSegmentOf } from '../../core/navigation/url-hash.util';
 import { buildWikiRouteHash } from '../project-detail/components/project-wiki-section/wiki-deep-link';
 import { dossierRoute } from '../../services/dossier-reference.util';
 import type { ReleaseChangedPath, ReleasePagePlan, ReleasePagesView } from './release-pages.model';

@@ -1,5 +1,5 @@
-import { workbenchItemFocus } from '../../focus-graph/focus-graph.model';
-import { routeSegmentOf, withRouteSegment } from '../../../services/url-hash.util';
+import { workbenchItemFocus } from '../../../core/navigation/graph-route-options';
+import { routeSegmentOf, withRouteSegment } from '../../../core/navigation/url-hash.util';
 import {
   DEFAULT_PROJECT_RAIL_KEY,
   isProjectRailKey,

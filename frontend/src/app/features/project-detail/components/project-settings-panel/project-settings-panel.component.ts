@@ -17,8 +17,8 @@ import { ClientDefaultsService } from '../../../../services/client-defaults.serv
 import { QuotaApiService, type ProjectCliQuotaWaitPolicy } from '../../../../features/quota';
 // Service-only direct import avoids evaluating the heavy shell component barrel,
 // which closes a runtime cycle when Project Settings mounts in Project Hub.
-import { WorkspaceOverlaysService } from '../../../shell/state/workspace-overlays.service';
-import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
+import { WorkspaceOverlaysService } from '../../../../core/workspace/workspace-overlays.service';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import type { CliType } from '../../../../models/task.model';
 import { CLI_TYPES } from '../../../../models/task.model';
 import { cliTypeIcon, cliTypeLabel } from '../../../../services/format.util';

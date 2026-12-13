@@ -3,7 +3,7 @@ import { computed, effect, inject, Injectable } from '@angular/core';
 import { EMPTY, Subject, catchError, concatMap, fromEvent, merge, timer } from 'rxjs';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { AuthService } from '../../services/auth.service';
-import { magazineHref } from '../studio-shell/services/studio-route';
+import { magazineHref } from '../../core/navigation/studio-route';
 
 interface OwnerNotice {
   eventId: string;

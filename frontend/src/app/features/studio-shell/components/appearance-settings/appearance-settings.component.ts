@@ -5,10 +5,10 @@ import {
   SegmentedOption,
 } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { ThemeService } from '../../services/theme.service';
-import { StudioPanelStateService } from '../../services/studio-panel-state.service';
+import { StudioPanelStateService } from '../../../../core/navigation/studio-panel-state.service';
 // WorkspaceOverlaysComponent imports this component and is itself exported by
 // the shell barrel. Read the leaf service directly to avoid that barrel cycle.
-import { UiPreferencesService, SurfaceDensity } from '../../../shell/state/ui-preferences.service';
+import { UiPreferencesService, SurfaceDensity } from '../../../../core/workspace/ui-preferences.service';
 
 /** User-level appearance preferences, rendered in Global settings. */
 @Component({

@@ -6,7 +6,7 @@ import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ThemeService } from '../../services/theme.service';
 import { AppearanceSettingsComponent } from './appearance-settings.component';
-import { UiPreferencesService } from '../../../shell/state/ui-preferences.service';
+import { UiPreferencesService } from '../../../../core/workspace/ui-preferences.service';
 
 describe('AppearanceSettingsComponent', () => {
   beforeEach(async () => {

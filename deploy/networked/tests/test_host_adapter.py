@@ -1104,7 +1104,7 @@ class HostAdapterTests(unittest.TestCase):
         self.assertIn(f"RUNNER_RELEASE_COMMIT={commit}", dockerfile)
         self.assertIn("RUNNER_RELEASE_BUILT_AT=2026-11-09T10:12:03Z", dockerfile)
         self.assertIn(f"org.agent-studio.review-plan={result['planDigest']}", dockerfile)
-        self.assertIn("npm install --global @openai/codex@0.172.0 @anthropic-ai/claude-code@2.1.332", dockerfile)
+        self.assertIn("npm install --global @openai/codex@0.177.4 @anthropic-ai/claude-code@2.1.332", dockerfile)
         self.assertIn("USER root\nRUN npm install", dockerfile)
         self.assertIn("USER agent\nCOPY", dockerfile)
 

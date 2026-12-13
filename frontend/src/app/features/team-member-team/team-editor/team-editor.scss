@@ -131,3 +131,8 @@ h1 {
   display: block;
   margin: var(--studio-spacing-3) var(--studio-spacing-4);
 }
+
+.editor-preview-note {
+  margin: var(--studio-spacing-3) var(--studio-spacing-4) 0;
+  color: var(--studio-text-secondary);
+}

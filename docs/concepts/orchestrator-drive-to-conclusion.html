@@ -3771,7 +3771,7 @@
           <td><code>AGT-4349</code><br><span class="small">runner-clean-context-retention</span></td>
           <td>Clean-context homes accumulated until disk pressure held new claims. No CLI crashed in the observation.</td>
           <td>The coding runner retained task-stable session homes without a lifecycle sweep.</td>
-          <td>The runner sweeps terminal and idle homes, protects live bindings and starts expired continuations with a fresh CLI session. The fixture round reaches <code>[[TASK_DONE]]</code>.</td>
+          <td>The original runner fix swept terminal and idle homes. Since AGT-4965, completed and archived homes follow the same 90-day inactivity window as other task homes. The runner protects live bindings and starts expired continuations with a fresh CLI session. The fixture round reaches <code>[[TASK_DONE]]</code>.</td>
         </tr>
         <tr id="case-runner-clean-context-eviction-before-launch">
           <td>2026-11-28</td>

@@ -22,4 +22,4 @@ Imports via `from './features/tokens'`. See [`index.ts`](./index.ts).
 ## Notable
 
 - Numbers come straight from the JSONL logs (per-turn token usage) — they're authoritative, not estimates.
-- The workspace timeline overlay open/close lives in `features/shell/state/workspace-overlays.service.ts`.
+- The workspace timeline overlay open/close lives in `core/workspace/workspace-overlays.service.ts`.

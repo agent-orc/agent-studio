@@ -53,6 +53,8 @@ internal sealed class CliProtocolNoveltyTracker(string cliType)
         "update_plan",
         "todo",
         "todo_list",
+        // codex-cli 0.176 emits a spawn_agent pair for every subagent it starts.
+        "collab_tool_call",
     };
 
     private readonly Dictionary<string, long> _byFrameType = new(StringComparer.Ordinal);

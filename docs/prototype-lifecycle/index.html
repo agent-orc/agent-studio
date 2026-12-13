@@ -1,0 +1,1026 @@
+<!DOCTYPE html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prototype lifecycle | Dossier</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+  <style>
+    /* Page-specific: the sketch in F3 and the folder tree. */
+    .wire .frame { fill: var(--article-surface); stroke: var(--article-line); stroke-width: 1.5; }
+    .wire .pane { fill: var(--article-paper); stroke: var(--article-line); }
+    .wire .shot { fill: var(--article-surface-strong); stroke: var(--article-line); stroke-dasharray: 4 3; }
+    .wire .btn { fill: var(--article-link-soft); stroke: color-mix(in srgb, var(--article-link) 45%, var(--article-line)); }
+    .wire text { fill: var(--article-ink); font-size: 12px; }
+    .wire text.h { font-size: 14px; font-weight: 700; }
+    .wire text.s { fill: var(--article-muted); font-size: 11px; font-weight: 650; }
+    .wire text.t { fill: var(--article-muted); font-size: 11px; }
+    .doc-band code { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); color: var(--article-on-band); }
+    td.slices { white-space: nowrap; }
+    main > section > pre { max-width: var(--article-measure); }
+    #inventory td code, #alternatives td code { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<header class="doc-band" id="top">
+  <h1>Agent Studio has parts of a prototype workflow, but nothing keeps an app prototype's versions, so the owner builds prototypes outside the product</h1>
+  <p class="lede">Proposal: keep each prototype in <code>prototypes/&lt;slug&gt;/</code> of the app's repository, with one immutable folder per version. A light-gated card creates the next version. The Studio compares two versions side by side and shares one through an expiring link. An accepted version is promoted into a Plan whose Planned cards cite its screens and design tokens.</p>
+  <p class="meta"><span><b>Updated</b> <time datetime="2026-12-13">13 December 2026</time></span><span><b>Sources</b> repository at <code>413e7b44e3</code>; owner goal of 13 December 2026; AGT-4929, AGT-4975, AGT-3961, AGT-4024</span><span><b>Status</b> decision-pending</span><span><b>Phase</b> decision-ready</span><span><b>Card</b> AGT-5015</span></p>
+  <ul class="figures" aria-label="Key figures">
+    <li class="figure"><b>3</b><span>prototype increments by the owner, all outside any repository</span></li>
+    <li class="figure"><b>13</b><span>Angular mockup apps in <code>frontend/src/mockups/</code>, none of them with versions</span></li>
+    <li class="figure"><b>1,599</b><span>lines in 24 files for the AGT-4929 prototype, 66 of them in <code>angular.json</code></span></li>
+    <li class="figure"><b>81.7 %</b><span>of the bytes in five Dossier prototypes are images; the prototype code is 1.4 %</span></li>
+    <li class="figure"><b>0</b><span>routes that can run a multi-file prototype, or share one without a login</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections">
+    <a href="#inventory">Inventory</a>
+    <a href="#flow">Flow</a>
+    <a href="#files">Files</a>
+    <a href="#alternatives">Alternatives</a>
+    <a href="#recommendation">Recommendation</a>
+    <a href="#evidence">Evidence</a>
+    <a href="#open-decisions">Open decisions</a>
+    <a href="#implementation">Implementation</a>
+  </nav>
+</header>
+<main>
+  <section id="inventory">
+    <h2>Inventory</h2>
+    <p class="section-lede">Thirteen existing pieces each cover part of the five steps. None of them keeps the versions of an app prototype, and none serves a prototype that consists of several files.</p>
+    <p>The owner's goal of 13 December 2026: "Agent Studio can run experiments quickly. I want to build the next prototype of an app quickly, develop the prototype further with versions, and then implement it." Today the owner's increments are static HTML pages served by a local Node server: a first prototype, increment 2 "Versioning and change monitoring", and increment 3, which is in progress. They are compared on a separate review page and are not in any repository.</p>
+    <figure data-ref="T1 Existing pieces">
+      <table>
+        <caption>T1 · What the product has today for prototypes, previews, hosting stages, versions and promotion. Paths are repository-relative at <code>413e7b44e3</code>; routes are Studio hash routes or HTTP endpoints.</caption>
+        <thead><tr><th class="id">ID</th><th>Piece</th><th>Files and routes</th><th>What it gives the flow</th><th>Gap</th></tr></thead>
+        <tbody>
+          <tr><td class="id">I1</td><th scope="row">Angular mockup apps</th><td><span><code>frontend/src/mockups/</code> (13 apps), one <code>*-mockup</code> project each in <code>frontend/angular.json</code>, <code>mockup:*</code> npm scripts on ports 4022 to 4035</span></td><td><span>Click-dummies with example data</span></td><td><span>One Angular project per prototype, no versions, served only by a local server</span></td></tr>
+          <tr><td class="id">I2</td><th scope="row">Project Operations prototype (AGT-4929)</th><td><span><code>frontend/src/mockups/hosted-operations/</code> (<code>HostedOperationsComponent</code>); hash routes <code>#operations/…</code>, <code>#development/{source|build|artifact}</code>, <code>#delivery/…</code>, <code>#administration/installation</code>, <code>#insights/usage</code>; <code>frontend/playwright.hosted-operations.config.ts</code>, <code>frontend/e2e/prototype/hosted-operations.spec.ts</code></span></td><td><span>The hosted-app surface with Development and Administration that prototyped apps will run in</span></td><td><span>Not wired into the Studio and has no backend; the real surface is the <code>operations</code> rail, <code>GET /api/projects/{projectName}/deploy/operations</code></span></td></tr>
+          <tr><td class="id">I3</td><th scope="row">Private prototype cards</th><td><span>AGT-4899, AGT-4935 to AGT-4938</span></td><td><span>Not readable from this repository</span></td><td><span>No file, commit or document in this repository names them</span></td></tr>
+          <tr><td class="id">I4</td><th scope="row">Dossier prototypes</th><td><span><code>docs/deployment-dashboard-charts/prototype.html</code>, <code>docs/live-structure-canvas/prototype.html</code>, <code>docs/model-call-ledger/prototype.html</code>, <code>docs/header-usage-cockpit/mockup.html</code>, <code>docs/deployment-structure-view/src/prototype.js</code>; each Dossier has its own <code>capture.mjs</code></span></td><td><span>Single-file prototypes with captures in light and dark</span></td><td><span>Captures are committed (F4); every Dossier rebuilds its own tooling</span></td></tr>
+          <tr><td class="id">I5</td><th scope="row">Accepted prototype as reference</th><td><span><code>docs/live-structure-canvas/reference/owner-choice-2026-11-24/</code> (chosen from four prototypes in AGT-3961, copied by AGT-4024)</span></td><td><span>An accepted version, copied unchanged with the owner's notes</span></td><td><span>Done by hand once; no link to the cards that implement it</span></td></tr>
+          <tr><td class="id">I6</td><th scope="row">Documents and Plans</th><td><span>Rail <code>workbenches</code> ("Documents"), <code>#/projects/&lt;slug&gt;/workbenches/&lt;id&gt;</code>; <code>GET /api/projects/{p}/workbenches[/{id}]</code>; kinds in <code>backend/Policies/dossier-kinds.v1.json</code>; lifecycle in <code>backend/Features/Docs/Dossier/DocumentLifecycleMap.cs</code></span></td><td><span>A Plan is a Document of kind <code>plan</code></span></td><td><span>No reference to a prototype</span></td></tr>
+          <tr><td class="id">I7</td><th scope="row">Planned cards and promotion</th><td><span><code>implementationTasks</code> in <code>workbench.json</code>; <code>backend/Features/FocusGraph/FocusGraphProjection.cs</code>; <code>GET|POST /api/tasks/{jobId}/promote-concept</code>, <code>backend/Features/Concept/ConceptPromotionService.cs</code>; rules in <code>docs/operations/workflow-sized-task-cutting.md</code></span></td><td><span>Planned cards become implementation cards with <code>dependsOn</code> edges</span></td><td><span>None for this flow; it is reused unchanged</span></td></tr>
+          <tr><td class="id">I8</td><th scope="row">Dossier viewer</th><td><span><code>WorkbenchViewerComponent</code>; <code>frontend/src/app/services/sandboxed-html.util.ts</code> (<code>srcdoc</code>, <code>sandbox="allow-scripts"</code>, inline scripts only, <code>connect-src 'none'</code>); <code>GET /api/projects/{p}/wiki/assets/{**relPath}</code> serves image types only</span></td><td><span>Sandboxed rendering of one HTML file</span></td><td><span>Cannot run a prototype with separate CSS and JS files</span></td></tr>
+          <tr><td class="id">I9</td><th scope="row">Version sets (AGT-4975)</th><td><span><code>backend/Features/DecisionRecords/StudioVersions.cs</code> and siblings; <code>GET /api/versions/{kind}/{id}/{version}</code>, <code>GET /api/versions/history/{kind}/{**id}</code>; <code>#/decisions/&lt;id&gt;</code></span></td><td><span>Each run and decision record names the versions of team, rules, documents, model and platform it used</span></td><td><span>No version kind for an app prototype; this area is read-only for the slices</span></td></tr>
+          <tr><td class="id">I10</td><th scope="row">Result history and result files</th><td><span><code>GET /api/tasks/{jobId}/result-history[/{versionId}]</code>, <code>GET /api/tasks/{jobId}/results/{**path}</code>; 8 MiB per file (<code>contracts/TaskServer.Contracts/ReviewReportLimits.cs</code>), 100 MiB per card (<code>task-server/TaskServerOptions.cs</code>)</span></td><td><span>Result versions of one card, and sandboxed HTML results</span></td><td><span>Scoped to one card, not to a prototype</span></td></tr>
+          <tr><td class="id">I11</td><th scope="row">Hosting stages and card previews</th><td><span><code>EnvironmentKinds</code> preview, staging, production in <code>backend/Features/Deploy/DeployContract.cs</code>; <code>backend/Features/Deploy/Previews/</code> (7-day lifetime, <code>Preview:MaxActive</code> 20); <code>GET /api/projects/{p}/previews/{cardKey}/screenshot</code></span></td><td><span>A temporary deployment per card</span></td><td><span><code>runner/PreviewRunZone.cs</code> has no implementation, and <code>runner/DeployHostCommand.cs</code> passes <code>previewZone: null</code></span></td></tr>
+          <tr><td class="id">I12</td><th scope="row">Project URL proxy</th><td><span><code>GET /api/projects/{PROJ-nnn}/urls/{urlId}/preview/{**path}</code> (<code>ProjectUrlPreviewProxy</code>), rail <code>project-urls</code></span></td><td><span>A Studio frame for a registered address</span></td><td><span>Registered addresses only, and a login is required</span></td></tr>
+          <tr><td class="id">I13</td><th scope="row">Docs-only light gate</th><td><span><code>backend/Features/Integration/DocsOnlyDeliveryPolicy.cs</code></span></td><td><span>A merge probe instead of the full release gate</span></td><td><span><code>.js</code> counts as code, so a prototype with a script takes the full gate</span></td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <figure data-ref="F1 Coverage of the five steps">
+      <table class="matrix keep-grid" style="--matrix-hue: var(--cat-3)">
+        <caption>F1 · Coverage of the five steps by the existing pieces. "Yes" means the piece does the step for an app prototype today, "partly" means for another object or by hand, and an empty cell means not at all. The last column names the slices that close the step.</caption>
+        <thead><tr><th class="id">ID</th><th>Step</th><th class="num">Mockups (I1, I4)</th><th class="num">Documents (I6, I7)</th><th class="num">Viewer (I8)</th><th class="num">Versions (I9, I10)</th><th class="num">Previews (I11, I12)</th><th>Slices</th></tr></thead>
+        <tbody>
+          <tr><td class="id">S1</td><th scope="row">Create</th><td class="num heat" style="--v:50%">partly</td><td class="num heat" style="--v:0%"></td><td class="num heat" style="--v:0%"></td><td class="num heat" style="--v:0%"></td><td class="num heat" style="--v:0%"></td><td class="slices"><span>PL-1, PL-2, PL-3, PL-9</span></td></tr>
+          <tr><td class="id">S2</td><th scope="row">Version</th><td class="num heat" style="--v:0%"></td><td class="num heat" style="--v:0%"></td><td class="num heat" style="--v:0%"></td><td class="num heat" style="--v:50%">partly</td><td class="num heat" style="--v:0%"></td><td class="slices"><span>PL-2, PL-4, PL-9</span></td></tr>
+          <tr><td class="id">S3</td><th scope="row">Compare</th><td class="num heat" style="--v:50%">partly</td><td class="num heat" style="--v:0%"></td><td class="num heat" style="--v:0%"></td><td class="num heat" style="--v:50%">partly</td><td class="num heat" style="--v:0%"></td><td class="slices"><span>PL-5 to PL-8</span></td></tr>
+          <tr><td class="id">S4</td><th scope="row">Share</th><td class="num heat" style="--v:0%"></td><td class="num heat" style="--v:0%"></td><td class="num heat" style="--v:50%">partly</td><td class="num heat" style="--v:0%"></td><td class="num heat" style="--v:50%">partly</td><td class="slices"><span>PL-6, PL-10</span></td></tr>
+          <tr><td class="id">S5</td><th scope="row">Promote</th><td class="num heat" style="--v:50%">partly</td><td class="num heat" style="--v:100%">yes</td><td class="num heat" style="--v:0%"></td><td class="num heat" style="--v:0%"></td><td class="num heat" style="--v:0%"></td><td class="slices"><span>PL-11</span></td></tr>
+        </tbody>
+      </table>
+      <figcaption><span class="ramp" style="--matrix-hue: var(--cat-3)"><span>none</span><i></i><span>yes</span></span><b>F1 · Coverage.</b> The green intensity shows how much of a step a piece covers. Only promotion is fully in place: a Plan and its Planned cards. The mockups cover create, compare and promote only partly, by hand (I5).</figcaption>
+    </figure>
+  </section>
+
+  <section id="flow">
+    <h2>Flow</h2>
+    <p class="section-lede">Five owner actions on a new Prototypes rail: create, ask for the next version, compare, share, and accept then promote. Each action that changes files creates one bounded card, so the run record, the review and the integration stay as they are today.</p>
+    <figure data-ref="F2 Prototype lifecycle">
+      <div class="diagram-wrap">
+        <svg class="diagram" viewBox="0 0 1000 392" role="img" aria-labelledby="flow-title flow-desc">
+          <title id="flow-title">Prototype lifecycle from a goal to implementation cards</title>
+          <desc id="flow-desc">A goal or sketch starts a prototype card that writes version 1. Each version is reviewed and compared. A next-version card writes the following version, and a version can be shared through a token link. An accept card marks the accepted version, and promotion creates a concept card that writes a Plan Document. Its Planned cards become implementation cards through the existing promotion.</desc>
+          <defs>
+            <marker id="flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker>
+          </defs>
+          <g class="edge" data-edge="goal create"><path d="M160,72 L198,72" marker-end="url(#flow-arrow)"/></g>
+          <g class="edge" data-edge="create version"><path d="M350,72 L398,72" marker-end="url(#flow-arrow)"/><text x="374" y="60" text-anchor="middle">writes v1</text></g>
+          <g class="edge" data-edge="version review"><path d="M550,72 L598,72" marker-end="url(#flow-arrow)"/><text x="574" y="60" text-anchor="middle">captures</text></g>
+          <g class="edge" data-edge="review accept"><path d="M750,72 L798,72" marker-end="url(#flow-arrow)"/><text x="774" y="60" text-anchor="middle">accept</text></g>
+          <g class="edge" data-edge="review next"><path d="M690,104 L690,188" marker-end="url(#flow-arrow)"/><text x="698" y="150">notes, change request</text></g>
+          <g class="edge" data-edge="next version"><path d="M600,222 C510,222 480,180 480,106" marker-end="url(#flow-arrow)"/><text x="590" y="176" text-anchor="middle">writes v(N+1)</text></g>
+          <g class="edge" data-edge="version share"><path d="M420,104 C420,190 390,222 352,222" marker-end="url(#flow-arrow)"/><text x="276" y="176" text-anchor="middle">token link, 7 days</text></g>
+          <g class="edge" data-edge="accept promote"><path d="M890,104 L890,298" marker-end="url(#flow-arrow)"/><text x="898" y="200">acceptedVersion</text></g>
+          <g class="edge" data-edge="promote plan"><path d="M800,332 L752,332" marker-end="url(#flow-arrow)"/><text x="776" y="320" text-anchor="middle">concept</text></g>
+          <g class="edge" data-edge="plan planned"><path d="M600,332 L552,332" marker-end="url(#flow-arrow)"/></g>
+          <g class="edge" data-edge="planned impl"><path d="M400,332 L352,332" marker-end="url(#flow-arrow)"/><text x="376" y="384" text-anchor="middle">promote-concept</text></g>
+          <g class="node" data-node="goal" tabindex="0"><rect x="10" y="40" width="150" height="64" rx="10"/><text x="24" y="68">Goal or sketch</text><text class="sub" x="24" y="88">text or image</text></g>
+          <g class="node c1" data-node="create" tabindex="0"><rect x="200" y="40" width="150" height="64" rx="10"/><text x="214" y="68">Prototype card</text><text class="sub" x="214" y="88">brief, PL-9</text></g>
+          <g class="node c1" data-node="version" tabindex="0"><rect x="400" y="40" width="150" height="64" rx="10"/><text x="414" y="68">Version v&lt;N&gt;/</text><text class="sub" x="414" y="88">immutable, PL-2</text></g>
+          <g class="node c1" data-node="review" tabindex="0"><rect x="600" y="40" width="150" height="64" rx="10"/><text x="614" y="68">Review, compare</text><text class="sub" x="614" y="88">PL-7, PL-8</text></g>
+          <g class="node c1" data-node="accept" tabindex="0"><rect x="800" y="40" width="180" height="64" rx="10"/><text x="814" y="68">Accept card</text><text class="sub" x="814" y="88">prototype.json, PL-9</text></g>
+          <g class="node c1" data-node="next" tabindex="0"><rect x="600" y="190" width="180" height="64" rx="10"/><text x="614" y="218">Next-version card</text><text class="sub" x="614" y="238">light gate, PL-3</text></g>
+          <g class="node c1" data-node="share" tabindex="0"><rect x="200" y="190" width="150" height="64" rx="10"/><text x="214" y="218">Share link</text><text class="sub" x="214" y="238">/p/&lt;token&gt;/, PL-10</text></g>
+          <g class="node c1" data-node="promote" tabindex="0"><rect x="800" y="300" width="180" height="64" rx="10"/><text x="814" y="328">Promote</text><text class="sub" x="814" y="348">concept card, PL-11</text></g>
+          <g class="node" data-node="plan" tabindex="0"><rect x="600" y="300" width="150" height="64" rx="10"/><text x="614" y="328">Plan Document</text><text class="sub" x="614" y="348">kind plan</text></g>
+          <g class="node" data-node="planned" tabindex="0"><rect x="400" y="300" width="150" height="64" rx="10"/><text x="414" y="328">Planned cards</text><text class="sub" x="414" y="348">cite v&lt;N&gt; files</text></g>
+          <g class="node" data-node="impl" tabindex="0"><rect x="200" y="300" width="150" height="64" rx="10"/><text x="214" y="328">Implementation</text><text class="sub" x="214" y="348">cards, existing</text></g>
+        </svg>
+      </div>
+      <figcaption><b>F2 · Prototype lifecycle.</b> Blue boxes are new in this plan; grey boxes exist today (I6, I7). Hover or focus a box to highlight its connections. The loop between review and the next-version card repeats once per increment.</figcaption>
+    </figure>
+    <figure data-ref="T2 Steps">
+      <table>
+        <caption>T2 · The five steps: what the owner does, what the Studio does, where the result lands, and which existing parts it builds on.</caption>
+        <thead><tr><th class="id">ID</th><th>Step</th><th>Owner action</th><th>What the Studio does</th><th>Lands in</th><th>Built on</th></tr></thead>
+        <tbody>
+          <tr><td class="id">S1</td><th scope="row">Create</th><td><span>"New prototype" with a goal text, a sketch image, or both</span></td><td><span>Creates a coding card with a prototype brief limited to <code>prototypes/&lt;slug&gt;/</code>. The agent writes <code>prototype.json</code> and <code>v1/</code>, then runs the folder check and the capture</span></td><td><span><code>prototypes/&lt;slug&gt;/v1/</code>; captures as card results</span></td><td><span>Task creation, prompt images, the docs-only light gate (I13) extended by PL-3</span></td></tr>
+          <tr><td class="id">S2</td><th scope="row">Version</th><td><span>"Next version" on a version, with review notes and a change request</span></td><td><span>The card writes the notes into <code>v&lt;N&gt;/review.md</code>, copies <code>v&lt;N&gt;/</code> to <code>v&lt;N+1&gt;/</code>, applies the change, and records <code>basedOn</code> and <code>changes</code></span></td><td><span><code>v&lt;N+1&gt;/</code></span></td><td><span>Same as S1</span></td></tr>
+          <tr><td class="id">S3</td><th scope="row">Compare</th><td><span>"Compare with previous"</span></td><td><span>Shows two columns with the same screen, width and theme, taken from captures or live frames. Below them: the changed files with counts, and both versions' notes</span></td><td><span><code>#/projects/&lt;slug&gt;/prototypes/&lt;prototype&gt;/compare/&lt;a&gt;/&lt;b&gt;</code></span></td><td><span>Result files (I10), the PL-6 file route</span></td></tr>
+          <tr><td class="id">S4</td><th scope="row">Share</th><td><span>"Share" on a version</span></td><td><span>Issues a link with a random token that expires after 7 days and can be revoked. It is read-only, sandboxed, and needs no login</span></td><td><span><code>/p/&lt;token&gt;/</code></span></td><td><span>The PL-6 file route; the 7-day lifetime of card previews (I11)</span></td></tr>
+          <tr><td class="id">S5</td><th scope="row">Promote</th><td><span>"Accept", then "Promote"</span></td><td><span>The accept card sets <code>acceptedVersion</code>. Promotion creates a concept card that writes <code>docs/&lt;slug&gt;-implementation/</code> of kind <code>plan</code>; each Planned card names the reference screens, <code>tokens.css</code> and the commit</span></td><td><span>A Plan with Planned cards, then cards through promote-concept</span></td><td><span>Documents (I6), promotion (I7)</span></td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <h3>Prototypes view</h3>
+    <p>The view is a project rail. The prototype page puts the version timeline beside a live preview. The comparison page shows two versions with the same screen, width and theme.</p>
+    <figure data-ref="F3 Prototypes view sketch">
+      <div class="diagram-wrap">
+        <svg class="diagram wire" viewBox="0 0 1000 330" role="img" aria-labelledby="wire-title wire-desc">
+          <title id="wire-title">Sketch of the prototype page and the comparison page</title>
+          <desc id="wire-desc">Left: the prototype page, with actions at the top, a version timeline in which version 3 is in review and versions 1 and 2 are superseded, and a preview frame with a width switch. Right: the comparison page, with versions 2 and 3 side by side, a list of changed files and the notes below.</desc>
+          <rect class="frame" x="10" y="10" width="480" height="310" rx="10"/>
+          <text class="h" x="26" y="36">Studio design · Prototypes</text>
+          <rect class="btn" x="250" y="20" width="76" height="24" rx="12"/><text class="s" x="261" y="36">Next version</text>
+          <rect class="btn" x="332" y="20" width="52" height="24" rx="12"/><text class="s" x="343" y="36">Accept</text>
+          <rect class="btn" x="390" y="20" width="44" height="24" rx="12"/><text class="s" x="399" y="36">Share</text>
+          <rect class="btn" x="440" y="20" width="40" height="24" rx="12"/><text class="s" x="446" y="36">Plan</text>
+          <rect class="pane" x="26" y="56" width="150" height="250" rx="8"/>
+          <text class="s" x="38" y="78">v3 · in review</text><text class="t" x="38" y="94">Change monitoring 2</text>
+          <text class="s" x="38" y="124">v2 · superseded</text><text class="t" x="38" y="140">Versioning, change mon.</text>
+          <text class="s" x="38" y="170">v1 · superseded</text><text class="t" x="38" y="186">First prototype</text>
+          <text class="t" x="38" y="226">Compare with previous</text>
+          <rect class="pane" x="188" y="56" width="286" height="250" rx="8"/>
+          <text class="s" x="200" y="78">Screen: index · 1440 | 390</text>
+          <rect class="shot" x="200" y="88" width="262" height="206" rx="6"/>
+          <text class="t" x="331" y="196" text-anchor="middle">live frame, sandboxed</text>
+          <rect class="frame" x="510" y="10" width="480" height="310" rx="10"/>
+          <text class="h" x="526" y="36">Compare v2 and v3</text>
+          <text class="s" x="760" y="36">index · 1440 · light</text>
+          <rect class="shot" x="526" y="50" width="220" height="150" rx="6"/><text class="t" x="636" y="130" text-anchor="middle">v2 capture</text>
+          <rect class="shot" x="756" y="50" width="220" height="150" rx="6"/><text class="t" x="866" y="130" text-anchor="middle">v3 capture</text>
+          <rect class="pane" x="526" y="212" width="220" height="94" rx="8"/>
+          <text class="s" x="538" y="232">Changed files</text><text class="t" x="538" y="252">screens/history.html +84 −12</text><text class="t" x="538" y="270">tokens.css +6 −2</text><text class="t" x="538" y="288">assets/diff.svg added</text>
+          <rect class="pane" x="756" y="212" width="220" height="94" rx="8"/>
+          <text class="s" x="768" y="232">Notes</text><text class="t" x="768" y="252">v2 review.md</text><text class="t" x="768" y="270">v3 changes</text>
+        </svg>
+      </div>
+      <figcaption><b>F3 · Prototypes view sketch.</b> This is a proposal, not a capture of the product. The version titles and file counts are invented placeholders.</figcaption>
+    </figure>
+  </section>
+
+  <section id="files">
+    <h2>Files</h2>
+    <p class="section-lede">Prototype files live in the repository of the app being prototyped. They are plain static files, so every runner already has them in its worktree and every agent can render them without a server.</p>
+    <h3>Repository layout</h3>
+<pre><code>prototypes/&lt;slug&gt;/
+  prototype.json        mutable index: title, goal, state, acceptedVersion, reviews per version
+  v1/                   immutable after delivery, except review.md
+    index.html          entry screen
+    screens/*.html      further screens
+    tokens.css          design tokens as CSS custom properties, light-dark() for two themes
+    assets/             images and fonts
+    version.json        number, title, basedOn, createdBy, createdAt, screens, tokens, changes
+    review.md           the owner's review notes on v1, added by the next-version card
+  v2/ …</code></pre>
+    <p>Captures are not committed. They are result files of the card that delivered the version: four PNG files per screen (1440 and 390 CSS pixels, light and dark) plus <code>capture-manifest.json</code>. The comparison page reads them through <code>GET /api/tasks/{jobId}/results/{**path}</code>, and anyone can regenerate them from the folder with <code>scripts/prototype/capture.mjs</code>. F4 shows why: in today's Dossier prototypes, images are most of the weight and the prototype code is a small part.</p>
+    <figure class="chart" data-ref="F4 Bytes of Dossier prototypes">
+      <ul class="legend" aria-label="File classes">
+        <li class="c2">Images (PNG, JPEG, WebP), mostly captures</li>
+        <li class="c7">Prototype code (prototype.html or prototype.js)</li>
+        <li class="c8">Other files</li>
+      </ul>
+      <div class="stack-rows">
+        <div class="stack-row"><span class="stack-label">live-structure-canvas</span><div class="stack" role="img" aria-label="live-structure-canvas: 8,064 kB images, 119 kB prototype code, 3,103 kB other"><span class="seg c2" style="--n:8064" title="Images: 8,064 kB">8,064</span><span class="seg c7" style="--n:119" title="Prototype code: 119 kB"></span><span class="seg c8" style="--n:3103" title="Other: 3,103 kB">3,103</span></div><span class="stack-total">11,286</span></div>
+        <div class="stack-row"><span class="stack-label">deployment-dashboard-charts</span><div class="stack" role="img" aria-label="deployment-dashboard-charts: 8,384 kB images, 147 kB prototype code, 427 kB other"><span class="seg c2" style="--n:8384" title="Images: 8,384 kB">8,384</span><span class="seg c7" style="--n:147" title="Prototype code: 147 kB"></span><span class="seg c8" style="--n:427" title="Other: 427 kB"></span></div><span class="stack-total">8,958</span></div>
+        <div class="stack-row"><span class="stack-label">header-usage-cockpit</span><div class="stack" role="img" aria-label="header-usage-cockpit: 2,256 kB images, 54 kB prototype code, 113 kB other"><span class="seg c2" style="--n:2256" title="Images: 2,256 kB">2,256</span><span class="seg c7" style="--n:54" title="Prototype code: 54 kB"></span><span class="seg c8" style="--n:113" title="Other: 113 kB"></span></div><span class="stack-total">2,423</span></div>
+        <div class="stack-row"><span class="stack-label">model-call-ledger</span><div class="stack" role="img" aria-label="model-call-ledger: 1,743 kB images, 25 kB prototype code, 168 kB other"><span class="seg c2" style="--n:1743" title="Images: 1,743 kB">1,743</span><span class="seg c7" style="--n:25" title="Prototype code: 25 kB"></span><span class="seg c8" style="--n:168" title="Other: 168 kB"></span></div><span class="stack-total">1,936</span></div>
+        <div class="stack-row"><span class="stack-label">deployment-structure-view</span><div class="stack" role="img" aria-label="deployment-structure-view: 172 kB images, 6 kB prototype code, 458 kB other"><span class="seg c2" style="--n:172" title="Images: 172 kB">172</span><span class="seg c7" style="--n:6" title="Prototype code: 6 kB"></span><span class="seg c8" style="--n:458" title="Other: 458 kB">458</span></div><span class="stack-total">636</span></div>
+      </div>
+      <figcaption><b>F4 · Bytes of the five Dossier prototypes in kB, by file class.</b> Each bar shows the shares within one Dossier; the number at the right is its total. Orange is images, violet is the prototype code file, grey is everything else (pages, scripts, reference copies). Totals: 20,619 kB images (81.7 %), 350 kB prototype code (1.4 %), 4,271 kB other (16.9 %) of 25,240 kB. Measured with <code>find … | du -cb</code> at <code>413e7b44e3</code>.</figcaption>
+    </figure>
+    <h3>Size limits</h3>
+    <figure data-ref="T3 Size limits">
+      <table>
+        <caption>T3 · Limits enforced by <code>scripts/prototype/check.mjs</code> (PL-1, PL-2), and the measurement or contract each one rests on.</caption>
+        <thead><tr><th class="id">ID</th><th>Limit</th><th class="num">Value</th><th>Basis</th></tr></thead>
+        <tbody>
+          <tr><td class="id">L1</td><th scope="row">Text file, error</th><td class="num">256,000 characters</td><td><span>Per-file limit of the review snapshot (<code>fileCharacters</code> in <code>docs/deployment-dashboard-charts/review-input.mjs</code>, ported from <code>ConceptDossierReviewMaterial.cs</code>)</span></td></tr>
+          <tr><td class="id">L2</td><th scope="row">Text file, warning</th><td class="num">40,000 characters</td><td><span>The review cuts a diff file at this length (<code>runner/ReviewAspectInputBudget.cs</code>, <code>MaximumFileCharacters</code>)</span></td></tr>
+          <tr><td class="id">L3</td><th scope="row">Image or font file</th><td class="num">1 MiB</td><td><span>About four times the average capture in F4 (8,383,567 bytes over 35 PNG files in deployment-dashboard-charts, 240 kB each)</span></td></tr>
+          <tr><td class="id">L4</td><th scope="row">Version folder</th><td class="num">4 MiB</td><td><span>About 28 times the largest prototype code file in F4 (147 kB)</span></td></tr>
+          <tr><td class="id">L5</td><th scope="row">Prototype, all versions</th><td class="num">40 MiB</td><td><span>Ten versions at L4</span></td></tr>
+          <tr><td class="id">L6</td><th scope="row">Capture file, card results</th><td class="num">8 MiB, 100 MiB per card</td><td><span><code>ReviewReportLimits.ResultArtifactMaxFileBytes</code>, <code>TaskServerOptions</code> result total</span></td></tr>
+          <tr><td class="id">L7</td><th scope="row">Network loads</th><td class="num">none</td><td><span>The Dossier viewer sets <code>connect-src 'none'</code>; agents render from <code>file://</code> on any host</span></td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <h3>Private and product repositories</h3>
+    <ul>
+      <li>A project has exactly one repository (<code>ProjectRecord.RepositoryPath</code>, <code>backend/Shared/Models/RegistryModels.cs</code>). <code>ProjectRepositoryProvisioning</code> creates it as public or private. <code>ProjectSettings.RepositoryVisibility</code> only controls review access. There are no private cards and no multi-repository projects.</li>
+      <li>Default: the prototype lives in the repository of the project whose app it prototypes. For a new app, create the project, which is private by default, before v1 is written. The Studio's own new design lives in this repository as <code>prototypes/studio-design/</code> (PL-4).</li>
+      <li>A confidential prototype of an app with a public repository goes into a separate private project. Promotion handles this: the first Planned card copies the accepted <code>v&lt;N&gt;/</code> into the product repository, because cards of one project cannot read another project's repository.</li>
+    </ul>
+    <h3>How agents on remote hosts read them</h3>
+    <ul>
+      <li><code>runner/GitWorkspace.cs</code> keeps one clone per project, fetches it, and adds a worktree per claimed card. After integration, <code>prototypes/&lt;slug&gt;/v&lt;N&gt;/</code> is in every later card's worktree. No extra transfer is needed. Private repositories use the same credentials as any project repository (<code>RepositoryCredentialSync</code>, the GitHub App).</li>
+      <li>Planned cards name repository paths and the commit at which the version was accepted. Because a version folder never changes, its path alone stays correct.</li>
+      <li>The files make no network loads, so an agent can render the reference screens on any host that has Chromium with <code>node scripts/prototype/capture.mjs prototypes/&lt;slug&gt;/v&lt;N&gt; &lt;out&gt;</code>. It reads <code>tokens.css</code> as text and maps the tokens to the target app's token files.</li>
+    </ul>
+  </section>
+
+  <section id="alternatives" data-document-section="alternatives" data-concept-section="alternatives">
+    <h2>Alternatives</h2>
+    <p>The load-bearing choice is where prototype files live (PL-D1). The other four choices are compared in T5 and decided in Open decisions.</p>
+    <div class="variant-grid">
+      <article class="variant"><h3>A · <code>prototypes/&lt;slug&gt;/</code> in the app's repository <span class="badge accent">Recommended</span></h3><p>A top-level folder next to the code it will shape. It needs its own catalogue and a file route (PL-5, PL-6), and in return it runs multi-file prototypes and can be light-gated by path.</p></article>
+      <article class="variant"><h3>B · <code>docs/&lt;slug&gt;/</code> as a Document kind</h3><p>Reuses the Documents gallery, the viewer and the concept review. The viewer runs only one inline HTML file, and prototypes would be mixed into the docs review budget and the gallery.</p></article>
+      <article class="variant"><h3>C · A private project per prototype</h3><p>Keeps every prototype private, works today, and costs a copy step at promotion. Recommended only for a confidential prototype of a public product.</p></article>
+      <article class="variant"><h3>D · Studio storage outside Git</h3><p>Upload and serve from the workspace. Agents on remote hosts have nothing to read, and the files have no history.</p></article>
+    </div>
+    <figure data-ref="T4 Location options compared">
+      <table>
+        <caption>T4 · Location options against the needs of the flow.</caption>
+        <thead><tr><th class="id">ID</th><th>Option</th><th>Remote agents read it</th><th>Runs multi-file prototypes</th><th>Light gate by path</th><th>New backend code</th><th>Private possible</th></tr></thead>
+        <tbody>
+          <tr><td class="id">A</td><th scope="row"><code>prototypes/&lt;slug&gt;/</code></th><td><span>yes, worktree</span></td><td><span>yes, PL-6</span></td><td><span>yes, PL-3</span></td><td><span>catalogue and file route</span></td><td><span>through the project's repository, or C</span></td></tr>
+          <tr><td class="id">B</td><th scope="row"><code>docs/&lt;slug&gt;/</code> kind</th><td><span>yes, worktree</span></td><td><span>no, inline single file only</span></td><td><span>docs-only already, except for <code>.js</code></span></td><td><span>a new kind and viewer changes</span></td><td><span>through the project's repository</span></td></tr>
+          <tr><td class="id">C</td><th scope="row">Private project</th><td><span>only cards of that project</span></td><td><span>as A</span></td><td><span>as A</span></td><td><span>as A</span></td><td><span>yes</span></td></tr>
+          <tr><td class="id">D</td><th scope="row">Workspace storage</th><td><span>no</span></td><td><span>yes, with new serving code</span></td><td><span>not applicable</span></td><td><span>store, upload and history</span></td><td><span>yes</span></td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <figure data-ref="T5 Other choices">
+      <table>
+        <caption>T5 · The other four choices, each decided in Open decisions.</caption>
+        <thead><tr><th class="id">ID</th><th>Choice</th><th>Recommended</th><th>Alternatives</th></tr></thead>
+        <tbody>
+          <tr><td class="id">PL-D2</td><th scope="row">How versions are kept</th><td><span>One immutable folder per version; captures stay card results</span></td><td><span>A Git tag per version; version records that name commit SHAs</span></td></tr>
+          <tr><td class="id">PL-D3</td><th scope="row">How a version is made</th><td><span>Coding card with a generated prototype brief, light-gated</span></td><td><span>A new card mode; a Studio chat session</span></td></tr>
+          <tr><td class="id">PL-D4</td><th scope="row">Who opens a shared preview</th><td><span>Token link per version, 7 days, revocable, no login</span></td><td><span>Studio users only; a card preview deployment</span></td></tr>
+          <tr><td class="id">PL-D5</td><th scope="row">What promotion produces</th><td><span>Concept card that writes a Plan with Planned cards</span></td><td><span>A generated plan with one card per screen; cards without a Plan</span></td></tr>
+        </tbody>
+      </table>
+    </figure>
+  </section>
+
+  <section id="recommendation" data-document-section="recommendation" data-concept-section="recommendation">
+    <h2>Recommendation</h2>
+    <div class="callout" data-tone="accent" data-ref="R1 Recommendation">
+      <h3>Versioned static folders in the app's repository, made by light-gated cards, promoted through the existing Plan</h3>
+      <p>Keep each prototype in <code>prototypes/&lt;slug&gt;/</code> with one immutable folder per version, and leave captures as card results. Create and iterate with coding cards that carry a generated brief and are light-gated by path. Show, compare and share versions through one sandboxed file route. Promote an accepted version with a concept card that writes a Plan whose Planned cards cite the version's screens and <code>tokens.css</code>.</p>
+      <p>This adds one folder contract, one catalogue, one file route, one view, three actions and one anonymous route. Card modes, the Dossier viewer and the promotion lane stay unchanged.</p>
+    </div>
+    <ul>
+      <li><b>Delivery order:</b> PL-1 (scripts, no open decision), then PL-2 (contract). PL-3 and PL-4 can follow in parallel. The view comes in PL-5 to PL-8, the actions in PL-9, sharing in PL-10 and promotion in PL-11.</li>
+      <li><b>Follow-up:</b> once PL-4 has put the owner's increments into the repository, the card to be created "Adopt the new Studio design from the prototype files" can start. That card is not part of this Dossier.</li>
+      <li><b>Boundary:</b> no slice edits <code>backend/Features/TeamMembers/**</code>, <code>backend/Features/DecisionRecords/**</code>, <code>backend/Features/Goals/**</code>, <code>backend/Features/StudioData/**</code>, <code>backend/Policies/prompt-rules/**</code>, <code>.agent-studio/prompt-rules/**</code>, <code>frontend/src/app/features/team-member-team/**</code> or <code>frontend/src/app/features/decision-records/**</code>. Version sets (I9) are read for reference only. This concept found no case that would need an edit there.</li>
+    </ul>
+  </section>
+
+  <section id="evidence" data-document-section="evidence" data-concept-section="evidence">
+    <h2>Evidence</h2>
+    <p>Observed items were read from the repository at <code>413e7b44e3</code> on 13 December 2026. This Dossier makes no claim about how a current product screen looks: every inventory row cites code, configuration or routes, and F3 is marked as a proposal. For that reason it contains no screenshot evidence figure.</p>
+    <div class="evidence-list">
+      <a class="evidence" href="#e1"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e1">E1 · Mockup apps and the AGT-4929 prototype</b><small>13 folders in <code>frontend/src/mockups/</code>. Commit <code>f8e57f3642</code> (10 December 2026) added 1,599 lines in 24 files, including 66 lines in <code>frontend/angular.json</code> and its own Playwright configuration.</small></span></a>
+      <a class="evidence" href="#e2"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e2">E2 · Dossier prototype weight</b><small>Five Dossiers hold 25,240 kB, of which 20,619 kB are images and 350 kB are prototype code (F4).</small></span></a>
+      <a class="evidence" href="#e3"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e3">E3 · Viewer and asset route limits</b><small><code>sandboxed-html.util.ts</code> allows inline scripts only and sets <code>connect-src 'none'</code>; <code>/wiki/assets/</code> serves image types only (<code>ProjectDocsEndpoints.cs</code>).</small></span></a>
+      <a class="evidence" href="#e4"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e4">E4 · Gate classification</b><small><code>DocsOnlyDeliveryPolicy</code> lists <code>.js</code>, <code>.mjs</code> and <code>.scss</code> as code extensions, and <code>src</code>, <code>scripts</code> and <code>fixtures</code> as product folders.</small></span></a>
+      <a class="evidence" href="#e5"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e5">E5 · Preview and sharing</b><small>There is no <code>IPreviewRunZone</code> implementation, and <code>DeployHostCommand</code> passes <code>previewZone: null</code>. No route is reachable without a login.</small></span></a>
+      <a class="evidence" href="#e6"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e6">E6 · Concept mode reach</b><small>32 non-test files under <code>backend/</code>, <code>runner/</code>, <code>orchestration-decisions/</code> and <code>task-server/</code> branch on <code>TaskModes.Concept</code>, <code>IsConcept</code> or <code>IsReadOnly</code>.</small></span></a>
+      <a class="evidence" href="#e7"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e7">E7 · Accepted prototype kept by hand</b><small><code>docs/live-structure-canvas/reference/owner-choice-2026-11-24/README.md</code>: chosen blind from four prototypes, copied unchanged with the owner's notes.</small></span></a>
+      <a class="evidence" href="#e8"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b id="e8">E8 · Speed</b><small>A prototype card currently runs the full release gate, because its scripts count as code (E4). PL-3 removes that gate from the path. No run time has been measured for a prototype card yet.</small></span></a>
+      <a class="evidence" href="#e9"><span class="evidence-class" data-evidence-class="proposed">Proposed</span><span><b id="e9">E9 · Folder contract, flow and slices</b><small>T2, T3, F2, F3 and the slices PL-1 to PL-11.</small></span></a>
+    </div>
+    <table>
+      <caption>Sources behind the key figures.</caption>
+      <thead><tr><th class="id">ID</th><th>Figure</th><th>Source</th><th class="num">Value</th></tr></thead>
+      <tbody>
+        <tr><td class="id">K1</td><td><span>Owner increments outside a repository</span></td><td><span>Owner goal and description, 13 December 2026</span></td><td class="num">3</td></tr>
+        <tr><td class="id">K2</td><td><span>Angular mockup apps</span></td><td><span><code>ls frontend/src/mockups</code></span></td><td class="num">13</td></tr>
+        <tr><td class="id">K3</td><td><span>Lines for the AGT-4929 prototype</span></td><td><span><code>git show --stat f8e57f3642</code></span></td><td class="num">1,599</td></tr>
+        <tr><td class="id">K4</td><td><span>Image share of Dossier prototype bytes</span></td><td><span>F4</span></td><td class="num">81.7 %</td></tr>
+        <tr><td class="id">K5</td><td><span>Routes that run a multi-file prototype or share without a login</span></td><td><span>I8, I11, I12</span></td><td class="num">0</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="open-decisions" data-document-section="open-decisions" data-concept-section="open-decisions">
+    <h2>Open decisions</h2>
+    <p>Five choices remain open. Each has a recommended option, which is the working decision until the operator selects another. PL-1 depends on none of them.</p>
+    <div class="decision" data-decision-id="prototype-location" data-decision-kind="single" data-decision-label="PL-D1 Where prototype files live">
+      <h3>PL-D1 &middot; Where do prototype files live?</h3>
+      <label data-option-id="A" data-option-label="A &middot; prototypes/&lt;slug&gt;/ in the app's repository (recommendation)"><input type="radio" name="prototype-location" value="A" checked><span><b>A &middot; <code>prototypes/&lt;slug&gt;/</code> in the app's repository</b> <span class="badge accent">Recommended</span><span class="d">Every runner already has it in its worktree. It runs multi-file prototypes through PL-6 and can be light-gated by path. Costs a catalogue and a file route.</span></span></label>
+      <label data-option-id="B" data-option-label="B &middot; docs/&lt;slug&gt;/ as a Document of kind prototype"><input type="radio" name="prototype-location" value="B"><span><b>B &middot; <code>docs/&lt;slug&gt;/</code> as a Document kind</b><span class="d">Reuses the gallery and viewer, but the viewer runs one inline HTML file only.</span></span></label>
+      <label data-option-id="C" data-option-label="C &middot; A separate private project per prototype"><input type="radio" name="prototype-location" value="C"><span><b>C &middot; A private project per prototype</b><span class="d">Always private, at the cost of a copy step at every promotion.</span></span></label>
+      <label data-option-id="D" data-option-label="D &middot; Studio workspace storage outside Git"><input type="radio" name="prototype-location" value="D"><span><b>D &middot; Workspace storage outside Git</b><span class="d">Remote agents cannot read it, and there is no history.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="version-storage" data-decision-kind="single" data-decision-label="PL-D2 How versions are kept">
+      <h3>PL-D2 &middot; How is each increment kept as a version?</h3>
+      <label data-option-id="A" data-option-label="A &middot; One immutable folder per version, captures as card results (recommendation)"><input type="radio" name="version-storage" value="A" checked><span><b>A &middot; One immutable folder per version</b> <span class="badge accent">Recommended</span><span class="d">Two versions can be served and compared from one checkout, and paths survive squash merges. Captures stay out of Git, which per F4 removes most of the bytes.</span></span></label>
+      <label data-option-id="B" data-option-label="B &middot; One working folder, a Git tag per version"><input type="radio" name="version-storage" value="B"><span><b>B &middot; Git tag per version</b><span class="d">No duplicated files, but showing or comparing a version needs a checkout per version.</span></span></label>
+      <label data-option-id="C" data-option-label="C &middot; One working folder, version records with commit SHAs"><input type="radio" name="version-storage" value="C"><span><b>C &middot; Version records with commit SHAs</b><span class="d">Same cost as B, and a squash merge can remove the commits the records name.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="creation-path" data-decision-kind="single" data-decision-label="PL-D3 How a prototype is created and iterated">
+      <h3>PL-D3 &middot; Which run creates a prototype or its next version?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Coding card with a generated prototype brief, light-gated (recommendation)"><input type="radio" name="creation-path" value="A" checked><span><b>A &middot; Coding card with a prototype brief</b> <span class="badge accent">Recommended</span><span class="d">Reuses the run record, the review and the integration. PL-3 removes the full release gate from the path.</span></span></label>
+      <label data-option-id="B" data-option-label="B &middot; A new card mode prototype"><input type="radio" name="creation-path" value="B"><span><b>B &middot; A new card mode</b><span class="d">Most control, but it touches 32 files that branch on the concept or read-only mode (E6), plus the orchestration rules.</span></span></label>
+      <label data-option-id="C" data-option-label="C &middot; A Studio chat session writes the files"><input type="radio" name="creation-path" value="C"><span><b>C &middot; Studio chat session</b><span class="d">Fast, but it leaves no card and no review record, and it would handle Git outside the backend.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="share-audience" data-decision-kind="single" data-decision-label="PL-D4 Who can open a shared preview">
+      <h3>PL-D4 &middot; How is a version shared for review?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Token link per version, 7 days, revocable, no login (recommendation)"><input type="radio" name="share-audience" value="A" checked><span><b>A &middot; Token link per version</b> <span class="badge accent">Recommended</span><span class="d">A 256-bit token of which only the hash is stored. It opens one read-only static folder, served with the PL-6 sandbox policy.</span></span></label>
+      <label data-option-id="B" data-option-label="B &middot; Studio users with project access only"><input type="radio" name="share-audience" value="B"><span><b>B &middot; Studio users only</b><span class="d">Already covered by PL-7, but it reaches no one without an account.</span></span></label>
+      <label data-option-id="C" data-option-label="C &middot; Card preview deployment in the preview stage"><input type="radio" name="share-audience" value="C"><span><b>C &middot; Card preview deployment</b><span class="d">Blocked until <code>IPreviewRunZone</code> has an implementation (E5), and heavier than static files.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="promotion-target" data-decision-kind="single" data-decision-label="PL-D5 What promotion produces">
+      <h3>PL-D5 &middot; What does promoting an accepted version create?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Concept card that writes a Plan with Planned cards citing the version (recommendation)"><input type="radio" name="promotion-target" value="A" checked><span><b>A &middot; A Plan written by a concept card</b> <span class="badge accent">Recommended</span><span class="d">Uses the Plan kind, Planned cards, sight review and promote-concept without changes. The agent cuts the cards by behaviour, not by screen.</span></span></label>
+      <label data-option-id="B" data-option-label="B &middot; Generated plan with one Planned card per screen"><input type="radio" name="promotion-target" value="B"><span><b>B &middot; One Planned card per screen</b><span class="d">No agent is needed, but the cards follow the screen list instead of the work.</span></span></label>
+      <label data-option-id="C" data-option-label="C &middot; Implementation cards without a Plan"><input type="radio" name="promotion-target" value="C"><span><b>C &middot; Cards without a Plan</b><span class="d">Skips the review and decision lanes that every other plan goes through.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+  </section>
+
+  <!-- agent-studio:implementation-section:start -->
+  <section id="implementation" data-document-section="implementation">
+    <h2>Implementation</h2>
+    <p>Eleven slices, each estimated at 1 to 3 hours of agent work, listed in delivery order. Each slice is one <code>implementationTasks</code> entry in <code>workbench.json</code>, with a bounded acceptance scope and <code>dependsOn</code> edges. Delivery slices append their status to the log below.</p>
+    <figure data-ref="T6 Slices">
+      <table>
+        <caption>T6 · Slices with dependencies, the governing decision and the estimate.</caption>
+        <thead><tr><th class="id">ID</th><th>Slice</th><th>Depends on</th><th>Decision</th><th class="num">Estimate</th></tr></thead>
+        <tbody>
+          <tr><td class="id">PL-1</td><th scope="row">Prototype folder check and capture scripts</th><td><span>none</span></td><td><span>none</span></td><td class="num">2 h</td></tr>
+          <tr><td class="id">PL-2</td><th scope="row">Prototype folder contract and manifest validation</th><td><span>PL-1</span></td><td><span>PL-D1, PL-D2</span></td><td class="num">2 h</td></tr>
+          <tr><td class="id">PL-3</td><th scope="row">Prototype-only deliveries take the light gate</th><td><span>PL-2</span></td><td><span>PL-D1</span></td><td class="num">2 h</td></tr>
+          <tr><td class="id">PL-4</td><th scope="row">Import the owner's increments as versions 1 to 3</th><td><span>PL-2</span></td><td><span>PL-D2</span></td><td class="num">2 h</td></tr>
+          <tr><td class="id">PL-5</td><th scope="row">Backend prototype catalogue</th><td><span>PL-2</span></td><td><span>PL-D1</span></td><td class="num">2 h</td></tr>
+          <tr><td class="id">PL-6</td><th scope="row">Sandboxed file route for prototype versions</th><td><span>PL-5</span></td><td><span>PL-D1</span></td><td class="num">2 h</td></tr>
+          <tr><td class="id">PL-7</td><th scope="row">Prototypes view with version timeline and preview</th><td><span>PL-6</span></td><td><span>PL-D2</span></td><td class="num">3 h</td></tr>
+          <tr><td class="id">PL-8</td><th scope="row">Compare two versions side by side</th><td><span>PL-7, PL-1</span></td><td><span>PL-D2</span></td><td class="num">3 h</td></tr>
+          <tr><td class="id">PL-9</td><th scope="row">New prototype, next version and accept actions</th><td><span>PL-7, PL-3</span></td><td><span>PL-D3</span></td><td class="num">3 h</td></tr>
+          <tr><td class="id">PL-10</td><th scope="row">Share links for a prototype version</th><td><span>PL-7</span></td><td><span>PL-D4</span></td><td class="num">3 h</td></tr>
+          <tr><td class="id">PL-11</td><th scope="row">Promote an accepted version into a Plan</th><td><span>PL-9</span></td><td><span>PL-D5</span></td><td class="num">2 h</td></tr>
+        </tbody>
+        <tfoot><tr><td class="id"></td><th scope="row">Total</th><td></td><td></td><td class="num">26 h</td></tr></tfoot>
+      </table>
+    </figure>
+    <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+    </ol>
+  </section>
+  <!-- agent-studio:implementation-section:end -->
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>

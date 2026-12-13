@@ -1,0 +1,471 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using AgentStudio.Host;
+using AgentStudio.Orchestrator;
+using AgentStudio.Registry;
+using AgentStudio.Runner;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace AgentStudio.Tests;
+
+/// <summary>
+/// CH-1 (decision CH-D1 option A): a chat turn streams the Codex one-shot's
+/// <c>--experimental-json</c> items as step and text events through the
+/// orchestrator context hub, keeps a bounded replay log, and can be stopped.
+/// The service tests drive the real path: turn service, chat service,
+/// orchestrator runner, one-shot registry and <see cref="CodexOneShot"/>
+/// with a fake <c>codex</c> executable.
+/// </summary>
+public sealed class OrchestratorChatTurnStreamingTests : IDisposable
+{
+    private const string Project = "project-a";
+    private static readonly DateTime CapturedAt = new(2026, 12, 13, 9, 0, 0, DateTimeKind.Utc);
+    private static readonly string FixturePath = Path.Combine(
+        AppContext.BaseDirectory, "Fixtures", "cli", "codex", "0.166.0", "orchestrator-chat-turn.jsonl");
+
+    private readonly string _root;
+    private readonly string _watchPath;
+
+    public OrchestratorChatTurnStreamingTests()
+    {
+        _root = Path.Combine(Path.GetTempPath(), "atp-chat-turns-" + Guid.NewGuid().ToString("N"));
+        _watchPath = Path.Combine(_root, "projects", Project);
+        Directory.CreateDirectory(_watchPath);
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, recursive: true); }
+        catch (Exception exception) { SilentCatch.Note(exception, "test cleanup"); }
+    }
+
+    [Fact]
+    public void Recorded_codex_chat_fixture_maps_to_ordered_step_and_text_events()
+    {
+        var stream = new OrchestratorChatTurnStream("project:" + Project, "turn-1", Project);
+        foreach (var line in File.ReadLines(FixturePath))
+            stream.ObserveCodexLine(line);
+
+        var events = stream.Page(0).Events;
+        Assert.Equal(Enumerable.Range(1, events.Count).Select(seq => (long)seq), events.Select(item => item.Seq));
+        Assert.Equal(
+            [
+                "text.completed:item_0", "step.started:item_1", "step.started:item_2",
+                "step.completed:item_1", "step.completed:item_2", "step.started:item_3",
+                "step.completed:item_3", "step.started:item_4", "step.completed:item_4",
+                "text.completed:item_5",
+            ],
+            events.Select(item => $"{item.Type}:{item.StepId}"));
+        var search = events.Single(item => item is { Type: "step.started", StepId: "item_3" });
+        Assert.Equal(CodexItemKinds.Search, search.Kind);
+        Assert.Equal("Search rg -niw 'retention' .", search.Label);
+        Assert.Equal(OrchestratorChatTurnStatus.Running, search.Status);
+        // The recorded commands failed in the CLI sandbox; their completion says so.
+        Assert.All(events.Where(item => item.Type == "step.completed"),
+            item => Assert.Equal(OrchestratorChatTurnStatus.Failed, item.Status));
+        Assert.All(events, item => Assert.Equal("project:" + Project, item.ContextKey));
+        Assert.All(events, item => Assert.Equal("turn-1", item.TurnId));
+        // Codex emits whole agent messages; the partial answer joins them the
+        // way the one-shot result does.
+        var oneShot = CodexOneShot.ParseOutput(0, File.ReadAllText(FixturePath), "", "gpt-6.2-sol",
+            CapturedAt, CapturedAt, new CodexUsageParser(), new CliModelRegistry());
+        Assert.Equal(oneShot.ParsedText, stream.PartialText);
+    }
+
+    [Fact]
+    public void Step_events_and_activity_markers_read_the_same_renderer_mapping()
+    {
+        var renderer = new CodexOutputRenderer();
+        foreach (var line in File.ReadLines(FixturePath).Where(line => line.Contains("\"item.completed\"")))
+        {
+            using var document = JsonDocument.Parse(line);
+            var item = CodexOutputRenderer.ReadItem(document.RootElement)!;
+            var markers = renderer.Render(new CliOutputLine { Stream = "stdout", Text = line, Timestamp = CapturedAt }).ToList();
+            if (item.Kind == CodexItemKinds.AgentMessage)
+                Assert.Equal(CliMarkerFormat.SplitLines(item.Text!), markers.Select(marker => marker.Text));
+            else
+                Assert.Equal("● " + item.Label, Assert.Single(markers).Text);
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"type":"item.completed","item":{"id":"r1","type":"reasoning","text":"Checking the board first."}}""", "reasoning", "Reasoning")]
+    [InlineData("""{"type":"item.completed","item":{"id":"w1","type":"web_search","query":"codex exec json"}}""", "web_search", "Search web codex exec json")]
+    [InlineData("""{"type":"item.started","item":{"id":"t1","type":"mcp_tool_call","server":"studio","tool":"board","status":"in_progress"}}""", "tool_call", "Tool studio.board")]
+    [InlineData("""{"type":"item.started","item":{"id":"c1","type":"command_execution","command":"/bin/bash -lc \"sed -n 1,80p docs/README.md\"","status":"in_progress"}}""", "read", "Read docs/README.md")]
+    [InlineData("""{"type":"item.started","item":{"id":"c2","type":"command_execution","command":"bash -lc 'dotnet --info'","status":"in_progress"}}""", "command", "Run dotnet --info")]
+    [InlineData("""{"type":"item.completed","item":{"id":"f1","type":"file_change","changes":[{"path":"a.md","kind":"add"}]}}""", "file_change", "Edit a.md")]
+    public void Codex_items_map_to_typed_steps_with_short_labels(string frame, string kind, string label)
+    {
+        using var document = JsonDocument.Parse(frame);
+        var item = CodexOutputRenderer.ReadItem(document.RootElement)!;
+        Assert.Equal(kind, item.Kind);
+        Assert.Equal(label, item.StepLabel);
+
+        var stream = new OrchestratorChatTurnStream("project:" + Project, "turn-1", Project);
+        stream.ObserveCodexLine(frame);
+        var step = Assert.Single(stream.Page(0).Events);
+        Assert.Equal(kind, step.Kind);
+        Assert.Equal(label, step.Label);
+        if (kind == CodexItemKinds.Reasoning) Assert.Equal("Checking the board first.", step.Text);
+    }
+
+    [Fact]
+    public void Non_item_frames_and_noise_produce_no_events()
+    {
+        var stream = new OrchestratorChatTurnStream("project:" + Project, "turn-1", Project);
+        stream.ObserveCodexLine("""{"type":"thread.started","thread_id":"t"}""");
+        stream.ObserveCodexLine("""{"type":"turn.completed","usage":{"input_tokens":1}}""");
+        stream.ObserveCodexLine("""{"type":7}""");
+        stream.ObserveCodexLine("not json");
+        stream.ObserveCodexLine("{ broken");
+        Assert.Empty(stream.Page(0).Events);
+    }
+
+    [Fact]
+    public void Event_log_is_bounded_and_always_keeps_the_terminal_event()
+    {
+        var stream = new OrchestratorChatTurnStream("project:" + Project, "turn-1", Project);
+        for (var index = 0; index < OrchestratorChatTurnStream.MaxEvents + 25; index++)
+            stream.ObserveCodexLine($$$"""{"type":"item.started","item":{"id":"c{{{index}}}","type":"command_execution","command":"ls"}}""");
+        stream.Finish(OrchestratorChatTurnStatus.Completed, "reply-1", null);
+
+        var page = stream.Page(0);
+        Assert.Equal(OrchestratorChatTurnStream.MaxEvents + 1, page.Events.Count);
+        Assert.Equal(25, page.DroppedEvents);
+        Assert.Equal(OrchestratorChatTurnEventTypes.TurnFinished, page.Events[^1].Type);
+        Assert.Equal(page.LastSeq, page.Events[^1].Seq);
+    }
+
+    [Fact]
+    public async Task Streamed_turn_reaches_the_context_hub_in_order_and_replays_after_a_sequence_number()
+    {
+        var codex = WriteFakeCodex($"""
+            cat > /dev/null
+            while IFS= read -r line; do printf '%s\n' "$line"; sleep 0.02; done < '{FixturePath}'
+            """);
+        var hub = new CapturingClientProxy();
+        var (service, chat) = CreateService(codex, hub);
+
+        var accepted = service.Start(Project, _watchPath,
+            new SendOrchestratorChatRequest("What is this project about?", null), null, ProjectContext());
+        Assert.Equal(OrchestratorChatTurnStatus.Running, accepted.Status);
+        await WaitForAsync(() => service.Events(accepted.ContextKey, accepted.TurnId, 0)!.Status
+            != OrchestratorChatTurnStatus.Running);
+
+        var page = service.Events(accepted.ContextKey, accepted.TurnId, 0)!;
+        Assert.Equal(OrchestratorChatTurnStatus.Completed, page.Status);
+        Assert.Equal(OrchestratorChatTurnEventTypes.TurnFinished, page.Events[^1].Type);
+        Assert.Equal(11, page.Events.Count);
+        await WaitForAsync(() => hub.Sends.Count == page.Events.Count);
+        Assert.All(hub.Sends, send => Assert.Equal("orchestratorChatTurnEvent", send.Method));
+        Assert.Equal(page.Events, hub.Sends.Select(send => (OrchestratorChatTurnEvent)send.Args[0]!));
+
+        var replay = service.Events(accepted.ContextKey, accepted.TurnId, 4)!;
+        Assert.Equal(page.Events.Skip(4), replay.Events);
+        Assert.Null(service.Events("project:other", accepted.TurnId, 0));
+
+        var turns = chat.Read(_watchPath, ProjectContext());
+        Assert.Equal(OrchestratorChatRoles.Orchestrator, turns[^1].Role);
+        Assert.Equal(turns[^1].Id, page.Events[^1].ReplyTurnId);
+        Assert.Equal(string.Join("\n", page.Events.Where(item => item.Type == "text.completed").Select(item => item.Text)),
+            turns[^1].Text);
+    }
+
+    [SkippableFact]
+    public async Task Stop_kills_the_codex_process_tree_within_two_seconds_and_stores_the_partial_answer()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "The fake codex is a POSIX shell script.");
+        var childPidFile = Path.Combine(_root, "child.pid");
+        var codex = WriteFakeCodex($$$"""
+            cat > /dev/null
+            printf '%s\n' '{"type":"thread.started","thread_id":"t-stop"}'
+            printf '%s\n' '{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/bash -lc \"sed -n 1,40p README.md\"","status":"in_progress"}}'
+            printf '%s\n' '{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"Partial answer before the stop."}}'
+            sleep 60 &
+            echo $! > '{{{childPidFile}}}'
+            wait
+            """);
+        var hub = new CapturingClientProxy();
+        var (service, chat) = CreateService(codex, hub);
+        var accepted = service.Start(Project, _watchPath,
+            new SendOrchestratorChatRequest("Summarise the board.", null), null, ProjectContext());
+        await WaitForAsync(() => File.Exists(childPidFile) && File.ReadAllText(childPidFile).Trim().Length > 0
+            && service.Events(accepted.ContextKey, accepted.TurnId, 0)!.Events
+                .Any(item => item.Type == OrchestratorChatTurnEventTypes.TextCompleted));
+        var childPid = int.Parse(File.ReadAllText(childPidFile).Trim());
+        Assert.True(IsAlive(childPid));
+
+        // The process tree must be gone within 2 s of the stop request.
+        var stopping = service.StopAsync(accepted.ContextKey, accepted.TurnId, TimeSpan.FromSeconds(5));
+        await WaitForAsync(() => !IsAlive(childPid), TimeSpan.FromSeconds(2));
+        var stopped = await stopping;
+
+        Assert.Equal(OrchestratorChatTurnStatus.Stopped, stopped!.Status);
+        var page = service.Events(accepted.ContextKey, accepted.TurnId, 0)!;
+        Assert.Equal(OrchestratorChatTurnEventTypes.TurnStopped, page.Events[^1].Type);
+        var reply = chat.Read(_watchPath, ProjectContext())[^1];
+        Assert.Equal(OrchestratorChatRoles.Orchestrator, reply.Role);
+        Assert.Equal("Partial answer before the stop.", reply.Text);
+        Assert.Null(reply.ErrorMessage);
+        Assert.Equal(reply.Id, page.Events[^1].ReplyTurnId);
+
+        // Stop is idempotent: a second stop changes nothing.
+        var again = await service.StopAsync(accepted.ContextKey, accepted.TurnId, TimeSpan.FromSeconds(5));
+        Assert.Equal(OrchestratorChatTurnStatus.Stopped, again!.Status);
+        Assert.Equal(page.Events, service.Events(accepted.ContextKey, accepted.TurnId, 0)!.Events);
+        Assert.Equal(2, chat.Read(_watchPath, ProjectContext()).Count);
+    }
+
+    [Fact]
+    public async Task A_new_service_instance_after_restart_reports_no_earlier_turn_as_running()
+    {
+        var codex = WriteFakeCodex("cat > /dev/null\nsleep 30\n");
+        var (before, _) = CreateService(codex, new CapturingClientProxy());
+        var accepted = before.Start(Project, _watchPath,
+            new SendOrchestratorChatRequest("Still there?", null), null, ProjectContext());
+        Assert.Equal(OrchestratorChatTurnStatus.Running,
+            before.Events(accepted.ContextKey, accepted.TurnId, 0)!.Status);
+
+        var (after, _) = CreateService(codex, new CapturingClientProxy());
+        Assert.Null(after.Events(accepted.ContextKey, accepted.TurnId, 0));
+        Assert.Null(await after.StopAsync(accepted.ContextKey, accepted.TurnId, TimeSpan.Zero));
+
+        // Host shutdown stops the running turn instead of leaving the CLI behind.
+        before.Dispose();
+        Assert.Equal(OrchestratorChatTurnStatus.Stopped,
+            before.Events(accepted.ContextKey, accepted.TurnId, 0)!.Status);
+    }
+
+    [Fact]
+    public void Start_refuses_a_mismatched_envelope_before_a_turn_exists()
+    {
+        var (service, chat) = CreateService(WriteFakeCodex("exit 1\n"), new CapturingClientProxy());
+        var envelope = new OrchestratorContextEnvelope(
+            new OrchestratorConversationScope("project", "project:other", "other", null),
+            null, [], new OrchestratorContextBudget(), CapturedAt);
+
+        var error = Assert.Throws<OrchestratorContextEnvelopeException>(() => service.Start(Project, _watchPath,
+            new SendOrchestratorChatRequest("Question", null, ContextEnvelope: envelope), null, ProjectContext()));
+
+        Assert.Equal("context-scope-mismatch", error.Code);
+        Assert.Empty(chat.Read(_watchPath, ProjectContext()));
+    }
+
+    [Fact]
+    public async Task Turns_route_accepts_before_the_model_finishes_and_events_route_replays_until_a_restart()
+    {
+        var codex = WriteFakeCodex($"""
+            cat > /dev/null
+            while IFS= read -r line; do printf '%s\n' "$line"; sleep 0.1; done < '{FixturePath}'
+            """);
+        var turnsPath = $"/api/runner/project:{Project}/orchestrator-chat/turns";
+        string turnId;
+        using (var factory = CreateFactory(codex))
+        using (var client = CreateClient(factory))
+        {
+            using var accepted = await client.PostAsJsonAsync(turnsPath,
+                new SendOrchestratorChatRequest("What is this project about?", null));
+            Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+            using (var body = JsonDocument.Parse(await accepted.Content.ReadAsStringAsync()))
+            {
+                turnId = body.RootElement.GetProperty("turnId").GetString()!;
+                Assert.Equal(OrchestratorChatTurnStatus.Running, body.RootElement.GetProperty("status").GetString());
+                Assert.Equal("project:" + Project, body.RootElement.GetProperty("contextKey").GetString());
+            }
+
+            var eventsPath = $"{turnsPath}/{turnId}/events";
+            JsonElement page = default;
+            await WaitForAsync(() =>
+            {
+                page = JsonDocument.Parse(client.GetStringAsync(eventsPath).GetAwaiter().GetResult()).RootElement;
+                return page.GetProperty("status").GetString() != OrchestratorChatTurnStatus.Running;
+            });
+            Assert.Equal(OrchestratorChatTurnStatus.Completed, page.GetProperty("status").GetString());
+            var all = page.GetProperty("events").EnumerateArray().Select(item => item.GetProperty("seq").GetInt64()).ToArray();
+            Assert.Equal(Enumerable.Range(1, all.Length).Select(seq => (long)seq), all);
+            Assert.Equal("turn.finished", page.GetProperty("events")[all.Length - 1].GetProperty("type").GetString());
+
+            var replay = JsonDocument.Parse(await client.GetStringAsync($"{eventsPath}?after=4")).RootElement;
+            Assert.Equal(all.Skip(4), replay.GetProperty("events").EnumerateArray().Select(item => item.GetProperty("seq").GetInt64()));
+
+            using var stop = await client.PostAsync($"{turnsPath}/{turnId}/stop", null);
+            Assert.Equal(HttpStatusCode.OK, stop.StatusCode);
+            Assert.Equal(OrchestratorChatTurnStatus.Completed,
+                JsonDocument.Parse(await stop.Content.ReadAsStringAsync()).RootElement.GetProperty("status").GetString());
+            using var unknown = await client.GetAsync($"{turnsPath}/{Guid.NewGuid():N}/events");
+            Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        }
+
+        using (var restarted = CreateFactory(codex))
+        using (var client = CreateClient(restarted))
+        {
+            using var afterRestart = await client.GetAsync($"{turnsPath}/{turnId}/events");
+            Assert.Equal(HttpStatusCode.NotFound, afterRestart.StatusCode);
+        }
+    }
+
+    private WebApplicationFactory<Program> CreateFactory(string codexPath) =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureAppConfiguration((_, cfg) => cfg.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskRepository"] = _root,
+                ["CodexCli:Path"] = codexPath,
+                ["WatchPaths:0:Name"] = Project,
+                ["WatchPaths:0:Path"] = _watchPath,
+                ["WatchPaths:0:RootPath"] = _watchPath,
+            }));
+            builder.ConfigureTestServices(services =>
+            {
+                // Dispatch the admitted Codex route straight to the fake CLI;
+                // the host's one-shot quota routing is not under test here.
+                services.RemoveAll<OrchestratorRunner>();
+                services.AddSingleton(provider =>
+                {
+                    var configuration = provider.GetRequiredService<IConfiguration>();
+                    var parsers = new CliUsageParserRegistry([new CodexUsageParser()]);
+                    var models = new CliModelRegistry();
+                    return new OrchestratorRunner(provider.GetRequiredService<ILogger<OrchestratorRunner>>(), parsers,
+                        models, new CliOneShotRegistry([new CodexOneShot(configuration,
+                            NullLogger<CodexOneShot>.Instance, parsers, models)]));
+                });
+            });
+        });
+
+    private static HttpClient CreateClient(WebApplicationFactory<Program> factory)
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        return client;
+    }
+
+    private static OrchestratorContextKey ProjectContext()
+    {
+        Assert.True(OrchestratorContextKey.TryParse("project:" + Project, out var key));
+        return key!;
+    }
+
+    private string WriteFakeCodex(string body)
+    {
+        var path = Path.Combine(_root, "fake-codex-" + Guid.NewGuid().ToString("N")[..8] + ".sh");
+        File.WriteAllText(path, "#!/usr/bin/env bash\n" + body.Replace("\r\n", "\n") + "\n");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return path;
+    }
+
+    private (OrchestratorChatTurnService Service, OrchestratorChat Chat) CreateService(
+        string codexPath, CapturingClientProxy hub)
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskRepository"] = _root,
+                ["CodexCli:Path"] = codexPath,
+                ["WatchPaths:0:Name"] = Project,
+                ["WatchPaths:0:Path"] = _watchPath,
+                ["WatchPaths:0:RootPath"] = _watchPath,
+            })
+            .Build();
+        var sessionStore = new GlobalOrchestratorSessionStore(config, NullLogger<GlobalOrchestratorSessionStore>.Instance);
+        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
+            new AgentStudio.Review.SummaryGenerationService(
+                NullLogger<AgentStudio.Review.SummaryGenerationService>.Instance, config));
+        var parsers = new CliUsageParserRegistry([new CodexUsageParser()]);
+        var models = new CliModelRegistry();
+        var runner = new OrchestratorRunner(NullLogger<OrchestratorRunner>.Instance, parsers, models,
+            new CliOneShotRegistry([new CodexOneShot(config, NullLogger<CodexOneShot>.Instance, parsers, models)]));
+        var bootstrap = new GlobalOrchestratorBootstrap(NullLogger<GlobalOrchestratorBootstrap>.Instance,
+            sessionStore, runner, scanner, config);
+        var chat = new OrchestratorChat(NullLogger<OrchestratorChat>.Instance);
+        var chatService = new OrchestratorChatService(TokenTestServices.Pricing(), chat, runner, sessionStore,
+            bootstrap, scanner, config, NullLogger<OrchestratorChatService>.Instance);
+        var broadcaster = new OrchestratorContextHubBroadcaster(new FakeHubContext(hub),
+            new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance),
+            NullLogger<OrchestratorContextHubBroadcaster>.Instance);
+        return (new OrchestratorChatTurnService(chatService, NullLogger<OrchestratorChatTurnService>.Instance,
+            broadcaster), chat);
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition, TimeSpan? timeout = null)
+    {
+        var limit = timeout ?? TimeSpan.FromSeconds(30);
+        var waited = Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (waited.Elapsed > limit) throw new TimeoutException("Condition was not reached in time.");
+            await Task.Delay(20);
+        }
+    }
+
+    private static bool IsAlive(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    private sealed class CapturingClientProxy : IClientProxy
+    {
+        private readonly object _gate = new();
+        private readonly List<(string Method, object?[] Args)> _sends = [];
+
+        public IReadOnlyList<(string Method, object?[] Args)> Sends
+        {
+            get { lock (_gate) return _sends.ToArray(); }
+        }
+
+        public Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default)
+        {
+            lock (_gate) _sends.Add((method, args));
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FakeHubClients(IClientProxy proxy) : IHubClients
+    {
+        public IClientProxy All => proxy;
+        public IClientProxy AllExcept(IReadOnlyList<string> excludedConnectionIds) => proxy;
+        public IClientProxy Client(string connectionId) => proxy;
+        public IClientProxy Clients(IReadOnlyList<string> connectionIds) => proxy;
+        public IClientProxy Group(string groupName) => proxy;
+        public IClientProxy Groups(IReadOnlyList<string> groupNames) => proxy;
+        public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) => proxy;
+        public IClientProxy User(string userId) => proxy;
+        public IClientProxy Users(IReadOnlyList<string> userIds) => proxy;
+    }
+
+    private sealed class FakeGroupManager : IGroupManager
+    {
+        public Task AddToGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+
+        public Task RemoveFromGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+    }
+
+    private sealed class FakeHubContext(IClientProxy proxy) : IHubContext<TaskHub>
+    {
+        public IHubClients Clients { get; } = new FakeHubClients(proxy);
+        public IGroupManager Groups { get; } = new FakeGroupManager();
+    }
+}

@@ -37,6 +37,7 @@ public sealed class CliVersionPolicyTests
     [InlineData(ModelIds.Gpt61Sol, "codex-cli", "0.155.0", "0.166.0")]
     [InlineData(ModelIds.Gpt62Sol, "codex-cli", "0.165.0", "0.166.0")]
     [InlineData(ModelIds.Gpt62Astra, "codex-cli", "0.165.0", "0.166.0")]
+    [InlineData(ModelIds.Gpt63Astra, "codex-cli", "0.177.0", "0.177.1")]
     public void New_models_explain_the_required_cli_version(
         string modelId, string cliLabel, string installed, string minimum)
     {

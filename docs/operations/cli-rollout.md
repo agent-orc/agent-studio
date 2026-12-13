@@ -1,8 +1,10 @@
 # Roll out CLI versions across execution hosts
 
-The Task Server release targets Codex **0.172.0** and Claude Code **2.1.332**.
+The Task Server release targets Codex **0.177.4** and Claude Code **2.1.332**.
 The operator owns the rollout. The GPT-6.1 and GPT-6.2 Codex model floor
-remains 0.166.0, the earliest verified release for those models.
+remains 0.166.0, the earliest verified release for those models. GPT-6.3 Astra
+needs Codex 0.177.1 or later; hosts below that floor advertise it as
+unavailable.
 
 ## Stage and drain
 
@@ -44,7 +46,7 @@ fallback](remote-hosts.md#cli-versions-and-updates) after draining both
 roles and verifying zero active slots:
 
 ```bash
-sudo /usr/local/sbin/agent-runner-deploy update-clis 0.172.0 2.1.332
+sudo /usr/local/sbin/agent-runner-deploy update-clis 0.177.4 2.1.332
 ```
 
 The helper adopts existing symlinks in `/usr/bin` and `/usr/local/bin`,
@@ -75,7 +77,7 @@ codex --version
 claude --version
 ```
 
-Expect `codex-cli 0.172.0` and `2.1.332 (Claude Code)`. Record version,
+Expect `codex-cli 0.177.4` and `2.1.332 (Claude Code)`. Record version,
 resolved path, image digest where applicable, and identity. Check
 authentication and catalog visibility as the same runtime user.
 

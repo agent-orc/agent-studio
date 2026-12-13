@@ -490,8 +490,12 @@ internal static class CarWorkerExecution
                 startInfo.ArgumentList.Insert(1, $"developer_instructions=\"{CodexUnattendedInstructions}\"");
                 startInfo.ArgumentList.Insert(2, "-c");
                 startInfo.ArgumentList.Insert(3, "background_terminal_max_timeout=300000");
+                // codex-cli 0.174 stopped forcing `never` in exec and 0.176 routes
+                // approvals to a human by default; nobody answers an unattended run.
+                startInfo.ArgumentList.Insert(4, "-c");
+                startInfo.ArgumentList.Insert(5, "approval_policy=\"never\"");
                 // These gates apply before Codex builds the Code Mode host schema.
-                var nextOverride = 4;
+                var nextOverride = 6;
                 if (!codexImageEnabled)
                 {
                     startInfo.ArgumentList.Insert(nextOverride++, "-c");

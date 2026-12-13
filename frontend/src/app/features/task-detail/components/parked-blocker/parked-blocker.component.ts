@@ -17,7 +17,7 @@ import { NowTickService } from '../../../../services/now-tick.service';
 import { TaskService } from '../../../../services/task.service';
 import { TaskSectionAccessService } from '../../../../services/task-section-access.service';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
-import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { TaskTimelinePollService } from '../../../polling/services/task-timeline-poll.service';
 import { laneActionsFor } from '../../state/triage-actions.model';
 import { ActivityLogViewComponent } from '../activity-log-view/activity-log-view';

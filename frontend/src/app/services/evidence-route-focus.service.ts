@@ -1,7 +1,7 @@
 import { DOCUMENT } from '@angular/common';
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
 import type { TaskInfo } from '../models/task.model';
-import { routeSegmentOf } from './url-hash.util';
+import { routeSegmentOf } from '../core/navigation/url-hash.util';
 
 /** Gives evidence links a target within an existing Studio route. */
 @Injectable({ providedIn: 'root' })

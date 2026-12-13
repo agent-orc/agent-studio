@@ -1,0 +1,1282 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Team members as chat partners in the Studio chat | Dossier</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+  <style data-page="team-member-chat">
+    .seg.pad { background: transparent; color: transparent; }
+    .chart-group { margin: 14px 0 4px; font-weight: 650; color: var(--article-muted); font-size: 0.86rem; }
+    blockquote.quote { margin: 10px 0 6px; padding: 10px 16px; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-surface); }
+    blockquote.quote p { margin: 0; }
+    .quote-src { display: block; margin: 0 0 16px; color: var(--article-muted); font-size: 0.86rem; max-width: var(--article-measure); }
+    .mock .frame { fill: var(--article-paper); stroke: var(--article-line); stroke-width: 1.5; }
+    .mock .surface { fill: var(--article-surface); stroke: var(--article-line); }
+    .mock .strong { fill: var(--article-surface-strong); stroke: none; }
+    .mock .accent { fill: var(--article-link-soft); stroke: color-mix(in srgb, var(--article-link) 45%, var(--article-line)); }
+    .mock .warnbox { fill: var(--article-warn-soft); stroke: color-mix(in srgb, var(--article-warn) 45%, var(--article-line)); }
+    .mock .goodbox { fill: var(--article-good-soft); stroke: color-mix(in srgb, var(--article-good) 45%, var(--article-line)); }
+    .mock .avatar { fill: var(--article-surface-strong); stroke: var(--article-faint); }
+    .mock .rule { stroke: var(--article-line); stroke-width: 1.5; }
+    .mock text { fill: var(--article-ink); font-size: 13px; }
+    .mock text.b { font-weight: 650; }
+    .mock text.m { fill: var(--article-muted); font-size: 12px; }
+    .mock text.l { fill: var(--article-link); font-weight: 650; }
+    .mock text.w { fill: var(--article-warn); font-weight: 650; }
+    .mock text.g { fill: var(--article-good); font-weight: 650; }
+    .mock text.note { fill: var(--article-muted); font-size: 12px; font-style: italic; }
+    .mock .callout-line { stroke: var(--article-link); stroke-width: 1.5; stroke-dasharray: 4 3; fill: none; }
+    table.terms td { white-space: nowrap; }
+    table.terms td.why { white-space: normal; min-width: 16rem; }
+  </style>
+</head>
+<body>
+<header class="doc-band" id="top">
+  <h1>Team members can be the Studio chat's partners in a persistent session per conversation, which showed first text after 1.4 s instead of 5.2 s, but no provider lets other people's turns run on the owner's sign-in</h1>
+  <p class="lede">Proposal: a message reaches the team member you name with @, the member already answering, or the one member whose scope covers the card, Dossier or project; otherwise the Studio chat answers. The composer shows who will answer before you send. A member reads its charter and up to 8,000 bytes of its notes, decisions and goals. Each member chat turn is a run with its own version set and may write at most three notes. Its typed proposals go through the team's decision coordinator (AGT-4982), and accepted changes through the normal save path with impact preview and change record. Turns move from one process per turn to a persistent Codex app-server session behind the AGT-5004 turn service. Claude Code and agy follow where the terms allow, and every turn runs on the sender's own sign-in.</p>
+  <p class="meta"><span><b>Updated</b> <time datetime="2026-12-13">13 December 2026</time></span><span><b>Sources</b> develop <code>eb490a3a43</code>; six team-member contracts of 13 December 2026; 15 CLI turns and 8 sessions measured on 13 December 2026; AGT-4773 measurement of 7 December; provider pages read on 13 December 2026</span><span><b>Card</b> AGT-5017</span><span><b>Status</b> decision-pending</span><span><b>Phase</b> decision-ready</span></p>
+  <ul class="figures" aria-label="Key figures">
+    <li class="figure"><b>1.35 s</b><span>median time to first text in a Codex app-server session; 5.16 s for one <code>codex exec</code> per turn</span></li>
+    <li class="figure"><b>0.03 s</b><span>from Stop to an interrupted turn in the session</span></li>
+    <li class="figure"><b>19 MB</b><span>average for each thread after the first in one app-server process; about 480 MB for each extra process</span></li>
+    <li class="figure"><b>3 of 3</b><span>providers forbid sharing one personal sign-in with other people</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections">
+    <a href="#contracts">Contracts</a>
+    <a href="#who-answers">Who answers</a>
+    <a href="#competence">Competence</a>
+    <a href="#runtime">Runtime</a>
+    <a href="#terms">Terms</a>
+    <a href="#library">Library</a>
+    <a href="#assumptions">Assumptions</a>
+    <a href="#alternatives">Alternatives</a>
+    <a href="#recommendation">Recommendation</a>
+    <a href="#evidence">Evidence</a>
+    <a href="#open-decisions">Open decisions</a>
+    <a href="#implementation">Implementation</a>
+  </nav>
+</header>
+<main>
+  <section id="summary">
+    <h2>Summary</h2>
+    <p>The owner's goal of 13 December 2026: "work quickly in AGT with a chat experience like Claude Code". Team members should be the primary partners when a topic is theirs. They gain competence through memory and rights. The chat parity slices AGT-5004 to AGT-5012, CAC-31 and CAC-32 keep running. This concept adds what they lack: on develop no chat message reaches a team member, the side sheet labels every answer "Orchestrator", and a member's memory reaches only its own scheduled runs and the card steward check.</p>
+    <p>On 13 December 2026 the operator of the team-member area named six contracts. This revision designs against them; the <a href="#contracts">Contracts</a> section lists each one and where the page uses it. The main changes against the first version: the chat has no rights filter of its own, each member chat turn is a run, and accepted changes use the normal save path.</p>
+    <p>The design has four parts. <b>Who answers</b> resolves a recipient per message and shows it before sending. <b>Competence</b> defines what a member reads and writes per chat turn, and how the typed proposals of AGT-5008 pass the team's decision coordinator and the normal save path. <b>Runtime</b> measures one-shot turns against persistent sessions and keeps the AGT-5004 event model. <b>Terms</b> reads the provider texts for the owner's installation and for the product. Ten decisions remain open; each has a recommended working option. Fourteen tasks follow: two for coding-agent-chat and twelve for the Studio.</p>
+    <p class="dim">In this page "team member" means a Studio team member (an agent with a role, memory and rights). People who use the owner's installation are called "the owner's people".</p>
+  </section>
+
+  <section id="contracts">
+    <h2>Contracts</h2>
+    <p class="section-lede">Six contracts from the team-member area bound this design. The chat uses them as they are and adds no parallel mechanism.</p>
+    <table>
+      <caption>Contracts named by the operator of the team-member area on 13 December 2026, their state on develop <code>eb490a3a43</code>, and where this page and its tasks use them.</caption>
+      <thead><tr><th class="id">ID</th><th>Contract</th><th>Source and state</th><th>Used in this page</th><th>Tasks</th></tr></thead>
+      <tbody>
+        <tr><td class="id">C1</td><th scope="row">A handle is unique within the team, carries the place (<code>@quinn-agt</code>) and is never reused. A rename keeps the old handle as an alias. <code>@</code> routing resolves through handles and aliases, also for retired members, whose answer names them as retired and names the successor.</th><td>Owner decision E43, AGT-4968. On develop: <code>Handle</code> and <code>PreviousHandles</code> on the activation, <code>MatchesHandle</code>, <code>studio-op member rename</code>. No successor field exists.</td><td><a href="#who-answers">Who answers</a> (F1, W1, W9, W10), assumption A1</td><td>TM-4, TM-5</td></tr>
+        <tr><td class="id">C2</td><th scope="row">One coordinator for team-member decisions, driven by the team file, with the modes alone, with second opinion, upward only and owner only; it covers a blind second opinion, a named dispute decider, and an override that becomes a lesson. A typed chat proposal that is a decision goes through it. No separate chat rights filter.</th><td>AGT-4982, not delivered on develop.</td><td><a href="#who-answers">Second opinion</a>, <a href="#proposals">Typed proposals</a> (F3, M1 to M5), TM-D3, TM-D6</td><td>TM-6, TM-9</td></tr>
+        <tr><td class="id">C3</td><th scope="row">A member chat turn is a run. It stores its version set, the decision record field <code>versions</code> as a list of <code>{kind, id, version}</code>. Each decision it makes is one decision record.</th><td>AGT-4975, delivered: <code>StudioDecisionVersion(Kind, Id, Version)</code>, <code>StudioVersionCapture.TeamMemberRun</code>, <code>StudioRunIds.TeamMember</code>.</td><td><a href="#written">Written after a chat turn</a> (B0, B3)</td><td>TM-3, TM-4, TM-6</td></tr>
+        <tr><td class="id">C4</td><th scope="row">Changes proposed in chat and accepted go through the normal save path for model, goals, agent rules and team edits, with an impact preview and a change record. Proposals of the People partner are open decision records.</th><td>AGT-4977 and AGT-4976, delivered: <code>POST /api/changes/preview</code>, header <code>X-Change-Preview</code>, records of kind <code>change</code> and <code>team-change</code>. AGT-4984, not delivered.</td><td><a href="#proposals">Typed proposals</a> (P7 to P11), TM-D7</td><td>TM-7</td></tr>
+        <tr><td class="id">C5</td><th scope="row">After AGT-4983 goals and agent rules live in the installation's data repository. Notes stay at no more than 3 per run (E6). The concept states whether a chat turn counts as a run for that limit.</th><td>AGT-4983, not integrated on develop. E6 on develop: <code>TeamMemberNotesService.ChangesPerRun = 3</code>, counted per run key.</td><td><a href="#competence">Read per chat turn</a> (G4), <a href="#written">Written after a chat turn</a> (B1), TM-D5: yes, each chat turn is a run</td><td>TM-4, TM-7, TM-10</td></tr>
+        <tr><td class="id">C6</td><th scope="row">AGT-4986 changes the stored names; AGT-4987 removes the old aliases later. Tasks that touch <code>backend/Features/TeamMembers/**</code> depend on AGT-4986.</th><td>AGT-4986 and AGT-4987, not delivered.</td><td><a href="#assumptions">Assumptions</a> A1, A9; <a href="#implementation">Implementation</a></td><td>TM-4, TM-6 to TM-10</td></tr>
+      </tbody>
+    </table>
+    <p>Two consequences hold across the page. Routing resolves handles only through E43 handles and their rename aliases (C1), never through the old persona aliases that AGT-4987 removes. Every member chat turn is a team-member run like an occurrence run (C3). Its run id is <code>StudioRunIds.TeamMember(workspace, "chat:" + contextKey + ":" + turnId)</code>, so the impact preview of AGT-4977 can list chat turns among an object's readers in the same way as occurrence runs, without a new run kind.</p>
+  </section>
+
+  <section id="who-answers">
+    <h2>Who answers</h2>
+    <p class="section-lede">Each message gets a recipient before it is sent. The order runs from the most explicit signal to the weakest, and the Studio chat is the fallback.</p>
+    <figure data-ref="F1 Recipient resolution">
+      <div class="diagram-wrap">
+        <svg class="diagram" viewBox="0 0 1000 300" role="img" aria-labelledby="f1-title f1-desc">
+          <title id="f1-title">Recipient resolution for a chat message</title>
+          <desc id="f1-desc">A message is checked for an explicit @handle or rename alias, where a retired member's handle leads to its successor, then for a member already answering in the conversation, then for members whose scope covers the context. One covering member answers; several or none leave the Studio chat answering, with suggestions when several cover it.</desc>
+          <defs><marker id="f1-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+          <g class="edge" data-edge="msg q1"><path d="M150,72 L188,72" marker-end="url(#f1-arrow)"/></g>
+          <g class="edge" data-edge="q1 q2"><path d="M370,72 L408,72" marker-end="url(#f1-arrow)"/><text x="389" y="62" text-anchor="middle">no</text></g>
+          <g class="edge" data-edge="q2 q3"><path d="M590,72 L628,72" marker-end="url(#f1-arrow)"/><text x="609" y="62" text-anchor="middle">no</text></g>
+          <g class="edge" data-edge="q3 none"><path d="M810,72 L848,72" marker-end="url(#f1-arrow)"/><text x="829" y="62" text-anchor="middle">none</text></g>
+          <g class="edge" data-edge="q1 o1"><path d="M280,104 L280,196" marker-end="url(#f1-arrow)"/><text x="290" y="154">yes</text></g>
+          <g class="edge" data-edge="q2 o2"><path d="M500,104 L500,196" marker-end="url(#f1-arrow)"/><text x="510" y="154">yes</text></g>
+          <g class="edge" data-edge="q3 o3"><path d="M720,104 L720,196" marker-end="url(#f1-arrow)"/><text x="730" y="154">one</text></g>
+          <g class="edge" data-edge="q3 o4"><path d="M790,104 C820,150 900,150 918,196" marker-end="url(#f1-arrow)"/><text x="870" y="140">several</text></g>
+          <g class="node" data-node="msg" tabindex="0"><rect x="10" y="40" width="140" height="64" rx="10"/><text x="24" y="68">Message</text><text class="sub" x="24" y="88">text and context</text></g>
+          <g class="node" data-node="q1" tabindex="0"><rect x="190" y="40" width="180" height="64" rx="10"/><text x="204" y="68">@handle written?</text><text class="sub" x="204" y="88">handle or rename alias</text></g>
+          <g class="node" data-node="q2" tabindex="0"><rect x="410" y="40" width="180" height="64" rx="10"/><text x="424" y="68">Member answering?</text><text class="sub" x="424" y="88">sticky in this conversation</text></g>
+          <g class="node" data-node="q3" tabindex="0"><rect x="630" y="40" width="180" height="64" rx="10"/><text x="644" y="68">Who covers it?</text><text class="sub" x="644" y="88">card area, Dossier, project</text></g>
+          <g class="node c4" data-node="none" tabindex="0"><rect x="850" y="40" width="140" height="64" rx="10"/><text x="864" y="68">Studio chat</text><text class="sub" x="864" y="88">no member covers it</text></g>
+          <g class="node c3" data-node="o1" tabindex="0"><rect x="190" y="198" width="180" height="64" rx="10"/><text x="204" y="226">That member</text><text class="sub" x="204" y="246">retired: successor</text></g>
+          <g class="node c3" data-node="o2" tabindex="0"><rect x="410" y="198" width="180" height="64" rx="10"/><text x="424" y="226">Same member</text><text class="sub" x="424" y="246">until a handover</text></g>
+          <g class="node c3" data-node="o3" tabindex="0"><rect x="630" y="198" width="180" height="64" rx="10"/><text x="644" y="226">That member</text><text class="sub" x="644" y="246">chip: To @handle</text></g>
+          <g class="node c4" data-node="o4" tabindex="0"><rect x="850" y="198" width="140" height="64" rx="10"/><text x="864" y="226">Studio chat</text><text class="sub" x="864" y="246">plus suggestions</text></g>
+        </svg>
+      </div>
+      <figcaption><b>F1 · Recipient resolution.</b> An @handle resolves through the E43 handles and their rename aliases (contract C1). Green boxes: a team member answers. Amber boxes: the Studio chat answers. Grey boxes are checks. Coverage uses existing data only: a member's <code>Scope.Projects</code> and <code>Scope.Areas</code> and the <code>OwnerInstanceId</code> of goals a Dossier links. On develop no member is assigned to a card, document or topic. Proposed (decision TM-D1).</figcaption>
+    </figure>
+
+    <h3>What the person sees</h3>
+    <table>
+      <caption>Cases and the visible result. The recipient chip sits above the composer and changes while the person types.</caption>
+      <thead><tr><th class="id">ID</th><th>Case</th><th>Before sending</th><th>After sending</th></tr></thead>
+      <tbody>
+        <tr><td class="id">W1</td><th scope="row">@handle of an Active member that covers the context; the handle carries the place (<code>@quality-agt</code>)</th><td>Chip "To @quality-agt · you wrote @quality-agt"</td><td>The answer appears under the member's monogram, name and role</td></tr>
+        <tr><td class="id">W2</td><th scope="row">@handle of a paused member or one that does not cover the context</th><td>Chip in warning tone "@ops-agt is paused" with the alternatives; the @ list shows the reason</td><td>The message goes to the recipient shown in the chip, never silently to the named member</td></tr>
+        <tr><td class="id">W3</td><th scope="row">A member is already answering in this conversation</th><td>Chip "To @quality-agt · continues this conversation"</td><td>Same member, with the conversation so far</td></tr>
+        <tr><td class="id">W4</td><th scope="row">No @handle, one member covers the context</th><td>Chip "To @docs-agt · covers area docs" with a remove control</td><td>The member answers; removing the chip sends to the Studio chat</td></tr>
+        <tr><td class="id">W5</td><th scope="row">No @handle, several members cover it</th><td>Chip "To Studio chat" and suggestion chips "Ask @quality-agt", "Ask @docs-agt"</td><td>The Studio chat answers; a suggestion click sets the recipient</td></tr>
+        <tr><td class="id">W6</td><th scope="row">No member covers it</th><td>Chip "To Studio chat"</td><td>Behaviour of the parity slices, unchanged</td></tr>
+        <tr><td class="id">W7</td><th scope="row">A member proposes a handover</th><td>Option "Continue with @docs-agt" with the reason under the answer</td><td>A divider "@quality-agt handed over to @docs-agt: reason"; the next answer comes from @docs-agt</td></tr>
+        <tr><td class="id">W8</td><th scope="row">Second opinion</th><td>Action "Second opinion" on an answer, or "Ask with second opinion" before sending, with the turn count and estimated cost</td><td>Two answers side by side, the second marked "did not see the first answer"; an Agree or Dissent badge; on dissent the dispute decider's answer below. All three come from the AGT-4982 coordinator.</td></tr>
+        <tr><td class="id">W9</td><th scope="row">The old handle of a renamed member</th><td>Chip "To @quinn-agt · was @quality-agt"</td><td>The renamed member answers; the old handle stays an alias and is never given to anyone else</td></tr>
+        <tr><td class="id">W10</td><th scope="row">The handle of a retired member</th><td>Chip in warning tone "@mara-agt is retired · @quinn-agt took over"; without a successor "@mara-agt is retired · To Studio chat"</td><td>The successor answers and its answer starts with "@mara-agt is retired since 2 December 2026; I took over its role." Without a successor the Studio chat answers and says the same</td></tr>
+        <tr><td class="id">W11</td><th scope="row">A member proposes something its team lets it decide only upward or only with the owner</th><td>Nothing to choose before sending</td><td>No Approve button. A line "Raised to @lead-agt · decision D-214" or "Waiting for the owner · decision D-214" with a link to the open decision record; when the person is the owner, the record's options appear in place</td></tr>
+      </tbody>
+    </table>
+
+    <figure class="media-breakout" data-ref="F2 Mockup of the side sheet">
+      <div class="diagram-wrap">
+        <svg class="mock" viewBox="0 0 1000 760" role="img" aria-labelledby="f2-title f2-desc">
+          <title id="f2-title">Mockup: side sheet with a member answer, a second opinion, a handover and the recipient chip</title>
+          <desc id="f2-desc">The person asks on card AGT-5123. Quality answers under its monogram with a receipt of the notes it read. A second opinion appears side by side; the second member did not see the first answer; the badge reads Dissent and the lead decides. A proposal block follows. Quality hands over to Docs. The composer shows the chip To @docs-agt and an @ list with a paused member disabled.</desc>
+          <rect class="frame" x="10" y="10" width="980" height="740" rx="14"/>
+          <rect class="strong" x="11" y="11" width="978" height="44" rx="13"/>
+          <text class="b" x="30" y="38">Chat · Card AGT-5123 · Agent Studio</text><text class="m" x="760" y="38">gpt-6.2-sol · session</text>
+          <rect class="accent" x="560" y="70" width="410" height="40" rx="10"/><text x="576" y="95">Is the review-plan change safe to accept?</text>
+          <circle class="avatar" cx="44" cy="138" r="16"/><text class="b" x="34" y="143">QA</text>
+          <text class="b" x="70" y="134">Quality · AGT</text><text class="m" x="176" y="134">Quality reviewer · @quality-agt</text>
+          <text x="70" y="156">Not yet. One test project still inherits --no-build, so its tests run against stale binaries (R-3).</text>
+          <text class="m" x="70" y="176">Read: N-12, N-31, decision D-88, goal G-4 · 2 notes omitted for size</text>
+          <rect class="surface" x="70" y="192" width="900" height="196" rx="10"/>
+          <text class="b" x="86" y="214">Second opinion</text><rect class="warnbox" x="196" y="200" width="70" height="20" rx="10"/><text class="w" x="207" y="215">Dissent</text>
+          <line class="rule" x1="520" y1="226" x2="520" y2="320"/>
+          <circle class="avatar" cx="100" cy="244" r="13"/><text class="b" x="91" y="249">QA</text><text class="b" x="122" y="249">Quality · AGT</text>
+          <text x="86" y="276">Not yet: R-3 runs stale binaries.</text><text class="m" x="86" y="300">verdict: no · option keep-in-review</text>
+          <circle class="avatar" cx="550" cy="244" r="13"/><text class="b" x="541" y="249">SO</text><text class="b" x="572" y="249">Second opinion · AGT</text><text class="note" x="736" y="249">did not see the first answer</text>
+          <text x="536" y="276">Accept: the stale case only affects a skipped test.</text><text class="m" x="536" y="300">verdict: yes · option accept</text>
+          <line class="rule" x1="86" y1="326" x2="954" y2="326"/>
+          <circle class="avatar" cx="100" cy="352" r="13"/><text class="b" x="91" y="357">LD</text><text class="b" x="122" y="357">Lead · AGT decides</text>
+          <text x="282" y="357">Keep in review: the skipped test is the one AGT-4988 added.</text>
+          <rect class="goodbox" x="70" y="402" width="900" height="64" rx="10"/>
+          <text class="b" x="86" y="424">Proposal · card.create · Backlog</text><text x="86" y="448">"Build the undeclared test project in review plans" · from @quality-agt</text>
+          <rect class="frame" x="780" y="418" width="80" height="30" rx="8"/><text class="b" x="797" y="438">Approve</text>
+          <rect class="frame" x="870" y="418" width="80" height="30" rx="8"/><text x="891" y="438">Reject</text>
+          <line class="rule" x1="40" y1="490" x2="330" y2="490"/><text class="m" x="342" y="494">@quality-agt handed over to @docs-agt: the open question is the runbook</text><line class="rule" x1="800" y1="490" x2="960" y2="490"/>
+          <rect class="surface" x="40" y="522" width="920" height="208" rx="12"/>
+          <rect class="accent" x="56" y="534" width="300" height="28" rx="14"/><text class="l" x="70" y="553">To @docs-agt · covers area docs</text><text class="m" x="336" y="553">×</text>
+          <text x="58" y="590">Does the runbook mention the new review-plan step? @d</text>
+          <rect class="frame" x="420" y="600" width="400" height="118" rx="10"/>
+          <rect class="accent" x="421" y="601" width="398" height="38" rx="9"/>
+          <circle class="avatar" cx="444" cy="620" r="11"/><text class="b" x="436" y="625">DO</text><text class="b" x="464" y="625">@docs-agt</text><text class="m" x="556" y="625">Docs · AGT · covers docs</text>
+          <circle class="avatar" cx="444" cy="658" r="11"/><text class="b" x="436" y="663">QA</text><text class="b" x="464" y="663">@quality-agt</text><text class="m" x="572" y="663">Quality · AGT</text>
+          <circle class="avatar" cx="444" cy="696" r="11"/><text class="m" x="437" y="701">OP</text><text class="m" x="464" y="701">@ops-agt · paused, cannot answer</text>
+          <rect class="callout-line" x="50" y="529" width="312" height="38" rx="17"/>
+        </svg>
+      </div>
+      <figcaption><b>F2 · Mockup of the side sheet with team members.</b> A proposal drawn as SVG with the article tokens, not a capture. Monograms are neutral here; the product colours them from the member's instance id (decision TM-D9). The dashed frame marks the one new control the person must notice: the recipient chip. Names follow the "Role · Place" naming strategy that exists on develop; AGT-4985 and AGT-4986 may change names.</figcaption>
+    </figure>
+
+    <p>A retired member's successor is, on develop, the Active member with the same role at the same place, the pair that <code>TeamDefinitionEditor</code> already checks. No successor field exists; if AGT-4982 or AGT-4986 adds one, the resolver reads it instead (assumption A1).</p>
+
+    <h3>Handover and second opinion</h3>
+    <p>A member hands over by ending its answer with a <code>studio-handover</code> block (target, reason, summary). The Studio checks that the target is Active, covers the context and is someone else. It then offers "Continue with @target". One click moves the conversation; an @handle typed by the person moves it at once. The new member starts with the summary and the last eight turns. Members linked by the existing team relation <code>hands-off-to</code> are offered first.</p>
+    <p>A second opinion follows owner decisions E11 to E13 of 9 December 2026 (<code>docs/global-personas/decision-authority/</code>). E11: "Second opinions come from an instance of the distinct Second opinion role at each place." E12: "The first decision and the second opinion run in parallel. The second team member works blind to the first verdict." E13: "A third team member decides disagreements." In chat these rules are not built a second time: the chat asks the AGT-4982 coordinator, which applies them from the team file (contract C2).</p>
+    <ul>
+      <li><b>Who.</b> The coordinator names the giver and the dispute decider from the team file. The chat never picks them.</li>
+      <li><b>Blind.</b> The giver gets the same question, the same context envelope and its own grounds, never the first answer.</li>
+      <li><b>Parallel.</b> "Ask with second opinion" before sending starts both turns together. A second opinion on an existing answer is blind but sequential.</li>
+      <li><b>Dissent.</b> Both answers end in a <code>studio-verdict</code> block (position, option id, stance). The coordinator compares the verdicts; on dissent it asks the named dispute decider once.</li>
+      <li><b>Turns.</b> The giver and the decider answer as chat turns of their own members, so each is a run with its version set (C3); the chat streams them into the opinion group.</li>
+      <li><b>Override.</b> When the owner chooses against the decider's verdict, the chat sends that choice to the coordinator as an override, and the coordinator turns it into a lesson. The opinion group then shows "Overridden by the owner · lesson recorded".</li>
+      <li><b>Record.</b> The exchange is one decision record written by the coordinator, with the version set of the asking turn.</li>
+    </ul>
+  </section>
+
+  <section id="competence">
+    <h2>Competence</h2>
+    <p class="section-lede">A member reads a bounded, sourced extract of its memory per turn. Each turn is a run that keeps its version set and may write up to three notes. Its proposals pass the team's decision coordinator, and accepted changes use the normal save path.</p>
+    <figure data-ref="F3 What a member reads, writes and may propose">
+      <div class="diagram-wrap">
+        <svg class="diagram" viewBox="0 0 1000 370" role="img" aria-labelledby="f3-title f3-desc">
+          <title id="f3-title">Member memory, chat turn and rights</title>
+          <desc id="f3-desc">Charter, notes, decisions and goals feed the member's chat turn within 8,000 bytes; the Log is not read. The turn is a run: it writes at most three notes, one decision record per decision with its version set, and Log events. Proposals go to the team decision coordinator, which reads the team file; what it allows reaches the approval block; the person approves; the Studio executes as the person, changes through the save path.</desc>
+          <defs><marker id="f3-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+          <g class="edge" data-edge="charter turn"><path d="M250,36 L368,128" marker-end="url(#f3-arrow)"/></g>
+          <g class="edge" data-edge="notes turn"><path d="M250,96 L368,140" marker-end="url(#f3-arrow)"/></g>
+          <g class="edge" data-edge="decisions turn"><path d="M250,156 L368,156" marker-end="url(#f3-arrow)"/></g>
+          <g class="edge" data-edge="goals turn"><path d="M250,216 L368,172" marker-end="url(#f3-arrow)"/></g>
+          <g class="edge" data-edge="turn notesw"><path d="M540,130 C600,64 650,60 728,60" marker-end="url(#f3-arrow)"/><text x="596" y="106">at most 3 notes per turn (E6)</text></g>
+          <g class="edge" data-edge="turn decrec"><path d="M540,156 L728,140" marker-end="url(#f3-arrow)"/><text x="586" y="140">one record per decision</text></g>
+          <g class="edge" data-edge="turn logw"><path d="M540,172 L728,220" marker-end="url(#f3-arrow)"/><text x="600" y="214">events</text></g>
+          <g class="edge" data-edge="turn filter"><path d="M454,190 L454,276" marker-end="url(#f3-arrow)"/><text x="464" y="238">proposals</text></g>
+          <g class="edge" data-edge="rights filter"><path d="M330,320 L368,320" marker-end="url(#f3-arrow)"/></g>
+          <g class="edge" data-edge="filter approval"><path d="M540,310 L598,310" marker-end="url(#f3-arrow)"/><text x="569" y="300" text-anchor="middle">allowed</text></g>
+          <g class="edge" data-edge="approval exec"><path d="M770,310 L818,310" marker-end="url(#f3-arrow)"/><text x="795" y="298" text-anchor="middle">Approve</text></g>
+          <g class="node" data-node="charter" tabindex="0"><rect x="10" y="12" width="240" height="48" rx="10"/><text x="24" y="32">Charter</text><text class="sub" x="24" y="50">at most 600 characters</text></g>
+          <g class="node" data-node="notes" tabindex="0"><rect x="10" y="72" width="240" height="48" rx="10"/><text x="24" y="92">Notes</text><text class="sub" x="24" y="110">at most 4,000 B, area-matched</text></g>
+          <g class="node" data-node="decisions" tabindex="0"><rect x="10" y="132" width="240" height="48" rx="10"/><text x="24" y="152">Decisions</text><text class="sub" x="24" y="170">at most 2,000 B, open + 5 outcomes</text></g>
+          <g class="node" data-node="goals" tabindex="0"><rect x="10" y="192" width="240" height="48" rx="10"/><text x="24" y="212">Goals</text><text class="sub" x="24" y="230">at most 2,000 B, owned and linked</text></g>
+          <g class="node" data-node="log" tabindex="0"><rect x="10" y="252" width="240" height="48" rx="10"/><text x="24" y="272">Log</text><text class="sub" x="24" y="290">not read</text></g>
+          <g class="node c3" data-node="turn" tabindex="0"><rect x="370" y="122" width="170" height="68" rx="10"/><text x="384" y="150">Member chat turn</text><text class="sub" x="384" y="170">receipt lists ids read</text></g>
+          <g class="node" data-node="notesw" tabindex="0"><rect x="730" y="36" width="252" height="48" rx="10"/><text x="744" y="66">Notes, owner edits or deletes</text></g>
+          <g class="node" data-node="decrec" tabindex="0"><rect x="730" y="116" width="252" height="48" rx="10"/><text x="744" y="146">Decision records with versions</text></g>
+          <g class="node" data-node="logw" tabindex="0"><rect x="730" y="196" width="252" height="48" rx="10"/><text x="744" y="226">Log (hash-chained)</text></g>
+          <g class="node" data-node="rights" tabindex="0"><rect x="170" y="312" width="160" height="48" rx="10"/><text x="184" y="341">Team file</text></g>
+          <g class="node c4" data-node="filter" tabindex="0"><rect x="370" y="278" width="170" height="64" rx="10"/><text x="384" y="304">Coordinator</text><text class="sub" x="384" y="324">AGT-4982, mode</text></g>
+          <g class="node" data-node="approval" tabindex="0"><rect x="600" y="278" width="170" height="64" rx="10"/><text x="614" y="304">Approval block</text><text class="sub" x="614" y="324">person decides</text></g>
+          <g class="node c4" data-node="exec" tabindex="0"><rect x="820" y="278" width="162" height="64" rx="10"/><text x="834" y="304">Studio executes</text><text class="sub" x="834" y="324">changes: save path</text></g>
+        </svg>
+      </div>
+      <figcaption><b>F3 · What a member reads, writes and may propose.</b> Green: the team member. Amber: Studio services. Grey: existing memory and the team file. The four memory layers follow owner decision E4. The coordinator is the one of AGT-4982 (contract C2); the chat has no filter of its own. Proposed (decisions TM-D4, TM-D5 and TM-D6).</figcaption>
+    </figure>
+
+    <h3>Read per chat turn</h3>
+    <table>
+      <caption>Member grounds per chat turn, at most 8,000 bytes (about 2,000 tokens). The chat's own context budget stays as it is: 4,000 tokens soft and 6,000 hard for automatic evidence, up to 8,000 for attachments.</caption>
+      <thead><tr><th class="id">ID</th><th>Layer</th><th>What enters</th><th class="num">Bytes</th><th>Source shown as</th></tr></thead>
+      <tbody>
+        <tr><td class="id">G1</td><th scope="row">Identity</th><td>Name, handle, role title, place, charter (at most 600 characters)</td><td class="num">about 800</td><td>member link</td></tr>
+        <tr><td class="id">G2</td><th scope="row">Notes</th><td>Unexpired notes whose areas match the context, newest use first, through <code>TeamMemberGroundsPolicy.NoteGrounds</code></td><td class="num">4,000</td><td><code>N-12</code></td></tr>
+        <tr><td class="id">G3</td><th scope="row">Decisions</th><td>Open decisions and at most 5 recent outcomes (<code>TeamMemberDecisionV1</code>)</td><td class="num">2,000</td><td>decision id</td></tr>
+        <tr><td class="id">G4</td><th scope="row">Goals</th><td>Goals the member owns that the card or Dossier links (<code>OwnerInstanceId</code>, else <code>Owner</code> handle); after AGT-4983 read from the installation's data repository (C5)</td><td class="num">2,000</td><td>goal key</td></tr>
+        <tr><td class="id">G5</td><th scope="row">Log</th><td>Not read. The Log records the chat turn's reads and writes.</td><td class="num">0</td><td>none</td></tr>
+      </tbody>
+      <tfoot><tr><td class="id"></td><th scope="row">Total</th><td></td><td class="num">at most 8,000</td><td></td></tr></tfoot>
+    </table>
+    <p>For comparison: a member's own occurrence run reads up to 18,000 source bytes, and the card steward check uses a 32,000-byte grounds budget. With a persistent session the grounds go into the thread's developer instructions once. They are sent again only when their revision changes. One-shot turns carry them every time.</p>
+    <p>At its start the turn captures its version set with <code>StudioVersionCapture.TeamMemberRun</code>: team, team member, agent role, charter, goals, rules, the assembled chat prompt, model and platform. The same list goes into every decision record the turn causes (contract C3). A session that keeps its grounds keeps the versions they came from; when a revision changes, the next turn sends the new grounds and records the new versions.</p>
+
+    <h3 id="written">Written after a chat turn</h3>
+    <table>
+      <caption>Write-back. Each member chat turn is one run (contract C3, decision TM-D5): it carries its own run id, version set and note limit.</caption>
+      <thead><tr><th class="id">ID</th><th>What</th><th>How</th><th>Limit</th></tr></thead>
+      <tbody>
+        <tr><td class="id">B0</td><th scope="row">Run</th><td>Run id <code>team-member:&lt;workspace&gt;:chat:&lt;context&gt;:&lt;turn&gt;</code> and the version set captured at the start of the turn</td><td>one per member turn</td></tr>
+        <tr><td class="id">B1</td><th scope="row">Notes</th><td>The answer may end with a <code>studio-notes</code> block in the existing <code>NoteChanges</code> format; the Studio strips it from the text; <code>TeamMemberNotesService.AcceptRun</code> applies it under the turn's run key with source <code>chat:&lt;context&gt;/&lt;turn&gt;</code>; the transcript shows "Noted N-41" with a link to edit or delete. No closing turn.</td><td>3 per turn (E6), 40 per member, areas within the member's allowed areas</td></tr>
+        <tr><td class="id">B2</td><th scope="row">Owner preferences</th><td>A stated preference ("always link the runbook") becomes an <code>owner-preference</code> note</td><td>counts toward the 3</td></tr>
+        <tr><td class="id">B3</td><th scope="row">Decision records</th><td>Each decision the turn makes is one decision record, written by the AGT-4982 coordinator with the turn's version set in <code>versions</code>: a typed proposal and the person's answer to it, or a second-opinion exchange</td><td>one per decision</td></tr>
+        <tr><td class="id">B4</td><th scope="row">Log</th><td>Turn events with read sources, omitted sources, writes, model and tokens, as occurrence runs record today</td><td>none</td></tr>
+        <tr><td class="id">B5</td><th scope="row">Change records</th><td>An accepted change to model, goals, agent rules or the team is saved through the normal save path, which writes the AGT-4976 change record with the AGT-4977 preview id</td><td>one per saved change</td></tr>
+      </tbody>
+    </table>
+
+    <h3 id="proposals">Typed proposals</h3>
+    <p>AGT-5008 lets the chat propose typed actions that the Studio executes after the person approves. A member's typed proposal is a decision, so it goes through the AGT-4982 coordinator (contract C2). The chat adds no rights check of its own. It maps the proposal kind to the operation the team file names, asks the coordinator with the member, the operation, the proposal, the context and the turn's run id, and shows what the coordinator returns. A proposal the coordinator refuses is never shown. Execution keeps the person's own permission checks of AGT-5008, so a member's right never widens what the person may do. The member's prompt lists only the kinds the coordinator reports as reachable for it, so refusals stay rare.</p>
+    <table>
+      <caption>Proposal kind to the operation the coordinator decides, and how an approved proposal is executed. Operation ids from <code>OperatorOperationCatalog</code> and <code>docs/system/contracts/team-definition.md</code>; the mapping is proposed and lives with the chat's proposal kinds.</caption>
+      <thead><tr><th class="id">ID</th><th>Proposal kind</th><th>Card</th><th>Operation</th><th>After approval</th></tr></thead>
+      <tbody>
+        <tr><td class="id">P1</td><th scope="row"><code>card.create</code> (Backlog)</th><td>AGT-5008</td><td><code>team-member.proposal.draft</code></td><td>AGT-5008 execution as the person</td></tr>
+        <tr><td class="id">P2</td><th scope="row"><code>card.continue</code></th><td>AGT-5008</td><td><code>card.steer</code></td><td>AGT-5008 execution</td></tr>
+        <tr><td class="id">P3</td><th scope="row"><code>card.move</code></th><td>AGT-5008</td><td><code>card.requeue</code></td><td>AGT-5008 execution</td></tr>
+        <tr><td class="id">P4</td><th scope="row"><code>dossier.document</code></th><td>AGT-5008</td><td><code>dossier.set</code></td><td>AGT-5008 execution</td></tr>
+        <tr><td class="id">P5</td><th scope="row"><code>document.create</code></th><td>AGT-5009</td><td><code>dossier.create</code></td><td>AGT-5009 execution</td></tr>
+        <tr><td class="id">P6</td><th scope="row"><code>document.publish</code>, <code>document.move</code></th><td>AGT-5009</td><td><code>dossier.publish</code>, <code>dossier.move</code></td><td>AGT-5009 execution</td></tr>
+        <tr><td class="id">P7</td><th scope="row"><code>goal.set</code></th><td>AGT-5008</td><td><code>goal.change</code></td><td>save path for goals, preview kind <code>goal</code>, change record</td></tr>
+        <tr><td class="id">P8</td><th scope="row"><code>member.model.set</code> (new)</th><td>TM-7</td><td><code>team-member.change-request</code></td><td>save path for team members, preview kind <code>team-member</code>, change record</td></tr>
+        <tr><td class="id">P9</td><th scope="row"><code>agent-rule.set</code> (new)</th><td>TM-7</td><td><code>catalogue.change</code>, or the operation AGT-4983 assigns to agent rules</td><td>save path for rules in the data repository, preview kind <code>rule</code>, change record</td></tr>
+        <tr><td class="id">P10</td><th scope="row"><code>team.edit</code> (new), including a right granted or withdrawn</th><td>TM-7</td><td><code>team.edit</code>; a member reaches it only at a team's top (E52)</td><td>team editor publish path, preview kind <code>team</code>, change record of kind <code>team-change</code></td></tr>
+        <tr><td class="id">P11</td><th scope="row">Proposals of the People partner (hire, review, farewell)</th><td>AGT-4984</td><td>the People partner's own operations</td><td>never executed from the chat: shown as the open decision record AGT-4984 writes, with its options</td></tr>
+      </tbody>
+    </table>
+    <table>
+      <caption>What the person sees for each coordinator result. The modes come from the team file; the chat only renders them.</caption>
+      <thead><tr><th class="id">ID</th><th>Coordinator result</th><th>Shown in the chat</th></tr></thead>
+      <tbody>
+        <tr><td class="id">M1</td><th scope="row">alone</th><td>Approval block with Approve and Reject; for P7 to P10 with the impact preview</td></tr>
+        <tr><td class="id">M2</td><th scope="row">with second opinion</th><td>The opinion group (blind giver, verdicts, dispute decider on dissent); the approval block follows only when the outcome supports the proposal</td></tr>
+        <tr><td class="id">M3</td><th scope="row">upward only</th><td>"Raised to @lead-agt · decision D-214" with a link, no Approve button; the lead decides in its own run</td></tr>
+        <tr><td class="id">M4</td><th scope="row">owner only</th><td>An open decision record for the owner: its options in place when the person is the owner, otherwise "Waiting for the owner · decision D-214"</td></tr>
+        <tr><td class="id">M5</td><th scope="row">refused (no right for the operation)</th><td>Nothing. The member's text stands without a proposal; the refusal is kept where the coordinator keeps refusals, and the chat writes no log of its own</td></tr>
+      </tbody>
+    </table>
+    <p><b>Changes from the chat.</b> Changes to model, goals, agent rules and the team (P7 to P10) use the normal save path (contract C4). Before the approval block is shown, the Studio calls <code>POST /api/changes/preview</code> (AGT-4977) and shows who uses the object, which relations would be left empty, the affected cards and decisions, and the weekly cost; only fixed limits block. Approve saves through the same route the Team page, goal editor or rule editor uses, with the preview id in the <code>X-Change-Preview</code> header. That route writes the new version and the AGT-4976 change record. The person is the actor, and the reason names the chat turn and, if a member proposed it, the member. After AGT-4983 goals and agent rules are saved in the installation's data repository; the chat writes no file directly.</p>
+    <p><b>Granting and withdrawing rights.</b> In the Studio chat the owner types <code>/grant @docs-agt dossier.set</code> or <code>/revoke @docs-agt dossier.set</code>, or asks in words. The Studio chat answers with a P10 <code>team.edit</code> proposal for the right. Its approval block shows the impact preview and the effect: "@docs-agt can then propose dossier.document in project Agent Studio". Approve publishes through the team editor with the same validator as hand edits; the commit is the new team version and the change record of kind <code>team-change</code> keeps it. Only a human owner session can grant. A member reaches <code>team.edit</code> only where the team file gives it to the top of a team and the coordinator allows it; the owner still approves.</p>
+  </section>
+
+  <section id="runtime">
+    <h2>Runtime</h2>
+    <p class="section-lede">A persistent Codex session showed the first text about four times sooner, stopped in 0.03 s, accepted a message during a running turn, and resumed after a restart. The event model of AGT-5004 carries over unchanged.</p>
+    <h3>Measurement</h3>
+    <p>On 13 December 2026, from 19:56 UTC, <code>evidence/measure-cli-runtimes.py</code> sent the same context and the same five questions to two runtimes on the runner host. The context was the text of the AGT-4773 Dossier, 23,730 characters. The CLI was codex-cli 0.166.0 with gpt-6.2-sol at medium effort, sandbox read-only.</p>
+    <ul>
+      <li><b>One-shot.</b> One <code>codex exec --experimental-json</code> per turn with the whole context and the recent conversation, as <code>OrchestratorChat</code> does today and AGT-5004 will stream.</li>
+      <li><b>Session.</b> One <code>codex app-server</code> thread: the context went in the first turn only, and later turns sent only the question.</li>
+    </ul>
+    <figure class="chart" data-ref="F4 Time to first text and to the final answer">
+      <ul class="legend" aria-label="Turn phases">
+        <li class="c1">Until first text</li>
+        <li class="c2">Rest of the turn</li>
+      </ul>
+      <div class="stack-rows"><div class="stack-row"><span class="stack-label">One-shot, turn 1</span><div class="stack" role="img" aria-label="One-shot, turn 1: until first text 10.43 s, rest of the turn 0.40 s"><span class="seg c1" style="--n:10.43" title="until first text: 10.43 s">10.43</span><span class="seg c2" style="--n:0.40" title="rest of the turn: 0.40 s"></span></div><span class="stack-total">10.83</span></div><div class="stack-row"><span class="stack-label">One-shot, turn 2</span><div class="stack" role="img" aria-label="One-shot, turn 2: until first text 4.76 s, rest of the turn 0.37 s"><span class="seg c1" style="--n:4.76" title="until first text: 4.76 s">4.76</span><span class="seg c2" style="--n:0.37" title="rest of the turn: 0.37 s"></span><span class="seg pad" style="--n:5.70" aria-hidden="true"></span></div><span class="stack-total">5.13</span></div><div class="stack-row"><span class="stack-label">One-shot, turn 3</span><div class="stack" role="img" aria-label="One-shot, turn 3: until first text 5.16 s, rest of the turn 0.47 s"><span class="seg c1" style="--n:5.16" title="until first text: 5.16 s">5.16</span><span class="seg c2" style="--n:0.47" title="rest of the turn: 0.47 s"></span><span class="seg pad" style="--n:5.20" aria-hidden="true"></span></div><span class="stack-total">5.63</span></div><div class="stack-row"><span class="stack-label">One-shot, turn 4</span><div class="stack" role="img" aria-label="One-shot, turn 4: until first text 4.06 s, rest of the turn 0.36 s"><span class="seg c1" style="--n:4.06" title="until first text: 4.06 s">4.06</span><span class="seg c2" style="--n:0.36" title="rest of the turn: 0.36 s"></span><span class="seg pad" style="--n:6.41" aria-hidden="true"></span></div><span class="stack-total">4.42</span></div><div class="stack-row"><span class="stack-label">One-shot, turn 5</span><div class="stack" role="img" aria-label="One-shot, turn 5: until first text 5.93 s, rest of the turn 0.40 s"><span class="seg c1" style="--n:5.93" title="until first text: 5.93 s">5.93</span><span class="seg c2" style="--n:0.40" title="rest of the turn: 0.40 s"></span><span class="seg pad" style="--n:4.50" aria-hidden="true"></span></div><span class="stack-total">6.33</span></div><div class="stack-row"><span class="stack-label">Session, turn 1</span><div class="stack" role="img" aria-label="Session, turn 1: until first text 3.35 s, rest of the turn 6.72 s"><span class="seg c1" style="--n:3.35" title="until first text: 3.35 s">3.35</span><span class="seg c2" style="--n:6.72" title="rest of the turn: 6.72 s">6.72</span><span class="seg pad" style="--n:0.76" aria-hidden="true"></span></div><span class="stack-total">10.07</span></div><div class="stack-row"><span class="stack-label">Session, turn 2</span><div class="stack" role="img" aria-label="Session, turn 2: until first text 1.28 s, rest of the turn 2.01 s"><span class="seg c1" style="--n:1.28" title="until first text: 1.28 s">1.28</span><span class="seg c2" style="--n:2.01" title="rest of the turn: 2.01 s">2.01</span><span class="seg pad" style="--n:7.54" aria-hidden="true"></span></div><span class="stack-total">3.29</span></div><div class="stack-row"><span class="stack-label">Session, turn 3</span><div class="stack" role="img" aria-label="Session, turn 3: until first text 1.49 s, rest of the turn 1.97 s"><span class="seg c1" style="--n:1.49" title="until first text: 1.49 s">1.49</span><span class="seg c2" style="--n:1.97" title="rest of the turn: 1.97 s">1.97</span><span class="seg pad" style="--n:7.37" aria-hidden="true"></span></div><span class="stack-total">3.46</span></div><div class="stack-row"><span class="stack-label">Session, turn 4</span><div class="stack" role="img" aria-label="Session, turn 4: until first text 1.35 s, rest of the turn 1.49 s"><span class="seg c1" style="--n:1.35" title="until first text: 1.35 s">1.35</span><span class="seg c2" style="--n:1.49" title="rest of the turn: 1.49 s">1.49</span><span class="seg pad" style="--n:7.99" aria-hidden="true"></span></div><span class="stack-total">2.84</span></div><div class="stack-row"><span class="stack-label">Session, turn 5</span><div class="stack" role="img" aria-label="Session, turn 5: until first text 0.90 s, rest of the turn 2.25 s"><span class="seg c1" style="--n:0.90" title="until first text: 0.90 s">0.90</span><span class="seg c2" style="--n:2.25" title="rest of the turn: 2.25 s">2.25</span><span class="seg pad" style="--n:7.68" aria-hidden="true"></span></div><span class="stack-total">3.15</span></div></div>
+      <figcaption><b>F4 · Time to first text and to the final answer, seconds.</b> One bar per turn; bar length is the turn's total time on a common scale. One-shot <code>codex exec</code> emits the answer as one whole item at the end, so its first text arrives almost with the final answer. The session streams text deltas. Turn 1 of each runtime carried the context. Medians: one-shot 5.16 s to first text and 5.63 s to the answer; session 1.35 s and 3.29 s. Data: <code>evidence/cli-runtimes-2026-12-13.json</code>.</figcaption>
+    </figure>
+
+    <figure class="chart" data-ref="F5 Memory of open sessions">
+      <ul class="legend" aria-label="Process layouts">
+        <li class="c5">One app-server process, one thread per session</li>
+        <li class="c7">One app-server process per session</li>
+      </ul>
+      <div class="stack-rows"><div class="stack-row"><span class="stack-label">1 session, one process</span><div class="stack" role="img" aria-label="1 session, one process: one app-server process 498 MB"><span class="seg c5" style="--n:497.80" title="one app-server process: 498 MB">498</span><span class="seg pad" style="--n:1416.40" aria-hidden="true"></span></div><span class="stack-total">498</span></div><div class="stack-row"><span class="stack-label">1 session, 1 process</span><div class="stack" role="img" aria-label="1 session, 1 process: one process per session 485 MB"><span class="seg c7" style="--n:485.20" title="one process per session: 485 MB">485</span><span class="seg pad" style="--n:1429.00" aria-hidden="true"></span></div><span class="stack-total">485</span></div><div class="stack-row"><span class="stack-label">2 sessions, one process</span><div class="stack" role="img" aria-label="2 sessions, one process: one app-server process 529 MB"><span class="seg c5" style="--n:528.80" title="one app-server process: 529 MB">529</span><span class="seg pad" style="--n:1385.40" aria-hidden="true"></span></div><span class="stack-total">529</span></div><div class="stack-row"><span class="stack-label">2 sessions, 2 processes</span><div class="stack" role="img" aria-label="2 sessions, 2 processes: one process per session 952 MB"><span class="seg c7" style="--n:952.40" title="one process per session: 952 MB">952</span><span class="seg pad" style="--n:961.80" aria-hidden="true"></span></div><span class="stack-total">952</span></div><div class="stack-row"><span class="stack-label">3 sessions, one process</span><div class="stack" role="img" aria-label="3 sessions, one process: one app-server process 553 MB"><span class="seg c5" style="--n:553.40" title="one app-server process: 553 MB">553</span><span class="seg pad" style="--n:1360.80" aria-hidden="true"></span></div><span class="stack-total">553</span></div><div class="stack-row"><span class="stack-label">3 sessions, 3 processes</span><div class="stack" role="img" aria-label="3 sessions, 3 processes: one process per session 1424 MB"><span class="seg c7" style="--n:1424.40" title="one process per session: 1424 MB">1424</span><span class="seg pad" style="--n:489.80" aria-hidden="true"></span></div><span class="stack-total">1424</span></div><div class="stack-row"><span class="stack-label">4 sessions, one process</span><div class="stack" role="img" aria-label="4 sessions, one process: one app-server process 556 MB"><span class="seg c5" style="--n:555.80" title="one app-server process: 556 MB">556</span><span class="seg pad" style="--n:1358.40" aria-hidden="true"></span></div><span class="stack-total">556</span></div><div class="stack-row"><span class="stack-label">4 sessions, 4 processes</span><div class="stack" role="img" aria-label="4 sessions, 4 processes: one process per session 1914 MB"><span class="seg c7" style="--n:1914.20" title="one process per session: 1914 MB">1914</span></div><span class="stack-total">1914</span></div></div>
+      <figcaption><b>F5 · Memory of open sessions, MB of resident memory of the process tree after one short turn each.</b> One process grew from 306 MB idle to 498 MB with the first thread and 556 MB with four. Four processes used 1,914 MB. A Claude Code process in stream-json input mode used 207 MB idle, and Claude Code runs one session per process. Data: <code>evidence/session-memory-2026-12-13.json</code>, <code>evidence/cli-runtimes-2026-12-13.json</code>.</figcaption>
+    </figure>
+
+    <h3>Comparison per runtime</h3>
+    <table>
+      <caption>Each row compares one property. "Not measured" names the reason; "documented" means the vendor documentation states it and this card did not observe it.</caption>
+      <thead><tr><th class="id">ID</th><th>Property</th><th>One-shot <code>codex exec</code> (AGT-5004)</th><th>Codex app-server session</th><th>Claude Code stream-json session</th><th><code>agy</code> ACP session</th></tr></thead>
+      <tbody>
+        <tr><td class="id">R1</td><th scope="row">Measured on 13 December</th><td>yes, 5 turns</td><td>yes, 5 turns plus stop, steer, resume, memory</td><td>start and idle memory only: the host's Claude Code is not signed in ("Not logged in · Please run /login")</td><td>no: <code>agy</code> is not installed on the runner host (AGT-5013)</td></tr>
+        <tr><td class="id">R2</td><th scope="row">Time to first event</th><td>0.11 to 0.34 s (<code>thread.started</code>)</td><td>0.02 to 0.03 s (<code>turn/started</code>)</td><td>0.05 s to <code>system init</code>, no model</td><td>not measured</td></tr>
+        <tr><td class="id">R3</td><th scope="row">Time to first text, median</th><td>5.16 s, whole message at the end</td><td>1.35 s, text deltas</td><td>not measured</td><td>not measured</td></tr>
+        <tr><td class="id">R4</td><th scope="row">Final answer, median (first turn)</th><td>5.63 s (10.83 s)</td><td>3.29 s (10.07 s)</td><td>not measured</td><td>not measured</td></tr>
+        <tr><td class="id">R5</td><th scope="row">Sent per follow-up</th><td>25,574 to 26,725 characters: context and history again</td><td>28 to 62 characters: the question</td><td>one JSON line per message (documented)</td><td>one <code>session/prompt</code> (documented)</td></tr>
+        <tr><td class="id">R6</td><th scope="row">Stop</th><td>kill the process tree; AGT-5004 target within 2 s</td><td><code>turn/interrupt</code>: status interrupted after 0.03 s</td><td>interrupt control request (documented)</td><td><code>session/cancel</code> (ACP)</td></tr>
+        <tr><td class="id">R7</td><th scope="row">Message during a turn</th><td>queued; Send now stops and starts a new turn (AGT-5007)</td><td><code>turn/steer</code> accepted at once; the turn ended 1.29 s later with the requested reply</td><td>"send it more than one message while it runs" (documented)</td><td>cancel, then a new prompt</td></tr>
+        <tr><td class="id">R8</td><th scope="row">Memory per open session</th><td>none while idle; 449 to 503 MB peak during a turn</td><td>306 MB idle process, 498 MB with one thread, 556 MB with four</td><td>207 MB idle per process</td><td>not measured</td></tr>
+        <tr><td class="id">R9</td><th scope="row">Isolation</th><td>process per turn, read-only sandbox</td><td>threads share one process, sign-in and Codex home; read-only sandbox per thread</td><td>process per session</td><td>process per agent; sessions inside it</td></tr>
+        <tr><td class="id">R10</td><th scope="row">How it ends</th><td>process exits after the turn</td><td>idle close; process exit 0.06 s after stdin closes; a new process resumed the thread in 0.87 s and quoted the first question word for word</td><td>exit 0.62 s after stdin closes; <code>--resume &lt;id&gt;</code> (documented)</td><td>process exit</td></tr>
+      </tbody>
+    </table>
+    <p class="dim">Limits: five turns per runtime, one host, one model; reply lengths differ between runs (148 to 1,661 characters). The Studio route itself was not re-measured (see Evidence). Its code (<code>OrchestratorChat.cs</code>, <code>CodexOneShot.cs</code>) has not changed since 4 December 2026. The AGT-4773 measurement of 7 December therefore still describes it: median first visible output 7.4 s for single turns, and up to 35.7 s in a burst of six.</p>
+
+    <h3>Session design</h3>
+    <ul>
+      <li><b>Placement.</b> The session runtime sits behind the AGT-5004 turn service and uses its turns, events, replay and stop routes.</li>
+      <li><b>Sessions.</b> One <code>codex app-server</code> process per host and sign-in, with one thread per conversation (context key plus member). The member block and grounds go in as the thread's developer instructions.</li>
+      <li><b>Mapping.</b> <code>item/agentMessage/delta</code> becomes <code>text.delta</code>; item start and completion become step events with the existing renderer labels; <code>turn/completed</code> ends the turn.</li>
+      <li><b>Stop.</b> Stop interrupts, and the process is killed only if the turn is not interrupted within 5 s.</li>
+      <li><b>Idle and limits.</b> A thread closes after 15 minutes idle. <code>Orchestrator:ChatMaxOpenSessions</code> (default 8) bounds open threads, least recently used first. The next message resumes a closed thread.</li>
+      <li><b>Failure and fallback.</b> A crash fails the running turn, and the next message opens a new process. Remote runners keep the one-shot runtime. The setting <code>Orchestrator:ChatSessionRuntime</code> stays <code>off</code> until the owner records the provider-terms decision.</li>
+    </ul>
+
+    <h3>What stays valid in AGT-5004 to AGT-5012</h3>
+    <table>
+      <caption>No running card changes. Changes become new tasks of this Dossier.</caption>
+      <thead><tr><th class="id">Card</th><th>Slice</th><th>Stays valid</th><th>Changes, as a new task</th></tr></thead>
+      <tbody>
+        <tr><td class="id">AGT-5004</td><th scope="row">CH-1 stream and stop</th><td>Event model, turns, replay and stop routes, persisted steps and status</td><td>A runtime interface behind the turn service; stop on a session interrupts (TM-11)</td></tr>
+        <tr><td class="id">AGT-5005</td><th scope="row">CH-3 side sheet</th><td>Live steps, Stop, metadata</td><td>Recipient chip, @ completion, member on messages (TM-5); real text deltas arrive with TM-11</td></tr>
+        <tr><td class="id">AGT-5006</td><th scope="row">CH-4 per-context gate</th><td>Serial per context, global turn limit 2</td><td>Open-session limit (TM-11); a second opinion counts as two turns (TM-9)</td></tr>
+        <tr><td class="id">AGT-5007</td><th scope="row">CH-6 queued follow-ups</th><td>Queue and Send now for one-shot turns</td><td>Send now steers a running session turn (TM-12)</td></tr>
+        <tr><td class="id">AGT-5008</td><th scope="row">CH-7 typed proposals</th><td>Contract, allow-list, approval, execution as the person</td><td>A member's proposals pass the AGT-4982 coordinator (TM-6); change kinds use the save path with impact preview and change record, and the owner grants rights (TM-7)</td></tr>
+        <tr><td class="id">AGT-5009</td><th scope="row">CH-8 Drafts</th><td>Unchanged</td><td>Document kinds map to coordinator operations (TM-6)</td></tr>
+        <tr><td class="id">AGT-5010</td><th scope="row">CH-9 option questions</th><td>Unchanged; its fenced-block pattern is reused</td><td><code>studio-handover</code> (TM-8) and <code>studio-verdict</code> (TM-9)</td></tr>
+        <tr><td class="id">AGT-5011</td><th scope="row">CH-10 model allow-list</th><td>Configurable list, visible model mismatch</td><td>Entries per CLI, runtime, credential and setting: card to be created "Record the provider-terms decision and extend the chat model allow-list"; TM-11, TM-13 and TM-14 check it</td></tr>
+        <tr><td class="id">AGT-5012</td><th scope="row">CH-11 attachments</th><td>Upload route and chips</td><td>Images as input items on sessions (TM-11)</td></tr>
+        <tr><td class="id">CAC-31, CAC-32</td><th scope="row">Library 0.5.0, 0.6.0</th><td>Unchanged</td><td>0.7.0 and 0.8.0 build on them (TM-1, TM-2)</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="terms">
+    <h2>Terms</h2>
+    <div class="callout" data-tone="warn"><h3>A reading of the terms, not legal advice</h3><p>This section quotes the provider texts as fetched on 13 December 2026 and reads them for two settings: (a) the owner's own installation, used by the owner and the owner's people; (b) the Studio as a product that customers install or that is hosted for them. The Studio is open source under the Apache License 2.0. The owner records the decision in the card to be created "Record the provider-terms decision and extend the chat model allow-list".</p></div>
+
+    <h3>Google: Antigravity (<code>agy</code>)</h3>
+    <blockquote class="quote"><p>Permitted: "running the unmodified Antigravity harness through its supported interfaces", such as "wrapping it with a third-party user interface (e.g., via agent client protocol)", "calling it as a tool or subagent from another harness, using the Antigravity CLI in headless mode".</p></blockquote>
+    <blockquote class="quote"><p>Not permitted: "using entitlements or credentials (such as OAuth tokens) provided by the Antigravity service directly within third-party software, tools, or services outside the official Antigravity runtime"; "modifying or bypassing the Antigravity runtime, or repurposing the Antigravity harness to act as a raw model proxy"; "sharing, pooling, or reselling individual entitlements across multiple users". "Violations may result in suspension of your Antigravity access with an appeal path for re-enablement."</p></blockquote>
+    <span class="quote-src">Google Antigravity Terms of Service, item 6, <a href="https://antigravity.google/terms/">antigravity.google/terms</a>; no date on the page; InfoWorld (secondary) dates the revision to 2 December 2026; fetched 13 December 2026.</span>
+    <blockquote class="quote"><p>"Your editor launches <code>agy acp</code> as a subprocess and talks to it with JSON-RPC over <code>stdin</code> and <code>stdout</code>." "<code>agy acp</code> reuses the cached credentials."</p></blockquote>
+    <span class="quote-src">Antigravity CLI, Agent Client Protocol, <a href="https://antigravity.google/docs/cli/acp/">antigravity.google/docs/cli/acp</a>; no date on the page; fetched 13 December 2026.</span>
+    <p>(a) The owner's installation may drive the unmodified <code>agy</code> headless or over ACP. The Studio must never read its tokens, and the owner's entitlement must not serve the owner's people. (b) A customer installation may do the same with each user's own sign-in. Hosting is not addressed beyond the ban on pooling.</p>
+
+    <h3>Anthropic: Claude Code</h3>
+    <blockquote class="quote"><p>"Update June 15, 2026:" "We've paused the previously-announced changes to Claude Agent SDK usage." "Claude Agent SDK, claude -p, and third-party app usage still draw from your subscription limits." "Update October 7, 2026:" "Claude Max, Ultra, and Team plans now include monthly API credits." "They cover the Claude API, Claude Managed Agents, and the Claude Agent SDK" "when you run them with an API key from your linked Claude Console organization."</p></blockquote>
+    <span class="quote-src">Claude Help Center, "Use the Claude Agent SDK with your Claude plan", <a href="https://support.claude.com/en/articles/15036540">support.claude.com/en/articles/15036540</a>; dated 30 October 2026; fetched 13 December 2026.</span>
+    <blockquote class="quote"><p>"Advertised usage limits for Pro, Max, and Ultra plans assume ordinary, individual usage of Claude Code and the Agent SDK." "Anthropic does not permit third-party developers to offer Claude.ai login into their own applications, or to route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users. Moreover, developers may not collect, store, or intermediate Claude.ai credentials or session tokens"</p></blockquote>
+    <blockquote class="quote"><p>"Nor does it prevent an end user from signing in to the unmodified Claude Code binary with their own Claude subscription, including where a platform hosts Claude Code". For products: "preinstalling or running Claude Code in your products or services (e.g. in hosted sandboxes or other agent infrastructure) requires agreeing to our Commercial Terms of Service"; "The Claude Code binary must not be modified."; "Customers may not pay for, resell, or intermediate Claude usage on their end users' behalf."</p></blockquote>
+    <span class="quote-src">Claude Code docs, "Legal and compliance", <a href="https://code.claude.com/docs/en/legal-and-compliance">code.claude.com/docs/en/legal-and-compliance</a>; no date on the page; fetched and checked 13 December 2026.</span>
+    <blockquote class="quote"><p>"Unless previously approved, Anthropic does not allow third party developers to offer claude.ai login or rate limits for their products, including agents built on the Claude Agent SDK."</p></blockquote>
+    <span class="quote-src">Agent SDK overview, <a href="https://code.claude.com/docs/en/agent-sdk/overview">code.claude.com/docs/en/agent-sdk/overview</a>; no date on the page; fetched 13 December 2026.</span>
+    <blockquote class="quote"><p>"You may not share your Account login information, Anthropic API key, or Account credentials with anyone else" "or make your Account available to anyone else."</p></blockquote>
+    <span class="quote-src">Anthropic Consumer Terms of Service, <a href="https://www.anthropic.com/legal/consumer-terms">anthropic.com/legal/consumer-terms</a>; effective 8 October 2025; fetched 13 December 2026.</span>
+    <p>(a) The owner may run <code>claude -p</code>, one-shot or as a stream-json session, on the owner's plan for the owner's own messages. The Help Center describes that usage as drawing from the plan. A turn started by one of the owner's people would route a request through the owner's plan on their behalf, which is not permitted; that person needs their own sign-in or an API key. The October credits make an API key from the owner's linked Console organization a second path. (b) A product may run the unmodified binary on each user's own sign-in or key, under the Commercial Terms. It may not offer Claude.ai login itself or intermediate usage.</p>
+
+    <h3>OpenAI: Codex</h3>
+    <blockquote class="quote"><p>"If you've built a local or open-source application using Codex app-server authentication, you can continue using it" "App-server authentication has never been permitted for commercial or hosted services."</p></blockquote>
+    <span class="quote-src">Codex App Server documentation, section "Auth endpoints", <a href="https://learn.chatgpt.com/docs/app-server">learn.chatgpt.com/docs/app-server</a> (developers.openai.com/codex/app-server redirects there); no date on the page; fetched and checked 13 December 2026.</span>
+    <blockquote class="quote"><p>"These docs explain ChatGPT plan usage for open-source and locally hosted apps." "If you're interested in offering it in a paid or remotely hosted app, complete the interest form." "Sign in with ChatGPT is currently available to selected commercial partners through a limited trial."</p></blockquote>
+    <span class="quote-src">Sign in with ChatGPT developer docs, <a href="https://developers.openai.com/siwc/token-sharing-open-source">developers.openai.com/siwc/token-sharing-open-source</a>; no date on the page; fetched 13 December 2026. Announced at DevDay: "Plan usage is available to Plus and Pro users in participating tools." (<a href="https://openai.com/index/devday-2026-recap/">DevDay 2026 recap</a>, 29 September 2026); "This is a limited preview with participating integrations." (<a href="https://help.openai.com/en/articles/6825453-chatgpt-release-notes">ChatGPT release notes</a>, entry of 29 September 2026).</span>
+    <blockquote class="quote"><p>"You may not share your account credentials or make your account available to anyone else"</p></blockquote>
+    <span class="quote-src">OpenAI Terms of Use, <a href="https://openai.com/policies/row-terms-of-use/">openai.com/policies/row-terms-of-use</a>; effective 1 January 2026; fetched 13 December 2026.</span>
+    <p>(a) The owner's installation is a local installation of an open-source application. It may use <code>codex exec</code> and the app-server on the owner's ChatGPT sign-in for the owner's own messages, and OpenAI recommends moving to Sign in with ChatGPT. The owner's people need their own sign-in. (b) A customer who installs the open-source Studio locally is in the same position. A paid or hosted offering may not use app-server ChatGPT authentication; it needs API keys or acceptance as a Sign in with ChatGPT partner.</p>
+
+    <h3>CLI, setting and runtime</h3>
+    <figure data-ref="T1 Terms by CLI, setting and runtime">
+      <table class="terms">
+        <caption>Reading of 13 December 2026. a1: own installation, the owner's own messages on the owner's sign-in. a2: own installation, the owner's people on the owner's sign-in. a3: own installation, each person on their own sign-in. b1: customer installs the open-source Studio, each user on their own sign-in. b2: hosted or paid offering for customers.</caption>
+        <thead><tr><th class="id">ID</th><th>CLI</th><th>Runtime</th><th>Credential</th><th>a1</th><th>a2</th><th>a3</th><th>b1</th><th>b2</th><th>Main condition</th></tr></thead>
+        <tbody>
+          <tr><td class="id">T1</td><th scope="row">Claude Code</th><td>one-shot <code>claude -p</code></td><td>Claude plan</td><td><span class="badge good">allowed</span></td><td><span class="badge bad">not allowed</span></td><td><span class="badge warn">unclear</span></td><td><span class="badge warn">unclear</span></td><td><span class="badge warn">unclear</span></td><td class="why">Unmodified binary, sign-in through Anthropic's flow, the Studio never touches tokens; a product needs the Commercial Terms</td></tr>
+          <tr><td class="id">T2</td><th scope="row">Claude Code</th><td>stream-json session</td><td>Claude plan</td><td><span class="badge good">allowed</span></td><td><span class="badge bad">not allowed</span></td><td><span class="badge warn">unclear</span></td><td><span class="badge warn">unclear</span></td><td><span class="badge warn">unclear</span></td><td class="why">Same as T1; the runtime does not change the reading</td></tr>
+          <tr><td class="id">T3</td><th scope="row">Claude Code</th><td>one-shot or session</td><td>API key of the person or customer</td><td><span class="badge good">allowed</span></td><td><span class="badge good">allowed</span></td><td><span class="badge good">allowed</span></td><td><span class="badge good">allowed</span></td><td><span class="badge good">allowed</span></td><td class="why">Billed to the key owner, not resold or intermediated</td></tr>
+          <tr><td class="id">T4</td><th scope="row">Codex</th><td>one-shot <code>codex exec</code></td><td>ChatGPT sign-in</td><td><span class="badge good">allowed</span></td><td><span class="badge bad">not allowed</span></td><td><span class="badge good">allowed</span></td><td><span class="badge good">allowed</span></td><td><span class="badge bad">not allowed</span></td><td class="why">Local, open-source use only; no shared credentials</td></tr>
+          <tr><td class="id">T5</td><th scope="row">Codex</th><td>app-server session</td><td>ChatGPT sign-in</td><td><span class="badge good">allowed</span></td><td><span class="badge bad">not allowed</span></td><td><span class="badge good">allowed</span></td><td><span class="badge good">allowed</span></td><td><span class="badge bad">not allowed</span></td><td class="why">"never been permitted for commercial or hosted services"</td></tr>
+          <tr><td class="id">T6</td><th scope="row">Codex</th><td>one-shot or app-server</td><td>OpenAI API key</td><td><span class="badge good">allowed</span></td><td><span class="badge good">allowed</span></td><td><span class="badge good">allowed</span></td><td><span class="badge good">allowed</span></td><td><span class="badge good">allowed</span></td><td class="why">API key mode; usage billed to the key</td></tr>
+          <tr><td class="id">T7</td><th scope="row"><code>agy</code></th><td>headless one-shot</td><td>Antigravity sign-in</td><td><span class="badge good">allowed</span></td><td><span class="badge bad">not allowed</span></td><td><span class="badge good">allowed</span></td><td><span class="badge good">allowed</span></td><td><span class="badge warn">unclear</span></td><td class="why">Unmodified harness, no token use outside it, no pooling, not a raw model proxy</td></tr>
+          <tr><td class="id">T8</td><th scope="row"><code>agy</code></th><td>ACP session</td><td>Antigravity sign-in</td><td><span class="badge good">allowed</span></td><td><span class="badge bad">not allowed</span></td><td><span class="badge good">allowed</span></td><td><span class="badge good">allowed</span></td><td><span class="badge warn">unclear</span></td><td class="why">Same as T7; ACP is named as permitted</td></tr>
+        </tbody>
+      </table>
+      <figcaption><b>T1 · Terms by CLI, setting and runtime.</b> Green: allowed. Amber: unclear. Red: not allowed. "Unclear" for Claude Code a3 to b2: the texts permit each user's own sign-in to the unmodified binary, but also assume "ordinary, individual usage" and require the Commercial Terms for products.</figcaption>
+    </figure>
+    <p><b>Meaning for the allow-list of AGT-5011.</b> A prefix list of models cannot express these rules. Each entry needs four parts: CLI, runtime (one-shot or session), credential kind (plan sign-in or API key) and setting. Turn admission also needs to know whether the person who sent the message owns the sign-in that would run the turn (decision TM-D10). The column a2 is "not allowed" for all three providers. Until that check exists, any opening of the allow-list on a shared installation therefore applies to the owner's own messages only. The GPT-only default stays until the owner records the decision.</p>
+    <p class="dim">Not confirmed from a primary page: the wording of the May 2026 Anthropic announcement (the Help Center article no longer contains it); the date of the Antigravity terms revision (only InfoWorld and an archive link); an <code>--acp</code> flag (only <code>agy acp</code> is documented); the plans eligible for Sign in with ChatGPT (two OpenAI Help Center articles disagree).</p>
+  </section>
+
+  <section id="library">
+    <h2>Library</h2>
+    <p class="section-lede">Following CH-D7 option A, generic chat parts go into coding-agent-chat after 0.6.0; routing, memory, rights and runtimes stay in the Studio.</p>
+    <table>
+      <caption>Where each part lives.</caption>
+      <thead><tr><th class="id">ID</th><th>Part</th><th>coding-agent-chat</th><th>Studio</th></tr></thead>
+      <tbody>
+        <tr><td class="id">L1</td><th scope="row">Member name, role and avatar on messages</th><td>0.7.0 participant model and header (TM-1)</td><td>maps member fields to participants (TM-5)</td></tr>
+        <tr><td class="id">L2</td><th scope="row">@ completion in the composer</th><td>0.7.0 mention list, keyboard, disabled reasons (TM-1)</td><td>candidates and reasons from team data (TM-5)</td></tr>
+        <tr><td class="id">L3</td><th scope="row">Recipient chip and member switch</th><td>0.7.0 chip with menu, <code>recipientChanged</code> (TM-1)</td><td>preview route and resolution (TM-4)</td></tr>
+        <tr><td class="id">L4</td><th scope="row">Handover marker</th><td>0.7.0 <code>conversation.handover</code> divider (TM-1)</td><td>validation, sticky member, summary (TM-8)</td></tr>
+        <tr><td class="id">L5</td><th scope="row">Second-opinion display</th><td>0.8.0 <code>opinion.group</code> with blind label, outcome, decision; parallel streaming (TM-2)</td><td>giver, decider, comparison, decision record (TM-9)</td></tr>
+        <tr><td class="id">L6</td><th scope="row">Grounds receipt, coordinator calls, save path, grants, notes, sessions</th><td>none</td><td>TM-4, TM-6, TM-7, TM-10, TM-11 to TM-14</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="assumptions">
+    <h2>Assumptions</h2>
+    <p class="section-lede">The design uses current develop. Another operator's cards are changing the team-member area; each row names what they may change.</p>
+    <table>
+      <caption>Assumptions about current develop (<code>eb490a3a43</code>) and the cards that may change them. Contracts C1 to C6 are fixed; these rows are what the design takes from the code beyond them.</caption>
+      <thead><tr><th class="id">ID</th><th>Assumption</th><th>May change with</th><th>Tasks affected</th></tr></thead>
+      <tbody>
+        <tr><td class="id">A1</td><th scope="row">Members are found by <code>Handle</code> and <code>PreviousHandles</code> on <code>TeamMemberActivationV1</code> (<code>MatchesHandle</code>), the E43 handles of AGT-4968 (C1); names follow <code>TeamMemberNames</code>; a retired member's successor is the Active member with the same role and place, because no successor field exists</th><td>AGT-4985, AGT-4986 (naming strategy, stored names; tasks touching <code>backend/Features/TeamMembers/**</code> wait for it, C6), AGT-4987 (old persona aliases removed; routing never uses them), AGT-4982 (may add a successor)</td><td>TM-4, TM-5</td></tr>
+        <tr><td class="id">A2</td><th scope="row">Coverage comes from <code>Scope.Projects</code>, <code>Scope.Areas</code> and goal owners</th><td>AGT-4983 (goals and agent rules move into the data repository)</td><td>TM-4</td></tr>
+        <tr><td class="id">A3</td><th scope="row">Notes go through <code>TeamMemberNotesService.AcceptRun</code>, <code>ChangesPerRun = 3</code> counted per run key, at most 40 notes, sources limited to grounds refs and decision ids</th><td>AGT-4983 (C5: the limit stays 3 per run)</td><td>TM-10</td></tr>
+        <tr><td class="id">A4</td><th scope="row">A member's decisions are projected from <code>TeamMemberItems</code> and goal decisions as <code>TeamMemberDecisionV1</code>; decision records carry <code>versions</code> (AGT-4975) and change records exist (AGT-4976, C3, C4)</th><td>AGT-4978 to AGT-4980 (before and after effects)</td><td>TM-4, TM-10</td></tr>
+        <tr><td class="id">A5</td><th scope="row">The team relation <code>hands-off-to</code> orders handover candidates; second-opinion giver and dispute decider are whatever the AGT-4982 coordinator names (C2)</th><td>AGT-4982</td><td>TM-8, TM-9</td></tr>
+        <tr><td class="id">A6</td><th scope="row">The coordinator of AGT-4982 takes a member, an operation, a subject and a run id and returns one of the modes alone, with second opinion, upward only, owner only, or a refusal; it reports which operations a member can reach; it accepts an owner override and records it as a lesson</th><td>AGT-4982 (its exact interface)</td><td>TM-6, TM-9</td></tr>
+        <tr><td class="id">A7</td><th scope="row">Autonomy A0, A1, A2 and <code>TeamMemberAutonomy.Grantable</code> decide a member's operations</th><td>AGT-4965 (team evaluation), AGT-4982</td><td>TM-6</td></tr>
+        <tr><td class="id">A8</td><th scope="row">Review and farewell talks are not chat conversations today; the People partner's proposals are open decision records (C4)</th><td>AGT-4984 (review and farewell talks); if they become chats they should use the member turn of TM-4</td><td>TM-4, TM-6</td></tr>
+        <tr><td class="id">A9</td><th scope="row">No avatar field exists; a monogram needs no data</th><td>AGT-4986 (stored names)</td><td>TM-5</td></tr>
+        <tr><td class="id">A10</td><th scope="row">Owner decision E52 (the top may get <code>team.hire</code> and <code>team.edit</code>) is quoted from the card; the repository states the rule in <code>docs/system/contracts/team-definition.md</code> but not under the id E52</th><td>none</td><td>TM-7</td></tr>
+        <tr><td class="id">A11</td><th scope="row">PT-17 mention triggers are not built; a chat @handle starts a chat turn and no occurrence</th><td>PT-17 delivery (decision PT-D18 pending)</td><td>TM-4</td></tr>
+        <tr><td class="id">A12</td><th scope="row">The save routes for goals, team members, rules and the team accept the <code>X-Change-Preview</code> header and write the change record; <code>ChangeImpactService.Preview</code> covers the kinds team-member, team, agent-role, owner-preference and the read kinds such as goal and rule</th><td>AGT-4983 (goals and rules move to the data repository and get its save path)</td><td>TM-7</td></tr>
+        <tr><td class="id">A13</td><th scope="row">A chat turn's run id uses <code>StudioRunIds.TeamMember</code> with an occurrence key starting <code>chat:</code>, so no new run kind is needed</th><td>none known</td><td>TM-3, TM-4</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="alternatives" data-document-section="alternatives" data-concept-section="alternatives">
+    <h2>Alternatives</h2>
+    <p>Two choices shape the rest: who answers without an explicit address, and how a turn runs.</p>
+    <div class="variant-grid">
+      <article class="variant"><h3>Routing A · covering member answers <span class="badge accent">Recommended</span></h3><p>The single Active member covering the context answers; the chip shows it before sending and one click undoes it. Members become the default partner for their topics.</p></article>
+      <article class="variant"><h3>Routing B · suggestions only</h3><p>The Studio chat answers and offers members as chips. Safer for mis-scoped members, but members stay a second step.</p></article>
+      <article class="variant"><h3>Routing C · explicit @ only</h3><p>Fully predictable, and the person must know every handle.</p></article>
+    </div>
+    <figure data-ref="T2 Runtime alternatives">
+      <table>
+        <caption>Runtime alternatives with the measured numbers of 13 December 2026 (Codex).</caption>
+        <thead><tr><th class="id">ID</th><th>Option</th><th class="num">First text, median</th><th class="num">Stop</th><th>Message during a turn</th><th class="num">Memory for 4 open sessions</th><th>New moving parts</th></tr></thead>
+        <tbody>
+          <tr><td class="id">A</td><th scope="row">Session per conversation, one process per host</th><td class="num">1.35 s</td><td class="num">0.03 s</td><td>steer</td><td class="num">556 MB</td><td>session lifecycle, resume</td></tr>
+          <tr><td class="id">B</td><th scope="row">One-shot only (AGT-5004)</th><td class="num">5.16 s</td><td class="num">kill, at most 2 s</td><td>queue, stop and restart</td><td class="num">0 MB idle</td><td>none</td></tr>
+          <tr><td class="id">C</td><th scope="row">Process per session</th><td class="num">1.35 s</td><td class="num">0.03 s</td><td>steer</td><td class="num">1,914 MB</td><td>process per conversation</td></tr>
+        </tbody>
+      </table>
+    </figure>
+    <p>Two further alternatives were set aside. A direct provider API with an own tool loop (CH-D1 option C of AGT-4773) would bypass the CLIs and their terms, but needs API billing and a third execution path. <code>agy</code> as a model behind the Studio's own loop is barred by Google's "raw model proxy" clause.</p>
+  </section>
+
+  <section id="recommendation" data-document-section="recommendation" data-concept-section="recommendation">
+    <h2>Recommendation</h2>
+    <div class="callout" data-tone="accent" data-ref="R1 Recommendation">
+      <h3>Members answer by @handle, conversation or coverage; sessions behind the AGT-5004 turn service; every turn on the sender's own sign-in</h3>
+      <p>Resolve a recipient per message and show it before sending (TM-D1 A). Give a member a sourced 8,000-byte extract of its memory (TM-D4 A). Treat each member chat turn as a run with its version set, which may write at most three notes (TM-D5 A). Send its typed proposals through the AGT-4982 coordinator and show only what it allows (TM-D6 A). Save accepted changes, including rights the owner grants from the chat, through the normal save path with impact preview and change record (TM-D7 A). Handover and second opinion stay confirmed and visible (TM-D2 A, TM-D3 A). Run member turns in a persistent Codex app-server session per conversation behind the AGT-5004 turn service (TM-D8 A). It stays off until the owner has recorded the provider-terms decision, and it always runs on the sender's own sign-in (TM-D10 A). Claude Code and <code>agy</code> follow as further session runtimes where that decision allows them.</p>
+    </div>
+    <h3>Order of delivery</h3>
+    <ol>
+      <li><b>Library first.</b> TM-1 and TM-2 have no Studio dependency and can start once CAC-32 is released.</li>
+      <li><b>Studio data.</b> TM-3 makes all hosts read the member fields before TM-4 writes them.</li>
+      <li><b>Routing and identity.</b> TM-4 and TM-5 make members answer and appear once AGT-4986 has changed the stored names. TM-6 and TM-9 follow the AGT-4982 coordinator, TM-7 the AGT-4983 data move, TM-8 adds handover, and TM-10 adds learning.</li>
+      <li><b>Runtime.</b> TM-11 to TM-14 can run in parallel with the member tasks once AGT-5004 and AGT-5006 are delivered.</li>
+    </ol>
+    <h3>Risks</h3>
+    <ul>
+      <li><b>Mis-scoped members.</b> Coverage depends on scope data that was written for scheduled runs. Mitigation: the chip names the reason before sending, and decision TM-D1 option B is a one-setting fallback.</li>
+      <li><b>Prompt injection.</b> A card or Wiki text can try to make a member propose an action. The coordinator's decision, the person's approval and the AGT-5008 injection test apply. An @handle in content never grants anything (PT-17).</li>
+      <li><b>Shared session process.</b> Threads in one app-server process share one sign-in and one Codex home, and are separated by thread id only. That is acceptable for one owner. With several people, decision TM-D10 needs one process per sign-in.</li>
+      <li><b>Cost.</b> A second opinion costs two or three turns; the count is shown before it runs and recorded on the turn.</li>
+        <li><b>Notes per turn.</b> Counting E6 per turn allows more notes in a long conversation than counting per conversation. The 40-note cap per member, the owner's view of every note and the prompt's rule to note only facts that hold beyond the conversation bound it; the Log shows the count per turn.</li>
+        <li><b>Coordinator not delivered.</b> TM-6 and TM-9 wait for AGT-4982. Until then members answer without typed proposals; no interim chat filter is built.</li>
+    </ul>
+  </section>
+
+  <section id="evidence" data-document-section="evidence" data-concept-section="evidence">
+    <h2>Evidence</h2>
+    <p>Code observations come from develop <code>ac39e91052</code> and, for the contracts, <code>eb490a3a43</code>, read on 13 December 2026. Measurements ran on the runner host on the same day. The evidence files sit next to this page.</p>
+    <div class="evidence-list">
+      <a class="evidence" href="#e1"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e1">E1 · One-shot versus session, 15 turns</b><small><code>evidence/measure-cli-runtimes.py</code>, <code>evidence/cli-runtimes-2026-12-13.json</code>: 5 one-shot turns, 5 session turns, interrupt, steer, restart and resume, Claude Code idle process.</small></span></a>
+      <a class="evidence" href="#e2"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e2">E2 · Memory of open sessions</b><small><code>evidence/measure-session-memory.py</code>, <code>evidence/session-memory-2026-12-13.json</code>: four threads in one process versus four processes.</small></span></a>
+      <a class="evidence" href="#e3"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e3">E3 · Studio route baseline</b><small>AGT-4773, 7 December 2026: 20 turns through the production path, median first visible output 7.4 s single, up to 35.7 s in a burst; the chat code is unchanged since 4 December.</small></span></a>
+      <a class="evidence" href="#e4"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e4">E4 · No member in the chat today</b><small><code>orchestrator-side-sheet.util.ts</code> sets the actor to "You" or "Orchestrator"; turn roles are only user and orchestrator; no @handle handling exists in backend or frontend; member grounds are built only in <code>TeamMemberOccurrence.BuildGrounds</code> and <code>CardStewardCheck</code>; no avatar field exists.</small></span></a>
+      <a class="evidence" href="#e5"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e5">E5 · Provider texts</b><small>Pages quoted in Terms, fetched 13 December 2026. The Anthropic legal page, the OpenAI app-server sentence and the Antigravity item 6 fragments were checked a second time against the live pages.</small></span></a>
+      <a class="evidence" href="#e6"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b id="e6">E6 · Terms table</b><small>The allowed, unclear and not allowed cells are a reading of E5, not legal advice.</small></span></a>
+      <a class="evidence" href="#e8"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e8">E8 · Contracts on develop</b><small><code>StudioDecisionVersion(Kind, Id, Version)</code> and <code>StudioVersionCapture.TeamMemberRun</code> (AGT-4975); <code>StudioChanges</code> kinds <code>change</code> and <code>team-change</code> (AGT-4976); <code>POST /api/changes/preview</code> and <code>X-Change-Preview</code> (AGT-4977); <code>MatchesHandle</code> over <code>Handle</code> and <code>PreviousHandles</code>, <code>studio-op member rename</code>; <code>ChangesPerRun = 3</code> keyed by run, <code>MaxNotes = 40</code>. Not on develop: the AGT-4982 coordinator, AGT-4983, AGT-4984, AGT-4986, a successor field.</small></span></a>
+      <a class="evidence" href="#e7"><span class="evidence-class" data-evidence-class="proposed">Proposed</span><span><b id="e7">E7 · Mockup F2, diagrams F1 and F3</b><small>Drawn as SVG with the article tokens. They are not product captures, and this page makes no claim about a current visible surface beyond the code observations in E4.</small></span></a>
+    </div>
+    <h3>Not measured</h3>
+    <table>
+      <caption>What could not be measured on 13 December 2026, and why.</caption>
+      <thead><tr><th class="id">ID</th><th>Item</th><th>Reason</th><th>Where it is measured later</th></tr></thead>
+      <tbody>
+        <tr><td class="id">N1</td><th scope="row">Claude Code turns with a model</th><td>The runner host's Claude Code is not signed in (<code>claude auth status</code>: not logged in); this card does not borrow credentials</td><td>TM-13</td></tr>
+        <tr><td class="id">N2</td><th scope="row"><code>agy</code> over ACP</th><td><code>agy</code> is not installed on the runner host; installation is AGT-5013</td><td>TM-14</td></tr>
+        <tr><td class="id">N3</td><th scope="row">Studio route on the demo stack with <code>measure-chat-turns.py</code></th><td><code>scripts/worktree-test-stack.sh up --demo</code> stopped: <code>api.sh</code> refuses to start without <code>ss</code>, <code>lsof</code> or <code>netstat</code>, and none is installed. The Playwright demo profile admits only two named specs. The code path is unchanged since the AGT-4773 measurement (E3).</td><td>TM-11 re-runs it with the session runtime</td></tr>
+        <tr><td class="id">N4</td><th scope="row">Model tokens per session turn</th><td>The harness recorded token usage for one-shot turns only</td><td>TM-11</td></tr>
+      </tbody>
+    </table>
+    <table>
+      <caption>Sources behind the key figures.</caption>
+      <thead><tr><th class="id">ID</th><th>Figure</th><th>Source</th><th class="num">Value</th></tr></thead>
+      <tbody>
+        <tr><td class="id">E1</td><td>Median time to first text, session</td><td><code>codexAppServer.turns[].firstTextDeltaSeconds</code></td><td class="num">1.35 s</td></tr>
+        <tr><td class="id">E1</td><td>Median time to first text, one-shot</td><td><code>codexOneshot[].firstTextSeconds</code></td><td class="num">5.16 s</td></tr>
+        <tr><td class="id">E1</td><td>Stop to interrupted</td><td><code>codexAppServer.interrupt.interruptToCompletedSeconds</code></td><td class="num">0.03 s</td></tr>
+        <tr><td class="id">E2</td><td>Each further thread in one process, average of threads 2 to 4</td><td>(555.8 − 497.8) / 3</td><td class="num">19 MB</td></tr>
+        <tr><td class="id">E2</td><td>Each further open session, average of sessions 1 to 4 against the idle process</td><td>(555.8 − 306.0) / 4 versus 1,914.2 / 4</td><td class="num">62 MB versus 479 MB</td></tr>
+        <tr><td class="id">E5</td><td>Providers forbidding a shared personal sign-in</td><td>Antigravity item 6 (c), Anthropic Consumer Terms and legal page, OpenAI Terms of Use</td><td class="num">3 of 3</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="open-decisions" data-document-section="open-decisions" data-concept-section="open-decisions">
+    <h2>Open decisions</h2>
+    <p>Ten choices remain. Each has a recommended option, which is the working decision until the owner selects another. The provider-terms decision itself is not here; the owner records it in the card to be created "Record the provider-terms decision and extend the chat model allow-list".</p>
+<div class="decision" data-decision-id="who-answers" data-decision-kind="single" data-decision-label="Who answers without an @handle">
+<h3>TM-D1 &middot; Which partner answers a message that names no team member?</h3>
+<label data-option-id="who-answers-a" data-option-label="A &middot; The single Active member whose scope covers the context answers; the composer shows &quot;To @handle&quot; with the reason before sending; several covering members give suggestions; none gives the Studio chat (recommendation)"><input type="radio" name="who-answers" value="who-answers-a" checked><span><b>A &middot; The single Active member whose scope covers the context answers; the composer shows &quot;To @handle&quot; with the reason before sending; several covering members give suggestions; none gives the Studio chat</b> <span class="badge accent">Recommended</span><span class="d">The owner wants members to be the primary partners for their topics; the recipient chip shows who answers before the message leaves, and one click sends to the Studio chat instead.</span></span></label>
+<label data-option-id="who-answers-b" data-option-label="B &middot; The Studio chat answers and offers the covering members as one-click suggestions"><input type="radio" name="who-answers" value="who-answers-b"><span><b>B &middot; The Studio chat answers and offers the covering members as one-click suggestions</b></span></label>
+<label data-option-id="who-answers-c" data-option-label="C &middot; Only an explicit @handle reaches a member"><input type="radio" name="who-answers" value="who-answers-c"><span><b>C &middot; Only an explicit @handle reaches a member</b></span></label>
+<div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+</div>
+<div class="decision" data-decision-id="handover" data-decision-kind="single" data-decision-label="Handover between members">
+<h3>TM-D2 &middot; How does a conversation move from one member to another?</h3>
+<label data-option-id="handover-a" data-option-label="A &middot; A member proposes a handover with a reason; the person continues with one click; an @handle typed by the person switches at once (recommendation)"><input type="radio" name="handover" value="handover-a" checked><span><b>A &middot; A member proposes a handover with a reason; the person continues with one click; an @handle typed by the person switches at once</b> <span class="badge accent">Recommended</span><span class="d">The person keeps control and sees why; members cannot bounce a conversation between themselves.</span></span></label>
+<label data-option-id="handover-b" data-option-label="B &middot; A member hands over automatically"><input type="radio" name="handover" value="handover-b"><span><b>B &middot; A member hands over automatically</b></span></label>
+<label data-option-id="handover-c" data-option-label="C &middot; Only the person switches members"><input type="radio" name="handover" value="handover-c"><span><b>C &middot; Only the person switches members</b></span></label>
+<div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+</div>
+<div class="decision" data-decision-id="second-opinion" data-decision-kind="single" data-decision-label="Second opinion and dissent in chat">
+<h3>TM-D3 &middot; When does a second member answer, and who settles a disagreement?</h3>
+<label data-option-id="second-opinion-a" data-option-label="A &middot; On request (button, /second-opinion, or &quot;Ask with second opinion&quot; before sending) and whenever the AGT-4982 coordinator returns the mode with second opinion; the coordinator names the blind giver and the dispute decider from the team file, compares the verdicts, and records an owner override as a lesson (recommendation)"><input type="radio" name="second-opinion" value="second-opinion-a" checked><span><b>A &middot; On request (button, /second-opinion, or &quot;Ask with second opinion&quot; before sending) and whenever the AGT-4982 coordinator returns the mode with second opinion; the coordinator names the blind giver and the dispute decider from the team file, compares the verdicts, and records an owner override as a lesson</b> <span class="badge accent">Recommended</span><span class="d">Follows owner decisions E11 to E13 through the one coordinator of AGT-4982 (contract C2) instead of a second implementation in the chat, and spends two or three turns only where the person or the team file asks for it.</span></span></label>
+<label data-option-id="second-opinion-b" data-option-label="B &middot; Every member answer gets a second opinion"><input type="radio" name="second-opinion" value="second-opinion-b"><span><b>B &middot; Every member answer gets a second opinion</b></span></label>
+<label data-option-id="second-opinion-c" data-option-label="C &middot; On request only; the chat starts the second member itself and the person judges whether the answers disagree"><input type="radio" name="second-opinion" value="second-opinion-c"><span><b>C &middot; On request only; the chat starts the second member itself and the person judges whether the answers disagree</b></span></label>
+<div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+</div>
+<div class="decision" data-decision-id="grounds" data-decision-kind="single" data-decision-label="What a member reads per chat turn">
+<h3>TM-D4 &middot; Which memory enters a member&#x27;s chat turn, and how much?</h3>
+<label data-option-id="grounds-a" data-option-label="A &middot; Charter plus notes, decisions and owned goals within 8,000 bytes, each item with its id; the Log is not read (recommendation)"><input type="radio" name="grounds" value="grounds-a" checked><span><b>A &middot; Charter plus notes, decisions and owned goals within 8,000 bytes, each item with its id; the Log is not read</b> <span class="badge accent">Recommended</span><span class="d">About 2,000 tokens fits beside the chat&#x27;s own context budget (4,000 to 6,000 tokens automatic evidence, up to 8,000 attachments) and keeps the sources visible in the receipt.</span></span></label>
+<label data-option-id="grounds-b" data-option-label="B &middot; The occurrence budget of 18,000 bytes"><input type="radio" name="grounds" value="grounds-b"><span><b>B &middot; The occurrence budget of 18,000 bytes</b></span></label>
+<label data-option-id="grounds-c" data-option-label="C &middot; Charter and notes only"><input type="radio" name="grounds" value="grounds-c"><span><b>C &middot; Charter and notes only</b></span></label>
+<div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+</div>
+<div class="decision" data-decision-id="chat-run" data-decision-kind="single" data-decision-label="Chat turn and the note limit">
+<h3>TM-D5 &middot; Does a member chat turn count as a run for owner decision E6 (at most 3 notes per run)?</h3>
+<label data-option-id="chat-run-a" data-option-label="A &middot; Yes: each member chat turn is a run with its own run id and version set and may write at most 3 notes in the same answer, without a closing turn (recommendation)"><input type="radio" name="chat-run" value="chat-run-a" checked><span><b>A &middot; Yes: each member chat turn is a run with its own run id and version set and may write at most 3 notes in the same answer, without a closing turn</b> <span class="badge accent">Recommended</span><span class="d">Contract C3 already makes the chat turn a run. Counting notes per turn keeps one meaning of run, reuses the per-run-key counter of TeamMemberNotesService unchanged, needs no extra closing turn, and loses no notes when a session closes idle or crashes. The 40-note cap per member and the owner&#x27;s view of every note bound the total.</span></span></label>
+<label data-option-id="chat-run-b" data-option-label="B &middot; No: notes count per conversation segment (turns of one member until 15 minutes idle, a handover or closing) and are proposed in one closing turn; the turns stay runs for versions and decisions"><input type="radio" name="chat-run" value="chat-run-b"><span><b>B &middot; No: notes count per conversation segment (turns of one member until 15 minutes idle, a handover or closing) and are proposed in one closing turn; the turns stay runs for versions and decisions</b></span></label>
+<label data-option-id="chat-run-c" data-option-label="C &middot; No notes from the chat"><input type="radio" name="chat-run" value="chat-run-c"><span><b>C &middot; No notes from the chat</b></span></label>
+<div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+</div>
+<div class="decision" data-decision-id="proposal-rights" data-decision-kind="single" data-decision-label="Typed proposals of a member">
+<h3>TM-D6 &middot; How do the typed proposals of AGT-5008 respect a member&#x27;s rights?</h3>
+<label data-option-id="proposal-rights-a" data-option-label="A &middot; Each proposal is a decision for the AGT-4982 coordinator: the chat maps the kind to an operation, asks the coordinator, and shows only what it returns (approval block, opinion group, raised upward, waiting for the owner); a refused proposal is never shown; the chat has no rights filter of its own (recommendation)"><input type="radio" name="proposal-rights" value="proposal-rights-a" checked><span><b>A &middot; Each proposal is a decision for the AGT-4982 coordinator: the chat maps the kind to an operation, asks the coordinator, and shows only what it returns (approval block, opinion group, raised upward, waiting for the owner); a refused proposal is never shown; the chat has no rights filter of its own</b> <span class="badge accent">Recommended</span><span class="d">Contract C2 names one coordinator for team-member decisions and rules out a separate chat rights filter. Option A meets the card&#x27;s rule that a proposal a member may not make is never shown. Option B is the state until AGT-4982 is delivered.</span></span></label>
+<label data-option-id="proposal-rights-b" data-option-label="B &middot; Members make no typed proposals in the chat; they describe the action in text and the person uses the Studio chat or the editor"><input type="radio" name="proposal-rights" value="proposal-rights-b"><span><b>B &middot; Members make no typed proposals in the chat; they describe the action in text and the person uses the Studio chat or the editor</b></span></label>
+<label data-option-id="proposal-rights-c" data-option-label="C &middot; Refused proposals are shown greyed with the missing right"><input type="radio" name="proposal-rights" value="proposal-rights-c"><span><b>C &middot; Refused proposals are shown greyed with the missing right</b></span></label>
+<div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+</div>
+<div class="decision" data-decision-id="grant-from-chat" data-decision-kind="single" data-decision-label="Changes and rights from the chat">
+<h3>TM-D7 &middot; How is a change accepted in the chat saved: a member&#x27;s model, goals, agent rules, the team, or a right granted or withdrawn?</h3>
+<label data-option-id="grant-from-chat-a" data-option-label="A &middot; Through the normal save path: the approval block shows the AGT-4977 impact preview, Approve saves through the same route as the Team page, goal or rule editor with the preview id, and that route writes the new version and the AGT-4976 change record; a right is granted or withdrawn as a team edit by a human owner session (/grant, /revoke) (recommendation)"><input type="radio" name="grant-from-chat" value="grant-from-chat-a" checked><span><b>A &middot; Through the normal save path: the approval block shows the AGT-4977 impact preview, Approve saves through the same route as the Team page, goal or rule editor with the preview id, and that route writes the new version and the AGT-4976 change record; a right is granted or withdrawn as a team edit by a human owner session (/grant, /revoke)</b> <span class="badge accent">Recommended</span><span class="d">Contract C4: one save path, one impact preview and one change record for every change, whether it starts on the Team page or in the chat. Option A saves the context switch without adding a second write path.</span></span></label>
+<label data-option-id="grant-from-chat-b" data-option-label="B &middot; The chat links to the matching editor with the change filled in, and the person saves there"><input type="radio" name="grant-from-chat" value="grant-from-chat-b"><span><b>B &middot; The chat links to the matching editor with the change filled in, and the person saves there</b></span></label>
+<div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+</div>
+<div class="decision" data-decision-id="runtime" data-decision-kind="single" data-decision-label="Chat turn runtime for members">
+<h3>TM-D8 &middot; How do member chat turns run?</h3>
+<label data-option-id="runtime-a" data-option-label="A &middot; Persistent session per conversation behind the AGT-5004 turn service: Codex app-server first (one process per host, one thread per member and context, 15 minutes idle close, resume), one-shot stays as fallback and for remote runners (recommendation)"><input type="radio" name="runtime" value="runtime-a" checked><span><b>A &middot; Persistent session per conversation behind the AGT-5004 turn service: Codex app-server first (one process per host, one thread per member and context, 15 minutes idle close, resume), one-shot stays as fallback and for remote runners</b> <span class="badge accent">Recommended</span><span class="d">Measured on 13 December 2026: first text after 1.35 s instead of 5.16 s (medians), stop in 0.03 s, a message steers a running turn, and each thread after the first in one process cost about 19 MB, an extra process about 480 MB.</span></span></label>
+<label data-option-id="runtime-b" data-option-label="B &middot; Keep the one-shot runtime of AGT-5004 only"><input type="radio" name="runtime" value="runtime-b"><span><b>B &middot; Keep the one-shot runtime of AGT-5004 only</b></span></label>
+<label data-option-id="runtime-c" data-option-label="C &middot; One CLI process per open session for every CLI"><input type="radio" name="runtime" value="runtime-c"><span><b>C &middot; One CLI process per open session for every CLI</b></span></label>
+<div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+</div>
+<div class="decision" data-decision-id="avatar" data-decision-kind="single" data-decision-label="Member avatar">
+<h3>TM-D9 &middot; What does a member&#x27;s avatar show?</h3>
+<label data-option-id="avatar-a" data-option-label="A &middot; A monogram from the member&#x27;s name with a categorical colour from its instance id; no new data (recommendation)"><input type="radio" name="avatar" value="avatar-a" checked><span><b>A &middot; A monogram from the member&#x27;s name with a categorical colour from its instance id; no new data</b> <span class="badge accent">Recommended</span><span class="d">No avatar field exists today; a monogram is enough to tell members apart and avoids a data change in the area of AGT-4985 and AGT-4986.</span></span></label>
+<label data-option-id="avatar-b" data-option-label="B &middot; A stored avatar image per member (a new data field, in a separate card after the platform that reads it is deployed)"><input type="radio" name="avatar" value="avatar-b"><span><b>B &middot; A stored avatar image per member (a new data field, in a separate card after the platform that reads it is deployed)</b></span></label>
+<div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+</div>
+<div class="decision" data-decision-id="credential" data-decision-kind="single" data-decision-label="Whose sign-in runs a turn">
+<h3>TM-D10 &middot; Under whose CLI sign-in does a chat turn run when several people use one installation?</h3>
+<label data-option-id="credential-a" data-option-label="A &middot; The sender&#x27;s own sign-in or an API key the sender controls; turns of other people never run on the owner&#x27;s plan (recommendation)"><input type="radio" name="credential" value="credential-a" checked><span><b>A &middot; The sender&#x27;s own sign-in or an API key the sender controls; turns of other people never run on the owner&#x27;s plan</b> <span class="badge accent">Recommended</span><span class="d">All three providers forbid sharing one personal sign-in with other people (quotes in the terms section); the list of allowed CLI and runtime pairs stays with the provider-terms decision.</span></span></label>
+<label data-option-id="credential-b" data-option-label="B &middot; The host&#x27;s one sign-in for everyone"><input type="radio" name="credential" value="credential-b"><span><b>B &middot; The host&#x27;s one sign-in for everyone</b></span></label>
+<label data-option-id="credential-c" data-option-label="C &middot; API keys only"><input type="radio" name="credential" value="credential-c"><span><b>C &middot; API keys only</b></span></label>
+<div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+</div>
+  </section>
+  <!-- agent-studio:implementation-section:start -->
+  <section id="implementation" data-document-section="implementation">
+    <h2>Implementation</h2>
+    <p>Fourteen tasks in delivery order, each one <code>workbench.json</code> <code>implementationTasks</code> entry with a bounded <code>acceptanceScope</code>. Coding Agent Chat tasks belong to the coding-agent-chat repository and are separate from Agent Studio tasks. Dependencies name tasks of this Dossier or existing cards. Delivery slices append their status below; decision content above remains unchanged.</p>
+    <table>
+      <caption>Implementation tasks.</caption>
+      <thead><tr><th class="id">ID</th><th>Task</th><th>Project</th><th>Depends on</th></tr></thead>
+      <tbody><tr><td class="id">TM-1</td><th scope="row">coding-agent-chat 0.7.0: participants on messages, @ mentions, recipient chip and handover marker</th><td>Coding Agent Chat</td><td>CAC-32</td></tr><tr><td class="id">TM-2</td><th scope="row">coding-agent-chat 0.8.0: opinion group for second opinions and parallel streaming</th><td>Coding Agent Chat</td><td>TM-1</td></tr><tr><td class="id">TM-3</td><th scope="row">Chat turns accept an optional team member and run id</th><td>Agent Studio</td><td>AGT-5004</td></tr><tr><td class="id">TM-4</td><th scope="row">Recipient resolution and member turns as runs with grounds and versions</th><td>Agent Studio</td><td>TM-3, AGT-5004, AGT-4986, AGT-4983</td></tr><tr><td class="id">TM-5</td><th scope="row">Side sheet shows the recipient, @ completion and the member on each message</th><td>Agent Studio</td><td>TM-1, TM-4, AGT-5005</td></tr><tr><td class="id">TM-6</td><th scope="row">A member&#x27;s typed proposals go through the team decision coordinator</th><td>Agent Studio</td><td>TM-4, AGT-5008, AGT-4982, AGT-4986</td></tr><tr><td class="id">TM-7</td><th scope="row">Changes accepted in the chat use the save path; the owner grants rights from the chat</th><td>Agent Studio</td><td>TM-6, AGT-4982, AGT-4983, AGT-4986, AGT-4976, AGT-4977</td></tr><tr><td class="id">TM-8</td><th scope="row">Handover between team members in one conversation</th><td>Agent Studio</td><td>TM-5, AGT-4986</td></tr><tr><td class="id">TM-9</td><th scope="row">Second opinion from another member in the chat, through the team decision coordinator</th><td>Agent Studio</td><td>TM-2, TM-5, TM-6, AGT-4982, AGT-4986</td></tr><tr><td class="id">TM-10</td><th scope="row">Notes written back from each member chat turn</th><td>Agent Studio</td><td>TM-4, AGT-4983, AGT-4986</td></tr><tr><td class="id">TM-11</td><th scope="row">Persistent Codex app-server sessions behind the chat turn service</th><td>Agent Studio</td><td>AGT-5004, AGT-5006</td></tr><tr><td class="id">TM-12</td><th scope="row">Send now steers a running session turn</th><td>Agent Studio</td><td>TM-11, AGT-5007</td></tr><tr><td class="id">TM-13</td><th scope="row">Claude Code sessions with stream-json input</th><td>Agent Studio</td><td>TM-11</td></tr><tr><td class="id">TM-14</td><th scope="row">agy sessions through the Agent Client Protocol</th><td>Agent Studio</td><td>TM-11, AGT-5013</td></tr></tbody>
+    </table>
+    <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+    </ol>
+  </section>
+  <!-- agent-studio:implementation-section:end -->
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>

@@ -110,6 +110,9 @@ public sealed partial class StudioDecisionStore
             StudioVersionKinds.Team => StudioVersionIdentity.TeamScopeOf(change.ObjectId)?.WorkspaceId == workspace,
             StudioVersionKinds.Goal => ChangeProject(change.ObjectKind, change.ObjectId) is { } project
                 && ResolveProject(project)?.WorkspaceId == workspace,
+            // AGT-4983: a project rule in the data repository belongs to its project's workspace.
+            StudioVersionKinds.Rule => ChangeProject(change.ObjectKind, change.ObjectId) is not { } ruleProject
+                || ResolveProject(ruleProject)?.WorkspaceId == workspace,
             StudioVersionKinds.OwnerPreference => change.ObjectId.StartsWith(workspace + ":", StringComparison.Ordinal),
             StudioVersionKinds.TeamMember => member?.Invoke(change.ObjectId) == true,
             _ => true,

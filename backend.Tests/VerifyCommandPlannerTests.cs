@@ -526,6 +526,85 @@ public sealed class VerifyCommandPlannerTests : IDisposable
             command => Assert.Equal(ReviewBaselineModes.TestFailures, command.BaselineMode));
     }
 
+    /// <summary>
+    /// AGT-4989: a fallback review command carries the timeout its execution
+    /// stage declares, keeps 7200 s without a declaration, and is clamped to the
+    /// 7200 s ceiling the review library and the runner enforce.
+    /// </summary>
+    [Fact]
+    public void RemoteReviewFallbackPlan_CarriesDeclaredStageTimeoutsWithinTheCeiling()
+    {
+        var profile = new BuildProfile
+        {
+            InstallCmd = "npm ci",
+            BuildCmds = ["npm run build"],
+            TestCmds = ["npm run test:unit", "npm run test:e2e"],
+            Stages =
+            [
+                new("build", ProjectStageKind.Build, "npm run build", TimeoutSeconds: 900),
+                new("unit", ProjectStageKind.Test, "npm run test:unit", TimeoutSeconds: 9000),
+            ],
+        };
+
+        var plan = V1ReviewPlaneEndpoints.FallbackPlan(_root, profile, "refs/heads/main");
+
+        int Timeout(string command) => Assert.Single(plan.Commands,
+            candidate => candidate.Arguments.Contains(command)).TimeoutSeconds;
+        Assert.Equal(900, Timeout("npm run build"));
+        Assert.Equal(V1ReviewPlaneEndpoints.ReviewCommandTimeoutCeilingSeconds, Timeout("npm run test:unit"));
+        Assert.Equal(7200, Timeout("npm run test:e2e"));
+        Assert.Equal(7200, Assert.Single(plan.Preparation!).TimeoutSeconds);
+    }
+
+    /// <summary>
+    /// AGT-4990: a fallback review command carries the memory and environment
+    /// its execution stage declares; a command whose stage declares neither,
+    /// and a command without a stage, carry nothing and keep their wire form.
+    /// </summary>
+    [Fact]
+    public void RemoteReviewFallbackPlan_CarriesDeclaredStageMemoryAndEnvironment()
+    {
+        var profile = new BuildProfile
+        {
+            InstallCmd = "npm ci",
+            BuildCmds = ["npm run build"],
+            TestCmds = ["npm run test:unit", "npm run test:e2e"],
+            Stages =
+            [
+                new("build", ProjectStageKind.Build, "npm run build", new ProjectStageResources(16L << 30))
+                {
+                    Environment = new Dictionary<string, string> { ["NODE_OPTIONS"] = "--max-old-space-size=8192", ["GOMEMLIMIT"] = "8GiB" },
+                },
+                new("unit", ProjectStageKind.Test, "npm run test:unit",
+                    new ProjectStageResources(16L << 30, MeasuredFloorBytes: 4L << 30, PeakMarginPercent: 25, MeasurementGroup: "unit-routine")),
+                new("e2e", ProjectStageKind.Test, "npm run test:e2e", TimeoutSeconds: 600),
+            ],
+        };
+
+        var plan = V1ReviewPlaneEndpoints.FallbackPlan(_root, profile, "refs/heads/main");
+
+        ReviewCommandDto Command(string command) => Assert.Single(plan.Commands,
+            candidate => candidate.Arguments.Contains(command));
+        var build = Command("npm run build");
+        Assert.Equal(new ReviewStageMemoryDto(16L << 30), build.StageMemory);
+        Assert.Equal(["GOMEMLIMIT", "NODE_OPTIONS"], build.StageEnvironment!.Keys);
+        Assert.Equal("8GiB", build.StageEnvironment["GOMEMLIMIT"]);
+        var unit = Command("npm run test:unit");
+        Assert.Equal(new ReviewStageMemoryDto(16L << 30, 4L << 30, 25, "unit-routine"), unit.StageMemory);
+        Assert.Null(unit.StageEnvironment);
+        var e2e = Command("npm run test:e2e");
+        Assert.Null(e2e.StageMemory);
+        Assert.Null(e2e.StageEnvironment);
+        Assert.DoesNotContain("Stage", System.Text.Json.JsonSerializer.Serialize(e2e), StringComparison.Ordinal);
+
+        var undeclared = V1ReviewPlaneEndpoints.FallbackPlan(_root, profile with { Stages = [] }, "refs/heads/main");
+        Assert.All(undeclared.Commands, command =>
+        {
+            Assert.Null(command.StageMemory);
+            Assert.Null(command.StageEnvironment);
+        });
+    }
+
     [Fact]
     public void RemoteReviewFallbackPlan_CarriesMixedBuildProfilePreparationLockfilesAndPreserveGlobs()
     {

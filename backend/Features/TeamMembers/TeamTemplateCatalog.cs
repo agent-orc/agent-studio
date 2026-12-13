@@ -13,12 +13,16 @@ internal sealed record TeamTemplatePreview(TeamDefinition Definition, IReadOnlyL
 internal sealed record TeamTemplatePlacement(TeamTemplateRef Template, string? ProjectId, Guid PlacementId);
 internal sealed record TeamTemplateCompare(TeamTemplateRef Before, TeamTemplateRef? After, TeamScope? Place);
 internal sealed record TeamTemplatePlace(string? ProjectId, string Name, string? Version);
-internal sealed record TeamTemplateEntry(TeamTemplateRef Template, string Name, IReadOnlyList<string> Roles, IReadOnlyList<TeamTemplatePlace> Runs);
+internal sealed record TeamTemplateEntry(TeamTemplateRef Template, string Name, IReadOnlyList<string> Roles, IReadOnlyList<TeamTemplatePlace> Runs)
+{
+    /// <summary>Stored figures of the current versions of the teams placed from this template (AGT-4965).</summary>
+    public IReadOnlyList<TeamFigureValue> Figures { get; init; } = [];
+}
 internal sealed record TeamTemplateListing(IReadOnlyList<TeamTemplateEntry> Templates, IReadOnlyList<TeamTemplatePlace> Places);
 
 internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberActivationStore activations,
     TeamDefinitionEditor editor, TeamMemberNotesService notes, ProjectRegistry projects, WorkspaceRegistry workspaces,
-    TeamChangeLog changeLog)
+    TeamChangeLog changeLog, TeamArchiveStore archive)
 {
     internal TeamTemplateListing List(string workspace)
     {
@@ -31,7 +35,10 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
         var templates = snapshot.Files.Where(pair => pair.Key.StartsWith(TeamTemplate.Root, StringComparison.Ordinal))
             .Select(pair => TeamTemplate.Parse(pair.Value)).OrderBy(template => template.Name, StringComparer.OrdinalIgnoreCase)
             .ThenByDescending(template => template.Version).Select(template => new TeamTemplateEntry(template.Reference, template.Name,
-                template.Shape.Members.Select(member => member.Role).ToArray(), runs[template.Reference].Select(item => item.Place).ToArray())).ToArray();
+                template.Shape.Members.Select(member => member.Role).ToArray(), runs[template.Reference].Select(item => item.Place).ToArray())
+            {
+                Figures = TeamFigures.Combine(runs[template.Reference].Select(item => StoredFigures(workspace, item.Place))),
+            }).ToArray();
         return new(templates, places);
     }
 
@@ -321,7 +328,21 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
         return new(workspace, project);
     }
 
-    private static TeamTemplateOrigin? Origin(StudioDataSnapshot snapshot, TeamScope scope) =>
+    /// <summary>Figures the team archive keeps for the place's current version; none when the archive cannot be read.</summary>
+    private IReadOnlyList<TeamFigureValue> StoredFigures(string workspace, TeamTemplatePlace place)
+    {
+        try
+        {
+            return archive.Totals(DecisionRecords.StudioVersionIdentity.TeamId(new(workspace, place.ProjectId))).Totals
+                .GetValueOrDefault(place.Version!) ?? [];
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            return [];
+        }
+    }
+
+    internal static TeamTemplateOrigin? Origin(StudioDataSnapshot snapshot, TeamScope scope) =>
         snapshot.Files.TryGetValue(TeamTemplateOrigin.PathFor(scope), out var content) ? TeamTemplateOrigin.Parse(content) : null;
 
     private static TeamTemplate Read(StudioDataSnapshot snapshot, TeamTemplateRef reference) =>

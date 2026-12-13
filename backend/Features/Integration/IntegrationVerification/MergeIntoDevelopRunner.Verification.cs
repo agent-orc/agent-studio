@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.Integration;
 
 /// <summary>
@@ -633,12 +635,7 @@ public sealed partial class MergeIntoDevelopRunner
             // advanced since this card's delivery. Include existing stack
             // entry points so a later docs-only ref cannot write a false
             // NotApplicable receipt for earlier code.
-            var anchors = Directory.EnumerateFiles(repoRoot, "*.sln", SearchOption.TopDirectoryOnly)
-                .Concat(Directory.EnumerateFiles(repoRoot, "*.slnx", SearchOption.TopDirectoryOnly))
-                .Select(path => Path.GetRelativePath(repoRoot, path).Replace('\\', '/'))
-                .ToList();
-            if (File.Exists(Path.Combine(repoRoot, "frontend", "package.json")))
-                anchors.Add("frontend/package.json");
+            var anchors = RecoveryBuildAnchors(repoRoot);
             if (deliveryPaths is null && anchors.Count == 0) return null;
             deliveryPaths = (deliveryPaths ?? []).Concat(anchors).ToList();
         }
@@ -647,6 +644,30 @@ public sealed partial class MergeIntoDevelopRunner
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToList();
+    }
+
+    /// <summary>
+    /// Existing stack entry points that scope recovery adds when the delivery
+    /// diff is not fenced: top-level <c>*.sln</c>/<c>*.slnx</c>,
+    /// <c>frontend/package.json</c>, and the files the repository declares as
+    /// <c>integration.buildAnchors</c> in <c>.agent-studio/project.yml</c>
+    /// (GAT-1). A missing or invalid definition declares no anchors, so the
+    /// defaults stay; the gate itself reports the definition problem.
+    /// </summary>
+    internal static List<string> RecoveryBuildAnchors(string repoRoot)
+    {
+        var anchors = Directory.EnumerateFiles(repoRoot, "*.sln", SearchOption.TopDirectoryOnly)
+            .Concat(Directory.EnumerateFiles(repoRoot, "*.slnx", SearchOption.TopDirectoryOnly))
+            .Select(path => Path.GetRelativePath(repoRoot, path).Replace('\\', '/'))
+            .ToList();
+        if (File.Exists(Path.Combine(repoRoot, "frontend", "package.json")))
+            anchors.Add("frontend/package.json");
+        var declared = ProjectDefinitionReader.ReadWorkspace(repoRoot).Definition?.IntegrationBuildAnchors ?? [];
+        foreach (var anchor in declared)
+            if (!anchors.Contains(anchor, StringComparer.Ordinal)
+                && File.Exists(Path.Combine(repoRoot, anchor.Replace('/', Path.DirectorySeparatorChar))))
+                anchors.Add(anchor);
+        return anchors;
     }
 
     private static BuildTestGateResult UnwiredGate(string gateName, string sha)

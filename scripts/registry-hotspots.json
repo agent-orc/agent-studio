@@ -465,11 +465,25 @@
       "bytes": 15449
     },
     {
+      "path": "backend/Features/TeamMembers/TeamMemberOccurrence.cs",
+      "status": "measured-backlog",
+      "strategy": "Move run version capture (StartRunVersions, CardGuide) into TeamMemberOccurrence.Versions.cs, fleet claim and completion into TeamMemberOccurrence.Fleet.cs, and report and item publication into TeamMemberOccurrence.Publication.cs, next to the existing History partial.",
+      "lines": 1451,
+      "bytes": 94134
+    },
+    {
       "path": "docs/system/contracts/brief-check.md",
       "status": "measured-backlog",
-      "strategy": "Split by feature into contract pages beside it, linked from their current headings and from docs/start/README.md: the Card steward hold review in Shadow with the team decision flow, Run anyway, disagree and skip, and the evaluation. Keep trigger, record, check, verdict and failure here as the single entry point.",
-      "lines": 333,
-      "bytes": 17773
+      "strategy": "Move the Card steward section and its AGT hold review in Shadow into docs/system/contracts/card-steward.md, linked from the Card steward heading; keep trigger, record, hold, verdict and failure rules here.",
+      "lines": 320,
+      "bytes": 16950
+    },
+    {
+      "path": "docs/system/contracts/runtime-assets.md",
+      "status": "measured-backlog",
+      "strategy": "Move the Prompt rule blocks section into docs/system/contracts/prompt-rules.md, linked from the pipeline's mandatory prompt rules; keep runtime asset publication, catalog diagnostics and release rehearsal here.",
+      "lines": 202,
+      "bytes": 15170
     }
   ]
 }

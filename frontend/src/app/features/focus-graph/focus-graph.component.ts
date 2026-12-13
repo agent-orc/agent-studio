@@ -7,12 +7,13 @@ import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/in
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { laneName } from '../../models/lane-presentation';
 import { FocusGraphService, graphStateLabel } from './focus-graph.service';
-import { StudioTabStateService } from '../studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../../core/navigation/studio-tab-state.service';
 import { layoutGraph } from './focus-graph-layout';
 import {
   GRAPH_METRICS, GRAPH_TYPES,
-  type GraphEdge, type GraphMetric, type GraphNeighbourhood, type GraphNode, type GraphOption, type GraphOptions, type GraphType,
+  type GraphEdge, type GraphMetric, type GraphNeighbourhood, type GraphNode, type GraphOption, type GraphType,
 } from './focus-graph.model';
+import type { GraphOptions } from '../../core/navigation/graph-route-options';
 
 @Component({
   selector: 'app-focus-graph',
