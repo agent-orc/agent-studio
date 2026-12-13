@@ -2399,7 +2399,8 @@ Owner decision of 06.12.2026: archiving is a routine operation for the
 operator role. This section supersedes the earlier statements that a plain
 move into Archive is not catalogued.
 
-- **Who.** An API token with the role `operator` and an operator agent session.
+- **Who.** An API token with the role `operator`, an operator agent session,
+  and since AGT-5016 a team member's occurrence session (see below).
   For a session the plain move into Archive is the T1 operation `card.archive`
   (project scope) and needs a standing grant that covers it. People keep their
   move path unchanged.
@@ -2429,9 +2430,28 @@ move into Archive is not catalogued.
   longer answers 500 when recording the session use cannot be saved; the read
   answers and the idle clock does not advance for that request.
 
+- **Team members (AGT-5016).** Owner decision of 13.12.2026: archiving is not
+  sensitive, so a team member's occurrence session (service account origin
+  `team-member`, actor naming the team member and its session, header
+  `X-TeamMember-Occurrence-Id`) archives by the same rule: the same one-line
+  reason (400 `archive-reason-required`), the same 409 `archive-needs-owner`
+  refusal and recorded request for the Owner, and the same timeline row and
+  `did` operator log entry, both naming the team member as actor. While the
+  Owner keeps `card.archive` at level `free`, the access middleware admits a
+  team member's `card.archive` without a standing grant, as for an operator
+  token or session; at a raised level the team member keeps its grant path,
+  which holds no archive, so the request is refused with `grant-required`.
+  Archive overrides (`card.archive-override`, T2) and acceptance stay with the
+  Owner. Other service accounts (no operator session, no API token origin) stay
+  outside this rule and keep their own role path, unchanged: no reason rule, no
+  `archive-needs-owner` check by this rule, no operator log entry.
+
 `OperatorApprovalFlowTests` cover the token archive with its reason and
 restore, the refusal and Owner confirmation, the session grant, the batch
-refusal texts and source text, and the batch read regression;
+refusal texts and source text, and the batch read regression; its
+`TeamMemberArchive` part covers the team member archive with and without a
+reason, the `archive-needs-owner` refusal, the raised level, and a plain
+service account that stays outside the rule;
 `DeliveryLanePolicyTests` cover the never-delivered rule;
 `OperatorOperationCatalogInventoryTests` cover the catalogue entry.
 
