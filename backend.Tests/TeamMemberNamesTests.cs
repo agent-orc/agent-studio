@@ -34,6 +34,27 @@ public sealed class TeamMemberNamesTests
     }
 
     [Fact]
+    public void Installation_default_writes_no_naming_strategy_into_the_team_file()
+    {
+        var content = System.Text.Json.JsonSerializer.Serialize(new TeamDefinition(1, [], [], []), TeamDefinition.Json);
+        Assert.DoesNotContain("namingStrategy", content, StringComparison.Ordinal);
+        Assert.Null(TeamDefinition.Parse(content).NamingStrategy);
+    }
+
+    [Theory]
+    [InlineData("\"V3\"", null)]
+    [InlineData("""{"kind":"V5","names":["Cypress","Kestrel"],"order":"random"}""", null)]
+    [InlineData("""{"kind":"V4"}""", "naming-strategy")]
+    [InlineData("""{"kind":"V5","names":["Cypress","cypress"]}""", "naming-strategy")]
+    public void Editor_check_reports_an_invalid_naming_strategy(string strategy, string? code)
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(strategy);
+        var team = new TeamDefinition(1, [], [], [], document.RootElement.Clone());
+        var issues = TeamDefinitionValidator.CheckStructure(new TeamScope("ws"), team);
+        Assert.Equal(code, issues.SingleOrDefault()?.Code);
+    }
+
+    [Fact]
     public void Catalogues_meet_the_minimum_unique_counts()
     {
         Assert.True(TeamMemberNames.Neutral.Distinct(StringComparer.OrdinalIgnoreCase).Count() >= 200);

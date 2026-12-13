@@ -10,10 +10,11 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 import { TeamEditorAddComponent } from '../team-editor-add/team-editor-add';
 import { TeamEditorCanvasComponent } from '../team-editor-canvas/team-editor-canvas';
 import { TeamEditorMemberComponent } from '../team-editor-member/team-editor-member';
+import { TeamEditorNamingComponent } from '../team-editor-naming/team-editor-naming';
 import { VersionHistoryComponent } from '../../decision-records/version-history/version-history.component';
 import { ChangePreviewComponent } from '../../change-impact/change-preview/change-preview.component';
 import { changePreviewHeaders, type ChangePreviewRequest } from '../../change-impact/change-impact.model';
-import { editorMemberMessage, editorPath, holdsRight, type RelationDraft, type RightMode, type TeamCheck, type TeamDefinition,
+import { editorMemberMessage, editorPath, holdsRight, withNamingStrategy, type NamingStrategyValue, type RelationDraft, type RightMode, type TeamCheck, type TeamDefinition,
   type TeamEditorMember, type TeamEditorState, type TeamIssue, type TeamPublication, type TeamRelation, type TeamScope } from '../team-editor.model';
 
 const NO_ISSUES: readonly TeamIssue[] = [];
@@ -21,7 +22,7 @@ const NO_ISSUES: readonly TeamIssue[] = [];
 @Component({
   selector: 'app-team-editor',
   imports: [LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, TeamEditorAddComponent, VersionHistoryComponent,
-    TeamEditorCanvasComponent, TeamEditorMemberComponent, OwnerStepUpComponent, ChangePreviewComponent],
+    TeamEditorCanvasComponent, TeamEditorMemberComponent, TeamEditorNamingComponent, OwnerStepUpComponent, ChangePreviewComponent],
   templateUrl: './team-editor.html',
   styleUrl: './team-editor.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -294,6 +295,15 @@ export class TeamEditorComponent {
     const definition = this.definition();
     if (definition) this.edit({ ...definition, weeklyBudgetUsd: Number.isFinite(value) ? value : null });
   }
+
+  protected setNamingStrategy(value: NamingStrategyValue | null): void {
+    const definition = this.definition();
+    if (definition) this.edit(withNamingStrategy(definition, value));
+  }
+
+  /** AGT-4985: the publish preview notes that a new strategy only names members added later. */
+  protected readonly namingChanged = computed(() =>
+    JSON.stringify(this.definition()?.namingStrategy ?? null) !== JSON.stringify(this.loaded()?.definition.namingStrategy ?? null));
 
   /** Publishing first shows who the draft affects and the team's weekly cost before and after. */
   protected reviewPublish(): void {

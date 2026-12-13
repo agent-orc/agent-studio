@@ -63,6 +63,16 @@ async function capture(page: Page, editor: Locator, selected: string) {
   }
 }
 
+async function capturePanel(page: Page, panel: Locator, name: string) {
+  mkdirSync(screenshots, { recursive: true });
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await page.mouse.move(0, 0);
+    await panel.screenshot({ path: join(screenshots, `${name}-${theme}.png`), animations: 'disabled' });
+  }
+  await setTheme(page, 'light');
+}
+
 async function saveTemplate(editor: Locator, version: number) {
   await editor.getByRole('button', { name: 'Save as template', exact: true }).click();
   await editor.getByLabel('Template name').fill('Delivery team');
@@ -170,7 +180,7 @@ test('the owner checks and publishes a project team and sees both members of a h
   const projectRoute = `/api/projects/${project.id}/team`;
   const workspaceRoute = `/api/workspaces/${workspace.id}/team`;
 
-  async function activate(roleId: string, displayName: string, recoveryIndex: number, place: { kind: string; id: string }) {
+  async function activate(roleId: string, displayName: string | undefined, recoveryIndex: number, place: { kind: string; id: string }) {
     const verified = await page.request.post('/api/auth/step-up', { headers, data: { code: recoveryCodes[recoveryIndex] } });
     expect(verified.ok(), await verified.text()).toBe(true);
     return json<CreatedMember>(await page.request.post(`/api/workspaces/${workspace.id}/team-members/instances`, {
@@ -364,5 +374,37 @@ test('the owner checks and publishes a project team and sees both members of a h
   await captureCatalog(page, catalog);
   await catalog.getByRole('button', { name: 'Open placed team' }).click();
   await expect(currentVersion).toHaveAttribute('title', placed.version!);
+
+  // AGT-4985: the project team picks V3; only members added afterwards get an alliterating name.
+  await surface.getByRole('button', { name: 'Team', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit Demo App team', exact: true }).click();
+  const naming = surface.getByTestId('team-naming-strategy');
+  await expect(naming).toHaveValue('default');
+  await expect(naming.locator('option[value="default"]')).toHaveText('Installation default (V2 · Neutral first names)');
+  await naming.selectOption('V3');
+  await capturePanel(page, surface.getByTestId('team-naming'), 'team-naming-v3');
+  await naming.selectOption('V5');
+  await surface.getByLabel('Team names, one per line').fill('Cypress\nKestrel');
+  await surface.getByLabel('Team names, one per line').blur();
+  await capturePanel(page, surface.getByTestId('team-naming'), 'team-naming-v5');
+  await naming.selectOption('V3');
+  await surface.getByRole('button', { name: 'Check', exact: true }).click();
+  await expect(surface.getByRole('region', { name: 'Draft check' })).toContainText('No errors or warnings');
+  const namingStepUp = await page.request.post('/api/auth/step-up', { headers, data: { code: recoveryCodes[5] } });
+  expect(namingStepUp.ok(), await namingStepUp.text()).toBe(true);
+  await surface.getByRole('button', { name: 'Publish', exact: true }).click();
+  await expect(surface.getByTestId('team-naming-preview')).toContainText('existing names stay');
+  await surface.getByTestId('change-preview-confirm').click();
+  await expect(surface.getByText('Version published')).toBeVisible();
+  const named = await json<TeamEditorState>(await page.request.post(projectRoute + '/load', { headers }));
+  expect(named.definition.namingStrategy).toBe('V3');
+  const added = await activate('quality-lead', undefined, 6, place);
+  const addedName = (await json<TeamEditorState>(await page.request.post(projectRoute + '/load', { headers })))
+    .members.find(row => row.id === added.instanceId)!.name;
+  // V3: a neutral given name with the initial of the Agent role (Quality lead).
+  expect(addedName).toMatch(/^Q/);
+  const kept = (await json<TeamEditorState>(await page.request.post(projectRoute + '/load', { headers })))
+    .members.find(row => row.id === cost.instanceId)!;
+  expect(kept.name).toBe('Avery Chen');
   expect(errors).toEqual([]);
 });
