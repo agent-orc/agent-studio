@@ -289,6 +289,7 @@ public sealed partial class TeamMemberOccurrenceService
     private readonly TeamMemberGoals? _goals;
     private readonly TeamMemberHistory? _history;
     private readonly DepartmentSources _departments;
+    private readonly RuntimePromptService _prompts;
     private readonly HashSet<string> _wardenDays = new(StringComparer.Ordinal);
     private readonly string? _root;
 
@@ -302,6 +303,7 @@ public sealed partial class TeamMemberOccurrenceService
         OpsPostureSnapshotStore opsSnapshots, WeeklyIssueStore issues, WorkspaceQuotaService quota,
         IConfiguration configuration, IModelSelectionService selection,
         IHttpClientFactory httpClients, V1ReviewExecutorRegistry executionHosts, DepartmentSources departments,
+        RuntimePromptService prompts,
         FleetDiagnosisGrounds? fleetGrounds = null, CardWritingGuide? cardGuide = null, TeamMemberNotesService? notes = null,
         TeamMemberGoals? goals = null, TeamMemberHistory? history = null)
     {
@@ -323,6 +325,7 @@ public sealed partial class TeamMemberOccurrenceService
         _goals = goals;
         _history = history;
         _departments = departments;
+        _prompts = prompts;
     }
 
     /// <summary>Daily model-free warden pass. It also runs when admission declines the model call.</summary>
@@ -584,7 +587,7 @@ public sealed partial class TeamMemberOccurrenceService
                     (grounds.ReportTemplate == DepartmentReport.Template ? DepartmentReport.Prompt + "\n" : "") +
                     (grounds.HistoryFrom is not null ? HistoryPrompt + "\n" : "") +
                     DecisionGroundsPrompt + goalPrompt + (grounds.NoteProject is null || hiringShadow ? "" : NoteChangesPrompt) +
-                    (hiringShadow ? HiringShadow.Prompt + "Prior Shadow notes are evidence: " + JsonSerializer.Serialize(shadowMemory, StrictJson) + "\n" : "") +
+                    (hiringShadow ? HiringShadow.Prompt(_prompts) + "Prior Shadow notes are evidence: " + JsonSerializer.Serialize(shadowMemory, StrictJson) + "\n" : "") +
                     cardGuide + json;
                 // The guide raises the input cap by its own size, so the grounds budget stays as before.
                 return new TeamMemberLeaseV1(receipt.Key, claimed.ClaimToken!, workspace, activation.TeamMemberId,
