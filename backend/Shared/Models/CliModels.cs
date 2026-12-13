@@ -225,6 +225,9 @@ public static class ModelIds
     /// fallback points at either until the owner's own comparison decides.</summary>
     public const string Gpt62Sol = CodexCliRelease.Gpt62Sol;
     public const string Gpt62Astra = CodexCliRelease.Gpt62Astra;
+    /// <summary>GPT-6.3 Astra (2026-12-11). Selectable as an explicit pin; no
+    /// default, route or fallback points at it until the owner decides.</summary>
+    public const string Gpt63Astra = CodexCliRelease.Gpt63Astra;
     public const string Gpt6Luna = "gpt-6-luna";
     public const string Gpt5Codex = "gpt-5-codex";
     public const string Gpt41 = "gpt-4.1";
@@ -397,6 +400,13 @@ public static class ModelMetadataRegistry
         new(ModelIds.Gpt62Astra, "GPT-6.2 Astra", "openai", IsDefault: false, Deprecated: false, Available: false,
             ContextWindow: 272_000, ThinkingLevels: Gpt62ThinkingLevels,
             DefaultThinkingLevel: "low", MinimumCliVersion: CodexCliRelease.Gpt62MinimumVersion),
+        // A logged-in codex-cli 0.177.4 lists low to ultra plus persistent,
+        // default medium, 272K context (runner-01, 2026-12-13). Persistent is
+        // left out: the CodingAgentRunner launch path maps a level outside
+        // its own ladder to the CLI default, so it cannot reach the CLI.
+        new(ModelIds.Gpt63Astra, "GPT-6.3 Astra", "openai", IsDefault: false, Deprecated: false, Available: false,
+            ContextWindow: 272_000, ThinkingLevels: Gpt62ThinkingLevels,
+            DefaultThinkingLevel: "medium", MinimumCliVersion: CodexCliRelease.Gpt63MinimumVersion),
         // gpt-5.6-terra / gpt-5.6-luna are the lower cost tiers of the gpt-5.6
         // family used by model-routing-policy.md. Onboarded as registry entries
         // (AGT-2707 round 2) purely so the picker disables them with a reason on
@@ -627,6 +637,7 @@ public static class ModelMetadataRegistry
         // Preserve historic alias storage for existing models. New generation
         // spellings must become the exact ids accepted by their CLIs.
         var normalized = canonical is ModelIds.ClaudeOpus55 or ModelIds.ClaudeSonnet55 or ModelIds.ClaudeHaiku55 or ModelIds.Gpt6Sol or ModelIds.Gpt61Sol or ModelIds.Gpt6Luna or ModelIds.Gpt62Sol or ModelIds.Gpt62Astra
+            or ModelIds.Gpt63Astra
             ? canonical
             : trimmed;
         if (string.IsNullOrWhiteSpace(cliType)) return normalized;

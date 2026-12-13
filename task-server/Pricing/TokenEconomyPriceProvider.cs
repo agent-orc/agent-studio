@@ -12,6 +12,7 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
     // Declared before Source: static initializers run in textual order and
     // CreateCatalog reads these fields.
     private static readonly DateTime Gpt62Release = new(2026, 11, 17, 0, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime Gpt63AstraRelease = new(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc);
     // OpenAI API changelog: GPT-6 Sol released 22 September 2026, GPT-6.1 Sol 29 September 2026.
     private static readonly DateTime Gpt6SolRelease = new(2026, 9, 22, 0, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime Gpt61SolRelease = new(2026, 9, 29, 0, 0, 0, DateTimeKind.Utc);
@@ -45,7 +46,7 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
     {
         var published = EconomyPricing.ModelPriceCatalog.Default;
         // Local dated seeds until the pinned TokenEconomy includes TE-82
-        // (0.3.7 to 0.3.9 carry no Fable 5.2 or GPT-6.2 listing). A published
+        // (0.3.7 to 0.3.9 carry no Fable 5.2, GPT-6.2 or GPT-6.3 listing). A published
         // entry wins. Fable 5.2: standard API rates; fast mode is $16 input /
         // $80 output per MTok.
         var seeds = new[]
@@ -72,6 +73,12 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
                     "Long context (>272K input): $4 input, $0.20 cached input, $5 cache write, $15 output per MTok."),
                 Gpt62Listing("gpt-6.2-astra", "GPT-6.2 Astra", 8m, 0.40m, 10m, 40m,
                     "Long context (>272K input): $16 input, $0.80 cached input, $20 cache write, $60 output per MTok."),
+                // OpenAI keeps the GPT-6.2 Astra API price for GPT-6.3 Astra.
+                GptListing("gpt-6.3-astra", "GPT-6.3 Astra", Gpt63AstraRelease, new DateOnly(2026, 12, 13),
+                    8m, 0.40m, 10m, 40m,
+                    "Long context (>272K input): $16 input, $0.80 cached input, $20 cache write, $60 output per MTok."
+                    + " Long-context requests and the Fast service tier are not priced by this entry.",
+                    source: "OpenAI release of 11 December 2026, pricing unchanged from GPT-6.2 Astra"),
             }
             .Where(seed => published.Find(seed.ModelId) is null)
             .ToArray();
@@ -114,7 +121,8 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
 
     private static EconomyPricing.ModelListing GptListing(
         string modelId, string displayName, DateTime release, DateOnly verifiedOn,
-        decimal input, decimal cacheRead, decimal cacheWrite, decimal output, string longContext)
+        decimal input, decimal cacheRead, decimal cacheWrite, decimal output, string longContext,
+        string source = "https://developers.openai.com/api/docs/pricing")
         => new()
         {
             ModelId = modelId,
@@ -127,7 +135,7 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
                 InputPerMTok = input, CacheReadPerMTok = cacheRead,
                 OutputPerMTok = output, CacheWritePerMTok = cacheWrite,
                 Currency = "USD", ValidFrom = release,
-                Source = "https://developers.openai.com/api/docs/pricing",
+                Source = source,
                 VerifiedOn = verifiedOn,
                 Note = Gpt62SeedNote
                        + longContext

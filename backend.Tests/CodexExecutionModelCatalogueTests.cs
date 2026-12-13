@@ -33,6 +33,23 @@ public sealed class CodexExecutionModelCatalogueTests
     }
 
     [Fact]
+    public void Gpt63Astra_is_an_advertised_pin_that_is_not_superseded_and_not_the_default()
+    {
+        var host = Host("coding", Now,
+            Capability("cli-execution:codex", models: [ModelIds.Gpt62Sol]),
+            Capability("model-acceptance:codex:gpt-6.3-astra"));
+
+        var catalogue = CodexExecutionModelCatalogue.Build([host], Now);
+
+        var astra = Assert.Single(catalogue.Models, model => model.Id == ModelIds.Gpt63Astra);
+        Assert.True(astra.Available);
+        Assert.False(astra.IsDefault);
+        Assert.Null(astra.AvailabilityNote);
+        Assert.Equal(["low", "medium", "high", "xhigh", "max", "ultra"], astra.ThinkingLevels);
+        Assert.Equal(ModelIds.Gpt62Sol, Assert.Single(catalogue.Models, model => model.IsDefault).Id);
+    }
+
+    [Fact]
     public void A_fresh_refusal_overrides_the_same_hosts_cli_model_list()
     {
         var host = Host("coding", Now,

@@ -18,6 +18,7 @@ public sealed class ModelQualificationTests
             Model("gpt-5.6-luna", "medium"),
             Model("gpt-6.2-sol", "low", "medium", "high", "xhigh", "max", "ultra"),
             Model("gpt-6.2-astra", "low", "medium", "high", "xhigh", "max", "ultra"),
+            Model("gpt-6.3-astra", "low", "medium", "high", "xhigh", "max", "ultra"),
         ],
     };
 
@@ -56,6 +57,37 @@ public sealed class ModelQualificationTests
         Assert.Equal(ModelIds.ClaudeFable52, result.SelectedModel);
         Assert.Equal(level, result.SelectedThinkingLevel);
         Assert.Equal("task-override", result.SelectionSource);
+    }
+
+    [Theory]
+    [InlineData("low")]
+    [InlineData("medium")]
+    [InlineData("ultra")]
+    public void Gpt63AstraExplicitPin_WinsQualificationAtItsLevel(string level)
+    {
+        var task = Task("gpt63-design", TaskTypes.Feature, modelExplicit: true, thinkingExplicit: true) with
+        { Model = ModelIds.Gpt63Astra, ThinkingLevel = level };
+
+        var result = Service(economyMode: true).Qualify(task, "Build an interactive deployment view.", Catalogue, []);
+
+        Assert.Equal(ModelIds.Gpt63Astra, result.SelectedModel);
+        Assert.Equal(level, result.SelectedThinkingLevel);
+        Assert.Equal("task-override", result.SelectionSource);
+    }
+
+    [Fact]
+    public void Gpt63AstraIsNeverAPolicyRecommendation()
+    {
+        foreach (var type in new[] { TaskTypes.Feature, TaskTypes.Bug })
+        {
+            foreach (var economy in new[] { false, true })
+            {
+                var task = Task($"gpt63-policy-{type}-{economy}", type, modelExplicit: false, thinkingExplicit: false);
+                var result = Service(economyMode: economy).Qualify(task, "Add a bounded settings panel.", Catalogue, []);
+                Assert.NotEqual(ModelIds.Gpt63Astra, result.RecommendedModel);
+                Assert.NotEqual(ModelIds.Gpt63Astra, result.SelectedModel);
+            }
+        }
     }
 
     [Fact]
