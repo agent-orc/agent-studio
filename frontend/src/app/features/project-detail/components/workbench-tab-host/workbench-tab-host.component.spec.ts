@@ -2,7 +2,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { WorkbenchDocument } from '../../../../models/project-docs.model';
-import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { WorkbenchTabHostComponent } from './workbench-tab-host.component';
 
 const DOCUMENT: WorkbenchDocument = {

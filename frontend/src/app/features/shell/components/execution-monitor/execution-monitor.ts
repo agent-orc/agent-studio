@@ -7,7 +7,7 @@ import { TaskState } from '../../../../models/task.model';
 import { laneName } from '../../../../models/lane-presentation';
 import { executionHostRoute } from '../../../../models/remedy-action.model';
 import { NowTickService } from '../../../../services/now-tick.service';
-import { withRouteSegment } from '../../../../services/url-hash.util';
+import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
 import { ExecutionWeeklyQuotaComponent } from '../execution-weekly-quota/execution-weekly-quota';
 import { pollExecutionEvidence, readExecutionEvidence } from '../../services/execution-evidence-poll';
 import { executionMachines, type ExecutionSnapshot, type QueueEvidence, type Machine } from './execution-monitor.model';

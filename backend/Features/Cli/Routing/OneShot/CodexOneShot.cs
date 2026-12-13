@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.CliHosting;
 
 namespace AgentStudio.Cli;
 
@@ -8,7 +9,9 @@ namespace AgentStudio.Cli;
 /// Stateless Codex equivalent of <see cref="ClaudeOneShot"/>. Pipeline steps
 /// use this adapter when their project override selects <c>cliType=codex</c>.
 /// Prompts are piped through stdin and the JSONL protocol is reduced to the
-/// final agent message plus the <c>turn.completed</c> usage frame.
+/// final agent message plus the <c>turn.completed</c> usage frame. Callers
+/// that set <see cref="CliOneShotRequest.OutputLineObserver"/> also receive
+/// each JSONL line while the process runs.
 /// </summary>
 public sealed class CodexOneShot : ICliOneShot
 {
@@ -62,8 +65,12 @@ public sealed class CodexOneShot : ICliOneShot
                 return Record(request, CliOneShotResult.SpawnFailure("Process.Start returned null", requestedAt, DateTime.UtcNow));
 
             capture?.Started();
-            var stdoutTask = capture is null ? process.StandardOutput.ReadToEndAsync(timeoutCts.Token)
-                : capture.ReadOutputAsync(process.StandardOutput, timeoutCts.Token);
+            var observer = request.OutputLineObserver;
+            var stdoutTask = capture is not null
+                ? capture.ReadOutputAsync(process.StandardOutput, timeoutCts.Token, onLine: observer)
+                : observer is not null
+                    ? ModelInvocationCapture.ReadLinesAsync(process.StandardOutput, observer, timeoutCts.Token)
+                    : process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
             var stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
             await process.StandardInput.WriteAsync(request.Prompt.AsMemory(), timeoutCts.Token).ConfigureAwait(false);
             await process.StandardInput.FlushAsync(timeoutCts.Token).ConfigureAwait(false);

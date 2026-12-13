@@ -4,7 +4,7 @@ import { TaskService } from '../../../services/task.service';
 import { ClientService } from '../../../services/client.service';
 import { TagRegistryStore } from '../../../services/tag-registry.store';
 import { projectIdentity } from '../../../services/project-identity.util';
-import { kvValueOf, routeSegmentOf, withKvSegment } from '../../../services/url-hash.util';
+import { kvValueOf, routeSegmentOf, withKvSegment } from '../../../core/navigation/url-hash.util';
 import { CardDeploymentService } from '../../deployments/services/card-deployment.service';
 
 export type EnvironmentCardFilter = 'all' | 'staging-only' | 'production' | 'not-production' | 'rolled-back';

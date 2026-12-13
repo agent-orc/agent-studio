@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { StudioTab } from '../studio-shell.types';
+import type { StudioTab } from './studio-tab';
 import {
   magazineHref,
   parseStudioRoute,

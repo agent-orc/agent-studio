@@ -359,6 +359,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
         Assert.Equal("exec", run.SpawnedArgv![0]);
         Assert.DoesNotContain(run.SpawnedArgv!, arg => arg.StartsWith("developer_instructions=", StringComparison.Ordinal));
         Assert.DoesNotContain("background_terminal_max_timeout=300000", run.SpawnedArgv!);
+        Assert.DoesNotContain("approval_policy=\"never\"", run.SpawnedArgv!);
         Assert.DoesNotContain("features.image_generation=false", run.SpawnedArgv!);
         Assert.DoesNotContain("web_search=\"disabled\"", run.SpawnedArgv!);
     }
@@ -387,11 +388,13 @@ public sealed class CarWorkerExecutionTests : IDisposable
         Assert.Contains("Do not use separate sleep, wait, or empty write_stdin calls", argv[1]);
         Assert.Equal("-c", argv[2]);
         Assert.Equal("background_terminal_max_timeout=300000", argv[3]);
+        Assert.Equal("-c", argv[4]);
+        Assert.Equal("approval_policy=\"never\"", argv[5]);
         var expectedOverrides = new List<string>();
         if (!image) expectedOverrides.AddRange(["-c", "features.image_generation=false"]);
         if (!web) expectedOverrides.AddRange(["-c", "web_search=\"disabled\""]);
-        Assert.Equal(expectedOverrides, argv.Skip(4).TakeWhile(arg => arg != "exec"));
-        Assert.Equal("exec", argv[4 + expectedOverrides.Count]);
+        Assert.Equal(expectedOverrides, argv.Skip(6).TakeWhile(arg => arg != "exec"));
+        Assert.Equal("exec", argv[6 + expectedOverrides.Count]);
         Assert.DoesNotContain(argv, arg => arg.StartsWith("model_instructions_file=", StringComparison.Ordinal));
     }
 

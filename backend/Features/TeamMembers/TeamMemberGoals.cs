@@ -93,7 +93,8 @@ public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards,
         List<string>? omitted = null)
     {
         var facts = allowed.SelectMany(project => (goals.List(project.Id)?.Items ?? [])
-            .Where(goal => !GoalService.IsProposalOnly(goal) && TeamMemberGroundsPolicy.PathAllowed(activation, goal.Path))
+            .Where(goal => !GoalService.IsProposalOnly(goal) && TeamMemberGroundsPolicy.PathAllowed(activation, goal.Path)
+                && TeamMemberGroundsPolicy.PathAllowed(activation, $"{GoalService.Folder}/{goal.Key}.json"))
             .Select(goal => new TeamMemberGoalGround(project.Id, project.DisplayName, goal.Key,
                 goal.Title, goal.Type, goal.State, goal.Owner, goal.Rank, goal.HardLimit, goal.TargetDate,
                 goal.Check, goal.Threshold, goal.Measure, goal.Health,

@@ -106,24 +106,25 @@ import { VerboseDebugHostComponent, type VerboseDebugContext } from './features/
 import {
   StudioShellComponent,
   ProjectHubUrlService,
-  StudioTabStateService,
-  StudioPanelStateService,
   ThemeService,
-  studioTabKey,
+  type ShellPanesVisible,
+  type StudioTabPager,
+  type StudioTabTriage,
+} from './features/studio-shell';
+import { StudioTabStateService } from './core/navigation/studio-tab-state.service';
+import { StudioPanelStateService } from './core/navigation/studio-panel-state.service';
+import { studioTabKey, type StudioTab } from './core/navigation/studio-tab';
+import {
   parseStudioRoute,
   navigateStudioRoute,
   replaceStudioRoute,
   replaceTaskViewRoute,
-  studioProjectSlug,
   studioRouteForTab,
-  taskTabProjectScope,
-  type ShellPanesVisible,
-  type StudioTab,
-  type StudioTabPager,
-  type StudioTabTriage,
   type TaskDetailRouteTab,
   type TaskInspectorRouteTab,
-} from './features/studio-shell';
+} from './core/navigation/studio-route';
+import { studioProjectSlug } from './core/navigation/studio-project-slug.util';
+import { taskTabProjectScope } from './core/navigation/task-tab-scope';
 import { ProjectOverlaysComponent, ProjectUrlPreviewTabComponent, WorkbenchTabHostComponent } from './features/project-detail/lazy';
 import { ProjectHubViewComponent, StudioDiffViewComponent, StudioActivityViewComponent, StudioTabActionsComponent, TaskDefaultsControlComponent } from './features/studio-shell/lazy';
 import { TaskService } from './services/task.service';

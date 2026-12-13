@@ -7,7 +7,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { StudioShellComponent } from './studio-shell.component';
 import type { RegistryProjectSummary, RegistryWorkspaceListItem, TaskInfo } from '../../models/task.model';
 import { TaskService } from '../../services/task.service';
-import { StudioTabStateService } from './services/studio-tab-state.service';
+import { StudioTabStateService } from '../../core/navigation/studio-tab-state.service';
 import { projectIdentity } from '../../services/project-identity.util';
 
 beforeEach(async () => {

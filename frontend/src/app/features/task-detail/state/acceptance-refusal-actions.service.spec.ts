@@ -9,7 +9,7 @@ import type { TaskDetail, TaskInfo } from '../../../models/task.model';
 import { TaskService } from '../../../services/task.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { AcceptanceReadinessStore } from '../../acceptance-readiness';
-import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../../../core/navigation/studio-tab-state.service';
 import { TaskSelectionService } from './task-selection.service';
 import { AcceptanceRefusalStore } from './acceptance-refusal.model';
 import { AcceptanceRefusalActions } from './acceptance-refusal-actions.service';

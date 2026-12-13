@@ -5934,10 +5934,14 @@ repository guardrails retain their authority.
 - Platform defaults ship as embedded resources under
   [backend/Policies/prompt-rules](../../../backend/Policies/prompt-rules). The
   backend validates its required default catalogue at startup.
-- Projects publish one UTF-8 Markdown file per block directly under
-  `.agent-studio/prompt-rules/` in their configured repository. This directory
-  is independent of `.agent-studio/project.yml`. Repository paths containing
-  symbolic links are excluded. The standalone v1 Task Server claim plane
+- Projects keep one UTF-8 Markdown file per block in the installation's
+  [Studio data repository](../contracts/studio-data-repository.md#goals-and-rules-for-agents),
+  at `workspaces/<workspace>/projects/<project>/rules/<id>.md` (AGT-4983).
+  Until a project's migration commit exists, the legacy files directly under
+  `.agent-studio/prompt-rules/` of its configured repository also apply for
+  ids the data repository does not hold; repository paths containing
+  symbolic links are excluded. A project without rule files of its own gets
+  the platform defaults alone. The standalone v1 Task Server claim plane
   does not invoke this backend enrichment step.
 - Platform ids are reserved. Platform rules are considered first in catalogue
   order, followed by project files in ordinal filename order. A heading
@@ -5967,7 +5971,7 @@ the default body, and its receipt has source `project` and reason
 `project-addition`. The [card-writing guide](../contracts/card-writing-guide.md)
 is the only such rule today.
 
-For example, `.agent-studio/prompt-rules/check-fixtures.md` could contain:
+For example, the project rule `rules/check-fixtures.md` could contain:
 
 ```markdown
 ---
@@ -5982,8 +5986,11 @@ For example, `.agent-studio/prompt-rules/check-fixtures.md` could contain:
 Check the fixture inventory before publishing a delivery.
 ```
 
-Update a project block through an ordinary project card. Keep its id and
-filename and bump its version with every content or selector change. Use a
+The Owner updates a project block with
+`PUT /api/projects/{projectName}/prompt-rules/{id}`, which commits it to the
+data repository under the Owner's name, or with a hand commit in the data
+repository. Keep its id and filename and bump its version with every content
+or selector change. Use a
 patch for clarifications, a minor for compatible additions, and a major for
 changes to required workflow or applicability. The same convention applies to
 shipped defaults. Adding a platform default also registers its id in the
@@ -5992,7 +5999,9 @@ required catalogue.
 The Task tab shows the latest `enrichment-report.json`. Its `ruleBlocks`
 entries carry the id, version, source (`platform-default` or `project`),
 source path, SHA-256 of the file bytes, decision (`included` or `skipped`) and
-reason. For an invalid file, metadata or its digest can be unavailable.
+reason. A project rule read from the data repository also carries
+`fileVersion`, its data-repository file version, which the run's version set
+records. For an invalid file, metadata or its digest can be unavailable.
 `ruleWarnings` carries a code, source path and message. A pre-step execution
 links to its own report in `intake/enrichment-reports/` so prior runs retain
 their recorded versions in pipeline history. Older reports load with empty

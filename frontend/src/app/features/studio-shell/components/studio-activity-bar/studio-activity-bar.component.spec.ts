@@ -6,7 +6,7 @@ import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { StudioActivityBarComponent, StudioActivityBarItem } from './studio-activity-bar.component';
 import { resolveActiveActivityKey } from './studio-activity-bar.active-key';
-import { StudioPanelStateService } from '../../services/studio-panel-state.service';
+import { StudioPanelStateService } from '../../../../core/navigation/studio-panel-state.service';
 
 const ITEMS: readonly StudioActivityBarItem[] = [
   { key: 'explorer', icon: 'folder', label: 'Explorer' },

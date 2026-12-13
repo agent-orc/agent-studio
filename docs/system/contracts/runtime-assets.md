@@ -192,7 +192,9 @@ legacy wire payload.
 
 The [prompt enrichment step](../domains/pipeline.md#mandatory-prompt-rules)
 loads platform defaults from the installed backend assembly and project blocks
-from the configured project repository. The backend validates every required
+from the installation's [Studio data repository](studio-data-repository.md#goals-and-rules-for-agents).
+Until a project's migration commit exists, it also reads the legacy blocks in
+`.agent-studio/prompt-rules/` of the configured project repository. The backend validates every required
 default before accepting work. A project rule read or validation failure is
 scoped to that file and appears as a typed warning in the enrichment report.
 The project file `card-writing-guide.md` is an addition to the platform

@@ -223,7 +223,7 @@ AgentStudio.GitHubApp.GitHubAppHostCredentialReadiness | Singleton | AgentStudio
 AgentStudio.GitHubApp.GitHubAppHostKeys | Singleton | factory -> AgentStudio.GitHubApp.GitHubAppHostKeys
 AgentStudio.GitHubApp.GitHubOperationReceiptStore | Singleton | factory -> AgentStudio.GitHubApp.GitHubOperationReceiptStore
 AgentStudio.GitHubApp.ICredentialLifecycleNotifier | Singleton | AgentStudio.GitHubApp.CredentialLifecycleNotifier
-AgentStudio.Goals.GoalService | Singleton | AgentStudio.Goals.GoalService
+AgentStudio.Goals.GoalService | Singleton | factory -> AgentStudio.Goals.GoalService
 AgentStudio.Host.GitStateHubBroadcaster | Singleton | AgentStudio.Host.GitStateHubBroadcaster
 AgentStudio.Host.OrchestratorContextHubBroadcaster | Singleton | AgentStudio.Host.OrchestratorContextHubBroadcaster
 AgentStudio.Host.StructureHubBroadcaster | Singleton | AgentStudio.Host.StructureHubBroadcaster
@@ -563,6 +563,7 @@ AgentStudio.Runner.OrchestrationRolloutStore | Singleton | AgentStudio.Runner.Or
 AgentStudio.Runner.OrchestratorChat | Singleton | AgentStudio.Runner.OrchestratorChat
 AgentStudio.Runner.OrchestratorChatLog | Singleton | AgentStudio.Runner.OrchestratorChatLog
 AgentStudio.Runner.OrchestratorChatService | Singleton | AgentStudio.Runner.OrchestratorChatService
+AgentStudio.Runner.OrchestratorChatTurnService | Singleton | AgentStudio.Runner.OrchestratorChatTurnService
 AgentStudio.Runner.OrchestratorDecisionStore | Singleton | AgentStudio.Runner.OrchestratorDecisionStore
 AgentStudio.Runner.OrchestratorLog | Singleton | AgentStudio.Runner.OrchestratorLog
 AgentStudio.Runner.OrchestratorRunner | Singleton | factory -> AgentStudio.Runner.OrchestratorRunner
@@ -664,12 +665,16 @@ AgentStudio.Security.WorkloadProbeExchange | Singleton | AgentStudio.Security.Wo
 AgentStudio.SecurityReview.SecurityReviewService | Singleton | AgentStudio.SecurityReview.SecurityReviewService
 AgentStudio.Shared.AppendOnlyLogCache | Singleton | AgentStudio.Shared.AppendOnlyLogCache
 AgentStudio.Shared.ITaskScanner | Singleton | factory -> AgentStudio.Shared.ITaskScanner
+AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.StudioData.GoalDataValidator
+AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.StudioData.RuleDataValidator
+AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.StudioData.GoalsAndRulesMigrationValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamMemberNamingSettingsValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamMemberNotesDataValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamMemberNotesMigrationValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamDefinitionValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamTemplateValidator
 AgentStudio.StudioData.StudioDataRepository | Singleton | AgentStudio.StudioData.StudioDataRepository
+AgentStudio.StudioData.StudioProjectData | Singleton | factory -> AgentStudio.StudioData.StudioProjectData
 AgentStudio.Supervisor.ProjectObservationService | Singleton | AgentStudio.Supervisor.ProjectObservationService
 AgentStudio.Supervisor.SupervisorInterventionService | Singleton | AgentStudio.Supervisor.SupervisorInterventionService
 AgentStudio.Tags.AreaGlossaryService | Singleton | AgentStudio.Tags.AreaGlossaryService

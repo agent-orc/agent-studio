@@ -5,8 +5,8 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ProjectHubViewComponent } from './project-hub-view.component';
-import { StudioTabStateService } from '../../services/studio-tab-state.service';
-import { studioTabKey } from '../../studio-shell.types';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
+import { studioTabKey } from '../../../../core/navigation/studio-tab';
 
 /**
  * Cycle 11c smoke. Compiles + instantiates the standalone component.

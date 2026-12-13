@@ -19,7 +19,7 @@ import uuid
 import zipfile
 
 
-CODEX_CLI_VERSION = "0.172.0"
+CODEX_CLI_VERSION = "0.177.4"
 CLAUDE_CLI_VERSION = "2.1.332"
 SERVER_OWNER = "STUDIO_NETWORKED_SWITCH_OWNER"
 IMAGE_REVISION = '{{index .Config.Labels "org.opencontainers.image.revision"}}'

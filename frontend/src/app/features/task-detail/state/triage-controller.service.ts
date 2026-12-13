@@ -14,7 +14,7 @@ import { LanePagerService, LANE_LABELS } from './lane-pager.service';
 import { AcceptanceRefusalStore, acceptanceRefusalOverridable, acceptanceRefusalSentence, contentRefusalOverrideAllowed, serverAcceptanceRefusal } from './acceptance-refusal.model';
 import { AcceptanceRefusalActions } from './acceptance-refusal-actions.service';
 import { AcceptanceReadinessStore } from '../../acceptance-readiness';
-import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../../../core/navigation/studio-tab-state.service';
 import {
   archiveIntegrationVerdict,
   deliveryClaimVerdict,
