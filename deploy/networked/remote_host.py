@@ -1151,10 +1151,10 @@ def advance_worker_roll(host, rollout, old, candidate, path, owner, expected, im
 
     return result()
 
-# Catalog generations a deploy keeps: its own and the one before. Readers of the
-# previous deploy are drained before the switch but can still hold unresolved work.
-CATALOG_GENERATIONS = 2
+# AGT-5032: retention follows live readers and rollback evidence, not a fixed number
+# of deploy generations. Deploy 77 evicted a generation that older review workers still read.
 CATALOG_ENTRY_POINTS = {"studio": "OrchestratorApi.dll", "gate": "OrchestratorApi.dll", "runner": "agent-host.dll"}
+CATALOG_READER_ROLES = ("studio", "task-server", "runner", "gate")
 # RuntimeAssetPublication refuses to extract archives beyond these limits.
 CATALOG_MAX_ENTRIES = 20000
 CATALOG_MAX_BYTES = 2 * 1024 * 1024 * 1024
@@ -1253,34 +1253,155 @@ def studio_identity(files, image_revision):
     return manifest.get("tag"), published or manifest.get("commit"), manifest.get("integrity")
 
 
-def merge_catalog(existing, history, owner, records):
-    """Adds this deploy's records and prunes the records of deploy generations that fell out of retention.
+def known_reader(reader):
+    """A reader publication can resolve: RuntimeAssetPublication.HasReleaseIdentity."""
+    release, revision = reader.get("release"), reader.get("revision")
+    return isinstance(release, str) and bool(release.strip()) \
+        and isinstance(revision, str) and re.fullmatch(r"[0-9a-fA-F]{7,64}", revision) is not None
 
-    Records no deploy generation lists, such as rows an operator added by hand, stay.
+
+def reader_matches(record, reader):
+    """The catalog rows publication resolves for a reader: RuntimeAssetPublication.Matches."""
+    revision = record.get("revision")
+    return record.get("role") == reader.get("role") and record.get("release") == reader.get("release") \
+        and isinstance(revision, str) and re.fullmatch(r"[0-9a-fA-F]{40,64}", revision) is not None \
+        and revision.lower().startswith(reader["revision"].lower()) \
+        and (reader.get("integrity") is None or record.get("integrity") == reader["integrity"])
+
+
+def archive_resolves(root, record, checked):
+    """True when the record's archive exists below the catalog and has the recorded SHA-256."""
+    name, sha256 = record.get("archive"), record.get("sha256")
+    if not isinstance(name, str) or not name or Path(name).name != name \
+            or not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
+        return False
+    if name not in checked:
+        path = root / name
+        checked[name] = digest(path) if path.is_file() else None
+    return checked[name] == sha256.lower()
+
+
+def add_generation(history, owner, metadata, records):
+    """Adds records to this deploy's generation. A retry or a later write of the same deploy adds nothing twice."""
+    generations = [dict(item, records=list(item["records"])) for item in history]
+    own = next((item for item in generations if item.get("owner") == owner), None)
+    if own is None:
+        own = {"owner": owner, "records": []}
+        generations.append(own)
+    own.update(metadata)
+    for record in records:
+        if catalog_key(record) not in own["records"]:
+            own["records"].append(catalog_key(record))
+    return generations
+
+
+def plan_retention(root, catalog, generations, owner, retention):
+    """Decides which deploy generations a checked retirement may prune (AGT-5032).
+
+    A generation stays while it is the candidate, the intended rollback, or holds a
+    record a live reader resolves to. Anything uncertain (an unknown reader, a reader
+    without exactly one record, a rollback without its generation, or a needed archive
+    whose bytes do not resolve) holds retirement, so nothing is pruned.
     """
-    added = {json.dumps(catalog_key(record)) for record in records}
-    generations = [item for item in history if item.get("owner") != owner]
-    generations.append({"owner": owner, "records": [catalog_key(record) for record in records]})
-    kept = generations[-CATALOG_GENERATIONS:]
-    retained = {json.dumps(key) for item in kept for key in item["records"]}
-    dropped = {json.dumps(key) for item in generations[:-CATALOG_GENERATIONS] for key in item["records"]} - retained
-    catalog, pruned = [], []
-    for record in existing:
-        key = json.dumps(catalog_key(record))
-        if key in added:
-            continue
-        (pruned if key in dropped else catalog).append(record)
-    catalog.extend(records)
-    return catalog, kept, pruned
+    def name(item):
+        return json.dumps(item)
+
+    held, observed, live = [], [], set()
+    for reader in retention["cohort"]:
+        entry = {key: reader.get(key) for key in ("role", "instance", "release", "revision", "integrity", "source")}
+        matches = [record for record in catalog if reader_matches(record, reader)] if known_reader(reader) else []
+        live.update(name(catalog_key(record)) for record in matches)
+        if not known_reader(reader):
+            held.append(f"{reader['role']} reader {reader['instance']} reports no release identity")
+        elif len(matches) != 1:
+            held.append(f"{reader['role']} {reader['release']} ({reader['revision']}) of {reader['instance']} "
+                        f"matches {len(matches)} catalog records")
+        observed.append({**entry, "archive": matches[0]["archive"] if len(matches) == 1 else None,
+                         "resolved": len(matches) == 1})
+    target = retention.get("rollback") or {}
+    earlier = [item for item in generations if item.get("owner") != owner]
+    exact = [item for item in earlier if target.get("commit") and item.get("commit") == target["commit"]
+             and item.get("apiDigest") == target.get("apiDigest")]
+    rollback = exact[-1] if exact else None
+    if rollback is None and earlier and "commit" not in earlier[-1]:
+        # Generations written before AGT-5032 carry no release identity: the newest one is the rollback.
+        rollback = earlier[-1]
+    if rollback is None and earlier:
+        held.append(f"the rollback release {target.get('commit')} has no catalog generation")
+    reasons = {}
+    for item in generations:
+        keys = {name(key) for key in item["records"]}
+        if item.get("owner") == owner:
+            reasons[item["owner"]] = "candidate"
+        elif item is rollback:
+            reasons[item["owner"]] = "rollback"
+        elif keys & live:
+            reasons[item["owner"]] = "live"
+    needed = live | {name(key) for item in generations if item["owner"] in reasons
+                     and reasons[item["owner"]] in ("candidate", "rollback") for key in item["records"]}
+    present = {name(catalog_key(record)) for record in catalog}
+    checked = {}
+    for record in catalog:
+        if name(catalog_key(record)) in needed and not archive_resolves(root, record, checked):
+            held.append(f"the archive {record.get('archive')} of {record.get('role')} {record.get('release')} "
+                        "does not resolve")
+    if rollback is not None:
+        missing = [key for key in rollback["records"] if name(key) not in present]
+        if missing:
+            held.append(f"the rollback generation lacks {len(missing)} catalog record(s)")
+    retired = [] if held else [item for item in generations if item["owner"] not in reasons]
+    kept = {name(key) for item in generations if item["owner"] in reasons for key in item["records"]}
+    prunable = {name(key) for item in retired for key in item["records"]} - kept - live
+    report = {
+        "status": "held" if held else "applied", "held": held, "observedReaders": observed,
+        "rollback": None if rollback is None else {
+            "owner": rollback["owner"], "commit": rollback.get("commit"), "apiDigest": rollback.get("apiDigest"),
+            "artifacts": [{"role": record["role"], "release": record["release"], "archive": record.get("archive")}
+                          for record in catalog if catalog_key(record) in rollback["records"]]},
+        "retained": [{"owner": item["owner"], "commit": item.get("commit"), "reason": reasons[item["owner"]]}
+                     for item in generations if item["owner"] in reasons],
+        "retired": [{"owner": item["owner"], "commit": item.get("commit")} for item in retired],
+    }
+    return prunable, {item["owner"] for item in retired}, report
+
+
+def candidate_blockers(cohort, studio, commit):
+    """Readers of this candidate that publication could not resolve. They keep its admission closed."""
+    blockers = []
+    studios = [reader for reader in cohort if reader.get("role") == "studio"]
+    if not studios or not all(known_reader(reader) and reader_matches(studio, reader) for reader in studios):
+        blockers.append("the reader cohort does not come from this installation's candidate Studio "
+                        f"{studio['release']} ({studio['revision']})")
+    for reader in cohort:
+        if reader.get("role") in ("runner", "gate") and known_reader(reader) \
+                and commit.startswith(reader["revision"].lower()) and not reader["resolved"]:
+            blockers.append(f"candidate {reader['role']} {reader['release']} of {reader['instance']} has no catalog record")
+    return blockers
 
 
 def runtime_catalog(host, config, spec, archives):
-    """Writes one catalog record and archive per reader release the deploy installed (AGT-4758)."""
+    """Writes the catalog records and archives of the reader releases a deploy installed (AGT-4758).
+
+    With a `retention` object it also retires generations no live reader, rollback
+    or candidate needs and prunes their records and archives (AGT-5032).
+    """
     owner, commit, image = spec["owner"], spec["commit"], spec["apiImage"]
     if not re.fullmatch(r"[0-9a-f]{32}", owner) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         fail("runtime compatibility catalog needs the deploy owner and exact commit")
     if not re.fullmatch(re.escape(config["images"]["api"]) + r"@sha256:[0-9a-f]{64}", image):
         fail("runtime compatibility catalog needs the pinned candidate API image")
+    installation = spec.get("installation")
+    if installation is not None and (not isinstance(installation, str) or not installation):
+        fail("runtime compatibility catalog needs a named installation")
+    retention = spec.get("retention")
+    if retention is not None:
+        cohort = retention.get("cohort") if isinstance(retention, dict) else None
+        if installation is None or not isinstance(cohort, list) or not all(
+                isinstance(reader, dict) and reader.get("role") in CATALOG_READER_ROLES
+                and isinstance(reader.get("instance"), str) and type(reader.get("resolved")) is bool
+                and all(reader.get(key) is None or isinstance(reader[key], str)
+                        for key in ("release", "revision", "integrity")) for reader in cohort):
+            fail("runtime compatibility retention needs the installation and the observed reader cohort")
     data = Path(env_read(host["envFile"]).get("STUDIO_DATA_DIR", ""))
     if not data.is_absolute():
         fail("runtime compatibility catalog needs an absolute STUDIO_DATA_DIR")
@@ -1307,8 +1428,12 @@ def runtime_catalog(host, config, spec, archives):
             fail("runtime compatibility catalog is unreadable; rebuild it by hand before deploying")
         if not isinstance(existing, list) or not isinstance(history, list) \
                 or not all(isinstance(record, dict) for record in existing) \
-                or not all(isinstance(item, dict) and isinstance(item.get("records"), list) for item in history):
+                or not all(isinstance(item, dict) and isinstance(item.get("owner"), str)
+                           and isinstance(item.get("records"), list) for item in history):
             fail("runtime compatibility catalog is unreadable; rebuild it by hand before deploying")
+        foreign = {item["installation"] for item in history if item.get("installation") not in (None, installation)}
+        if installation is not None and foreign:
+            fail(f"runtime compatibility catalog belongs to installation {sorted(foreign)[0]}, not {installation}")
 
         records = []
         with tempfile.TemporaryDirectory(prefix="networked-catalog-") as scratch:
@@ -1332,20 +1457,45 @@ def runtime_catalog(host, config, spec, archives):
                 or not isinstance(studio["revision"], str) \
                 or not re.fullmatch(r"[0-9a-fA-F]{40,64}", studio["revision"]):
             fail("runtime compatibility catalog cannot write a studio record: its release or full revision is unknown")
-        unique = {json.dumps(catalog_key(record)): record for record in records}
-        catalog, kept, pruned = merge_catalog(existing, history, owner, list(unique.values()))
+        unique = list({json.dumps(catalog_key(record)): record for record in records}.values())
+        added = {json.dumps(catalog_key(record)) for record in unique}
+        # Candidate records are additive: a same-identity row is replaced, nothing else changes here.
+        catalog = [record for record in existing if json.dumps(catalog_key(record)) not in added] + unique
+        metadata = {"commit": commit, "apiDigest": image.rsplit("@sha256:", 1)[1]}
+        if installation is not None:
+            metadata["installation"] = installation
+        generations = add_generation(history, owner, metadata, unique)
+        checked = {}
+        if not all(archive_resolves(root, record, checked) for record in unique):
+            fail("runtime compatibility catalog cannot verify the candidate archives it wrote")
+        report, blockers, prunable, retired = None, [], set(), set()
+        if retention is not None:
+            cohort = [dict(reader, resolved=known_reader(reader) and sum(
+                reader_matches(record, reader) for record in catalog) == 1) for reader in retention["cohort"]]
+            blockers = candidate_blockers(cohort, studio, commit)
+            prunable, retired, report = plan_retention(root, catalog, generations, owner,
+                                                       {**retention, "cohort": cohort})
+            if blockers:
+                report.update(status="held", held=report["held"] + blockers, retired=[])
+                prunable, retired = set(), set()
+        pruned = [record for record in catalog if json.dumps(catalog_key(record)) in prunable]
+        catalog = [record for record in catalog if json.dumps(catalog_key(record)) not in prunable]
         # The catalog never names a missing archive: archives first, then the catalog,
-        # then retention, and only then removal of archives no record names.
+        # then the generations, and only after a checked retirement removal of archives no record names.
         write_catalog_file(catalog_path, catalog)
-        write_catalog_file(history_path, kept)
-        referenced = {record.get("archive") for record in catalog}
+        write_catalog_file(history_path, [item for item in generations if item["owner"] not in retired])
         removed = []
-        for path in root.iterdir():
-            if re.fullmatch(r"[0-9a-f]{64}\.zip", path.name) and path.name not in referenced:
-                path.unlink()
-                removed.append(path.name)
-    return {"records": list(unique.values()), "pruned": pruned, "removedArchives": sorted(removed),
-            "catalogSha256": digest(catalog_path)}
+        if report is not None and report["status"] == "applied":
+            referenced = {record.get("archive") for record in catalog}
+            for path in root.iterdir():
+                if re.fullmatch(r"[0-9a-f]{64}\.zip", path.name) and path.name not in referenced:
+                    path.unlink()
+                    removed.append(path.name)
+        if blockers:
+            fail("runtime compatibility catalog wrote the candidate records and pruned nothing, but admission "
+                 "stays closed: " + "; ".join(blockers))
+    return {"records": unique, "pruned": pruned, "removedArchives": sorted(removed),
+            "catalogSha256": digest(catalog_path), "retention": report}
 
 
 def main(request):
