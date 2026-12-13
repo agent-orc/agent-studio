@@ -1100,8 +1100,14 @@ public sealed class AccessSecurityMiddleware
             return;
         }
         // A team member's T1 request runs under its standing grant (SM-4); an operator
-        // token or session at level free needs none (AGT-4747).
-        if (breakGlass is null && !levelGated && operation is { Tier: OperatorTier.T1 })
+        // token or session at level free needs none (AGT-4747). AGT-5016: neither does
+        // a team member's plain archive at level free; the move handler applies the
+        // archive reason and delivery rules of OperatorArchivePolicy.
+        if (breakGlass is null && !levelGated && operation is { Id: OperatorOperationIds.CardArchive }
+            && AgentStudio.Tasks.OperatorArchivePolicy.AdmitsTeamMemberArchive(account, operation.Id,
+                _store.OperatorConfirmationLevel(operation.Id)))
+            context.Items[OperatorPolicyItem] = OperatorPolicyDecision.AdmitFree(operation);
+        else if (breakGlass is null && !levelGated && operation is { Tier: OperatorTier.T1 })
         {
             var granted = _store.AdmitOperatorGrant(account.AccountId, operation,
                 OperatorRequestClassifier.GrantTarget(operation, target, key => key == "project"
