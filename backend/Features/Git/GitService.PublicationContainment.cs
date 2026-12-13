@@ -32,7 +32,7 @@ public partial class GitService
         internal readonly OrderedDictionary<string, PublicationAnswer> Answers = new(StringComparer.OrdinalIgnoreCase);
         private string? _tree;
 
-        internal string? ReadTree(string root) => _tree ??= ReadPublicationTree(root, Tip);
+        internal string? ReadTree(Func<string, string?> read) => _tree ??= read(Tip);
         internal void KeepTreeFrom(PublicationTip previous) => _tree = previous._tree;
     }
 
@@ -115,7 +115,7 @@ public partial class GitService
             if (answer.ExpiresAt <= now) answer = default;
             var ancestry = answer.Ancestor ?? TryIsAncestor(root, delivery, tip);
             var content = exactCommit ? answer.Content
-                : ancestry == true ? true : TryMergeDeliveryTree(root, delivery, tip, () => state.ReadTree(root));
+                : ancestry == true ? true : TryMergeDeliveryTree(root, delivery, tip, () => state.ReadTree(t => ReadPublicationTree(root, t)));
 
             GitProcessBudget.Token.ThrowIfCancellationRequested();
             if (ancestry.HasValue || content.HasValue)
@@ -196,7 +196,7 @@ public partial class GitService
             current.Answers.Add(delivery, new(ancestry, content, expiry));
         }
 
-        var tree = new Lazy<string?>(() => current.ReadTree(root));
+        var tree = new Lazy<string?>(() => current.ReadTree(t => ReadPublicationTree(root, t)));
         foreach (var batch in merges.Chunk(GitFactCommands.BatchSize))
         {
             GitProcessBudget.Token.ThrowIfCancellationRequested();
@@ -224,7 +224,7 @@ public partial class GitService
         return current;
     }
 
-    private static HashSet<string>? ReadPublicationReachable(string root, string tip)
+    private HashSet<string>? ReadPublicationReachable(string root, string tip)
     {
         var (output, _, code) = RunGitArgs(root, "rev-list", tip, RevisionsOnly);
         return code == 0 ? new HashSet<string>(
@@ -232,7 +232,7 @@ public partial class GitService
             StringComparer.OrdinalIgnoreCase) : null;
     }
 
-    private static Dictionary<string, string> ReadPublicationCommits(string root, string[] deliveries)
+    private Dictionary<string, string> ReadPublicationCommits(string root, string[] deliveries)
     {
         var commits = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var batch in deliveries.Chunk(GitFactCommands.BatchSize))
@@ -253,7 +253,7 @@ public partial class GitService
         return commits;
     }
 
-    private static bool?[]? ReadPublicationMerges(string root, string tip, string[] deliveries, Func<string?> readTree)
+    private bool?[]? ReadPublicationMerges(string root, string tip, string[] deliveries, Func<string?> readTree)
     {
         var stdin = string.Join('\n', deliveries.Select(delivery => $"{tip} {delivery}")) + "\n";
         var (output, _, code) = RunGitArgs(root, ["merge-tree", "--write-tree", "--stdin", "-z", "--no-messages"], stdin);

@@ -742,8 +742,14 @@ public partial class GitService : IApiBudgetedCache
     private readonly ProjectSettingsService? _projectSettings;
     private readonly GitRefLockJanitor? _lockJanitor;
     private readonly StudioCommitIdentity _studioCommitIdentity;
+    private readonly GitCommandRunner _commands;
+
+    /// <summary>
+    /// Runs one attempt of an integration fetch. The catch-up retry, ref-lock
+    /// retry and remote gate stay in <see cref="FetchWithCatchUpBudget"/>; this
+    /// delegate only replaces the attempt and defaults to the command runner.
+    /// </summary>
     internal Func<ProcessStartInfo, TimeSpan, CancellationToken, GitProcessResult> IntegrationFetchForTesting { get; set; }
-        = (start, timeout, ct) => GitProcessBoundary.Run(start, stdin: null, timeout, ct);
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> IntegrationRemoteGates = new(
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _checkoutLagStates = new(StringComparer.OrdinalIgnoreCase);
@@ -761,7 +767,33 @@ public partial class GitService : IApiBudgetedCache
         GitRefLockJanitor? lockJanitor = null,
         CliOneShotRegistry? oneShotRegistry = null, AgentStudio.Dispatch.DispatchStore? dispatchStore = null,
         RuntimeAssetPublication? runtimeAssetPublication = null)
+        : this(GitProcessBoundaryTransport.Instance, logger, scanner, config, prompts, usage, registry,
+            commitCandidateScanners, projectSettings, lockJanitor, oneShotRegistry, dispatchStore,
+            runtimeAssetPublication)
     {
+    }
+
+    /// <summary>
+    /// Builds the service on an explicit Git command transport. Tests pass a
+    /// scripted transport (GitServiceTestBuilder); production uses
+    /// <see cref="GitProcessBoundaryTransport"/>.
+    /// </summary>
+    internal GitService(
+        IGitCommandTransport commandTransport,
+        ILogger<GitService> logger,
+        TaskScannerService scanner,
+        IConfiguration config,
+        RuntimePromptService? prompts = null,
+        AdHocUsageRecorder? usage = null,
+        ProjectRegistry? registry = null,
+        IEnumerable<ICommitCandidateScanner>? commitCandidateScanners = null,
+        ProjectSettingsService? projectSettings = null,
+        GitRefLockJanitor? lockJanitor = null,
+        CliOneShotRegistry? oneShotRegistry = null, AgentStudio.Dispatch.DispatchStore? dispatchStore = null,
+        RuntimeAssetPublication? runtimeAssetPublication = null)
+    {
+        _commands = new GitCommandRunner(config, commandTransport);
+        IntegrationFetchForTesting = (start, timeout, ct) => _commands.Run(start, stdin: null, timeout, ct);
         _logger = logger;
         _scanner = scanner;
         _config = config;
@@ -1428,7 +1460,7 @@ public partial class GitService : IApiBudgetedCache
         return null;
     }
 
-    private static string PreviewRepositoryName(string repoRoot)
+    private string PreviewRepositoryName(string repoRoot)
     {
         var (originOut, _, originCode) = RunGitArgs(repoRoot, "config", "--get", "remote.origin.url");
         var source = originCode == 0 && !string.IsNullOrWhiteSpace(originOut)
@@ -2584,7 +2616,7 @@ public partial class GitService : IApiBudgetedCache
     /// processes per call (AGT-3567). As there, a status read that fails is a
     /// repository with no listed files.
     /// </summary>
-    private static (bool IsRepo, IReadOnlyList<string> Paths) ReadChangedPathsAtRoot(string repoRoot)
+    private (bool IsRepo, IReadOnlyList<string> Paths) ReadChangedPathsAtRoot(string repoRoot)
     {
         if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return (false, []);
         var root = ResolveGitToplevel(repoRoot);
@@ -5945,13 +5977,13 @@ public partial class GitService : IApiBudgetedCache
         return TryMergeDeliveryTree(repoRoot, deliverySha, publishedTip, () => ReadPublicationTree(repoRoot, publishedTip));
     }
 
-    private static string? ReadPublicationTree(string root, string tip)
+    private string? ReadPublicationTree(string root, string tip)
     {
         var (tree, _, code) = RunGitArgs(root, "rev-parse", $"{tip}^{{tree}}");
         return code == 0 ? tree.Trim() : null;
     }
 
-    private static bool? TryMergeDeliveryTree(string root, string delivery, string tip, Func<string?> readTree)
+    private bool? TryMergeDeliveryTree(string root, string delivery, string tip, Func<string?> readTree)
     {
         // git cherry omits merge commits, including changes made while resolving
         // conflicts. A clean virtual merge contains the delivery's full tree.
@@ -6137,7 +6169,7 @@ public partial class GitService : IApiBudgetedCache
     /// of the same repository, so the Studio-owned integration worktree works on
     /// a detached HEAD instead (see <see cref="EnterIntegrationHead"/>).
     /// </summary>
-    private static bool IsLinkedWorktree(string root)
+    private bool IsLinkedWorktree(string root)
     {
         // The repository files answer it for a work tree root; otherwise one
         // process answers both, one line each (AGT-3567: the merge path asks
@@ -6149,7 +6181,7 @@ public partial class GitService : IApiBudgetedCache
         return lines.Length == 2 && !string.Equals(lines[0], lines[1], StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsIntegrationHeadAttached(string root, string integrationBranch)
+    private bool IsIntegrationHeadAttached(string root, string integrationBranch)
     {
         switch (GitRefFiles.TryReadAbbreviatedHead(root, out var fromFiles))
         {
@@ -8098,7 +8130,7 @@ public partial class GitService : IApiBudgetedCache
         return tips;
     }
 
-    private static (string Out, string Err, int Code) ReadMergedRefs(
+    private (string Out, string Err, int Code) ReadMergedRefs(
         string repoRoot, string commit, string format, params string[] patterns)
         => RunGitArgs(repoRoot, ["for-each-ref", $"--merged={commit}", $"--format={format}", .. patterns]);
 
@@ -8306,37 +8338,24 @@ public partial class GitService : IApiBudgetedCache
         return new GitWorktreeResult(false, worktreePath, result.Err.Trim());
     }
 
-    private (string Out, string Err, int Code) RollbackGitArgs(string worktreePath, params string[] args)
+    /// <summary>
+    /// Runs a rollback command (<c>reset</c>, <c>clean</c>) with the default
+    /// budget and, after a timeout, exactly once more with
+    /// <see cref="GitCommandRunner.RollbackRetryTimeout"/>. A rollback is not
+    /// cancellable: it restores a checkout its caller already changed.
+    /// </summary>
+    internal (string Out, string Err, int Code) RollbackGitArgs(string worktreePath, params string[] args)
     {
-        var psi = new ProcessStartInfo
+        var psi = GitCommandRunner.CreateStartInfo(worktreePath, args);
+        var result = _commands.Run(psi, stdin: null, GitCommandRunner.DefaultTimeout, CancellationToken.None);
+        if (result.FailureKind == GitProcessFailureKind.TimedOut)
         {
-            FileName = "git",
-            WorkingDirectory = worktreePath,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        foreach (var arg in args) psi.ArgumentList.Add(arg);
-        var result = RunRollbackGitWithRetry(
-            psi,
-            (start, timeout) => GitProcessBoundary.Run(start, timeout: timeout),
-            () =>
             _logger.LogWarning(
                 "Integration rollback git {Operation} timed out at {Path}; retrying once with a 120-second budget",
-                args[0], worktreePath));
+                args[0], worktreePath);
+            result = _commands.Run(psi, stdin: null, GitCommandRunner.RollbackRetryTimeout, CancellationToken.None);
+        }
         return (result.StandardOutput, result.StandardError, result.ExitCode);
-    }
-
-    internal static GitProcessResult RunRollbackGitWithRetry(
-        ProcessStartInfo startInfo,
-        Func<ProcessStartInfo, TimeSpan, GitProcessResult> run,
-        Action onTimeout)
-    {
-        var result = run(startInfo, GitNetworkProcessRunner.DefaultTimeout);
-        if (result.FailureKind != GitProcessFailureKind.TimedOut) return result;
-        onTimeout();
-        return run(startInfo, TimeSpan.FromSeconds(120));
     }
 
     /// <summary>
@@ -8946,7 +8965,7 @@ public partial class GitService : IApiBudgetedCache
     public bool HasOriginRemote(string repoRoot)
         => !string.IsNullOrWhiteSpace(repoRoot) && Directory.Exists(repoRoot) && HasRemote(repoRoot, "origin");
 
-    private static bool HasRemote(string repoRoot, string remote)
+    private bool HasRemote(string repoRoot, string remote)
     {
         if (GitRefFiles.DefinesRemote(repoRoot, remote) == true) return true;
         var (remotesOut, _, remotesCode) = RunGitArgs(repoRoot, "remote");
@@ -9910,14 +9929,16 @@ public partial class GitService : IApiBudgetedCache
     /// inside a git repository.
     /// </summary>
     /// <summary>The git toplevel of <paramref name="path"/>, or null when it is not a repository.</summary>
-    internal static string? ResolveToplevelOrNull(string path) => ResolveGitToplevel(path);
+    internal static string? ResolveToplevelOrNull(string path) => ResolveGitToplevel(path, GitCommandRunner.Default);
 
-    private static string? ResolveGitToplevel(string path)
+    private string? ResolveGitToplevel(string path) => ResolveGitToplevel(path, _commands);
+
+    private static string? ResolveGitToplevel(string path, GitCommandRunner commands)
     {
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return null;
         if (_toplevelCache.TryGetValue(path, out var cachedRoot)) return cachedRoot;
         if (GitRefFiles.WorkTreeRoot(path) is { } root) return _toplevelCache[path] = root;
-        var (output, _, code) = RunGit(path, "rev-parse --show-toplevel");
+        var (output, _, code) = commands.RunGit(path, "rev-parse --show-toplevel");
         if (code != 0) return null;
         var toplevel = output.Trim();
         if (string.IsNullOrEmpty(toplevel)) return null;
@@ -9933,102 +9954,51 @@ public partial class GitService : IApiBudgetedCache
         return null;
     }
 
-    private static (string Out, string Err, int Code) RunGit(string cwd, string args, string? stdin = null)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = "git",
-            Arguments = args,
-            WorkingDirectory = cwd,
-            RedirectStandardInput = stdin != null,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-
-        return RunGitProcess(psi, stdin);
-    }
+    // Process start, read-only environment, timeouts and cancellation are
+    // owned by GitCommandRunner (AGT-4853 slice git-command). These members
+    // keep the call sites of the facade unchanged.
+    private (string Out, string Err, int Code) RunGit(string cwd, string args, string? stdin = null)
+        => _commands.RunGit(cwd, args, stdin);
 
     /// <summary>
     /// Like <see cref="RunGit"/> but with <c>GIT_OPTIONAL_LOCKS=0</c>, so the
     /// spawn never takes the optional <c>index.lock</c> or writes the refreshed
     /// index back. Used for the read-only status/diff reads the live-status view
-    /// now fans out in parallel (AGT-2007): it guarantees a pure read - no
-    /// working-tree mutation even while a run agent is actively editing the same
-    /// checkout - and removes any index.lock contention between the concurrent
-    /// reads. Git treats the status index-refresh lock as optional, so this only
-    /// skips a stat-cache write; the porcelain/numstat output is unchanged.
+    /// fans out in parallel (AGT-2007).
     /// </summary>
-    private static (string Out, string Err, int Code) RunGitReadonly(string cwd, string args)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = "git",
-            Arguments = args,
-            WorkingDirectory = cwd,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        psi.EnvironmentVariables["GIT_OPTIONAL_LOCKS"] = "0";
-        return RunGitProcess(psi, null);
-    }
+    private (string Out, string Err, int Code) RunGitReadonly(string cwd, string args)
+        => _commands.RunGitReadonly(cwd, args);
 
     /// <summary>
     /// Like <see cref="RunGit"/> but passes each argument verbatim via
     /// <see cref="ProcessStartInfo.ArgumentList"/> instead of a single
     /// pre-joined string. Use this whenever an argument can contain a space
     /// or other character the string form would re-split (worktree paths,
-    /// branch names) - the OS receives the array unchanged, so there is no
-    /// quoting to get wrong and no shell to inject into.
+    /// branch names).
     /// </summary>
-    private static (string Out, string Err, int Code) RunGitArgs(string cwd, params string[] args)
-        => RunGitArgs(cwd, args, stdin: null);
+    private (string Out, string Err, int Code) RunGitArgs(string cwd, params string[] args)
+        => _commands.RunGitArgs(cwd, args);
 
-    private static (string Out, string Err, int Code) RunGitArgs(
+    private (string Out, string Err, int Code) RunGitArgs(
         string cwd,
         CancellationToken cancellationToken,
         params string[] args)
-        => RunGitArgs(cwd, args, stdin: null, environment: null, cancellationToken);
+        => _commands.RunGitArgs(cwd, args, cancellationToken: cancellationToken);
 
-    private static (string Out, string Err, int Code) RunGitArgs(string cwd, string[] args, string? stdin)
-        => RunGitArgs(cwd, args, stdin, environment: null);
+    private (string Out, string Err, int Code) RunGitArgs(string cwd, string[] args, string? stdin)
+        => _commands.RunGitArgs(cwd, args, stdin);
 
-    private static (string Out, string Err, int Code) RunGitArgs(
+    private (string Out, string Err, int Code) RunGitArgs(
         string cwd,
         string[] args,
         string? stdin,
         IReadOnlyDictionary<string, string?>? environment,
         CancellationToken cancellationToken = default)
-        => RunGitProcess(CreateGitStartInfo(cwd, args, stdin, environment), stdin, cancellationToken);
+        => _commands.RunGitArgs(cwd, args, stdin, environment, cancellationToken);
 
     private static ProcessStartInfo CreateGitStartInfo(
         string cwd, string[] args, string? stdin, IReadOnlyDictionary<string, string?>? environment)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = "git",
-            WorkingDirectory = cwd,
-            RedirectStandardInput = stdin != null,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        foreach (var a in args) psi.ArgumentList.Add(a);
-        if (environment != null)
-        {
-            foreach (var (key, value) in environment)
-            {
-                if (value == null) psi.Environment.Remove(key);
-                else psi.Environment[key] = value;
-            }
-        }
-
-        return psi;
-    }
+        => GitCommandRunner.CreateStartInfo(cwd, args, stdin, environment);
 
     /// <summary>
     /// AGT-2749: fetch with a catch-up retry. The 2026-09-06 overload night
@@ -10043,9 +10013,9 @@ public partial class GitService : IApiBudgetedCache
         params string[] args)
     {
         using var remoteGate = EnterIntegrationRemoteGate(cwd, cancellationToken);
-        var timeout = TimeSpan.FromSeconds(IntegrationCommandTimeoutSeconds);
+        var timeout = _commands.IntegrationCommandTimeout;
         var catchUpTimeout = TimeSpan.FromSeconds(Math.Max(2 * timeout.TotalSeconds,
-            IntegrationFetchCatchUpTimeout.TotalSeconds));
+            _commands.IntegrationFetchCatchUpTimeout.TotalSeconds));
         var refLockRetries = 0;
         _lockJanitor?.BeforeFetch(cwd);
         while (true)
@@ -10083,7 +10053,7 @@ public partial class GitService : IApiBudgetedCache
            && error.Contains("is at", StringComparison.OrdinalIgnoreCase)
            && error.Contains("but expected", StringComparison.OrdinalIgnoreCase);
 
-    private static IDisposable EnterIntegrationRemoteGate(string cwd, CancellationToken ct)
+    private IDisposable EnterIntegrationRemoteGate(string cwd, CancellationToken ct)
     {
         // Linked worktrees have different git dirs but one common ref store.
         var key = GitRefFiles.CommonDirectory(cwd);
@@ -10104,21 +10074,11 @@ public partial class GitService : IApiBudgetedCache
         public void Dispose() => gate.Release();
     }
 
-    private TimeSpan IntegrationFetchCatchUpTimeout => TimeSpan.FromSeconds(Math.Clamp(
-        _config.GetValue<int?>("GitNetwork:IntegrationFetchCatchUpTimeoutSeconds") ?? 300,
-        30,
-        3600));
-
-    private static (string Out, string Err, int Code) RunGitProcess(
+    private (string Out, string Err, int Code) RunGitProcess(
         ProcessStartInfo psi,
         string? stdin,
         CancellationToken cancellationToken = default)
-    {
-        // The boundary guards, registers, budgets and times every spawn
-        // against the ambient git-info request scope (AGT-2007, AGT-3321).
-        var result = GitProcessBoundary.Run(psi, stdin, GitNetworkProcessRunner.DefaultTimeout, cancellationToken);
-        return (result.StandardOutput, result.StandardError, result.ExitCode);
-    }
+        => _commands.RunTuple(psi, stdin, cancellationToken);
 
     /// <summary>
     /// Runs several independent git invocations concurrently and returns their

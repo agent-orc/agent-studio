@@ -1,7 +1,4 @@
-using System.Diagnostics;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging.Abstractions;
-
+using AgentStudio.Git;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -11,46 +8,28 @@ namespace AgentStudio.Tests;
 /// git work-tree (e.g. <c>C:\Projects\Runbook\App</c> inside a repo at
 /// <c>C:\Projects\Runbook</c>). The Git view must still recognise it as a
 /// repository; git itself does, via <c>rev-parse --show-toplevel</c>.
+/// The service runs on the scripted transport of <see cref="GitServiceTestBuilder"/>.
 /// </summary>
-public class GitServiceToplevelTests : IDisposable
+public sealed class GitServiceToplevelTests : IDisposable
 {
-    private readonly string _tempDir;
-
-    public GitServiceToplevelTests()
-    {
-        _tempDir = Path.Combine(Path.GetTempPath(), "git-toplevel-tests-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_tempDir);
-    }
+    private readonly GitServiceTestBuilder _builder = new();
+    private readonly List<string> _resolvedRoots = [];
 
     public void Dispose()
     {
-        try
-        {
-            // .git contains readonly pack files on Windows; clear before deleting.
-            foreach (var f in Directory.EnumerateFiles(_tempDir, "*", SearchOption.AllDirectories))
-            {
-                try { File.SetAttributes(f, FileAttributes.Normal); } catch { }
-            }
-            Directory.Delete(_tempDir, recursive: true);
-        }
-        catch { /* best-effort */ }
+        // Successful resolutions are memoized for the process; drop ours.
+        foreach (var root in _resolvedRoots) GitService.InvalidateToplevelCache(root);
+        _builder.Dispose();
     }
 
     [Fact]
     public async Task GetSummaries_RootPathIsSubfolderOfGitRepo_IsReportedAsRepo()
     {
-        var repoRoot = Path.Combine(_tempDir, "repo");
+        var repoRoot = Repository();
         var subfolder = Path.Combine(repoRoot, "App");
         Directory.CreateDirectory(subfolder);
 
-        RunGit(repoRoot, "init -q -b main");
-        RunGit(repoRoot, "config user.email test@example.com");
-        RunGit(repoRoot, "config user.name test");
-        File.WriteAllText(Path.Combine(repoRoot, "README.md"), "seed");
-        RunGit(repoRoot, "add -A");
-        RunGit(repoRoot, "commit -q -m seed");
-
-        var git = BuildGitService(("Sub", subfolder));
+        var git = _builder.WithWatchPath("Sub", subfolder).Build();
 
         var summary = Assert.Single(await git.RefreshSummariesAsync());
         Assert.True(summary.IsRepo,
@@ -58,24 +37,16 @@ public class GitServiceToplevelTests : IDisposable
         Assert.Equal(repoRoot, summary.RootPath);
         Assert.Equal(repoRoot, summary.RepositoryPath);
         Assert.Equal("main", summary.Branch);
+        Assert.All(_builder.Transport.Calls, call => Assert.False(call.CancellationToken.CanBeCanceled));
     }
 
     [Fact]
     public async Task GetSummaries_RepositoryPathOverridesWorkingDirectory()
     {
-        var repoRoot = Path.Combine(_tempDir, "repo");
-        var workingDirectory = Path.Combine(_tempDir, "source", "App");
-        Directory.CreateDirectory(repoRoot);
-        Directory.CreateDirectory(workingDirectory);
+        var repoRoot = Repository();
+        var workingDirectory = _builder.CreateDirectory(Path.Combine("source", "App"));
 
-        RunGit(repoRoot, "init -q -b main");
-        RunGit(repoRoot, "config user.email test@example.com");
-        RunGit(repoRoot, "config user.name test");
-        File.WriteAllText(Path.Combine(repoRoot, "README.md"), "seed");
-        RunGit(repoRoot, "add -A");
-        RunGit(repoRoot, "commit -q -m seed");
-
-        var git = BuildGitService(("Split", workingDirectory, repoRoot));
+        var git = _builder.WithWatchPath("Split", workingDirectory, repoRoot).Build();
 
         var summary = Assert.Single(await git.RefreshSummariesAsync());
         Assert.True(summary.IsRepo);
@@ -86,26 +57,59 @@ public class GitServiceToplevelTests : IDisposable
     [Fact]
     public async Task GetSummaries_RootPathOutsideAnyRepo_IsNotReportedAsRepo()
     {
-        var bare = Path.Combine(_tempDir, "no-repo");
-        Directory.CreateDirectory(bare);
+        var bare = _builder.CreateDirectory("no-repo");
 
-        var git = BuildGitService(("Bare", bare));
+        var git = _builder.WithWatchPath("Bare", bare).Build();
 
         var summary = Assert.Single(await git.RefreshSummariesAsync());
         Assert.False(summary.IsRepo);
+        var probe = Assert.Single(_builder.Transport.Calls,
+            call => call.Arguments.SequenceEqual(["rev-parse", "--show-toplevel"]));
+        Assert.Equal(bare, probe.WorkingDirectory);
+        Assert.Equal(GitCommandRunner.DefaultTimeout, probe.Timeout);
+        Assert.False(probe.CancellationToken.CanBeCanceled);
+        Assert.Null(probe.Stdin);
+    }
+
+    [Fact]
+    public void Toplevel_probe_uses_the_trimmed_standard_output_of_a_successful_command()
+    {
+        var outside = _builder.CreateDirectory("scripted");
+        var toplevel = Path.GetDirectoryName(outside)!;
+        _resolvedRoots.Add(outside);
+        var git = _builder.WithScript(call => call.Command == "rev-parse"
+                ? ScriptedGitCommandTransport.Ok(toplevel + "\n")
+                : null, passThrough: false)
+            .Build();
+
+        Assert.True(git.IsGitRepo(outside));
+        Assert.Equal(toplevel, git.RepositoryToplevel(outside));
+        Assert.Single(_builder.Transport.Calls);
+    }
+
+    [Theory]
+    [InlineData(128, "", "fatal: not a git repository")]
+    [InlineData(0, "  \n", "")]
+    public void Toplevel_probe_reports_no_repository_for_a_failed_or_empty_command(int exitCode, string stdout, string stderr)
+    {
+        var outside = _builder.CreateDirectory("scripted-failure");
+        var git = _builder.WithScript(_ => ScriptedGitCommandTransport.Exit(exitCode, stdout, stderr), passThrough: false)
+            .Build();
+
+        Assert.False(git.IsGitRepo(outside));
+        Assert.False(git.IsGitRepo(outside));
+        // A failed probe is not memoized; the next lookup asks Git again.
+        Assert.Equal(2, _builder.Transport.CallsOf("rev-parse").Count);
     }
 
     [Fact]
     public void Toplevel_cache_reset_does_not_evict_another_fixtures_repository()
     {
-        var first = Path.Combine(_tempDir, "repo");
-        var second = Path.Combine(_tempDir, "repo-neighbor");
+        var first = Repository("repo", seed: false);
+        var second = Repository("repo-neighbor", seed: false);
         var child = Path.Combine(first, "child");
         Directory.CreateDirectory(child);
-        Directory.CreateDirectory(second);
-        RunGit(first, "init -q -b main");
-        RunGit(second, "init -q -b main");
-        var git = BuildGitService(("First", first), ("Second", second));
+        var git = _builder.WithWatchPath("First", first).WithWatchPath("Second", second).Build();
         Assert.True(git.IsGitRepo(first));
         Assert.True(git.IsGitRepo(child));
         Assert.True(git.IsGitRepo(second));
@@ -121,39 +125,10 @@ public class GitServiceToplevelTests : IDisposable
         Assert.True(git.IsGitRepo(second), "Resetting one fixture must preserve another fixture's cache entry.");
     }
 
-    private GitService BuildGitService(params (string Name, string RootPath, string? RepositoryPath)[] entries)
+    private string Repository(string name = "repo", bool seed = true)
     {
-        var dict = new Dictionary<string, string?>();
-        for (var i = 0; i < entries.Length; i++)
-        {
-            dict[$"WatchPaths:{i}:Name"] = entries[i].Name;
-            dict[$"WatchPaths:{i}:RootPath"] = entries[i].RootPath;
-            if (!string.IsNullOrWhiteSpace(entries[i].RepositoryPath))
-                dict[$"WatchPaths:{i}:RepositoryPath"] = entries[i].RepositoryPath;
-            dict[$"WatchPaths:{i}:Path"] = Path.Combine(entries[i].RootPath, ".orchestrator", "jobs");
-        }
-        var config = new ConfigurationBuilder().AddInMemoryCollection(dict).Build();
-        var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
-        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
-        return new GitService(NullLogger<GitService>.Instance, scanner, config);
-    }
-
-    private GitService BuildGitService(params (string Name, string RootPath)[] entries)
-        => BuildGitService(entries.Select(e => (e.Name, e.RootPath, (string?)null)).ToArray());
-
-    private static void RunGit(string cwd, string args)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = "git",
-            Arguments = args,
-            WorkingDirectory = cwd,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        using var p = Process.Start(psi)!;
-        p.WaitForExit(15_000);
+        var root = _builder.CreateRepository(name, seed: seed);
+        _resolvedRoots.Add(root);
+        return root;
     }
 }
