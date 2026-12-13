@@ -67,6 +67,18 @@
         }
       }
     },
+    "preparation": {
+      "description": "Coding checkout preparation settings. Gates keep their own preparation budget.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeoutSeconds": {
+          "description": "How long coding checkout preparation (local and remote) may run, in seconds. The host bounds it by 7200 (2 hours); absent means 1200 (20 minutes).",
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
     "delivery": {
       "description": "Pre-delivery release candidate verification policy.",
       "type": "object",

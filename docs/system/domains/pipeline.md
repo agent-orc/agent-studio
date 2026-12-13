@@ -5126,6 +5126,26 @@ Rules an agent must follow when it writes the file:
   Playwright caches.
 - Empty `build`, `test` and `lint` lists are valid. The gate then has no
   verify command and records `NotApplicable` (`No build/test defined`).
+- `preparation.timeoutSeconds` is optional (AGT-4997). It is how long the
+  prepare script of a coding checkout may run, in the local `ProjectRunner`
+  and the remote runner. A positive whole number of seconds; anything else is
+  `preparation-timeout-invalid`, and other fields under `preparation` are
+  `unknown-field`. The host bounds the value by
+  `ProjectPreparationTimeout.HostUpperLimitSeconds` (7200, 2 hours); a missing
+  field keeps `ProjectPreparationTimeout.DefaultSeconds` (1200, 20 minutes).
+  `ProjectPreparationExecutor.RunCodingCheckoutAsync` applies it, also when
+  the run is prepared with the integration target's definition, and reports
+  the applied budget as `ProjectPreparationResult.Timeout` and in the
+  `project-prepare started ... timeout=<seconds>s` log line. Build-test gates
+  and work containers keep their own budgets. A reader older than AGT-4997
+  rejects the section as `unknown-field`, so declare it only after every
+  runner and gate host runs the new reader. Agent Studio's own definition
+  omits it.
+
+  ```yaml
+  preparation:
+    timeoutSeconds: 3600
+  ```
 
 An invalid definition is a code failure of the delivery that carries it, in
 every gate path. A coding run on a card checkout is the one exception that may
