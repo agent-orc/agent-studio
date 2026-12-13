@@ -1,6 +1,7 @@
 import { CurrencyPipe, DatePipe, DecimalPipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, effect, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
+import { VersionHistoryComponent } from '../../decision-records/version-history/version-history.component';
 
 interface ReadSource {
   kind: string;
@@ -28,7 +29,7 @@ export interface TeamMemberProfile {
   selector: 'app-team-member-profile',
   templateUrl: './team-member-profile.html',
   styleUrl: './team-member-profile.scss',
-  imports: [DatePipe, DecimalPipe, CurrencyPipe],
+  imports: [DatePipe, DecimalPipe, CurrencyPipe, VersionHistoryComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class TeamMemberProfileComponent {
@@ -38,6 +39,11 @@ export class TeamMemberProfileComponent {
   readonly profile = signal<TeamMemberProfile | null>(null);
   readonly unavailable = signal(false);
   readonly retry = signal(0);
+  /** AGT-4976: the instance whose settings history the profile shows, from `.../instances/{id}`. */
+  readonly instanceId = computed(() => {
+    const segment = this.endpoint().split('/instances/')[1]?.split('/')[0];
+    return segment ? decodeURIComponent(segment) : null;
+  });
 
   constructor() {
     effect(onCleanup => {

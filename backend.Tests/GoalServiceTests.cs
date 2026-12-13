@@ -501,6 +501,38 @@ public sealed class GoalServiceTests : IDisposable
         return (registry, catalogue);
     }
 
+    /// <summary>AGT-4976: a goal edit is a watched change; the creation of a goal is not.</summary>
+    [Fact]
+    public void A_goal_edit_writes_one_change_record_with_both_revisions_the_actor_and_the_changed_fields()
+    {
+        AgentStudio.DecisionRecords.StudioDecisionStore? store = null;
+        ProjectRegistry? projects = null;
+        var (goals, _, _, _) = ServicesWithDocs(versions: registry =>
+        {
+            projects = registry;
+            return store = new(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+                { ["TaskRepository"] = Path.Combine(_root, "studio") }).Build(), registry);
+        });
+        var created = goals.Create("Project", new CreateGoalRequest
+        {
+            Type = "outcome", Title = "Goals are visible", Owner = "product-manager", Measure = "Goals page lists them",
+        });
+        Assert.True(created.Success, created.Error);
+        var id = projects!.FindByIdOrDisplayName("Project")!.Id + ":" + created.Goal!.Key;
+        Assert.Empty(store!.Changes(DateTime.MinValue, DateTime.MaxValue));
+
+        var edited = goals.Set("Project", created.Goal!.Key, new SetGoalFieldsRequest { Title = "Goals are visible everywhere" });
+        Assert.True(edited.Success, edited.Error);
+
+        var entry = Assert.Single(store.ChangeHistory(AgentStudio.DecisionRecords.StudioVersionKinds.Goal, id));
+        Assert.Equal((created.Goal.Revision, edited.Goal!.Revision), (entry.Change!.BeforeVersion, entry.Change.AfterVersion));
+        Assert.Equal((AgentStudio.DecisionRecords.StudioChangeActorKinds.Operator, GoalContracts.DefaultActor),
+            (entry.ActorKind, entry.Actor));
+        Assert.Contains("title", entry.Change.Diff.Fields);
+        Assert.DoesNotContain("history", entry.Change.Diff.Fields);
+        Assert.Equal(id.Split(':')[0], store.Read(entry.DecisionId)!.Project);
+    }
+
     private (GoalService Goals, WorkbenchGoalService Links, string ShortCode) Services()
     {
         var (goals, links, shortCode, _) = ServicesWithDocs();
@@ -508,11 +540,13 @@ public sealed class GoalServiceTests : IDisposable
     }
 
     private (GoalService Goals, WorkbenchGoalService Links, string ShortCode, ProjectDocsService Docs) ServicesWithDocs(
-        TimeProvider? clock = null, TeamMemberReportStore? reports = null)
+        TimeProvider? clock = null, TeamMemberReportStore? reports = null,
+        Func<ProjectRegistry, AgentStudio.DecisionRecords.StudioDecisionStore>? versions = null)
     {
         var (registry, catalogue, scanner, git) = Core();
         var docs = new ProjectDocsService(scanner, registry, NullLogger<ProjectDocsService>.Instance, git, catalogue);
-        var goals = new GoalService(scanner, registry, git, docs, new TeamMemberCatalogue(), clock ?? new FakeTimeProvider(Now), reports: reports);
+        var goals = new GoalService(scanner, registry, git, docs, new TeamMemberCatalogue(), clock ?? new FakeTimeProvider(Now), reports: reports,
+            versions: versions?.Invoke(registry));
         var shortCode = registry.FindByIdOrDisplayName("Project")!.ShortCode;
         return (goals, new WorkbenchGoalService(catalogue, goals, git), shortCode, docs);
     }

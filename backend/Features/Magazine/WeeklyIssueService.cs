@@ -180,7 +180,8 @@ public sealed class WeeklyIssueService(
             {
                 PoolTokensSnapshot = budget.PoolTokens,
                 TeamChanges = decisions.TeamChangeStories(workspaceId,
-                    WeeklyIssueComposer.Cutoff(date.AddDays(daily ? -1 : -7), zone), WeeklyIssueComposer.Cutoff(date, zone)),
+                    WeeklyIssueComposer.Cutoff(date.AddDays(daily ? -1 : -7), zone), WeeklyIssueComposer.Cutoff(date, zone),
+                    instance => activations.FindInstance(workspaceId, instance) is not null),
             };
         if (daily)
         {

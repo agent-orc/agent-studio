@@ -36,9 +36,22 @@ internal sealed class TeamChangeLog(StudioDecisionStore decisions, TimeProvider 
     {
         var now = clock.GetUtcNow().UtcDateTime;
         var step = StudioDecisionWriter.Step("team-change", now, "apply", intent.Reason, intent.Actor, intent.ActorKind)
-            with { TeamChange = change };
+            with { TeamChange = change, Change = Change(change, intent) };
         return decisions.Create(source, change.ProjectId, intent.Question, [new("apply", "Applied"), new("undo", "Undo")],
             new() { TeamMemberIds = change.MemberId is { } member ? [member] : [] }, step)!;
+    }
+
+    /// <summary>
+    /// The change fields every watched change carries (AGT-4976). A hire or team edit changes
+    /// the team at its file versions; a retirement changes the member and keeps the team file.
+    /// </summary>
+    internal static StudioChange Change(StudioTeamChange change, TeamChangeIntent intent)
+    {
+        var retire = change.Action == "retire" && change.MemberId is not null;
+        return new(retire ? StudioVersionKinds.TeamMember : StudioVersionKinds.Team,
+            retire ? change.MemberId! : StudioVersionIdentity.TeamId(new(change.WorkspaceId, change.ProjectId)),
+            change.BeforeVersion, change.AfterVersion, intent.ActorKind, intent.Actor,
+            StudioChanges.Diff(change.Before, change.After));
     }
 
     internal static string Reason(string? reason, string fallback)

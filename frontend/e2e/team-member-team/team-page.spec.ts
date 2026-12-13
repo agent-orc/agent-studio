@@ -7,6 +7,25 @@ import { sampleColours, setTheme } from '../helpers/theme';
 import type { InstallationCost, InstallationDetail, InstallationRole } from '../../src/app/features/team-member-team/installation-team/installation-team.model';
 
 const resultDir = process.env.JOB_RESULTS_DIR || 'test-results/team-member-team';
+/** AGT-4976: the settings history of a team member with one model change by the Owner. */
+const settingsHistoryFixture = {
+  kind: 'team-member', id: 'prs_proj-003', current: '2',
+  entries: [
+    {
+      version: '2', number: 2, atUtc: '2026-12-12T10:15:00Z',
+      change: {
+        decisionId: 'DEC-INST-41', kind: 'change', question: 'Change team member settings prs_proj-003',
+        atUtc: '2026-12-12T10:15:00Z', actorKind: 'owner', actor: 'human:owner',
+        reason: 'Reviews need the stronger model for the release week.', projectId: null,
+        change: {
+          objectKind: 'team-member', objectId: 'prs_proj-003', beforeVersion: '1', afterVersion: '2',
+          actorKind: 'owner', actor: 'human:owner', diff: { fields: ['attributes.modelCategory'] },
+        },
+      },
+    },
+    { version: '1', number: 1, atUtc: '2026-11-20T08:00:00Z', change: null },
+  ],
+};
 const project = { sourceType: 'local-folder', id: 'PROJ-002', displayName: 'Demo Project', shortCode: 'DEMO',
   workspaceId: 'ws-demo', color: null, cliDefault: null, modelDefault: null, sortOrder: 0,
   storageLocation: '/tmp/demo-project', repositoryPath: null, rootPath: null, repositoryUrl: null,
@@ -239,6 +258,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
       metric: { name: 'none', fromMs: null, untilMs: null }, budget: 50, budgetExceeded: false, hasRelations: false,
     });
     if (path === '/api/magazine/owner-notifications') return json({ notices: [] });
+    if (path.startsWith('/api/versions/history/team-member/')) return json(settingsHistoryFixture);
     if (path === '/api/v1/studio/auth/status') return json({ profile: 'local', bootstrapRequired: false, authenticated: true, user: options.owner ? { id: 'owner', role: 'owner', displayName: 'Studio Owner' } : null });
     if (path === '/api/v1/management/remote-hosts' || path === '/api/deploy/run-hosts' || path.startsWith('/api/bus/')) return json([]);
     if (/\/api\/(tags|clients|watch-paths)\/?$/.test(path) || /\/api\/(?:tasks|jobs)$/.test(path)) return json([]);
@@ -1627,6 +1647,13 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(profile.getByText('card:WEB-6')).toBeVisible();
       await expect(profile.getByText('16,420 / 40,000 tokens this week')).toBeVisible();
       await expect(header.getByRole('region', { name: 'Name history' }).getByRole('listitem').first()).toContainText('@river-web');
+      const settings = header.getByRole('region', { name: 'Settings history' });
+      const modelChange = settings.getByTestId('version-history-entry').first();
+      await expect(modelChange).toContainText('v2 · 12.12.');
+      await expect(modelChange).toContainText('Changed attributes.modelCategory');
+      await expect(modelChange).toContainText('Owner');
+      await expect(modelChange.getByRole('link', { name: 'Change team member settings prs_proj-003' }))
+        .toHaveAttribute('href', '#/decisions/DEC-INST-41');
       expect(await header.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
       if (width === 1440) {
         await page.setViewportSize({ width: 1024, height: 900 });
@@ -1643,6 +1670,8 @@ for (const theme of ['light', 'dark'] as const) {
           .evaluate(element => element.scrollIntoView({ block: 'start' }));
         await page.screenshot({ path: join(resultDir, capture + '-continued.png') });
       }
+      await settings.evaluate(element => element.scrollIntoView({ block: 'start' }));
+      await page.screenshot({ path: join(resultDir, `team-member-settings-history-${theme}-${width}.png`) });
       expect(errors).toEqual([]);
     });
   }

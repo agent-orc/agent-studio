@@ -36,6 +36,7 @@ public sealed partial class GoalService
     private readonly TeamMemberReportStore? _reports;
     private readonly TeamMemberActivationStore? _activations;
     private readonly TeamMemberGoalDecisionStore? _decisions;
+    private readonly AgentStudio.DecisionRecords.StudioDecisionStore? _versions;
 
     public GoalService(
         TaskScannerService scanner,
@@ -49,8 +50,10 @@ public sealed partial class GoalService
         WikiPublicationService? publication = null,
         TeamMemberReportStore? reports = null,
         TeamMemberActivationStore? activations = null,
-        TeamMemberGoalDecisionStore? decisions = null)
+        TeamMemberGoalDecisionStore? decisions = null,
+        AgentStudio.DecisionRecords.StudioDecisionStore? versions = null)
     {
+        _versions = versions;
         _scanner = scanner;
         _registry = registry;
         _git = git;
@@ -472,6 +475,7 @@ public sealed partial class GoalService
     private GoalWriteResult? Commit(string projectName, FolderContext context, string operationId, string message,
         IReadOnlyList<(string Path, JsonObject Goal)> files, Func<string?> precondition)
     {
+        var before = files.Select(file => File.Exists(file.Path) ? File.ReadAllText(file.Path) : null).ToArray();
         var mutation = _mutations.Execute(
             projectName,
             context.Root,
@@ -485,10 +489,45 @@ public sealed partial class GoalService
                     _writer.Write(path, RepositoryTextLayout.IndentedJsonFor(path, goal));
             },
             precondition: precondition);
-        if (mutation.Success) return null;
+        if (mutation.Success)
+        {
+            for (var index = 0; index < files.Count; index++) RecordChange(context, files[index], before[index]);
+            return null;
+        }
         return mutation.PreconditionFailed
             ? GoalWriteResult.Failure("stale-revision", mutation.Error ?? "The goal changed before it could be written.")
             : GoalWriteResult.Failure("write-failed", $"The goal could not be persisted: {mutation.Error}");
+    }
+
+    /// <summary>
+    /// AGT-4976: a goal write is a watched change. The before and after file revisions are
+    /// kept with their file text, and the actor and reason are those of the history entry
+    /// the write appended. A new goal is a creation, not a change.
+    /// </summary>
+    private void RecordChange(FolderContext context, (string Path, JsonObject Goal) file, string? before)
+    {
+        if (_versions is null || before is null || context.Project?.Id is not { } project || !File.Exists(file.Path)) return;
+        try
+        {
+            var after = File.ReadAllText(file.Path);
+            var (from, to) = (FingerprintOf(before), FingerprintOf(after));
+            if (from == to) return;
+            var id = project + ":" + System.IO.Path.GetFileNameWithoutExtension(file.Path);
+            var entry = file.Goal["history"] is JsonArray { Count: > 0 } history ? history[^1] as JsonObject : null;
+            var actor = entry?["actor"]?.GetValue<string>() ?? GoalContracts.DefaultActor;
+            var at = _clock.GetUtcNow().UtcDateTime;
+            if (_versions.KeptVersion(AgentStudio.DecisionRecords.StudioVersionKinds.Goal, id, from) is null)
+                _versions.KeepVersion(AgentStudio.DecisionRecords.StudioVersionKinds.Goal, id, from, at, before);
+            _versions.KeepVersion(AgentStudio.DecisionRecords.StudioVersionKinds.Goal, id, to, at, after,
+                actor: new(AgentStudio.DecisionRecords.StudioChangeActorKinds.Of(actor), actor,
+                    entry?["reason"]?.GetValue<string>())
+                { Diff = AgentStudio.DecisionRecords.StudioChanges.Diff(before, after) });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+            or Microsoft.Data.Sqlite.SqliteException)
+        {
+            AgentStudio.Shared.SilentCatch.Warn(ex, "A goal change record could not be queued.");
+        }
     }
 
     private GoalWriteResult Read(string projectName, FolderContext context, string key)

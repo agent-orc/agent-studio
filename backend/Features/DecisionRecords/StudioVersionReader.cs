@@ -19,6 +19,12 @@ public sealed record StudioVersionComparison(string Kind, string Id, StudioVersi
 public sealed record StudioVersionContent(string Kind, string Id, string Version, bool Retained,
     string? Content, int? Number, DateTime? AtUtc, string? Reason = null);
 
+/// <summary>One row of an object's version history: a version, its change record, or both (AGT-4976).</summary>
+public sealed record StudioVersionHistoryEntry(string? Version, int? Number, DateTime? AtUtc, StudioChangeEntry? Change);
+
+/// <summary>The version history of one object, newest first, with the current version.</summary>
+public sealed record StudioVersionHistory(string Kind, string Id, string? Current, IReadOnlyList<StudioVersionHistoryEntry> Entries);
+
 /// <summary>
 /// Opens listed versions (AGT-4975, Do steps 4 to 6) from stored facts: the content a capture
 /// kept from Git for repository files, the kept revision for database objects, and "not
@@ -58,6 +64,31 @@ public sealed partial class StudioVersionReader(IServiceProvider services, Studi
         return content is null
             ? new(kind, id, version, false, null, point.Number, point.AtUtc, NotRetained)
             : new(kind, id, version, true, content, point.Number, point.AtUtc);
+    }
+
+    /// <summary>
+    /// AGT-4976: the versions of one object, newest first, each with the change record that
+    /// produced it. A change record whose version was never kept, such as a hire or a
+    /// retirement, is its own row. Reads stored facts only.
+    /// </summary>
+    public StudioVersionHistory? VersionHistory(string kind, string id)
+    {
+        if (!StudioVersionKinds.All.Contains(kind) || string.IsNullOrWhiteSpace(id)) return null;
+        var history = ReadHistory(kind, id);
+        var changes = store.ChangeHistory(kind, id).ToList();
+        var rows = new List<StudioVersionHistoryEntry>();
+        foreach (var point in history.Points)
+        {
+            var change = changes.FirstOrDefault(entry => entry.Change?.AfterVersion == point.Version
+                && entry.Change.ObjectKind == kind);
+            if (change is not null) changes.Remove(change);
+            rows.Add(new(point.Version, point.Number, point.AtUtc, change));
+        }
+        rows.AddRange(changes.Select(change => new StudioVersionHistoryEntry(
+            change.Change?.ObjectKind == kind ? change.Change.AfterVersion : null, null, change.AtUtc, change)));
+        return new(kind, id, history.Current, rows
+            .OrderByDescending(row => row.Change?.AtUtc ?? row.AtUtc ?? DateTime.MinValue)
+            .ThenByDescending(row => row.Number ?? 0).ToArray());
     }
 
     private static StudioVersionPoint Point(History history, string version) =>

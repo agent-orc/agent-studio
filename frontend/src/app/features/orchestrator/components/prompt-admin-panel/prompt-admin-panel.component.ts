@@ -25,6 +25,7 @@ import { BoardSourcePanelComponent } from '../board-source-panel/board-source-pa
 import { InstructionCatalogueComponent } from '../instruction-catalogue/instruction-catalogue.component';
 import { InstructionDetailComponent } from '../instruction-detail/instruction-detail.component';
 import { InstructionReleaseHistoryComponent } from '../instruction-release-history/instruction-release-history.component';
+import { VersionHistoryComponent } from '../../../decision-records/version-history/version-history.component';
 import {
   InstructionCatalogService,
   InstructionDetail,
@@ -67,6 +68,7 @@ import {
     InstructionCatalogueComponent,
     InstructionDetailComponent,
     InstructionReleaseHistoryComponent,
+    VersionHistoryComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './prompt-admin-panel.component.html',

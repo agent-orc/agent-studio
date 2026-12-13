@@ -14,7 +14,7 @@
   <sui-segmented-control class="desk-views" ariaLabel="Decision Desk views"
     [options]="views()" [value]="view()" (valueChange)="view.set($event)" />
   @if (view() !== 'team-changes' && pinnedTeamEntries().length) { <app-team-decision-list class="desk-history" title="Pinned team decisions" [entries]="pinnedTeamEntries()" /> }
-  @if (view() === 'team-changes') { <app-team-decision-list class="desk-history" title="Team changes" [entries]="teamEntries()" [failed]="teamEntriesError()" /> }
+  @if (view() === 'team-changes') { <app-team-decision-list class="desk-history" title="Team changes" [entries]="teamEntries()" [failed]="teamEntriesError()" /> } @else if (view() === 'changes') { <app-change-decision-list class="desk-history" [reload]="retry()" /> }
   @else if (view() === 'answered') {
     <section class="desk-history" aria-labelledby="desk-answered">
       <h2 id="desk-answered">Answered decisions</h2>

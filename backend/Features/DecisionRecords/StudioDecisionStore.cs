@@ -20,6 +20,7 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         IReadOnlyList<StudioDecisionVersion>? versions = null, string? operation = null)
     {
         var owner = OwnerVersions(step, project);
+        using var writing = Writing();
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
         var id = Write(connection, transaction, new(source, project, question, options, places, step, operation), versions, owner)!;
@@ -32,6 +33,7 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
     {
         if (writes.Count == 0) return link();
         var owners = writes.Select(write => OwnerVersions(write.Step, write.Project)).ToArray();
+        using var writing = Writing();
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
         for (var index = 0; index < writes.Count; index++) Write(connection, transaction, writes[index], owner: owners[index]);
@@ -76,6 +78,7 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
                 ("$options", Serialize(options)), ("$places", Serialize(places)), ("$versions", Serialize(versions ?? [])));
             insert.ExecuteNonQuery();
             AddStep(connection, transaction, id, operation ?? "created", step, owner);
+            Claim(connection, transaction, id, step);
         }
         else if (operation is not null)
         {
@@ -88,6 +91,7 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
         string? linkedCard = null, IReadOnlyList<string>? teamMembers = null, BriefHoldReview? hold = null)
     {
         var owner = capture is null ? [] : OwnerVersions(step, StoredProject(id));
+        using var writing = Writing();
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
         if (linkedCard is not null)
@@ -118,6 +122,7 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
     internal void ResolveOpen(string id, StudioDecisionStep step)
     {
         var owner = capture is null ? [] : OwnerVersions(step, StoredProject(id));
+        using var writing = Writing();
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
         using var open = Command(connection, transaction, """
@@ -240,6 +245,10 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
                 CREATE TABLE IF NOT EXISTS team_changes_seen (
                     id TEXT PRIMARY KEY REFERENCES decisions(id)
                 );
+                CREATE TABLE IF NOT EXISTS change_claims (
+                    kind TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL,
+                    decision TEXT NOT NULL REFERENCES decisions(id), PRIMARY KEY(kind, id, version)
+                ) WITHOUT ROWID;
                 """);
             schema.ExecuteNonQuery();
             return connection;

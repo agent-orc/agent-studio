@@ -114,7 +114,7 @@ tbody th { font-weight: normal; }
 
 .entries li > small { grid-column: 1 / -1; }
 
-.names { padding: var(--studio-spacing-4) var(--studio-spacing-4) 0; }
+.names, .versions { padding: var(--studio-spacing-4) var(--studio-spacing-4) 0; }
 
 .retry {
   color: var(--studio-accent);
@@ -126,5 +126,5 @@ tbody th { font-weight: normal; }
 
 @media (max-width: 600px) {
   .overview { grid-template-columns: 1fr 1fr; }
-  .names { padding-inline: var(--studio-spacing-2); }
+  .names, .versions { padding-inline: var(--studio-spacing-2); }
 }

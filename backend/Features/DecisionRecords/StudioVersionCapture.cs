@@ -80,16 +80,17 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         DataFiles((scope.ProjectId is null ? [scope] : new[] { scope.Workspace, scope })
             .Select(team => (StudioVersionKinds.Team, StudioVersionIdentity.TeamId(team), team.Path)).ToArray());
 
-    internal StudioDecisionVersion? OwnerPreference(string workspace, string instance) =>
+    internal StudioDecisionVersion? OwnerPreference(string workspace, string instance, StudioChangeActor? actor = null) =>
         DataFiles([(StudioVersionKinds.OwnerPreference, workspace + ":" + instance,
-            TeamMemberNotesData.WorkspacePreferences(workspace, instance))]).FirstOrDefault();
+            TeamMemberNotesData.WorkspacePreferences(workspace, instance))], actor).FirstOrDefault();
 
     /// <summary>
     /// Data repository files at the commit of the file. The content, sequential number and
     /// date of each captured version are kept, so the version API reads stored facts and
     /// never starts Git on a read request. Inside a read request only kept versions match.
     /// </summary>
-    private IReadOnlyList<StudioDecisionVersion> DataFiles(IReadOnlyList<(string Kind, string Id, string Path)> files)
+    private IReadOnlyList<StudioDecisionVersion> DataFiles(IReadOnlyList<(string Kind, string Id, string Path)> files,
+        StudioChangeActor? actor = null)
     {
         if (services.GetService<StudioDataRepository>() is not { Exists: true } data) return [];
         try
@@ -108,7 +109,7 @@ public sealed class StudioVersionCapture(IServiceProvider services)
                     continue;
                 }
                 var version = data.FileVersion(path, sha);
-                KeepDataFile(data, kind, id, path, version, content);
+                KeepDataFile(data, kind, id, path, version, content, actor);
                 entries.Add(new(kind, id, version));
             }
             return entries;
@@ -121,15 +122,19 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         }
     }
 
-    private void KeepDataFile(StudioDataRepository data, string kind, string id, string path, string version, string content)
+    private void KeepDataFile(StudioDataRepository data, string kind, string id, string path, string version, string content,
+        StudioChangeActor? actor)
     {
         if (Store is not { } store || store.KeptVersion(kind, id, version) is not null) return;
         // The number counts the file's commits up to this version on the published branch.
-        var history = StudioDataGit.Run(data.Root, ["--literal-pathspecs", "log", "--format=%cI", version, "--", path])
+        var history = StudioDataGit.Run(data.Root, ["--literal-pathspecs", "log", "--format=%cI%x1f%aN", version, "--", path])
             .Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        var at = history.Length > 0
-            ? DateTimeOffset.Parse(history[0], System.Globalization.CultureInfo.InvariantCulture).UtcDateTime : DateTime.UtcNow;
-        store.KeepVersion(kind, id, version, at, content, history.Length);
+        var newest = history.Length > 0 ? history[0].Split('\u001f') : [];
+        var at = newest.Length > 0
+            ? DateTimeOffset.Parse(newest[0], System.Globalization.CultureInfo.InvariantCulture).UtcDateTime : DateTime.UtcNow;
+        // A hand edit or another tool's commit names its author (AGT-4976).
+        store.KeepVersion(kind, id, version, at, content, history.Length,
+            actor ?? StudioChangeActor.Outside(newest.Length > 1 ? newest[1] : null));
     }
 
     /// <summary>
@@ -150,12 +155,73 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         DataFiles(files);
     }
 
-    /// <summary>The effective prompt version, as runs store it; its content stays readable.</summary>
-    internal StudioDecisionVersion? Prompt(string template, DateTime at)
+    /// <summary>
+    /// AGT-4976 detection: keeps the current version of every agent role descriptor, runtime
+    /// prompt and skill, so a commit or deploy that ships a new one is recorded when the fact
+    /// producer first reads it, even before a run uses it.
+    /// </summary>
+    internal void KeepWatched()
     {
-        if (services.GetService<RuntimePromptService>()?.TryGetEffective(template) is not { } prompt) return null;
-        Keep(StudioVersionKinds.Prompt, template, prompt.Version, at, prompt.Content);
-        return StudioVersionIdentity.Prompt(template, prompt.Version);
+        var at = DateTime.UtcNow;
+        var history = services.GetService<InstructionHistoryService>()?.Current;
+        if (services.GetService<TeamMemberCatalogue>() is { } catalogue)
+            foreach (var entry in catalogue.Entries)
+            {
+                var role = entry.Descriptor.Id;
+                if (Store?.KeptVersion(StudioVersionKinds.AgentRole, role, entry.Descriptor.Revision) is not null) continue;
+                Keep(StudioVersionKinds.AgentRole, role, entry.Descriptor.Revision, at,
+                    JsonSerializer.Serialize(entry.Descriptor, Json),
+                    StudioChangeActor.Outside(history?.For(CharterPath(role)).FirstOrDefault()?.Author));
+            }
+        if (services.GetService<RuntimePromptService>() is { } prompts)
+            foreach (var name in prompts.EnumerateTemplateNames())
+                Prompt(name, at);
+        foreach (var path in history?.Paths.Keys ?? [])
+            if (path.StartsWith(".agents/skills/", StringComparison.Ordinal) && path.EndsWith("/SKILL.md", StringComparison.Ordinal)
+                || path.StartsWith("docs/system/cli/skills/", StringComparison.Ordinal))
+                Instruction(StudioVersionKinds.Skill, InstructionIds.File(InstructionTypes.Skill, path), path);
+    }
+
+    /// <summary>The effective prompt version, as runs store it; its content stays readable.</summary>
+    internal StudioDecisionVersion? Prompt(string template, DateTime at, StudioChangeActor? actor = null)
+    {
+        if (services.GetService<RuntimePromptService>() is not { } prompts
+            || prompts.TryGetEffective(template) is not { } prompt) return null;
+        var version = StudioVersionIdentity.Prompt(template, prompt.Version);
+        if (actor is null && Store is { } store)
+        {
+            // A kept version needs no second write unless a Studio save names its actor.
+            if (store.KeptVersion(StudioVersionKinds.Prompt, template, prompt.Version) is not null) return version;
+            // A version first read outside a Studio save came by commit, hand edit or deploy (AGT-4976).
+            // Only a newer version of a kept prompt asks Git for the author.
+            if (store.KeptVersions(StudioVersionKinds.Prompt, template).Count > 0 && AgentStudio.Git.GitReadRequestGuard.Current is null)
+                actor = StudioChangeActor.Outside(CommitAuthor(prompts.TryGetEffectivePath(template)));
+        }
+        Keep(StudioVersionKinds.Prompt, template, prompt.Version, at, prompt.Content, actor);
+        return version;
+    }
+
+    /// <summary>The author of the newest commit of a file, when the file is in a Git checkout.</summary>
+    internal static string? CommitAuthor(string? path)
+    {
+        if (path is null || Path.GetDirectoryName(path) is not { } directory || !Directory.Exists(directory)) return null;
+        try
+        {
+            var start = new System.Diagnostics.ProcessStartInfo("git")
+            {
+                WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true,
+                UseShellExecute = false, CreateNoWindow = true,
+            };
+            foreach (var argument in new[] { "log", "-1", "--format=%aN", "--", Path.GetFileName(path) })
+                start.ArgumentList.Add(argument);
+            var result = AgentStudio.Git.GitProcessBoundary.Run(start, timeout: TimeSpan.FromSeconds(5));
+            return result.Success && result.StandardOutput.Trim() is { Length: > 0 } author ? author : null;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            SilentCatch.Warn(ex, "Version capture could not read the commit author of a file.");
+            return null;
+        }
     }
 
     /// <summary>A prompt assembled in code: its version is the digest of the instructions given.</summary>
@@ -181,7 +247,8 @@ public sealed class StudioVersionCapture(IServiceProvider services)
                 var root = InstructionRepository.Root(services.GetRequiredService<IConfiguration>());
                 var files = AgentStudio.Git.GitService.ReadTextFilesAtRevision(root, commit.Sha, [path]);
                 if (files.Failure is null && files.Files.GetValueOrDefault(path) is { } content)
-                    store.KeepVersion(kind, catalogId, commit.Sha, commit.CommittedAt.UtcDateTime, content, commits.Count);
+                    store.KeepVersion(kind, catalogId, commit.Sha, commit.CommittedAt.UtcDateTime, content, commits.Count,
+                        StudioChangeActor.Outside(commit.Author));
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or SqliteException)
             {
@@ -257,9 +324,9 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         return ("sha256:" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content))), content);
     }
 
-    private void Keep(string kind, string id, string version, DateTime at, string? content)
+    private void Keep(string kind, string id, string version, DateTime at, string? content, StudioChangeActor? actor = null)
     {
-        try { Store?.KeepVersion(kind, id, version, at, content); }
+        try { Store?.KeepVersion(kind, id, version, at, content, actor: actor); }
         catch (Exception ex) when (ex is SqliteException or IOException or InvalidOperationException)
         {
             SilentCatch.Warn(ex, "Version capture could not keep a version's content.");
@@ -285,10 +352,15 @@ internal sealed class StudioVersionFacts(StudioVersionCapture capture, IServiceP
         {
             try
             {
-                if (services.GetService<StudioDataRepository>() is not { Exists: true, Published.CommitSha: { } sha }
-                    || sha == _observed) continue;
-                capture.KeepDataSnapshot();
-                _observed = sha;
+                if (services.GetService<StudioDataRepository>() is { Exists: true, Published.CommitSha: { } sha }
+                    && sha != _observed)
+                {
+                    capture.KeepDataSnapshot();
+                    _observed = sha;
+                }
+                // AGT-4976: new versions shipped by commit or deploy, then queued change records.
+                capture.KeepWatched();
+                services.GetService<StudioDecisionStore>()?.DrainChanges();
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException or SqliteException
                 or UnauthorizedAccessException)

@@ -192,3 +192,75 @@ export function versionLabel(point: DecisionVersionPoint): string {
   if (/^sha256:[0-9a-f]{64}$/.test(point.version)) return point.version.slice(0, 19);
   return point.version;
 }
+
+/** AGT-4976: the changed object of a `change` or `team-change` record. */
+export interface DecisionChange {
+  objectKind: string;
+  objectId: string;
+  beforeVersion: string | null;
+  afterVersion: string | null;
+  actorKind: string;
+  actor: string;
+  diff: { fields: string[]; linesAdded?: number | null; linesRemoved?: number | null };
+  commitAuthor?: string | null;
+}
+
+/** One change record as a version history and the decision log "Changes" filter list it. */
+export interface DecisionChangeEntry {
+  decisionId: string;
+  kind: 'change' | 'team-change';
+  question: string;
+  atUtc: string;
+  actorKind: string;
+  actor: string;
+  reason: string | null;
+  change: DecisionChange | null;
+  projectId: string | null;
+  weeklyCostChangeUsd?: number | null;
+}
+
+export interface VersionHistoryEntry {
+  version: string | null;
+  number: number | null;
+  atUtc: string | null;
+  change: DecisionChangeEntry | null;
+}
+
+export interface VersionHistory {
+  kind: string;
+  id: string;
+  current: string | null;
+  entries: VersionHistoryEntry[];
+}
+
+export function versionHistoryUrl(kind: string, id: string): string {
+  return `/api/versions/history/${encodeURIComponent(kind)}/${id.split('/').map(encodeURIComponent).join('/')}`;
+}
+
+const changeActorLabels: Record<string, string> = {
+  'owner': 'Owner', 'team-member': 'Team member', 'operator': 'Operator', 'engine': 'Studio engine',
+  'outside-studio': 'Outside the Studio',
+};
+
+/** "Outside the Studio · commit by Ada" or the actor kind with its identity. */
+export function changeActorLabel(entry: DecisionChangeEntry): string {
+  const kind = changeActorLabels[entry.actorKind] ?? entry.actorKind;
+  if (entry.actorKind === 'outside-studio') {
+    return entry.change?.commitAuthor ? `${kind} · commit by ${entry.change.commitAuthor}` : kind;
+  }
+  if (entry.actorKind === 'team-member') return `${kind} · ${entry.actor.replace(/^team-member:/, '')}`;
+  return kind;
+}
+
+/** "Changed attributes.modelCategory" or "+3 −1 lines"; empty when the record has no diff. */
+export function changeDiffLabel(change: DecisionChange | null): string {
+  if (!change) return '';
+  if (change.diff.fields.length > 0) {
+    const shown = change.diff.fields.slice(0, 4).join(', ');
+    const more = change.diff.fields.length > 4 ? ` and ${change.diff.fields.length - 4} more` : '';
+    return `Changed ${shown}${more}`;
+  }
+  const added = change.diff.linesAdded ?? 0;
+  const removed = change.diff.linesRemoved ?? 0;
+  return added || removed ? `+${added} −${removed} lines` : '';
+}

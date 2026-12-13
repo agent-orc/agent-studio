@@ -245,6 +245,16 @@ public sealed partial class RuntimePromptService
         }
     }
 
+    /// <summary>The file the effective template is read from: the override or the shipped default.</summary>
+    public string? TryGetEffectivePath(string templateName)
+    {
+        try { return ResolveTemplatePath(templateName); }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     public string? TryGetEffectiveVersion(string templateName)
     {
         try

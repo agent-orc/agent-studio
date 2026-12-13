@@ -119,8 +119,16 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.DoesNotContain(await Entries(), row => row.Id == pending.DecisionId);
 
         active = await Load();
-        await Publish(currentOwner, active.Definition with { Rights = [] }, active.Version);
+        var rightsVersion = await Publish(currentOwner, active.Definition with { Rights = [] }, active.Version);
         await Refused(top.PostAsJsonAsync(route + "/publish", new TeamEditorDraft(active.Definition, active.Version)), "team-right-required");
+        // AGT-4976: a team edit writes exactly one record, also once the fact producer reads the new team version.
+        factory.Services.GetRequiredService<StudioVersionCapture>().KeepDataSnapshot();
+        records.DrainChanges();
+        var teamEdit = Assert.Single(records.ChangeHistory(StudioVersionKinds.Team, StudioVersionIdentity.TeamId(scope)),
+            entry => entry.Change?.AfterVersion == rightsVersion);
+        Assert.Equal(StudioChanges.TeamChangeKind, teamEdit.Kind);
+        Assert.Equal(StudioChangeActorKinds.Owner, teamEdit.ActorKind);
+        Assert.Contains("rights", teamEdit.Change!.Diff.Fields);
         var all = records.TeamDecisions();
         var now = _clock.GetUtcNow().UtcDateTime;
         var workspaceStories = records.TeamChangeStories(scope.WorkspaceId, now.AddDays(-3), now.AddDays(1));
@@ -128,7 +136,7 @@ public sealed partial class TeamMemberEndpointsTests
         var edition = InstallationEdition.LatestDue(now.AddDays(1), false);
         var article = (InstallationIssue.Compose(edition, [], [], true, [], null) with { TeamChanges = workspaceStories })
             .Render(1, now, "chief-of-staff", null);
-        Assert.StartsWith("## Team changes", article.Body.Split("\n\n")[1], StringComparison.Ordinal);
+        Assert.StartsWith("## Changes and effects", article.Body.Split("\n\n")[1], StringComparison.Ordinal);
         Assert.Equal(all.Select(record => record.Id).Order(),
             article.Sources!.Where(source => source.Kind == "decision").Select(source => source.Ref).Order());
         var feed = await currentOwner.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/runner/orchestrator-feed");

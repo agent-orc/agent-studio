@@ -176,10 +176,10 @@ internal sealed record InstallationIssue(InstallationEdition Edition, Installati
         }
         Line($"UTC period {Edition.Period.StartUtc:u} to {Edition.Period.CutoffUtc:u}. [Issue evidence and measurements](/api/magazine/installation/{Edition.Slug}/issue-evidence?revision={revision}).");
         Line($"");
-        Line($"## Team changes");
+        Line($"## Changes and effects");
         foreach (var change in TeamChanges)
-            Line($"- [{Text(change.Title)}](/#/decisions/{Uri.EscapeDataString(change.Id)}) · USD {change.WeeklyCostChangeUsd:0.######} per week.");
-        if (TeamChanges.Count == 0) Line($"No team changes in this period.");
+            Line($"- [{Text(change.Title)}](/#/decisions/{Uri.EscapeDataString(change.Id)}) · {change.Summary()}");
+        if (TeamChanges.Count == 0) Line($"No changes in this period.");
         Line($"");
         Line($"## Missed and unmeasurable goals");
         var misses = Goals.Where(row => Priority(row.Goal) < 2 || row.MissedCutoffs > 0).ToArray();

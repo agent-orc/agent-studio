@@ -24,6 +24,17 @@ internal static class StudioDecisionContext
         }
     }
 
+    /// <summary>
+    /// The actor of a Studio save (AGT-4976): a service account or API token is an operator,
+    /// a signed-in human the Owner, and a local profile without a principal its Owner.
+    /// </summary>
+    internal static StudioChangeActor ChangeActor(HttpContext context, string? reason = null) =>
+        context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is ServiceAccountPrincipal account
+            ? new(StudioChangeActorKinds.Operator, account.ActorId, reason)
+            : context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human
+                ? new(StudioChangeActorKinds.Owner, "human:" + human.User.Id, reason)
+                : new(StudioChangeActorKinds.Owner, "human:local", reason);
+
     internal static string MemberKey(string identity)
     {
         // Manager receipts store the actor with its session, while recommendation
