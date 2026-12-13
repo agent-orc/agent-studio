@@ -428,6 +428,27 @@
       "strategy": "Released sections are already generated from the release record (AGT-4788, scripts/release/changelog-section.sh). Move the hand-written [Unreleased] entries into the Studio's release notes so that section is generated the same way. Until then each card adds its own bullet at the top of its subsection and never rewrites another card's bullet, so integration conflicts stay add/add.",
       "lines": 663,
       "bytes": 58166
+    },
+    {
+      "path": "backend/Features/Tasks/BriefCheck/BriefCheckService.cs",
+      "status": "measured-backlog",
+      "strategy": "Move decider and decision record assembly (guide, Card steward, sources, model and run versions) into a BriefCheckService.Decisions.cs partial, and the hold, recheck and evaluation flows into their own partials. Keep the public check entry points and the shared clock and store fields in BriefCheckService.cs.",
+      "lines": 577,
+      "bytes": 30946
+    },
+    {
+      "path": "backend/Features/Runner/ProjectRunner.cs",
+      "status": "measured-backlog",
+      "strategy": "Feature additions go into ProjectRunner partial files beside it, as AGT-4975 did with ProjectRunner.Versions.cs; ProjectRunner.cs only takes the constructor wiring and the one call at the lifecycle step. Extract the CLI spawn, worktree commit and withheld-candidate concerns into partials next, preserving the spawn order and the shared run state.",
+      "lines": 11183,
+      "bytes": 588837
+    },
+    {
+      "path": "docs/system/contracts/decision-records.md",
+      "status": "measured-backlog",
+      "strategy": "Split by feature into contract pages beside it, linked from the field list and from docs/start/README.md, as AGT-4975 did with decision-record-versions.md. Next candidates are team changes, cost and Owner overrides. Keep IDs, the read API and the writer references here as the single entry point.",
+      "lines": 275,
+      "bytes": 18362
     }
   ]
 }
