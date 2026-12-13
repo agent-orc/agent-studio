@@ -49,16 +49,6 @@ internal static class TeamMembersRegistration
             sp.GetRequiredService<AgentStudio.DecisionRecords.StudioDecisionStore>()));
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1435, () => registrations.AddHostedService<TeamMemberNotesWorker>());
-        // AGT-4983: goals and rules for agents per project in the data repository.
-        registrations.AddSingleton<IStudioDataValidator, GoalDataValidator>();
-        registrations.AddSingleton<IStudioDataValidator, RuleDataValidator>();
-        registrations.AddSingleton<IStudioDataValidator, GoalsAndRulesMigrationValidator>();
-        registrations.AddSingleton(sp => new StudioProjectData(sp.GetRequiredService<StudioDataRepository>(),
-            sp.GetRequiredService<ProjectRegistry>(), sp.GetRequiredService<TaskScannerService>(),
-            sp.GetRequiredService<GitService>(), sp.GetRequiredService<ManagedRepositoryMutationService>(),
-            sp.GetRequiredService<ILogger<StudioProjectData>>()));
-        if (!publicDemoExecutionProfile)
-            registrationOrder.Add(1437, () => registrations.AddHostedService<StudioProjectDataWorker>());
         registrations.AddSingleton<TeamMemberItemStore>();
         registrations.AddSingleton<TeamMemberManagerService>();
         registrations.AddSingleton<TeamMemberProposalLifecycle>();
