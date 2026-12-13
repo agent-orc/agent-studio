@@ -303,6 +303,7 @@ AgentStudio.Management.StructureRuntimeSampler | Singleton | AgentStudio.Managem
 AgentStudio.Management.StructureSnapshotService | Singleton | AgentStudio.Management.StructureSnapshotService
 AgentStudio.Management.StudioBackupService | Singleton | AgentStudio.Management.StudioBackupService
 AgentStudio.Management.StudioSelfObserver | Singleton | AgentStudio.Management.StudioSelfObserver
+AgentStudio.Milestones.IMilestoneCardUsage | Singleton | AgentStudio.Milestones.MilestoneCardUsage
 AgentStudio.Milestones.MilestoneService | Singleton | AgentStudio.Milestones.MilestoneService
 AgentStudio.Milestones.MilestoneStore | Singleton | AgentStudio.Milestones.MilestoneStore
 AgentStudio.ModelRouting.BetterCandidateService | Singleton | AgentStudio.ModelRouting.BetterCandidateService

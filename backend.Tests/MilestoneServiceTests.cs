@@ -147,14 +147,20 @@ public sealed class MilestoneServiceTests : IDisposable
         var (service, decisions, store) = Service();
         var context = new DefaultHttpContext();
 
-        var proposed = service.Propose("demo", Proposal("Release 1.0", MilestoneSourceKinds.Release, "1.0.0", first[..10]));
+        var proposed = service.Propose("demo", Proposal("Release 1.0", MilestoneSourceKinds.Release, "1.0.0", first[..10],
+            MilestoneCategories.Ui));
         Assert.Equal(201, proposed.Status);
         var one = proposed.Milestone!;
         Assert.Equal(("MS-1", first, MilestoneStates.Proposed), (one.Id, one.Commit, one.State));
         Assert.Equal(MilestoneCodeChangeStates.FirstMilestone, one.CodeChange.State);
         Assert.Empty(one.CodeChange.Areas);
         Assert.Contains("first milestone", one.CodeChange.Note);
-        Assert.Equal("AGT-10", Assert.Single(one.UiChange).Before.CardKey);
+        Assert.Equal("AGT-10", Assert.Single(one.UiChange.Views).Before.CardKey);
+        Assert.Equal((1, MilestoneCategories.Ui), (one.UiChange.ViewsChanged, one.Category));
+        // Usage of the cards completed up to the first proposal.
+        Assert.Equal((1, 1_000L, 0.10m), (one.Usage.Cards, one.Usage.Tokens, one.Usage.Cost));
+        Assert.Equal("invalid-milestone",
+            service.Propose("demo", Proposal("Bad", MilestoneSourceKinds.Goal, "G-2", first, category: "music")).Error);
 
         // The same source cannot stand for a second open milestone.
         Assert.Equal("milestone-exists",
@@ -164,11 +170,22 @@ public sealed class MilestoneServiceTests : IDisposable
         Assert.Equal("invalid-milestone",
             service.Propose("demo", Proposal("Bad", "wish", "G-1", first)).Error);
 
-        var confirmed = service.Confirm(context, "demo", "MS-1", new("The first release ships the board.", "team-lead"));
+        Assert.Equal("invalid-milestone-decision", service.Confirm(context, "demo", "MS-1",
+            new("Ships.", Lead, new(Lead, "Agreed"))).Error);
+        var confirmed = service.Confirm(context, "demo", "MS-1",
+            new("The first release ships the board.", Lead, new(SecondOpinion, "Agreed after reading the diff")));
         Assert.Null(confirmed.Error);
         var record = decisions.Read(confirmed.Milestone!.DecisionRecordKey!)!;
         Assert.Equal(("confirm", decisions.ProjectKey("demo")), (record.Choice, record.Project));
         Assert.Equal("The first release ships the board.", record.Timeline[^1].Reasons);
+        Assert.Equal([Lead, SecondOpinion], record.Timeline[^1].Deciders.Select(decider => decider.Identity));
+        // Decider, second opinion and pitch come from the confirming decision record.
+        Assert.Equal((Lead, MilestoneDeciderKinds.TeamMember), (confirmed.Milestone.DecidedBy, confirmed.Milestone.DecidedByKind));
+        Assert.Equal(new MilestoneSecondOpinion(SecondOpinion, MilestoneDeciderKinds.TeamMember, "Agreed after reading the diff"),
+            confirmed.Milestone.SecondOpinion);
+        Assert.Equal("The first release ships the board.", confirmed.Milestone.Pitch);
+        Assert.Equal(new MilestoneDecisionLink(record.Id, "confirm", Lead, MilestoneDeciderKinds.TeamMember,
+            MilestoneDecisionRelations.Decision), Assert.Single(confirmed.Milestone.Decisions));
         AssertSame(one.CodeChange, confirmed.Milestone.CodeChange);
         AssertSame(one.UiChange, confirmed.Milestone.UiChange);
         Assert.Equal("milestone-decided", service.Reject(context, "demo", "MS-1", new("Too late.", "team-lead")).Error);
@@ -178,6 +195,9 @@ public sealed class MilestoneServiceTests : IDisposable
         Card("AGT-11", later.AddMinutes(-60),
             ("progress-view-dark.png", later.AddMinutes(-60)), ("progress-view-dark.png", later.AddMinutes(-60)));
         Card("AGT-12", later.AddMinutes(-10), ("progress-view-light.png", later.AddMinutes(-10)), ("board.png", later.AddMinutes(-20)));
+        var ownerChoice = CardDecision(decisions, "AGT-11", "human:owner", "keep");
+        var teamChoice = CardDecision(decisions, "AGT-12", Lead, "ship");
+        CardDecision(decisions, "AGT-12", Lead, null);
 
         var two = service.Propose("demo", Proposal("Progress concept", MilestoneSourceKinds.Concept, "AGT-5017", second)).Milestone!;
         Assert.Equal(("MS-2", "MS-1"), (two.Id, two.PreviousMilestoneId));
@@ -192,15 +212,73 @@ public sealed class MilestoneServiceTests : IDisposable
                 new MilestoneAreaChange("docs/guide", 1, 0, 1),
                 new MilestoneAreaChange("tools", 1, 0, 0),
             ], two.CodeChange.Areas);
-        Assert.Equal(["board", "progress-view"], two.UiChange.Select(view => view.View));
-        var progress = two.UiChange.Single(view => view.View == "progress-view");
+        Assert.Equal(["board", "progress-view"], two.UiChange.Views.Select(view => view.View));
+        Assert.Equal(2, two.UiChange.ViewsChanged);
+        Assert.Equal("#/board", two.UiChange.Views[0].Route);
+        var progress = two.UiChange.Views.Single(view => view.View == "progress-view");
         Assert.Equal(("AGT-11", "AGT-12"), (progress.Before.CardKey, progress.After.CardKey));
+        Assert.Null(progress.Route);
+        Assert.Equal((7, 10, 2), (two.CodeChange.FilesChanged, two.CodeChange.LinesAdded, two.CodeChange.LinesRemoved));
+        Assert.Equal(MilestoneCategories.Other, two.Category);
+        // Only the cards completed since MS-1 count: AGT-10 completed before it.
+        Assert.Equal((2, 5_000L, 0.50m), (two.Usage.Cards, two.Usage.Tokens, two.Usage.Cost));
+        Assert.Equal([new MilestoneModelUsage("model-b", 3_000, 0.30m), new MilestoneModelUsage("model-a", 2_000, 0.20m)],
+            two.Usage.Models);
+        // The decided records of those cards; the open one is left out.
+        Assert.Equal(
+            [
+                new MilestoneDecisionLink(ownerChoice, "keep", "human:owner", MilestoneDeciderKinds.Owner, MilestoneDecisionRelations.Card, "AGT-11"),
+                new MilestoneDecisionLink(teamChoice, "ship", Lead, MilestoneDeciderKinds.TeamMember, MilestoneDecisionRelations.Card, "AGT-12"),
+            ], two.Decisions);
 
-        var rejected = service.Reject(context, "demo", "MS-2", new("The concept is not built yet.", "team-lead"));
+        var rejected = service.Reject(context, "demo", "MS-2", new("The concept is not built yet.", "human:owner"));
         Assert.Equal(MilestoneStates.Rejected, rejected.Milestone!.State);
         Assert.Equal("reject", decisions.Read(rejected.Milestone.DecisionRecordKey!)!.Choice);
+        Assert.Equal((MilestoneDeciderKinds.Owner, null), (rejected.Milestone.DecidedByKind, rejected.Milestone.Pitch));
         AssertSame(two.CodeChange, rejected.Milestone.CodeChange);
+        AssertSame(two.Usage, rejected.Milestone.Usage);
+        Assert.Equal(3, rejected.Milestone.Decisions.Count);
         Assert.Equal(["MS-2", "MS-1"], store.List("demo").Select(milestone => milestone.Id));
+
+        // Seen and course corrections leave the state alone.
+        Assert.Equal(["human:owner"], service.MarkSeen("demo", "ms-1", "human:owner").Milestone!.SeenBy);
+        Assert.Equal(["human:owner"], service.MarkSeen("demo", "MS-1", "human:owner").Milestone!.SeenBy);
+        Assert.Equal("milestone-not-found", service.MarkSeen("demo", "MS-9", "human:owner").Error);
+        Assert.Equal("invalid-course-correction", service.CorrectCourse("demo", "MS-1", new("  "), "human:owner").Error);
+        var corrected = service.CorrectCourse("demo", "MS-1", new("Keep the board columns as they were."), "human:owner");
+        Assert.Equal(201, corrected.Status);
+        Assert.Equal(MilestoneStates.Confirmed, corrected.Milestone!.State);
+        var correction = Assert.Single(corrected.Milestone.CourseCorrections);
+        Assert.Equal(("CC-1", MilestoneCourseCorrectionStates.Open, "human:owner"), (correction.Id, correction.State, correction.Author));
+        var correctionRecord = decisions.Read(correction.DecisionRecordKey)!;
+        Assert.Equal((StudioDecisionStatuses.Open, "Keep the board columns as they were."),
+            (correctionRecord.Status, correctionRecord.Reasons));
+        Assert.Contains(corrected.Milestone.Decisions, link => link.Key == correction.DecisionRecordKey
+            && link.Choice is null && link.Relation == MilestoneDecisionRelations.CourseCorrection);
+
+        var unread = service.List("demo", MilestoneFilters.Unread, "human:owner").List!;
+        Assert.Equal(["MS-2"], unread.Milestones.Select(milestone => milestone.Id));
+        Assert.Equal(1, unread.Summary.UnreadCount);
+        Assert.Equal(["CC-1"], unread.Summary.OpenCourseCorrections.Select(entry => entry.Id));
+        // MS-1's confirmation and AGT-12's record by a team member, MS-2's rejection and AGT-11's record by the owner.
+        Assert.Equal((2, 2, 0.5m), (unread.Summary.TeamMemberDecisions, unread.Summary.OwnerDecisions, unread.Summary.AutonomyShare));
+        Assert.Equal(["MS-1"], service.List("demo", MilestoneFilters.Autonomous, "human:owner").List!.Milestones.Select(milestone => milestone.Id));
+        Assert.Equal(2, service.List("demo", null, "human:someone-else").List!.Summary.UnreadCount);
+        Assert.Equal("invalid-milestone-filter", service.List("demo", "everything", "human:owner").Error);
+    }
+
+    private const string Lead = "team-member:chief-of-staff";
+    private const string SecondOpinion = "team-member:design-lead";
+
+    /// <summary>A decision record of a card; an open one when <paramref name="choice"/> is null.</summary>
+    private string CardDecision(StudioDecisionStore decisions, string card, string actor, string? choice)
+    {
+        var at = _clock.GetUtcNow().UtcDateTime;
+        var step = StudioDecisionWriter.Step("card-choice", at, choice, "Because.", actor,
+            actor.StartsWith("team-member:", StringComparison.Ordinal) ? "team-member" : "owner",
+            choice is null ? StudioDecisionStatuses.Open : StudioDecisionStatuses.Decided);
+        return decisions.WriteChoice(StudioDecisionWriter.Source("milestone-test", card, choice), "demo",
+            "Which way for " + card + "?", card, step)!;
     }
 
     /// <summary>Stored milestones come back with lists of their own, so compare their wire shape.</summary>
@@ -216,7 +294,7 @@ public sealed class MilestoneServiceTests : IDisposable
         var decisions = new StudioDecisionStore(config, new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance));
         var store = new MilestoneStore(config);
         var service = new MilestoneService(store, decisions, git, scanner,
-            new ScreenshotIndexService(scanner, NullLogger<ScreenshotIndexService>.Instance), _clock,
+            new ScreenshotIndexService(scanner, NullLogger<ScreenshotIndexService>.Instance), new Usage(), _clock,
             NullLogger<MilestoneService>.Instance);
         return (service, decisions, store);
     }
@@ -228,13 +306,35 @@ public sealed class MilestoneServiceTests : IDisposable
         ["WatchPaths:0:RootPath"] = Repo, ["WatchPaths:0:RepositoryPath"] = Repo,
     }).Build();
 
-    private static MilestoneProposal Proposal(string name, string kind, string sourceRef, string commit) =>
-        new(name, kind, sourceRef, commit, "What changed, told short.", "chronicler");
+    private static MilestoneProposal Proposal(string name, string kind, string sourceRef, string commit,
+        string? category = null) =>
+        new(name, kind, sourceRef, commit, "What changed, told short.", "chronicler", category);
+
+    /// <summary>Token usage per card id: AGT-10 used model-a, AGT-11 and AGT-12 both models.</summary>
+    private sealed class Usage : IMilestoneCardUsage
+    {
+        public TaskTokenSummary? Read(string project, string watchPath, string cardId) => cardId switch
+        {
+            "agt-10" => Summary(("model-a", 1_000, 0.10m)),
+            "agt-11" => Summary(("model-a", 2_000, 0.20m), ("model-b", 1_000, 0.10m)),
+            "agt-12" => Summary(("model-b", 2_000, 0.20m)),
+            _ => null,
+        };
+
+        private static TaskTokenSummary Summary(params (string Model, long Tokens, decimal Cost)[] calls) => new()
+        {
+            Entries = calls.Select(call => new TaskTokenCall
+            {
+                Model = call.Model, InputTokens = call.Tokens / 2, OutputTokens = call.Tokens - call.Tokens / 2,
+                EstimatedApiCostUsd = call.Cost, ModelPriced = true,
+            }).ToList(),
+        };
+    }
 
     private Milestone Sample(string id, string project, string version) => new(id, project, "Release " + version,
         MilestoneSourceKinds.Release, version, new string('a', 40), null, "chronicler", MilestoneStates.Proposed, null,
         _clock.GetUtcNow().UtcDateTime, null,
-        new(MilestoneCodeChangeStates.FirstMilestone, null, null, "first", []), []);
+        new(MilestoneCodeChangeStates.FirstMilestone, null, null, "first", []), MilestoneUiChange.Of([]));
 
     private static MilestoneComparison.CardScreenshot Shot(string card, string file, DateTime at,
         string? status = null, string caption = "") => new(card, new TaskScreenshot
@@ -251,7 +351,7 @@ public sealed class MilestoneServiceTests : IDisposable
         Directory.CreateDirectory(results);
         File.WriteAllText(Path.Combine(folder, "task.json"), System.Text.Json.JsonSerializer.Serialize(new
         { id = key.ToLowerInvariant(), key, title = "Card " + key, state = TaskStates.Completed, order = 1, agent = "codex",
-          createdAt = at }));
+          createdAt = at, enteredLaneAt = at }));
         var index = 0;
         foreach (var (file, when) in shots)
         {

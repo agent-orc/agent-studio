@@ -90,6 +90,31 @@ public sealed class MilestoneStore(IConfiguration configuration)
         return decided;
     }
 
+    /// <summary>
+    /// Changes a milestone in any state without changing its state: the
+    /// seen marks and course corrections. <paramref name="change"/> runs while
+    /// the row is locked and may write elsewhere first; the row commits only
+    /// after it returned. It returns null to keep the milestone as it is.
+    /// Null when the milestone is unknown.
+    /// </summary>
+    public Milestone? Update(string project, string id, Func<Milestone, Milestone?> change)
+    {
+        if (_path is null || !File.Exists(_path)) return null;
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        if (Read(connection, transaction, project, id) is not { } current) return null;
+        if (change(current) is not { } changed) return current;
+        if (changed.Id != current.Id || changed.State != current.State
+            || !string.Equals(Key(changed.Project), Key(current.Project), StringComparison.Ordinal))
+            throw new InvalidOperationException("An update keeps the milestone's id, project and state.");
+        using var update = Command(connection, transaction,
+            "UPDATE milestones SET body = $body WHERE project = $project AND id = $id",
+            ("$body", JsonSerializer.Serialize(changed, Json)), ("$project", Key(project)), ("$id", current.Id));
+        update.ExecuteNonQuery();
+        transaction.Commit();
+        return changed;
+    }
+
     private static Milestone? Read(SqliteConnection connection, SqliteTransaction? transaction, string project, string id)
     {
         using var command = Command(connection, transaction,

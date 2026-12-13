@@ -55,6 +55,8 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.DossierDecision, OperatorTier.T1 },
         { OperatorOperationIds.MilestonePropose, OperatorTier.T1 },
         { OperatorOperationIds.MilestoneDecide, OperatorTier.T1 },
+        { OperatorOperationIds.MilestoneSeen, OperatorTier.T1 },
+        { OperatorOperationIds.MilestoneCourseCorrect, OperatorTier.T1 },
         { OperatorOperationIds.ServiceRestart, OperatorTier.T1 },
         { OperatorOperationIds.HostDrain, OperatorTier.T1 },
         { OperatorOperationIds.HostResume, OperatorTier.T1 },

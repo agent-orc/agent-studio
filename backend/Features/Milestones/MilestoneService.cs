@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using AgentStudio.DecisionRecords;
 using AgentStudio.Git;
 using AgentStudio.Shared;
@@ -11,11 +13,16 @@ public sealed record MilestoneResult(Milestone? Milestone, string? Error = null,
     internal static MilestoneResult Refuse(int status, string error, string message) => new(null, error, message, status);
 }
 
+/// <summary>Answer of the milestone list; <see cref="Error"/> names a refusal the endpoint maps to a status.</summary>
+public sealed record MilestoneListResult(MilestoneList? List, string? Error = null, string? Message = null, int Status = 200);
+
 /// <summary>
 /// Proposes, confirms and rejects milestones of a project (AGT-5024). The code
-/// and UI comparison with the previous confirmed milestone are computed once,
-/// when the milestone is proposed; confirm and reject keep them unchanged and
-/// write their decision through the decision record store.
+/// and UI comparison with the previous confirmed milestone, the token usage of
+/// the cards completed since then and their decision records are computed
+/// once, when the milestone is proposed; confirm and reject keep them
+/// unchanged and write their decision through the decision record store. Seen
+/// marks and course corrections never change the milestone state.
 /// </summary>
 public sealed class MilestoneService(
     MilestoneStore store,
@@ -23,6 +30,7 @@ public sealed class MilestoneService(
     GitService git,
     TaskScannerService scanner,
     ScreenshotIndexService screenshots,
+    IMilestoneCardUsage usage,
     TimeProvider clock,
     ILogger<MilestoneService> logger)
 {
@@ -31,14 +39,30 @@ public sealed class MilestoneService(
     internal const int StoryLimit = 8000;
     internal const int ActorLimit = 200;
     internal const int ReasonLimit = 1600;
+    internal const int VerdictLimit = 300;
+    internal const int CourseCorrectionLimit = 4000;
     private const int ProposeAttempts = 3;
 
     /// <summary>The project's canonical name, or null when no project has this name.</summary>
     public string? ResolveProject(string projectName) => scanner.GetWatchPaths()
         .FirstOrDefault(entry => string.Equals(entry.Name, projectName, StringComparison.OrdinalIgnoreCase))?.Name;
 
-    public IReadOnlyList<Milestone>? List(string projectName) =>
-        ResolveProject(projectName) is { } project ? store.List(project) : null;
+    /// <summary>
+    /// The milestones of a project newest first, passed through
+    /// <paramref name="filter"/> for <paramref name="caller"/>, with the summary
+    /// and the day rollup. Reads stored milestones only.
+    /// </summary>
+    public MilestoneListResult List(string projectName, string? filter, string caller)
+    {
+        if (ResolveProject(projectName) is not { } project)
+            return new(null, "project-not-found", $"Project '{projectName}' does not exist.", 404);
+        if (!MilestoneProgress.IsFilter(filter))
+            return new(null, "invalid-milestone-filter",
+                $"filter is one of {string.Join(", ", MilestoneFilters.All)}, or empty for every milestone.", 400);
+        var all = store.List(project);
+        var listed = MilestoneProgress.Filter(all, filter, caller);
+        return new(new MilestoneList(listed, MilestoneProgress.Summarize(all, listed, caller), MilestoneProgress.Days(listed)));
+    }
 
     public MilestoneResult Propose(string projectName, MilestoneProposal? body)
     {
@@ -53,6 +77,7 @@ public sealed class MilestoneService(
         var sourceRef = Line(body.SourceRef)!;
         var proposedBy = Line(body.ProposedBy)!;
         var story = string.IsNullOrWhiteSpace(body.Story) ? null : body.Story.Trim().ReplaceLineEndings("\n");
+        var category = string.IsNullOrWhiteSpace(body.Category) ? MilestoneCategories.Other : body.Category.Trim();
 
         if (git.ResolveRepoRootForProject(project) is not { } repo)
             return MilestoneResult.Refuse(409, "project-repository-unavailable",
@@ -67,11 +92,15 @@ public sealed class MilestoneService(
             if (Duplicate(known, kind, sourceRef) is { } duplicate) return Exists(duplicate);
             var previous = PreviousConfirmed(known);
             var createdAt = clock.GetUtcNow().UtcDateTime;
+            var cards = Cards(project, previous, createdAt);
             var draft = new Milestone("", project, name, kind, sourceRef, commit, story, proposedBy,
                 MilestoneStates.Proposed, null, createdAt, null,
-                CodeChange(repo, previous, commit), UiChange(project, previous, createdAt))
+                CodeChange(repo, previous, commit), cards.UiChange)
             {
+                Category = category,
                 PreviousMilestoneId = previous?.Id,
+                Usage = cards.Usage,
+                Decisions = cards.Decisions,
             };
 
             Milestone? existing = null;
@@ -84,8 +113,9 @@ public sealed class MilestoneService(
             if (stored is not null)
             {
                 logger.LogInformation(
-                    "milestone-proposed project={Project} id={Id} source={SourceKind}:{SourceRef} commit={Commit} previous={Previous} areas={Areas} views={Views}",
-                    project, stored.Id, kind, sourceRef, commit, previous?.Id, stored.CodeChange.Areas.Count, stored.UiChange.Count);
+                    "milestone-proposed project={Project} id={Id} source={SourceKind}:{SourceRef} category={Category} commit={Commit} previous={Previous} areas={Areas} views={Views} cards={Cards} tokens={Tokens}",
+                    project, stored.Id, kind, sourceRef, category, commit, previous?.Id, stored.CodeChange.Areas.Count,
+                    stored.UiChange.ViewsChanged, stored.Usage.Cards, stored.Usage.Tokens);
                 return new MilestoneResult(stored, Status: 201);
             }
             if (existing is not null) return Exists(existing);
@@ -116,6 +146,16 @@ public sealed class MilestoneService(
         if (string.IsNullOrEmpty(decidedBy) || decidedBy.Length > ActorLimit)
             return MilestoneResult.Refuse(400, "invalid-milestone-decision",
                 $"Name who decides in up to {ActorLimit} characters on one line.");
+        (string By, string Verdict)? opinion = null;
+        if (body?.SecondOpinion is { } second)
+        {
+            if (Line(second.By) is not { Length: > 0 and <= ActorLimit } by
+                || Line(second.Verdict) is not { Length: > 0 and <= VerdictLimit } verdict
+                || string.Equals(by, decidedBy, StringComparison.OrdinalIgnoreCase))
+                return MilestoneResult.Refuse(400, "invalid-milestone-decision",
+                    $"A second opinion names another decider in up to {ActorLimit} characters and a verdict in up to {VerdictLimit} characters, each on one line.");
+            opinion = (by, verdict);
+        }
         if (store.Read(project, id) is not { } current)
             return MilestoneResult.Refuse(404, "milestone-not-found", $"Milestone '{id}' does not exist in project '{project}'.");
         if (current.State != MilestoneStates.Proposed)
@@ -125,7 +165,7 @@ public sealed class MilestoneService(
         Milestone? decided;
         try
         {
-            decided = store.Decide(project, current.Id, proposed => Record(proposed, choice, outcome, reason, decidedBy, project));
+            decided = store.Decide(project, current.Id, proposed => Record(proposed, choice, outcome, reason, decidedBy, opinion, project));
         }
         catch (MilestoneDecisionConflict conflict)
         {
@@ -145,30 +185,115 @@ public sealed class MilestoneService(
 
     /// <summary>
     /// Writes the decision record of a proposed milestone and returns the
-    /// decided milestone. Runs inside the milestone's write lock, so the
+    /// decided milestone, whose decider, second opinion and pitch are read
+    /// back from the record. Runs inside the milestone's write lock, so the
     /// milestone row commits only after the record exists.
     /// </summary>
-    private Milestone Record(Milestone proposed, string choice, string outcome, string reason, string decidedBy, string project)
+    private Milestone Record(Milestone proposed, string choice, string outcome, string reason, string decidedBy,
+        (string By, string Verdict)? opinion, string project)
     {
         var at = clock.GetUtcNow().UtcDateTime;
-        var step = StudioDecisionWriter.Step("milestone-" + choice, at, choice, reason, decidedBy,
-            StudioDecisionDecider.ActorKind(decidedBy));
+        var step = StudioDecisionWriter.Step("milestone-" + choice, at, choice, reason, decidedBy, DeciderKind(decidedBy));
+        if (opinion is { } second)
+            step = step with
+            {
+                Deciders = [.. step.Deciders, new StudioDecisionDecider(DeciderKind(second.By), second.By, second.Verdict, at)],
+            };
         // One decision record per milestone. A retry after the record was
         // written but the milestone was not finds the same record.
         var key = decisions.WriteChoice(StudioDecisionWriter.Source("milestone", decisions.ProjectKey(project), proposed.Id),
             project, Question(proposed), cardKey: null, step, options: Options)
             ?? throw new InvalidOperationException("The decision record could not be written.");
-        if (decisions.Read(key)?.Choice != choice)
+        if (decisions.Read(key) is not { } record || record.Choice != choice)
             throw new MilestoneDecisionConflict(key);
+        var link = MilestoneProgress.Link(record, MilestoneDecisionRelations.Decision);
+        // The record's first decider decided; a further one on the same step gave the second opinion.
+        var other = record.Timeline.Last(entry => !entry.IsAdvisory).Deciders.Where(entry => !entry.Shadow).Skip(1).LastOrDefault();
         return proposed with
         {
             State = outcome,
             DecisionRecordKey = key,
             DecidedAt = at,
-            DecidedBy = decidedBy,
-            DecisionReason = reason,
+            DecidedBy = link.DecidedBy ?? decidedBy,
+            DecidedByKind = link.DecidedByKind,
+            SecondOpinion = other is null ? null
+                : new MilestoneSecondOpinion(other.Identity, MilestoneProgress.KindOf(other), other.Verdict),
+            DecisionReason = record.Reasons ?? reason,
+            Pitch = outcome == MilestoneStates.Confirmed ? record.Reasons ?? reason : null,
+            Decisions = [link, .. proposed.Decisions.Where(entry => !string.Equals(entry.Key, key, StringComparison.OrdinalIgnoreCase))],
         };
     }
+
+    /// <summary>
+    /// The decider kind a milestone decision record stores: <c>team-member</c>
+    /// for a team member, otherwise the kind the decision records give an actor.
+    /// </summary>
+    private static string DeciderKind(string actor) =>
+        MilestoneProgress.KindOf(actor) == MilestoneDeciderKinds.TeamMember
+            ? MilestoneDeciderKinds.TeamMember
+            : StudioDecisionDecider.ActorKind(actor);
+
+    /// <summary>Marks the milestone seen for <paramref name="caller"/>; marking it again changes nothing.</summary>
+    public MilestoneResult MarkSeen(string projectName, string id, string caller)
+    {
+        if (ResolveProject(projectName) is not { } project)
+            return MilestoneResult.Refuse(404, "project-not-found", $"Project '{projectName}' does not exist.");
+        if (string.IsNullOrWhiteSpace(caller) || caller.Length > ActorLimit)
+            return MilestoneResult.Refuse(400, "invalid-milestone-seen", "The caller has no user to mark the milestone seen for.");
+        var seen = store.Update(project, id, current => MilestoneProgress.SeenBy(current, caller)
+            ? null
+            : current with { SeenBy = [.. current.SeenBy, caller] });
+        return seen is null
+            ? MilestoneResult.Refuse(404, "milestone-not-found", $"Milestone '{id}' does not exist in project '{project}'.")
+            : new MilestoneResult(seen);
+    }
+
+    /// <summary>
+    /// Stores an open course correction of the milestone by
+    /// <paramref name="author"/> and writes a decision record with its text.
+    /// The record is written inside the milestone's write lock, so the entry
+    /// commits only after the record exists; a retry with the same text finds the same record.
+    /// </summary>
+    public MilestoneResult CorrectCourse(string projectName, string id, MilestoneCourseCorrectionRequest? body, string author)
+    {
+        if (ResolveProject(projectName) is not { } project)
+            return MilestoneResult.Refuse(404, "project-not-found", $"Project '{projectName}' does not exist.");
+        var text = body?.Text?.Trim().ReplaceLineEndings("\n");
+        if (string.IsNullOrEmpty(text) || text.Length > CourseCorrectionLimit || text.Contains('\0'))
+            return MilestoneResult.Refuse(400, "invalid-course-correction",
+                $"Write the course correction as text of up to {CourseCorrectionLimit:N0} characters.");
+        if (string.IsNullOrWhiteSpace(author) || author.Length > ActorLimit)
+            return MilestoneResult.Refuse(400, "invalid-course-correction", "The caller has no user to write the course correction as.");
+        var corrected = store.Update(project, id, current =>
+        {
+            var at = clock.GetUtcNow().UtcDateTime;
+            var entryId = "CC-" + (current.CourseCorrections.Count + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var step = StudioDecisionWriter.Step("milestone-course-correction", at, null, text, author,
+                DeciderKind(author), StudioDecisionStatuses.Open);
+            var key = decisions.WriteChoice(StudioDecisionWriter.Source("milestone-course-correction",
+                    decisions.ProjectKey(project), current.Id, entryId, Fingerprint(author + "\n" + text)),
+                project, $"Course correction {entryId} of milestone {current.Id} \"{current.Name}\"", cardKey: null, step)
+                ?? throw new InvalidOperationException("The decision record could not be written.");
+            var link = decisions.Read(key) is { } record
+                ? MilestoneProgress.Link(record, MilestoneDecisionRelations.CourseCorrection)
+                : new MilestoneDecisionLink(key, null, author, MilestoneProgress.KindOf(author), MilestoneDecisionRelations.CourseCorrection);
+            return current with
+            {
+                CourseCorrections = [.. current.CourseCorrections,
+                    new MilestoneCourseCorrection(entryId, text, author, at, MilestoneCourseCorrectionStates.Open, key)],
+                Decisions = [.. current.Decisions, link],
+            };
+        });
+        if (corrected is null)
+            return MilestoneResult.Refuse(404, "milestone-not-found", $"Milestone '{id}' does not exist in project '{project}'.");
+        var entry = corrected.CourseCorrections[^1];
+        logger.LogInformation("milestone-course-correction project={Project} id={Id} entry={Entry} decision={Decision} by={Actor}",
+            project, corrected.Id, entry.Id, entry.DecisionRecordKey, author);
+        return new MilestoneResult(corrected, Status: 201);
+    }
+
+    private static string Fingerprint(string value) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..16];
 
     private static readonly IReadOnlyList<StudioDecisionOption> Options =
     [
@@ -200,20 +325,29 @@ public sealed class MilestoneService(
         if (git.LineChangesBetween(repo, previous.Commit, commit) is not { } files)
             return new(MilestoneCodeChangeStates.Unavailable, previous.Id, previous.Commit,
                 $"Git could not compare commit {previous.Commit} of milestone {previous.Id} with {commit}.", []);
-        return new(MilestoneCodeChangeStates.Compared, previous.Id, previous.Commit, null,
-            MilestoneComparison.GroupByArea(files));
+        return MilestoneComparison.Compared(previous.Id, previous.Commit, files);
     }
 
-    private IReadOnlyList<MilestoneViewChange> UiChange(string project, Milestone? previous, DateTime until)
+    private sealed record CardWindow(MilestoneUiChange UiChange, MilestoneUsage Usage, IReadOnlyList<MilestoneDecisionLink> Decisions);
+
+    /// <summary>
+    /// What the cards between the previous confirmed milestone and
+    /// <paramref name="until"/> contribute: the before and after screenshot
+    /// per view, and, of the cards that entered the completed lane in that
+    /// window, the summed token usage and their decided decision records.
+    /// </summary>
+    private CardWindow Cards(string project, Milestone? previous, DateTime until)
     {
         var watch = scanner.GetWatchPaths().FirstOrDefault(entry => entry.Name == project);
-        if (watch is null) return [];
+        if (watch is null) return new(MilestoneUiChange.Of([]), MilestoneUsage.None, []);
         var shots = new List<MilestoneComparison.CardScreenshot>();
+        var summaries = new List<TaskTokenSummary>();
+        var links = new List<MilestoneDecisionLink>();
         foreach (var task in scanner.ScanAutomationJobsWithArchive(watch.Path))
         {
+            var key = string.IsNullOrWhiteSpace(task.Key) ? task.Id : task.Key;
             try
             {
-                var key = string.IsNullOrWhiteSpace(task.Key) ? task.Id : task.Key;
                 shots.AddRange(screenshots.ListJobScreenshots(task.Id, task.WatchPath)
                     .Select(shot => new MilestoneComparison.CardScreenshot(key, shot)));
             }
@@ -221,8 +355,28 @@ public sealed class MilestoneService(
             {
                 logger.LogWarning(ex, "milestone-screenshots-read-failed project={Project} task={TaskId}", project, task.Id);
             }
+            if (task.State != TaskStates.Completed
+                || previous is not null && task.EnteredLaneAt <= previous.CreatedAt || task.EnteredLaneAt > until) continue;
+            try
+            {
+                if (usage.Read(project, task.WatchPath, task.Id) is { } summary) summaries.Add(summary);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                logger.LogWarning(ex, "milestone-usage-read-failed project={Project} task={TaskId}", project, task.Id);
+            }
+            links.AddRange(decisions.List("card", key)
+                .Where(record => record.Status != StudioDecisionStatuses.Open)
+                .Select(record => MilestoneProgress.Link(record, MilestoneDecisionRelations.Card, key)));
         }
-        return MilestoneComparison.SelectViews(shots, previous?.CreatedAt, until);
+        var decided = links
+            .GroupBy(link => link.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First())
+            .OrderBy(link => link.CardKey, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(link => link.Key, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        return new(MilestoneUiChange.Of(MilestoneComparison.SelectViews(shots, previous?.CreatedAt, until, project)),
+            MilestoneProgress.SumUsage(summaries), decided);
     }
 
     private static MilestoneResult? Validate(MilestoneProposal? body)
@@ -240,6 +394,8 @@ public sealed class MilestoneService(
             return Invalid($"The story holds up to {StoryLimit:N0} characters.");
         if (Line(body.ProposedBy) is not { Length: > 0 and <= ActorLimit })
             return Invalid($"Name who proposes the milestone in up to {ActorLimit} characters on one line.");
+        if (!string.IsNullOrWhiteSpace(body.Category) && !MilestoneCategories.All.Contains(body.Category.Trim()))
+            return Invalid($"category is one of {string.Join(", ", MilestoneCategories.All)}.");
         return null;
 
         static MilestoneResult Invalid(string message) => MilestoneResult.Refuse(400, "invalid-milestone", message);
