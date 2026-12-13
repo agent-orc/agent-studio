@@ -505,6 +505,16 @@ public static class TaskServerEndpoints
                 return Results.Forbid();
             return await InvokeAsync(() => store.ReserveProviderCanaryAsync(runnerId, instanceId, provider, ct));
         });
+        runners.MapPost("/{runnerId}/live-probe/{provider}", async (
+            HttpContext context, string runnerId, string provider, string instanceId,
+            TaskServerStore store, CancellationToken ct) =>
+        {
+            var principal = context.TaskServerPrincipal();
+            if (principal is not { Kind: TaskServerPrincipalKinds.Runner, RunnerId: { } boundRunner }
+                || !string.Equals(boundRunner, runnerId, StringComparison.Ordinal))
+                return Results.Forbid();
+            return await InvokeAsync(() => store.AdmitLiveProbeAsync(runnerId, instanceId, provider, ct));
+        });
         runners.MapGet("/{runnerId}/provider-comparison", async (
             HttpContext context, string runnerId, string provider, string? generation,
             string requestShape, string effectiveSource, string failureSignature,

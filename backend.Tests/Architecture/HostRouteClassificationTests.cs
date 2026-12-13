@@ -140,6 +140,7 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", "/api/v1/runners/{}/model-calls/invocations", Monolith.Optional, "The versioned model-call ingestion routes require Task Server attribution and delivery receipts."),
         new("POST", "/api/v1/runners/{}/project-probes/{}", Monolith.Optional, "Repository origin probes require durable repository registrations and per-runner, per-instance admission receipts used by standalone placement."),
         new("POST", "/api/v1/runners/{}/provider-canary/{}", Monolith.Optional, "Provider comparison and canary reservation require fleet-wide observations and reservation state."),
+        new("POST", "/api/v1/runners/{}/live-probe/{}", Monolith.Optional, "The DEV live-probe cap needs the Task Server's durable admission ledger; runners on a server without it stay uncapped."),
         new("GET", "/api/v1/runners/{}/provider-comparison", Monolith.Optional, "Provider comparison and canary reservation require fleet-wide observations and reservation state."),
         new("POST", "/api/v1/runners/{}/quota/claim", Monolith.RunnerScope),
         new("PUT", "/api/v1/runners/{}/quota/report", Monolith.RunnerScope),
