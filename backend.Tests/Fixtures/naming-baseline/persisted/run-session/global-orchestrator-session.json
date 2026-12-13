@@ -1,0 +1,1 @@
+{"sessionId":"global-session-fixture","model":"claude-opus-5-5","bootedAt":"2026-12-09T06:00:00Z","bootPromptPreview":"global boot","bootReplyPreview":"Ready.","cumulativeInputTokens":500,"cumulativeOutputTokens":20,"cumulativeCacheReadTokens":0,"cumulativeCacheCreationTokens":0,"calls":1,"lastUsedAt":"2026-12-09T06:00:10Z","lastError":null}

@@ -54,6 +54,7 @@ Use this page as the first stop when you need the right document quickly.
 | [media/](../media/) | Architecture diagrams and board and task-detail screenshots. |
 | [model-call-ledger/](../model-call-ledger/index.html) | Per-response model costs and attribution to cards, steps and hosts. |
 | [naming-glossary/](../naming-glossary/index.html) | Studio terminology, overloaded orchestrator names and the staged rename plan. |
+| [naming-glossary/contract-baseline.md](../naming-glossary/contract-baseline.md) | Naming contract baseline: routes with authorization, keys, settings, persisted formats and release entry points that rename cards must keep, and the tests and script that pin them (AGT-5002). |
 | [naming-integration-release-check/](../naming-integration-release-check/index.html) | Integration and Release check terminology and migration inventory. |
 | [orchestrator-improvement-scout/](../orchestrator-improvement-scout/index.html) | Periodic analysis of operational evidence for proposals operators can review. |
 | [orchestrator-rule-core/](../orchestrator-rule-core/index.html) | Typed decisions between orchestration steps and the boundaries that constrain them. |
