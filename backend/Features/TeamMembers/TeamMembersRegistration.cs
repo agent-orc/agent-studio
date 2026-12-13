@@ -42,12 +42,6 @@ internal static class TeamMembersRegistration
             registrationOrder.Add(1436, () => registrations.AddHostedService<PeoplePartnerWorker>());
         registrations.AddSingleton<IStudioDataValidator, TeamTemplateValidator>();
         registrations.AddSingleton<TeamTemplateCatalog>();
-        // AGT-4965: team archive, figures per team version and the Organisation department.
-        registrations.AddSingleton<TeamArchiveStore>();
-        registrations.AddSingleton<TeamEvaluationService>();
-        registrations.AddSingleton<OrganisationDepartment>();
-        if (!publicDemoExecutionProfile)
-            registrationOrder.Add(1437, () => registrations.AddHostedService<OrganisationWorker>());
         registrations.AddSingleton(sp => new TeamMemberNotesService(sp.GetRequiredService<GitService>(),
             sp.GetRequiredService<ManagedRepositoryMutationService>(), sp.GetRequiredService<ProjectRegistry>(),
             sp.GetRequiredService<TaskScannerService>(), sp.GetRequiredService<TeamMemberSchedulingService>(),
