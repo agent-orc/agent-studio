@@ -37,6 +37,10 @@ public sealed record StudioChangeActor(string Kind, string Identity, string? Rea
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioChangeDiff? Diff { get; init; }
 
+    /// <summary>The consequences the save showed before it was confirmed (AGT-4977).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioChangePreview? ConsequencesShown { get; init; }
+
     /// <summary>A version first read outside a Studio save: a commit, a hand edit or a deploy.</summary>
     internal static StudioChangeActor Outside(string? commitAuthor = null) => new(StudioChangeActorKinds.OutsideStudio,
         commitAuthor is { Length: > 0 } ? "commit:" + commitAuthor : StudioChangeActorKinds.OutsideStudio,

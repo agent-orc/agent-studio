@@ -82,9 +82,15 @@
       @if (candidate.weeklyUsd > list.answers.weeklyBudgetUsd) {
         <p role="status">This candidate exceeds the weekly budget. Change the budget or choose another candidate.</p>
       }
+      @if (hirePreview(); as request) {
+        <app-change-preview [request]="request" [confirmLabel]="'Hire ' + candidate.name" [busy]="busy()"
+          (confirmed)="confirmHire($event)" (cancelled)="hirePreview.set(null)" />
+      }
       <div class="actions">
-        <button type="button" class="btn btn--primary" [appPendingButton]="busy()"
-          [disabled]="busy() || candidate.weeklyUsd > list.answers.weeklyBudgetUsd" (click)="hire()">Hire {{ candidate.name }}</button>
+        @if (!hirePreview()) {
+          <button type="button" class="btn btn--primary" [appPendingButton]="busy()"
+            [disabled]="busy() || candidate.weeklyUsd > list.answers.weeklyBudgetUsd" (click)="hire()">Hire {{ candidate.name }}</button>
+        }
         @if (!trial() && candidate.trialUsd !== null) {
           <button type="button" class="btn" [disabled]="busy()" (click)="quote()">Review trial cost</button>
         }

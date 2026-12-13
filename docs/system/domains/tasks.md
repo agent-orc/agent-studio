@@ -2465,6 +2465,8 @@ records the Owner's decisions for PT-14.
   items, reports and receipts retain their `teamMemberId` and expose
   `instanceId`. The workspace budget returns the existing `teamMembers` map and
   an `instances` map keyed by instance ID.
+  The list also returns `modelCategories`, the model categories a Team
+  member's settings can choose (AGT-4977).
 
 - **Descriptor.** `docs/app/schemas/team-member.schema.json` (`TeamMemberDescriptorV1`):
   id, revision (`year.month.sequence`), title, aspect, kind

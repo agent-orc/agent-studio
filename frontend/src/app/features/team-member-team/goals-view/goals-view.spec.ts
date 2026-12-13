@@ -7,6 +7,7 @@ import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { GoalsViewComponent } from './goals-view';
 import type { GoalList, GoalView } from './goals.model';
+import { CHANGE_PREVIEW_URL } from '../../change-impact/change-impact.model';
 
 const seeded = { at: '2026-12-01T09:00:00Z', actor: 'Operator', reason: 'Seeded from the goal concept.', from: null, to: 'defined' };
 const goal = (key: string, overrides: Partial<GoalView>): GoalView => ({
@@ -108,8 +109,17 @@ describe('GoalsViewComponent', () => {
     await fixture.whenStable();
     (card.querySelector('input[name="reason"]') as HTMLInputElement).value = 'The measure is already covered.';
     card.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await fixture.whenStable();
+    const preview = http.expectOne(CHANGE_PREVIEW_URL);
+    expect(preview.request.body).toEqual({ kind: 'goal', id: 'PROJ-002:AGT-G5', change: { action: 'edit' } });
+    preview.flush({ id: 'p'.repeat(32), kind: 'goal', objectId: 'PROJ-002:AGT-G5', action: 'edit', atUtc: '2026-12-13T10:00:00Z',
+      usedBy: [], unheldRelations: [], openCards: [], runningDecisions: [], weeklyCost: null, violations: [], blocked: false });
+    await fixture.whenStable();
+    expect(http.match('/api/projects/PROJ-002/goals/AGT-G5/draft-decision')).toHaveLength(0);
+    (card.querySelector('[data-testid="change-preview-confirm"]') as HTMLButtonElement).click();
     const saved = http.expectOne('/api/projects/PROJ-002/goals/AGT-G5/draft-decision');
     expect(saved.request.body).toEqual({ outcome: 'rejected', reason: 'The measure is already covered.', expectedRevision: 'r1' });
+    expect(saved.request.headers.get('X-Change-Preview')).toBe('p'.repeat(32));
     saved.flush({ goal: { ...draft, state: 'rejected' } });
     await fixture.whenStable();
     expect(card.querySelector('[data-testid="goal-state-AGT-G5"]')?.textContent).toContain('Rejected');

@@ -9,6 +9,8 @@ import { stepUpErrorCode } from '../../../services/step-up-error';
 import { TeamMemberReportContentComponent } from '../team-member-report-content/team-member-report-content';
 import { type TeamMemberReport } from '../team-member-team-view/team-member-team.model';
 import { editorMemberMessage, editorPath, type TeamEditorMember, type TeamEditorState, type TeamScope } from '../team-editor.model';
+import { ChangePreviewComponent } from '../../change-impact/change-preview/change-preview.component';
+import { changePreviewHeaders, type ChangePreviewRequest } from '../../change-impact/change-impact.model';
 
 interface Choice { id: string; name: string }
 interface Answers {
@@ -35,7 +37,8 @@ interface HireApproval { decisionId: string; status: 'pending-owner' }
 
 @Component({
   selector: 'app-team-editor-add',
-  imports: [CurrencyPipe, DatePipe, NgTemplateOutlet, FormsModule, OwnerStepUpComponent, PendingButtonDirective, TeamMemberReportContentComponent],
+  imports: [CurrencyPipe, DatePipe, NgTemplateOutlet, FormsModule, OwnerStepUpComponent, PendingButtonDirective, TeamMemberReportContentComponent,
+    ChangePreviewComponent],
   templateUrl: './team-editor-add.html',
   styleUrl: './team-editor-add.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -64,6 +67,8 @@ export class TeamEditorAddComponent implements OnInit {
   protected readonly existing = computed(() => this.members()
     .filter(member => member.state !== 'retired' && !this.inTeam().includes(member.id)));
   protected readonly busy = signal(false);
+  /** AGT-4977: a hire shows its consequences, including the team's weekly cost, before it is confirmed. */
+  protected readonly hirePreview = signal<ChangePreviewRequest | null>(null);
   protected readonly verification = signal(false);
   protected readonly error = signal('');
   protected readonly approval = signal<HireApproval | null>(null);
@@ -85,6 +90,7 @@ export class TeamEditorAddComponent implements OnInit {
 
   protected choose(candidate: Candidate): void {
     this.selected.set(candidate);
+    this.hirePreview.set(null);
     this.trial.set(null);
     this.verification.set(false);
     this.error.set('');
@@ -99,22 +105,34 @@ export class TeamEditorAddComponent implements OnInit {
   }
 
   protected hire(): void {
-    this.confirm(this.selection());
+    const { id, candidate } = this.selection();
+    if (!id || !candidate) return;
+    const scope = this.scope();
+    this.hirePreview.set({
+      kind: 'team', id: scope.projectId ? `${scope.workspaceId}:${scope.projectId}` : scope.workspaceId,
+      change: { action: 'hire', shortlistId: id, candidate },
+    });
+  }
+
+  protected confirmHire(previewId: string): void {
+    this.confirm(this.selection(), previewId);
   }
 
   protected resumeHire(pending: PendingHire): void {
     this.confirm({ id: pending.id, candidate: pending.candidate });
   }
 
-  private confirm(selection: { id?: string; candidate?: string }): void {
+  private confirm(selection: { id?: string; candidate?: string }, previewId?: string): void {
     if (!selection.id || !selection.candidate) return;
     this.request<Hire | HireApproval>('/hire', selection, result => {
+      this.hirePreview.set(null);
       if ('member' in result) this.hired.emit(result);
       else this.approval.set(result);
-    });
+    }, previewId);
   }
 
   protected backToQuestions(): void {
+    this.hirePreview.set(null);
     this.shortlist.set(null);
     this.selected.set(null);
     this.trial.set(null);
@@ -152,11 +170,11 @@ export class TeamEditorAddComponent implements OnInit {
     return { id: this.shortlist()?.id, candidate: this.selected()?.id };
   }
 
-  private request<T>(operation: string, body: unknown, apply: (result: T) => void): void {
+  private request<T>(operation: string, body: unknown, apply: (result: T) => void, previewId?: string): void {
     if (this.busy()) return;
     this.busy.set(true);
     this.error.set('');
-    this.http.post<T>(editorPath(this.scope()) + '/hiring' + operation, body)
+    this.http.post<T>(editorPath(this.scope()) + '/hiring' + operation, body, { headers: changePreviewHeaders(previewId) })
       .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
         next: result => {
           this.busy.set(false);

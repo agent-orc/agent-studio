@@ -224,6 +224,11 @@ test('the owner checks and publishes a project team and sees both members of a h
   await surface.getByRole('button', { name: 'Check', exact: true }).click();
   await expect(surface.getByRole('region', { name: 'Draft check' })).toContainText('No errors or warnings');
   await surface.getByRole('button', { name: 'Publish', exact: true }).click();
+  // AGT-4977: the draft's consequences, with the team's weekly cost before and after, come before publishing.
+  const consequences = surface.getByTestId('change-preview');
+  await expect(consequences.getByTestId('change-weekly-cost')).toBeVisible();
+  await consequences.screenshot({ path: join(screenshots, 'team-publish-consequences.png'), animations: 'disabled' });
+  await consequences.getByTestId('change-preview-confirm').click();
   await expect(surface.getByText('Version published')).toBeVisible();
   const version = (await currentVersion.getAttribute('title'))!;
   expect(version).not.toBe(initialVersion.version);
@@ -288,6 +293,8 @@ test('the owner checks and publishes a project team and sees both members of a h
   const hire = hiring.getByRole('button', { name: /^Hire / });
   const hireName = (await hire.innerText()).replace(/^Hire /, '');
   await hire.click();
+  await expect(hiring.getByTestId('change-cost-after')).toBeVisible();
+  await hiring.getByTestId('change-preview-confirm').click();
   const inspector = surface.getByTestId('team-member-inspector');
   await expect(inspector.getByRole('heading', { name: hireName, exact: true })).toBeVisible();
   await expect(inspector.getByText('Documentation editor', { exact: true })).toBeVisible();

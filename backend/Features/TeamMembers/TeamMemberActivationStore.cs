@@ -161,6 +161,8 @@ public sealed record TeamMemberEntryV1(
 public sealed record TeamMemberListResponse(string WorkspaceId, IReadOnlyList<TeamMemberEntryV1> TeamMembers)
 {
     public IReadOnlyList<TeamMemberActivationV1> Instances { get; init; } = [];
+    /// <summary>The model categories a team member's settings can choose (AGT-4977).</summary>
+    public IReadOnlyList<string> ModelCategories { get; init; } = AgentStudio.Cli.TeamMemberModelCategory.Categories;
 }
 
 /// <summary>

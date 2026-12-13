@@ -54,6 +54,7 @@ Use this page as the first stop when you need the right document quickly.
 | [media/](../media/) | Architecture diagrams and board and task-detail screenshots. |
 | [model-call-ledger/](../model-call-ledger/index.html) | Per-response model costs and attribution to cards, steps and hosts. |
 | [naming-glossary/](../naming-glossary/index.html) | Studio terminology, overloaded orchestrator names and the staged rename plan. |
+| [naming-glossary/contract-baseline.md](../naming-glossary/contract-baseline.md) | Naming contract baseline: routes with authorization, keys, settings, persisted formats and release entry points that rename cards must keep, and the tests and script that pin them (AGT-5002). |
 | [naming-integration-release-check/](../naming-integration-release-check/index.html) | Integration and Release check terminology and migration inventory. |
 | [orchestrator-improvement-scout/](../orchestrator-improvement-scout/index.html) | Periodic analysis of operational evidence for proposals operators can review. |
 | [orchestrator-rule-core/](../orchestrator-rule-core/index.html) | Typed decisions between orchestration steps and the boundaries that constrain them. |
@@ -95,6 +96,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Installation decision records: IDs, place lookups, cost, decision detail and Owner overrides | [system/contracts/decision-records.md](../system/contracts/decision-records.md) |
 | Decision record version sets: kinds, run capture, team version of a decision, the version API (AGT-4975) | [system/contracts/decision-record-versions.md](../system/contracts/decision-record-versions.md) |
 | Change records: watched objects, one record per new version, version history and the "Changes" filter (AGT-4976) | [system/contracts/decision-record-changes.md](../system/contracts/decision-record-changes.md) |
+| Change impact before saving: "used by" index, change preview API, fixed limits that block, consequences shown on change records (AGT-4977) | [system/contracts/change-impact.md](../system/contracts/change-impact.md) |
 | Brief check before Ready: trigger, pickup hold, verdict and fail-open rules, model setting, run anyway and skip, evaluation endpoint (AGT-4727) | [system/contracts/brief-check.md](../system/contracts/brief-check.md) |
 | Manual Windows TPM and macOS Secure Enclave probe | [operator-elevated-session/hardware-probe.md](../operator-elevated-session/hardware-probe.md) |
 | Library release commands and branches | [operations/setup/library-releases.md](../operations/setup/library-releases.md) |

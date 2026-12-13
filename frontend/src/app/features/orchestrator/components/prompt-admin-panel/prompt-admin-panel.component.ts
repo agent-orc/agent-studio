@@ -26,6 +26,8 @@ import { InstructionCatalogueComponent } from '../instruction-catalogue/instruct
 import { InstructionDetailComponent } from '../instruction-detail/instruction-detail.component';
 import { InstructionReleaseHistoryComponent } from '../instruction-release-history/instruction-release-history.component';
 import { VersionHistoryComponent } from '../../../decision-records/version-history/version-history.component';
+import { ChangePreviewComponent } from '../../../change-impact/change-preview/change-preview.component';
+import type { ChangePreviewRequest } from '../../../change-impact/change-impact.model';
 import {
   InstructionCatalogService,
   InstructionDetail,
@@ -69,6 +71,7 @@ import {
     InstructionDetailComponent,
     InstructionReleaseHistoryComponent,
     VersionHistoryComponent,
+    ChangePreviewComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './prompt-admin-panel.component.html',
@@ -244,22 +247,34 @@ export class PromptAdminPanelComponent implements OnInit {
     }
   }
 
-  async save(): Promise<void> {
+  /** AGT-4977: saving or resetting a prompt first shows who read it in the last 30 days. */
+  readonly promptChange = signal<{ action: 'save' | 'reset'; name: string; request: ChangePreviewRequest } | null>(null);
+
+  save(): void {
     const name = this.selectedName();
     if (!name || this.busy() || !this.dirty()) return;
-    await this.run(() => this.api.saveOverride(name, this.draft()));
+    this.promptChange.set({ action: 'save', name, request: { kind: 'prompt', id: name, change: { action: 'edit' } } });
   }
 
-  async resetToDefault(): Promise<void> {
+  resetToDefault(): void {
     const name = this.selectedName();
     if (!name || this.busy()) return;
-    await this.run(() => this.api.resetToDefault(name));
+    this.promptChange.set({ action: 'reset', name, request: { kind: 'prompt', id: name, change: { action: 'edit' } } });
   }
 
-  async takeNewDefault(): Promise<void> {
+  async confirmPromptChange(previewId: string): Promise<void> {
+    const change = this.promptChange();
+    if (!change || change.name !== this.selectedName() || this.busy()) return;
+    await this.run(() => change.action === 'save'
+      ? this.api.saveOverride(change.name, this.draft(), previewId)
+      : this.api.resetToDefault(change.name, previewId));
+    if (!this.actionError()) this.promptChange.set(null);
+  }
+
+  takeNewDefault(): void {
     // "Auf neuen Default": discard the override entirely so the shipped
-    // default wins again.
-    await this.resetToDefault();
+    // default wins again, after its consequences are shown.
+    this.resetToDefault();
   }
 
   async keepMine(): Promise<void> {

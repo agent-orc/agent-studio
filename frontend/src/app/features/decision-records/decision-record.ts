@@ -1,3 +1,5 @@
+import type { ChangePreview } from '../change-impact/change-impact.model';
+
 type Influence = 'read' | 'cited' | 'decisive';
 
 interface DecisionSource {
@@ -30,6 +32,8 @@ interface DecisionStep {
   deciders?: DecisionDecider[];
   teamChange?: TeamChange;
   teamHireApproval?: TeamHireApproval;
+  /** AGT-4977: the consequences shown before a watched change was saved. */
+  consequencesShown?: ChangePreview | null;
 }
 
 interface TeamChange {

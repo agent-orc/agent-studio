@@ -115,7 +115,7 @@ public sealed class GateHostMemoryTests : IDisposable
             Assert.Equal(4 * gib, warmGuard.ReservedBytes);
 
         // A test project outside the command lists inherits the first declared .NET test stage.
-        var other = DeterministicTestScope.DotNetProjectCommand(plan, "other.Tests/Other.Tests.csproj", ["Other.Tests.SampleTests"])!;
+        var other = DeterministicTestScope.DotNetProjectCommand(plan, DotNetBuiltProjects.Unknown, "other.Tests/Other.Tests.csproj", ["Other.Tests.SampleTests"])!;
         var otherAdmission = GateHostMemory.Request.Resolve(plan, other, other.Command, stageMeasurement: false);
         Assert.Equal(16 * gib, otherAdmission.Resources?.MemoryBytes);
         Assert.Equal(other.Command, otherAdmission.Invocation);

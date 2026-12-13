@@ -218,6 +218,7 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 ## `scripts/release`
 
 - [`changelog-section.sh`](release/changelog-section.sh)
+- [`check-release-entry-points.sh`](release/check-release-entry-points.sh)
 - [`extract-release-notes.sh`](release/extract-release-notes.sh)
 - [`generate-build-manifest.mjs`](release/generate-build-manifest.mjs)
 - [`generate-build-manifest.test.sh`](release/generate-build-manifest.test.sh)

@@ -11,6 +11,8 @@ import { TeamEditorAddComponent } from '../team-editor-add/team-editor-add';
 import { TeamEditorCanvasComponent } from '../team-editor-canvas/team-editor-canvas';
 import { TeamEditorMemberComponent } from '../team-editor-member/team-editor-member';
 import { VersionHistoryComponent } from '../../decision-records/version-history/version-history.component';
+import { ChangePreviewComponent } from '../../change-impact/change-preview/change-preview.component';
+import { changePreviewHeaders, type ChangePreviewRequest } from '../../change-impact/change-impact.model';
 import { editorMemberMessage, editorPath, holdsRight, type RelationDraft, type RightMode, type TeamCheck, type TeamDefinition,
   type TeamEditorMember, type TeamEditorState, type TeamIssue, type TeamPublication, type TeamRelation, type TeamScope } from '../team-editor.model';
 
@@ -19,7 +21,7 @@ const NO_ISSUES: readonly TeamIssue[] = [];
 @Component({
   selector: 'app-team-editor',
   imports: [LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, TeamEditorAddComponent, VersionHistoryComponent,
-    TeamEditorCanvasComponent, TeamEditorMemberComponent, OwnerStepUpComponent],
+    TeamEditorCanvasComponent, TeamEditorMemberComponent, OwnerStepUpComponent, ChangePreviewComponent],
   templateUrl: './team-editor.html',
   styleUrl: './team-editor.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -58,6 +60,8 @@ export class TeamEditorComponent {
   protected readonly templateLabel = templateLabel;
   protected readonly versionKey = versionKey;
   protected readonly verification = signal(false);
+  /** AGT-4977: the draft's consequences, shown before it is published. */
+  protected readonly publishPreview = signal<ChangePreviewRequest | null>(null);
   private readonly templateDraft = signal<{ template: TemplateVersion; preview: TemplatePreview } | null>(null);
   private selectAfterLoad: string | null = null;
   private saveId = crypto.randomUUID();
@@ -291,15 +295,25 @@ export class TeamEditorComponent {
     if (definition) this.edit({ ...definition, weeklyBudgetUsd: Number.isFinite(value) ? value : null });
   }
 
-  protected publish(): void {
+  /** Publishing first shows who the draft affects and the team's weekly cost before and after. */
+  protected reviewPublish(): void {
+    const definition = this.definition();
+    if (!definition || !this.canPublish()) return;
+    this.publishPreview.set({ kind: 'team', id: this.teamId(),
+      change: { action: 'publish', definition, ...(this.templateDraft() ? { templateDraft: true } : {}) } });
+  }
+
+  protected publish(previewId: string): void {
     const state = this.loaded();
     const definition = this.definition();
     if (!state || !definition || !this.canPublish()) return;
     const template = this.templateDraft();
     const draft = { definition, baseVersion: state.version };
     const payload = template ? { ...draft, template: template.template, planToken: template.preview.planToken } : draft;
-    this.run('publish', this.http.post<TeamPublication>(this.endpoint() + (template ? '/templates/publish' : '/publish'), payload),
+    this.run('publish', this.http.post<TeamPublication>(this.endpoint() + (template ? '/templates/publish' : '/publish'), payload,
+      { headers: changePreviewHeaders(previewId) }),
       result => {
+        this.publishPreview.set(null);
         if (template) {
           this.templateNotice.set('Template draft published.');
           this.reload();
@@ -360,6 +374,7 @@ export class TeamEditorComponent {
   }
 
   private invalidateCheck(): void {
+    this.publishPreview.set(null);
     this.result.set(null);
     this.published.set(false);
     this.error.set('');

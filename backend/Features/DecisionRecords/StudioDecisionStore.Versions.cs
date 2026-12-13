@@ -55,6 +55,7 @@ public sealed partial class StudioDecisionStore
             ("$body", Serialize(StudioVersionIdentity.Union(versions))));
         insert.ExecuteNonQuery();
         KeepRules(connection, transaction, versions, at);
+        IndexReads(connection, transaction, run, versions, at);
         transaction.Commit();
         DrainChanges();
     }
@@ -108,6 +109,7 @@ public sealed partial class StudioDecisionStore
         SqliteTransaction transaction, string run, IReadOnlyList<StudioDecisionVersion> added)
     {
         KeepRules(connection, transaction, added, DateTime.UtcNow);
+        IndexReads(connection, transaction, run, added, DateTime.UtcNow);
         var current = RunVersions(connection, transaction, run);
         var merged = StudioVersionIdentity.Union(current, added);
         if (current is not null && merged.Count == current.Count) return current;
@@ -229,7 +231,7 @@ public sealed partial class StudioDecisionStore
         try
         {
             connection.Open();
-            using var schema = Command(connection, null, VersionSchema);
+            using var schema = Command(connection, null, VersionSchema + ImpactSchema);
             schema.ExecuteNonQuery();
             return connection;
         }
