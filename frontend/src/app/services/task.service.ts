@@ -82,7 +82,7 @@ import type {
   RunFilesResponse,
   RunDiffResponse,
   RunContextResponse,
-} from '../features/run-timeline';
+} from '../domain/tokens/run-timeline.model';
 import type { TaskTimelineEvent } from '../features/task-timeline';
 import type {
   TaskPipelineResponse,

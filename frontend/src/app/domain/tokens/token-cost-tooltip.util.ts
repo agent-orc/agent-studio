@@ -51,7 +51,7 @@ export function incompleteTokenCostLabel(unpricedRuns: number): string {
   return `incomplete (${runs} run${runs === 1 ? '' : 's'} without price)`;
 }
 
-export function tokenPriceGapReason(reason: string): string {
+function tokenPriceGapReason(reason: string): string {
   switch (reason.trim().toLowerCase()) {
     case 'nopricefordate':
       return 'No price was available for the run date (NoPriceForDate).';

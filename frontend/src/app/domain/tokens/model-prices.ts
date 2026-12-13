@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
-import type { TokenPriceBasis } from './cost-breakdown.service';
+import type { TokenPriceBasis } from './token-price-basis';
 
 interface PriceResponse {
   items: { model: string; estimate: { modelKnown: boolean; priceBasis: TokenPriceBasis | null } }[];

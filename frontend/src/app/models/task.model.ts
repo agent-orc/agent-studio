@@ -88,7 +88,15 @@ export interface BatchMoveJobResponse {
 // own field types reference feature-owned shapes without copying them.
 import type { RemedyAction } from './remedy-action.model';
 import type { TaskCommitInfo, TaskProvenanceRecord, TaskMergeSignal, TaskIntegrationStatus } from '../features/git';
-import type { TaskTokenSummary } from '../features/tokens';
+import type { TaskTokenSummary } from '../domain/tokens/task-token-summary.model';
+import type { ContextUsageMetric, TaskExecutionLocation } from '../domain/tasks/task-primitives';
+
+// Shared task primitives live in domain/tasks (AGT-5001, layering slice F04).
+export type {
+  RemoteDispatchRejection,
+  TaskExecutionLocation,
+  TaskExecutionState,
+} from '../domain/tasks/task-primitives';
 import type { OrchestratorLogEntry, OrchestratorSession } from '../features/orchestrator';
 
 /** One row in `logs/session-events.jsonl` for a job. */
@@ -101,7 +109,7 @@ import type { OrchestratorLogEntry, OrchestratorSession } from '../features/orch
  * lineEnd are 1-based indices into cli-output.log so the drill-down
  * activity-log filter does not have to re-derive the boundaries.
  */
-// (Run timeline / commits / files / diff now in features/run-timeline/models; re-exported below)
+// (Run timeline / commits / files / diff now in domain/tokens/run-timeline.model.ts, re-exported by features/run-timeline)
 
 // (GitProjectSummary, GitHygieneStatus, TaskHygieneContext now in features/git/models/git.model.ts; re-exported above)
 
@@ -1120,56 +1128,7 @@ export interface TaskRunnerInfo {
   acquiredAt: string;
 }
 
-export type TaskExecutionState =
-  | 'local-running'
-  | 'remote-running'
-  | 'remote-disconnected'
-  /**
-   * No authority covers this remote run any more: its heartbeat is older than
-   * the lease it was renewing, or no lease is held and no activity arrives.
-   * Distinct from `remote-disconnected`, where the lease is still valid.
-   */
-  | 'remote-stale'
-  | 'queued-remote'
-  | 'recovering'
-  | 'no-active-execution';
-
-export interface RemoteDispatchRejection {
-  code: string;
-  runnerId: string;
-  runnerName: string;
-  reason: string;
-  rejectedAtUtc: string;
-  /** AGT-4692: provider a quota-admission wait waits for, e.g. `codex`. */
-  quotaCliType?: string | null;
-  /** AGT-4692: quota window that holds the card, e.g. `Weekly`. */
-  quotaWindow?: string | null;
-}
-
-export interface TaskExecutionLocation {
-  state: TaskExecutionState;
-  executionKind: 'local' | 'remote' | 'none';
-  runnerId?: string | null;
-  clientId?: string | null;
-  hostDisplayName?: string | null;
-  configuredRunnerId?: string | null;
-  startedAt?: string | null;
-  lastHeartbeat?: string | null;
-  lastActivityAt?: string | null;
-  processId?: number | null;
-  sessionId?: string | null;
-  branch?: string | null;
-  worktreePath?: string | null;
-  /** Board cards omit `none`, the trust reason and the detail-only facts above. */
-  connectionState?: string;
-  leaseState?: string;
-  trustReason?: string;
-  historical?: boolean;
-  /** Latest remote Runner refusal during the task's current Ready-lane stay. */
-  lastRejection?: RemoteDispatchRejection | null;
-  /** Last runner event the server can name, shown for a disconnected or stale remote run. */
-  lastRunnerEvent?: string | null;
-}
+// (TaskExecutionState, RemoteDispatchRejection, TaskExecutionLocation now in domain/tasks/task-primitives.ts; re-exported above)
 
 /**
  * Provenance of an out-of-band task completion. Mirrors backend
@@ -1278,7 +1237,7 @@ export interface ClientDefaultsResponse {
  * Surfaced on the kanban card as a colour-tiered "token bubble" with a
  * hover popover that lists per-call rows.
  */
-// (TaskTokenSummary, TaskTokenCall now in features/tokens/models/tokens.model.ts; re-exported below)
+// (TaskTokenSummary, TaskTokenCall now in domain/tokens/task-token-summary.model.ts)
 
 export interface AutoLoopSnapshot {
   iteration: number;
@@ -1696,10 +1655,7 @@ export interface ContextUsageSnapshot {
   rawText: string;
 }
 
-export interface ContextUsageMetric {
-  label: string;
-  value: string;
-}
+// (ContextUsageMetric now in domain/tasks/task-primitives.ts)
 
 export interface ContextUsageSection {
   title: string;
