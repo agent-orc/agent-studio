@@ -4,7 +4,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { UiPreferencesService } from '../../../shell/state/ui-preferences.service';
+import { UiPreferencesService } from '../../../../core/workspace/ui-preferences.service';
 import { OrchestratorSideSheetComponent } from './orchestrator-side-sheet.component';
 
 describe('OrchestratorSideSheetComponent project entry', () => {

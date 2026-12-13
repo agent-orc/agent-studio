@@ -33,7 +33,6 @@ export {
   CLI_MANAGEMENT_HREF,
   ledgerHref,
   describeLedgerScope,
-  ledgerScopeFromHash,
   UNKNOWN,
 } from './usage-detail.util';
 export type { UsageDetailFocus, UsageDetailView, UsageLedgerScope } from './usage-detail.util';

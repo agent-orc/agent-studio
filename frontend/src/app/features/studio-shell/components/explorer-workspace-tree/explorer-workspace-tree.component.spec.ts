@@ -14,6 +14,7 @@ import { TooltipDirective } from 'coding-agent-chat/shared';
 import type { RegistryWorkspaceListItem, RegistryProjectSummary } from '../../../../models/task.model';
 import { ExplorerProjectDestinationsComponent } from '../explorer-project-destinations/explorer-project-destinations';
 import { ExplorerSectionsService } from '../../services/explorer-sections.service';
+import { WORKSPACE_DIRECTORY_PROVIDER } from '../../../../services/workspace-directory.provider';
 
 function project(displayName: string, workspaceId: string, storage: string): RegistryProjectSummary {
   return {
@@ -68,6 +69,7 @@ beforeEach(async () => {
   await TestBed.configureTestingModule({
     imports: [ExplorerWorkspaceTreeComponent],
     providers: [
+      WORKSPACE_DIRECTORY_PROVIDER,
       provideZonelessChangeDetection(),
       provideHttpClient(),
       provideHttpClientTesting(),

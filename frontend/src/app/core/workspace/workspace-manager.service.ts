@@ -1,5 +1,5 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { TaskService } from '../../../services/task.service';
+import { WORKSPACE_DIRECTORY } from './workspace-directory.port';
 
 /**
  * Owns the visibility of the "+ Add workspace" modal plus the
@@ -15,6 +15,9 @@ import { TaskService } from '../../../services/task.service';
  * client-side uniqueness check inside the dialog has data to compare
  * against without a second round trip.
  *
+ * The registry lookup and refresh go through the `WORKSPACE_DIRECTORY`
+ * port that the application root binds (frontend layering F03).
+ *
  * `registryChanged` is a monotonic counter that bumps after every
  * successful create or delete. The studio-shell watches it via an
  * effect and calls `reloadRegistryWorkspaces()` so the sidebar tree
@@ -22,7 +25,7 @@ import { TaskService } from '../../../services/task.service';
  */
 @Injectable({ providedIn: 'root' })
 export class WorkspaceManagerService {
-  private readonly jobService = inject(TaskService);
+  private readonly directory = inject(WORKSPACE_DIRECTORY);
 
   readonly createOpen = signal(false);
   readonly onboardProjectOpen = signal(false);
@@ -35,9 +38,9 @@ export class WorkspaceManagerService {
    *  Safe to call repeatedly; failures are silent so a transient
    *  backend hiccup doesn't block the dialog from opening. */
   prime(): void {
-    this.jobService.getRegistryWorkspaces().subscribe({
-      next: (entries) => {
-        this.knownNames.set((entries ?? []).map(e => e.displayName));
+    this.directory.workspaceNames().subscribe({
+      next: (names) => {
+        this.knownNames.set(names);
       },
       error: () => { /* leave previous snapshot */ },
     });
@@ -68,14 +71,14 @@ export class WorkspaceManagerService {
   refreshAndClose(): void {
     this.registryChanged.update(n => n + 1);
     this.prime();
-    this.jobService.refresh(true);
+    this.directory.refresh();
     this.createOpen.set(false);
   }
 
   refreshAfterProjectCreate(): void {
     this.registryChanged.update(n => n + 1);
     this.prime();
-    this.jobService.refresh(true);
+    this.directory.refresh();
     this.closeProjectOnboard();
   }
 
@@ -101,6 +104,6 @@ export class WorkspaceManagerService {
   refreshAfterDelete(): void {
     this.registryChanged.update(n => n + 1);
     this.prime();
-    this.jobService.refresh(true);
+    this.directory.refresh();
   }
 }

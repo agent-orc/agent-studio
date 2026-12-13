@@ -15,7 +15,7 @@ import {
 import { TaskService } from '../../../../services/task.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { CliCatalogStore } from '../../../cli';
-import { WorkspaceManagerService } from '../../state/workspace-manager.service';
+import { WorkspaceManagerService } from '../../../../core/workspace/workspace-manager.service';
 import { RemoteHostsService, codingLocationUnavailableReason, type RemoteHost } from '../../../remote-hosts';
 import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { ServerCheckoutStore } from '../../../server-checkout';

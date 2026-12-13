@@ -1,7 +1,7 @@
 import { DestroyRef, computed, inject, Injectable, signal } from '@angular/core';
 
 /**
- * Cycle 9 shell feature service: durable user-interface preferences
+ * Core workspace service (F03, formerly the Cycle 9 shell feature service): durable user-interface preferences
  * that survive across reloads. Lifted out of `app.ts` per ADR-0034 so
  * the shell stops owning persistence wiring for prefs that have
  * nothing to do with kanban data flow.

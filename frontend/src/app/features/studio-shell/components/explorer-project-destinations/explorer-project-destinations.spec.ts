@@ -5,10 +5,12 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { describe, expect, it, vi } from 'vitest';
 import { ExplorerProjectDestinationsComponent } from './explorer-project-destinations';
+import { WORKSPACE_DIRECTORY_PROVIDER } from '../../../../services/workspace-directory.provider';
 
 describe('ExplorerProjectDestinationsComponent', () => {
   it('highlights Settings and emits its destination for the containing project', () => {
     TestBed.configureTestingModule({ imports: [ExplorerProjectDestinationsComponent], providers: [
+      WORKSPACE_DIRECTORY_PROVIDER,
       provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
     ] });
     const fixture = TestBed.createComponent(ExplorerProjectDestinationsComponent);

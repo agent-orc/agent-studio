@@ -81,14 +81,13 @@ import {
 } from './features/project-detail/runtime';
 import {
   StatusBarComponent, AccountControlComponent,
-  UiPreferencesService,
   WorkspaceBannerComponent,
-  WorkspaceManagerService,
-  WorkspaceOverlaysService,
   WorkspaceOverlaysHostComponent,
   FirstRunLaunchService,
-  type WorkspaceSettingsSection,
 } from './features/shell';
+import { UiPreferencesService } from './core/workspace/ui-preferences.service';
+import { WorkspaceManagerService } from './core/workspace/workspace-manager.service';
+import { WorkspaceOverlaysService, type WorkspaceSettingsSection } from './core/workspace/workspace-overlays.service';
 import {
   AutoReviewIndicatorComponent,
   OnboardProjectDialogComponent,
