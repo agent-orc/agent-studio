@@ -470,6 +470,13 @@
       "strategy": "Move the Prompt rule blocks section into docs/system/contracts/prompt-rules.md, linked from the pipeline's mandatory prompt rules; keep runtime asset publication, catalog diagnostics and release rehearsal here.",
       "lines": 202,
       "bytes": 15170
+    },
+    {
+      "path": "backend.Tests/StudioDecisionStoreTests.cs",
+      "status": "measured-backlog",
+      "strategy": "Every card that adds a /api/decision-records route edits the hard-coded route count. Move the route permission check into the partial StudioDecisionStoreTests.Routes.cs as a table of route, method and declared permission, so a new route adds one row there; keep store, citation and scope tests here.",
+      "lines": 226,
+      "bytes": 13879
     }
   ]
 }
