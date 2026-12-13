@@ -76,6 +76,10 @@ public sealed partial class TeamMemberEndpointsTests
         var occurrences = factory.Services.GetRequiredService<TeamMemberOccurrenceService>();
         Assert.Equal((true, null), await occurrences.CompleteAsync(completion, now.AddSeconds(1), default));
         Assert.Equal((true, null), await occurrences.CompleteAsync(completion, now.AddSeconds(2), default));
+        // AGT-4976: notes a team member writes are not watched one by one; they write no change record.
+        var decisions = factory.Services.GetRequiredService<AgentStudio.DecisionRecords.StudioDecisionStore>();
+        decisions.DrainChanges();
+        Assert.Empty(decisions.Changes(DateTime.MinValue, DateTime.MaxValue));
 
         var qualityPath = $"{collection}/{quality.InstanceId}/notes";
         var rows = (await owner.GetFromJsonAsync<TeamMemberNoteView[]>(qualityPath))!;

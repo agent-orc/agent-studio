@@ -132,4 +132,8 @@
       }
     }
   }
+  @if (loaded(); as state) {
+    <app-version-history class="team-versions" kind="team" [objectId]="teamId()" [refresh]="state.version"
+      heading="Team version history" />
+  }
 </main>

@@ -11,6 +11,7 @@ import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/comp
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import type { TeamDecisionEntry } from '../../decision-records/decision-record';
 import { TeamDecisionListComponent } from './team-decision-list/team-decision-list';
+import { ChangeDecisionListComponent } from './change-decision-list/change-decision-list';
 import { attentionActionLabel, attentionCard, attentionTarget } from '../models/operator-attention.model';
 import { OperatorAttentionService, attentionReadDenied } from '../services/operator-attention.service';
 import { DecisionEnrollmentComponent } from './decision-enrollment/decision-enrollment';
@@ -28,7 +29,7 @@ import {
 } from './decision-detail';
 
 const DETAIL_PATH = '/api/operator/attention/detail';
-type DeskView = 'open' | 'answered' | 'team-changes';
+type DeskView = 'open' | 'answered' | 'team-changes' | 'changes';
 type DetailRead =
   | { state: 'ready'; detail: DecisionDetail }
   | { state: 'denied' | 'unavailable' };
@@ -85,7 +86,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent, TeamDecisionListComponent],
+  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent, TeamDecisionListComponent, ChangeDecisionListComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -124,6 +125,7 @@ export class DecisionDeskComponent {
     { value: 'open', label: `Open ${this.queue().length}`, testid: 'decision-open-count' },
     { value: 'answered', label: 'Answered' },
     { value: 'team-changes', label: 'Team changes' },
+    { value: 'changes', label: 'Changes' },
   ]);
   readonly queue = computed(() => decisionQueue(this.allowed() ? this.attention.decisions() : []));
   readonly notices = computed(() => decisionQueue(this.allowed() ? this.attention.notices() : []));

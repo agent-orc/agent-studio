@@ -8,6 +8,10 @@
 
   <app-instruction-release-history [detail]="detail()" />
 
+  @if (detail().item.type === 'skill') {
+    <app-version-history kind="skill" [objectId]="detail().item.id" heading="Change records" />
+  }
+
   <section class="instruction-detail__content" aria-label="Content">
     <h4>Content</h4>
     @if (detail().content; as content) {

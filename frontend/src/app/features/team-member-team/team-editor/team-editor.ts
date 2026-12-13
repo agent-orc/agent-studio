@@ -10,6 +10,7 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 import { TeamEditorAddComponent } from '../team-editor-add/team-editor-add';
 import { TeamEditorCanvasComponent } from '../team-editor-canvas/team-editor-canvas';
 import { TeamEditorMemberComponent } from '../team-editor-member/team-editor-member';
+import { VersionHistoryComponent } from '../../decision-records/version-history/version-history.component';
 import { editorMemberMessage, editorPath, holdsRight, type RelationDraft, type RightMode, type TeamCheck, type TeamDefinition,
   type TeamEditorMember, type TeamEditorState, type TeamIssue, type TeamPublication, type TeamRelation, type TeamScope } from '../team-editor.model';
 
@@ -17,7 +18,7 @@ const NO_ISSUES: readonly TeamIssue[] = [];
 
 @Component({
   selector: 'app-team-editor',
-  imports: [LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, TeamEditorAddComponent,
+  imports: [LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, TeamEditorAddComponent, VersionHistoryComponent,
     TeamEditorCanvasComponent, TeamEditorMemberComponent, OwnerStepUpComponent],
   templateUrl: './team-editor.html',
   styleUrl: './team-editor.scss',
@@ -30,6 +31,11 @@ export class TeamEditorComponent {
   readonly scopeLabel = input.required<string>();
   readonly back = output<void>();
   private readonly endpoint = computed(() => editorPath(this.scope()));
+  /** AGT-4976: the team id of the version set: the workspace, or `workspace:project`. */
+  protected readonly teamId = computed(() => {
+    const scope = this.scope();
+    return scope.projectId ? `${scope.workspaceId}:${scope.projectId}` : scope.workspaceId;
+  });
 
   private readonly inspector = viewChild<ElementRef<HTMLElement>>('inspector');
   protected readonly loaded = signal<TeamEditorState | null>(null);

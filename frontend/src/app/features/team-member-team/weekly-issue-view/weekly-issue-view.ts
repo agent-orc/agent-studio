@@ -27,7 +27,8 @@ interface WeeklyIssue { id: string; workspaceId: string; kind: string; masthead:
   operationsWatch: IssueWatchRow[]; sections: IssueSection[]; trends: IssueTrendWeek[];
   corrections: IssueStory[]; colophon: string[]; editorSkipped: boolean; articles?: IssueArticle[];
   articleLead?: string | null; citedArticles?: IssueArticle[];
-  teamChanges?: { id: string; title: string; weeklyCostChangeUsd: number }[];
+  /** AGT-4976 'Changes and effects': team changes, and other changes grouped per object and day. */
+  teamChanges?: { id: string; title: string; weeklyCostChangeUsd: number; kind?: 'team-change' | 'change'; changes?: number }[];
   reviewMonth: string | null; monthlyReview: IssueMonthlyReview[] }
 interface DeckBlock { kind: string; label: string; itemId: string | null; issueId: string;
   sourceField: string | null; value: string | null; role: string | null }
@@ -41,6 +42,10 @@ export class WeeklyIssueViewComponent {
   readonly workspaceId = input.required<string>();
   readonly issueId = input<string>();
   readonly compact = input(false);
+  /** AGT-4976: the line under a grouped change of one object on one day. */
+  protected versionCount(changes?: number): string {
+    return (changes ?? 1) === 1 ? 'One new version.' : `${changes} new versions on this day.`;
+  }
   private readonly http = inject(HttpClient);
   private readonly tabs = inject(StudioTabStateService);
   readonly issues = signal<WeeklyIssue[]>([]);

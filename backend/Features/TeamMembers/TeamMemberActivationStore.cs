@@ -956,13 +956,27 @@ public sealed partial class TeamMemberActivationStore
             try
             {
                 _versions.Revision(AgentStudio.DecisionRecords.StudioVersionKinds.TeamMember,
-                    activation.InstanceId ?? activation.TeamMemberId, digest, _time.GetUtcNow().UtcDateTime, content);
+                    activation.InstanceId ?? activation.TeamMemberId, digest, _time.GetUtcNow().UtcDateTime, content,
+                    SettingsActor(before, activation));
             }
             catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
             {
                 SilentCatch.Warn(ex, "Team member settings revision could not be recorded.");
             }
         }
+    }
+
+    /// <summary>
+    /// AGT-4976: the actor and reason of a settings change are those of the history event
+    /// this save appended; a save without one (a migration) is the engine's.
+    /// </summary>
+    private static AgentStudio.DecisionRecords.StudioChangeActor SettingsActor(TeamMemberActivationV1? before,
+        TeamMemberActivationV1 after)
+    {
+        var added = after.History.Skip(before?.History.Count ?? 0).LastOrDefault();
+        return added is null
+            ? new(AgentStudio.DecisionRecords.StudioChangeActorKinds.Engine, AgentStudio.DecisionRecords.StudioChangeActorKinds.Engine)
+            : AgentStudio.DecisionRecords.StudioChangeActor.From(added.Actor, added.Reason);
     }
 
     private string? PathFor(string workspaceId) => _root is null ? null

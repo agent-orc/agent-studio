@@ -26,6 +26,15 @@ public sealed partial class StudioDecisionStore
             kind TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL, number INTEGER NOT NULL,
             digest TEXT, at TEXT NOT NULL, content TEXT, PRIMARY KEY(kind, id, version)
         ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS object_changes (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL,
+            before TEXT, at TEXT NOT NULL, actor TEXT NOT NULL, revert INTEGER NOT NULL DEFAULT 0,
+            recorded INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS object_changes_pending ON object_changes (recorded, seq);
+        CREATE TABLE IF NOT EXISTS object_heads (
+            kind TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL, PRIMARY KEY(kind, id)
+        ) WITHOUT ROWID;
         """;
 
     internal StudioVersionCapture? Capture => capture;
@@ -45,7 +54,26 @@ public sealed partial class StudioDecisionStore
             """, ("$run", run), ("$at", at.ToString("O", CultureInfo.InvariantCulture)),
             ("$body", Serialize(StudioVersionIdentity.Union(versions))));
         insert.ExecuteNonQuery();
+        KeepRules(connection, transaction, versions, at);
         transaction.Commit();
+        DrainChanges();
+    }
+
+    /// <summary>
+    /// AGT-4976: rules for agents are watched, and a run's set is where their revisions are
+    /// first read. A new revision is kept (without content) so it writes one change record.
+    /// </summary>
+    private void KeepRules(SqliteConnection connection, SqliteTransaction transaction,
+        IEnumerable<StudioDecisionVersion> versions, DateTime at)
+    {
+        foreach (var rule in versions.Where(entry => entry.Kind == StudioVersionKinds.Rule).Distinct())
+        {
+            using var known = Command(connection, transaction,
+                "SELECT 1 FROM object_versions WHERE kind = $kind AND id = $id AND version = $version",
+                ("$kind", rule.Kind), ("$id", rule.Id), ("$version", rule.Version));
+            if (known.ExecuteScalar() is null)
+                InsertVersion(connection, transaction, rule.Kind, rule.Id, rule.Version, null, at, null);
+        }
     }
 
     /// <summary>Adds the revisions of sources a run read and the model settings it used as it proceeds.</summary>
@@ -53,9 +81,12 @@ public sealed partial class StudioDecisionStore
     {
         if (_versionsPath is null) return;
         using var connection = OpenVersions();
-        using var transaction = connection.BeginTransaction(deferred: false);
-        AddRunVersions(connection, transaction, run, versions.ToArray());
-        transaction.Commit();
+        using (var transaction = connection.BeginTransaction(deferred: false))
+        {
+            AddRunVersions(connection, transaction, run, versions.ToArray());
+            transaction.Commit();
+        }
+        DrainChanges();
     }
 
     public IReadOnlyList<StudioDecisionVersion> RunVersions(string run)
@@ -73,9 +104,10 @@ public sealed partial class StudioDecisionStore
             ? JsonSerializer.Deserialize<StudioDecisionVersion[]>(body, Json) : null;
     }
 
-    private static IReadOnlyList<StudioDecisionVersion> AddRunVersions(SqliteConnection connection,
+    private IReadOnlyList<StudioDecisionVersion> AddRunVersions(SqliteConnection connection,
         SqliteTransaction transaction, string run, IReadOnlyList<StudioDecisionVersion> added)
     {
+        KeepRules(connection, transaction, added, DateTime.UtcNow);
         var current = RunVersions(connection, transaction, run);
         var merged = StudioVersionIdentity.Union(current, added);
         if (current is not null && merged.Count == current.Count) return current;
@@ -92,35 +124,44 @@ public sealed partial class StudioDecisionStore
     /// Keeps the content of one version of a database object. The first capture wins and
     /// gets the next sequential number of that object.
     /// </summary>
-    internal void KeepVersion(string kind, string id, string version, DateTime at, string? content, int? number = null)
+    /// <param name="current">The caller read this version as the object's current one (AGT-4976),
+    /// so an already kept version becoming current again is a change, for example a revert.</param>
+    internal void KeepVersion(string kind, string id, string version, DateTime at, string? content, int? number = null,
+        StudioChangeActor? actor = null, bool current = false)
     {
         if (_versionsPath is null) return;
-        using var connection = OpenVersions();
-        using var transaction = connection.BeginTransaction(deferred: false);
-        InsertVersion(connection, transaction, kind, id, version, null, at, content, number);
-        transaction.Commit();
+        using (var connection = OpenVersions())
+        using (var transaction = connection.BeginTransaction(deferred: false))
+        {
+            InsertVersion(connection, transaction, kind, id, version, null, at, content, number, actor, current);
+            transaction.Commit();
+        }
+        DrainChanges();
     }
 
     /// <summary>
     /// The revision of database-only settings: it increases whenever the digest changes and
     /// keeps every earlier revision readable.
     /// </summary>
-    internal int Revision(string kind, string id, string digest, DateTime at, string content)
+    internal int Revision(string kind, string id, string digest, DateTime at, string content, StudioChangeActor? actor = null)
     {
         if (_versionsPath is null) return 0;
-        using var connection = OpenVersions();
-        using var transaction = connection.BeginTransaction(deferred: false);
-        using var latest = Command(connection, transaction, """
-            SELECT number, digest FROM object_versions WHERE kind = $kind AND id = $id ORDER BY number DESC LIMIT 1
-            """, ("$kind", kind), ("$id", id));
         int number;
-        using (var reader = latest.ExecuteReader())
+        using (var connection = OpenVersions())
+        using (var transaction = connection.BeginTransaction(deferred: false))
         {
-            if (reader.Read() && !reader.IsDBNull(1) && reader.GetString(1) == digest)
-                return reader.GetInt32(0);
+            using var latest = Command(connection, transaction, """
+                SELECT number, digest FROM object_versions WHERE kind = $kind AND id = $id ORDER BY number DESC LIMIT 1
+                """, ("$kind", kind), ("$id", id));
+            using (var reader = latest.ExecuteReader())
+            {
+                if (reader.Read() && !reader.IsDBNull(1) && reader.GetString(1) == digest)
+                    return reader.GetInt32(0);
+            }
+            number = InsertVersion(connection, transaction, kind, id, null, digest, at, content, actor: actor);
+            transaction.Commit();
         }
-        number = InsertVersion(connection, transaction, kind, id, null, digest, at, content);
-        transaction.Commit();
+        DrainChanges();
         return number;
     }
 
@@ -128,8 +169,9 @@ public sealed partial class StudioDecisionStore
     /// A repository file passes its number in the file's commit history; a database object
     /// takes the next number of that object.
     /// </summary>
-    private static int InsertVersion(SqliteConnection connection, SqliteTransaction transaction, string kind, string id,
-        string? version, string? digest, DateTime at, string? content, int? known = null)
+    private int InsertVersion(SqliteConnection connection, SqliteTransaction transaction, string kind, string id,
+        string? version, string? digest, DateTime at, string? content, int? known = null, StudioChangeActor? actor = null,
+        bool current = false)
     {
         using var next = Command(connection, transaction,
             "SELECT COALESCE(MAX(number), 0) + 1 FROM object_versions WHERE kind = $kind AND id = $id",
@@ -142,7 +184,9 @@ public sealed partial class StudioDecisionStore
             """, ("$kind", kind), ("$id", id), ("$version", version ?? number.ToString(CultureInfo.InvariantCulture)),
             ("$number", number), ("$digest", digest), ("$at", at.ToString("O", CultureInfo.InvariantCulture)),
             ("$content", content));
-        insert.ExecuteNonQuery();
+        var inserted = insert.ExecuteNonQuery() == 1;
+        QueueChange(connection, transaction, kind, id, version ?? number.ToString(CultureInfo.InvariantCulture), number,
+            at, inserted, actor, current);
         return number;
     }
 

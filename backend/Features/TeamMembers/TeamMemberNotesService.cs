@@ -129,6 +129,8 @@ public sealed partial class TeamMemberNotesService
             RequireRevision(current, id, revision);
             if (next is null) committed.Notes.Remove(id);
             else committed.Notes[id] = next;
+            var preference = previous.Kind == TeamMemberNote.OwnerPreference || next?.Kind == TeamMemberNote.OwnerPreference;
+            if (preference) KeepPreferences(repository, activation, current.Notes.Values, null, now);
             var changes = new Dictionary<string, string?>(StringComparer.Ordinal);
             PlanWrites(snapshot, committed, changes, force: true);
             // Cancel older pending revisions of this note with the owner commit.
@@ -140,11 +142,42 @@ public sealed partial class TeamMemberNotesService
             data.Write(snapshot.CommitSha, changes, StudioDataAuthor.For(actor), "Edit team member notes",
                 StudioDataGit.RefUpdate(repository.Ref, nextQueue, oid));
             _visiblePending[repository.ProjectId] = queue.Pending;
+            if (preference)
+            {
+                var after = new Dictionary<string, TeamMemberNote>(current.Notes, StringComparer.Ordinal);
+                if (next is null) after.Remove(id);
+                else after[id] = next;
+                KeepPreferences(repository, activation, after.Values, new(StudioChangeActorKinds.Owner, "human:" + actor.Id,
+                    next is null ? "Removed an owner preference." : "Edited an owner preference."), now);
+            }
             try { Record(repository, activation, queue, nextQueue, key, now, queue.Unlogged[key].Entries, []); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 logger.LogWarning(error, "Team member note edit committed; its event will be recorded by maintenance.");
             }
+        }
+    }
+
+    /// <summary>
+    /// AGT-4976: owner preferences are watched, notes written by team members are not. The
+    /// preferences of a project team member live among its notes, so their version is the
+    /// next revision of the preference notes alone; the version store writes the change record.
+    /// </summary>
+    private void KeepPreferences(Repository repository, TeamMemberActivationV1 activation,
+        IEnumerable<TeamMemberNote> notes, StudioChangeActor? actor, DateTime now)
+    {
+        if (decisions is null) return;
+        var content = TeamMemberNotesMarkdown.Render(notes.Where(note => note.Kind == TeamMemberNote.OwnerPreference)
+            .OrderBy(note => note.Id, StringComparer.Ordinal));
+        var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content)));
+        try
+        {
+            decisions.Revision(StudioVersionKinds.OwnerPreference, repository.WorkspaceId + ":" + Instance(activation),
+                digest, now, content, actor);
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
+        {
+            logger.LogWarning(ex, "Owner preference version could not be recorded.");
         }
     }
 

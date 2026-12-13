@@ -68,6 +68,8 @@
           <app-instruction-release-history [detail]="history" />
         }
 
+        <app-version-history kind="prompt" [objectId]="d.name" [refresh]="d" heading="Change records" />
+
         <app-prompt-meta-summary [detail]="d" />
 
         <app-prompt-call-telemetry [detail]="d" />

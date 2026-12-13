@@ -73,3 +73,6 @@ current team and owner preference versions when the published data snapshot
 changes, at most every five minutes. The detail page shows a `Versions`
 section with "Version then" and "Today" as `v7 · 10.12.`, the raw commit or
 digest in a tooltip, and opens kept content inline.
+
+A new version of a watched object also writes one change record; see
+[Change records](decision-record-changes.md) (AGT-4976).

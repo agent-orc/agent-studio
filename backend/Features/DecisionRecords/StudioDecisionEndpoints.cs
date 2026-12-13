@@ -23,6 +23,17 @@ internal static class StudioDecisionEndpoints
             return Results.Ok(TeamEntries(context, store, projects, owner));
         }).RequirePermission(IamPermissions.ProjectRead);
 
+        // AGT-4976: the decision log filter "Changes": change and team-change records, newest first.
+        records.MapGet("/changes", (string? kind, int? days, HttpContext context, StudioDecisionStore store,
+            ProjectRegistry projects) =>
+        {
+            var through = DateTime.UtcNow.AddMinutes(1);
+            return Results.Ok(store.Changes(through.AddDays(-Math.Clamp(days ?? 90, 1, 3650)), through)
+                .Where(entry => (kind is null || entry.Change?.ObjectKind == kind)
+                    && CanReadProject(context, entry.ProjectId, projects))
+                .Take(500));
+        }).RequirePermission(IamPermissions.ProjectRead);
+
         records.MapPost("/{id}/seen", (string id, HttpContext context, StudioDecisionStore store,
             ProjectRegistry projects, AccessSecurityStore security) =>
         {

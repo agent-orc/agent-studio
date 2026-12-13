@@ -1,13 +1,15 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, TemplateRef, computed, input, output, signal } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import type { RegistryProjectSummary } from '../../../models/task.model';
 import type { TeamMemberEntry, SteeringActivationPreview } from '../team-member-team-view/team-member-team.model';
 import { SteeringActivationPreviewComponent } from '../steering-activation-preview/steering-activation-preview';
+import { VersionHistoryComponent } from '../../decision-records/version-history/version-history.component';
 
 @Component({
   selector: 'app-agent-role-catalogue',
-  imports: [NgTemplateOutlet, StatusIndicatorComponent, SteeringActivationPreviewComponent],
+  imports: [NgTemplateOutlet, StatusIndicatorComponent, SteeringActivationPreviewComponent, VersionHistoryComponent, DisclosureMarkerComponent],
   templateUrl: './agent-role-catalogue.html',
   styleUrl: './agent-role-catalogue.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -27,6 +29,12 @@ export class AgentRoleCatalogueComponent {
   readonly steeringConfirmed = output<void>();
   readonly closed = output<void>();
   readonly projectSelection = signal<{ roleId: string; projectId: string } | null>(null);
+  /** AGT-4976: the agent role whose descriptor revisions are open below its row. */
+  readonly historyRole = signal<string | null>(null);
+
+  toggleHistory(roleId: string): void {
+    this.historyRole.update(open => open === roleId ? null : roleId);
+  }
 
   private readonly projectCounts = computed(() => {
     const counts = new Map<string, number>();

@@ -89,6 +89,7 @@
 /api/concept-docs/{topic}	free	-	-	-
 /api/crash-recovery/pending	free	-	-	-
 /api/decision-records/	free	-	-	-
+/api/decision-records/changes	free	-	-	-
 /api/decision-records/citations	free	-	-	-
 /api/decision-records/team-changes	free	-	-	-
 /api/decision-records/{id}	free	-	-	-
@@ -589,6 +590,7 @@
 /api/v1/runners/{runnerId}/device-login/{handle}	free	-	-	-
 /api/v1/runs/{runId}/result-handoff	free	-	-	-
 /api/v1/{**path}	free	-	-	-
+/api/versions/history/{kind}/{**id}	free	-	-	-
 /api/versions/{kind}/{**rest}	free	-	-	-
 /api/watch-paths	free	-	-	-
 /api/watcher/cases	free	-	-	-

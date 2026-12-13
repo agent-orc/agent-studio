@@ -1,0 +1,6 @@
+:host { display: block; }
+article { padding-block: var(--studio-spacing-2); }
+article + article { border-top: 1px solid var(--studio-border); }
+h3, p { margin: var(--studio-spacing-1) 0 0; }
+a { color: var(--studio-link-ink); }
+.muted { color: var(--studio-text-muted); font-variant-numeric: tabular-nums; }
