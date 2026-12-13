@@ -219,9 +219,9 @@ window.STUDIO_DATA_INC2 = {
     },
     {
       id: 'chief-of-staff', version: 'v3', x: 255, y: 158, scope: 'Installation', actor: 'Persona',
-      title: 'Chief of staff', remit: 'Decides within limits set by Owner. Coordinates leads and escalates exceptions.',
+      title: 'Chief of staff', remit: 'Decides within limits set by Owner. Coordinates leads and decides autonomously on Concept Cards (non-blocking, with transparent pitch).',
       reportsTo: 'owner', advises: [], directReports: ['agt-lead', 'quality-lead', 'cost-controller'],
-      rights: ['Cross-project priority routing', 'Escalation triage', 'Weekly executive briefings'],
+      rights: ['Cross-project priority routing', 'Escalation triage', 'Autonomous Concept-Card decisions (non-blocking, transparent pitch)', 'Weekly executive briefings'],
       changeImpact: { cards: 42, roles: 3, goals: 5, note: 'Altering triage remit affects Escalated routing across all 13 projects.' },
     },
     {
@@ -258,6 +258,14 @@ window.STUDIO_DATA_INC2 = {
       reportsTo: 'chief-of-staff', advises: [], directReports: [],
       rights: ['Model tier routing advice', 'Quota saturation alerts'],
       changeImpact: { cards: 12, roles: 0, goals: 1, note: 'G4 v2 threshold cut quota deferrals by -68% (see CHG-13).' },
+    },
+    {
+      id: 'evolution-chronicler', version: 'v1', x: 505, y: 18, scope: 'Installation', actor: 'Chronicler', isNew: true,
+      title: 'Evolution Chronicler',
+      remit: 'Verdichtet autonome System-Fortschritte zu einer klaren Story: macht Vorher/Nachher-Screenshots, misst UI- & Code-Diffs und erklärt Ergebnisse an den Operator.',
+      reportsTo: null, advises: ['owner', 'chief-of-staff'], directReports: [],
+      rights: ['Capture UI before/after screenshots per milestone', 'Publish condensed Progress & Story briefings', 'Audit UI, code & autonomy diff without blocking delivery'],
+      changeImpact: { cards: 0, roles: 7, goals: 9, note: 'Pure transparency & storytelling role: communicates autonomous progress to Owner without creating gates.' },
     },
   ],
 

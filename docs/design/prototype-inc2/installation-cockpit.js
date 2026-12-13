@@ -48,7 +48,7 @@
       slotsMax: 3, slotsBusy: 2, targetLoad: 85, ramp: 'balanced', capVer: 5, appliedVer: 5, allowAllProjects: true,
       slotAssignments: [
         { proj: 'AGT', card: 'AGT-4778', kind: 'LIVE · lint:structure', hostNote: '4m 12s' },
-        { proj: 'TE',  card: 'SPA-86',    kind: 'Quota replay', hostNote: 'wt/te-86' },
+        { proj: 'TE',  card: 'SPA-86',    kind: 'Quota replay', hostNote: 'wt/spa-86' },
       ],
       chatUsage: [{ proj: 'AGT', activeTurns: 2, heavyTurns: 1, cpuPct: 11, tok: 31200, cost: 0.23 }],
       findings: [{ kind: 'oversubscribed', label: 'Transient load burst during Playwright build (2× in 24h)', active: false }],
