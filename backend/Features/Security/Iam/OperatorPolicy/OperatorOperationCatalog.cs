@@ -73,6 +73,10 @@ public static class OperatorOperationIds
     /// <summary>AGT-4761: move a Dossier's status with a reason; archiving is routine, like a card archive.</summary>
     public const string DossierMove = "dossier.move";
     public const string DossierDecision = "dossier.decision";
+    /// <summary>AGT-5024: propose a milestone of a project from a release, an approved concept or a reached goal.</summary>
+    public const string MilestonePropose = "milestone.propose";
+    /// <summary>AGT-5024: confirm or reject a proposed milestone with a reason; writes its decision record.</summary>
+    public const string MilestoneDecide = "milestone.decide";
     public const string ServiceRestart = "service.restart";
     public const string HostDrain = "host.drain";
     public const string HostResume = "host.resume";
@@ -229,6 +233,10 @@ public static class OperatorOperationCatalog
             "Set a Dossier's kind, area, tags, title or summary"),
         new(OperatorOperationIds.DossierDecision, OperatorTier.T1, OperatorScopeKinds.Project,
             "Edit or confirm a decision in a document"),
+        new(OperatorOperationIds.MilestonePropose, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Propose a milestone from a release, an approved concept or a reached goal"),
+        new(OperatorOperationIds.MilestoneDecide, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Confirm or reject a proposed milestone with a reason"),
         new(OperatorOperationIds.DossierMove, OperatorTier.T1, OperatorScopeKinds.Project,
             "Move a Dossier's status with a written reason, archiving included"),
         new(OperatorOperationIds.ServiceRestart, OperatorTier.T1, OperatorScopeKinds.Host, "Restart an allowlisted service"),
@@ -336,6 +344,9 @@ public static class OperatorOperationCatalog
         new("PUT", "/api/projects/{}/dossiers/{}/page", OperatorOperationIds.DossierPublish),
         new("PUT", "/api/projects/{}/dossiers/{}/fields", OperatorOperationIds.DossierSet),
         new("POST", "/api/projects/{}/dossiers/{}/decisions", OperatorOperationIds.DossierDecision),
+        new("POST", "/api/projects/{}/milestones", OperatorOperationIds.MilestonePropose),
+        new("POST", "/api/projects/{}/milestones/{}/confirm", OperatorOperationIds.MilestoneDecide),
+        new("POST", "/api/projects/{}/milestones/{}/reject", OperatorOperationIds.MilestoneDecide),
         new("POST", "/api/projects/{}/dossiers/{}/move", OperatorOperationIds.DossierMove),
         new("POST", "/api/hosts/{}/certificates", OperatorOperationIds.HostCertificateIssue),
         new("POST", "/api/hosts/{}/certificates/{}/revoke", OperatorOperationIds.HostCertificateRevoke),
