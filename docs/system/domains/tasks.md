@@ -238,6 +238,33 @@ Both routes need `project.cards.write`; an operator session uses them as
 `card.requeue`, the authority of the Backlog move they replace. The standalone
 Task Server plane (`/api/v1`) does not read the field.
 
+### Exclusive mark
+
+An operator marks a card to run alone in its project (AGT-5029).
+`PUT /api/tasks/{id}/exclusive?project=<project>` accepts
+`{ "exclusive": true, "reason": "…" }`, a reason of one line of 1 to 500
+characters, or `{ "exclusive": false }` to clear the mark. Setting stores
+`task.json.exclusive` with `reason`, `by` (the operator actor) and `at`;
+clearing removes the field. Each change appends one `exclusive_mark_changed`
+timeline row with the actor, `exclusive`, the lane, the reason and the
+previous reason; a repeated set with the same reason or a clear of an unmarked
+card writes nothing. The answer is `{ key, state, exclusive, changed }`.
+`GET /api/tasks/{id}` and the board cards return `exclusive` or `null`.
+
+The mark is `TaskParallelism.Exclusive` (ADR-0052) for the local pick-gate,
+the remote claim and the coding-capacity snapshot: while a marked card runs no
+other card of its project starts (`exclusive task '<id>' is running`), and a
+marked card starts only when no other card of its project runs (`exclusive:
+waits for N running task(s) to drain`). The reasons reach `studio-op why` as
+`admission` blocks and claim refusals as `parallel-conflict`. A running card
+may be marked; it then holds new starts until it ends. The route refuses with
+HTTP 409 `card-terminal` in Completed or Archive, `card-read-only` for a
+planning or research card, and `card-exclusive-busy` while a claim holds the
+card's admission. A missing `exclusive` is HTTP 400 `exclusive-required`, a
+missing or multi-line reason `exclusive-reason-required`. The route needs
+`project.cards.write`; an operator session uses it as `card.exclusive` (T1,
+like `card.route`).
+
 ### Moving a batch member out of Auto Review
 
 The board move (`POST /api/tasks/{id}/move`) and state update

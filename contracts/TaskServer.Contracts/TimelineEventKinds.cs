@@ -299,6 +299,14 @@ public static class TimelineEventKinds
     /// </summary>
     public const string OperatorParked = "operator_parked";
 
+    /// <summary>
+    /// AGT-5029: an operator marked the card to run alone in its project, or
+    /// cleared the mark. The event actor is the operator;
+    /// <see cref="TimelineEvent.Details"/> carries <c>exclusive</c>, the lane,
+    /// the reason and the previous reason.
+    /// </summary>
+    public const string ExclusiveMarkChanged = "exclusive_mark_changed";
+
     /// <summary>A repository package release containing this card was pushed.</summary>
     public const string PackageReleased = "package_released";
     /// <summary>The task's lane changed (any move).</summary>

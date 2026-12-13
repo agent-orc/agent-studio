@@ -37,6 +37,7 @@ public sealed partial class OperatorConfirmationLevelTests : IDisposable
     [InlineData(OperatorOperationIds.CardArchive, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.CardAccept, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.CardRoute, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.CardExclusive, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.CardPromptAppend, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.StepRouteSet, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.ProviderPreferenceSet, OperatorConfirmationLevels.Free)]

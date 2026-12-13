@@ -54,6 +54,7 @@ public static class TaskDetailResources
                 WaitingReason = presentation.WaitingReason,
                 TransitiveWaiters = presentation.TransitiveWaiters,
                 BriefCheck = task.BriefCheck,
+                Exclusive = task.Exclusive,
             };
             return Reply(context, core, lookup.ProjectId!, runtime, "overview", "ready", data,
                 null, Modified(Path.Combine(core.FolderPath, "task.json")));
@@ -348,4 +349,6 @@ public sealed record TaskOverviewResource(DecisionContent? Decision,
     public TransitiveWaitersStatus? TransitiveWaiters { get; init; }
     /// <summary>AGT-4727: the card's brief check, with its findings.</summary>
     public BriefCheckRecord? BriefCheck { get; init; }
+    /// <summary>AGT-5029: the operator mark "run alone in this project", or null.</summary>
+    public ExclusiveMark? Exclusive { get; init; }
 }

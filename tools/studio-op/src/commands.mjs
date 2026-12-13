@@ -656,7 +656,7 @@ export const COMMANDS = {
   // AGT-3647 drain and resume; AGT-4781 hosts, host set, host reprobe and runner names.
   ...hostCommands,
 
-  // AGT-4782: attempts, park, unpark, brief, delete and summary of one card.
+  // AGT-4782: attempts, park, unpark, brief, delete and summary of one card; AGT-5029: exclusive.
   ...cardCommands,
 
   log: {

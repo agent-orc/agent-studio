@@ -1082,6 +1082,7 @@ public class TaskScannerService : ITaskScanner
                 ExternalCompletion = ReadExternalCompletion(raw),
                 RemoteDispatchRejection = ReadRemoteDispatchRejection(raw),
                 OperatorPark = ReadOperatorPark(raw),
+                Exclusive = ReadExclusiveMark(raw),
                 Decision = ReadDecision(raw),
                 Preview = AgentStudio.Deploy.CardPreviewStore.Read(jobDir)?.Preview
             };
@@ -1383,6 +1384,21 @@ public class TaskScannerService : ITaskScanner
             }
         }
         return result;
+    }
+
+    private static ExclusiveMark? ReadExclusiveMark(JsonElement raw)
+    {
+        if (!raw.TryGetProperty(ExclusiveMark.FieldName, out var mark) || mark.ValueKind != JsonValueKind.Object)
+            return null;
+        try
+        {
+            // An unreadable mark still holds the project: the card stays exclusive until the mark is cleared.
+            return mark.Deserialize<ExclusiveMark>(TaskJsonFile.ReadOpts) ?? new ExclusiveMark();
+        }
+        catch (JsonException)
+        {
+            return new ExclusiveMark { Reason = "The exclusive mark is unreadable; allow parallel runs to clear it." };
+        }
     }
 
     private static OperatorPark? ReadOperatorPark(JsonElement raw)

@@ -649,6 +649,13 @@ export interface BriefCheckRecord {
   actorAt?: string | null;
 }
 
+/** AGT-5029: who marked a card to run alone in its project, when and why. Mirrors backend `ExclusiveMark`. */
+export interface ExclusiveMark {
+  reason: string;
+  by: string;
+  at: string;
+}
+
 export interface TaskInfo {
   attentionHolder?: string | null;
   qualityStudioVerdict?: 'pass' | 'concerns' | 'block' | string | null;
@@ -829,6 +836,12 @@ export interface TaskInfo {
    * had parked itself on a question. Mirrors backend `ParkedBlockerStatus`.
    */
   parkedBlocker?: ParkedBlockerStatus | null;
+  /**
+   * AGT-5029: the operator mark "run alone in this project". While the card
+   * runs no other card of its project starts; it starts only when no other
+   * card of its project runs. Null when not marked.
+   */
+  exclusive?: ExclusiveMark | null;
   /**
    * Auto-mode "stuck loop" snapshot - populated only while the orchestrator is
    * actively answering NEEDS_INPUT for this job. Mirrors backend
