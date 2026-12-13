@@ -41,7 +41,19 @@ public sealed class ModelInvocationCapture(string cli, Action<ModelInvocationUsa
         }
     }
 
-    public async Task<string> ReadOutputAsync(StreamReader reader, CancellationToken ct, bool document = false)
+    public Task<string> ReadOutputAsync(StreamReader reader, CancellationToken ct, bool document = false,
+        Action<string>? onLine = null)
+        => ReadLinesAsync(reader, line => { Observe(line); onLine?.Invoke(line); }, ct,
+            document ? Observe : null);
+
+    /// <summary>
+    /// Read a CLI's stdout to the end and hand each complete line to
+    /// <paramref name="onLine"/> as it arrives. A final unterminated line is
+    /// handed over too, unless <paramref name="onDocument"/> takes the whole
+    /// output instead.
+    /// </summary>
+    public static async Task<string> ReadLinesAsync(StreamReader reader, Action<string> onLine,
+        CancellationToken ct, Action<string>? onDocument = null)
     {
         var output = new StringBuilder();
         var buffer = new char[4096];
@@ -55,14 +67,14 @@ public sealed class ModelInvocationCapture(string cli, Action<ModelInvocationUsa
             {
                 if (buffer[index] != '\n') continue;
                 var end = consumed + index;
-                Observe(output.ToString(lineStart, end - lineStart));
+                onLine(output.ToString(lineStart, end - lineStart));
                 lineStart = end + 1;
             }
             consumed += count;
         }
         var result = output.ToString();
-        if (document) Observe(result);
-        else if (lineStart != consumed) Observe(result[lineStart..]);
+        if (onDocument is not null) onDocument(result);
+        else if (lineStart != consumed) onLine(result[lineStart..]);
         return result;
     }
 

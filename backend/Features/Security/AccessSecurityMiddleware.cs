@@ -1996,18 +1996,31 @@ public sealed class AccessSecurityMiddleware
         return ProjectRouteAddress.Unaddressed;
     }
 
+    private static bool IsContextChatRoute(string[] segments, int chatIndex)
+    {
+        if (segments.Length <= chatIndex
+            || !segments[chatIndex].Equals("orchestrator-chat", StringComparison.OrdinalIgnoreCase))
+            return false;
+        var tail = segments.Length - chatIndex - 1;
+        if (tail == 0) return true;
+        if (!segments[chatIndex + 1].Equals("turns", StringComparison.OrdinalIgnoreCase)) return false;
+        return tail == 1
+            || tail == 3 && (segments[chatIndex + 3].Equals("events", StringComparison.OrdinalIgnoreCase)
+                || segments[chatIndex + 3].Equals("stop", StringComparison.OrdinalIgnoreCase));
+    }
+
     private static string ContextRouteProject(string path, string candidate)
     {
         // Only the concrete context-chat routes interpret these prefixes.
         // Other runner routes may address a project whose literal name starts
         // with the same text and must keep checking that full name.
+        // CH-1 streamed turns extend the same context routes with
+        // `/turns`, `/turns/{turnId}/events` and `/turns/{turnId}/stop`.
         var segments = path["/api/runner/".Length..].Split('/');
-        if (segments.Length == 2
-            && segments[1].Equals("orchestrator-chat", StringComparison.OrdinalIgnoreCase)
+        if (IsContextChatRoute(segments, 1)
             && candidate.StartsWith("project:", StringComparison.OrdinalIgnoreCase))
             return candidate["project:".Length..];
-        if (segments.Length == 3
-            && segments[2].Equals("orchestrator-chat", StringComparison.OrdinalIgnoreCase))
+        if (IsContextChatRoute(segments, 2))
         {
             if (candidate.StartsWith("task:", StringComparison.OrdinalIgnoreCase))
                 return candidate["task:".Length..];
