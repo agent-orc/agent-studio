@@ -25,30 +25,35 @@ public static class GoalEndpoints
         });
 
         app.MapPost("/api/projects/{projectName}/goals",
-            (string projectName, CreateGoalRequest body, GoalService goals, ProjectDocsService docs) =>
-                Written(goals.Create(projectName, body), projectName, docs))
+            (string projectName, CreateGoalRequest body, GoalService goals, ProjectDocsService docs,
+                HttpContext context, AccessSecurityStore security) =>
+                Written(goals.Create(projectName, body, Person(context, security)), projectName, docs))
             .RequireStudioRole(StudioRoles.Owner);
 
         app.MapPut("/api/projects/{projectName}/goals/{key}",
-            (string projectName, string key, SetGoalFieldsRequest body, GoalService goals, ProjectDocsService docs) =>
-                Written(goals.Set(projectName, key, body), projectName, docs))
+            (string projectName, string key, SetGoalFieldsRequest body, GoalService goals, ProjectDocsService docs,
+                HttpContext context, AccessSecurityStore security) =>
+                Written(goals.Set(projectName, key, body, Person(context, security)), projectName, docs))
             .RequireStudioRole(StudioRoles.Owner);
 
         app.MapPost("/api/projects/{projectName}/goals/{key}/move",
-            (string projectName, string key, MoveGoalRequest body, GoalService goals, ProjectDocsService docs) =>
-                Written(goals.Move(projectName, key, body), projectName, docs))
+            (string projectName, string key, MoveGoalRequest body, GoalService goals, ProjectDocsService docs,
+                HttpContext context, AccessSecurityStore security) =>
+                Written(goals.Move(projectName, key, body, Person(context, security)), projectName, docs))
             .RequireStudioRole(StudioRoles.Operator).RequirePermission(IamPermissions.ProjectCardsWrite);
 
         app.MapPost("/api/projects/{projectName}/goals/{key}/continue-as-guardrail",
-            (string projectName, string key, ContinueAsGuardrailRequest body, GoalService goals, ProjectDocsService docs) =>
-                Written(goals.ContinueAsGuardrail(projectName, key, body), projectName, docs))
+            (string projectName, string key, ContinueAsGuardrailRequest body, GoalService goals, ProjectDocsService docs,
+                HttpContext context, AccessSecurityStore security) =>
+                Written(goals.ContinueAsGuardrail(projectName, key, body, Person(context, security)), projectName, docs))
             .RequireStudioRole(StudioRoles.Owner);
 
         // Rank, hard limits and threshold confirmation: no team member weighs a
         // hard limit against other goals, so only the Owner changes them.
         app.MapPut("/api/projects/{projectName}/goals/{key}/governance",
-            (string projectName, string key, SetGoalGovernanceRequest body, GoalService goals, ProjectDocsService docs) =>
-                Written(goals.SetGovernance(projectName, key, body), projectName, docs))
+            (string projectName, string key, SetGoalGovernanceRequest body, GoalService goals, ProjectDocsService docs,
+                HttpContext context, AccessSecurityStore security) =>
+                Written(goals.SetGovernance(projectName, key, body, Person(context, security)), projectName, docs))
             .RequireStudioRole(StudioRoles.Owner);
 
         app.MapPost("/api/projects/{projectName}/goals/{key}/draft-decision",
@@ -57,7 +62,7 @@ public static class GoalEndpoints
             {
                 var owner = AccessSecurityEndpoints.RequireHuman(context, security);
                 security.RequireTeamMemberOwner(owner);
-                return Written(goals.DecideDraft(projectName, key, body, owner.User.Id), projectName, docs);
+                return Written(goals.DecideDraft(projectName, key, body, owner.User.Id, owner.User), projectName, docs);
             }))
             .RequireStudioRole(StudioRoles.Owner);
 
@@ -74,6 +79,10 @@ public static class GoalEndpoints
             })
             .RequireStudioRole(StudioRoles.Operator).RequirePermission(IamPermissions.ProjectCardsWrite);
     }
+
+    /// <summary>The signed-in person, whose name a goal write commits under (AGT-4983); null for an API token.</summary>
+    private static StudioUser? Person(HttpContext context, AccessSecurityStore security) =>
+        AccessSecurityEndpoints.FindHuman(context, security, touch: false)?.User;
 
     private static IResult Written(GoalWriteResult result, string projectName, ProjectDocsService docs)
     {

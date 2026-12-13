@@ -60,6 +60,8 @@ AgentStudio.Configuration.OrchestratorConfigService | Singleton | AgentStudio.Co
 AgentStudio.Configuration.WorkspaceManagementService | Singleton | AgentStudio.Configuration.WorkspaceManagementService
 AgentStudio.DecisionRecords.StudioDecisionCostService | Singleton | AgentStudio.DecisionRecords.StudioDecisionCostService
 AgentStudio.DecisionRecords.StudioDecisionStore | Singleton | AgentStudio.DecisionRecords.StudioDecisionStore
+AgentStudio.DecisionRecords.StudioVersionCapture | Singleton | AgentStudio.DecisionRecords.StudioVersionCapture
+AgentStudio.DecisionRecords.StudioVersionReader | Singleton | AgentStudio.DecisionRecords.StudioVersionReader
 AgentStudio.Deploy.CardPreviewService | Singleton | AgentStudio.Deploy.CardPreviewService
 AgentStudio.Deploy.DeployRecordStore | Singleton | AgentStudio.Deploy.DeployRecordStore
 AgentStudio.Deploy.DeploySecretReadiness | Singleton | AgentStudio.Deploy.DeploySecretReadiness
@@ -221,7 +223,7 @@ AgentStudio.GitHubApp.GitHubAppHostCredentialReadiness | Singleton | AgentStudio
 AgentStudio.GitHubApp.GitHubAppHostKeys | Singleton | factory -> AgentStudio.GitHubApp.GitHubAppHostKeys
 AgentStudio.GitHubApp.GitHubOperationReceiptStore | Singleton | factory -> AgentStudio.GitHubApp.GitHubOperationReceiptStore
 AgentStudio.GitHubApp.ICredentialLifecycleNotifier | Singleton | AgentStudio.GitHubApp.CredentialLifecycleNotifier
-AgentStudio.Goals.GoalService | Singleton | AgentStudio.Goals.GoalService
+AgentStudio.Goals.GoalService | Singleton | factory -> AgentStudio.Goals.GoalService
 AgentStudio.Host.GitStateHubBroadcaster | Singleton | AgentStudio.Host.GitStateHubBroadcaster
 AgentStudio.Host.OrchestratorContextHubBroadcaster | Singleton | AgentStudio.Host.OrchestratorContextHubBroadcaster
 AgentStudio.Host.StructureHubBroadcaster | Singleton | AgentStudio.Host.StructureHubBroadcaster
@@ -669,7 +671,11 @@ AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMember
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamMemberNotesMigrationValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamDefinitionValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.TeamMembers.TeamTemplateValidator
+AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.StudioData.GoalDataValidator
+AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.StudioData.RuleDataValidator
+AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.StudioData.GoalsAndRulesMigrationValidator
 AgentStudio.StudioData.StudioDataRepository | Singleton | AgentStudio.StudioData.StudioDataRepository
+AgentStudio.StudioData.StudioProjectData | Singleton | factory -> AgentStudio.StudioData.StudioProjectData
 AgentStudio.Supervisor.ProjectObservationService | Singleton | AgentStudio.Supervisor.ProjectObservationService
 AgentStudio.Supervisor.SupervisorInterventionService | Singleton | AgentStudio.Supervisor.SupervisorInterventionService
 AgentStudio.Tags.AreaGlossaryService | Singleton | AgentStudio.Tags.AreaGlossaryService
@@ -773,6 +779,7 @@ AgentStudio.Tasks.TaskTransitionService | Singleton | AgentStudio.Tasks.TaskTran
 AgentStudio.Tasks.TaskWatcherService | Singleton | AgentStudio.Tasks.TaskWatcherService
 AgentStudio.Tasks.TimelineLog | Singleton | AgentStudio.Tasks.TimelineLog
 AgentStudio.Tasks.TitleGenerationService | Singleton | AgentStudio.Tasks.TitleGenerationService
+AgentStudio.TeamMembers.ChangeImpactService | Singleton | AgentStudio.TeamMembers.ChangeImpactService
 AgentStudio.TeamMembers.DepartmentSources | Singleton | AgentStudio.TeamMembers.DepartmentSources
 AgentStudio.TeamMembers.FleetDiagnosisGrounds | Singleton | AgentStudio.TeamMembers.FleetDiagnosisGrounds
 AgentStudio.TeamMembers.FleetOperatorJournal | Singleton | AgentStudio.TeamMembers.FleetOperatorJournal
@@ -1005,6 +1012,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Deploy.Car
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Deploy.DeploymentInterventionWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Projects.EnvironmentHealthWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Tasks.DecisionReminderSweepHostedService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.DecisionRecords.StudioVersionFacts
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.DeliveryChainReconciler
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.BatchMoveJobCoordinator
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Tasks.TaskIndexCacheDiagnosticsService
@@ -1087,6 +1095,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMember
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.SteeringCaseSubscriber
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.TeamMemberNotesWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.PeoplePartnerWorker
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.StudioData.StudioProjectDataWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Watcher.StallInterventionHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.OrphanReaperHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Cli.CleanContextRetentionHostedService

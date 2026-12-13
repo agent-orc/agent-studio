@@ -344,6 +344,7 @@
 /api/projects/{projectName}/pipeline-definition/migration	reachable	gap	Pipeline	Pipeline reads from the Git fact store
 /api/projects/{projectName}/pipeline-health	free	-	-	-
 /api/projects/{projectName}/previews/{cardKey}/screenshot	free	-	-	-
+/api/projects/{projectName}/prompt-rules	free	-	-	-
 /api/projects/{projectName}/proposals	free	-	-	-
 /api/projects/{projectName}/proposals/evidence/{**relPath}	free	-	-	-
 /api/projects/{projectName}/proposals/{id}	free	-	-	-

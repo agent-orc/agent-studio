@@ -260,6 +260,7 @@ public sealed partial class StudioDecisionStore
     {
         StudioVersionKinds.Goal => id.Split(':', 2) is [var project, _] ? project : null,
         StudioVersionKinds.Team => StudioVersionIdentity.TeamScopeOf(id)?.ProjectId,
+        StudioVersionKinds.Rule => AgentStudio.StudioData.StudioProjectDataPaths.RuleProject(id),
         _ => null,
     };
 

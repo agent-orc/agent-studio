@@ -40,8 +40,16 @@ internal static class DocsRegistration
         registrations.AddSingleton<WorkbenchPromotionService>();
         registrations.AddSingleton<WorkbenchReviewService>();
         registrations.AddSingleton<WorkbenchTagService>();
-        // AGT-4768: goal objects in docs/goals/ and the Dossier goals[] link.
-        registrations.AddSingleton<AgentStudio.Goals.GoalService>();
+        // AGT-4768: goal objects and the Dossier goals[] link; AGT-4983: the goal files live
+        // in the installation data repository.
+        registrations.AddSingleton(sp => new AgentStudio.Goals.GoalService(sp.GetRequiredService<TaskScannerService>(),
+            sp.GetRequiredService<ProjectRegistry>(), sp.GetRequiredService<ProjectDocsService>(),
+            sp.GetRequiredService<AgentStudio.TeamMembers.TeamMemberCatalogue>(),
+            sp.GetRequiredService<AgentStudio.StudioData.StudioProjectData>(), sp.GetService<TimeProvider>(),
+            sp.GetService<AgentStudio.TeamMembers.TeamMemberReportStore>(), sp.GetService<AgentStudio.TeamMembers.TeamMemberActivationStore>(),
+            sp.GetService<AgentStudio.TeamMembers.TeamMemberGoalDecisionStore>(),
+            sp.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>(),
+            sp.GetService<ILogger<AgentStudio.Goals.GoalService>>()));
         registrations.AddSingleton<WorkbenchGoalService>();
         registrations.AddSingleton<WorkbenchLifecycleService>();
         registrations.AddSingleton<DocumentStateService>();

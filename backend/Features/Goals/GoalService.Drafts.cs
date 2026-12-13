@@ -2,6 +2,7 @@ using AgentStudio.Shared;
 using System.Text.Json.Nodes;
 using AgentStudio.TeamMembers;
 using AgentStudio.Security;
+using AgentStudio.StudioData;
 
 namespace AgentStudio.Goals;
 
@@ -16,7 +17,7 @@ public sealed partial class GoalService
     internal GoalWriteResult Draft(string workspaceId, string projectName, TeamMemberActivationV1 teamMember, string occurrence, GoalDraftRequest body)
     {
         if (DraftError(body) is { } error) return Validation(error);
-        return WithFolder(projectName, context =>
+        return WithFolder(projectName, StudioDataAuthor.Studio, context =>
         {
             if (context.Project is not { Archived: false } project || project.WorkspaceId != workspaceId
                 || teamMember.InstanceId is not { } instance || teamMember.Handle is not { } handle
@@ -27,7 +28,7 @@ public sealed partial class GoalService
                 return Validation("This Team member cannot draft goals for this project.");
 
             // Completion publication can replay after the repository commit or the Studio decision write.
-            var existing = ReadFolder(context.Root).Goals.FirstOrDefault(row =>
+            var existing = context.Goals.Values.FirstOrDefault(row =>
                 row.Goal["proposal"] is JsonObject proposal && Text(proposal["occurrence"]) == occurrence
                     && Text(proposal["instanceId"]) == instance);
             if (existing is not null)
@@ -35,7 +36,8 @@ public sealed partial class GoalService
 
             var key = IssueKey(context);
             if (key is null) return GoalWriteResult.Failure("write-failed", "No free goal key could be issued.");
-            if (!TeamMemberGroundsPolicy.PathAllowed(teamMember, RelPath(key)))
+            if (!TeamMemberGroundsPolicy.PathAllowed(teamMember, RelPath(key))
+                || !TeamMemberGroundsPolicy.PathAllowed(teamMember, context.Scope.GoalPath(key)))
                 return Validation("This Team member cannot write to the goal document path.");
             var goal = Ordered(new JsonObject
             {
@@ -50,14 +52,13 @@ public sealed partial class GoalService
                 },
             }, key, GoalContracts.Draft, Now());
             AppendHistory(goal, handle, "Proposed for Owner review.", null, GoalContracts.Draft, field: null);
-            var path = context.PathFor(key);
-            var failure = Commit(projectName, context, $"goal-draft-{key}", $"chore(goals): draft {key}",
-                [(path, goal)], () => File.Exists(path) ? $"Goal file {key} already exists." : null);
+            var failure = Commit(context, $"Draft goal {key}", [(key, goal)]);
             return failure ?? FinishDraftWrite(projectName, context, key, goal);
         });
     }
 
-    internal GoalWriteResult DecideDraft(string projectName, string key, DecideGoalDraftRequest body, string actor)
+    internal GoalWriteResult DecideDraft(string projectName, string key, DecideGoalDraftRequest body, string actor,
+        StudioUser? user = null)
     {
         if (!GoalContracts.IsKey(key)) return NotFound(key);
         if (body.Outcome is not ("adopted" or "changed" or "rejected"))
@@ -69,7 +70,7 @@ public sealed partial class GoalService
         if (body.Outcome == "rejected" && body is not { Rank: null, Consequence: null, CheckFrequency: null })
             return Validation("A rejection takes only a reason and revision.");
 
-        return WithFolder(projectName, context =>
+        return WithFolder(projectName, Author(user), context =>
         {
             if (context.Load(key) is not { } current) return NotFound(key);
             var (goal, revision) = current;
@@ -121,9 +122,7 @@ public sealed partial class GoalService
             proposal["decidedAt"] = Now();
             AppendHistory(goal, actor, body.Reason.Trim(), GoalContracts.Draft, state, field: null);
             var updated = Ordered(goal, key, state, null);
-            var path = context.PathFor(key);
-            var failure = Commit(projectName, context, $"goal-review-{key}", $"chore(goals): review {key}",
-                [(path, updated)], () => Fingerprint(path) != revision ? $"{key} changed while it was being reviewed." : null);
+            var failure = Commit(context, $"Review goal draft {key}", [(key, updated)]);
             return failure ?? FinishDraftWrite(projectName, context, key, updated);
         });
 
