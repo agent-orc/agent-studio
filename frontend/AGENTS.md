@@ -206,6 +206,26 @@ checks templates for hand-built selection buttons; each exception in
 written reason and a pinned control identity. The gate compares the number
 of matching buttons, so another control with the same class still fails.
 
+## Layer import guard (frontend layering F01)
+
+`npm run lint:structure` runs `scripts/check-import-graph.mjs`. It resolves
+static, type, re-export, import-equals, inline `import()` type and literal
+dynamic imports of production TypeScript under `src/app` with the app tsconfig,
+so aliases, barrels and lazy loads cannot hide an edge. Core may not import
+domain or features, domain and the legacy shared folders (`services`, `models`,
+`components`, `utils`, `pipes`, `directives`, `concept-docs`) may not import
+features, nothing imports a root composition file, and only the files in
+`rootEntries` of [`scripts/import-graph-policy.json`](scripts/import-graph-policy.json)
+may sit at the app root. A peer feature import must target a registered public
+entry and must not be an edge inside a feature cycle. An `import()` target must be
+a string literal. Existing violations are listed exactly, with the owning slice of
+[docs/frontend-layering](../docs/frontend-layering/index.html), in
+[`scripts/import-graph-baseline.json`](scripts/import-graph-baseline.json),
+together with the recorded feature counts and SCCs. A stale entry or a count
+drift fails; after removing edges run `npm run lint:import-graph:update` and
+check that the diff only removes entries. `--report` prints the counts for any
+checkout, such as an older revision extracted with `git archive`.
+
 ## Side-sheet layout contract (`<app-orchestrator-side-sheet>`, `<app-kanban-filter-sidesheet>`)
 
 Both right-edge side sheets are **panels that push the workspace, not overlays that float over it**. The push behaviour rides on three coordinated pieces; break any one and the panel either floats, overlays, leaves a transparent gap, or stacks on the wrong side. Locked by the `open pushes studio-shell + inner panel fills host` test in `e2e/orchestrator-side-sheet-position.spec.ts`.
