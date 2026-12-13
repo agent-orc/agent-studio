@@ -9,7 +9,8 @@ internal static class DotNetReviewPilot
         StagedVerifyPlan affected, IReadOnlyList<string>? paths, IReadOnlyList<DotNetFastReviewCandidates> candidates,
         List<string> inputIssues)
     {
-        var mandatory = PerCardVerifyPlanner.WithDotNetReviewCandidates(declared, affected, paths, candidates,
+        var built = DotNetBuiltProjects.Read(repositoryPath, declared);
+        var mandatory = PerCardVerifyPlanner.WithDotNetReviewCandidates(declared, built, affected, paths, candidates,
             [.. inputIssues], useBudgetedScope: true, measurement: true);
         var commands = mandatory.Commands.ToList();
         var optionalFileCount = candidates.SelectMany(project => project.OptionalClassFiles.Values)
@@ -24,7 +25,7 @@ internal static class DotNetReviewPilot
             if (omission is null)
             {
                 var classes = project.OptionalClassFiles.Keys.Order(StringComparer.Ordinal).ToArray();
-                var command = DeterministicTestScope.DotNetProjectCommand(declared, project.TestProject, classes,
+                var command = DeterministicTestScope.DotNetProjectCommand(declared, built, project.TestProject, classes,
                     excludeMachineBound: true);
                 if (command is null || !GateFlakyRerunPolicy.IsTargetableDotNetTest(command.Command)
                     || ReviewBaseChecks.HasWholeProjectFilter(command.Command))

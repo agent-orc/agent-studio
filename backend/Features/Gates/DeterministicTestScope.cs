@@ -117,6 +117,7 @@ public static partial class DeterministicTestScope
         var classSelection = new ClassSelection();
         if (!full)
         {
+            var built = DotNetBuiltProjects.Read(repositoryPath, verifyPlan);
             var projects = selectedRows.SelectMany(row => row.TestProjects)
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if (referenceSelection is not null && generatedMap is not null)
@@ -130,7 +131,7 @@ public static partial class DeterministicTestScope
                     if (outcome.Kind == DotNetReferenceOutcomeKind.NoCommand) continue;
                     if (outcome.Kind == DotNetReferenceOutcomeKind.Selected) classes = outcome.Audit.SelectedClasses;
                 }
-                var command = ResolveProject(repositoryPath, verifyPlan, project, generatedMap, classes);
+                var command = ResolveProject(repositoryPath, verifyPlan, built, project, generatedMap, classes);
                 if (command is null)
                 {
                     full = true;
@@ -252,8 +253,8 @@ public static partial class DeterministicTestScope
         return plan with { Audit = audit with { Digest = digest } };
     }
 
-    private static VerifyCommand? ResolveProject(string root, VerifyPlan plan, string project,
-        GeneratedTestProjectMap? generatedMap, IReadOnlyList<string>? classes)
+    private static VerifyCommand? ResolveProject(string root, VerifyPlan plan, DotNetBuiltProjects built,
+        string project, GeneratedTestProjectMap? generatedMap, IReadOnlyList<string>? classes)
     {
         var normalized = Normalize(project);
         if (generatedMap?.SuiteCommands.TryGetValue(normalized, out var suiteCommand) == true)
@@ -263,7 +264,7 @@ public static partial class DeterministicTestScope
         if (normalized.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
         {
             if (!File.Exists(Path.Combine(root, normalized))) return null;
-            return DotNetProjectCommand(plan, normalized, classes);
+            return DotNetProjectCommand(plan, built, normalized, classes);
         }
         if (!Directory.Exists(Path.Combine(root, normalized))) return null;
         return plan.Commands.FirstOrDefault(command => command.Kind == VerifyCommandKind.Test
@@ -276,10 +277,13 @@ public static partial class DeterministicTestScope
     /// already targets the project is reused as written, so its flags (for
     /// example <c>--no-build</c>) and its omitted-inventory identity hold.
     /// Any other project inherits the flags and the stage declaration of the
-    /// first declared <c>dotnet test</c> command. <paramref name="classes"/> narrows the filter.
+    /// first declared <c>dotnet test</c> command, except <c>--no-build</c> when
+    /// no declared build command builds the project (<paramref name="built"/>,
+    /// AGT-4988): <c>dotnet test</c> then builds it itself.
+    /// <paramref name="classes"/> narrows the filter.
     /// </summary>
-    internal static VerifyCommand? DotNetProjectCommand(
-        VerifyPlan plan, string project, IReadOnlyList<string>? classes, bool excludeMachineBound = false)
+    internal static VerifyCommand? DotNetProjectCommand(VerifyPlan plan, DotNetBuiltProjects built,
+        string project, IReadOnlyList<string>? classes, bool excludeMachineBound = false)
     {
         var dotnet = plan.Commands.Where(command => command.Kind == VerifyCommandKind.Test
                 && (command.Ecosystem == VerifyEcosystem.DotNet || IsDotNetTest(command.Command)))
@@ -306,6 +310,7 @@ public static partial class DeterministicTestScope
         }
 
         var template = dotnet[0];
+        var prebuilt = built.Builds(project);
         var inherited = new List<string>();
         var arguments = Tokens(template.Command).Skip(2).ToList();
         for (var index = 0; index < arguments.Count; index++)
@@ -318,6 +323,7 @@ public static partial class DeterministicTestScope
             if (bare.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
                 || bare.EndsWith(".sln", StringComparison.OrdinalIgnoreCase)
                 || bare.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!prebuilt && token == "--no-build") continue;
             inherited.Add(token);
         }
         return new VerifyCommand(VerifyEcosystem.DotNet, VerifyCommandKind.Test, "",
@@ -331,6 +337,10 @@ public static partial class DeterministicTestScope
             Stage = template.Stage,
         };
     }
+
+    /// <summary>The stage declaration a test command for <paramref name="project"/> runs under.</summary>
+    internal static TaskServer.Contracts.ProjectExecutionStage? DotNetProjectStage(VerifyPlan plan, string project)
+        => DotNetProjectCommand(plan, DotNetBuiltProjects.Unknown, project, null)?.Stage;
 
     private static string WithMachineBoundExclusion(string expression)
         => expression == "Category!=MachineBound" ? expression : $"({expression})&Category!=MachineBound";
