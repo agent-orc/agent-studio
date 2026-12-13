@@ -247,7 +247,7 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
                 );
                 CREATE TABLE IF NOT EXISTS change_claims (
                     kind TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL,
-                    decision TEXT NOT NULL REFERENCES decisions(id), PRIMARY KEY(kind, id, version)
+                    decision TEXT NOT NULL REFERENCES decisions(id), PRIMARY KEY(kind, id, version, decision)
                 ) WITHOUT ROWID;
                 """);
             schema.ExecuteNonQuery();

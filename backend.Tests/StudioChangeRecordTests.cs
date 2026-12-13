@@ -206,6 +206,65 @@ public sealed class StudioChangeRecordTests : IDisposable
     }
 
     [Fact]
+    public void A_prompt_reset_to_its_default_writes_a_second_record_and_the_history_marks_the_newest_row_current()
+    {
+        var defaults = Path.Combine(_root, "defaults");
+        Directory.CreateDirectory(defaults);
+        File.WriteAllText(Path.Combine(defaults, "reset.md"), "Do the work.\n");
+        var store = Store(out var provider, new Dictionary<string, string?>
+        {
+            ["PromptTemplates:RuntimePath"] = defaults,
+            ["PromptTemplates:OverridePath"] = Path.Combine(_root, "overrides"),
+        });
+        var capture = provider.GetRequiredService<StudioVersionCapture>();
+        var prompts = provider.GetRequiredService<RuntimePromptService>();
+        var shipped = capture.Prompt("reset.md", At)!.Version;
+
+        // The same steps as the prompt override save and reset endpoints.
+        capture.Prompt("reset.md", At.AddMinutes(1));
+        prompts.WriteOverride("reset.md", "Do the work carefully.\n");
+        var overridden = capture.Prompt("reset.md", At.AddMinutes(1), Owner)!.Version;
+        capture.Prompt("reset.md", At.AddMinutes(2));
+        prompts.DeleteOverride("reset.md");
+        var reset = new StudioChangeActor(StudioChangeActorKinds.Owner, "human:owner-1", "Reset the prompt to its shipped default.");
+        Assert.Equal(shipped, capture.Prompt("reset.md", At.AddMinutes(2), reset)!.Version);
+        // A later read of the reset version is no further change.
+        capture.Prompt("reset.md", At.AddMinutes(3));
+
+        var entries = store.ChangeHistory(StudioVersionKinds.Prompt, "reset.md");
+        Assert.Equal([(overridden, shipped), (shipped, overridden)],
+            entries.Select(entry => (entry.Change!.BeforeVersion, entry.Change.AfterVersion)));
+        Assert.Equal("Reset the prompt to its shipped default.", entries[0].Reason);
+        Assert.NotEqual(entries[0].DecisionId, entries[1].DecisionId);
+
+        var history = new StudioVersionReader(provider, store).VersionHistory(StudioVersionKinds.Prompt, "reset.md")!;
+        Assert.Equal(shipped, history.Current);
+        Assert.Equal(entries[0].DecisionId, history.Entries[0].Change!.DecisionId);
+        Assert.Equal(shipped, history.Entries[0].Version);
+        Assert.Equal([shipped, overridden, shipped], history.Entries.Select(entry => entry.Version));
+        Assert.Null(history.Entries[2].Change);
+    }
+
+    [Fact]
+    public void A_revert_to_a_kept_version_writes_one_record_and_an_older_version_read_again_writes_none()
+    {
+        var store = Store(out _);
+        store.KeepVersion(StudioVersionKinds.Goal, "alpha:AGT-O1", "v1", At, "a\n");
+        store.KeepVersion(StudioVersionKinds.Goal, "alpha:AGT-O1", "v2", At.AddMinutes(1), "b\n", actor: Owner);
+        // A run pinned to the older version reads it again: no change.
+        store.KeepVersion(StudioVersionKinds.Goal, "alpha:AGT-O1", "v1", At.AddMinutes(2), "a\n");
+        Assert.Single(store.ChangeHistory(StudioVersionKinds.Goal, "alpha:AGT-O1"));
+
+        store.KeepVersion(StudioVersionKinds.Goal, "alpha:AGT-O1", "v1", At.AddMinutes(3), "a\n", actor: Owner);
+        store.KeepVersion(StudioVersionKinds.Goal, "alpha:AGT-O1", "v1", At.AddMinutes(4), "a\n", actor: Owner);
+        // The next new version starts from the reverted one.
+        store.KeepVersion(StudioVersionKinds.Goal, "alpha:AGT-O1", "v3", At.AddMinutes(5), "c\n", actor: Owner);
+
+        Assert.Equal([("v1", "v3"), ("v2", "v1"), ("v1", "v2")], store.ChangeHistory(StudioVersionKinds.Goal, "alpha:AGT-O1")
+            .Select(entry => (entry.Change!.BeforeVersion!, entry.Change.AfterVersion!)));
+    }
+
+    [Fact]
     public void A_change_queued_inside_a_decision_transaction_is_written_after_it_commits()
     {
         var store = Store(out _);

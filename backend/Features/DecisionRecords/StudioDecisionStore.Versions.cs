@@ -27,8 +27,13 @@ public sealed partial class StudioDecisionStore
             digest TEXT, at TEXT NOT NULL, content TEXT, PRIMARY KEY(kind, id, version)
         ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS object_changes (
-            kind TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL, before TEXT, at TEXT NOT NULL,
-            actor TEXT NOT NULL, recorded INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(kind, id, version)
+            seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL,
+            before TEXT, at TEXT NOT NULL, actor TEXT NOT NULL, revert INTEGER NOT NULL DEFAULT 0,
+            recorded INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS object_changes_pending ON object_changes (recorded, seq);
+        CREATE TABLE IF NOT EXISTS object_heads (
+            kind TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL, PRIMARY KEY(kind, id)
         ) WITHOUT ROWID;
         """;
 
@@ -119,14 +124,16 @@ public sealed partial class StudioDecisionStore
     /// Keeps the content of one version of a database object. The first capture wins and
     /// gets the next sequential number of that object.
     /// </summary>
+    /// <param name="current">The caller read this version as the object's current one (AGT-4976),
+    /// so an already kept version becoming current again is a change, for example a revert.</param>
     internal void KeepVersion(string kind, string id, string version, DateTime at, string? content, int? number = null,
-        StudioChangeActor? actor = null)
+        StudioChangeActor? actor = null, bool current = false)
     {
         if (_versionsPath is null) return;
         using (var connection = OpenVersions())
         using (var transaction = connection.BeginTransaction(deferred: false))
         {
-            InsertVersion(connection, transaction, kind, id, version, null, at, content, number, actor);
+            InsertVersion(connection, transaction, kind, id, version, null, at, content, number, actor, current);
             transaction.Commit();
         }
         DrainChanges();
@@ -163,7 +170,8 @@ public sealed partial class StudioDecisionStore
     /// takes the next number of that object.
     /// </summary>
     private int InsertVersion(SqliteConnection connection, SqliteTransaction transaction, string kind, string id,
-        string? version, string? digest, DateTime at, string? content, int? known = null, StudioChangeActor? actor = null)
+        string? version, string? digest, DateTime at, string? content, int? known = null, StudioChangeActor? actor = null,
+        bool current = false)
     {
         using var next = Command(connection, transaction,
             "SELECT COALESCE(MAX(number), 0) + 1 FROM object_versions WHERE kind = $kind AND id = $id",
@@ -178,7 +186,7 @@ public sealed partial class StudioDecisionStore
             ("$content", content));
         var inserted = insert.ExecuteNonQuery() == 1;
         QueueChange(connection, transaction, kind, id, version ?? number.ToString(CultureInfo.InvariantCulture), number,
-            at, inserted, actor);
+            at, inserted, actor, current);
         return number;
     }
 

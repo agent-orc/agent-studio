@@ -51,6 +51,21 @@ describe('VersionHistoryComponent', () => {
     http.verify();
   });
 
+  it('marks only the newest row of a version made current again by a reset', async () => {
+    const { fixture, http, host } = setup();
+    const [changed, first] = history.entries;
+    const reset = { ...changed.change!, decisionId: 'DEC-INST-8', atUtc: '2026-12-13T10:00:00Z' };
+    http.expectOne(() => true).flush({
+      ...history, current: first.version,
+      entries: [{ version: first.version, number: null, atUtc: reset.atUtc, change: reset }, changed, first],
+    });
+    await fixture.whenStable();
+
+    const rows = [...host.querySelectorAll('[data-testid="version-history-entry"]')];
+    expect(rows.map(row => row.textContent?.includes('Current'))).toEqual([true, false, false]);
+    http.verify();
+  });
+
   it('shows an empty history for an answer without entries and a message when loading fails', async () => {
     const { fixture, http, host } = setup();
     http.expectOne(() => true).flush({});

@@ -79,8 +79,10 @@ public sealed partial class StudioVersionReader(IServiceProvider services, Studi
         var rows = new List<StudioVersionHistoryEntry>();
         foreach (var point in history.Points)
         {
-            var change = changes.FirstOrDefault(entry => entry.Change?.AfterVersion == point.Version
-                && entry.Change.ObjectKind == kind);
+            // The record that made the version came from an older one; a record that made a kept
+            // version current again (a reset or revert) is its own row.
+            var change = changes.LastOrDefault(entry => entry.Change?.AfterVersion == point.Version
+                && entry.Change.ObjectKind == kind && !Reverted(history, entry.Change, point));
             if (change is not null) changes.Remove(change);
             rows.Add(new(point.Version, point.Number, point.AtUtc, change));
         }
@@ -90,6 +92,10 @@ public sealed partial class StudioVersionReader(IServiceProvider services, Studi
             .OrderByDescending(row => row.Change?.AtUtc ?? row.AtUtc ?? DateTime.MinValue)
             .ThenByDescending(row => row.Number ?? 0).ToArray());
     }
+
+    private static bool Reverted(History history, StudioChange change, StudioVersionPoint point) =>
+        change.BeforeVersion is { } before && Point(history, before).Number is { } from && point.Number is { } to
+        && from >= to;
 
     private static StudioVersionPoint Point(History history, string version) =>
         history.Points.FirstOrDefault(point => point.Version == version) ?? new(version, null, null);

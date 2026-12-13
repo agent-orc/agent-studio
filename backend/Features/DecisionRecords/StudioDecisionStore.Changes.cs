@@ -27,47 +27,107 @@ public sealed partial class StudioDecisionStore
     // Leftovers from an earlier process drain on the first call.
     private volatile bool _changesPending = true;
 
-    private sealed record QueuedChange(string Kind, string Id, string Version, string? Before, DateTime At,
-        StudioChangeActor Actor);
+    private sealed record QueuedChange(long Seq, string Kind, string Id, string Version, string? Before, DateTime At,
+        StudioChangeActor Actor, bool Revert);
 
     /// <summary>
-    /// Queues a change when a watched object gets a version newer than its last recorded one.
-    /// A Studio save that finds the version already kept by a read still names its actor
-    /// while the change waits for the drain.
+    /// Queues a change when a watched object gets a new current version: a version newer than
+    /// its last recorded one, or an already kept version that a Studio save or a read of the
+    /// current version makes current again (a reset or revert). The head of each object holds
+    /// its current version, so a repeated read of it queues nothing. A Studio save that finds
+    /// the version already queued by a read still names its actor while the change waits.
     /// </summary>
     private void QueueChange(SqliteConnection connection, SqliteTransaction transaction, string kind, string id,
-        string version, int number, DateTime at, bool inserted, StudioChangeActor? actor)
+        string version, int number, DateTime at, bool inserted, StudioChangeActor? actor, bool current)
     {
         if (!StudioChanges.Watched(kind, id)) return;
-        if (!inserted)
+        var head = Head(connection, transaction, kind, id);
+        string before;
+        if (inserted)
         {
-            if (actor is null) return;
-            using var attribute = Command(connection, transaction, """
-                UPDATE object_changes SET actor = $actor WHERE kind = $kind AND id = $id AND version = $version AND recorded = 0
-                """, ("$actor", Serialize(actor)), ("$kind", kind), ("$id", id), ("$version", version));
-            attribute.ExecuteNonQuery();
-            return;
+            using var previous = Command(connection, transaction, """
+                SELECT version, number FROM object_versions WHERE kind = $kind AND id = $id AND version <> $version
+                ORDER BY number DESC, at DESC LIMIT 1
+                """, ("$kind", kind), ("$id", id), ("$version", version));
+            using (var reader = previous.ExecuteReader())
+            {
+                // The first version of an object is its creation, not a change.
+                if (!reader.Read())
+                {
+                    SetHead(connection, transaction, kind, id, version);
+                    return;
+                }
+                // An older version kept later is a backfill and leaves the current version.
+                if (reader.GetInt32(1) >= number) return;
+                before = head ?? reader.GetString(0);
+            }
         }
-        using var previous = Command(connection, transaction, """
-            SELECT version, number FROM object_versions WHERE kind = $kind AND id = $id AND version <> $version
-            ORDER BY number DESC, at DESC LIMIT 1
-            """, ("$kind", kind), ("$id", id), ("$version", version));
-        string? before;
-        using (var reader = previous.ExecuteReader())
+        else
         {
-            // The first version of an object is its creation, not a change; an older
-            // version kept later is a backfill.
-            if (!reader.Read() || reader.GetInt32(1) >= number) return;
-            before = reader.GetString(0);
+            // Versions kept before heads existed: the newest number is the current one.
+            head ??= NewestVersion(connection, transaction, kind, id);
+            if (head == version)
+            {
+                if (actor is not null) Attribute(connection, transaction, kind, id, version, actor);
+                return;
+            }
+            // An older version read again, for example by a run pinned to it, is no change.
+            if (head is null || actor is null && !current) return;
+            before = head;
         }
         using var queue = Command(connection, transaction, """
-            INSERT INTO object_changes (kind, id, version, before, at, actor) VALUES ($kind, $id, $version, $before, $at, $actor)
-            ON CONFLICT(kind, id, version) DO NOTHING
+            INSERT INTO object_changes (kind, id, version, before, at, actor, revert)
+            VALUES ($kind, $id, $version, $before, $at, $actor, $revert)
             """, ("$kind", kind), ("$id", id), ("$version", version), ("$before", before),
             ("$at", at.ToString("O", CultureInfo.InvariantCulture)),
-            ("$actor", Serialize(actor ?? DefaultActor(kind))));
+            ("$actor", Serialize(actor ?? DefaultActor(kind))), ("$revert", inserted ? 0 : 1));
         queue.ExecuteNonQuery();
+        SetHead(connection, transaction, kind, id, version);
         _changesPending = true;
+    }
+
+    private static void Attribute(SqliteConnection connection, SqliteTransaction transaction, string kind, string id,
+        string version, StudioChangeActor actor)
+    {
+        using var attribute = Command(connection, transaction, """
+            UPDATE object_changes SET actor = $actor WHERE seq = (SELECT MAX(seq) FROM object_changes
+            WHERE kind = $kind AND id = $id AND version = $version AND recorded = 0)
+            """, ("$actor", Serialize(actor)), ("$kind", kind), ("$id", id), ("$version", version));
+        attribute.ExecuteNonQuery();
+    }
+
+    private static string? Head(SqliteConnection connection, SqliteTransaction? transaction, string kind, string id)
+    {
+        using var query = Command(connection, transaction, "SELECT version FROM object_heads WHERE kind = $kind AND id = $id",
+            ("$kind", kind), ("$id", id));
+        return query.ExecuteScalar() as string;
+    }
+
+    private static string? NewestVersion(SqliteConnection connection, SqliteTransaction? transaction, string kind, string id)
+    {
+        using var query = Command(connection, transaction, """
+            SELECT version FROM object_versions WHERE kind = $kind AND id = $id ORDER BY number DESC, at DESC LIMIT 1
+            """, ("$kind", kind), ("$id", id));
+        return query.ExecuteScalar() as string;
+    }
+
+    private static void SetHead(SqliteConnection connection, SqliteTransaction transaction, string kind, string id,
+        string version)
+    {
+        using var upsert = Command(connection, transaction, """
+            INSERT INTO object_heads (kind, id, version) VALUES ($kind, $id, $version)
+            ON CONFLICT(kind, id) DO UPDATE SET version = excluded.version
+            """, ("$kind", kind), ("$id", id), ("$version", version));
+        upsert.ExecuteNonQuery();
+    }
+
+    /// <summary>True when this version is kept and is the object's current version.</summary>
+    internal bool IsCurrentVersion(string kind, string id, string version)
+    {
+        if (_versionsPath is null || !File.Exists(_versionsPath)) return false;
+        using var connection = OpenVersions();
+        if (KeptVersion(kind, id, version) is null) return false;
+        return (Head(connection, null, kind, id) ?? NewestVersion(connection, null, kind, id)) == version;
     }
 
     /// <summary>Database settings change only through Studio code; repository files also by commit or deploy.</summary>
@@ -133,15 +193,16 @@ public sealed partial class StudioDecisionStore
     {
         using var connection = OpenVersions();
         using var query = Command(connection, null, """
-            SELECT kind, id, version, before, at, actor FROM object_changes WHERE recorded = 0 ORDER BY at LIMIT 200
+            SELECT seq, kind, id, version, before, at, actor, revert FROM object_changes WHERE recorded = 0
+            ORDER BY seq LIMIT 200
             """);
         using var reader = query.ExecuteReader();
         var rows = new List<QueuedChange>();
         while (reader.Read())
-            rows.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2),
-                reader.IsDBNull(3) ? null : reader.GetString(3),
-                DateTime.Parse(reader.GetString(4), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
-                JsonSerializer.Deserialize<StudioChangeActor>(reader.GetString(5), Json)!));
+            rows.Add(new(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
+                reader.IsDBNull(4) ? null : reader.GetString(4),
+                DateTime.Parse(reader.GetString(5), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+                JsonSerializer.Deserialize<StudioChangeActor>(reader.GetString(6), Json)!, reader.GetInt64(7) == 1));
         return rows;
     }
 
@@ -149,15 +210,15 @@ public sealed partial class StudioDecisionStore
     {
         using var connection = OpenVersions();
         using var update = Command(connection, null, """
-            UPDATE object_changes SET recorded = 1 WHERE kind = $kind AND id = $id AND version = $version
-            """, ("$kind", change.Kind), ("$id", change.Id), ("$version", change.Version));
+            UPDATE object_changes SET recorded = 1 WHERE seq = $seq
+            """, ("$seq", change.Seq));
         update.ExecuteNonQuery();
     }
 
     /// <summary>True when the change is recorded or claimed; false defers it to a later drain.</summary>
     private bool RecordChange(QueuedChange queued)
     {
-        var (kind, id, version, before, at, actor) = queued;
+        var (seq, kind, id, version, before, at, actor, revert) = queued;
         if (kind == StudioVersionKinds.Team)
         {
             if (ClaimedBy(kind, id, version) is not null) return true;
@@ -183,7 +244,11 @@ public sealed partial class StudioDecisionStore
                 new StudioDecisionPlaces { TeamMemberIds = [instance] },
             _ => new StudioDecisionPlaces(),
         };
-        Create(StudioDecisionWriter.Source(StudioChanges.Kind, kind, id, version), ChangeProject(kind, id),
+        // A version made current again has a record already; its revert gets its own source.
+        var source = revert
+            ? StudioDecisionWriter.Source(StudioChanges.Kind, kind, id, version, seq.ToString(CultureInfo.InvariantCulture))
+            : StudioDecisionWriter.Source(StudioChanges.Kind, kind, id, version);
+        Create(source, ChangeProject(kind, id),
             $"Change {StudioChanges.Label(kind)} {id}", [new("apply", "Applied")], places, step);
         return true;
     }
@@ -217,7 +282,7 @@ public sealed partial class StudioDecisionStore
         if (_path is null || !File.Exists(_path)) return null;
         using var connection = Open();
         using var query = Command(connection, null, """
-            SELECT decision FROM change_claims WHERE kind = $kind AND id = $id AND version = $version
+            SELECT decision FROM change_claims WHERE kind = $kind AND id = $id AND version = $version LIMIT 1
             """, ("$kind", kind), ("$id", id), ("$version", version));
         return query.ExecuteScalar() as string;
     }
@@ -227,7 +292,7 @@ public sealed partial class StudioDecisionStore
         if (step.Change is not { AfterVersion: { Length: > 0 } version } change) return;
         using var claim = Command(connection, transaction, """
             INSERT INTO change_claims (kind, id, version, decision) VALUES ($kind, $id, $version, $decision)
-            ON CONFLICT(kind, id, version) DO NOTHING
+            ON CONFLICT(kind, id, version, decision) DO NOTHING
             """, ("$kind", change.ObjectKind), ("$id", change.ObjectId), ("$version", version), ("$decision", decision));
         claim.ExecuteNonQuery();
     }

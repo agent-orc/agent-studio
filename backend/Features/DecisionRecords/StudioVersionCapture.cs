@@ -168,10 +168,10 @@ public sealed class StudioVersionCapture(IServiceProvider services)
             foreach (var entry in catalogue.Entries)
             {
                 var role = entry.Descriptor.Id;
-                if (Store?.KeptVersion(StudioVersionKinds.AgentRole, role, entry.Descriptor.Revision) is not null) continue;
+                if (Store?.IsCurrentVersion(StudioVersionKinds.AgentRole, role, entry.Descriptor.Revision) is true) continue;
                 Keep(StudioVersionKinds.AgentRole, role, entry.Descriptor.Revision, at,
                     JsonSerializer.Serialize(entry.Descriptor, Json),
-                    StudioChangeActor.Outside(history?.For(CharterPath(role)).FirstOrDefault()?.Author));
+                    StudioChangeActor.Outside(history?.For(CharterPath(role)).FirstOrDefault()?.Author), current: true);
             }
         if (services.GetService<RuntimePromptService>() is { } prompts)
             foreach (var name in prompts.EnumerateTemplateNames())
@@ -190,14 +190,15 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         var version = StudioVersionIdentity.Prompt(template, prompt.Version);
         if (actor is null && Store is { } store)
         {
-            // A kept version needs no second write unless a Studio save names its actor.
-            if (store.KeptVersion(StudioVersionKinds.Prompt, template, prompt.Version) is not null) return version;
+            // The current version needs no second write unless a Studio save names its actor; a
+            // kept older version that is effective again (a revert) is a change.
+            if (store.IsCurrentVersion(StudioVersionKinds.Prompt, template, prompt.Version)) return version;
             // A version first read outside a Studio save came by commit, hand edit or deploy (AGT-4976).
             // Only a newer version of a kept prompt asks Git for the author.
             if (store.KeptVersions(StudioVersionKinds.Prompt, template).Count > 0 && AgentStudio.Git.GitReadRequestGuard.Current is null)
                 actor = StudioChangeActor.Outside(CommitAuthor(prompts.TryGetEffectivePath(template)));
         }
-        Keep(StudioVersionKinds.Prompt, template, prompt.Version, at, prompt.Content, actor);
+        Keep(StudioVersionKinds.Prompt, template, prompt.Version, at, prompt.Content, actor, current: true);
         return version;
     }
 
@@ -324,9 +325,10 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         return ("sha256:" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content))), content);
     }
 
-    private void Keep(string kind, string id, string version, DateTime at, string? content, StudioChangeActor? actor = null)
+    private void Keep(string kind, string id, string version, DateTime at, string? content, StudioChangeActor? actor = null,
+        bool current = false)
     {
-        try { Store?.KeepVersion(kind, id, version, at, content, actor: actor); }
+        try { Store?.KeepVersion(kind, id, version, at, content, actor: actor, current: current); }
         catch (Exception ex) when (ex is SqliteException or IOException or InvalidOperationException)
         {
             SilentCatch.Warn(ex, "Version capture could not keep a version's content.");

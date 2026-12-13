@@ -49,6 +49,11 @@ export class VersionHistoryComponent {
     return JSON.stringify([entry.version, entry.change?.decisionId ?? null]);
   }
 
+  /** A version made current again by a revert also has an older row; only the newest is current. */
+  protected isCurrent(history: VersionHistory, entry: VersionHistoryEntry): boolean {
+    return entry.version !== null && entry === history.entries.find(row => row.version === history.current);
+  }
+
   protected label(entry: VersionHistoryEntry): string {
     if (entry.version === null) return entry.change?.kind === 'team-change' ? 'Team change' : 'Change';
     return versionLabel({ version: entry.version, number: entry.number, atUtc: entry.atUtc });

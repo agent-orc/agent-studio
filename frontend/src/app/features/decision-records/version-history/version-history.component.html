@@ -9,7 +9,7 @@
           <li data-testid="version-history-entry">
             <div class="version-history__head">
               <strong class="numeric" [title]="entry.version ?? ''">{{ label(entry) }}</strong>
-              @if (entry.version !== null && entry.version === loaded.current) {
+              @if (isCurrent(loaded, entry)) {
                 <app-status-indicator tone="info" label="Current" />
               }
               <span class="muted numeric">{{ date(entry) }}</span>
