@@ -108,7 +108,7 @@ public sealed class Gpt6TokenPricingTests
     {
         var at = new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc);
         var pricing = TokenTestServices.Pricing();
-        var limit = AgentStudio.Tokens.TokenEconomyPriceProvider.Gpt62ShortContextMaxPromptTokens;
+        var limit = TokenEconomyPriceProvider.Gpt62ShortContextMaxPromptTokens;
 
         var shortContext = pricing.EstimateRequest(ModelIds.Gpt63Astra, 72_000, 1_000, 200_000, 0, limit, at);
         Assert.True(shortContext.ModelKnown);
@@ -117,7 +117,7 @@ public sealed class Gpt6TokenPricingTests
 
         var longContext = pricing.EstimateRequest(ModelIds.Gpt63Astra, 72_001, 1_000, 200_000, 0, limit + 1, at);
         Assert.False(longContext.ModelKnown);
-        Assert.Equal(AgentStudio.Tokens.TokenEconomyPriceProvider.UnsupportedLongContext, longContext.IncompleteReason);
+        Assert.Equal(TokenEconomyPriceProvider.UnsupportedLongContext, longContext.IncompleteReason);
     }
 
     [Fact]

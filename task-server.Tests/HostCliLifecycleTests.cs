@@ -165,7 +165,7 @@ public sealed class HostCliLifecycleTests
         await AdvertiseAsync(store, clock, activeSlots: 0, generation: 5);
 
         Assert.Equal(2, publisher.Messages.Count(item => item.Kind == "host.cli-drift.alarm"));
-        Assert.Equal(6, publisher.Messages.Count(item => item.Kind == "host.model-cli-version.blocked"));
+        Assert.Equal(7, publisher.Messages.Count(item => item.Kind == "host.model-cli-version.blocked"));
         var overdue = Assert.Single(await store.ListRunnerCapabilitySnapshotsAsync(default));
         Assert.Equal(2, overdue.Capabilities.Count(item => item.Key.StartsWith("host-upgrade:cli:", StringComparison.Ordinal)));
         Assert.All(overdue.Capabilities.Where(item => item.Key.StartsWith("host-upgrade:cli:", StringComparison.Ordinal)), item =>
