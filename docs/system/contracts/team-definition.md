@@ -315,8 +315,5 @@ team decisions first), one `recommendation` such as "Save version 4 as
 template.", the current team `version` and `versionNumber`. The same content
 is published as the member's department report with occurrence key
 `organisation:<team>:<month>`, so the Departments view and the figure history
-show it. The assessment also lists in `stillMeasuring` every watched
-change of the team's area whose effect window is still open 60 days after the
-change (AGT-4978, [change effects](change-effects.md)); the report carries each
-as an item `still-measuring:<decision>`.
+show it.
 

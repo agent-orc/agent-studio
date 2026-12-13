@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 
 namespace AgentStudio.DecisionRecords;
 
@@ -18,10 +19,28 @@ public sealed partial class StudioDecisionStore
         CREATE INDEX IF NOT EXISTS change_effects_state ON change_effects (state, after_end);
         """;
 
+    /// <summary>Opens the decision database with the effect table; the shared schema stays in its own file.</summary>
+    private SqliteConnection OpenWithEffects()
+    {
+        var connection = Open();
+        try
+        {
+            using var schema = connection.CreateCommand();
+            schema.CommandText = EffectSchema;
+            schema.ExecuteNonQuery();
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
+    }
+
     /// <summary>Keeps the effect unless the record's window is already closed; true when it was written.</summary>
     internal bool KeepEffect(StudioChangeEffect effect)
     {
-        using var connection = Open();
+        using var connection = OpenWithEffects();
         using var upsert = Command(connection, null, """
             INSERT INTO change_effects (id, state, outcome, after_end, after_runs, body)
             SELECT $id, $state, $outcome, $end, $runs, $body WHERE EXISTS (SELECT 1 FROM decisions WHERE id = $id)
@@ -37,7 +56,7 @@ public sealed partial class StudioDecisionStore
     public StudioChangeEffect? Effect(string id)
     {
         if (_path is null || !File.Exists(_path)) return null;
-        using var connection = Open();
+        using var connection = OpenWithEffects();
         using var query = Command(connection, null, "SELECT body FROM change_effects WHERE id = $id COLLATE NOCASE",
             ("$id", id));
         return query.ExecuteScalar() is string body ? JsonSerializer.Deserialize<StudioChangeEffect>(body, Json) : null;
@@ -48,7 +67,7 @@ public sealed partial class StudioDecisionStore
     {
         var summaries = new Dictionary<string, StudioChangeEffectSummary>(StringComparer.OrdinalIgnoreCase);
         if (_path is null || !File.Exists(_path)) return summaries;
-        using var connection = Open();
+        using var connection = OpenWithEffects();
         using var query = Command(connection, null, "SELECT id, state, outcome, after_end, after_runs FROM change_effects");
         using var reader = query.ExecuteReader();
         while (reader.Read())
@@ -70,7 +89,7 @@ public sealed partial class StudioDecisionStore
     private IReadOnlyList<StudioChangeEffect> EffectsWhere(string filter, DateTime? after, DateTime? through)
     {
         if (_path is null || !File.Exists(_path)) return [];
-        using var connection = Open();
+        using var connection = OpenWithEffects();
         using var query = Command(connection, null, $"SELECT body FROM change_effects WHERE {filter} ORDER BY after_end",
             ("$closed", StudioChangeEffectStates.Closed),
             ("$after", after?.ToString("O", CultureInfo.InvariantCulture)),
