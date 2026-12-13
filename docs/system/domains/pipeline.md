@@ -5850,6 +5850,28 @@ and build-script changes retain the complete build because they can alter
 both build contracts. Cold workers and invalidated package/tool inputs also
 require preparation. Promotion retains its full verification.
 
+When integration verification cannot fence a contained delivery's diff (no
+review subject, or no readable delivery range), scope recovery adds the
+existing stack entry points to the changed paths so a docs-only visible diff
+cannot write a false NotApplicable receipt for earlier code. The defaults are
+top-level `*.sln` and `*.slnx` files and `frontend/package.json`. A repository
+whose build inputs live elsewhere, such as a Python or nested .NET project,
+declares further anchors in `.agent-studio/project.yml` (GAT-1):
+
+```yaml
+integration:
+  buildAnchors:
+    - pyproject.toml
+    - service/pyproject.toml
+```
+
+Each entry is a repository-relative file path; recovery adds it when the file
+exists in the integration checkout. A missing `integration` section declares
+no anchors and keeps the defaults. An absolute path, `.` or `..` segment,
+backslash, trailing slash or wildcard is refused as `build-anchor-invalid`;
+other fields under `integration` are reported as `unknown-field`. Agent
+Studio's own definition omits the field because the defaults cover it.
+
 A green Remote Review for the exact integration tree can supply the build
 verdict without another command. Under a compile-only strategy, changed commit
 ancestry or mechanical replay alone does not invalidate identical tree proof.
