@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { StudioTab, TaskTab } from '../studio-shell.types';
+import type { StudioTab, TaskTab } from './studio-tab';
 import {
   ALL_PROJECTS_BOARD_NAME,
   normalizeTaskTabScope,

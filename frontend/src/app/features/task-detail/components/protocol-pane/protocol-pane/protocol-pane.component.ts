@@ -93,7 +93,7 @@ import { OverlayPortalRef, OverlayPortalService } from '@studio/ui/services/over
 import { taskNavigationHref, taskUrl } from '../../../state/task-url';
 import { LayoutPanesService } from '../../../services/layout-panes.service';
 import { TaskReferenceNavigationService } from '../../../../../services/task-reference-navigation.service';
-import { StudioTabStateService } from '../../../../studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../../../../../core/navigation/studio-tab-state.service';
 export type InspectorTab = 'task' | 'activity' | 'protocol';
 
 /**

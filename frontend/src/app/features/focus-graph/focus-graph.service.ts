@@ -3,10 +3,11 @@ import { inject, Injectable } from '@angular/core';
 import { catchError, of, shareReplay, type Observable } from 'rxjs';
 import { laneName } from '../../models/lane-presentation';
 import { ProjectLookupService } from '../../services/project-lookup.service';
-import { studioRouteForTab } from '../studio-shell/services/studio-route';
-import { StudioTabStateService } from '../studio-shell/services/studio-tab-state.service';
-import type { StudioTab } from '../studio-shell/studio-shell.types';
-import { graphQuery, type GraphNeighbourhood, type GraphNode, type GraphOptions } from './focus-graph.model';
+import { studioRouteForTab } from '../../core/navigation/studio-route';
+import { StudioTabStateService } from '../../core/navigation/studio-tab-state.service';
+import type { StudioTab } from '../../core/navigation/studio-tab';
+import { graphQuery, type GraphOptions } from '../../core/navigation/graph-route-options';
+import { type GraphNeighbourhood, type GraphNode } from './focus-graph.model';
 
 @Injectable({ providedIn: 'root' })
 export class FocusGraphService {

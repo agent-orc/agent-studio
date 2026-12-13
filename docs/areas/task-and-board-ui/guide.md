@@ -87,7 +87,7 @@ The board is the single owner of the grouped store and refreshes on mutations, h
 | Decision Desk | `#/decision-desk`, bell control in the header | Open and Answered decisions with detail |
 | Activity Feed | `#/feed`, Activity icon in the left rail | Owner actions and task events across projects |
 
-Routes are parsed in [studio-route.ts](../../../frontend/src/app/features/studio-shell/services/studio-route.ts).
+Routes are parsed in [studio-route.ts](../../../frontend/src/app/core/navigation/studio-route.ts).
 
 ## Commands
 

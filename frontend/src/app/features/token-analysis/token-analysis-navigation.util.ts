@@ -1,4 +1,4 @@
-import { withKvSegment, withRouteSegment } from '../../services/url-hash.util';
+import { withKvSegment, withRouteSegment } from '../../core/navigation/url-hash.util';
 
 /**
  * Entry links into the token analysis (AGT-3267). Deliberately free of the

@@ -8,7 +8,7 @@ import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.d
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';
-import { withRouteSegment } from '../../../../services/url-hash.util';
+import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
 import { NowTickService } from '../../../../services/now-tick.service';
 import { BatchPanelComponent } from '../../../batch-gate/batch-panel/batch-panel';
 import { enrollmentMemory, formatAccessTime, HOST_PURPOSE_LABELS } from '../../../access';
@@ -24,8 +24,8 @@ import {
   type OperatorAttentionItem,
 } from '../../../operator-attention';
 import { WorkspaceOverlaysService, type WorkspaceSettingsSection } from '../../../shell';
-import { StudioPanelStateService } from '../../services/studio-panel-state.service';
-import { StudioTabStateService } from '../../services/studio-tab-state.service';
+import { StudioPanelStateService } from '../../../../core/navigation/studio-panel-state.service';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { nameWithVisibleText } from '@studio/ui/utils/accessible-name';
 
 /** The Needs you entry and the existing attention shortcuts. */

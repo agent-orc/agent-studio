@@ -7,7 +7,7 @@ import type { ProductStateValue } from '@studio/ui';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/loading-surface/loading-surface.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { ProductStateService } from '../../services/product-state.service';
-import { studioProjectSlug } from '../../services/studio-project-slug.util';
+import { studioProjectSlug } from '../../core/navigation/studio-project-slug.util';
 import { ReleaseChangedPathComponent, releaseChangeKindLabel } from './components/release-changed-path/release-changed-path.component';
 import {
   cardHref,

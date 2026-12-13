@@ -1,5 +1,5 @@
 import type { TaskInfo } from '../../../models/task.model';
-import { routeSegmentOf, withRouteSegment } from '../../../services/url-hash.util';
+import { routeSegmentOf, withRouteSegment } from '../../../core/navigation/url-hash.util';
 
 export type TaskUrlHistoryMode = 'push' | 'replace';
 

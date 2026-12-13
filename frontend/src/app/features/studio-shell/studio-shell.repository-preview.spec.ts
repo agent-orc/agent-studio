@@ -5,7 +5,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { describe, expect, it } from 'vitest';
 import { StudioShellComponent } from './studio-shell.component';
-import { StudioTabStateService } from './services/studio-tab-state.service';
+import { StudioTabStateService } from '../../core/navigation/studio-tab-state.service';
 
 describe('repository URL navigation', () => {
   it('opens the well-known repository entry in Git View', async () => {

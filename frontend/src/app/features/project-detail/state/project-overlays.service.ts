@@ -5,7 +5,7 @@ import {
   ProjectRailKey,
   toProjectSlug,
 } from '../components/project-shell/project-shell.config';
-import { routeSegmentOf, withRouteSegment } from '../../../services/url-hash.util';
+import { routeSegmentOf, withRouteSegment } from '../../../core/navigation/url-hash.util';
 
 /**
  * Cycle 9g project-detail feature service: open/close state + URL-hash

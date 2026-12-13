@@ -1,5 +1,5 @@
 import { StudioReleasesComponent } from '../../../studio-releases/lazy';
-import { studioProjectSlug } from '../../../../services/studio-project-slug.util';
+import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
 import { MagazineViewComponent } from '../../../magazine/magazine-view/magazine-view';
 import { TASK_REFERENCE_CHAT_PROVIDER } from '../../../../services/task-reference-chat.provider';
 import { StructureViewComponent } from '../../../structure/structure-view/structure-view.component';
@@ -42,8 +42,8 @@ import {
 // Imported directly, not through the barrel, so the @defer block keeps the Deploy area out of the initial bundle.
 import { ProjectDeployAreaComponent, type DeployView } from '../../../project-detail/components/project-deploy-area/project-deploy-area';
 import { ProjectOverlaysService } from '../../../project-detail/state/project-overlays.service';
-import { StudioTabStateService } from '../../services/studio-tab-state.service';
-import type { WikiTabNavigationRequest, WikiTabTarget } from '../../studio-shell.types';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
+import type { WikiTabNavigationRequest, WikiTabTarget } from '../../../../core/navigation/studio-tab';
 import type { WorkbenchListItem } from '../../../../models/project-docs.model';
 
 /** Rails whose content panel is real (not the project-shell placeholder). */

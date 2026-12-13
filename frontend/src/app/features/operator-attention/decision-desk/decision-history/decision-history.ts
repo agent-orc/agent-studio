@@ -1,6 +1,6 @@
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, TemplateRef, computed, effect, inject, input, output, signal } from '@angular/core';
-import { magazineHref } from '../../../studio-shell/services/studio-route';
+import { magazineHref } from '../../../../core/navigation/studio-route';
 import { DecisionActionService, receiptEffect, reopenDecisionReceipt } from '../decision-action.service';
 import { DecisionReceiptComponent } from '../decision-receipt/decision-receipt';
 import type { DecisionLink } from '../decision-detail';
