@@ -519,7 +519,7 @@ public static class TestSelectionPlanner
                 $"dotnet test \"{relative}\"{DotNetFilterSuffix(verifyPlan, slice?.Classes)}")
                 {
                     // The invocation narrows a declared test command and keeps its resources.
-                    Stage = DeterministicTestScope.DotNetProjectCommand(verifyPlan, relative, null)?.Stage,
+                    Stage = DeterministicTestScope.DotNetProjectStage(verifyPlan, relative),
                 },
                 impacted,
                 slice));
