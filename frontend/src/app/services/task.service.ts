@@ -3247,6 +3247,7 @@ export class TaskService {
       queuedAt: string;
       startedAt: string | null;
       reason: string | null;
+      queuePosition?: number | null;
     } | null>(`${this.baseUrl}/runner/project-chat/status`, {
       params: { projectName, contextKey },
     });

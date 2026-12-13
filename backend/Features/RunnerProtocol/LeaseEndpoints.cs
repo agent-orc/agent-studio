@@ -525,9 +525,16 @@ public static partial class LeaseEndpoints
         // card runs. Studio queues an opaque request for the project's assigned
         // runner; the host claims, renews and completes it with a claim token.
         // No central process reaches into the runner over SSH.
+        // A local turn that waits for the per-context chat gate (CH-4) reports
+        // its queue position through the same status the waiting component reads.
         app.MapGet("/api/runner/project-chat/status",
-            (string projectName, string? contextKey, RemoteChatWorkBroker broker) =>
-                Results.Ok(broker.GetStatus(projectName, contextKey)));
+            (string projectName, string? contextKey, RemoteChatWorkBroker broker, OrchestratorChatTurnGate localTurns) =>
+            {
+                var local = localTurns.GetStatus(projectName, contextKey);
+                return Results.Ok(local is { State: "queued" }
+                    ? local
+                    : broker.GetStatus(projectName, contextKey) ?? local);
+            });
         app.MapGet("/api/runner/project-chat/usage",
             (RemoteChatWorkBroker broker) => Results.Ok(broker.GetUsage()));
         app.MapPost("/api/runner/project-chat/claim",
