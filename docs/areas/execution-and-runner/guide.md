@@ -52,7 +52,7 @@ See [RemoteTaskRunner.cs](../../../runner/RemoteTaskRunner.cs) and [GitWorkspace
 | Memory gate (AGT-4234) | Closes claims at once while `MemAvailable` is below 15 % or memory PSI `some avg10` is at or above 10 % |
 | Worker memory limit | The kernel kills the offending process inside the worker; a killed CLI ends with the typed outcome `OutOfMemory` |
 | Preparation copies | Swept every five minutes down to the smaller of 20 GB and 15 % of the work disk |
-| Clean context homes | Idle task homes expire after two days |
+| Clean context homes | Idle task homes and their transcripts expire after 90 days |
 
 ## How it fits together
 

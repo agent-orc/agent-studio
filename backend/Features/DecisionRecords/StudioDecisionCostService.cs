@@ -28,10 +28,19 @@ internal sealed class StudioDecisionCostService(TaskScannerService scanner, Time
     private sealed record Target(string Project, DecisionCostLedgerTarget Query, string Link);
 
     internal async Task<StudioDecisionCost?> ReadAsync(StudioDecisionRecord decision, Func<string?, bool> canRead,
-        CancellationToken ct)
+        CancellationToken ct) =>
+        (await ReadManyAsync([decision], canRead, ct))?.GetValueOrDefault(decision.Id);
+
+    /// <summary>
+    /// Costs of several decisions from one pass over the cards and their timelines (AGT-4965
+    /// reads every decision of a team version). Null when the ledger could not be read.
+    /// </summary>
+    internal async Task<IReadOnlyDictionary<string, StudioDecisionCost>?> ReadManyAsync(
+        IReadOnlyList<StudioDecisionRecord> decisions, Func<string?, bool> canRead, CancellationToken ct)
     {
-        var cards = new List<DecisionCardWait>();
-        var targets = new List<Target>();
+        var byDecision = decisions.DistinctBy(decision => decision.Id, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(decision => decision.Id, decision => new Collected(decision), StringComparer.OrdinalIgnoreCase);
+        if (byDecision.Count == 0) return new Dictionary<string, StudioDecisionCost>();
         var visible = projects.List().Where(project => canRead(project.Id)).ToArray();
         var byId = visible.ToDictionary(project => project.Id, StringComparer.OrdinalIgnoreCase);
         var now = clock.GetUtcNow().UtcDateTime;
@@ -43,59 +52,67 @@ internal sealed class StudioDecisionCostService(TaskScannerService scanner, Time
         var reverseBugLinks = visibleCards.Where(item => item.Card.TaskType == TaskTypes.Bug)
             .SelectMany(item => item.Card.References.Enumerate().Select(edge => (edge.Target, Bug: item.Card.Key!)))
             .ToLookup(item => item.Target, item => item.Bug, StringComparer.OrdinalIgnoreCase);
-        var aftermath = new List<DecisionCardAftermath>();
+        bool Named(string? value) => value is not null && byDecision.ContainsKey(value);
         foreach (var (card, projectId) in visibleCards)
         {
             ct.ThrowIfCancellationRequested();
             var key = card.Key!;
             var link = $"#/tasks/{Uri.EscapeDataString(key)}";
-            var triggeredCard = TaskJsonFile.TryReadStringField(card.FolderPath, "triggeredBy", logger, out var triggeredBy)
-                && SameDecision(triggeredBy, decision.Id);
-            if (triggeredCard)
-                targets.Add(new(projectId, new("card", key, key), link));
-
+            var triggeredBy = TaskJsonFile.TryReadStringField(card.FolderPath, "triggeredBy", logger, out var trigger)
+                ? trigger : null;
             var events = timeline.ReadHistory(card.FolderPath, row =>
-                SameDecision(row.Details?.GetValueOrDefault("triggeredBy"), decision.Id) ||
-                SameDecision(row.Details?.GetValueOrDefault("decisionId"), decision.Id));
-            var decisionCard = decision.Places.CardKeys.Contains(key, StringComparer.OrdinalIgnoreCase);
-            var hold = decisionCard
-                ? decision.Timeline.FirstOrDefault(step => step.BriefHold is not null) : null;
-            DecisionCardWait? waiting;
-            if (hold is null)
-                waiting = ReadWait(key, link, events, now);
-            else
+                Named(row.Details?.GetValueOrDefault("triggeredBy")) || Named(row.Details?.GetValueOrDefault("decisionId")))
+                .ToArray();
+            var pendingRounds = new[] { "pending-intent.json", "pending-intent.consumed.json" }
+                .Select(name => TaskMutationService.ReadDecisionRound(Path.Combine(card.FolderPath, name)))
+                .Where(round => round is not null).Select(round => round!.Value).ToArray();
+            foreach (var collected in byDecision.Values)
             {
-                var settled = decision.Timeline.SkipWhile(step => step != hold).Skip(1)
-                    .FirstOrDefault(step => !step.IsAdvisory && step.Status == StudioDecisionStatuses.Decided);
-                var elapsed = (long)((settled?.AtUtc ?? now) - hold.AtUtc).TotalMilliseconds;
-                waiting = new(key, link, Math.Max(0, elapsed), settled is null);
-            }
-            if (waiting is not null) cards.Add(waiting);
-            var rounds = new Dictionary<string, string?>(StringComparer.Ordinal);
-            foreach (var row in events)
-                if (SameDecision(row.Details?.GetValueOrDefault("triggeredBy"), decision.Id) &&
-                    row.Details?.GetValueOrDefault("intentId") is { Length: > 0 } roundId)
+                var decision = collected.Decision;
+                var triggeredCard = SameDecision(triggeredBy, decision.Id);
+                if (triggeredCard)
+                    collected.Targets.Add(new(projectId, new("card", key, key), link));
+                var decisionEvents = events.Where(row =>
+                    SameDecision(row.Details?.GetValueOrDefault("triggeredBy"), decision.Id) ||
+                    SameDecision(row.Details?.GetValueOrDefault("decisionId"), decision.Id)).ToArray();
+                var decisionCard = decision.Places.CardKeys.Contains(key, StringComparer.OrdinalIgnoreCase);
+                var hold = decisionCard
+                    ? decision.Timeline.FirstOrDefault(step => step.BriefHold is not null) : null;
+                DecisionCardWait? waiting;
+                if (hold is null)
+                    waiting = ReadWait(key, link, decisionEvents, now);
+                else
                 {
-                    var run = row.Kind == TimelineEventKinds.FollowUpSuperseded ? null
-                        : row.Details.GetValueOrDefault("ledgerRun") ?? row.RunId;
-                    if (run is not null || !rounds.ContainsKey(roundId)) rounds[roundId] = run;
+                    var settled = decision.Timeline.SkipWhile(step => step != hold).Skip(1)
+                        .FirstOrDefault(step => !step.IsAdvisory && step.Status == StudioDecisionStatuses.Decided);
+                    var elapsed = (long)((settled?.AtUtc ?? now) - hold.AtUtc).TotalMilliseconds;
+                    waiting = new(key, link, Math.Max(0, elapsed), settled is null);
                 }
-            foreach (var name in new[] { "pending-intent.json", "pending-intent.consumed.json" })
-                if (TaskMutationService.ReadDecisionRound(Path.Combine(card.FolderPath, name)) is { } pending &&
-                    SameDecision(pending.TriggeredBy, decision.Id))
+                if (waiting is not null) collected.Cards.Add(waiting);
+                var rounds = new Dictionary<string, string?>(StringComparer.Ordinal);
+                foreach (var row in decisionEvents)
+                    if (SameDecision(row.Details?.GetValueOrDefault("triggeredBy"), decision.Id) &&
+                        row.Details?.GetValueOrDefault("intentId") is { Length: > 0 } roundId)
+                    {
+                        var run = row.Kind == TimelineEventKinds.FollowUpSuperseded ? null
+                            : row.Details.GetValueOrDefault("ledgerRun") ?? row.RunId;
+                        if (run is not null || !rounds.ContainsKey(roundId)) rounds[roundId] = run;
+                    }
+                foreach (var pending in pendingRounds.Where(pending => SameDecision(pending.TriggeredBy, decision.Id)))
                     rounds.TryAdd(pending.Id, null);
-            foreach (var (id, run) in rounds)
-                targets.Add(new(projectId, new("round", id, key, run), link + "?view=timeline:protocol"));
+                foreach (var (id, run) in rounds)
+                    collected.Targets.Add(new(projectId, new("round", id, key, run), link + "?view=timeline:protocol"));
 
-            if (triggeredCard || waiting is not null || rounds.Count > 0 || decisionCard)
-            {
-                var review = reviews.Read(card);
-                var linkedBugs = card.References.Enumerate().Select(edge => edge.Target).Where(bugs.Contains)
-                    .Concat(reverseBugLinks[key]).Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Order(StringComparer.OrdinalIgnoreCase).ToArray();
-                var reviewedAfter = review.LatestReceivedAt >= decision.Timeline[0].AtUtc;
-                aftermath.Add(new(key, link, reviewedAfter ? review.LatestOutcome : null,
-                    reviewedAfter ? review.LatestReceivedAt : null, linkedBugs));
+                if (triggeredCard || waiting is not null || rounds.Count > 0 || decisionCard)
+                {
+                    var review = reviews.Read(card);
+                    var linkedBugs = card.References.Enumerate().Select(edge => edge.Target).Where(bugs.Contains)
+                        .Concat(reverseBugLinks[key]).Distinct(StringComparer.OrdinalIgnoreCase)
+                        .Order(StringComparer.OrdinalIgnoreCase).ToArray();
+                    var reviewedAfter = review.LatestReceivedAt >= decision.Timeline[0].AtUtc;
+                    collected.Aftermath.Add(new(key, link, reviewedAfter ? review.LatestOutcome : null,
+                        reviewedAfter ? review.LatestReceivedAt : null, linkedBugs));
+                }
             }
         }
         foreach (var project in visible)
@@ -103,67 +120,83 @@ internal sealed class StudioDecisionCostService(TaskScannerService scanner, Time
             var runs = new[] { project.Id, project.DisplayName, project.ShortCode }
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .SelectMany(reference => deploys.ReadDeployments(reference).Select(run => (reference, run)))
-                .Where(entry => SameDecision(entry.run.TriggeredBy, decision.Id))
+                .Where(entry => Named(entry.run.TriggeredBy))
                 .DistinctBy(entry => entry.run.Id);
             foreach (var (reference, run) in runs)
-                targets.Add(new(project.Id, new("deploy", run.Id, Run: run.JobId ?? run.Id),
+                byDecision[run.TriggeredBy!].Targets.Add(new(project.Id, new("deploy", run.Id, Run: run.JobId ?? run.Id),
                     $"/api/projects/{Uri.EscapeDataString(reference)}/deploy/deployments/{Uri.EscapeDataString(run.Id)}"));
         }
 
-        var byDecider = new Dictionary<string, ModelCallTotals>(StringComparer.Ordinal);
-        var byTarget = new Dictionary<(string Project, string Key), ModelCallTotals>();
-        var consequences = Zero;
         var clientName = TaskServerPlaneProxy.ModelCallLedgerClient(configuration);
-        if (clientName is not null)
+        var result = new Dictionary<string, StudioDecisionCost>(StringComparer.OrdinalIgnoreCase);
+        using var client = clientName is null ? null : clients.CreateClient(clientName);
+        foreach (var collected in byDecision.Values)
         {
-            using var client = clients.CreateClient(clientName);
-            try
+            var decision = collected.Decision;
+            var targets = collected.Targets;
+            var byDecider = new Dictionary<string, ModelCallTotals>(StringComparer.Ordinal);
+            var byTarget = new Dictionary<(string Project, string Key), ModelCallTotals>();
+            var consequences = Zero;
+            if (client is not null)
             {
-                var requests = targets.GroupBy(target => target.Project, StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(group => group.Key, group => group.Select(target => target.Query).Distinct().ToArray(),
-                        StringComparer.OrdinalIgnoreCase);
-                if (decision.Project is { } projectId) requests.TryAdd(projectId, []);
-                foreach (var (project, query) in requests)
-                    if (byId.ContainsKey(project))
-                        await ReadLedgerAsync($"?project={Uri.EscapeDataString(project)}", project, query);
-                if (decision.Project is null)
+                try
                 {
-                    await ReadLedgerAsync("", "", []);
-                    foreach (var workspace in workspaces.List())
-                        await ReadLedgerAsync($"?workspace={Uri.EscapeDataString(workspace.Id)}", "", []);
+                    var requests = targets.GroupBy(target => target.Project, StringComparer.OrdinalIgnoreCase)
+                        .ToDictionary(group => group.Key, group => group.Select(target => target.Query).Distinct().ToArray(),
+                            StringComparer.OrdinalIgnoreCase);
+                    if (decision.Project is { } projectId) requests.TryAdd(projectId, []);
+                    foreach (var (project, query) in requests)
+                        if (byId.ContainsKey(project))
+                            await ReadLedgerAsync($"?project={Uri.EscapeDataString(project)}", project, query);
+                    if (decision.Project is null)
+                    {
+                        await ReadLedgerAsync("", "", []);
+                        foreach (var workspace in workspaces.List())
+                            await ReadLedgerAsync($"?workspace={Uri.EscapeDataString(workspace.Id)}", "", []);
+                    }
                 }
-            }
-            catch (Exception ex) when (ex is HttpRequestException or JsonException ||
-                ex is OperationCanceledException && !ct.IsCancellationRequested)
-            {
-                logger.LogWarning(ex, "Decision cost ledger read failed for {DecisionId}", decision.Id);
-                return null;
+                catch (Exception ex) when (ex is HttpRequestException or JsonException ||
+                    ex is OperationCanceledException && !ct.IsCancellationRequested)
+                {
+                    logger.LogWarning(ex, "Decision cost ledger read failed for {DecisionId}", decision.Id);
+                    return null;
+                }
             }
 
             async Task ReadLedgerAsync(string scope, string project, DecisionCostLedgerTarget[] query)
             {
-                using var response = await client.PostAsJsonAsync("/api/v1/model-calls/decision-cost" + scope,
+                using var response = await client!.PostAsJsonAsync("/api/v1/model-calls/decision-cost" + scope,
                     new DecisionCostLedgerRequest(decision.Id, query), ct);
                 response.EnsureSuccessStatusCode();
-                var result = await response.Content.ReadFromJsonAsync<DecisionCostLedgerResult>(ct)
+                var ledger = await response.Content.ReadFromJsonAsync<DecisionCostLedgerResult>(ct)
                     ?? throw new JsonException("The ledger did not return decision costs.");
-                foreach (var group in result.ByDecider)
+                foreach (var group in ledger.ByDecider)
                     byDecider[group.Key] = ModelCallTotals.Add(byDecider.GetValueOrDefault(group.Key, Zero), group.Totals);
-                foreach (var group in result.ByTarget)
+                foreach (var group in ledger.ByTarget)
                     byTarget[(project, group.Key)] = group.Totals;
-                consequences = ModelCallTotals.Add(consequences, result.Consequences);
+                consequences = ModelCallTotals.Add(consequences, ledger.Consequences);
             }
-        }
 
-        return new(decision.Id, clientName is not null,
-            new(byDecider.Values.Aggregate(Zero, ModelCallTotals.Add),
-                byDecider.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => new ModelCallGroup(pair.Key, pair.Value)).ToArray()),
-            new(cards.Count, cards.Sum(card => card.Milliseconds), cards.OrderBy(card => card.Card, StringComparer.Ordinal).ToArray()),
-            new(consequences, targets.Distinct().OrderBy(target => target.Query.Kind, StringComparer.Ordinal)
-                .ThenBy(target => target.Query.Id, StringComparer.Ordinal).Select(target => new DecisionConsequence(
-                    target.Query.Kind, target.Query.Id, target.Link,
-                    byTarget.GetValueOrDefault((target.Project, $"{target.Query.Kind}:{target.Query.Id}"), Zero))).ToArray()),
-            aftermath.OrderBy(item => item.Card, StringComparer.OrdinalIgnoreCase).ToArray());
+            var cards = collected.Cards;
+            result[decision.Id] = new(decision.Id, clientName is not null,
+                new(byDecider.Values.Aggregate(Zero, ModelCallTotals.Add),
+                    byDecider.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => new ModelCallGroup(pair.Key, pair.Value)).ToArray()),
+                new(cards.Count, cards.Sum(card => card.Milliseconds), cards.OrderBy(card => card.Card, StringComparer.Ordinal).ToArray()),
+                new(consequences, targets.Distinct().OrderBy(target => target.Query.Kind, StringComparer.Ordinal)
+                    .ThenBy(target => target.Query.Id, StringComparer.Ordinal).Select(target => new DecisionConsequence(
+                        target.Query.Kind, target.Query.Id, target.Link,
+                        byTarget.GetValueOrDefault((target.Project, $"{target.Query.Kind}:{target.Query.Id}"), Zero))).ToArray()),
+                collected.Aftermath.OrderBy(item => item.Card, StringComparer.OrdinalIgnoreCase).ToArray());
+        }
+        return result;
+    }
+
+    private sealed class Collected(StudioDecisionRecord decision)
+    {
+        internal StudioDecisionRecord Decision { get; } = decision;
+        internal List<DecisionCardWait> Cards { get; } = [];
+        internal List<Target> Targets { get; } = [];
+        internal List<DecisionCardAftermath> Aftermath { get; } = [];
     }
 
     private static bool SameDecision(string? value, string id) => string.Equals(value, id, StringComparison.OrdinalIgnoreCase);

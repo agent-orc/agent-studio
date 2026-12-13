@@ -8,6 +8,7 @@ import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-st
 import { stepUpErrorCode } from '../../../services/step-up-error';
 import { editorMemberMessage, TEAM_RELATIONS, TEAM_RIGHTS, type RelationKind, type RightMode, type TeamPublication } from '../team-editor.model';
 import { templateLabel, templatePath, versionKey, type TemplateCatalog, type TemplateChange, type TemplateEntry } from '../team-template.model';
+import { templateFigureSummary } from '../team-evaluation.model';
 
 @Component({
   selector: 'app-team-template-catalog',
@@ -50,6 +51,7 @@ export class TeamTemplateCatalogComponent {
   });
   protected readonly versionKey = versionKey;
   protected readonly templateLabel = templateLabel;
+  protected readonly figureSummary = templateFigureSummary;
 
   constructor() {
     effect(onCleanup => {

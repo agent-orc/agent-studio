@@ -1,8 +1,8 @@
 @if (teamMemberId() === 'catalog' && selectedWorkspaces()[0]; as workspace) {
   <app-team-template-catalog [workspaceId]="workspace.id" [workspaceName]="workspace.displayName" (back)="open(null)" (openTeam)="open($event ? 'editor:' + $event : 'editor')" />
-} @else if (editorProject() !== undefined) {
-  @if (editorLabel(); as label) {
-    <app-team-editor [scope]="editorScope()" [scopeLabel]="label" (back)="open(null)" />
+} @else if (scopePage(); as page) {
+  @if (scopeLabel(); as label) {
+    @if (page === 'evaluation') { <app-team-evaluation [scope]="evaluationScope()" [scopeLabel]="label" (back)="open(null)" (openEvaluation)="open($event ? 'evaluation:' + $event : 'evaluation')" /> } @else { <app-team-editor [scope]="editorScope()" [scopeLabel]="label" (back)="open(null)" /> }
   } @else if (workspaces().length) {
     <p class="team-message">This team scope is unavailable. <button class="team-link" type="button" (click)="open(null)">Back to Team</button></p> }
 } @else {

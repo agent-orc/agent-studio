@@ -113,7 +113,7 @@ public sealed class TaskCleanContextLease : IDisposable
 public static class TaskCleanContextStore
 {
     public const string RootOverrideEnvironmentVariable = "AGENT_STUDIO_CLEAN_CONTEXT_ROOT";
-    public const int DefaultRetentionDays = 7;
+    public const int DefaultRetentionDays = 90;
     public const string MarkerFileName = ".agent-studio-clean-context.json";
 
     private const int MarkerVersion = 1;

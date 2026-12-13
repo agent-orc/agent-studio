@@ -114,8 +114,7 @@ public sealed class RemoteRunnerDaemon
         var state = new RunnerStateStore(_options.StateDir);
         var preparationCopies = new RunnerPreparationCopies(_options, state, _log,
             RunnerPreparationCopies.ResolveLegacyPilotCacheRoot());
-        var cleanContexts = new RunnerCleanContexts(TaskCleanContextStore.ResolveRoot(), state.LoadAll,
-            _client.GetTerminalCleanContextHashesAsync, _log);
+        var cleanContexts = new RunnerCleanContexts(TaskCleanContextStore.ResolveRoot(), state.LoadAll, _log);
         preparationCopies.Sweep(startup: true);
         var hostJournal = new HostOrchestratorJournal(
             Path.Combine(_options.StateDir, "host-orchestrator.json"));
@@ -397,7 +396,7 @@ public sealed class RemoteRunnerDaemon
         SweepBuildNodesIfDue();
         await using var modelProbes = new ModelAcceptanceProbeRefresh(_options, _log, shutdown);
         var capabilityGeneration = DateTime.UtcNow.Ticks;
-        await cleanContexts.SweepAsync(DateTimeOffset.UtcNow, shutdown);
+        cleanContexts.Sweep(DateTimeOffset.UtcNow, shutdown);
         var telemetry = new HostTelemetrySampler(_options, preparationCopyBytes: () => preparationCopies.Bytes,
             cleanContextUsage: () => cleanContexts.Usage);
         // Claim admission and salvage deletion share this gate. A claim is
