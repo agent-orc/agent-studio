@@ -360,6 +360,12 @@
       "{built_at}",
       "{agent_host_ref}"
     ],
+    "runtime_readers": [
+      "studio-op",
+      "get",
+      "/api/operator/runtime-compatibility/readers",
+      "--json"
+    ],
     "runtime_catalog": [
       "python3",
       "{adapter}",
