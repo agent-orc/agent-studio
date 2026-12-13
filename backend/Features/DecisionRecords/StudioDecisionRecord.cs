@@ -1,4 +1,5 @@
 using AgentStudio.TaskServer.Contracts;
+using System.Text.Json;
 
 namespace AgentStudio.DecisionRecords;
 
@@ -13,8 +14,15 @@ public sealed record StudioDecisionOption(string Id, string Label, string? Descr
 public sealed record StudioDecisionVersion(string Kind, string Id, string Version);
 public sealed record StudioDecisionDecider(string Kind, string Identity, string Verdict, DateTime AtUtc, bool Shadow = false)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Model { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ThinkingLevel { get; init; }
     public IReadOnlyList<StudioDecisionSource>? ReadSources { get; init; }
     public IReadOnlyList<StudioDecisionCitation>? Citations { get; init; }
+    /// <summary>The run whose version set this decider contributes to the decision record (AGT-4975).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RunId { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public IEnumerable<StudioDecisionInfluence>? SourceInfluence => ReadSources?.Select(source =>
         new StudioDecisionInfluence(source, Citations?.Any(citation =>
@@ -29,6 +37,8 @@ public sealed record StudioDecisionDecider(string Kind, string Identity, string 
         Citations = (citations ?? []).Select(citation => new StudioDecisionCitation(
             citation.Ref, citation.Weight, citation.Quote, !sources.Any(source => source.Ref == citation.Ref))).ToArray(),
     };
+
+    internal StudioDecisionDecider WithRun(string? run) => run is null ? this : this with { RunId = run };
 
     internal static string ActorKind(string? actor) => actor switch
     {
@@ -54,7 +64,33 @@ public sealed record StudioDecisionStep(string Kind, DateTime AtUtc, string Stat
     string? OverrideReference = null)
 {
     public StudioDecisionReceiptEvidence? OrchestratorEvidence { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioBriefHoldEvidence? BriefHold { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? SensitivityReason { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RequiredChange { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioTeamChange? TeamChange { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioTeamHireApproval? TeamHireApproval { get; init; }
+    /// <summary>The changed object, its versions, actor and short diff of a <c>change</c> or <c>team-change</c> step (AGT-4976).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioChange? Change { get; init; }
+
+    internal bool IsAdvisory => Kind is "brief-check-shadow" or "brief-check-shadow-unavailable";
 }
+
+public sealed record StudioTeamChange(string WorkspaceId, string? ProjectId, string Action,
+    JsonElement? Before, JsonElement? After, decimal WeeklyCostChangeUsd, string? MemberId = null,
+    string? BeforeVersion = null, string? AfterVersion = null, int? MemberHistoryCount = null,
+    string? PreviousTemplateOrigin = null);
+
+public sealed record StudioTeamHireApproval(string WorkspaceId, string? ProjectId, string ShortlistId, string CandidateId,
+    string Candidate, decimal EstimatedWeeklyUsd, decimal CurrentWeeklyUsd, decimal? WeeklyBudgetUsd,
+    IReadOnlyList<string> Rights, string RequestedBy);
+
+public sealed record StudioBriefHoldEvidence(string Revision, IReadOnlyList<string> FindingKeys);
 
 public sealed record StudioDecisionReceiptEvidence(string GroundsDigest, IReadOnlyList<GroundsFactV1> Facts,
     DecisionModelCallV1 Call, IReadOnlyList<DecisionLateCallV1> OtherBilledCalls);
@@ -77,10 +113,12 @@ public sealed record StudioDecisionRecord(string Id, string? Project, string Que
             _ => 0,
         }).First());
 
-    public string Status => Timeline[^1].Status;
-    public string? Choice => Timeline[^1].Choice;
-    public string? Reasons => Timeline[^1].Reasons;
+    private StudioDecisionStep EffectiveStep => Timeline.Last(step => !step.IsAdvisory);
+
+    public string Status => EffectiveStep.Status;
+    public string? Choice => EffectiveStep.Choice;
+    public string? Reasons => EffectiveStep.Reasons;
     public string? Sensitivity => Timeline.LastOrDefault(step => step.Sensitivity is not null)?.Sensitivity;
-    public string? OverrideReference => Timeline[^1].OverrideReference;
+    public string? OverrideReference => EffectiveStep.OverrideReference;
     public IEnumerable<StudioDecisionDecider> Deciders => Timeline.SelectMany(step => step.Deciders);
 }

@@ -21,6 +21,13 @@ public static class WeeklyIssueHtml
             .Append(H(issue.Id)).Append(" · ").Append(H(issue.PeriodStart.ToString("d MMM yyyy")))
             .Append(" to ").Append(H(issue.PeriodEnd.ToString("d MMM yyyy"))).Append(" · ")
             .Append(H(issue.PublishedAtUtc.ToString("u"))).Append("</p></header>");
+        html.Append("<section><h2>Changes and effects</h2>");
+        if (issue.TeamChanges.Count == 0) html.Append("<p>No changes in this period.</p>");
+        foreach (var change in issue.TeamChanges)
+            html.Append("<article><h3><a href=\"/#/decisions/").Append(Uri.EscapeDataString(change.Id))
+                .Append("\">").Append(H(change.Title)).Append("</a></h3><p>")
+                .Append(H(change.Summary())).Append("</p></article>");
+        html.Append("</section>");
         if (issue.DailyLead is { } dailyLead)
         {
             html.Append("<section aria-labelledby=\"daily-lead\"><h2 id=\"daily-lead\"><a href=\"")

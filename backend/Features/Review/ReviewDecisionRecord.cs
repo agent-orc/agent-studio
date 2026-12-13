@@ -102,6 +102,8 @@ public static class ReviewDecisionLog
         var source = StudioDecisionWriter.Source("review", decisions.ProjectKey(record.Project), record.JobId,
             record.AttemptChainId, record.GateId, record.CreatedAt.ToString("O"), choice);
         var step = StudioDecisionWriter.Step("review", record.CreatedAt, choice, record.Reason, "Review orchestrator", "engine");
+        if (AgentStudio.Pipeline.DecisionModelContext.Current is { } usage)
+            step = step with { Deciders = [step.Deciders[0].WithRun(usage.VersionRun)] };
         if (!string.IsNullOrWhiteSpace(record.Prompt))
         {
             var prompt = StudioDecisionSource.Capture("prompt", "review-prompt", record.Prompt);

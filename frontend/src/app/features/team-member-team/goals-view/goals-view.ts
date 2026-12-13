@@ -7,6 +7,7 @@ import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { AuthService } from '../../../services/auth.service';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { GoalCardComponent } from '../goal-card/goal-card';
+import { VersionHistoryComponent } from '../../decision-records/version-history/version-history.component';
 import { GoalDocument, GoalList, GoalView, sortGuardrails, sortOutcomes } from './goals.model';
 
 /**
@@ -14,7 +15,7 @@ import { GoalDocument, GoalList, GoalView, sortGuardrails, sortOutcomes } from '
  * `projectId` may be a registry id, display name or short code; a project
  * missing from the workspace list still loads, the server resolves it.
  */
-@Component({ selector: 'app-goals-view', standalone: true, imports: [RelatedLayoutComponent, GoalCardComponent, LoadingSurfaceComponent, NgTemplateOutlet],
+@Component({ selector: 'app-goals-view', standalone: true, imports: [RelatedLayoutComponent, GoalCardComponent, LoadingSurfaceComponent, NgTemplateOutlet, VersionHistoryComponent],
   templateUrl: './goals-view.html', styleUrl: './goals-view.scss', changeDetection: ChangeDetectionStrategy.OnPush })
 export class GoalsViewComponent {
   readonly projectId = input.required<string>();

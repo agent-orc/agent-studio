@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { basename, join } from 'node:path';
 import { expect, test, type APIResponse, type Locator, type Page } from '@playwright/test';
 import { setTheme } from '../helpers/theme';
@@ -53,6 +54,7 @@ async function capture(page: Page, editor: Locator, selected: string) {
         await editor.getByTestId(`team-outline-${selected}`).click();
         const inspector = editor.getByTestId('team-member-inspector');
         await expect(inspector.getByRole('heading', { name: 'Avery Chen' })).toBeInViewport();
+        await inspector.getByLabel('Decision kind').selectOption('team-member.report.publish');
         await expect(inspector.getByRole('combobox', { name: 'Decision right', exact: true })).toHaveValue('with-second-opinion');
         await inspector.getByRole('combobox', { name: 'Decision right', exact: true }).evaluate(field => field.scrollIntoView({ block: 'end' }));
         await page.screenshot({ path: join(screenshots, `team-editor-390-${theme}-member.png`), animations: 'disabled' });
@@ -90,6 +92,55 @@ async function captureCatalog(page: Page, catalog: Locator) {
         });
       }
     }
+  }
+}
+
+async function captureHiring(page: Page, panel: Locator, state: string) {
+  const directory = join(process.env.JOB_RESULTS_DIR ?? 'test-results', process.env.PW_HIRING_CAPTURE_DIR ?? 'hiring');
+  mkdirSync(directory, { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await panel.evaluate(element => element.scrollIntoView({ block: 'start' }));
+      expect(await panel.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      await page.screenshot({ path: join(directory, `${state}-${width}-${theme}.png`), animations: 'disabled' });
+      if (width === 390) {
+        const last = state === 'questions' ? panel.getByRole('group', { name: /^6\./ }) : panel.getByRole('radio').last();
+        await last.evaluate(element => element.scrollIntoView({ block: 'center' }));
+        await page.screenshot({ path: join(directory, `${state}-${width}-${theme}-continued.png`), animations: 'disabled' });
+      }
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await setTheme(page, 'light');
+}
+
+async function withTrialProvider(run: () => Promise<void>): Promise<number> {
+  let calls = 0;
+  const server = createServer(async (request, response) => {
+    calls++;
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    const input = JSON.parse(Buffer.concat(chunks).toString());
+    if (request.url !== '/responses' || request.headers.authorization || input.tools.length || input.store) {
+      response.writeHead(400).end();
+      return;
+    }
+    response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      model: input.model, status: 'completed', usage: { input_tokens: 300, output_tokens: 100 },
+      output: [{ type: 'message', content: [{ type: 'output_text', text: 'Sample report: release evidence is incomplete.' }] }],
+    }));
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(Number(process.env.PW_E2E_HIRING_PROVIDER_PORT), '127.0.0.1', resolve);
+    });
+    await run();
+    return calls;
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
   }
 }
 
@@ -159,9 +210,16 @@ test('the owner checks and publishes a project team and sees both members of a h
   await dragConnection(page, cost.instanceId, lead.instanceId);
   const rights = surface.getByTestId('team-member-inspector');
   await rights.getByLabel('Decision kind').selectOption('team.hire');
-  await expect(rights.getByRole('combobox', { name: 'Decision right', exact: true })).toBeDisabled();
+  await expect(rights.getByRole('checkbox', { name: 'Grant to team top' })).toBeDisabled();
   await rights.getByLabel('Decision kind').selectOption('team-member.report.publish');
   await rights.getByRole('combobox', { name: 'Decision right', exact: true }).selectOption('with-second-opinion');
+  await surface.getByTestId(`team-node-${lead.instanceId}`).click();
+  await expect(rights.getByRole('heading', { name: 'Rowan Bell' })).toBeVisible();
+  await rights.getByLabel('Decision kind').selectOption('team.hire');
+  await rights.getByRole('checkbox', { name: 'Grant to team top' }).check();
+  mkdirSync(screenshots, { recursive: true });
+  await rights.screenshot({ path: join(screenshots, 'team-top-hiring-grant.png'), animations: 'disabled' });
+  await surface.getByLabel('Weekly team budget (USD)').fill('10');
   await expect(surface.getByText('Unpublished draft')).toBeVisible();
   await surface.getByRole('button', { name: 'Check', exact: true }).click();
   await expect(surface.getByRole('region', { name: 'Draft check' })).toContainText('No errors or warnings');
@@ -173,20 +231,23 @@ test('the owner checks and publishes a project team and sees both members of a h
   expect(read.version).toBe(version);
   expect(read.definition.rights).toContainEqual({ decisionKind: 'team-member.report.publish', right: 'with-second-opinion',
     holder: cost.handle, team: scope });
+  expect(read.definition.rights).toContainEqual({ decisionKind: 'team.hire', right: 'alone', holder: lead.handle, team: scope });
+  expect(read.definition.weeklyBudgetUsd).toBe(10);
   const communication = surface.getByRole('checkbox', { name: 'Communication', exact: true });
   await communication.click();
   await expect(communication).not.toBeChecked();
   await communication.click();
   await saveTemplate(surface, 2);
+  await surface.getByTestId(`team-node-${cost.instanceId}`).click();
   await capture(page, surface, cost.instanceId);
 
   await page.setViewportSize({ width: 1440, height: 960 });
   await dragConnection(page, lead.instanceId, cost.instanceId);
   await surface.getByRole('button', { name: 'Check', exact: true }).click();
   await expect(surface.getByRole('region', { name: 'Draft check' })).toContainText('Fix errors before publishing');
-  for (const member of [lead, cost]) {
-    await expect(surface.getByTestId(`team-node-${member.instanceId}`)).toContainText('1 error');
-  }
+  await expect(surface.getByTestId(`team-node-${cost.instanceId}`)).toContainText('1 error');
+  await expect(surface.getByTestId(`team-node-${lead.instanceId}`)).toContainText('2 issues');
+  await expect(surface.getByRole('region', { name: 'Draft check' })).toContainText('Only the team top can hold a team hiring or editing grant.');
   await expect(surface.getByRole('button', { name: 'Publish', exact: true })).toBeDisabled();
   expect((await json<TeamEditorState>(await page.request.post(projectRoute + '/load', { headers }))).version).toBe(version);
 
@@ -194,7 +255,7 @@ test('the owner checks and publishes a project team and sees both members of a h
   await page.getByRole('button', { name: 'Edit workspace team' }).click();
   await expect(currentVersion).toHaveAttribute('title', workspaceVersion.version);
   await surface.getByRole('button', { name: 'Add team member' }).click();
-  await surface.getByLabel('Agent role').selectOption('cost-controller');
+  await surface.getByRole('button', { name: 'Add an existing member' }).click();
   await surface.getByLabel('Existing team member').selectOption(cost.instanceId);
   await surface.getByRole('button', { name: 'Add to draft' }).click();
   await expect(surface.getByTestId(`team-node-${cost.instanceId}`)).toBeVisible();
@@ -203,11 +264,43 @@ test('the owner checks and publishes a project team and sees both members of a h
   const verified = await page.request.post('/api/auth/step-up', { headers, data: { code: recoveryCodes[3] } });
   expect(verified.ok(), await verified.text()).toBe(true);
   await surface.getByRole('button', { name: 'Add team member' }).click();
-  await surface.getByLabel('Agent role').selectOption('documentation-editor');
-  await surface.getByRole('button', { name: 'Activate and add' }).click();
+  const hiring = surface.getByTestId('hiring');
+  await hiring.getByLabel('Charter focus').fill('Make release notes easier to verify');
+  await hiring.getByLabel('Agent role').selectOption('documentation-editor');
+  await expect(hiring.getByLabel('Place')).toHaveValue(workspace.id);
+  await hiring.getByLabel('Autonomy').selectOption('A1');
+  await hiring.getByLabel('Days between reports').fill('3');
+  await hiring.getByLabel('Weekly budget (USD)').fill('2');
+  await hiring.getByLabel('Reports to').selectOption(lead.instanceId);
+  await hiring.getByLabel('Charter limits').fill('Never move a card or change its status.');
+  await captureHiring(page, hiring, 'questions');
+  await hiring.getByRole('button', { name: 'Find candidates' }).click();
+  await expect(hiring.getByRole('radio')).toHaveCount(3);
+  await hiring.getByRole('radio', { name: /^Lean/i }).check();
+  await captureHiring(page, hiring, 'candidates');
+  await hiring.getByRole('button', { name: 'Review trial cost' }).click();
+  await expect(hiring.getByRole('region', { name: 'Trial task' })).toContainText('Estimated cost');
+  const providerCalls = await withTrialProvider(async () => {
+    await hiring.getByRole('button', { name: 'Run trial task' }).click();
+    await expect(hiring.getByRole('region', { name: 'Trial task' })).toContainText('Sample report: release evidence is incomplete.');
+  });
+  expect(providerCalls).toBe(1);
+  const hire = hiring.getByRole('button', { name: /^Hire / });
+  const hireName = (await hire.innerText()).replace(/^Hire /, '');
+  await hire.click();
   const inspector = surface.getByTestId('team-member-inspector');
-  await expect(inspector.getByRole('heading', { name: 'Quinn', exact: true })).toBeVisible();
+  await expect(inspector.getByRole('heading', { name: hireName, exact: true })).toBeVisible();
   await expect(inspector.getByText('Documentation editor', { exact: true })).toBeVisible();
+  await expect(surface.getByRole('status').filter({ hasText: 'started in Shadow' })).toContainText('Draft goal');
+  const afterHire = await json<TeamEditorState>(await page.request.post(workspaceRoute + '/load', { headers }));
+  const member = afterHire.members.find(row => row.name === hireName && row.place?.id === workspace.id)!;
+  expect(member.state).toBe('shadow');
+  expect(afterHire.definition.relations).toContainEqual(expect.objectContaining({ kind: 'reports-to', from: member.id, to: lead.instanceId }));
+  const listedGoals = await json<{ items: { title: string; state: string; owner: string }[] }>(
+    await page.request.get(`/api/projects/${project.id}/goals`));
+  expect(listedGoals.items).toContainEqual(expect.objectContaining({
+    title: 'Make release notes easier to verify', state: 'draft', owner: member.handle,
+  }));
   // Remove the demonstration-only workspace role from the project draft before placing it elsewhere.
   await surface.getByRole('button', { name: 'Team', exact: true }).click();
   await page.getByRole('button', { name: 'Edit Demo App team', exact: true }).click();

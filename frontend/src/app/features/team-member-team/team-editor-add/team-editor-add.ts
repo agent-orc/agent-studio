@@ -1,91 +1,173 @@
+import { CurrencyPipe, DatePipe, NgTemplateOutlet } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, input, OnInit, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
 import { stepUpErrorCode } from '../../../services/step-up-error';
-import { editorMemberMessage, type TeamEditorMember, type TeamEditorRole, type TeamScope } from '../team-editor.model';
+import { TeamMemberReportContentComponent } from '../team-member-report-content/team-member-report-content';
+import { type TeamMemberReport } from '../team-member-team-view/team-member-team.model';
+import { editorMemberMessage, editorPath, type TeamEditorMember, type TeamEditorState, type TeamScope } from '../team-editor.model';
 
-interface CreatedMember {
-  instanceId: string;
-  displayName: string;
-  handle: string;
-  previousHandles: string[];
-  roleId: string;
-  descriptor: { title: string };
-  descriptorRevision: string;
-  state: string;
-  place: TeamEditorMember['place'];
-  operations: string[];
+interface Choice { id: string; name: string }
+interface Answers {
+  focus: string; roleId: string; placeId: string; autonomy: string; rhythmDays: number;
+  weeklyBudgetUsd: number; reportsTo: string; limits: string;
 }
+interface Probation {
+  id: string; name: string; earliestReviewUtc: string; reportId: string | null; answers: Answers;
+}
+interface PendingHire { id: string; candidate: string; name: string }
+interface Brief {
+  partner: string; gap: { summary: string } | null; suggested: Answers | null;
+  roles: Choice[]; places: Choice[]; managers: Choice[];
+  similarLowUsd: number | null; similarHighUsd: number | null; probations: Probation[]; pending: PendingHire[];
+}
+interface Candidate {
+  id: string; name: string; role: string; model: string; level: string; rhythmDays: number; autonomy: string;
+  thoroughness: number; speed: number; weeklyUsd: number; trialUsd: number | null; costBasis: string; coverNote: string;
+}
+interface Shortlist { id: string; answers: Answers; candidates: Candidate[] }
+interface Trial { state: string; estimatedUsd: number; report: string | null; actualUsd: number | null }
+interface Hire { member: TeamEditorMember; goal: string | null; team: TeamEditorState }
+interface HireApproval { decisionId: string; status: 'pending-owner' }
 
 @Component({
   selector: 'app-team-editor-add',
-  imports: [FormsModule, OwnerStepUpComponent, PendingButtonDirective],
+  imports: [CurrencyPipe, DatePipe, NgTemplateOutlet, FormsModule, OwnerStepUpComponent, PendingButtonDirective, TeamMemberReportContentComponent],
   templateUrl: './team-editor-add.html',
   styleUrl: './team-editor-add.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class TeamEditorAddComponent {
+export class TeamEditorAddComponent implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly destroyRef = inject(DestroyRef);
   readonly scope = input.required<TeamScope>();
-  readonly roles = input.required<readonly TeamEditorRole[]>();
   readonly members = input.required<readonly TeamEditorMember[]>();
   readonly inTeam = input.required<readonly string[]>();
-  readonly added = output<{ member: TeamEditorMember; activated: boolean }>();
+  readonly added = output<TeamEditorMember>();
+  readonly hired = output<Hire>();
+  readonly reviewed = output<TeamEditorMember>();
   readonly closed = output<void>();
 
-  protected readonly roleId = signal('');
-  protected readonly memberId = signal('');
+  protected readonly brief = signal<Brief | null>(null);
+  protected readonly answers = signal<Answers | null>(null);
+  protected readonly shortlist = signal<Shortlist | null>(null);
+  protected readonly selected = signal<Candidate | null>(null);
+  protected readonly trial = signal<Trial | null>(null);
+  protected readonly probation = signal<Probation | null>(null);
+  protected readonly report = signal<TeamMemberReport | null>(null);
+  protected readonly adjusting = signal(false);
+  protected readonly existingMode = signal(false);
+  protected readonly existingId = signal('');
+  protected readonly existing = computed(() => this.members()
+    .filter(member => member.state !== 'retired' && !this.inTeam().includes(member.id)));
   protected readonly busy = signal(false);
   protected readonly verification = signal(false);
   protected readonly error = signal('');
-  protected readonly candidates = computed(() => {
-    const included = new Set(this.inTeam());
-    return this.members().filter(member => member.roleId === this.roleId() && member.state !== 'retired' && !included.has(member.id));
-  });
-  protected readonly choices = computed(() => {
-    const attachedRoles = new Set(this.members()
-      .filter(member => member.state !== 'retired' && !this.inTeam().includes(member.id)).map(member => member.roleId));
-    return this.roles().filter(role => role.availableSlots > 0 || attachedRoles.has(role.id));
-  });
-  protected readonly role = computed(() => this.choices().find(role => role.id === this.roleId()));
-  protected readonly canCreate = computed(() => (this.role()?.availableSlots ?? 0) > 0);
+  protected readonly approval = signal<HireApproval | null>(null);
 
-  protected chooseRole(role: string): void {
-    this.roleId.set(role);
-    this.memberId.set('');
+  ngOnInit(): void {
+    this.request<Brief>('/brief', null, brief => {
+      this.brief.set(brief);
+      this.answers.set(brief.suggested);
+    });
+  }
+
+  protected patch(change: Partial<Answers>): void {
+    this.answers.update(answers => answers && { ...answers, ...change });
+  }
+
+  protected buildShortlist(): void {
+    this.request<Shortlist>('/shortlist', this.answers(), list => this.shortlist.set(list));
+  }
+
+  protected choose(candidate: Candidate): void {
+    this.selected.set(candidate);
+    this.trial.set(null);
+    this.verification.set(false);
     this.error.set('');
+  }
+
+  protected quote(): void {
+    this.request<Trial>('/trial/quote', this.selection(), trial => this.trial.set(trial));
+  }
+
+  protected runTrial(estimate: number): void {
+    this.request<Trial>('/trial', { ...this.selection(), estimatedUsd: estimate }, trial => this.trial.set(trial));
+  }
+
+  protected hire(): void {
+    this.confirm(this.selection());
+  }
+
+  protected resumeHire(pending: PendingHire): void {
+    this.confirm({ id: pending.id, candidate: pending.candidate });
+  }
+
+  private confirm(selection: { id?: string; candidate?: string }): void {
+    if (!selection.id || !selection.candidate) return;
+    this.request<Hire | HireApproval>('/hire', selection, result => {
+      if ('member' in result) this.hired.emit(result);
+      else this.approval.set(result);
+    });
+  }
+
+  protected backToQuestions(): void {
+    this.shortlist.set(null);
+    this.selected.set(null);
+    this.trial.set(null);
+    this.error.set('');
+    this.verification.set(false);
   }
 
   protected addExisting(): void {
-    const member = this.candidates().find(candidate => candidate.id === this.memberId());
-    if (member) this.added.emit({ member, activated: false });
+    const member = this.existing().find(row => row.id === this.existingId());
+    if (member) this.added.emit(member);
   }
 
-  protected create(): void {
-    if (!this.canCreate() || this.busy()) return;
-    const { workspaceId, projectId } = this.scope();
+  protected showReview(probation: Probation): void {
+    this.probation.set(probation);
+    this.report.set(null);
+    this.answers.set(probation.answers);
+    this.http.get<TeamMemberReport[]>(`/api/workspaces/${encodeURIComponent(this.scope().workspaceId)}/team-members/reports`)
+      .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+        next: reports => this.report.set(reports.find(report => report.id === probation.reportId) ?? null),
+        error: failure => this.error.set(editorMemberMessage(failure, 'The Shadow report could not be loaded.')),
+      });
+  }
+
+  protected review(choice: 'keep' | 'adjust' | 'retire'): void {
+    const probation = this.probation();
+    const answers = this.answers();
+    this.request<TeamEditorMember>('/review', {
+      memberId: probation?.id, reportId: probation?.reportId, choice,
+      autonomy: answers?.autonomy, rhythmDays: answers?.rhythmDays, weeklyBudgetUsd: answers?.weeklyBudgetUsd,
+      reportsTo: answers?.reportsTo, limits: answers?.limits,
+    }, member => this.reviewed.emit(member));
+  }
+
+  private selection(): { id: string | undefined; candidate: string | undefined } {
+    return { id: this.shortlist()?.id, candidate: this.selected()?.id };
+  }
+
+  private request<T>(operation: string, body: unknown, apply: (result: T) => void): void {
+    if (this.busy()) return;
     this.busy.set(true);
     this.error.set('');
-    this.http.post<CreatedMember>(`/api/workspaces/${encodeURIComponent(workspaceId)}/team-members/instances`, {
-      roleId: this.roleId(),
-      place: { kind: projectId ? 'project' : 'workspace', id: projectId ?? workspaceId },
-    }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: member => {
-        this.added.emit({ activated: true, member: {
-          id: member.instanceId, name: member.displayName, handle: member.handle, previousHandles: member.previousHandles,
-          roleId: member.roleId, role: member.descriptor.title, revision: member.descriptorRevision,
-          state: member.state, place: member.place, grantable: member.operations,
-        } });
-      },
-      error: failure => {
-        this.busy.set(false);
-        this.verification.set(stepUpErrorCode(failure) === 'step-up-required');
-        this.error.set(editorMemberMessage(failure, 'The team member could not be activated.'));
-      },
-    });
+    this.http.post<T>(editorPath(this.scope()) + '/hiring' + operation, body)
+      .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+        next: result => {
+          this.busy.set(false);
+          this.verification.set(false);
+          apply(result);
+        },
+        error: failure => {
+          this.busy.set(false);
+          this.verification.set(stepUpErrorCode(failure) === 'step-up-required');
+          this.error.set(editorMemberMessage(failure, 'The People partner could not complete this request.'));
+        },
+      });
   }
 }

@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using AgentStudio.Docs;
+using AgentStudio.DecisionRecords;
 using AgentStudio.Git;
 using AgentStudio.Registry;
 using AgentStudio.Security;
@@ -19,10 +20,11 @@ public sealed partial class TeamMemberNotesService
     private readonly TeamMemberSchedulingService scheduling;
     private readonly StudioDataRepository data;
     private readonly ILogger<TeamMemberNotesService> logger;
+    private readonly StudioDecisionStore? decisions;
 
     internal TeamMemberNotesService(GitService git, ManagedRepositoryMutationService mutations,
         ProjectRegistry projects, TaskScannerService scanner, TeamMemberSchedulingService scheduling,
-        StudioDataRepository data, ILogger<TeamMemberNotesService> logger)
+        StudioDataRepository data, ILogger<TeamMemberNotesService> logger, StudioDecisionStore? decisions = null)
     {
         this.git = git;
         this.mutations = mutations;
@@ -31,6 +33,7 @@ public sealed partial class TeamMemberNotesService
         this.scheduling = scheduling;
         this.data = data;
         this.logger = logger;
+        this.decisions = decisions;
     }
 
     internal const int ChangesPerRun = 3;
@@ -84,6 +87,11 @@ public sealed partial class TeamMemberNotesService
         }
     }
 
+    internal IReadOnlyList<TeamMemberNoteView> DecisionLessons(TeamMemberActivationV1 activation,
+        IReadOnlyCollection<ProjectRecord> allowed)
+        => decisions?.ReadLessons(Instance(activation), project => project is null
+            || allowed.Any(candidate => candidate.Id == project), activation.Scope.Areas.ToArray()) ?? [];
+
     private TeamMemberNoteView[] Views(Repository repository, TeamMemberActivationV1 activation, Document document)
     {
         var use = scheduling.NoteUse(repository.WorkspaceId, Instance(activation), repository.ProjectId);
@@ -121,6 +129,8 @@ public sealed partial class TeamMemberNotesService
             RequireRevision(current, id, revision);
             if (next is null) committed.Notes.Remove(id);
             else committed.Notes[id] = next;
+            var preference = previous.Kind == TeamMemberNote.OwnerPreference || next?.Kind == TeamMemberNote.OwnerPreference;
+            if (preference) KeepPreferences(repository, activation, current.Notes.Values, null, now);
             var changes = new Dictionary<string, string?>(StringComparer.Ordinal);
             PlanWrites(snapshot, committed, changes, force: true);
             // Cancel older pending revisions of this note with the owner commit.
@@ -132,11 +142,42 @@ public sealed partial class TeamMemberNotesService
             data.Write(snapshot.CommitSha, changes, StudioDataAuthor.For(actor), "Edit team member notes",
                 StudioDataGit.RefUpdate(repository.Ref, nextQueue, oid));
             _visiblePending[repository.ProjectId] = queue.Pending;
+            if (preference)
+            {
+                var after = new Dictionary<string, TeamMemberNote>(current.Notes, StringComparer.Ordinal);
+                if (next is null) after.Remove(id);
+                else after[id] = next;
+                KeepPreferences(repository, activation, after.Values, new(StudioChangeActorKinds.Owner, "human:" + actor.Id,
+                    next is null ? "Removed an owner preference." : "Edited an owner preference."), now);
+            }
             try { Record(repository, activation, queue, nextQueue, key, now, queue.Unlogged[key].Entries, []); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 logger.LogWarning(error, "Team member note edit committed; its event will be recorded by maintenance.");
             }
+        }
+    }
+
+    /// <summary>
+    /// AGT-4976: owner preferences are watched, notes written by team members are not. The
+    /// preferences of a project team member live among its notes, so their version is the
+    /// next revision of the preference notes alone; the version store writes the change record.
+    /// </summary>
+    private void KeepPreferences(Repository repository, TeamMemberActivationV1 activation,
+        IEnumerable<TeamMemberNote> notes, StudioChangeActor? actor, DateTime now)
+    {
+        if (decisions is null) return;
+        var content = TeamMemberNotesMarkdown.Render(notes.Where(note => note.Kind == TeamMemberNote.OwnerPreference)
+            .OrderBy(note => note.Id, StringComparer.Ordinal));
+        var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content)));
+        try
+        {
+            decisions.Revision(StudioVersionKinds.OwnerPreference, repository.WorkspaceId + ":" + Instance(activation),
+                digest, now, content, actor);
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
+        {
+            logger.LogWarning(ex, "Owner preference version could not be recorded.");
         }
     }
 

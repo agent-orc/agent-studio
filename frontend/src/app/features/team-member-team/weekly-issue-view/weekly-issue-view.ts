@@ -1,4 +1,4 @@
-import { DatePipe, DecimalPipe, NgTemplateOutlet } from '@angular/common';
+import { CurrencyPipe, DatePipe, DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, effect, inject, input, signal, viewChild } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
@@ -27,19 +27,25 @@ interface WeeklyIssue { id: string; workspaceId: string; kind: string; masthead:
   operationsWatch: IssueWatchRow[]; sections: IssueSection[]; trends: IssueTrendWeek[];
   corrections: IssueStory[]; colophon: string[]; editorSkipped: boolean; articles?: IssueArticle[];
   articleLead?: string | null; citedArticles?: IssueArticle[];
+  /** AGT-4976 'Changes and effects': team changes, and other changes grouped per object and day. */
+  teamChanges?: { id: string; title: string; weeklyCostChangeUsd: number; kind?: 'team-change' | 'change'; changes?: number }[];
   reviewMonth: string | null; monthlyReview: IssueMonthlyReview[] }
 interface DeckBlock { kind: string; label: string; itemId: string | null; issueId: string;
   sourceField: string | null; value: string | null; role: string | null }
 interface DeckSlide { id: string; layout: string; title: string; blocks: DeckBlock[]; speakerNotes: string | null }
 interface PresenterDeck { id: string; workspaceId: string; kind: string; audience: string; issueIds: string[]; slides: DeckSlide[] }
 
-@Component({ selector: 'app-weekly-issue-view', standalone: true, imports: [DatePipe, DecimalPipe, NgTemplateOutlet, LoadingSurfaceComponent, MarkdownViewComponent],
+@Component({ selector: 'app-weekly-issue-view', standalone: true, imports: [CurrencyPipe, DatePipe, DecimalPipe, NgTemplateOutlet, LoadingSurfaceComponent, MarkdownViewComponent],
   templateUrl: './weekly-issue-view.html', styleUrl: './weekly-issue-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class WeeklyIssueViewComponent {
   readonly workspaceId = input.required<string>();
   readonly issueId = input<string>();
   readonly compact = input(false);
+  /** AGT-4976: the line under a grouped change of one object on one day. */
+  protected versionCount(changes?: number): string {
+    return (changes ?? 1) === 1 ? 'One new version.' : `${changes} new versions on this day.`;
+  }
   private readonly http = inject(HttpClient);
   private readonly tabs = inject(StudioTabStateService);
   readonly issues = signal<WeeklyIssue[]>([]);

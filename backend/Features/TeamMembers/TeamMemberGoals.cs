@@ -17,6 +17,11 @@ public sealed record TeamMemberGoalGround(string ProjectId, string Project, stri
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? OwnerInstanceId { get; init; }
+    /// <summary>The goal file revision the run read (AGT-4975). Stored in the version set, not put into the prompt.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? Revision { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? Content { get; init; }
 }
 
 public sealed record TeamMemberGoalReport(string Key, string State, string Trend);
@@ -53,7 +58,8 @@ public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards,
         IReadOnlyList<ProjectRecord> projects) => goals.DraftDecisions(teamMember, projects);
 
     internal static bool CanDraft(TeamMemberActivationV1 activation) =>
-        activation.State == TeamMemberStates.Active && activation.Operations.Contains(OperatorOperationIds.GoalDraft);
+        activation.State == TeamMemberStates.Active && activation.Operations.Contains(OperatorOperationIds.GoalDraft) ||
+        activation.State == TeamMemberStates.Shadow && TeamMemberActivationStore.IsHiringShadow(activation);
 
     internal string PublishDraft(TeamMemberActivationV1 activation, string workspace, string occurrence, GoalDraftRequest draft)
     {
@@ -83,7 +89,8 @@ public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards,
     }
 
     internal IReadOnlyList<TeamMemberGoalGround> Grounds(IReadOnlyList<ProjectRecord> allowed,
-        TeamMemberActivationV1 activation, string role, int byteBudget, JsonSerializerOptions json)
+        TeamMemberActivationV1 activation, string role, int byteBudget, JsonSerializerOptions json,
+        List<string>? omitted = null)
     {
         var facts = allowed.SelectMany(project => (goals.List(project.Id)?.Items ?? [])
             .Where(goal => !GoalService.IsProposalOnly(goal) && TeamMemberGroundsPolicy.PathAllowed(activation, goal.Path))
@@ -95,6 +102,8 @@ public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards,
                 goal.History.Count(entry => entry.Field is null), goal.LastReport)
             {
                 OwnerInstanceId = goal.OwnerInstanceId,
+                Revision = goal.Revision,
+                Content = JsonSerializer.Serialize(goal, json),
             }))
             .GroupBy(goal => goal.Key, StringComparer.Ordinal).Where(group => group.Count() == 1)
             .Select(group => group.Single())
@@ -103,7 +112,11 @@ public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards,
         foreach (var fact in facts)
         {
             var size = JsonSerializer.SerializeToUtf8Bytes(fact, json).Length + 1;
-            if (size > byteBudget) continue;
+            if (size > byteBudget)
+            {
+                omitted?.Add(fact.Key);
+                continue;
+            }
             selected.Add(fact);
             byteBudget -= size;
         }

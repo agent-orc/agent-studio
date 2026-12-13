@@ -89,9 +89,13 @@
 /api/concept-docs/{topic}	free	-	-	-
 /api/crash-recovery/pending	free	-	-	-
 /api/decision-records/	free	-	-	-
+/api/decision-records/changes	free	-	-	-
 /api/decision-records/citations	free	-	-	-
+/api/decision-records/team-changes	free	-	-	-
 /api/decision-records/{id}	free	-	-	-
+/api/decision-records/{id}/context	free	-	-	-
 /api/decision-records/{id}/cost	free	-	-	-
+/api/decision-records/{id}/versions	free	-	-	-
 /api/deploy/cards	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/deploy/hosts/{hostId}/containers	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/deploy/jobs/{project}/{jobId}/artifact	free	-	-	-
@@ -201,9 +205,11 @@
 /api/team-members/installation/duties/{duty}	free	-	-	-
 /api/team-members/installation/instances/	free	-	-	-
 /api/team-members/installation/instances/{instanceId}	free	-	-	-
+/api/team-members/installation/instances/{instanceId}/decision-lessons	free	-	-	-
 /api/team-members/installation/instances/{instanceId}/decisions	free	-	-	-
 /api/team-members/installation/instances/{instanceId}/log	free	-	-	-
 /api/team-members/installation/instances/{instanceId}/log/verify	free	-	-	-
+/api/team-members/installation/instances/{instanceId}/profile	free	-	-	-
 /api/team-members/installation/model-watch/	free	-	-	-
 /api/team-members/installation/team/	free	-	-	-
 /api/team-members/installation/team/{role}	free	-	-	-
@@ -584,6 +590,8 @@
 /api/v1/runners/{runnerId}/device-login/{handle}	free	-	-	-
 /api/v1/runs/{runId}/result-handoff	free	-	-	-
 /api/v1/{**path}	free	-	-	-
+/api/versions/history/{kind}/{**id}	free	-	-	-
+/api/versions/{kind}/{**rest}	free	-	-	-
 /api/watch-paths	free	-	-	-
 /api/watcher/cases	free	-	-	-
 /api/watcher/interventions	free	-	-	-
@@ -611,9 +619,11 @@
 /api/workspaces/{id}/team-members/departments	free	-	-	-
 /api/workspaces/{id}/team-members/instances/	free	-	-	-
 /api/workspaces/{id}/team-members/instances/{instanceId}	free	-	-	-
+/api/workspaces/{id}/team-members/instances/{instanceId}/decision-lessons	free	-	-	-
 /api/workspaces/{id}/team-members/instances/{instanceId}/decisions	free	-	-	-
 /api/workspaces/{id}/team-members/instances/{instanceId}/log	free	-	-	-
 /api/workspaces/{id}/team-members/instances/{instanceId}/log/verify	free	-	-	-
+/api/workspaces/{id}/team-members/instances/{instanceId}/profile	free	-	-	-
 /api/workspaces/{id}/team-members/instances/{instanceId}/notes	free	-	-	-
 /api/workspaces/{id}/team-members/instances/{instanceId}/series	free	-	-	-
 /api/workspaces/{id}/team-members/items	free	-	-	-

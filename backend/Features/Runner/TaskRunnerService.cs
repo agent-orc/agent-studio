@@ -32,6 +32,7 @@ public class TaskRunnerService : BackgroundService
     private readonly ContextUsageParser _contextUsageParser;
     private readonly SummaryGenerationService _summaryService;
     private readonly RemoteResultFinalizationService? _resultFinalization;
+    private readonly AgentStudio.DecisionRecords.StudioDecisionStore? _versions;
     private readonly RuntimePromptService _prompts;
     private readonly TaskTransitionService _transitions;
     private readonly ProjectSettingsService _projectSettings;
@@ -194,8 +195,10 @@ public class TaskRunnerService : BackgroundService
         TaskListGitProjectionCache? dependencyGitProjection = null,
         OverlapDispatchGuard? overlapGuard = null,
         RemoteResultFinalizationService? resultFinalization = null,
-        IntegrationConflictOwnership? conflictOwnership = null)
+        IntegrationConflictOwnership? conflictOwnership = null,
+        AgentStudio.DecisionRecords.StudioDecisionStore? versions = null)
     {
+        _versions = versions;
         _config = config;
         _logger = logger;
         _scanner = scanner;
@@ -471,6 +474,7 @@ public class TaskRunnerService : BackgroundService
                 dependencyGitProjection: _dependencyGitProjection,
                 overlapGuard: _overlapGuard,
                 resultFinalization: _resultFinalization,
+                versions: _versions,
                 failureInterventions: _failureInterventions,
                 projectUrls: registryProject?.Urls,
                 projectUrlPortInspector: _projectUrlPortInspector,
@@ -2044,6 +2048,7 @@ public class TaskRunnerService : BackgroundService
             dependencyGitProjection: _dependencyGitProjection,
             overlapGuard: _overlapGuard,
             resultFinalization: _resultFinalization,
+            versions: _versions,
             loadThrottle: _loadThrottle,
             modelMigrationCatalog: _modelMigrationCatalog,
             promptEnrichment: _promptEnrichment,

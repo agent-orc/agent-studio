@@ -70,6 +70,8 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
         var issues = new List<TeamDefinitionIssue>();
         if (team.SchemaVersion != 1)
             issues.Add(ValidationError("schema-version", "The team definition schemaVersion must be 1."));
+        if (team.WeeklyBudgetUsd is < 0)
+            issues.Add(ValidationError("weekly-budget", "The weekly team budget must be zero or greater."));
         var members = new HashSet<string>(StringComparer.Ordinal);
         foreach (var member in team.Members)
         {
@@ -162,6 +164,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
         var opinions = team.Relations.Where(relation => relation.Kind == TeamRelation.SecondOpinionFor)
             .Select(relation => relation.To).ToHashSet(StringComparer.Ordinal);
         var rights = new HashSet<(string Holder, string DecisionKind)>();
+        var top = team.Top();
         foreach (var entry in team.Rights)
         {
             if (entry.Holder == TeamDecisionRight.Owner)
@@ -181,6 +184,12 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
             if (!rights.Add((id, entry.DecisionKind)))
                 issues.Add(ValidationError("duplicate-right", $"'{entry.Holder}' has multiple rights for '{entry.DecisionKind}'.", id));
             if (entry.Right == TeamDecisionRight.OwnerOnly) return;
+            if (TeamAuthority.IsDelegated(entry.DecisionKind))
+            {
+                if (member is null || id != top || entry.Right != TeamDecisionRight.Alone)
+                    issues.Add(ValidationError("team-top-required", "Only the team top can hold a team hiring or editing grant.", id));
+                return;
+            }
             if (member is null || !CanDelegate(entry.DecisionKind))
                 issues.Add(ValidationError("owner-only-operation", $"'{entry.Holder}' cannot hold '{entry.Right}' for the owner-only operation '{entry.DecisionKind}'.", id));
             else if (entry.Right is TeamDecisionRight.Alone or TeamDecisionRight.WithSecondOpinion
@@ -197,7 +206,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
     internal static bool IsDecisionKind(string kind) => kind.Length <= 100 && DecisionKindPattern().IsMatch(kind);
 
     // Reuse the existing role-operation surface. Unknown and human-only operations
-    // stay with the owner, including team.hire and team.edit.
+    // stay with the owner. The team editor validates its two grants separately.
     internal static bool CanDelegate(string kind) =>
         (TeamMemberAutonomy.AllOperations.Contains(kind) || OperatorOperationCatalog.ScopedTeamMemberOperations.Contains(kind))
             && OperatorOperationCatalog.Find(kind) is { Tier: OperatorTier.T0 or OperatorTier.T1 }

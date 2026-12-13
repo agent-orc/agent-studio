@@ -26,6 +26,10 @@
             <ng-container *ngTemplateOutlet="draftReview; context: { $implicit: goal }" />
           }
         </app-goal-card>
+        @if (project()?.id; as projectKey) {
+          <app-version-history class="goals__versions" kind="goal" [objectId]="projectKey + ':' + goal.key"
+            [refresh]="goal.revision" heading="Goal history" />
+        }
       </app-related-layout>
     } @else {
     <div class="goals__lanes">

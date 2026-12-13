@@ -82,13 +82,12 @@ public sealed class BriefCheckService(
     }
 
     /// <summary>
-    /// One pass over the Ready lane: starts pending checks up to the
-    /// concurrency limit, settles stale records and routes open findings.
-    /// Returns the checks it started.
+    /// Starts queued Shadow reviews and scans the Ready lane for checks to
+    /// start, settle or route. Returns the work it started.
     /// </summary>
     internal IReadOnlyList<Task> Tick(CancellationToken ct)
     {
-        var started = new List<Task>();
+        var started = new List<Task>(steward?.StartPendingHolds(ct) ?? []);
         foreach (var card in scanner.ScanAllAutomationJobs())
         {
             if (card.Fixture || card.State != TaskStates.Ready || card.BriefCheck is not { } record
@@ -127,6 +126,7 @@ public sealed class BriefCheckService(
         try
         {
             string? summary = null, brief = null;
+            var pilot = steward?.HoldPilotProject(card.WatchPath);
             var running = Change(card, (current, raw, folder) =>
             {
                 if (current?.Status != BriefCheckStatuses.Pending) return null;
@@ -138,7 +138,7 @@ public sealed class BriefCheckService(
                     DecisionId = current.DecisionId ?? decisionRecords.Open(
                         $"brief-check:{card.TaskKey}:{current.UpdatedAt.Ticks}", card.ProjectName,
                         $"Should {card.Key ?? card.Id} run after brief check?", Now, card.Key ?? card.Id,
-                        options: BriefCheckOptions),
+                        options: pilot is null ? BriefCheckOptions : [.. BriefCheckOptions, new("edited", "Recheck edited brief")]),
                     Hash = BriefCheckGate.Hash(summary, brief),
                     UpdatedAt = Now,
                 };
@@ -151,7 +151,7 @@ public sealed class BriefCheckService(
                 Decider = "brief-check",
                 TaskId = card.Id,
             };
-            var stewardship = steward?.Start(input, ct);
+            var stewardship = pilot is null ? steward?.Start(input, ct) : null;
             var outcome = await runner.CheckAsync(input, ct).ConfigureAwait(false);
             var guide = outcome;
             var stewardOutcome = stewardship is { IsCompletedSuccessfully: true } ? stewardship.Result : null;
@@ -166,7 +166,7 @@ public sealed class BriefCheckService(
                 };
             else if (stewardship is { IsCompleted: false })
                 logger.LogDebug("The Card steward did not return before the brief check for {Card}", input.CardKey);
-            Apply(card, running, outcome, guide, stewardOutcome);
+            Apply(card, running, outcome, guide, stewardOutcome, pilot, input);
         }
         catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
         {
@@ -182,7 +182,8 @@ public sealed class BriefCheckService(
 
     /// <summary>Records a verdict, unless the brief changed or the check was skipped meanwhile.</summary>
     private void Apply(TaskInfo card, BriefCheckRecord running, BriefCheckOutcome outcome,
-        BriefCheckOutcome guide, BriefCheckOutcome? stewardOutcome)
+        BriefCheckOutcome guide, BriefCheckOutcome? stewardOutcome, ProjectRecord? pilot,
+        BriefCheckInput input)
     {
         string? currentHash = null;
         var written = Change(card, (current, raw, folder) =>
@@ -213,7 +214,7 @@ public sealed class BriefCheckService(
                 CostUsd = outcome.CostUsd,
                 DurationMs = outcome.DurationMs,
             };
-        }, guide: guide, stewardOutcome: stewardOutcome);
+        }, guide: guide, stewardOutcome: stewardOutcome, pilot: pilot, input: input);
         if (written is null || written.Status == BriefCheckStatuses.Pending) return;
 
         var cost = written.CostUsd is { } usd ? "$" + usd.ToString("0.0000", CultureInfo.InvariantCulture) : "cost unknown";
@@ -480,7 +481,8 @@ public sealed class BriefCheckService(
     /// record, or null when <paramref name="change"/> made no change.
     /// </summary>
     private BriefCheckRecord? Change(TaskInfo card, Func<BriefCheckRecord?, JsonElement, string, BriefCheckRecord?> change,
-        string? deciderKind = null, BriefCheckOutcome? guide = null, BriefCheckOutcome? stewardOutcome = null)
+        string? deciderKind = null, BriefCheckOutcome? guide = null, BriefCheckOutcome? stewardOutcome = null,
+        ProjectRecord? pilot = null, BriefCheckInput? input = null)
     {
         BriefCheckRecord? next;
         string folder;
@@ -502,7 +504,7 @@ public sealed class BriefCheckService(
 
             var written = next.Status is BriefCheckStatuses.Pending or BriefCheckStatuses.Running
                 ? Link(next.DecisionId)
-                : RecordDecision(card, previous, next, guide, stewardOutcome, deciderKind, Link);
+                : RecordDecision(card, previous, next, guide, stewardOutcome, deciderKind, Link, pilot, input);
             if (!written) return null;
         }
         scanner.InvalidateCache(changedPath: Path.Combine(folder, "task.json"));
@@ -519,7 +521,8 @@ public sealed class BriefCheckService(
     ];
 
     private bool RecordDecision(TaskInfo card, BriefCheckRecord? previous, BriefCheckRecord next,
-        BriefCheckOutcome? guide, BriefCheckOutcome? stewardOutcome, string? deciderKind, Func<string, bool> link)
+        BriefCheckOutcome? guide, BriefCheckOutcome? stewardOutcome, string? deciderKind, Func<string, bool> link,
+        ProjectRecord? pilot, BriefCheckInput? input)
     {
         var cardKey = card.Key ?? card.Id;
         var time = next.ActorAt ?? next.CheckedAt ?? next.UpdatedAt;
@@ -533,20 +536,27 @@ public sealed class BriefCheckService(
         {
             var check = new StudioDecisionDecider("engine", next.Model is { } model ? $"Brief check ({model})" : "Brief check",
                 guide?.Status ?? next.Status, time);
-            people.Add(check.WithSources(guide?.ReadSources ?? [], guide?.Citations));
+            people.Add(check.WithSources(guide?.ReadSources ?? [], guide?.Citations).WithRun(guide?.VersionRun) with
+            { Model = next.Model, ThinkingLevel = guide?.ThinkingLevel });
             if (stewardOutcome is not null)
                 people.AddRange(stewardIds.Select(id => new StudioDecisionDecider("team-member", id, "findings", time)
-                    .WithSources(stewardOutcome.ReadSources, stewardOutcome.Citations)));
+                    .WithSources(stewardOutcome.ReadSources, stewardOutcome.Citations).WithRun(stewardOutcome.VersionRun) with
+                    { Model = stewardOutcome.Model, ThinkingLevel = stewardOutcome.ThinkingLevel }));
         }
 
         var operation = $"brief-check:{card.TaskKey}:{previous?.UpdatedAt.Ticks ?? 0}:{next.Status}";
         var reasons = next.Actor is not null ? next.ActorReason : open
             ? string.Join("\n", next.Findings.Select(finding => finding.Reason ?? finding.Proposal))
             : next.Detail;
+        var hold = open && pilot is not null && input is not null ? steward?.PrepareHold(pilot, input, next) : null;
         var step = new StudioDecisionStep(next.ActorAction ?? next.Status, time,
-            open ? StudioDecisionStatuses.Open : StudioDecisionStatuses.Decided, next.Status, reasons, people);
+            open ? StudioDecisionStatuses.Open : StudioDecisionStatuses.Decided, next.Status, reasons, people)
+        {
+            BriefHold = open && pilot is not null ? BriefHoldReview.Evidence(next.Hash, next.Findings) : null,
+        };
         if (next.DecisionId is { } id)
-            return decisionRecords.Append(id, operation, step, link, teamMembers: stewardIds);
+            return decisionRecords.Append(id, operation, step, link,
+                teamMembers: hold is null ? stewardIds : [hold.InstanceId], hold: hold);
         return decisionRecords.Create(operation, card.ProjectName, $"Should {cardKey} run after brief check?",
             BriefCheckOptions,
             new StudioDecisionPlaces { CardKeys = [cardKey], TeamMemberIds = stewardIds }, step, link) is not null;

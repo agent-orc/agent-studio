@@ -145,6 +145,48 @@ same Preparation routing as guide findings. Their `findings[]` entries
 also carry `reason`, `sources` and `teamMemberInstanceId`. Older findings
 continue to load with their original fields.
 
+### AGT hold review in Shadow
+
+In the registered project with short code `AGT`, the worker starts the Card
+steward after the guide records findings. It uses the project Card steward
+instance and treats its answer as Shadow even if that instance is active.
+Projects outside AGT keep the Ready check described above.
+
+The guide opens the shared decision record and queues the brief revision and
+findings in the installation decision database. The review also reads the
+member's allowed notes, recorded owner decisions and applicable project rules.
+It returns `release`, `release-after-edit` with a named change, or `keep`,
+with its reasons and a self-assessed sensitivity rating and one-line
+explanation. Its call carries the same decision ID. The review records its
+verdict and citations on that ID and leaves the card and effective choice
+alone. A model failure is recorded as unavailable and contributes no
+verdict. The worker resumes pending reviews after a restart. An interrupted
+call can be attempted again, and the decision receives at most one Shadow
+result. The pending input is removed when the result is recorded. An enabled
+project brief check and a placed Card steward instance are needed for a run.
+
+The run-anyway and skip routes keep their request, response and permission
+contracts. A human action settles the held revision on the same ID. When a
+person promotes a card with a changed summary or brief, that promotion records
+`edited` on the held revision and sends the revised text through a fresh
+check with a new decision ID. Saving draft text alone leaves the hold open.
+
+`GET /api/workspaces/{workspaceId}/team-members/reports` includes the Card
+steward's Shadow report for each week with recorded holds assigned to that
+instance. It uses the existing report shape, with template
+`Brief-check hold week` and the figures in `openItems`. Weeks start on
+Monday in UTC and holds belong to the week they opened. Late answers update
+the original week. Agreement compares action categories for holds with
+both decisions: run anyway or disagree matches release, edit and promote
+matches release after edit, and skip counts as disagreement. Open holds
+are excluded from the human mean. Both means start at the hold. A finding
+recurs when the checklist item and normalized quote match a finding from
+an earlier checked revision of the same card. The proposal is used for
+findings without a quote. Each report ID is stable for the instance and
+week. The existing `POST .../reports/{reportId}/rating` accepts this ID
+with `{"rating":"useful"}` or `{"rating":"not-useful"}`, using the same
+owner permission and retirement check as other team member reports.
+
 ## Verdict
 
 `BriefCheckService` checks every pending Ready card, at most four at a time,

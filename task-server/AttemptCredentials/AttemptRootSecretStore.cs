@@ -72,7 +72,8 @@ public sealed class EncryptedAttemptRootSecretStore(string directory, string wra
         lock (_gate)
         {
             var path = Path.Combine(directory, SafeName(name) + ".enc");
-            if (!File.Exists(path))
+            // On Unix File.Exists is also true for a link whose target is missing.
+            if (!File.Exists(path) || File.ResolveLinkTarget(path, returnFinalTarget: true) is { Exists: false })
             {
                 if (new FileInfo(path).LinkTarget is not null)
                     throw new IOException("Restore the missing target of the root-secret link.");

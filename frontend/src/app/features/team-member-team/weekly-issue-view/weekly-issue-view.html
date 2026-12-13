@@ -18,7 +18,6 @@
     </div>
   </div>
 </ng-template>
-
 <section class="weekly" [class.weekly--editorial]="lead() || dailyLead()" data-testid="weekly-issues">
   @if (loading()) { <sui-loading-surface kind="list" label="Loading issues…" /> }
   @if (loadError()) { <p role="alert">{{ loadError() }}</p> }
@@ -52,6 +51,15 @@
             } @else { · {{ issue.coverageLine }} }
           </p>
         </header>
+        <section aria-labelledby="weekly-team-changes">
+          <h3 id="weekly-team-changes">Changes and effects</h3>
+          @for (change of issue.teamChanges ?? []; track change.id) {
+            <article>
+              <h4><a [href]="'#/decisions/' + change.id">{{ change.title }}</a></h4>
+              <p>{{ change.kind === 'change' ? versionCount(change.changes) : (change.weeklyCostChangeUsd | currency:'USD':'code':'1.2-6') + ' per week' }}</p>
+            </article>
+          } @empty { <p>No changes in this period.</p> }
+        </section>
         @if (dailyLead(); as article) {
           <section class="weekly-daily-lead" aria-labelledby="daily-lead-title" data-testid="daily-lead">
             <h3 id="daily-lead-title"><a class="weekly-article-link" [href]="articleLink(article)">{{ article.title }}</a></h3>

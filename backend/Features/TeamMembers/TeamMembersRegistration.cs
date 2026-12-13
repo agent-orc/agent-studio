@@ -28,13 +28,24 @@ internal static class TeamMembersRegistration
         registrations.AddSingleton<IStudioDataValidator, TeamMemberNotesMigrationValidator>();
         registrations.AddSingleton<IStudioDataValidator, TeamDefinitionValidator>();
         registrations.AddSingleton<TeamDefinitionReader>();
+        registrations.AddSingleton<TeamChangeLog>();
+        registrations.AddSingleton<TeamRetirements>();
         registrations.AddSingleton<TeamDefinitionEditor>();
+        registrations.AddSingleton<HiringStore>();
+        registrations.AddSingleton<PeoplePartner>();
+        registrations.AddSingleton<HiringTrials>();
+        registrations.AddSingleton<TeamHiring>();
+        registrations.AddHttpClient(HiringTrials.ClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        if (!publicDemoExecutionProfile)
+            registrationOrder.Add(1436, () => registrations.AddHostedService<PeoplePartnerWorker>());
         registrations.AddSingleton<IStudioDataValidator, TeamTemplateValidator>();
         registrations.AddSingleton<TeamTemplateCatalog>();
         registrations.AddSingleton(sp => new TeamMemberNotesService(sp.GetRequiredService<GitService>(),
             sp.GetRequiredService<ManagedRepositoryMutationService>(), sp.GetRequiredService<ProjectRegistry>(),
             sp.GetRequiredService<TaskScannerService>(), sp.GetRequiredService<TeamMemberSchedulingService>(),
-            sp.GetRequiredService<StudioDataRepository>(), sp.GetRequiredService<ILogger<TeamMemberNotesService>>()));
+            sp.GetRequiredService<StudioDataRepository>(), sp.GetRequiredService<ILogger<TeamMemberNotesService>>(),
+            sp.GetRequiredService<AgentStudio.DecisionRecords.StudioDecisionStore>()));
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1435, () => registrations.AddHostedService<TeamMemberNotesWorker>());
         registrations.AddSingleton<TeamMemberItemStore>();
@@ -57,7 +68,8 @@ internal static class TeamMembersRegistration
             sp.GetRequiredService<TeamMemberSchedulingService>(), sp.GetRequiredService<DecisionDeskReadModel>(),
             sp.GetRequiredService<DecisionDeskJournal>(), sp.GetRequiredService<OperatorCoordinationStore>(),
             sp.GetRequiredService<AgentStudio.Magazine.MagazineStore>(),
-            sp.GetRequiredService<ILogger<InstallationChiefOfStaff>>()));
+            sp.GetRequiredService<ILogger<InstallationChiefOfStaff>>(),
+            sp.GetRequiredService<AgentStudio.DecisionRecords.StudioDecisionStore>()));
         registrations.AddSingleton<InstallationTeam>();
         registrations.AddSingleton<InstallationOperationsDuty>();
         registrations.AddSingleton<InstallationOperationsSources>();

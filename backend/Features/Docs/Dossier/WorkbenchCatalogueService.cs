@@ -30,6 +30,7 @@ public sealed class WorkbenchCatalogueService
     private readonly IAtomicJsonFileWriter _fileWriter;
     private readonly TaskMutationService? _taskMutations;
     private readonly AgentStudio.TeamMembers.TeamMemberCatalogue? _teamMembers;
+    private readonly TimeProvider _clock;
     private readonly ConcurrentDictionary<string, DecisionCountSnapshot> _decisionCounts =
         new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CreatedDateSnapshot> _createdDates =
@@ -77,7 +78,8 @@ public sealed class WorkbenchCatalogueService
         IConfiguration? configuration = null,
         WikiPublicationService? publication = null,
         TaskMutationService? taskMutations = null,
-        AgentStudio.TeamMembers.TeamMemberCatalogue? teamMembers = null)
+        AgentStudio.TeamMembers.TeamMemberCatalogue? teamMembers = null,
+        TimeProvider? clock = null)
     {
         _scanner = scanner;
         _registry = registry;
@@ -89,6 +91,7 @@ public sealed class WorkbenchCatalogueService
         _publication = publication;
         _taskMutations = taskMutations;
         _teamMembers = teamMembers;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public WorkbenchCatalogue? List(string projectName, bool includeHistory = false)
@@ -940,11 +943,11 @@ public sealed class WorkbenchCatalogueService
         }
     }
 
-    private static WorkbenchListItem Invalid(string folder, string error, string entryPath, string? safePath = null) =>
+    private WorkbenchListItem Invalid(string folder, string error, string entryPath, string? safePath = null) =>
         new(SafeId(folder) ? folder : "invalid-workbench", folder, "Descriptor needs repair.",
             "invalid", null, safePath != null && File.Exists(safePath)
                 ? File.GetLastWriteTimeUtc(safePath)
-                : DateTime.UtcNow,
+                : _clock.GetUtcNow().UtcDateTime,
             entryPath, false, error, []);
 
     private WikiSourceContext? ResolveSource(string projectName) =>
@@ -1610,7 +1613,7 @@ public sealed class WorkbenchCatalogueService
                 task?.State,
                 task?.EnteredLaneAt ?? default);
         }).ToArray();
-        return WorkbenchReviewPolicy.IsDue(reviewedAt, DateTimeOffset.UtcNow, _reviewDueDays, cards);
+        return WorkbenchReviewPolicy.IsDue(reviewedAt, _clock.GetUtcNow(), _reviewDueDays, cards);
     }
 
     private static bool IsUtcLifecycleTimestamp(string value, out DateTimeOffset parsed)

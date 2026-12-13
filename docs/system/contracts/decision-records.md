@@ -5,8 +5,9 @@ ID, or `DEC-INST-<number>` for an installation decision. The database is
 `<TaskRepository>/.metadata/decision-records.sqlite`, alongside installation
 event data. The store retains records without an expiry. Allocation and
 source deduplication share a database transaction. A record's timeline is
-append-only, and its current status, choice and reasons come from its last
-step.
+append-only. Its current status, choice and reasons come from the last
+effective step. A brief-check Shadow result remains in the timeline and
+decider list without replacing that step.
 
 ## Read API
 
@@ -15,7 +16,7 @@ on each record's project. Installation records require workspace-wide
 `workspace.read`. Collection responses include only visible records.
 
 - `GET /api/decision-records/{id}` returns the record or 404 for an unknown
-  or inaccessible ID. Studio opens the read-only view at `#/decisions/{id}`.
+  or inaccessible ID. Studio opens the detail page at `#/decisions/{id}`.
 - `GET /api/decision-records?place=card&key=AGT-100` returns records newest
   by last timeline entry. `place=team-member` takes the instance ID and
   `place=document` takes the document path. The response is an array.
@@ -37,8 +38,11 @@ optional sensitivity and override reference, `deciders`, `timeline`,
 `places` (card keys, team member IDs, Dossier paths, document paths and
 magazine slugs) and `versions`. A decider has `kind` (`owner`,
 `team-member`, `engine` or `operator`), `identity`, `verdict`, `atUtc`
-and `shadow`. Each version is `{ kind, id, version }`. Team versions use
-kind `team` when available. Current writers emit an empty array.
+and `shadow`. A model-backed decider can also carry `model` and
+`thinkingLevel` from its run. Human, deterministic and older entries may
+omit both fields. Each version is `{ kind, id, version }`; see
+[Version sets](decision-record-versions.md). Records written before
+AGT-4975 keep an empty array. A decider that a run made can also carry `runId`.
 
 ## Writer references
 
@@ -54,7 +58,14 @@ kind `team` when available. Current writers emit an empty array.
 - A brief-check verdict stores `briefCheck.decisionId`. Findings open the
   record. Run anyway, disagree, skip, or a revision that clears the hold
   settles it using the same ID and appends the decider and step. A standalone
-  skip has its own ID.
+  skip has its own ID. In AGT, the hold step includes `briefHold` with a
+  revision hash and finding fingerprints. The Card steward writes
+  `brief-check-shadow` with a `shadow: true` decider, sensitivity and
+  `sensitivityReason`, and `requiredChange` for a conditional release. An
+  unavailable review writes `brief-check-shadow-unavailable`. These steps
+  are advisory. A promotion of edited text settles the old hold with
+  `edited` and the recheck receives a fresh ID. See
+  [AGT hold review in Shadow](brief-check.md#agt-hold-review-in-shadow).
 
 - Dossier entry choices from `POST /api/projects/{project}/dossiers/{id}/decisions`
   and card-based assumptions use the descriptor's existing decision ID.
@@ -153,7 +164,9 @@ The response has `decisionId`, `ledgerAvailable`, and three sections.
 - `waiting` returns `affectedCards`, `totalMilliseconds` and `cards`.
   Each card has its key, link, elapsed milliseconds and `held` flag. For a
   brief check, findings start the hold. Release, pass, skip or an unavailable
-  verdict for the same ID closes it. Repeated findings during an open hold
+  verdict for the same ID closes it. For AGT Shadow holds the wait comes from
+  the decision timeline and ends at the effective step, including `edited`.
+  Repeated findings during an open hold
   leave the start unchanged. Open holds accrue time through the request.
 - `consequences` returns `total` and `items`. Each item has `kind`
   (`card`, `round` or `deploy`), `id`, `link` and its own `usage`.
@@ -192,7 +205,8 @@ job or team member run. The same brief-check ID covers guide and Card
 steward calls and rechecks of an open hold. Engine fallback jobs share
 their occurrence's ID. A team member run owns the cost of making its
 recommendations as a group. Each recommendation retains its own record
-for the subsequent item choice. Team version fields remain empty.
+for the subsequent item choice. The versions of each run join its records
+as described in [Version sets](decision-record-versions.md).
 
 The Studio model invocation envelope carries optional `decisionId` and
 `decider` fields in its context. Older producers can omit them. The ledger
@@ -204,3 +218,58 @@ queries the installation's unscoped calls. The route requires a Studio
 service credential with `tasks:read` and rejects browser and delegated
 sessions. The Studio public handler applies record and target access
 checks before asking the ledger for the corresponding scopes.
+
+## Decision detail and Owner overrides
+
+Studio opens the same detail page at `#/decisions/{id}` from the card timeline,
+Magazine citations, the document decision register and team member decisions.
+The Decision Desk links to that page from its queue, receipts and journal.
+
+- `GET /api/decision-records/{id}/context` uses the record read permissions
+  and returns 404 for an unknown or inaccessible decision. It supplies
+  `canOverride` (active human Owner session), the decision project's
+  `workspace` ID if known, and `articles` with `scope`, `slug` and `title`
+  for visible Magazine articles whose current revision cites the record.
+- The cost response also returns `aftermath`. Each row includes the
+  affected `card`, its `link`, the latest `reviewOutcome` and `reviewedAt`
+  (both nullable, shown for reviews received during or after the decision
+  trail), and `linkedBugs` from explicit card relationships.
+  Affected cards are the recorded card places, cards with recorded waits,
+  and cards directly triggered by the decision or carrying a triggered
+  round. Card and bug rows are filtered by project read access.
+- `POST /api/decision-records/{id}/override` requires `workspace.administer`,
+  an active human Owner session and read access to the record. It takes
+  `expectedSteps` from the length of the displayed `timeline`, `choice`
+  (a recorded option ID, or a label of up to 300 characters for a record
+  without options), and a required `reason` of up to 1,600 characters.
+  Text is trimmed. Control characters in the choice, NUL in the reason and
+  Markdown note headings in the reason are refused with 400
+  `invalid-decision-override`, as are other invalid fields. A caller without
+  Owner authority is refused. An unknown or inaccessible record returns 404.
+  The server returns 409 `decision-changed` for stale history and 409
+  `decision-override-unavailable` for an open decision or unchanged choice.
+  Success returns the record with an appended `owner-override` step and
+  `overridden` status. Earlier choices and reasons stay in the timeline.
+  Retrying the same Owner, expected step count, choice and reason returns
+  the current record without writing another step or lesson.
+- The override and its lesson recipients commit in a single transaction in
+  the installation decision database. Each distinct deciding team member
+  receives one Lesson note per override. Shadow verdicts do not get a lesson.
+  `GET /api/workspaces/{workspace}/team-members/instances/{member}/decision-lessons`
+  and `GET /api/team-members/installation/instances/{member}/decision-lessons`
+  return the existing note view shape for these read-only notes. They require
+  the same Owner authority as team member decisions and filter by decision read
+  access. The reason comes from the override step and the note source is the
+  decision ID. A recipient's `place=team-member` view also includes the
+  overridden decision. No card transition or follow-up work is triggered by
+  saving the override.
+
+## Team changes
+
+The installation decision store writes one `team-change` record for each completed hire, retirement or team publication. The first timeline step holds `teamChange` with the workspace, project, operation, before and after evidence, weekly cost change in USD, and relevant member or team versions. The timeline step also carries the reason and the identity of the Owner or team top. Older records omit the team fields.
+
+`GET /api/decision-records/team-changes` returns the visible Decision Desk rows with `id`, `question`, `kind`, `atUtc`, `pinned`, `weeklyCostChangeUsd` and optional hiring `approval`. The Owner sees unacknowledged team-top changes and open hiring approvals pinned above other rows. Opening a team-top change as Owner sends `POST /api/decision-records/{id}/seen`; it returns 204 and records the acknowledgement for the installation. For the Owner, `GET /api/runner/orchestrator-feed` returns `teamEntries` with one decision row per recent team-top change, including the `decisionId` used by the detail link.
+
+An open `team-hire-approval` step includes `teamHireApproval` with the team, shortlist, candidate, estimated weekly cost, current weekly cost and team budget. `POST /api/decision-records/{id}/approve-team-hire` uses that record ID, needs a human Owner with activation step-up, and returns the settled decision after activation and onboarding. A repeated approval returns the settled record.
+
+The Owner sends `choice: "undo"` with the current `expectedSteps` and a reason to the existing override endpoint. Undo retires a hire, restores a retirement with its instance identity and notes, or restores the previous team version. A later team version or incompatible member lifecycle change returns 409. Retrying the same override returns the existing override record.

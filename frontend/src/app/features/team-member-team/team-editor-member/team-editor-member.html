@@ -99,21 +99,30 @@
           </optgroup>
         </select>
       </label>
-      <label>Decision right
-        <select [ngModel]="selected.ownerOnly ? 'owner-only' : explicitRight()?.right ?? 'owner-only'"
-          (ngModelChange)="updateRight(selected, $event)" [disabled]="disabled() || selected.ownerOnly">
-          @for (mode of modes; track mode) {
-            <option [value]="mode" [disabled]="(mode === 'alone' || mode === 'with-second-opinion') && !person.grantable.includes(selected.id)">
-              {{ modeLabel[mode] }}
-            </option>
-          }
-        </select>
-      </label>
-      @if (selected.ownerOnly) {
-        <app-status-indicator tone="neutral" label="Locked by the owner limits" />
-      }
-      @if (explicitRight()) {
-        <button type="button" class="btn btn--ghost clear-right" [disabled]="disabled()" (click)="updateRight(selected, null)">Clear explicit right</button>
+      @if (teamGrant(selected.id)) {
+        <label class="team-grant">
+          <input type="checkbox" [checked]="explicitRight()?.right === 'alone'"
+            [disabled]="disabled() || (!isTop() && !explicitRight())"
+            (change)="updateRight(selected, $any($event.target).checked ? 'alone' : null)" />
+          Grant to team top
+        </label>
+      } @else {
+        <label>Decision right
+          <select [ngModel]="selected.ownerOnly ? 'owner-only' : explicitRight()?.right ?? 'owner-only'"
+            (ngModelChange)="updateRight(selected, $event)" [disabled]="disabled() || selected.ownerOnly">
+            @for (mode of modes; track mode) {
+              <option [value]="mode" [disabled]="(mode === 'alone' || mode === 'with-second-opinion') && !person.grantable.includes(selected.id)">
+                {{ modeLabel[mode] }}
+              </option>
+            }
+          </select>
+        </label>
+        @if (selected.ownerOnly) {
+          <app-status-indicator tone="neutral" label="Locked by the owner limits" />
+        }
+        @if (explicitRight()) {
+          <button type="button" class="btn btn--ghost clear-right" [disabled]="disabled()" (click)="updateRight(selected, null)">Clear explicit right</button>
+        }
       }
       @if (assigned().length) {
         <ul class="assigned-rights" aria-label="Configured decision rights">

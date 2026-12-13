@@ -91,6 +91,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | OrchestratorChatLegacyMigrationHostedService | !PD | infra | Authority host |
 | ProjectChatStartupService | always | infra | Authority host. Migrates legacy project chat and refreshes indexes; shutdown cancels the scan and awaits the active file or SQLite operation. |
 | DecisionReminderSweepHostedService | always | report | Authority host |
+| StudioVersionFacts | always | infra | Authority host. Keeps the current team and owner preference file versions with their content when the published Studio data snapshot changes, checked every five minutes, so decision version comparisons read stored facts (AGT-4975). Makes no transition decision. |
 | DeliveryChainReconciler | always | decide, operator | AI Operator decider `delivery-chain` (`DeliveryChainPolicy`). Effect: `DeliveryChainReconciler` moves the card; a red merge gate is still routed by `GateFailureRouter` before it may park (gate triage, a host rule in the baseline). |
 | BatchMoveJobCoordinator | !PD | apply-recover | Authority (applies an operator command) |
 | TaskIndexCacheDiagnosticsService | always | infra | Authority host |
@@ -181,6 +182,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | AcceptanceCandidateObserver | !PD | report | Projects acceptance candidates and claim cutoffs through the scoped operator decision feed. |
 | FleetOperatorSubscriber | !PD | report | Reconciles scoped decision evidence and writes shadow cases for an activated fleet operator. |
 | SteeringCaseSubscriber | !PD | apply-recover | GP-D8 B. Every five minutes, maps Fleet operator cases and Reliability engineer reports to gate-stage and verification receipts for an Owner-activated Steering team member. It creates or continues one card per condition through the ordinary task APIs, as `SteeringCardPolicy` decides through `MonolithTransitionAdapter`, and reconciles interrupted effects by condition key and operation ID. GP-D9 B (AGT-4717): the same pass pins experiment receipts for integrated cards, measures adjacent seven-day windows as `SteeringOutcomePolicy` decides and requests one revert card as `SteeringRevertPolicy` decides. It makes no per-run decision. |
+| PeoplePartnerWorker | !PD | report | Scans workspace and project teams for coverage gaps on the People partner rhythm and marks interrupted trial reservations on startup. |
 | TeamMemberNotesWorker | !PD | apply-recover | Consolidates project team member notes and flushes the daily Git batch through the managed repository writer. |
 | GateEnvironmentRetryHostedService | !PD | decide, operator | AI Operator decider `gate-environment-retry` (`GateEnvironmentRetryPolicy`). Effect: `GateEnvironmentRetryService` replays or parks. The operator's Retry integration intent is validated, not decided. |
 | OperatorSweepHostedService | !PD | decide, switched | `OperatorSweep` profile (`OperatorSweepPolicy`). Effect: `MonolithOrchestrationApplier` with `OperatorSweepActions`. |

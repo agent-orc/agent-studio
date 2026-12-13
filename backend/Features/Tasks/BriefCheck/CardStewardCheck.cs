@@ -9,7 +9,7 @@ using AgentStudio.Security;
 namespace AgentStudio.Tasks;
 
 /// <summary>The project Team member's read-only check, woken only by the Ready brief check.</summary>
-public sealed class CardStewardCheck(
+public sealed partial class CardStewardCheck(
     ProjectRegistry projects,
     TeamMemberActivationStore activations,
     TeamMemberNotesService notes,
@@ -20,7 +20,8 @@ public sealed class CardStewardCheck(
     BriefCheckRunner runner,
     RuntimePromptService prompts,
     TimeProvider clock,
-    ILogger<CardStewardCheck> logger)
+    ILogger<CardStewardCheck> logger,
+    StudioDecisionStore decisionRecords)
 {
     public const string TemplateName = "card-steward.md";
     private const int GroundsBudget = 32_000;
@@ -38,7 +39,7 @@ public sealed class CardStewardCheck(
         return run;
     }
 
-    internal Task DrainAsync() => Task.WhenAll(_inFlight.Keys);
+    internal Task DrainAsync() => Task.WhenAll(_inFlight.Keys.Concat(_holdRuns.Values));
 
     private async Task<BriefCheckOutcome?> CheckAsync(BriefCheckInput input, CancellationToken ct)
     {
@@ -73,7 +74,7 @@ public sealed class CardStewardCheck(
     }
 
     private async Task<BriefCheckOutcome?> CheckTeamMemberAsync(BriefCheckInput input, ProjectRecord project,
-        TeamMemberActivationV1 activation, CancellationToken ct)
+        TeamMemberActivationV1 activation, CancellationToken ct, BriefHoldReview? hold = null)
     {
         var scope = project.WorkspaceId;
         var instance = activation.InstanceId!;
@@ -81,11 +82,13 @@ public sealed class CardStewardCheck(
         var noteRows = notes.IsAvailable(activation)
             && TeamMemberGroundsPolicy.PathAllowed(activation, TeamMemberNotesMarkdown.PathFor(activation.Handle!))
             && TeamMemberGroundsPolicy.PathAllowed(activation, notes.DataPath(activation)) ? notes.Read(activation) : [];
-        var (groundNotes, _) = TeamMemberGroundsPolicy.NoteGrounds(noteRows, [CardStewardRole.Area],
-            DateOnly.FromDateTime(now), GroundsBudget, Json);
+        var omitted = new List<string>();
+        var (groundNotes, _) = TeamMemberGroundsPolicy.NoteGrounds(
+            [.. noteRows, .. notes.DecisionLessons(activation, [project])], [CardStewardRole.Area],
+            DateOnly.FromDateTime(now), GroundsBudget, Json, omitted, project.Id);
         var (groundDecisions, _) = TeamMemberGroundsPolicy.DecisionGrounds(items.List(scope)
             .Where(item => item.InstanceId == instance && TeamMemberDecisionV1.Includes(item))
-            .Select(TeamMemberDecisionV1.FromItem).Where(row => row.OwnerDecision is not null), GroundsBudget, Json);
+            .Select(TeamMemberDecisionV1.FromItem).Where(row => row.OwnerDecision is not null), GroundsBudget, Json, omitted);
         var entry = scanner.GetWatchPaths().FirstOrDefault(candidate =>
             WatchPathComparison.PathsEqual(candidate.Path, project.StorageLocation));
         var root = ProjectRepoResolver.Resolve(project, entry);
@@ -96,25 +99,38 @@ public sealed class CardStewardCheck(
         var memory = (groundNotes ?? []).Select(row => row.Note).ToArray();
         StudioDecisionSource[] sources =
         [
-            StudioDecisionSource.Capture("brief", "card", new { input.CardKey, input.Summary, input.Brief },
+            StudioDecisionSource.CaptureContext("brief", "card", new { input.CardKey, input.Summary, input.Brief },
                 BriefCheckGate.Hash(input.Summary, input.Brief)),
-            .. (groundNotes ?? []).Select(row => StudioDecisionSource.Capture("note", row.Note.Id, row.Note, row.Revision,
+            .. (hold?.Findings ?? []).Select((finding, index) =>
+                StudioDecisionSource.CaptureContext("finding", FindingRef(index), finding, project: project.Id)),
+            .. (groundNotes ?? []).Select(row => StudioDecisionSource.CaptureContext("note", row.Note.Id, row.Note, row.Revision,
                 project.Id, TeamMemberNoteView.Key(instance, row.Note.Id))),
-            .. (groundDecisions ?? []).Select(row => StudioDecisionSource.Capture("decision", row.Id, row)),
-            .. rules.Select(rule => StudioDecisionSource.Capture("rule", rule.Key, rule.Value, project: project.Id)),
+            .. (groundDecisions ?? []).Select(row => StudioDecisionSource.CaptureContext("decision", row.Id, row)),
+            .. rules.Select(rule => StudioDecisionSource.CaptureContext("rule", rule.Key, rule.Value, project: project.Id)),
         ];
         var run = $"{CardStewardRole.Id}:{input.CardKey}:{Guid.CreateVersion7():N}";
         scheduling.RecordCardStewardRun(scope, activation, run, input.CardKey!, now,
             memory.Select(note => $"note:{project.Id}:{note.Id}")
-                .Concat((groundDecisions ?? []).Select(row => row.Id)).Concat(rules.Keys).ToArray());
+                .Concat((groundDecisions ?? []).Select(row => row.Id)).Concat(rules.Keys)
+                .Concat((hold?.Findings ?? []).Select((_, index) => FindingRef(index))).ToArray(),
+            holdReview: hold is not null, readSources: sources, omittedSources: omitted);
 
         BriefCheckOutcome? outcome = null;
         IReadOnlyList<string> outputs = [];
         try
         {
-            var prompt = RenderPrompt(prompts, activation, input, memory, groundDecisions, rules);
+            var prompt = RenderPrompt(prompts, activation, input, memory, groundDecisions, rules, hold?.Findings);
             outcome = await runner.CheckStewardAsync(input with { Decider = instance }, prompt, sources,
-                activation.Descriptor.Model.Thinking, scope, ct).ConfigureAwait(false);
+                activation.Descriptor.Model.Thinking, scope, ct, holdReview: hold is not null).ConfigureAwait(false);
+            if (hold is not null)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (StillCurrent(scope, activation))
+                    RecordHoldOutcome(hold, activation, outcome);
+                else
+                    RecordHoldUnavailable(hold, "The Card steward activation changed during the review.");
+                return outcome;
+            }
             if (outcome.Status == BriefCheckStatuses.Unavailable)
             {
                 logger.LogWarning("Card steward unavailable for {Card}: {Reason} {Detail}",
@@ -138,22 +154,28 @@ public sealed class CardStewardCheck(
         finally
         {
             scheduling.RecordCardStewardRun(scope, activation, run, input.CardKey!, clock.GetUtcNow().UtcDateTime,
-                [], outputs, outcome, finished: true);
+                [], outputs, outcome, finished: true, holdReview: hold is not null);
         }
     }
 
     internal static string RenderPrompt(RuntimePromptService prompts, TeamMemberActivationV1 activation,
         BriefCheckInput input, IReadOnlyList<TeamMemberNote> memory, IReadOnlyList<TeamMemberGroundDecisionV1>? groundDecisions,
-        IReadOnlyDictionary<string, string> rules)
+        IReadOnlyDictionary<string, string> rules, IReadOnlyList<BriefCheckFinding>? findings = null)
     {
-        var data = JsonSerializer.Serialize(new
+        var evidence = new
         {
             card = new { input.CardKey, input.Summary, input.Brief },
             notes = memory,
             ownerDecisions = groundDecisions,
             projectRules = rules,
-        }, Json);
-        return prompts.RenderUnrecorded(TemplateName, new Dictionary<string, string?>
+        };
+        var data = findings is null ? JsonSerializer.Serialize(evidence, Json) :
+            JsonSerializer.Serialize(new
+            {
+                evidence.card, evidence.notes, evidence.ownerDecisions, evidence.projectRules,
+                findings = findings.Select((finding, index) => new { id = FindingRef(index), finding }),
+            }, Json);
+        return prompts.RenderUnrecorded(findings is null ? TemplateName : HoldTemplateName, new Dictionary<string, string?>
         {
             ["team_member_title"] = activation.Descriptor.Title,
             ["team_member_charter"] = activation.Descriptor.Charter,

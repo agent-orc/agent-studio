@@ -1,29 +1,266 @@
+type Influence = 'read' | 'cited' | 'decisive';
+
+interface DecisionSource {
+  kind: string;
+  ref: string;
+  revision: string;
+  tokenCount?: number | null;
+  project?: string | null;
+  key?: string | null;
+}
+
 interface DecisionDecider {
   kind: 'owner' | 'team-member' | 'engine' | 'operator';
   identity: string;
   verdict: string;
   atUtc: string;
   shadow: boolean;
+  model?: string | null;
+  thinkingLevel?: string | null;
+  readSources?: DecisionSource[] | null;
+  citations?: { ref: string; weight: Exclude<Influence, 'read'>; quote: string; missingFromReadList: boolean }[] | null;
+}
+
+interface DecisionStep {
+  atUtc: string;
+  kind?: string;
+  status?: DecisionRecord['status'];
+  choice?: string | null;
+  reasons?: string | null;
+  deciders?: DecisionDecider[];
+  teamChange?: TeamChange;
+  teamHireApproval?: TeamHireApproval;
+}
+
+interface TeamChange {
+  action: 'hire' | 'retire' | 'edit';
+  before: unknown;
+  after: unknown;
+  weeklyCostChangeUsd: number;
+}
+
+interface TeamHireApproval {
+  candidate: string;
+  estimatedWeeklyUsd: number;
+  currentWeeklyUsd: number;
+  weeklyBudgetUsd: number | null;
+}
+
+export interface TeamDecisionEntry {
+  id: string;
+  question: string;
+  kind: 'team-change' | 'team-hire-approval';
+  pinned: boolean;
 }
 
 export interface DecisionRecord {
   id: string;
+  project?: string | null;
   question: string;
   status: 'open' | 'decided' | 'overridden';
   options: { id: string; label: string; description?: string | null }[];
   choice: string | null;
   reasons: string | null;
+  sensitivity?: string | null;
   deciders: DecisionDecider[];
-  timeline: { atUtc: string }[];
-  places?: { dossierEntries: { path: string; entryId: string; kind: 'decision' | 'gate' }[] };
+  timeline: DecisionStep[];
+  versions?: { kind: string; id: string; version: string }[];
+  places?: {
+    cardKeys?: string[];
+    teamMemberIds?: string[];
+    magazineSlugs?: string[];
+    dossierPaths?: string[];
+    documentPaths?: string[];
+    dossierEntries: { path: string; entryId: string; kind: 'decision' | 'gate' }[];
+  };
 }
 
-export function decisionChoice(record: DecisionRecord): string {
-  return record.options.find(option => option.id === record.choice)?.label
-    ?? record.choice
-    ?? 'Awaiting a choice';
+export function decisionChoice(record: DecisionRecord, choice = record.choice): string {
+  return record.options.find(option => option.id === choice)?.label ?? choice ?? 'Awaiting a choice';
 }
 
 export function decisionRecordUrl(id: string): string {
   return '/api/decision-records/' + encodeURIComponent(id);
+}
+
+export interface DecisionContext {
+  canOverride: boolean;
+  workspace: string | null;
+  articles: { scope: string; slug: string; title: string }[];
+}
+
+interface Usage {
+  calls: number;
+  tokens: number;
+  listUsd: number | null;
+  missingUsage: number;
+  unpricedTokens: number;
+}
+
+export interface DecisionCost {
+  decisionId: string;
+  ledgerAvailable: boolean;
+  making: { total: Usage; byDecider: { key: string; label?: string | null; totals: Usage }[] };
+  waiting: { affectedCards: number; totalMilliseconds: number; cards: {
+    card: string; link: string; milliseconds: number; held: boolean;
+  }[] };
+  consequences: { total: Usage; items: { kind: string; id: string; link: string; usage: Usage }[] };
+  aftermath?: { card: string; link: string; reviewOutcome: string | null; reviewedAt: string | null; linkedBugs: string[] }[];
+}
+
+interface SourceRow {
+  id: string;
+  source: DecisionSource;
+  readers: { identity: string; kind: DecisionDecider['kind']; influence: Influence }[];
+}
+
+const strength: Record<Influence, number> = { read: 0, cited: 1, decisive: 2 };
+
+export function sourceRows(deciders: DecisionDecider[]): SourceRow[] {
+  const rows = new Map<string, SourceRow>();
+  for (const decider of deciders) {
+    for (const source of decider.readSources ?? []) {
+      const id = JSON.stringify([source.kind, source.ref, source.revision, source.project, source.key]);
+      const row = rows.get(id) ?? { id, source, readers: [] };
+      const influence = (decider.citations ?? []).reduce<Influence>((weight, citation) =>
+        citation.ref === source.ref && !citation.missingFromReadList && strength[citation.weight] > strength[weight]
+          ? citation.weight : weight, 'read');
+      const reader = row.readers.find(person => person.identity === decider.identity && person.kind === decider.kind);
+      if (!reader) row.readers.push({ identity: decider.identity, kind: decider.kind, influence });
+      else if (strength[influence] > strength[reader.influence]) reader.influence = influence;
+      rows.set(id, row);
+    }
+  }
+  return [...rows.values()];
+}
+
+/** AGT-4975: one version of an object with its sequential number and date when known. */
+export interface DecisionVersionPoint {
+  version: string;
+  number: number | null;
+  atUtc: string | null;
+}
+
+/** A version set entry with the version then and the current version today. */
+export interface DecisionVersionComparison {
+  kind: string;
+  id: string;
+  then: DecisionVersionPoint;
+  today: DecisionVersionPoint | null;
+  changed: boolean;
+  between: number | null;
+  retained: boolean;
+}
+
+export interface DecisionVersionContent {
+  kind: string;
+  id: string;
+  version: string;
+  retained: boolean;
+  content: string | null;
+  number: number | null;
+  atUtc: string | null;
+  reason?: string | null;
+}
+
+const versionKindLabels: Record<string, string> = {
+  'team': 'Team', 'team-member': 'Team member', 'owner-preference': 'Owner preferences', 'rule': 'Rule',
+  'agent-role': 'Agent role', 'goal': 'Goal', 'prompt': 'Prompt', 'skill': 'Skill', 'agent-doc': 'Agent doc',
+  'charter': 'Charter', 'document': 'Document', 'model': 'Model', 'platform': 'Platform',
+};
+
+export function versionKindLabel(kind: string): string {
+  return versionKindLabels[kind] ?? kind;
+}
+
+/** The version API path; an id may hold slashes, so each of its segments is encoded on its own. */
+export function versionContentUrl(entry: Pick<DecisionVersionComparison, 'kind' | 'id'>, version: string): string {
+  return `/api/versions/${encodeURIComponent(entry.kind)}/${entry.id.split('/').map(encodeURIComponent).join('/')}/`
+    + encodeURIComponent(version);
+}
+
+/** "v7 · 10.12." from the version history; a raw commit or digest is shortened, its full value goes to the tooltip. */
+export function versionLabel(point: DecisionVersionPoint): string {
+  if (point.number !== null) {
+    if (!point.atUtc) return `v${point.number}`;
+    const at = new Date(point.atUtc);
+    const day = String(at.getUTCDate()).padStart(2, '0');
+    const month = String(at.getUTCMonth() + 1).padStart(2, '0');
+    return `v${point.number} · ${day}.${month}.`;
+  }
+  if (/^[0-9a-f]{40,64}$/.test(point.version)) return point.version.slice(0, 12);
+  if (/^sha256:[0-9a-f]{64}$/.test(point.version)) return point.version.slice(0, 19);
+  return point.version;
+}
+
+/** AGT-4976: the changed object of a `change` or `team-change` record. */
+export interface DecisionChange {
+  objectKind: string;
+  objectId: string;
+  beforeVersion: string | null;
+  afterVersion: string | null;
+  actorKind: string;
+  actor: string;
+  diff: { fields: string[]; linesAdded?: number | null; linesRemoved?: number | null };
+  commitAuthor?: string | null;
+}
+
+/** One change record as a version history and the decision log "Changes" filter list it. */
+export interface DecisionChangeEntry {
+  decisionId: string;
+  kind: 'change' | 'team-change';
+  question: string;
+  atUtc: string;
+  actorKind: string;
+  actor: string;
+  reason: string | null;
+  change: DecisionChange | null;
+  projectId: string | null;
+  weeklyCostChangeUsd?: number | null;
+}
+
+export interface VersionHistoryEntry {
+  version: string | null;
+  number: number | null;
+  atUtc: string | null;
+  change: DecisionChangeEntry | null;
+}
+
+export interface VersionHistory {
+  kind: string;
+  id: string;
+  current: string | null;
+  entries: VersionHistoryEntry[];
+}
+
+export function versionHistoryUrl(kind: string, id: string): string {
+  return `/api/versions/history/${encodeURIComponent(kind)}/${id.split('/').map(encodeURIComponent).join('/')}`;
+}
+
+const changeActorLabels: Record<string, string> = {
+  'owner': 'Owner', 'team-member': 'Team member', 'operator': 'Operator', 'engine': 'Studio engine',
+  'outside-studio': 'Outside the Studio',
+};
+
+/** "Outside the Studio · commit by Ada" or the actor kind with its identity. */
+export function changeActorLabel(entry: DecisionChangeEntry): string {
+  const kind = changeActorLabels[entry.actorKind] ?? entry.actorKind;
+  if (entry.actorKind === 'outside-studio') {
+    return entry.change?.commitAuthor ? `${kind} · commit by ${entry.change.commitAuthor}` : kind;
+  }
+  if (entry.actorKind === 'team-member') return `${kind} · ${entry.actor.replace(/^team-member:/, '')}`;
+  return kind;
+}
+
+/** "Changed attributes.modelCategory" or "+3 −1 lines"; empty when the record has no diff. */
+export function changeDiffLabel(change: DecisionChange | null): string {
+  if (!change) return '';
+  if (change.diff.fields.length > 0) {
+    const shown = change.diff.fields.slice(0, 4).join(', ');
+    const more = change.diff.fields.length > 4 ? ` and ${change.diff.fields.length - 4} more` : '';
+    return `Changed ${shown}${more}`;
+  }
+  const added = change.diff.linesAdded ?? 0;
+  const removed = change.diff.linesRemoved ?? 0;
+  return added || removed ? `+${added} −${removed} lines` : '';
 }

@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { captureDecisionSurface, releaseDecision } from '../fixtures/decision-record';
+import { captureDecisionSurface, detailedDecision, releaseDecision, stubDecisionDetail } from '../fixtures/decision-record';
 import { dismissDevErrorDialog, setTheme, type Theme } from '../helpers/theme';
 
 const TASK_ID = 'timeline-density-task';
@@ -414,7 +414,7 @@ test('shared decision record links from the card timeline in both themes', async
     expect(params.get('key')).toBe(TASK_KEY);
     return route.fulfill({ json: [releaseDecision] });
   });
-  await page.route(`**/api/decision-records/${releaseDecision.id}`, route => route.fulfill({ json: releaseDecision }));
+  await stubDecisionDetail(page, true);
   await page.goto(`/#/tasks/${TASK_KEY}?view=timeline%3Aprotocol`, { waitUntil: 'commit' });
   const timeline = page.getByTestId('timeline-tab');
   const summary = timeline.getByTestId('decision-summary');
@@ -438,6 +438,54 @@ test('shared decision record links from the card timeline in both themes', async
   await expect(page.getByRole('heading', { name: releaseDecision.question })).toBeVisible();
   await expect(page.getByText(releaseDecision.reasons!)).toBeVisible();
   await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
-  await captureDecisionSurface(page.locator('app-decision-record-view'), testInfo, 'read-only-record.png');
+  const detail = page.locator('app-decision-record-view');
+  const sourceTable = detail.getByRole('table', { name: 'Sources and influence' });
+  await expect(sourceTable.getByRole('row')).toHaveCount(4);
+  await expect(sourceTable).toContainText('Decisive');
+  await expect(sourceTable).toContainText('Cited');
+  await expect(sourceTable.getByText('Read', { exact: true })).toHaveCount(2);
+  await expect(detail.getByRole('heading', { name: 'Making' })).toBeVisible();
+  await expect(detail.getByRole('heading', { name: 'Waiting' })).toBeVisible();
+  await expect(detail.getByRole('heading', { name: 'Consequences' })).toBeVisible();
+  await expect(detail.getByRole('link', { name: 'review-round-2' })).toBeVisible();
+  await expect(detail.getByRole('heading', { name: 'Afterwards' })).toBeVisible();
+  await expect(detail.getByRole('link', { name: 'The frontend release checklist' })).toHaveAttribute('href', '#/magazine/installation/release-decision');
+  await expect(detail.getByLabel('New outcome')).toBeVisible();
+
+  for (const [size, width] of [['desktop', 1440], ['phone', 390]] as const) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      expect(await detail.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      const captureFrom = async (heading: string, suffix: string) => {
+        await detail.getByRole('heading', { name: heading, exact: true })
+          .evaluate(element => element.scrollIntoView({ block: 'start' }));
+        await captureDecisionSurface(page, testInfo, `detail-${size}-${theme}${suffix}.png`);
+      };
+      await detail.locator('header').evaluate(element => element.scrollIntoView({ block: 'start' }));
+      await captureDecisionSurface(page, testInfo, `detail-${size}-${theme}.png`);
+      if (width === 390) await captureFrom('Sources and influence', '-sources');
+      await captureFrom('Cost', '-cost');
+      if (width === 390) await captureFrom('Afterwards', '-afterwards');
+    }
+  }
+
+  const reason = 'Include manual screen-reader testing in the release checklist.';
+  await page.route(`**/api/decision-records/${releaseDecision.id}/override`, async route => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().postDataJSON()).toEqual({ expectedSteps: 2, choice: 'accepted', reason });
+    return route.fulfill({ json: {
+      ...detailedDecision, status: 'overridden', choice: 'accepted', reasons: reason,
+      timeline: [...detailedDecision.timeline, { atUtc: '2026-12-10T11:00:00Z',
+        kind: 'owner-override', status: 'overridden', choice: 'accepted', reasons: reason, deciders: [] }],
+    } });
+  });
+  await detail.getByLabel('New outcome').selectOption('accepted');
+  await detail.getByLabel('Reason').fill(reason);
+  await detail.getByRole('button', { name: 'Save override' }).click();
+  await expect(detail.getByText('Override saved.')).toBeVisible();
+  await expect(detail.getByText('Overridden', { exact: true })).toBeVisible();
+  await expect(detail.getByRole('region', { name: 'Decision flow' })).toContainText('Keep the existing checklist');
+  await expect(detail.getByRole('region', { name: 'Decision flow' })).toContainText(reason);
   expect(errors).toEqual([]);
 });

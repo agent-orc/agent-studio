@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -10,6 +11,8 @@ namespace AgentStudio.Tests;
 public sealed class WorkbenchCatalogueTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "workbench-tests-" + Guid.NewGuid().ToString("N"));
+    // A fixed clock keeps review-due checks independent of the day the suite runs.
+    private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 1, 0, 0, 0, TimeSpan.Zero));
     private readonly string _outside = Path.Combine(Path.GetTempPath(), "workbench-outside-" + Guid.NewGuid().ToString("N"));
 
     public WorkbenchCatalogueTests() => Directory.CreateDirectory(_root);
@@ -965,7 +968,7 @@ public sealed class WorkbenchCatalogueTests : IDisposable
             pushQueue: pushQueue,
             logger: NullLogger<ManagedRepositoryMutationService>.Instance);
         return (
-            new WorkbenchCatalogueService(scanner, registry, git, repositoryMutations: mutations),
+            new WorkbenchCatalogueService(scanner, registry, git, repositoryMutations: mutations, clock: _clock),
             registry);
     }
 

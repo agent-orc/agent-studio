@@ -6,7 +6,8 @@ using Microsoft.Data.Sqlite;
 namespace AgentStudio.DecisionRecords;
 
 /// <summary>Installation-owned decision identities and immutable timeline entries.</summary>
-public sealed class StudioDecisionStore(IConfiguration configuration, ProjectRegistry projects)
+public sealed partial class StudioDecisionStore(IConfiguration configuration, ProjectRegistry projects,
+    StudioVersionCapture? capture = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly string? _path = string.IsNullOrWhiteSpace(configuration["TaskRepository"]) ? null
@@ -18,9 +19,11 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
         StudioDecisionPlaces places, StudioDecisionStep step, Func<string, bool>? link = null,
         IReadOnlyList<StudioDecisionVersion>? versions = null, string? operation = null)
     {
+        var owner = OwnerVersions(step, project);
+        using var writing = Writing();
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
-        var id = Write(connection, transaction, new(source, project, question, options, places, step, operation), versions)!;
+        var id = Write(connection, transaction, new(source, project, question, options, places, step, operation), versions, owner)!;
         if (link is not null && !link(id)) return null;
         transaction.Commit();
         return id;
@@ -29,9 +32,11 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
     internal bool WriteAll(IReadOnlyList<StudioDecisionWrite> writes, Func<bool> link)
     {
         if (writes.Count == 0) return link();
+        var owners = writes.Select(write => OwnerVersions(write.Step, write.Project)).ToArray();
+        using var writing = Writing();
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
-        foreach (var write in writes) Write(connection, transaction, write);
+        for (var index = 0; index < writes.Count; index++) Write(connection, transaction, writes[index], owner: owners[index]);
         if (!link()) return false;
         transaction.Commit();
         return true;
@@ -52,7 +57,7 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
     }
 
     private string? Write(SqliteConnection connection, SqliteTransaction transaction, StudioDecisionWrite write,
-        IReadOnlyList<StudioDecisionVersion>? versions = null)
+        IReadOnlyList<StudioDecisionVersion>? versions = null, IReadOnlyList<StudioDecisionVersion>? owner = null)
     {
         var (source, project, question, options, places, step, operation, existingOnly) = write;
         var id = FindId(connection, transaction, source);
@@ -72,18 +77,21 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
                 ("$project", registered?.Id ?? project), ("$question", question),
                 ("$options", Serialize(options)), ("$places", Serialize(places)), ("$versions", Serialize(versions ?? [])));
             insert.ExecuteNonQuery();
-            AddStep(connection, transaction, id, operation ?? "created", step);
+            AddStep(connection, transaction, id, operation ?? "created", step, owner);
+            Claim(connection, transaction, id, step);
         }
         else if (operation is not null)
         {
-            AddStep(connection, transaction, id, operation, step);
+            AddStep(connection, transaction, id, operation, step, owner);
         }
         return id;
     }
 
     internal bool Append(string id, string operation, StudioDecisionStep step, Func<string, bool>? link = null,
-        string? linkedCard = null, IReadOnlyList<string>? teamMembers = null)
+        string? linkedCard = null, IReadOnlyList<string>? teamMembers = null, BriefHoldReview? hold = null)
     {
+        var owner = capture is null ? [] : OwnerVersions(step, StoredProject(id));
+        using var writing = Writing();
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
         if (linkedCard is not null)
@@ -104,7 +112,8 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
                 """, ("$id", id), ("$member", member));
             place.ExecuteNonQuery();
         }
-        AddStep(connection, transaction, id, operation, step);
+        AddStep(connection, transaction, id, operation, step, owner);
+        if (hold is not null) QueueBriefHold(connection, transaction, id, hold);
         if (link is not null && !link(id)) return false;
         transaction.Commit();
         return true;
@@ -112,6 +121,8 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
 
     internal void ResolveOpen(string id, StudioDecisionStep step)
     {
+        var owner = capture is null ? [] : OwnerVersions(step, StoredProject(id));
+        using var writing = Writing();
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
         using var open = Command(connection, transaction, """
@@ -120,7 +131,7 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
             ) WHERE json_extract(body, '$.status') = 'open'
             """, ("$id", id));
         if (open.ExecuteScalar() is long sequence)
-            AddStep(connection, transaction, id, "resolve:" + sequence.ToString(CultureInfo.InvariantCulture), step);
+            AddStep(connection, transaction, id, "resolve:" + sequence.ToString(CultureInfo.InvariantCulture), step, owner);
         transaction.Commit();
     }
 
@@ -143,15 +154,17 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
                     WHERE json_extract(value, '$.path') = $key
                     AND ($entry IS NULL OR json_extract(value, '$.entryId') = $entry))
                 """, key, entryId: entryId, project: ProjectKey(project));
-        var path = kind switch
+        return kind switch
         {
-            "card" => "$.cardKeys",
-            "team-member" => "$.teamMemberIds",
-            "document" => "$.documentPaths",
+            "card" => ReadWhere("EXISTS (SELECT 1 FROM json_each(d.places, '$.cardKeys') WHERE value = $key COLLATE NOCASE)", key),
+            "document" => ReadWhere("EXISTS (SELECT 1 FROM json_each(d.places, '$.documentPaths') WHERE value = $key)", key),
+            "team-member" => ReadWhere("""
+                EXISTS (SELECT 1 FROM json_each(d.places, '$.teamMemberIds') WHERE value = $key)
+                OR EXISTS (SELECT 1 FROM decision_lessons l
+                    JOIN decision_steps s ON s.sequence = l.sequence WHERE s.id = d.id AND l.member = $key)
+                """, key),
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };
-        return ReadWhere("EXISTS (SELECT 1 FROM json_each(d.places, $path) WHERE value = $key"
-            + (kind == "card" ? " COLLATE NOCASE)" : ")"), key, path);
     }
 
     internal IReadOnlyList<StudioDecisionRecord> ListCiting(string kind, string key, string? project) =>
@@ -160,7 +173,7 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
                 AND c.kind = $kind AND c.source = $key AND c.project = $project)
             """, key, project: ProjectKey(project) ?? "", sourceKind: kind);
 
-    private IReadOnlyList<StudioDecisionRecord> ReadWhere(string filter, string key, string? path = null,
+    private IReadOnlyList<StudioDecisionRecord> ReadWhere(string filter, string key,
         string? entryId = null, string? project = null, string? sourceKind = null)
     {
         if (_path is null || !File.Exists(_path)) return [];
@@ -172,7 +185,6 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
             FROM decisions d WHERE {filter}
             ORDER BY (SELECT MAX(sequence) FROM decision_steps WHERE id = d.id) DESC
             """, ("$key", key));
-        if (path is not null) command.Parameters.AddWithValue("$path", path);
         if (filter.Contains("$entry", StringComparison.Ordinal))
         {
             command.Parameters.AddWithValue("$entry", (object?)entryId ?? DBNull.Value);
@@ -216,9 +228,26 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
                     sequence INTEGER PRIMARY KEY, id TEXT NOT NULL REFERENCES decisions(id),
                     operation TEXT NOT NULL, body TEXT NOT NULL, UNIQUE(id, operation)
                 );
+                CREATE TABLE IF NOT EXISTS brief_hold_reviews (
+                    id TEXT PRIMARY KEY REFERENCES decisions(id), body TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS decision_lessons (
+                    member TEXT NOT NULL, sequence INTEGER NOT NULL REFERENCES decision_steps(sequence),
+                    PRIMARY KEY(member, sequence)
+                ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS decision_citations (
                     kind TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
                     id TEXT NOT NULL REFERENCES decisions(id), PRIMARY KEY(kind, project, source, id)
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS team_change_intents (
+                    source TEXT PRIMARY KEY, body TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS team_changes_seen (
+                    id TEXT PRIMARY KEY REFERENCES decisions(id)
+                );
+                CREATE TABLE IF NOT EXISTS change_claims (
+                    kind TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL,
+                    decision TEXT NOT NULL REFERENCES decisions(id), PRIMARY KEY(kind, id, version, decision)
                 ) WITHOUT ROWID;
                 """);
             schema.ExecuteNonQuery();
@@ -232,13 +261,14 @@ public sealed class StudioDecisionStore(IConfiguration configuration, ProjectReg
     }
 
     private void AddStep(SqliteConnection connection, SqliteTransaction transaction, string id,
-        string operation, StudioDecisionStep step)
+        string operation, StudioDecisionStep step, IReadOnlyList<StudioDecisionVersion>? owner = null)
     {
         using var command = Command(connection, transaction, """
             INSERT INTO decision_steps (id, operation, body) VALUES ($id, $operation, $body)
             ON CONFLICT(id, operation) DO NOTHING
             """, ("$id", id), ("$operation", operation), ("$body", Serialize(step)));
         if (command.ExecuteNonQuery() == 0) return;
+        MergeStepVersions(connection, transaction, id, step, owner ?? []);
         foreach (var decider in step.Deciders)
         {
             var references = (decider.Citations ?? []).Where(citation => !citation.MissingFromReadList)

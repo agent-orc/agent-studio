@@ -31,13 +31,18 @@ internal static class TeamDefinitionEditorEndpoints
         group.MapPost("/check", (HttpContext context, JsonElement draft, TeamDefinitionEditor editor) =>
             Execute(context, scope, (team, _) => Results.Ok(editor.Check(team, TeamDefinition.Parse(draft.GetRawText())))));
         group.MapPost("/publish", (HttpContext context, JsonElement request, TeamDefinitionEditor editor) =>
-            Execute(context, scope, (team, owner) =>
+            ExecuteTeam(context, scope, (team, actor) =>
             {
                 var draft = request.Deserialize<TeamEditorDraft>(TeamDefinition.Json)
                     ?? throw new JsonException("A draft is required.");
-                var result = editor.Publish(team, draft, owner.User);
+                var result = editor.Publish(team, draft, actor);
                 return Publication(result);
-            }));
+            })).WithMetadata(new TeamDelegation(TeamAuthority.Edit));
+        group.MapPost("/members/{memberId}/retire", (string memberId, TeamMemberChangeRequest? request,
+            HttpContext context, TeamRetirements retirements) =>
+            ExecuteTeam(context, scope, (team, actor) =>
+                Results.Ok(retirements.Retire(team, memberId, request ?? new(), actor))))
+            .WithMetadata(new TeamDelegation(TeamAuthority.Edit));
         group.MapPost("/templates/save", (HttpContext context, JsonElement request, TeamTemplateCatalog catalog) =>
             Execute(context, scope, (team, owner) => Results.Ok(catalog.Save(team, Read<TeamTemplateSave>(request), owner.User))));
         group.MapPost("/templates/load", (HttpContext context, JsonElement request, TeamTemplateCatalog catalog) =>
@@ -47,7 +52,47 @@ internal static class TeamDefinitionEditorEndpoints
         group.MapPost("/templates/publish", (HttpContext context, JsonElement request, TeamTemplateCatalog catalog) =>
             Execute(context, scope, (team, owner) => Publication(catalog.Publish(team, Read<TeamTemplateDraft>(request), owner))));
 
+        var hiring = group.MapGroup("/hiring");
+        hiring.MapPost("/brief", (HttpContext context, PeoplePartner partner) =>
+            Execute(context, scope, (team, owner) => Results.Ok(partner.Brief(team, owner.User))));
+        hiring.MapPost("/shortlist", (HttpContext context, HiringAnswers answers, PeoplePartner partner) =>
+            Execute(context, scope, (team, owner) => Results.Ok(partner.Shortlist(team, answers, owner.User))));
+        hiring.MapPost("/trial/quote", (HttpContext context, HiringSelection selection, TeamHiring service, HiringTrials trials) =>
+            Execute(context, scope, (team, _) =>
+            {
+                var (list, candidate) = service.Select(team, selection);
+                return Results.Ok(trials.Quote(list, candidate));
+            }));
+        hiring.MapPost("/trial", async (HttpContext context, HiringTrialConfirmation request, TeamHiring service, HiringTrials trials) =>
+        {
+            Task<HiringTrial>? run = null;
+            var refused = Execute(context, scope, (team, _) =>
+            {
+                var (list, candidate) = service.Select(team, new(request.Id, request.Candidate));
+                // RunAsync captures synchronous operation failures in its task. The result is handled below.
+                run = trials.RunAsync(team, list, candidate, request.EstimatedUsd);
+                return Results.Empty;
+            });
+            if (run is null) return refused;
+            try { return Results.Ok(await run); }
+            catch (SecurityOperationException error)
+            {
+                return AccessSecurityEndpoints.Execute(() => throw error);
+            }
+        });
+        hiring.MapPost("/hire", (HttpContext context, HiringSelection selection, TeamHiring service) =>
+            ExecuteTeam(context, scope, (team, actor) =>
+            {
+                var outcome = service.Hire(team, selection, actor);
+                return outcome is HiringPendingApproval pending
+                    ? Results.Accepted($"/api/decision-records/{pending.DecisionId}", pending)
+                    : Results.Ok(outcome);
+            })).WithMetadata(new TeamDelegation(TeamAuthority.Hire));
+        hiring.MapPost("/review", (HttpContext context, HiringReview review, TeamHiring service) =>
+            Execute(context, scope, (team, owner) => Results.Ok(service.Review(team, review, owner))));
     }
+
+    internal sealed record HiringTrialConfirmation(string Id, string Candidate, decimal EstimatedUsd);
 
     internal static T Read<T>(JsonElement request) where T : class =>
         request.Deserialize<T>(TeamDefinition.Json) ?? throw new JsonException("A request is required.");
@@ -56,14 +101,33 @@ internal static class TeamDefinitionEditorEndpoints
         result.Issues.Any(TeamDefinitionValidator.IsError) ? Results.UnprocessableEntity(result) : Results.Ok(result);
 
     internal static IResult Execute(HttpContext context, Func<HttpContext, IServiceProvider, TeamScope?> resolve,
-        Func<TeamScope, HumanPrincipal, IResult> action) => AccessSecurityEndpoints.Execute(() =>
+        Func<TeamScope, HumanPrincipal, IResult> action) =>
+        ExecuteTeam(context, resolve, (team, actor) => action(team, actor.Human!), ownerOnly: true);
+
+    private static IResult ExecuteTeam(HttpContext context, Func<HttpContext, IServiceProvider, TeamScope?> resolve,
+        Func<TeamScope, TeamActor, IResult> action, bool ownerOnly = false) => AccessSecurityEndpoints.Execute(() =>
     {
         var services = context.RequestServices;
         var security = services.GetRequiredService<AccessSecurityStore>();
-        var owner = AccessSecurityEndpoints.RequireHuman(context, security);
-        security.RequireTeamMemberOwner(owner);
+        TeamActor actor;
+        if (!ownerOnly && context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is ServiceAccountPrincipal
+            { Origin: ServiceAccountOrigins.TeamMember, OccurrenceId: not null, CreatedBy: { } sponsor, TeamMemberId: { } member } account)
+        {
+            if (resolve(context, services) is not { } target || target.WorkspaceId != account.TeamMemberWorkspaceId)
+                return Results.NotFound(new { error = "team-scope-not-found" });
+            security.RequireTeamMemberOwner(sponsor);
+            var instance = services.GetRequiredService<TeamMemberActivationStore>().FindByRecordKey(target.WorkspaceId, member);
+            if (instance?.InstanceId is not { } id) return Results.StatusCode(403);
+            actor = new(sponsor, account.AccountName, id);
+        }
+        else
+        {
+            var owner = AccessSecurityEndpoints.RequireHuman(context, security);
+            security.RequireTeamMemberOwner(owner);
+            actor = TeamActor.Owner(owner);
+        }
         if (resolve(context, services) is not { } scope) return Results.NotFound(new { error = "team-scope-not-found" });
-        try { return action(scope, owner); }
+        try { return action(scope, actor); }
         catch (JsonException)
         {
             return Results.BadRequest(new { error = "invalid-team-draft", message = "The team draft has an invalid JSON shape." });

@@ -99,6 +99,7 @@ public sealed partial class TeamMemberActivationStore
         lock (_gate)
         {
             var current = RequireInstance(workspaceId, instanceId);
+            RequireNormalLifecycle(current);
             if (CardStewardRole.Is(current) && current.State is TeamMemberStates.Shadow or TeamMemberStates.Active
                 && request is { Attributes: null, Allowance: null, Scope: null })
             {

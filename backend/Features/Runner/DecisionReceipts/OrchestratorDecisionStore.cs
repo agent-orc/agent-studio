@@ -59,7 +59,28 @@ public sealed class OrchestratorDecisionStore
             if (_inputs.TryGetValue(occurrenceId, out var existing)) return existing;
             Save("inputs", occurrenceId, input);
             _inputs.Add(occurrenceId, input);
-            return input;
+        }
+        StartRunVersions(input);
+        return input;
+    }
+
+    /// <summary>
+    /// AGT-4975: an engine decision call starts when its grounds freeze. Its version set holds
+    /// the team, model route and platform known then; the receipt adds the call it made.
+    /// </summary>
+    private void StartRunVersions(DecisionShadowInputV1 input)
+    {
+        if (_decisions?.Capture is not { } capture) return;
+        var route = input.Grounds.ModelRoute;
+        var at = _time.GetUtcNow().UtcDateTime;
+        try
+        {
+            _decisions.StartRun(StudioRunIds.Engine(input.Grounds.OccurrenceId), capture.Run(input.Grounds.Scope.ProjectId,
+                null, route.Cli, route.Model, route.ThinkingLevel, at), at);
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
+        {
+            AgentStudio.Shared.SilentCatch.Warn(ex, "Engine decision run versions could not be stored.");
         }
     }
 
@@ -82,8 +103,9 @@ public sealed class OrchestratorDecisionStore
             input = input with { AdmittedAt = now };
             Save("inputs", occurrenceId, input);
             _inputs.Add(occurrenceId, input);
-            return new(input, null);
         }
+        StartRunVersions(input);
+        return new(input, null);
     }
 
     public DecisionShadowInputV1? GetInputs(string occurrenceId)
@@ -394,7 +416,13 @@ public sealed class OrchestratorDecisionStore
                 StudioDecisionSource.Capture("decision", prior.ReceiptId, prior))).ToArray();
         var citations = receipt.Citations ?? receipt.Grounds.Facts.Where(fact => receipt.CitedFacts.Contains(fact.Id))
             .Select(fact => new DecisionCitationV1(fact.Id, DecisionCitationV1.Cited, fact.Value)).ToArray();
-        step = step with { Deciders = [step.Deciders[0].WithSources(sources, citations)] };
+        var run = StudioRunIds.Engine(receipt.OccurrenceId);
+        _decisions.AddRunVersions(run, StudioVersionIdentity.Union(
+            receipt.PromptVersion is { Length: > 0 } prompt ? [StudioVersionIdentity.Prompt("orchestrator-decision", prompt)] : null,
+            receipt.Call.Model is { Length: > 0 } model
+                ? [StudioVersionIdentity.Model(receipt.Call.Provider, model, receipt.Call.ThinkingLevel)] : null));
+        step = step with { Deciders = [step.Deciders[0].WithSources(sources, citations).WithRun(run) with
+        { Model = receipt.Call.Model, ThinkingLevel = receipt.Call.ThinkingLevel }] };
         var options = receipt.Offered.DistinctBy(option => option.Action)
             .Select(option => new StudioDecisionOption(option.Action, option.Action, option.Target)).ToArray();
         _decisions.Create(StudioDecisionWriter.Source("orchestrator-receipt", receipt.OccurrenceId),

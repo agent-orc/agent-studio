@@ -62,7 +62,8 @@ public static class RunnerEndpoints
                 AgentStudio.Watcher.WatcherActivityProjector? watcherActivity,
                 AgentStudio.Pipeline.PipelineHealthService health,
                 AgentStudio.Magazine.MagazineStore magazine,
-                AgentStudio.Registry.WorkspaceRegistry workspaces) =>
+                AgentStudio.Registry.WorkspaceRegistry workspaces,
+                AgentStudio.DecisionRecords.StudioDecisionStore decisions, AccessSecurityStore security) =>
             {
                 var perProject = scanner.GetWatchPaths()
                     .Where(project => context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
@@ -181,7 +182,17 @@ public static class RunnerEndpoints
                 // and the row cap applies after that check.
                 var magazineEntries = AgentStudio.Magazine.MagazineOwnerAttentionFeed.Read(
                     context, magazine, projects, workspaces);
-                return Results.Ok(new { entries, ownerEntries, magazineEntries });
+                var teamEntries = AgentStudio.DecisionRecords.StudioDecisionContext.Owner(context, security) is null
+                    ? [] : decisions.TeamDecisions()
+                        .Where(record => AgentStudio.DecisionRecords.StudioDecisionEndpoints.IsTopChange(record)
+                            && AgentStudio.DecisionRecords.StudioDecisionEndpoints.CanReadProject(context, record.Project, projects))
+                        .Select(record => new
+                        {
+                            project = record.Project is { } id ? projects.FindById(id)?.DisplayName : null,
+                            ts = record.Timeline[0].AtUtc, kind = "decision", topic = "Team change",
+                            summary = record.Question, reasoning = record.Timeline[0].Reasons, decisionId = record.Id,
+                        }).Take(FeedLimit).ToArray();
+                return Results.Ok(new { entries, ownerEntries, magazineEntries, teamEntries });
             });
 
         runnerGroup.MapPut("/{projectName}/mode", (string projectName, SetRunnerModeRequest req, TaskRunnerService runner, TaskScannerService scanner) =>

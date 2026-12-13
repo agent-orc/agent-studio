@@ -67,9 +67,16 @@ public sealed class StudioDecisionStoreTests : IDisposable
         var endpoints = factory.Services.GetServices<EndpointDataSource>().SelectMany(source => source.Endpoints)
             .OfType<RouteEndpoint>().Where(route =>
                 route.RoutePattern.RawText?.StartsWith("/api/decision-records", StringComparison.Ordinal) == true).ToArray();
-        Assert.Equal(4, endpoints.Length);
-        Assert.All(endpoints, endpoint => Assert.Equal(IamPermissions.ProjectRead,
+        // AGT-4976 added GET /changes, the decision log filter "Changes".
+        Assert.Equal(11, endpoints.Length);
+        Assert.All(endpoints, endpoint => Assert.Equal(
+            endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Contains("POST")
+                ? IamPermissions.WorkspaceAdminister : IamPermissions.ProjectRead,
             endpoint.Metadata.GetMetadata<RequiredPermissionMetadata>()?.Permission));
+        using var refused = await client.PostAsJsonAsync($"/api/decision-records/{id}/override",
+            new DecisionOverrideRequest(1, "other", "A request without an Owner session."));
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        Assert.Single(store.Read(id!)!.Timeline);
     }
 
     [Fact]

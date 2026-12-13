@@ -23,6 +23,7 @@ export interface JournalDecision {
 }
 
 export interface DecisionJournalEntry {
+  decisionId?: string | null;
   cursor: number;
   actor: string;
   timeUtc: string;

@@ -27,7 +27,7 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Null(initial.Version);
         Assert.Equal(scope, initial.Scope);
         Assert.Empty(initial.Definition.Members);
-        Assert.Contains(initial.Operations, operation => operation.Id == "team.hire" && operation.OwnerOnly);
+        Assert.Contains(initial.Operations, operation => operation.Id == "team.hire" && !operation.OwnerOnly);
 
         var valid = new TeamDefinition(1, [cost.InstanceId!, lead.InstanceId!],
             [new(TeamRelation.ReportsTo, cost.InstanceId!, lead.InstanceId!)],

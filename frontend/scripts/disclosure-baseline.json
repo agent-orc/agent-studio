@@ -10,6 +10,8 @@
   ],
   "enforced": [
     "src/app/features/team-member-team/departments-view/departments-view.html",
+    "src/app/features/decision-records/decision-versions/decision-versions.component.html",
+    "src/app/features/team-member-team/agent-role-catalogue/agent-role-catalogue.html",
     "src/app/features/project-cycle-time/components/cycle-time-task-run-time/cycle-time-task-run-time.component.html",
     "src/app/features/project-cycle-time/components/run-time-cards/run-time-cards.component.html",
     "src/app/features/operator-attention/decision-desk/decision-desk.html",

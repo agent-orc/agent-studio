@@ -471,6 +471,15 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
             100, 25, CodexCliRelease.Gpt62Sol);
         var occurrences = services.GetRequiredService<TeamMemberOccurrenceService>();
         Assert.Equal((true, null), await occurrences.CompleteAsync(completion, _clock.GetUtcNow().UtcDateTime, default));
+        var profile = await ReadOk(owner.GetAsync(
+            $"/api/workspaces/{workspace}/team-members/instances/{cost.InstanceId}/profile"));
+        Assert.Equal(1, profile.GetProperty("runs").GetInt32());
+        Assert.Equal(0, profile.GetProperty("decisions").GetProperty("count").GetInt32());
+        var context = profile.GetProperty("lastContext");
+        Assert.Contains(context.GetProperty("sources").EnumerateArray(), source =>
+            source.GetProperty("ref").GetString()!.StartsWith("quota:", StringComparison.Ordinal) &&
+            source.GetProperty("tokenCount").GetInt64() > 0);
+        Assert.Equal("low", profile.GetProperty("models")[0].GetProperty("thinkingLevel").GetString());
         var second = await ReadOk(OfferSlot(secondRunner, alternateId, alternateInstance));
         Assert.Equal(manual.Key, second.GetProperty("key").GetString());
         Assert.Equal(TaskStates.Ready, scanner.FindJob("alpha-card", project.StorageLocation)!.State);
@@ -2083,7 +2092,7 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
     private WebApplicationFactory<Program> BuildFactory(string creationSource = "human",
         Func<HttpMessageHandler>? taskServer = null, Func<HttpMessageHandler>? hostInventory = null,
         string? maintenanceProject = null, bool bootstrapOwner = true, Action<IServiceCollection>? configureServices = null,
-        string? studioDataRemote = null)
+        string? studioDataRemote = null, string? hiringTrialEndpoint = null)
     {
         Directory.CreateDirectory(_workspace);
         var projectPath = Path.Combine(_workspace, "projects", "alpha");
@@ -2104,6 +2113,7 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
             {
                 ["TaskRepository"] = _workspace,
                 ["StudioData:Remote"] = studioDataRemote,
+                ["Hiring:LocalTrialEndpoint"] = hiringTrialEndpoint,
                 ["WorkspaceArtifacts:PushOutboxPath"] = Path.Combine(_workspace + "-state", "push-outbox"),
                 ["InstallationTeamMembers:MaintenanceProject"] = maintenanceProject,
                 ["InstallationTeamMembers:ModelCallLedgerUrl"] = taskServer is null ? null : "https://task-server.test",

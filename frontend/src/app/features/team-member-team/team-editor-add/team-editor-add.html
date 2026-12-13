@@ -1,41 +1,236 @@
-<section aria-label="Add team member" class="add-member">
-  <h2>Add team member</h2>
-  @if (choices().length) {
-    <label>Agent role
-      <select [ngModel]="roleId()" (ngModelChange)="chooseRole($event)" [disabled]="busy()">
-        <option value="">Choose an agent role</option>
-        @for (option of choices(); track option.id) {
-          <option [value]="option.id">{{ option.title }} · {{ option.revision }}</option>
-        }
-      </select>
-    </label>
-    @if (candidates().length) {
-      <label>Existing team member
-        <select [ngModel]="memberId()" (ngModelChange)="memberId.set($event)" [disabled]="busy()">
-          <option value="">Choose a team member</option>
-          @for (member of candidates(); track member.id) {
-            <option [value]="member.id">{{ member.name }} · {{ member.handle }}</option>
-          }
-        </select>
-      </label>
-    }
-    @if (canCreate() && !memberId()) {
-      <p>Activating a new team member creates an instance in this scope and adds it to the draft.</p>
-    }
-  } @else {
-    <p>There are no available team members or agent roles for this scope.</p>
-  }
+<section aria-label="People partner hiring" class="hiring" data-testid="hiring">
+  <header class="hiring-header">
+    <div>
+      <p class="studio-label">People partner</p>
+      <h2>{{ probation() ? 'Shadow review' : shortlist() ? 'Compare candidates' : 'Add team member' }}</h2>
+    </div>
+    <button type="button" class="btn btn--ghost" [disabled]="busy()" (click)="closed.emit()">Return to team</button>
+  </header>
+
   @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+  @if (approval(); as pending) {
+    <p role="status">Waiting for Owner approval. <a [href]="'#/decisions/' + pending.decisionId">Open hiring decision</a></p>
+  }
   @if (verification()) {
-    <app-owner-step-up [disabled]="busy()" acceptedText="Verification completed. Activate the team member to continue."
+    <app-owner-step-up [disabled]="busy()" acceptedText="Verification completed. Confirm your choice to continue."
       (verified)="error.set('')" />
   }
-  <div class="actions">
-    @if (memberId()) {
-      <button type="button" class="btn btn--primary" [disabled]="busy()" (click)="addExisting()">Add to draft</button>
-    } @else if (canCreate()) {
-      <button type="button" class="btn btn--primary" [appPendingButton]="busy()" [disabled]="busy()" (click)="create()">Activate and add</button>
+
+  @if (probation(); as reviewData) {
+    <section class="review">
+      <h3>{{ reviewData.name }}</h3>
+      @if (report(); as regularReport) {
+        <app-team-member-report-content [report]="regularReport" />
+        @if (adjusting()) {
+          <form class="adjust-form" (ngSubmit)="review('adjust')">
+            <ng-container [ngTemplateOutlet]="terms" />
+            <ng-container [ngTemplateOutlet]="reporting" />
+            <button type="submit" class="btn btn--primary" [disabled]="busy()">Restart Shadow</button>
+          </form>
+        } @else {
+          <div class="actions">
+            <button type="button" class="btn btn--primary" [disabled]="busy()" (click)="review('keep')">Keep</button>
+            <button type="button" class="btn" [disabled]="busy()" (click)="adjusting.set(true)">Adjust</button>
+            <button type="button" class="btn btn--danger" [disabled]="busy()" (click)="review('retire')">Retire</button>
+          </div>
+        }
+      } @else if (!error()) {
+        <p role="status">Loading the regular report…</p>
+      }
+    </section>
+  } @else if (shortlist(); as list) {
+    <p class="shortlist-context">{{ list.answers.focus }} <span>Budget {{ list.answers.weeklyBudgetUsd | currency:'USD' }} per week</span></p>
+    <div class="candidates" role="group" aria-label="Choose a candidate">
+      @for (candidate of list.candidates; track candidate.id) {
+        <label class="candidate">
+          <span class="candidate-option">
+            <input type="radio" name="candidate" [checked]="selected()?.id === candidate.id" [disabled]="busy()" (change)="choose(candidate)">
+            <span class="candidate-tier">{{ candidate.id }}</span>
+          </span>
+          <strong class="name">{{ candidate.name }}</strong>
+          <span>{{ candidate.role }}</span>
+          <dl>
+            <dt>Model</dt><dd>{{ candidate.model }} · {{ candidate.level }}</dd>
+            <dt>Rhythm</dt><dd>{{ candidate.rhythmDays === 1 ? 'Daily' : 'Every ' + candidate.rhythmDays + ' days' }}</dd>
+            <dt>Autonomy</dt><dd>{{ candidate.autonomy === 'A0' ? 'Observe' : 'Propose' }}</dd>
+            <dt>Thoroughness</dt><dd>{{ candidate.thoroughness }}/5</dd>
+            <dt>Speed</dt><dd>{{ candidate.speed }} runs per week</dd>
+            <dt>Estimated cost</dt><dd>{{ candidate.weeklyUsd | currency:'USD':'symbol':'1.2-4' }} per week</dd>
+          </dl>
+          <small>{{ candidate.costBasis }}</small>
+          <span class="cover-note">{{ candidate.coverNote }}</span>
+        </label>
+      }
+    </div>
+    @if (selected(); as candidate) {
+      @if (trial(); as sample) {
+        <section class="trial" aria-label="Trial task">
+          <h3>{{ candidate.name }}’s trial task</h3>
+          <p>Estimated cost {{ sample.estimatedUsd | currency:'USD':'symbol':'1.2-4' }} for one sample report.</p>
+          @if (sample.state === 'quoted') {
+            <button type="button" class="btn" [appPendingButton]="busy()" [disabled]="busy()" (click)="runTrial(sample.estimatedUsd)">Run trial task</button>
+          } @else if (sample.state === 'completed') {
+            <p>Sample report · {{ sample.actualUsd | currency:'USD':'symbol':'1.2-6' }} estimated from measured usage</p>
+            <p class="sample">{{ sample.report }}</p>
+          } @else if (sample.state === 'running') {
+            <button type="button" class="btn" [disabled]="busy()" (click)="quote()">Check trial result</button>
+          } @else {
+            <p role="status">The trial ended without a sample report.</p>
+          }
+        </section>
+      }
+      @if (candidate.weeklyUsd > list.answers.weeklyBudgetUsd) {
+        <p role="status">This candidate exceeds the weekly budget. Change the budget or choose another candidate.</p>
+      }
+      <div class="actions">
+        <button type="button" class="btn btn--primary" [appPendingButton]="busy()"
+          [disabled]="busy() || candidate.weeklyUsd > list.answers.weeklyBudgetUsd" (click)="hire()">Hire {{ candidate.name }}</button>
+        @if (!trial() && candidate.trialUsd !== null) {
+          <button type="button" class="btn" [disabled]="busy()" (click)="quote()">Review trial cost</button>
+        }
+        <button type="button" class="btn btn--ghost" [disabled]="busy()" (click)="backToQuestions()">Edit answers</button>
+      </div>
+    } @else {
+      <div class="actions"><button type="button" class="btn btn--ghost" (click)="backToQuestions()">Edit answers</button></div>
     }
-    <button type="button" class="btn btn--ghost" [disabled]="busy()" (click)="closed.emit()">Cancel</button>
-  </div>
+  } @else if (brief(); as data) {
+    @if (existingMode()) {
+      <div class="existing">
+        <label>Existing team member
+          <select [ngModel]="existingId()" (ngModelChange)="existingId.set($event)">
+            <option value="">Choose a team member</option>
+            @for (member of existing(); track member.id) {
+              <option [value]="member.id">{{ member.name }} · {{ member.handle }} · {{ member.role }}</option>
+            }
+          </select>
+        </label>
+        <div class="actions">
+          <button type="button" class="btn btn--primary" [disabled]="!existingId()" (click)="addExisting()">Add to draft</button>
+          <button type="button" class="btn btn--ghost" (click)="existingMode.set(false)">Back to hiring</button>
+        </div>
+      </div>
+    } @else {
+      @if (data.gap; as gap) {
+        <p class="coverage"><strong>Coverage gap</strong> {{ gap.summary }}</p>
+      }
+      @if (answers(); as draft) {
+        <form class="question-form" (ngSubmit)="buildShortlist()">
+          <div class="questions">
+            <fieldset>
+              <legend>1. What should get better?</legend>
+              <label>Charter focus
+                <input required maxlength="200" name="focus" [ngModel]="draft.focus" (ngModelChange)="patch({ focus: $event })">
+              </label>
+              <label>Agent role
+                <select required name="role" [ngModel]="draft.roleId" (ngModelChange)="patch({ roleId: $event })">
+                  @for (role of data.roles; track role.id) { <option [value]="role.id">{{ role.name }}</option> }
+                </select>
+              </label>
+            </fieldset>
+            <fieldset>
+              <legend>2. Where does it work?</legend>
+              <label>Place
+                <select required name="place" [ngModel]="draft.placeId" (ngModelChange)="patch({ placeId: $event })">
+                  @for (place of data.places; track place.id) { <option [value]="place.id">{{ place.name }}</option> }
+                </select>
+              </label>
+            </fieldset>
+            <ng-container [ngTemplateOutlet]="terms" />
+            <ng-container [ngTemplateOutlet]="reporting" />
+          </div>
+          <div class="actions">
+            <button type="submit" class="btn btn--primary" [appPendingButton]="busy()" [disabled]="busy()">Find candidates</button>
+            @if (existing().length) {
+              <button type="button" class="btn btn--ghost" [disabled]="busy()" (click)="existingMode.set(true)">Add an existing member</button>
+            }
+          </div>
+        </form>
+      } @else {
+        <p>No agent role has an open place on this team.</p>
+        @if (existing().length) {
+          <button type="button" class="btn" (click)="existingMode.set(true)">Add an existing member</button>
+        }
+      }
+      @if (data.pending.length) {
+        <section class="probations" aria-label="Pending onboarding">
+          <h3>Pending onboarding</h3>
+          @for (member of data.pending; track member.id) {
+            <button type="button" class="btn" [disabled]="busy()" (click)="resumeHire(member)">Resume onboarding for {{ member.name }}</button>
+          }
+        </section>
+      }
+      @if (data.probations.length) {
+        <section class="probations" aria-label="Shadow probation">
+          <h3>Shadow probation</h3>
+          @for (member of data.probations; track member.id) {
+            <div class="actions">
+              <strong>{{ member.name }}</strong>
+              @if (member.reportId) {
+                <button type="button" class="btn" (click)="showReview(member)">Review Shadow report</button>
+              } @else {
+                <span>Waiting for a regular report on or after {{ member.earliestReviewUtc | date:'mediumDate' }}</span>
+              }
+            </div>
+          }
+        </section>
+      }
+    }
+  } @else if (busy()) {
+    <p role="status">Reviewing the team’s coverage…</p>
+  }
 </section>
+
+<ng-template #terms>
+  @if (answers(); as draft) {
+    <fieldset>
+      <legend>3. How autonomous should it be?</legend>
+      <label>Autonomy
+        <select name="autonomy" [ngModel]="draft.autonomy" (ngModelChange)="patch({ autonomy: $event })">
+          <option value="A0">Observe and report</option>
+          <option value="A1">Propose changes for review</option>
+        </select>
+      </label>
+    </fieldset>
+    <fieldset>
+      <legend>4. How often should it look?</legend>
+      <label>Days between reports
+        <input type="number" required min="1" max="7" step="1" name="rhythm" [ngModel]="draft.rhythmDays" (ngModelChange)="patch({ rhythmDays: $event })">
+      </label>
+    </fieldset>
+    <fieldset>
+      <legend>5. How much may it cost per week?</legend>
+      <label>Weekly budget (USD)
+        <input type="number" required min="0.01" max="1000" step="0.01" name="budget" [ngModel]="draft.weeklyBudgetUsd"
+          (ngModelChange)="patch({ weeklyBudgetUsd: $event })">
+      </label>
+      @if (brief(); as data) {
+        <small>
+          @if (data.similarLowUsd !== null) {
+            Similar members spent {{ data.similarLowUsd | currency:'USD' }} to {{ data.similarHighUsd | currency:'USD' }} per week.
+          } @else { No priced weeks from similar members yet. }
+        </small>
+      }
+    </fieldset>
+  }
+</ng-template>
+
+
+<ng-template #reporting>
+  @if (brief(); as data) {
+    @if (answers(); as draft) {
+      <fieldset>
+        <legend>6. Who does it report to, and what must it never do?</legend>
+        <label>Reports to
+          <select required name="manager" [ngModel]="draft.reportsTo" (ngModelChange)="patch({ reportsTo: $event })">
+            @for (manager of data.managers; track manager.id) {
+              @if (manager.id !== probation()?.id) { <option [value]="manager.id">{{ manager.name }}</option> }
+            }
+          </select>
+        </label>
+        <label>Charter limits
+          <input required maxlength="500" name="limits" [ngModel]="draft.limits" (ngModelChange)="patch({ limits: $event })">
+        </label>
+      </fieldset>
+    }
+  }
+</ng-template>

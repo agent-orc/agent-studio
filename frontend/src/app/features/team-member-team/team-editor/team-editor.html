@@ -33,6 +33,10 @@
 
   @if (loaded()) {
     <section class="template-tools" aria-label="Team templates">
+      <label>Weekly team budget (USD)
+        <input type="number" min="0" step="any" [value]="definition()?.weeklyBudgetUsd ?? ''"
+          [disabled]="!!busy() || adding()" (change)="setWeeklyBudget($any($event.target).valueAsNumber)" />
+      </label>
       <div class="editor-actions">
         <button type="button" class="btn" [disabled]="!!busy() || adding() || !!connection()" (click)="showTemplates('save')">Save as template</button>
         <button type="button" class="btn" [appPendingButton]="busy() === 'templates'" [disabled]="!!busy() || adding() || !!connection()"
@@ -102,17 +106,19 @@
 
   @if (loaded(); as state) {
     @if (definition(); as draft) {
+      @if (hiringNotice()) { <p class="hiring-notice" role="status">{{ hiringNotice() }}</p> }
+      @if (adding()) {
+        <app-team-editor-add [scope]="state.scope" [members]="availableMembers()" [inTeam]="draft.members"
+          (closed)="adding.set(false)" (added)="add($event)" (hired)="hired($event)" (reviewed)="reviewed($event)" />
+      } @else {
       <div class="work-area">
         <app-team-editor-canvas [owner]="state.owner" [ids]="draft.members" [members]="members()" [relations]="draft.relations"
           [selected]="selectedId()" [issues]="memberIssues()" [rights]="restrictedRights()" [disabled]="!!busy() || adding()"
           (selectedChange)="selectFromStructure($event)" (connect)="startConnection($event)" />
         <div class="inspector" #inspector tabindex="-1" role="region" aria-label="Team member inspector">
-          @if (adding()) {
-            <app-team-editor-add [scope]="state.scope" [roles]="state.roles" [members]="availableMembers()" [inTeam]="draft.members"
-              (closed)="adding.set(false)" (added)="add($event)" />
-          } @else {
             <div class="inspector-actions">
-              <button type="button" class="btn" [disabled]="!!busy() || !!connection()" (click)="openAdd()">Add team member</button>
+              <button type="button" class="btn" [disabled]="!!busy() || !!connection() || dirty()" (click)="openAdd()">Add team member</button>
+              @if (dirty()) { <small>Publish or discard the draft to change membership.</small> }
             </div>
             @if (selected(); as member) {
               <app-team-editor-member [member]="member" [team]="draft.members" [workspaceMembers]="state.workspaceMembers"
@@ -121,9 +127,13 @@
                 (connectionChange)="connection.set($event)" (relationSave)="saveRelation($event)" (relationRemove)="removeRelation($event)"
                 (changeRight)="changeRight(member, $event.kind, $event.right)" (removeMember)="remove(member)" />
             }
-          }
         </div>
       </div>
+      }
     }
+  }
+  @if (loaded(); as state) {
+    <app-version-history class="team-versions" kind="team" [objectId]="teamId()" [refresh]="state.version"
+      heading="Team version history" />
   }
 </main>

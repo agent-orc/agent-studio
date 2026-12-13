@@ -46,8 +46,8 @@ public sealed partial class TeamMemberOccurrenceService
         if (result.Page is { } page)
         {
             var reference = request.Query.Source ?? "history:" + request.Query.Figure;
-            var source = StudioDecisionSource.Capture("history", reference, page);
-            if (!_scheduling.RecordHistorySource(request.WorkspaceId, receipt.Key, receipt.ClaimToken, source))
+            var source = StudioDecisionSource.CaptureContext("history", reference, page);
+            if (!_scheduling.RecordHistorySource(request.WorkspaceId, receipt.Key, receipt.ClaimToken, source, now))
                 return (null, "stale-team-member-lease");
         }
         return result;

@@ -55,6 +55,9 @@ public sealed class InstructionHistoryService
     /// The published snapshot, possibly stale, and whether a refresh is
     /// running. Never starts Git on the calling thread.
     /// </summary>
+    /// <summary>The last published snapshot without starting a refresh, for read paths that must not start Git.</summary>
+    internal InstructionHistorySnapshot? Current => Volatile.Read(ref _snapshot);
+
     public InstructionHistoryRead Read()
     {
         var snapshot = Volatile.Read(ref _snapshot);
@@ -118,7 +121,7 @@ public sealed class InstructionHistoryService
         if (!Directory.Exists(gitMarker) && !File.Exists(gitMarker))
             return InstructionHistorySnapshot.Unavailable(now, "The installation has no Git checkout of the product source.");
 
-        var log = Git(["log", "--format=%x1e%H%x1f%cI%x1f%s", "--name-only", "--", .. Pathspecs], null);
+        var log = Git(["log", "--format=%x1e%H%x1f%cI%x1f%aN%x1f%s", "--name-only", "--", .. Pathspecs], null);
         if (log is null) return null;
         var commits = ParseLog(log);
 
@@ -161,7 +164,7 @@ public sealed class InstructionHistoryService
     }
 
     /// <summary>
-    /// Parses <c>git log --format=%x1e%H%x1f%cI%x1f%s --name-only</c>: newest
+    /// Parses <c>git log --format=%x1e%H%x1f%cI%x1f%aN%x1f%s --name-only</c>: newest
     /// first, at most <see cref="MaxEntriesPerPath"/> commits per path.
     /// </summary>
     internal static Dictionary<string, List<InstructionCommit>> ParseLog(string stdout)
@@ -172,8 +175,9 @@ public sealed class InstructionHistoryService
             var lines = block.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
             if (lines.Length < 2) continue;
             var header = lines[0].Split('\u001f');
-            if (header.Length < 3 || !DateTimeOffset.TryParse(header[1], out var committedAt)) continue;
-            var commit = new InstructionCommit(header[0], committedAt, string.Join('\u001f', header[2..]), null);
+            if (header.Length < 4 || !DateTimeOffset.TryParse(header[1], out var committedAt)) continue;
+            var commit = new InstructionCommit(header[0], committedAt, string.Join('\u001f', header[3..]), null)
+                { Author = header[2].Length > 0 ? header[2] : null };
             foreach (var raw in lines.Skip(1))
             {
                 var path = raw.Trim();
@@ -209,7 +213,12 @@ public sealed class InstructionHistoryService
 }
 
 /// <summary>One commit that changed an instruction file and the first release tag that contains it, if any.</summary>
-public sealed record InstructionCommit(string Sha, DateTimeOffset CommittedAt, string Subject, string? Release);
+public sealed record InstructionCommit(string Sha, DateTimeOffset CommittedAt, string Subject, string? Release)
+{
+    /// <summary>The commit author, recorded on a change found outside the Studio (AGT-4976).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? Author { get; init; }
+}
 
 /// <summary>
 /// A published history snapshot. <see cref="Paths"/> is keyed by repository-relative

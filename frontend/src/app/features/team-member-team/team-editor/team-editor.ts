@@ -10,6 +10,7 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 import { TeamEditorAddComponent } from '../team-editor-add/team-editor-add';
 import { TeamEditorCanvasComponent } from '../team-editor-canvas/team-editor-canvas';
 import { TeamEditorMemberComponent } from '../team-editor-member/team-editor-member';
+import { VersionHistoryComponent } from '../../decision-records/version-history/version-history.component';
 import { editorMemberMessage, editorPath, holdsRight, type RelationDraft, type RightMode, type TeamCheck, type TeamDefinition,
   type TeamEditorMember, type TeamEditorState, type TeamIssue, type TeamPublication, type TeamRelation, type TeamScope } from '../team-editor.model';
 
@@ -17,7 +18,7 @@ const NO_ISSUES: readonly TeamIssue[] = [];
 
 @Component({
   selector: 'app-team-editor',
-  imports: [LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, TeamEditorAddComponent,
+  imports: [LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, TeamEditorAddComponent, VersionHistoryComponent,
     TeamEditorCanvasComponent, TeamEditorMemberComponent, OwnerStepUpComponent],
   templateUrl: './team-editor.html',
   styleUrl: './team-editor.scss',
@@ -30,6 +31,11 @@ export class TeamEditorComponent {
   readonly scopeLabel = input.required<string>();
   readonly back = output<void>();
   private readonly endpoint = computed(() => editorPath(this.scope()));
+  /** AGT-4976: the team id of the version set: the workspace, or `workspace:project`. */
+  protected readonly teamId = computed(() => {
+    const scope = this.scope();
+    return scope.projectId ? `${scope.workspaceId}:${scope.projectId}` : scope.workspaceId;
+  });
 
   private readonly inspector = viewChild<ElementRef<HTMLElement>>('inspector');
   protected readonly loaded = signal<TeamEditorState | null>(null);
@@ -37,6 +43,7 @@ export class TeamEditorComponent {
   protected readonly selectedId = signal<string | null>(null);
   protected readonly connection = signal<RelationDraft | null>(null);
   protected readonly adding = signal(false);
+  protected readonly hiringNotice = signal('');
   protected readonly busy = signal<'load' | 'check' | 'publish' | 'templates' | 'save-template' | 'load-template' | null>('load');
   private readonly reloadCount = signal(0);
   protected readonly error = signal('');
@@ -52,6 +59,7 @@ export class TeamEditorComponent {
   protected readonly versionKey = versionKey;
   protected readonly verification = signal(false);
   private readonly templateDraft = signal<{ template: TemplateVersion; preview: TemplatePreview } | null>(null);
+  private selectAfterLoad: string | null = null;
   private saveId = crypto.randomUUID();
 
   protected readonly dirty = computed(() =>
@@ -114,7 +122,8 @@ export class TeamEditorComponent {
         next: state => {
           this.loaded.set(state);
           this.definition.set(state.definition);
-          this.select(state.definition.members[0] ?? null);
+          this.select(this.selectAfterLoad ?? state.definition.members[0] ?? null);
+          this.selectAfterLoad = null;
           this.busy.set(null);
         },
         error: failure => {
@@ -155,6 +164,7 @@ export class TeamEditorComponent {
   }
 
   protected openAdd(): void {
+    this.hiringNotice.set('');
     this.connection.set(null);
     this.adding.set(true);
   }
@@ -165,17 +175,24 @@ export class TeamEditorComponent {
     this.connection.set(connection);
   }
 
-  protected add({ member, activated }: { member: TeamEditorMember; activated: boolean }): void {
-    const loaded = this.loaded();
+  protected add(member: TeamEditorMember): void {
     const definition = this.definition();
-    if (!loaded || !definition || definition.members.includes(member.id)) return;
-    if (activated) this.loaded.set({
-      ...loaded, members: [...loaded.members, member],
-      roles: loaded.roles.map(role => role.id === member.roleId
-        ? { ...role, availableSlots: Math.max(0, role.availableSlots - 1) } : role),
-    });
+    if (!definition || definition.members.includes(member.id)) return;
     this.edit({ ...definition, members: [...definition.members, member.id] });
     this.select(member.id);
+  }
+
+  protected hired({ member, goal, team }: { member: TeamEditorMember; goal: string | null; team: TeamEditorState }): void {
+    this.loaded.set(team);
+    this.edit(team.definition);
+    this.select(member.id);
+    this.hiringNotice.set(`${member.name} started in Shadow. ${goal ? 'Draft goal ' + goal + ' is ready for review.' : 'The appointment includes a draft goal.'}`);
+  }
+
+  protected reviewed(member: TeamEditorMember): void {
+    this.selectAfterLoad = member.id;
+    this.reload();
+    this.hiringNotice.set(`${member.name} · ${member.state === 'active' ? 'Kept' : member.state === 'retired' ? 'Retired' : 'Shadow restarted'}`);
   }
 
   protected remove(member: TeamEditorMember): void {
@@ -267,6 +284,11 @@ export class TeamEditorComponent {
       planToken: template.preview.planToken } : draft;
     this.run('check', this.http.post<TeamCheck>(this.endpoint() + (template ? '/templates/check' : '/check'), payload),
       check => this.result.set(check));
+  }
+
+  protected setWeeklyBudget(value: number): void {
+    const definition = this.definition();
+    if (definition) this.edit({ ...definition, weeklyBudgetUsd: Number.isFinite(value) ? value : null });
   }
 
   protected publish(): void {

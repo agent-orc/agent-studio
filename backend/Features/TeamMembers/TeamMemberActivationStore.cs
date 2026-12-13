@@ -118,6 +118,8 @@ public sealed record TeamMemberActivationV1(
     public IReadOnlyList<TeamMemberNameEvent> NameHistory { get; init; } = [];
     public string? Handle { get; init; }
     public SteeringBinding? Steering { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TeamMemberHiring? Hiring { get; init; }
     public IReadOnlyList<string> PreviousHandles { get; init; } = [];
 
     internal bool OwnsRecord(string teamMemberId, string? instanceId)
@@ -197,6 +199,7 @@ public sealed partial class TeamMemberActivationStore
     private readonly Func<string, string?> _workspaceName;
     private readonly TeamMemberNameJournal _nameJournal;
     private readonly TeamMemberNamingSettings? _namingSettings;
+    private readonly AgentStudio.DecisionRecords.StudioDecisionStore? _versions;
     private bool _identitiesMigrated;
     private bool _namesMigrated;
     private readonly Dictionary<string, TeamMemberWorkspaceStateV1> _states = new(StringComparer.Ordinal);
@@ -204,7 +207,8 @@ public sealed partial class TeamMemberActivationStore
     public TeamMemberActivationStore(IConfiguration config, TeamMemberCatalogue catalogue, AccessSecurityStore security,
         AgentStudio.Registry.WorkspaceRegistry workspaces, TimeProvider time,
         TeamMemberSchedulingService scheduling, WorkspaceQuotaService quota, SteeringScopeResolver steering,
-        ProjectRegistry projects, TeamMemberNotesService? notes = null, TeamMemberNamingSettings? namingSettings = null)
+        ProjectRegistry projects, TeamMemberNotesService? notes = null, TeamMemberNamingSettings? namingSettings = null,
+        AgentStudio.DecisionRecords.StudioDecisionStore? versions = null)
         : this(string.IsNullOrWhiteSpace(config["TaskRepository"]) ? null
             : Path.Combine(config["TaskRepository"]!, ".metadata", "personas"),
             catalogue, security, id => workspaces.Find(id)?.Id, time, projects.FindById,
@@ -216,6 +220,7 @@ public sealed partial class TeamMemberActivationStore
         _quota = quota;
         _steering = steering;
         _installationCatalogue = InstallationModelWatch.InstallationCatalogue(catalogue);
+        _versions = versions;
     }
 
     /// <param name="resolveWorkspace">Returns the canonical workspace id, or null for an unknown workspace.</param>
@@ -295,7 +300,7 @@ public sealed partial class TeamMemberActivationStore
     private TeamMemberActivationV1 Activate(string workspaceId, string teamMemberId, TeamMemberActivateRequest request,
         string ownerId, Action? stepUp, TeamMemberSteeringChangePreview? approvedSteering = null,
         TeamMemberPlace? requestedPlace = null, TeamMemberRenameRequest? identity = null,
-        string? existingInstanceId = null, TeamMemberActivationV1? copySource = null)
+        string? existingInstanceId = null, TeamMemberActivationV1? copySource = null, TeamMemberHiring? hiring = null)
     {
         var reason = Reason(request.Reason);
         _security.RequireTeamMemberOwner(ownerId);
@@ -320,7 +325,16 @@ public sealed partial class TeamMemberActivationStore
             if (existing?.Place is { } savedPlace && savedPlace != place)
                 throw new SecurityOperationException(409, "team-member-place-fixed",
                     "Create a team member at the new place after retiring the previous team member.");
+            hiring ??= existing?.Hiring;
+            if (hiring is not null)
+            {
+                descriptor = hiring.Apply(descriptor);
+                digest = TeamMemberDescriptorDigest.Compute(descriptor);
+            }
             var activation = BuildActivation(state, request, ownerId, source, descriptor, digest, existing, steering, place, identity);
+            if (hiring is not null)
+                activation = activation with { Hiring = hiring, ShadowUntil = hiring.IsShadow
+                    ? DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc) : activation.ShadowUntil };
             stepUp?.Invoke();
             if (copySource is not null)
             {
@@ -430,6 +444,7 @@ public sealed partial class TeamMemberActivationStore
         {
             var state = StateLocked(Workspace(workspaceId));
             var current = ActivationOf(state, teamMemberId) ?? throw NotActive();
+            RequireNormalLifecycle(current);
             if (current.Steering is not null) throw SteeringReactivationRequired();
             if (current.State is TeamMemberStates.Inactive or TeamMemberStates.Retired) throw NotActive();
             if (request.Attributes is null || request.ResetModelCategory && request.Attributes.ModelCategory is not null)
@@ -552,11 +567,15 @@ public sealed partial class TeamMemberActivationStore
         });
 
     public TeamMemberActivationV1 Retire(string workspaceId, string teamMemberId, TeamMemberChangeRequest request, HumanPrincipal owner)
-        => Transition(workspaceId, teamMemberId, request, owner.User.Id, "retire", (activation, now) => activation.State switch
+        => RetireAuthorized(workspaceId, teamMemberId, request, owner.User.Id);
+
+    internal TeamMemberActivationV1 RetireAuthorized(string workspaceId, string teamMemberId, TeamMemberChangeRequest request,
+        string ownerId, string? actingIdentity = null)
+        => Transition(workspaceId, teamMemberId, request, ownerId, "retire", (activation, now) => activation.State switch
         {
             TeamMemberStates.Retired => null,
             _ => activation with { State = TeamMemberStates.Retired, PausedAt = null, DeactivatedAt = now },
-        });
+        }, actingIdentity);
 
     /// <summary>Emergency team stop leaves descriptor snapshots and history available for later reactivation.</summary>
     public IReadOnlyList<string> StopAll(string workspaceId, HumanPrincipal owner)
@@ -630,6 +649,7 @@ public sealed partial class TeamMemberActivationStore
         {
             var state = StateLocked(Workspace(workspaceId));
             var activation = ActivationOf(state, teamMemberId);
+            if (activation is not null) RequireNormalLifecycle(activation);
             teamMemberId = activation?.RoleId ?? teamMemberId;
             if (teamMemberId == SteeringPolicy.Id && !HasSteeringIdFork(state)) throw SteeringReactivationRequired();
             var now = Now;
@@ -674,6 +694,11 @@ public sealed partial class TeamMemberActivationStore
             {
                 var place = activation!.Place!;
                 ValidatePlacement(state, descriptor, place, activation.InstanceId);
+                if (activation.Hiring is { } hire)
+                {
+                    descriptor = hire.Apply(descriptor);
+                    digest = TeamMemberDescriptorDigest.Compute(descriptor);
+                }
                 var settings = activation.Settings;
                 if (place.Kind == TeamMemberPlaces.Project)
                     settings = settings with { Scope = BindProject(descriptor, settings.Scope is { } saved
@@ -708,7 +733,8 @@ public sealed partial class TeamMemberActivationStore
     }
 
     private TeamMemberActivationV1 Transition(string workspaceId, string teamMemberId, TeamMemberChangeRequest request,
-        string ownerId, string action, Func<TeamMemberActivationV1, DateTime, TeamMemberActivationV1?> change)
+        string ownerId, string action, Func<TeamMemberActivationV1, DateTime, TeamMemberActivationV1?> change,
+        string? actingIdentity = null)
     {
         var reason = Reason(request.Reason);
         _security.RequireTeamMemberOwner(ownerId);
@@ -729,7 +755,7 @@ public sealed partial class TeamMemberActivationStore
                 action == "retire" ? "team member retired" : "team member deactivated");
             changed = changed with
             {
-                History = [.. current.History, new TeamMemberActivationEventV1(now, ownerId, action, changed.State,
+                History = [.. current.History, new TeamMemberActivationEventV1(now, actingIdentity ?? ownerId, action, changed.State,
                     current.ActivationRevision, current.DescriptorRevision, current.DescriptorDigest, reason)],
             };
             SaveLocked(state with { Activations = Replace(state.Activations, changed) });
@@ -744,7 +770,7 @@ public sealed partial class TeamMemberActivationStore
 
     /// <summary>The shadow period ends by time; reads report it as active from then on.</summary>
     private static TeamMemberActivationV1 Project(TeamMemberActivationV1 activation, DateTime now)
-        => activation.State == TeamMemberStates.Shadow && now >= activation.ShadowUntil
+        => activation.State == TeamMemberStates.Shadow && !IsHiringShadow(activation) && now >= activation.ShadowUntil
             ? activation with { State = TeamMemberStates.Active }
             : activation;
 
@@ -907,7 +933,50 @@ public sealed partial class TeamMemberActivationStore
                 if (File.Exists(temp)) File.Delete(temp);
             }
         }
+        var previous = _states.GetValueOrDefault(state.WorkspaceId);
         _states[state.WorkspaceId] = state;
+        RecordSettingsRevisions(previous, state);
+    }
+
+    /// <summary>
+    /// AGT-4975: team member settings live only in this store, so every change of them gets
+    /// the next revision in the version store and earlier revisions stay readable. A failed
+    /// record is caught up by the next run capture, which compares the same digest.
+    /// </summary>
+    private void RecordSettingsRevisions(TeamMemberWorkspaceStateV1? previous, TeamMemberWorkspaceStateV1 state)
+    {
+        if (_versions is null) return;
+        foreach (var activation in state.Activations)
+        {
+            var before = previous?.Activations.FirstOrDefault(row =>
+                (row.InstanceId ?? row.TeamMemberId) == (activation.InstanceId ?? activation.TeamMemberId));
+            var (digest, content) = AgentStudio.DecisionRecords.StudioVersionCapture.TeamMemberSettings(activation);
+            if (before is not null && AgentStudio.DecisionRecords.StudioVersionCapture.TeamMemberSettings(before).Digest == digest)
+                continue;
+            try
+            {
+                _versions.Revision(AgentStudio.DecisionRecords.StudioVersionKinds.TeamMember,
+                    activation.InstanceId ?? activation.TeamMemberId, digest, _time.GetUtcNow().UtcDateTime, content,
+                    SettingsActor(before, activation));
+            }
+            catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
+            {
+                SilentCatch.Warn(ex, "Team member settings revision could not be recorded.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// AGT-4976: the actor and reason of a settings change are those of the history event
+    /// this save appended; a save without one (a migration) is the engine's.
+    /// </summary>
+    private static AgentStudio.DecisionRecords.StudioChangeActor SettingsActor(TeamMemberActivationV1? before,
+        TeamMemberActivationV1 after)
+    {
+        var added = after.History.Skip(before?.History.Count ?? 0).LastOrDefault();
+        return added is null
+            ? new(AgentStudio.DecisionRecords.StudioChangeActorKinds.Engine, AgentStudio.DecisionRecords.StudioChangeActorKinds.Engine)
+            : AgentStudio.DecisionRecords.StudioChangeActor.From(added.Actor, added.Reason);
     }
 
     private string? PathFor(string workspaceId) => _root is null ? null

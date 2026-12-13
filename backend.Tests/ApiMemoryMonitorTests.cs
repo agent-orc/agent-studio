@@ -491,14 +491,27 @@ public sealed class ApiMemoryMonitorTests : IDisposable
     [Fact]
     public void A_process_reading_carries_the_running_gc_totals()
     {
-        var before = ApiMemoryMonitor.ReadSample();
+        // Other tests allocate and collect in parallel, and the imprecise allocation total also counts the
+        // unused part of every thread's allocation context. Each reading is therefore bracketed by the
+        // same process-wide running totals, which only grow, instead of expecting an exact growth.
         GC.KeepAlive(new byte[1024 * 1024]);
+        var allocatedFloor = GC.GetTotalAllocatedBytes(precise: false);
+        var gen2Floor = GC.CollectionCount(2);
+        var pauseFloor = GC.GetTotalPauseDuration();
+        var before = ApiMemoryMonitor.ReadSample();
         GC.Collect(2, GCCollectionMode.Forced, blocking: true);
         var after = ApiMemoryMonitor.ReadSample();
+        var allocatedCeiling = GC.GetTotalAllocatedBytes(precise: false);
+        var gen2Ceiling = GC.CollectionCount(2);
+        var pauseCeiling = GC.GetTotalPauseDuration();
 
-        Assert.True(after.TotalAllocatedBytes >= before.TotalAllocatedBytes + 1024 * 1024);
-        Assert.True(after.Gen2Collections > before.Gen2Collections);
-        Assert.True(after.GcPauseTotal >= before.GcPauseTotal);
+        Assert.InRange(before.TotalAllocatedBytes, allocatedFloor, after.TotalAllocatedBytes);
+        Assert.InRange(after.TotalAllocatedBytes, before.TotalAllocatedBytes, allocatedCeiling);
+        Assert.True(after.TotalAllocatedBytes >= 1024 * 1024);
+        Assert.InRange(before.Gen2Collections, gen2Floor, after.Gen2Collections - 1);
+        Assert.InRange(after.Gen2Collections, before.Gen2Collections + 1, gen2Ceiling);
+        Assert.InRange(before.GcPauseTotal, pauseFloor, after.GcPauseTotal);
+        Assert.InRange(after.GcPauseTotal, before.GcPauseTotal, pauseCeiling);
     }
 
     private static async Task Step(ApiMemoryMonitor monitor, FakeTimeProvider clock)

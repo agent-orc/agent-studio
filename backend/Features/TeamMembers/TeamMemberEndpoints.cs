@@ -69,18 +69,22 @@ public static class TeamMemberEndpoints
             AccessSecurityEndpoints.Execute(() => Results.Ok(
                 DepartmentOverview.Read(id, activations, reports, scheduling, settings, time.GetUtcNow().UtcDateTime))))
             .RequirePermission(IamPermissions.WorkspaceRead);
-        teamMembers.MapGet("/reports", (string id, TeamMemberReportStore reports) => Results.Ok(reports.List(id)))
+        teamMembers.MapGet("/reports", (string id, TeamMemberReportStore reports,
+            TeamMemberActivationStore activations, StudioDecisionStore decisions) =>
+            Results.Ok(CardStewardHoldReport.List(id, reports, activations, decisions)))
             .RequirePermission(IamPermissions.WorkspaceRead);
         teamMembers.MapGet("/reports/ratings", (string id, TeamMemberReportRatingStore ratings) =>
             Results.Ok(ratings.List(id))).RequirePermission(IamPermissions.WorkspaceRead);
         teamMembers.MapPost("/reports/{reportId}/rating", (string id, string reportId,
             TeamMemberRatingRequest request, HttpContext context, AccessSecurityStore security,
-            TeamMemberReportStore reports, TeamMemberReportRatingStore ratings, TeamMemberActivationStore activations) =>
+            TeamMemberReportStore reports, TeamMemberReportRatingStore ratings, TeamMemberActivationStore activations,
+            StudioDecisionStore decisions) =>
             AccessSecurityEndpoints.Execute(() =>
             {
                 var owner = AccessSecurityEndpoints.RequireHuman(context, security);
                 security.RequireTeamMemberOwner(owner);
-                var report = reports.List(id).FirstOrDefault(row => row.Id == reportId);
+                var report = CardStewardHoldReport.List(id, reports, activations, decisions)
+                    .FirstOrDefault(row => row.Id == reportId);
                 if (report is null) return Results.NotFound();
                 if (activations.FindByRecordKey(id, report.TeamMemberId)?.State == TeamMemberStates.Retired)
                     return Results.Conflict(new { error = "team-member-retired", message = "A retired team member is read-only." });
@@ -208,8 +212,13 @@ public static class TeamMemberEndpoints
                     completion.Key)) is { } decisionId)
             {
                 var choice = completion.Success ? "completed" : "failed";
-                decisions.Append(decisionId, "completed", StudioDecisionWriter.Step("team-member-run", DateTime.UtcNow,
-                    choice, null, decisions.Read(decisionId)?.Places.TeamMemberIds.FirstOrDefault() ?? "Team member", "team-member"));
+                var step = StudioDecisionWriter.Step("team-member-run", DateTime.UtcNow,
+                    choice, null, decisions.Read(decisionId)?.Places.TeamMemberIds.FirstOrDefault() ?? "Team member", "team-member");
+                var run = StudioRunIds.TeamMember(completion.WorkspaceId, completion.Key);
+                decisions.Append(decisionId, "completed", step with
+                {
+                    Deciders = [step.Deciders[0].WithRun(run) with { Model = completion.Model }],
+                });
             }
             await occurrences.PublishCompletionLifecycleAsync(completion, error, ct);
             return accepted ? Results.Ok(new { accepted = true })
@@ -338,7 +347,11 @@ public static class TeamMemberEndpoints
         MapChange(teamMembers, "pause", (store, id, teamMemberId, request, owner) => store.Pause(id, teamMemberId, request, owner));
         MapChange(teamMembers, "resume", (store, id, teamMemberId, request, owner) => store.Resume(id, teamMemberId, request, owner));
         MapChange(teamMembers, "deactivate", (store, id, teamMemberId, request, owner) => store.Deactivate(id, teamMemberId, request, owner));
-        MapChange(teamMembers, "retire", (store, id, teamMemberId, request, owner) => store.Retire(id, teamMemberId, request, owner));
+        teamMembers.MapPost("/{teamMemberId}/retire", (string id, string teamMemberId, TeamMemberChangeRequest? request,
+            HttpContext context, AccessSecurityStore security, TeamRetirements retirements) =>
+            AccessSecurityEndpoints.Execute(() => Results.Ok(retirements.Retire(id, teamMemberId, request ?? new(),
+                AccessSecurityEndpoints.RequireHuman(context, security)))))
+            .RequirePermission(IamPermissions.WorkspaceAdminister);
         MapChange(teamMembers, "adopt", (store, id, teamMemberId, request, owner) => store.Adopt(id, teamMemberId, request, owner));
 
         teamMembers.MapPost("/{teamMemberId}/fork", (string id, string teamMemberId, TeamMemberForkRequest request,
@@ -468,7 +481,15 @@ public static class TeamMemberEndpoints
         Change("pause", (store, team, instance, request, owner) => store.Pause(team, instance, request, owner));
         Change("resume", (store, team, instance, request, owner) => store.Resume(team, instance, request, owner));
         Change("deactivate", (store, team, instance, request, owner) => store.Deactivate(team, instance, request, owner));
-        Change("retire", (store, team, instance, request, owner) => store.Retire(team, instance, request, owner));
+        group.MapPost("/{instanceId}/retire", (string instanceId, TeamMemberChangeRequest? request, HttpContext context,
+            AccessSecurityStore security, TeamMemberActivationStore store, TeamRetirements retirements) =>
+            AccessSecurityEndpoints.Execute(() =>
+            {
+                var owner = Owner(context, security);
+                var team = Team(context);
+                var member = store.RequireInstance(team, instanceId);
+                return Results.Ok(retirements.Retire(team, member.InstanceId!, request ?? new(), owner));
+            })).RequirePermission(IamPermissions.WorkspaceAdminister);
     }
 
     private static void MapChange(RouteGroupBuilder teamMembers, string action,

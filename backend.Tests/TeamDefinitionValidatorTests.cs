@@ -83,8 +83,6 @@ public sealed class TeamDefinitionValidatorTests
     [Theory]
     [InlineData("team-member.activate", TeamDecisionRight.Alone)]
     [InlineData("team-member.change-request", TeamDecisionRight.WithSecondOpinion)]
-    [InlineData("team.hire", TeamDecisionRight.Alone)]
-    [InlineData("team.edit", TeamDecisionRight.UpwardOnly)]
     [InlineData("uncatalogued", TeamDecisionRight.Alone)]
     public void Owner_only_operations_stay_with_the_owner(string kind, string right)
     {
@@ -94,6 +92,20 @@ public sealed class TeamDefinitionValidatorTests
         Assert.Contains("'@lead'", issue.Message);
         Assert.Contains(kind, issue.Message);
         Assert.Empty(TeamDefinitionValidator.CheckMembers(WithRight(kind, TeamDecisionRight.OwnerOnly, "owner"), Members(), null).Issues);
+    }
+
+    [Theory]
+    [InlineData(TeamAuthority.Hire)]
+    [InlineData(TeamAuthority.Edit)]
+    public void Team_grants_require_the_unique_top_and_alone_mode(string kind)
+    {
+        var relations = new TeamRelation[] { new(TeamRelation.ReportsTo, "cost", "lead"), new(TeamRelation.ReportsTo, "reviewer", "lead") };
+        var allowed = WithRight(kind, TeamDecisionRight.Alone, "@lead") with { Relations = relations };
+        Assert.Empty(TeamDefinitionValidator.CheckMembers(allowed, Members(), null).Issues);
+        var refused = WithRight(kind, TeamDecisionRight.Alone, "@cost") with { Relations = relations };
+        Assert.Equal("team-top-required", Assert.Single(TeamDefinitionValidator.CheckMembers(refused, Members(), null).Issues).Code);
+        var invalidMode = WithRight(kind, TeamDecisionRight.UpwardOnly, "@lead") with { Relations = relations };
+        Assert.Equal("team-top-required", Assert.Single(TeamDefinitionValidator.CheckMembers(invalidMode, Members(), null).Issues).Code);
     }
 
     [Fact]
