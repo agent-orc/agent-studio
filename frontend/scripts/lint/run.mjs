@@ -27,6 +27,7 @@ const steps = [
   { name: 'lane-strings', groups: ['structure'], args: ['scripts/check-lane-strings.mjs'] },
   { name: 'disclosure-markers', groups: ['structure'], args: ['scripts/check-disclosure-markers.mjs'] },
   { name: 'segmented-controls', groups: ['structure'], args: ['scripts/check-segmented-controls.mjs'] },
+  { name: 'import-graph', groups: ['structure'], args: ['scripts/check-import-graph.mjs'] },
   {
     name: 'structure-tests',
     groups: ['structure'],
@@ -36,6 +37,7 @@ const steps = [
       'scripts/check-explicit-locales.test.mjs',
       'scripts/check-disclosure-markers.test.mjs',
       'scripts/check-segmented-controls.test.mjs',
+      'scripts/check-import-graph.test.mjs',
       'scripts/serve-prebuilt-frontend.test.mjs',
       'scripts/ngsw-navigation-urls.test.mjs',
       'scripts/task-header-slots.test.mjs',
