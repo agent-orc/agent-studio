@@ -7161,14 +7161,22 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
     internal static string BuildTestGateFailureIdentity(BuildTestGateResult result)
         => $"attempt={result.AttemptChainId ?? "missing"};subject={result.ExpectedSha ?? "missing"};gate={result.GateId};fingerprint={result.FailureFingerprint ?? "missing"}";
 
-    private static string BuildBuildTestGateFollowUp(
+    /// <summary>
+    /// A known failed declared stage names its own command; without one the
+    /// follow-up keeps the Studio build commands (REV-5).
+    /// </summary>
+    internal static string BuildBuildTestGateFollowUp(
         BuildTestGateResult result,
         AgentStudio.OrchestrationDecisions.CouncilReviewReaction? councilReaction = null)
     {
-        var commands = result.RanFrontendBuild
+        var failedStage = FailedGateStage.From(result);
+        var commands = failedStage is not null
+            ? "that command"
+            : result.RanFrontendBuild
             ? "`dotnet build backend/OrchestratorApi.csproj` and `npm run build` from `frontend/`"
             : "`dotnet build backend/OrchestratorApi.csproj`";
         var buildFollowUp = "Auto-review re-opened this task because the deterministic build/test gate failed. " +
+            (failedStage?.Sentence ?? "") +
             "Do not rely on the previous self-reported Success. Fix only the current task diff, " +
             $"run {commands}, and end with [[TASK_DONE]] once the gate is green.\n\n" +
             "Truncated build/test output:\n" +
