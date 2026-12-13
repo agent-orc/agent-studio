@@ -811,7 +811,7 @@ public sealed partial class TaskServerStore
                    (SELECT json_extract(payload_json, '$.text') FROM events
                     WHERE run_id = r.id AND kind = $statusKind AND json_valid(payload_json)
                     ORDER BY cursor DESC LIMIT 1),
-                   r.result_sha, r.repository_id
+                   r.result_sha, r.repository_id, r.execution_choice_json
               FROM runs r WHERE r.task_id = $task ORDER BY r.created_at, r.id;
             """, ("$task", taskId), ("$statusKind", StatusCommandRunSummary.EventKind));
         await using var reader = await runCommand.ExecuteReaderAsync(ct);
@@ -821,6 +821,7 @@ public sealed partial class TaskServerStore
             {
                 ResultSha = reader.IsDBNull(11) ? null : reader.GetString(11),
                 RepositoryId = reader.IsDBNull(12) ? null : reader.GetString(12),
+                Execution = ReadExecutionChoice(reader, 13),
             };
             var outcomePayload = reader.IsDBNull(9) ? null : reader.GetString(9);
             var decision = string.IsNullOrWhiteSpace(outcomePayload) ? null
@@ -5111,6 +5112,7 @@ public sealed partial class TaskServerStore
         await ApplyStudioP2MigrationAsync(connection, ct);
         await EnsureColumnAsync(connection, "review_attempts", "required_capabilities_json", "TEXT NOT NULL DEFAULT '[]'", ct);
         await EnsureColumnAsync(connection, "review_attempts", "canary_capabilities_json", "TEXT NOT NULL DEFAULT '[]'", ct);
+        await ApplyAttemptExecutionChoiceMigrationAsync(connection, ct);
         await EnsureColumnAsync(connection, "tasks", "rank", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnAsync(connection, "studio_sessions", "expires_at", "TEXT", ct);
         await EnsureColumnAsync(connection, "studio_sessions", "absolute_expires_at", "TEXT", ct);

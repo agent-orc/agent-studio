@@ -1,3 +1,4 @@
+using AgentRunner.Execution;
 using AgentRunner.WorkContainers;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
@@ -161,6 +162,15 @@ public sealed class RemoteReviewExecutor
         _workspaceNamespace = slot.Claim.Lease!.ResourceNamespace;
         lock (_slotGate) _slot = slot;
     }
+
+    /// <summary>AGT-5038: the review attempt names its executor and capability before the worker starts.</summary>
+    private async Task RecordExecutionChoiceAsync(ReviewLeaseDto lease, CancellationToken ct)
+        => await new AttemptExecutionChoiceRecorder(_options.StateDir, _log).RecordBeforeLaunchAsync(
+            AttemptExecutionRoles.Review, new AttemptExecutionKey(lease.AttemptId, lease.LeaseId, lease.Fence),
+            chosenAt => AttemptExecutionChoices.ForDaemonWorker(AttemptContainmentCapability.Decide(_options), chosenAt),
+            (choice, token) => _client.RecordReviewExecutionChoiceAsync(lease.AttemptId,
+                new AttemptExecutionChoiceRequest(lease.ExecutorId, lease.InstanceId, lease.LeaseId, lease.Fence, choice),
+                token), ct);
 
     /// <summary>
     /// Persists a phase transition together with whatever write authority the
@@ -502,6 +512,7 @@ public sealed class RemoteReviewExecutor
                 DurableReviewProcess? process = null;
                 try
                 {
+                    await RecordExecutionChoiceAsync(_authority.Lease, shutdown);
                     await _authorityOperationGate.WaitAsync(shutdown);
                     try
                     {

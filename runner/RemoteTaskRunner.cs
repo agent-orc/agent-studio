@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AgentRunner.Execution;
 using AgentRunner.WorkContainers;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Security;
@@ -1513,6 +1514,28 @@ public sealed class RemoteTaskRunner
             throw new InvalidOperationException($"Checkout or credential cleanup failed ({receipt.Outcome}, {receipt.SecretDeletionStatus}).");
     }
 
+    /// <summary>
+    /// AGT-5038: the attempt names its executor and capability on the Task
+    /// Server before the detached worker starts. The legacy monolith lease has
+    /// no attempt record for it.
+    /// </summary>
+    private async Task RecordExecutionChoiceAsync(PersistedRunnerSlot slot, CancellationToken ct)
+    {
+        if (!_client.UsesDurableTaskServer) return;
+        try
+        {
+            await new AttemptExecutionChoiceRecorder(_options.StateDir, _log).RecordBeforeLaunchAsync(
+                AttemptExecutionRoles.Coding,
+                new AttemptExecutionKey(slot.AttemptId, slot.Lease.LeaseId, slot.Lease.FencingToken),
+                chosenAt => AttemptExecutionChoices.ForDaemonWorker(AttemptContainmentCapability.Decide(_options), chosenAt),
+                (choice, token) => _client.RecordCodingExecutionChoiceAsync(slot.TaskKey, choice, token), ct);
+        }
+        catch (TaskServerException ex) when (AttemptExecutionChoiceRecorder.IsAuthorityRefusal(ex))
+        {
+            throw new PrelaunchAuthorityException($"executor choice refused: {ex.Message}");
+        }
+    }
+
     internal Task<WorkContainerReceipt> RunClaimedGitReadAsync(PersistedRunnerSlot slot,
         string? repositoryUrl, string? exactSha, WorkContainerSettings settings, IWorkContainerRuntime runtime,
         string image, WorkContainerGrant grant, CancellationToken ct, Func<HostMemory>? readMemory = null,
@@ -1913,6 +1936,7 @@ public sealed class RemoteTaskRunner
         {
             throw new PrelaunchAuthorityException(ex.Message);
         }
+        await RecordExecutionChoiceAsync(slot, stopRun.Token);
         stopRun.Token.ThrowIfCancellationRequested();
         await using var federation = providerAuth is null ? null : new ProviderFederationHost(
             provider!, providerAuth, federationClient!, TimeProvider.System, stopRun.Token, daemonShutdown,
