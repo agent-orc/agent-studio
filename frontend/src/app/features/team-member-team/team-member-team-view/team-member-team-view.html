@@ -44,12 +44,16 @@
             <button type="button" [disabled]="!!busy()" (click)="change(person, 'activate')">Reactivate</button>
           } @else { <button type="button" [disabled]="!!busy() || !person.activation" (click)="change(person, 'pause')">Pause</button> }
           <button type="button" [disabled]="!!busy() || !person.activation" (click)="change(person, 'deactivate')">Deactivate</button>
-          <button type="button" [disabled]="!!busy() || !person.activation" (click)="change(person, 'retire')">Retire</button>
+          <button type="button" [disabled]="!!busy() || !person.activation" (click)="reviewChange(person, 'retire')" data-testid="team-member-retire">Retire</button>
         }
       }
     </div>
     @if (memoryEndpoint(); as endpoint) { <app-team-member-profile [endpoint]="endpoint" [refresh]="current()?.activation" /> }
   </header>
+  @if (pendingChange(); as pending) {
+    <app-change-preview class="team-change-preview" [request]="pending.request" [confirmLabel]="pending.label"
+      [busy]="!!busy()" (confirmed)="pending.save($event)" (cancelled)="pendingChange.set(null)" />
+  }
   @if (!departments() && teamMemberId() !== 'magazine' && loading()) { <app-loading-surface kind="list" label="Loading team…" /> }
   @if (!departments() && teamMemberId() !== 'magazine' && error()) { <p class="team-error" role="alert">{{ error() }} <button type="button" (click)="load()">Reload team</button></p> }
   @if (departments()) {
@@ -127,7 +131,7 @@
     </nav>
     @switch (tab()) {
       @case ('notes') {
-        @if (noteEndpoint(); as endpoint) { <app-team-member-memory [endpoint]="endpoint" section="notes" [copyProjects]="copyProjects()" [copyBusy]="!!busy()" [verification]="verification" (copyRequested)="copyTeamMember($event)" /> }
+        @if (noteEndpoint(); as endpoint) { <app-team-member-memory [endpoint]="endpoint" section="notes" [preferenceId]="workspaceId() + ':' + (current()?.activation?.instanceId ?? '')" [copyProjects]="copyProjects()" [copyBusy]="!!busy()" [verification]="verification" (copyRequested)="copyTeamMember($event)" /> }
       }
       @case ('decisions') {
         @if (memoryEndpoint(); as endpoint) { <app-team-member-memory [endpoint]="endpoint" [instanceId]="current()?.activation?.instanceId ?? undefined" section="decisions" /> }
@@ -183,23 +187,10 @@
         <section class="team-sheet" data-testid="team-member-sheet">
           <div class="team-sheet-heading"><div><h2>Character sheet</h2><p>Agent role {{ person.activation?.roleId || person.id }} · Activation revision {{ person.activation?.activationRevision }}</p></div>
             @if (sheet(); as record) { <div><strong>{{ record.rank }}</strong><p>{{ record.eligibility }} · Experience {{ record.experience | number:'1.1-1' }}</p></div> }</div>
-          @if ((person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired' && editedAttributes(); as attributes) {
-            <div class="team-sheet-editor"><h3>Attributes</h3><p>Saving creates a new activation revision and requires Owner verification.</p>
-              @if (attributes.focus) { <fieldset><legend>Focus weights · {{ focusTotal() }} / 100</legend><p>Controls the share of grounds and report items by area. An area at zero is excluded.</p>
-                <div class="team-sheet-focus">@for (area of attributes.focus | keyvalue; track area.key) {
-                  <label>{{ roleLabel(area.key) }} <input type="number" min="0" max="100" [value]="area.value" (input)="editFocus(area.key, +$any($event.target).value)" /></label>
-                }</div>
-                @if (focusTotal() !== 100) { <small role="alert">Focus weights must sum to 100.</small> }
-              </fieldset> }
-              <div class="team-sheet-controls">
-                <label>Autonomy <small>Controls granted operations: observe, propose, or manager decisions within grants.</small><select [value]="attributes.autonomy" (change)="editAttribute('autonomy', $any($event.target).value)"><option value="A0">A0 · Observe</option><option value="A1">A1 · Propose</option>@if (person.kind === 'manager') { <option value="A2">A2 · Decide</option> }</select></label>
-                <label>Risk appetite <small>Controls whether proposals may be reversible in one area, cross area, or structural.</small><select [value]="attributes.riskAppetite" (change)="editAttribute('riskAppetite', $any($event.target).value)"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
-                <label>Thoroughness <small>Sets evidence depth and thinking level; 4 or 5 permits a weekly investigation.</small><input type="number" min="1" max="5" [value]="attributes.thoroughness" (input)="editAttribute('thoroughness', +$any($event.target).value)" /></label>
-                <label>Signal threshold <small>Minimum importance for reports; verified fact floors always pass.</small><input type="number" min="0" max="100" [value]="attributes.signalThreshold" (input)="editAttribute('signalThreshold', +$any($event.target).value)" /></label>
-              </div>
-              <ng-container *ngTemplateOutlet="verification" />
-              <button type="button" class="team-primary" [appPendingButton]="busy() === 'Save attributes'" [disabled]="!canSaveAttributes()" (click)="saveAttributes(person)">Save attributes</button>
-            </div>
+          @if ((person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired' && person.activation) {
+            <app-team-member-settings [person]="person" [workspaceId]="workspaceId()" [modelCategories]="modelCategories()"
+              [disabled]="!!busy()" [verification]="verification" (saved)="load(); loadSheet(workspaceId(), person.id)"
+              (failed)="actionFailed($event, 'Attributes could not be saved.')" />
           }
           @if (sheet(); as record) {
             @if (record.value; as value) {
@@ -243,7 +234,7 @@
           <app-team-member-name-form [name]="instance.name ?? instance.displayName ?? person.title"
             [busy]="!!busy()" (renamed)="renameTeamMember(instance, $event)" />
         }
-        @if ((person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired' && person.adoptableRevision) { <ng-container *ngTemplateOutlet="verification" /><button type="button" [disabled]="!!busy()" (click)="change(person, 'adopt')">Adopt revision {{ person.adoptableRevision }}</button> }
+        @if ((person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired' && person.adoptableRevision) { <ng-container *ngTemplateOutlet="verification" /><button type="button" [disabled]="!!busy()" (click)="reviewChange(person, 'adopt')">Adopt revision {{ person.adoptableRevision }}</button> }
         <h2>Revision history</h2><ul>@for (event of person.activation?.history ?? []; track $index) { <li>{{ event.at | date:'medium' }} · {{ event.action }} · {{ event.descriptorRevision }}</li> }</ul>
         <app-team-member-instructions [teamMemberId]="person.activation?.roleId ?? person.id" /></section> }
       @case ('history') { <div class="team-list">@for (event of person.activation?.history ?? []; track $index) { <div class="team-row"><span>{{ event.at | date:'medium' }}</span><strong>{{ event.action }}</strong><span>{{ event.state }}</span></div> } @empty { <p class="team-message">No history yet.</p> }</div> }

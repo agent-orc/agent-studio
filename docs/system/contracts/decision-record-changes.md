@@ -71,6 +71,9 @@ holds `change`:
 | `diff` | `fields`: changed fields of JSON content as dotted paths up to three levels; else `linesAdded` and `linesRemoved` of text |
 | `commitAuthor` | for `outside-studio`, the author of the commit when it names one; omitted otherwise |
 
+The step also holds `consequencesShown` when the save sent the preview it
+showed: the [change preview](change-impact.md) of the same object (AGT-4977).
+
 Team member changes place the instance in `places.teamMemberIds`; goal and
 project team changes belong to their project. `team-change` records of hires,
 retirements and team edits carry the same `change` field: object kind `team`

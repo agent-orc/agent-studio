@@ -124,15 +124,20 @@
           [ngModel]="draft()"
           (ngModelChange)="draft.set($event)"></textarea>
 
+        @if (promptChange(); as change) {
+          <app-change-preview class="prompts__change-preview" [request]="change.request"
+            [confirmLabel]="change.action === 'save' ? 'Save override' : 'Reset to shipped'" [busy]="busy()"
+            (confirmed)="confirmPromptChange($event)" (cancelled)="promptChange.set(null)" />
+        }
         <div class="prompts__actions">
           <button type="button" class="prompts__btn prompts__btn--primary"
                   data-testid="prompt-admin-save"
-                  [disabled]="busy() || !dirty()" (click)="save()">Save override</button>
+                  [disabled]="busy() || !dirty() || !!promptChange()" (click)="save()">Save override</button>
           <button type="button" class="prompts__btn"
                   [disabled]="busy() || !dirty()" (click)="revertDraft()">Revert edits</button>
           <button type="button" class="prompts__btn prompts__btn--danger"
                   data-testid="prompt-admin-reset"
-                  [disabled]="busy() || !d.hasOverride" (click)="resetToDefault()">Reset to shipped</button>
+                  [disabled]="busy() || !d.hasOverride || !!promptChange()" (click)="resetToDefault()">Reset to shipped</button>
           @if (d.hasDefault) {
             <button type="button" class="prompts__btn prompts__btn--ghost"
                     data-testid="prompt-admin-toggle-default" (click)="toggleDefault()">

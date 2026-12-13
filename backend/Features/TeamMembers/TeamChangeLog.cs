@@ -35,8 +35,14 @@ internal sealed class TeamChangeLog(StudioDecisionStore decisions, TimeProvider 
     internal string Finish(string source, TeamChangeIntent intent, StudioTeamChange change)
     {
         var now = clock.GetUtcNow().UtcDateTime;
+        var watched = Change(change, intent);
         var step = StudioDecisionWriter.Step("team-change", now, "apply", intent.Reason, intent.Actor, intent.ActorKind)
-            with { TeamChange = change, Change = Change(change, intent) };
+            with
+            {
+                TeamChange = change, Change = watched,
+                // AGT-4977: the consequences this publication, hire or retirement showed before it was saved.
+                ConsequencesShown = decisions.ShownPreview(watched.ObjectKind, watched.ObjectId, now),
+            };
         return decisions.Create(source, change.ProjectId, intent.Question, [new("apply", "Applied"), new("undo", "Undo")],
             new() { TeamMemberIds = change.MemberId is { } member ? [member] : [] }, step)!;
     }

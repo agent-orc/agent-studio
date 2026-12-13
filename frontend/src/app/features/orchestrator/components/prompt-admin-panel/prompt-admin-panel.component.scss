@@ -128,3 +128,8 @@
 @media (prefers-reduced-motion: reduce) {
   .prompts * { transition-duration: var(--studio-compat-duration-2) !important; animation-duration: var(--studio-compat-duration-2) !important; }
 }
+
+.prompts__change-preview {
+  display: block;
+  margin-block: var(--studio-spacing-2);
+}

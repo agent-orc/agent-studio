@@ -159,6 +159,7 @@ public static class EndpointMapping
         app.MapBriefCheckProjectEndpoints();
         app.MapStudioDecisionEndpoints();
         app.MapStudioVersionEndpoints();
+        AgentStudio.TeamMembers.ChangeImpactEndpoints.MapChangeImpactEndpoints(app);
         app.MapProjectProposalEndpoints();
         app.MapWikiGradingEndpoints();
         app.MapWikiPublicationEndpoints();

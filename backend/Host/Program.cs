@@ -588,6 +588,8 @@ app.UseMiddleware<AgentStudio.Diagnostics.RouteUsageMiddleware>();
 // a read that starts Git outside the frozen S1 exceptions is counted, warned
 // and, in strict mode, rejected (AGT-3321).
 app.UseGitReadRequestGuard(app.Configuration);
+// AGT-4977: a save names the change preview it showed; its change record stores it.
+AgentStudio.DecisionRecords.StudioChangePreviewScope.UseChangePreviewHeader(app);
 // A tab running the previous frontend sees this on its next API response.
 // The value is captured once from the installed artifacts, never from a
 // checkout that might advance while this process is still running.

@@ -54,13 +54,9 @@
 .team-sheet h2, .team-sheet h3, .team-sheet h4, .team-sheet p { margin: 0; }
 .team-sheet-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--studio-spacing-3); padding-bottom: var(--studio-spacing-3); border-bottom: 1px solid var(--studio-card-muted-border); }
 .team-sheet-heading strong { font-size: var(--studio-compat-type-52); }
-.team-sheet-editor, .team-sheet-window { padding: var(--studio-compat-space-8); border: 1px solid var(--studio-card-muted-border); border-radius: var(--studio-compat-radius-7); background: var(--studio-card-muted-bg); }
-.team-sheet-editor { display: grid; gap: var(--studio-compat-space-3); }
-.team-sheet-editor fieldset { min-width: 0; border: 1px solid var(--studio-card-muted-border); border-radius: var(--studio-compat-radius-7); }
-.team-sheet-editor legend { font-weight: 650; }
-.team-sheet-editor small, .team-sheet-editor fieldset p, .team-sheet-heading p { color: var(--studio-text-muted); font-size: var(--studio-font-size-sm); }
-.team-sheet-controls, .team-sheet-focus, .team-sheet-windows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr)); gap: var(--studio-spacing-3); }
-.team-sheet-controls label, .team-sheet-focus label { display: grid; align-content: start; gap: var(--studio-compat-space-7); }
+.team-sheet-window { padding: var(--studio-compat-space-8); border: 1px solid var(--studio-card-muted-border); border-radius: var(--studio-compat-radius-7); background: var(--studio-card-muted-bg); }
+.team-sheet-heading p { color: var(--studio-text-muted); font-size: var(--studio-font-size-sm); }
+.team-sheet-windows { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr)); gap: var(--studio-spacing-3); }
 .team-sheet input, .team-sheet select { min-height: 34px; max-width: 100%; border: 1px solid var(--studio-card-muted-border); border-radius: var(--studio-compat-radius-13); padding: var(--studio-spacing-1) var(--studio-spacing-2); color: var(--studio-text-primary); background: var(--studio-bg-editor); }
 .team-sheet button { justify-self: start; min-height: 34px; border: 1px solid var(--studio-accent); border-radius: var(--studio-compat-radius-13); padding: var(--studio-compat-space-7) var(--studio-spacing-3); color: var(--studio-bg-editor); background: var(--studio-accent); }
 .team-sheet button:disabled { opacity: .5; }
@@ -69,3 +65,4 @@
 .team-sheet-window dd { margin: 0; }
 
 .report-selected { background: var(--studio-bg-selected); }
+.team-change-preview { display: block; margin-top: var(--studio-spacing-4); }

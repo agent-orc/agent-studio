@@ -7,6 +7,8 @@ import { firstValueFrom, forkJoin } from 'rxjs';
 import { DecisionSummaryComponent } from '../../decision-records/decision-summary/decision-summary.component';
 import type { DecisionRecord } from '../../decision-records/decision-record';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { ChangePreviewComponent } from '../../change-impact/change-preview/change-preview.component';
+import { changePreviewHeaders, type ChangePreviewRequest } from '../../change-impact/change-impact.model';
 
 interface TeamMemberDecision {
   id: string;
@@ -71,7 +73,7 @@ type NoteEdit = Pick<TeamMemberNote, 'kind' | 'source' | 'text'> & { expires: st
 
 @Component({
   selector: 'app-team-member-memory',
-  imports: [SourceCitationsComponent, DatePipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe, LoadingSurfaceComponent, StatusIndicatorComponent, PendingButtonDirective, DecisionSummaryComponent],
+  imports: [SourceCitationsComponent, DatePipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe, LoadingSurfaceComponent, StatusIndicatorComponent, PendingButtonDirective, DecisionSummaryComponent, ChangePreviewComponent],
   templateUrl: './team-member-memory.html',
   styleUrl: './team-member-memory.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -80,6 +82,9 @@ export class TeamMemberMemoryComponent {
   private readonly http = inject(HttpClient);
   readonly endpoint = input.required<string>();
   readonly instanceId = input<string>();
+  /** The owner preference id `<workspace>:<instance>`; its edits show their consequences first (AGT-4977). */
+  readonly preferenceId = input<string>();
+  readonly notePreview = signal<{ noteId: string; action: 'edit' | 'delete'; request: ChangePreviewRequest } | null>(null);
   readonly records = signal<DecisionRecord[]>([]);
   readonly lessons = signal<NoteRow[]>([]);
   readonly lessonsUnavailable = signal(false);
@@ -157,16 +162,29 @@ export class TeamMemberMemoryComponent {
   }
 
   startEdit(row: NoteRow): void {
+    this.notePreview.set(null);
     const { id, kind, source, expires, areas, text } = row.note;
     this.confirmingDelete.set(null);
     this.edit.set({ id, revision: row.revision, fields: { kind, source, expires: expires ?? '', areas: areas.join(', '), text } });
   }
 
   updateEdit(field: keyof NoteEdit, value: string): void {
+    this.notePreview.set(null);
     this.edit.update(edit => edit ? { ...edit, fields: { ...edit.fields, [field]: value } } : null);
   }
 
-  async change(row: NoteRow, action: 'edit' | 'delete' | 'propose'): Promise<void> {
+  /** An edit or deletion that touches an owner preference shows who reads the preferences before it is saved. */
+  review(row: NoteRow, action: 'edit' | 'delete'): void {
+    const preference = this.preferenceId();
+    const kinds = [row.note.kind, action === 'edit' ? this.edit()?.fields.kind : undefined];
+    if (!preference || !kinds.includes('owner-preference')) {
+      void this.change(row, action);
+      return;
+    }
+    this.notePreview.set({ noteId: row.note.id, action, request: { kind: 'owner-preference', id: preference, change: { action: 'edit' } } });
+  }
+
+  async change(row: NoteRow, action: 'edit' | 'delete' | 'propose', previewId?: string): Promise<void> {
     if (this.pending()) return;
     this.pending.set(action + row.note.id);
     this.actionError.set('');
@@ -181,17 +199,18 @@ export class TeamMemberMemoryComponent {
         await firstValueFrom(this.http.put(url, {
           ...fields, revision, expires: fields.expires || null,
           areas: fields.areas.split(',').map(area => area.trim()).filter(Boolean),
-        }));
+        }, { headers: changePreviewHeaders(previewId) }));
         this.edit.set(null);
         this.message.set('Edit queued for the daily Git batch.');
       } else if (action === 'delete') {
-        await firstValueFrom(this.http.delete(url, { params: { revision: row.revision } }));
+        await firstValueFrom(this.http.delete(url, { params: { revision: row.revision }, headers: changePreviewHeaders(previewId) }));
         this.confirmingDelete.set(null);
         this.message.set('Deletion queued for the daily Git batch.');
       } else {
         const card = await firstValueFrom(this.http.post<{ taskKey: string }>(url + '/propose-rule', { revision: row.revision }));
         this.proposedCard.set(card.taskKey);
       }
+      this.notePreview.set(null);
       this.retryLoad();
     } catch (failure) {
       const error = failure as { error?: { message?: string; detail?: string } };

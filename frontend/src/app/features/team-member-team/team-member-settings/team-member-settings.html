@@ -1,0 +1,29 @@
+@if (attributes(); as values) {
+  <div class="team-sheet-editor" data-testid="team-member-settings"><h3>Attributes</h3><p>Saving creates a new activation revision and requires Owner verification.</p>
+    @if (values.focus) { <fieldset><legend>Focus weights · {{ focusTotal() }} / 100</legend><p>Controls the share of grounds and report items by area. An area at zero is excluded.</p>
+      <div class="team-sheet-focus">@for (area of values.focus | keyvalue; track area.key) {
+        <label>{{ roleLabel(area.key) }} <input type="number" min="0" max="100" [value]="area.value" (input)="editFocus(area.key, +$any($event.target).value)" /></label>
+      }</div>
+      @if (focusTotal() !== 100) { <small role="alert">Focus weights must sum to 100.</small> }
+    </fieldset> }
+    <div class="team-sheet-controls">
+      <label>Autonomy <small>Controls granted operations: observe, propose, or manager decisions within grants.</small><select [value]="values.autonomy" (change)="edit('autonomy', $any($event.target).value)"><option value="A0">A0 · Observe</option><option value="A1">A1 · Propose</option>@if (person().kind === 'manager') { <option value="A2">A2 · Decide</option> }</select></label>
+      <label>Risk appetite <small>Controls whether proposals may be reversible in one area, cross area, or structural.</small><select [value]="values.riskAppetite" (change)="edit('riskAppetite', $any($event.target).value)"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+      <label>Thoroughness <small>Sets evidence depth and thinking level; 4 or 5 permits a weekly investigation.</small><input type="number" min="1" max="5" [value]="values.thoroughness" (input)="edit('thoroughness', +$any($event.target).value)" /></label>
+      <label>Signal threshold <small>Minimum importance for reports; verified fact floors always pass.</small><input type="number" min="0" max="100" [value]="values.signalThreshold" (input)="edit('signalThreshold', +$any($event.target).value)" /></label>
+      @if (modelCategories().length) {
+        <label>Model category <small>Selects the model each run routes to, and so the weekly cost.</small><select data-testid="team-member-model-category" [value]="modelCategory()" (change)="editModelCategory($any($event.target).value)">
+          <option value="">Agent role default · {{ roleModelCategory() }}</option>
+          @for (category of modelCategories(); track category) { <option [value]="category" [selected]="category === modelCategory()">{{ category }}</option> }
+        </select></label>
+      }
+    </div>
+    @if (verification(); as template) { <ng-container *ngTemplateOutlet="template" /> }
+    @if (preview(); as request) {
+      <app-change-preview [request]="request" confirmLabel="Save attributes" [busy]="saving()"
+        (confirmed)="save($event)" (cancelled)="preview.set(null)" />
+    } @else {
+      <button type="button" class="team-primary" data-testid="team-member-save-attributes" [disabled]="!canSave()" (click)="review()">Save attributes</button>
+    }
+  </div>
+}
