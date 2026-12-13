@@ -60,6 +60,8 @@ AgentStudio.Configuration.OrchestratorConfigService | Singleton | AgentStudio.Co
 AgentStudio.Configuration.WorkspaceManagementService | Singleton | AgentStudio.Configuration.WorkspaceManagementService
 AgentStudio.DecisionRecords.StudioDecisionCostService | Singleton | AgentStudio.DecisionRecords.StudioDecisionCostService
 AgentStudio.DecisionRecords.StudioDecisionStore | Singleton | AgentStudio.DecisionRecords.StudioDecisionStore
+AgentStudio.DecisionRecords.StudioVersionCapture | Singleton | AgentStudio.DecisionRecords.StudioVersionCapture
+AgentStudio.DecisionRecords.StudioVersionReader | Singleton | AgentStudio.DecisionRecords.StudioVersionReader
 AgentStudio.Deploy.CardPreviewService | Singleton | AgentStudio.Deploy.CardPreviewService
 AgentStudio.Deploy.DeployRecordStore | Singleton | AgentStudio.Deploy.DeployRecordStore
 AgentStudio.Deploy.DeploySecretReadiness | Singleton | AgentStudio.Deploy.DeploySecretReadiness
@@ -773,6 +775,7 @@ AgentStudio.Tasks.TaskTransitionService | Singleton | AgentStudio.Tasks.TaskTran
 AgentStudio.Tasks.TaskWatcherService | Singleton | AgentStudio.Tasks.TaskWatcherService
 AgentStudio.Tasks.TimelineLog | Singleton | AgentStudio.Tasks.TimelineLog
 AgentStudio.Tasks.TitleGenerationService | Singleton | AgentStudio.Tasks.TitleGenerationService
+AgentStudio.TeamMembers.ChangeImpactService | Singleton | AgentStudio.TeamMembers.ChangeImpactService
 AgentStudio.TeamMembers.DepartmentSources | Singleton | AgentStudio.TeamMembers.DepartmentSources
 AgentStudio.TeamMembers.FleetDiagnosisGrounds | Singleton | AgentStudio.TeamMembers.FleetDiagnosisGrounds
 AgentStudio.TeamMembers.FleetOperatorJournal | Singleton | AgentStudio.TeamMembers.FleetOperatorJournal
@@ -805,6 +808,7 @@ AgentStudio.TeamMembers.SteeringCaseLedger | Singleton | AgentStudio.TeamMembers
 AgentStudio.TeamMembers.SteeringEvidence | Singleton | AgentStudio.TeamMembers.SteeringEvidence
 AgentStudio.TeamMembers.SteeringScopeResolver | Singleton | AgentStudio.TeamMembers.SteeringScopeResolver
 AgentStudio.TeamMembers.TeamChangeLog | Singleton | AgentStudio.TeamMembers.TeamChangeLog
+AgentStudio.TeamMembers.TeamDecisionCoordinator | Singleton | factory -> AgentStudio.TeamMembers.TeamDecisionCoordinator
 AgentStudio.TeamMembers.TeamDefinitionEditor | Singleton | AgentStudio.TeamMembers.TeamDefinitionEditor
 AgentStudio.TeamMembers.TeamDefinitionReader | Singleton | AgentStudio.TeamMembers.TeamDefinitionReader
 AgentStudio.TeamMembers.TeamHiring | Singleton | AgentStudio.TeamMembers.TeamHiring
@@ -1005,6 +1009,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Deploy.Car
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Deploy.DeploymentInterventionWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Projects.EnvironmentHealthWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Tasks.DecisionReminderSweepHostedService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.DecisionRecords.StudioVersionFacts
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.DeliveryChainReconciler
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Tasks.BatchMoveJobCoordinator
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Tasks.TaskIndexCacheDiagnosticsService

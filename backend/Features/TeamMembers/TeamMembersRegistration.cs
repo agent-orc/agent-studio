@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using AgentStudio.Registry;
 using AgentStudio.StudioData;
 using AgentStudio.Tasks;
@@ -28,6 +29,8 @@ internal static class TeamMembersRegistration
         registrations.AddSingleton<IStudioDataValidator, TeamMemberNotesMigrationValidator>();
         registrations.AddSingleton<IStudioDataValidator, TeamDefinitionValidator>();
         registrations.AddSingleton<TeamDefinitionReader>();
+        registrations.AddSingleton(sp => new TeamDecisionCoordinator(sp.GetRequiredService<StudioDecisionStore>(),
+            sp.GetRequiredService<TeamDefinitionReader>(), sp.GetRequiredService<TimeProvider>()));
         registrations.AddSingleton<TeamChangeLog>();
         registrations.AddSingleton<TeamRetirements>();
         registrations.AddSingleton<TeamDefinitionEditor>();

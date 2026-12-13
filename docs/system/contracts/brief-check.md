@@ -152,6 +152,20 @@ steward after the guide records findings. It uses the project Card steward
 instance and treats its answer as Shadow even if that instance is active.
 Projects outside AGT keep the Ready check described above.
 
+Since AGT-4982, the review runs through the
+[team decision flow](team-definition.md#decision-flow) in Shadow. Its
+decision kind is `card.object`, its target is the card and its revision is
+the hold's brief hash. The steward's right in the project team file decides
+whether a second opinion, dispute decider or upward decision runs. Each
+member called receives the same hold prompt with its own title, charter,
+notes and role. Only a dispute or upward decider also sees `verdicts`.
+Before a team file names the steward, the steward decides alone. If the
+team file cannot be read, the hold is recorded as unavailable. The
+steward's run returns its rating together with its verdict, so for `alone`
+the giver starts once that answer arrives. Under `with-second-opinion`, both
+start together. The weekly report compares the team's `outcome` step with the
+human decision. Real effects remain off.
+
 The guide opens the shared decision record and queues the brief revision and
 findings in the installation decision database. The review also reads the
 member's allowed notes, recorded owner decisions and applicable project rules.

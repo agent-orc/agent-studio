@@ -1,0 +1,25 @@
+@let value = flow();
+<section aria-labelledby="team-decision" data-testid="team-decision">
+  <h2 id="team-decision">Team decision</h2>
+  <dl class="headline-facts">
+    <div><dt>Decision kind</dt><dd><code>{{ value.decisionKind }}</code></dd></div>
+    <div><dt>Right</dt><dd>{{ value.rightLabel }}</dd></div>
+    <div><dt>Team version</dt><dd class="numeric">{{ value.teamVersion ? value.teamVersion.slice(0, 12) : 'No published team' }}</dd></div>
+    @if (value.shadow) { <div><dt>Mode</dt><dd>Shadow, no effect</dd></div> }
+  </dl>
+  <ol class="team-flow">
+    @for (row of value.rows; track row.key) {
+      <li>
+        <strong>{{ row.label }}</strong>
+        <div class="team-flow__body">
+          <div class="team-flow__line">
+            @if (row.member) { <span>{{ row.member }}</span> }
+            @if (row.choice) { <span>{{ row.choice }}</span> }
+            @if (row.status) { <app-status-indicator [tone]="row.tone" [label]="row.status" /> }
+          </div>
+          @if (row.detail) { <p class="muted">{{ row.detail }}</p> }
+        </div>
+      </li>
+    }
+  </ol>
+</section>

@@ -21,7 +21,8 @@ public sealed partial class CardStewardCheck(
     RuntimePromptService prompts,
     TimeProvider clock,
     ILogger<CardStewardCheck> logger,
-    StudioDecisionStore decisionRecords)
+    StudioDecisionStore decisionRecords,
+    TeamDecisionCoordinator coordinator)
 {
     public const string TemplateName = "card-steward.md";
     private const int GroundsBudget = 32_000;
@@ -74,7 +75,8 @@ public sealed partial class CardStewardCheck(
     }
 
     private async Task<BriefCheckOutcome?> CheckTeamMemberAsync(BriefCheckInput input, ProjectRecord project,
-        TeamMemberActivationV1 activation, CancellationToken ct, BriefHoldReview? hold = null)
+        TeamMemberActivationV1 activation, CancellationToken ct, BriefHoldReview? hold = null,
+        TeamVerdictInput? teamRun = null)
     {
         var scope = project.WorkspaceId;
         var instance = activation.InstanceId!;
@@ -119,18 +121,10 @@ public sealed partial class CardStewardCheck(
         IReadOnlyList<string> outputs = [];
         try
         {
-            var prompt = RenderPrompt(prompts, activation, input, memory, groundDecisions, rules, hold?.Findings);
+            var prompt = RenderPrompt(prompts, activation, input, memory, groundDecisions, rules, hold?.Findings, teamRun);
             outcome = await runner.CheckStewardAsync(input with { Decider = instance }, prompt, sources,
                 activation.Descriptor.Model.Thinking, scope, ct, holdReview: hold is not null).ConfigureAwait(false);
-            if (hold is not null)
-            {
-                ct.ThrowIfCancellationRequested();
-                if (StillCurrent(scope, activation))
-                    RecordHoldOutcome(hold, activation, outcome);
-                else
-                    RecordHoldUnavailable(hold, "The Card steward activation changed during the review.");
-                return outcome;
-            }
+            if (hold is not null) return outcome;
             if (outcome.Status == BriefCheckStatuses.Unavailable)
             {
                 logger.LogWarning("Card steward unavailable for {Card}: {Reason} {Detail}",
@@ -160,7 +154,8 @@ public sealed partial class CardStewardCheck(
 
     internal static string RenderPrompt(RuntimePromptService prompts, TeamMemberActivationV1 activation,
         BriefCheckInput input, IReadOnlyList<TeamMemberNote> memory, IReadOnlyList<TeamMemberGroundDecisionV1>? groundDecisions,
-        IReadOnlyDictionary<string, string> rules, IReadOnlyList<BriefCheckFinding>? findings = null)
+        IReadOnlyDictionary<string, string> rules, IReadOnlyList<BriefCheckFinding>? findings = null,
+        TeamVerdictInput? teamRun = null)
     {
         var evidence = new
         {
@@ -174,6 +169,12 @@ public sealed partial class CardStewardCheck(
             {
                 evidence.card, evidence.notes, evidence.ownerDecisions, evidence.projectRules,
                 findings = findings.Select((finding, index) => new { id = FindingRef(index), finding }),
+                role = teamRun?.Role,
+                // Only a dispute decider or an upward decider sees other verdicts; a second opinion stays blind.
+                verdicts = teamRun is { Verdicts.Count: > 0 } ? teamRun.Verdicts.Select(verdict => new
+                {
+                    member = verdict.MemberId, verdict = verdict.Outcome, reason = verdict.Reason, verdict.RequiredChange,
+                }) : null,
             }, Json);
         return prompts.RenderUnrecorded(findings is null ? TemplateName : HoldTemplateName, new Dictionary<string, string?>
         {
