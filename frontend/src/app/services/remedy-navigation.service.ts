@@ -9,7 +9,7 @@ import { TaskReferenceNavigationService } from './task-reference-navigation.serv
 // eslint-disable-next-line no-restricted-imports
 import { StudioTabStateService } from '../core/navigation/studio-tab-state.service';
 // eslint-disable-next-line no-restricted-imports
-import { WorkspaceOverlaysService } from '../features/shell/state/workspace-overlays.service';
+import { WorkspaceOverlaysService } from '../core/workspace/workspace-overlays.service';
 
 /**
  * AGT-3580 - where a remedy link goes. A readiness remedy or a pickup-hold way

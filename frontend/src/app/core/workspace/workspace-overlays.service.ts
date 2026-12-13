@@ -1,6 +1,6 @@
 import { Injectable, computed, signal } from '@angular/core';
-import { routeSegmentOf, withRouteSegment } from '../../../core/navigation/url-hash.util';
-import { ledgerScopeFromHash, type UsageLedgerScope } from '../../usage-cockpit';
+import { routeSegmentOf, withRouteSegment } from '../navigation/url-hash.util';
+import { ledgerScopeFromHash, type UsageLedgerScope } from '../navigation/usage-ledger-hash';
 
 /**
  * Sections of the single, consolidated Workspace-settings view.
@@ -49,7 +49,7 @@ const TOKEN_USAGE_ROUTE = /^\/workspace(?:\/settings)?\/tokens(?:\/(?:claude|cod
 export type WorkspaceTokenUsagePage = 'workspace' | 'analysis' | 'claude' | 'codex' | 'model-calls';
 
 /**
- * Shell-feature service: open/close state + URL-hash sync for the consolidated
+ * Core workspace service: open/close state + URL-hash sync for the consolidated
  * Workspace-settings view. One view, one open flag, one active section.
  *
  * The view is deep-linkable so a bookmark or copy-pasted address reproduces the

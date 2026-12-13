@@ -23,7 +23,7 @@ import {
   type DecisionTaskLink,
   type OperatorAttentionItem,
 } from '../../../operator-attention';
-import { WorkspaceOverlaysService, type WorkspaceSettingsSection } from '../../../shell';
+import { WorkspaceOverlaysService, type WorkspaceSettingsSection } from '../../../../core/workspace/workspace-overlays.service';
 import { StudioPanelStateService } from '../../../../core/navigation/studio-panel-state.service';
 import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { nameWithVisibleText } from '@studio/ui/utils/accessible-name';

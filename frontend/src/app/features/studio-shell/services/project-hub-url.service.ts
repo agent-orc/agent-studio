@@ -9,7 +9,7 @@ import {
   resolveProjectSection,
   withProjectHubRoute,
 } from '../../project-detail/route';
-import { WorkspaceManagerService } from '../../shell';
+import { WorkspaceManagerService } from '../../../core/workspace/workspace-manager.service';
 import { FeatureFlagsService } from '../../../services/feature-flags.service';
 import { TaskService } from '../../../services/task.service';
 import { withRouteSegment } from '../../../core/navigation/url-hash.util';

@@ -7,6 +7,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { ProjectHubViewComponent } from './project-hub-view.component';
 import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { studioTabKey } from '../../../../core/navigation/studio-tab';
+import { WORKSPACE_DIRECTORY_PROVIDER } from '../../../../services/workspace-directory.provider';
 
 /**
  * Cycle 11c smoke. Compiles + instantiates the standalone component.
@@ -26,6 +27,7 @@ describe('ProjectHubViewComponent (smoke)', () => {
       await TestBed.configureTestingModule({
         imports: [ProjectHubViewComponent],
         providers: [
+          WORKSPACE_DIRECTORY_PROVIDER,
           provideZonelessChangeDetection(),
           provideHttpClient(),
           provideHttpClientTesting(),
@@ -55,6 +57,7 @@ describe('ProjectHubViewComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [ProjectHubViewComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -80,7 +83,7 @@ describe('ProjectHubViewComponent (smoke)', () => {
   it('hosts application runtime observability in Operations', async () => {
     await TestBed.configureTestingModule({
       imports: [ProjectHubViewComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(),
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
         provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(ProjectHubViewComponent);
@@ -97,7 +100,7 @@ describe('ProjectHubViewComponent (smoke)', () => {
   it('targets an Operations marker release only in its own project Deploy view', async () => {
     await TestBed.configureTestingModule({
       imports: [ProjectHubViewComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(),
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
         provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(ProjectHubViewComponent);
@@ -115,7 +118,7 @@ describe('ProjectHubViewComponent (smoke)', () => {
   it('keeps agent-work observability in the Deck Agent activity rail', async () => {
     await TestBed.configureTestingModule({
       imports: [ProjectHubViewComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(),
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
         provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(ProjectHubViewComponent);
@@ -138,7 +141,7 @@ describe('ProjectHubViewComponent (smoke)', () => {
   ] as const)('opens the retired %s section in its new area', async (section, rail, deployView) => {
     await TestBed.configureTestingModule({
       imports: [ProjectHubViewComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(),
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
         provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(ProjectHubViewComponent);
@@ -153,7 +156,7 @@ describe('ProjectHubViewComponent (smoke)', () => {
     window.localStorage?.removeItem('atp.studio.tabs.v1');
     await TestBed.configureTestingModule({
       imports: [ProjectHubViewComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(),
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
         provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const tabState = TestBed.inject(StudioTabStateService);
@@ -183,6 +186,7 @@ describe('ProjectHubViewComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [ProjectHubViewComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(), provideHttpClient(),
         provideHttpClientTesting(), provideRouter([]),
       ],
@@ -205,6 +209,7 @@ describe('ProjectHubViewComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [ProjectHubViewComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(), provideHttpClient(),
         provideHttpClientTesting(), provideRouter([]),
       ],
@@ -231,6 +236,7 @@ describe('ProjectHubViewComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [ProjectHubViewComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),

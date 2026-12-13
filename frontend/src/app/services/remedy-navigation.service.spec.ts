@@ -5,7 +5,7 @@ import { RemedyNavigationService } from './remedy-navigation.service';
 import { FeatureFlagsService } from './feature-flags.service';
 import { TaskReferenceNavigationService } from './task-reference-navigation.service';
 import { StudioTabStateService } from '../core/navigation/studio-tab-state.service';
-import { WorkspaceOverlaysService } from '../features/shell/state/workspace-overlays.service';
+import { WorkspaceOverlaysService } from '../core/workspace/workspace-overlays.service';
 
 describe('RemedyNavigationService', () => {
   const overlays = { open: vi.fn(), close: vi.fn() };

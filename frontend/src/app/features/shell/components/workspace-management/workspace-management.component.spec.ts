@@ -7,6 +7,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { WorkspaceManagementComponent } from './workspace-management.component';
 import type { RegistryProjectSummary, RegistryWorkspaceListItem } from '../../../../models/task.model';
 import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
+import { WORKSPACE_DIRECTORY_PROVIDER } from '../../../../services/workspace-directory.provider';
 
 /**
  * AGT-2035 smoke. Compiles + instantiates the standalone component,
@@ -18,6 +19,7 @@ describe('WorkspaceManagementComponent (smoke)', () => {
       await TestBed.configureTestingModule({
         imports: [WorkspaceManagementComponent],
         providers: [
+          WORKSPACE_DIRECTORY_PROVIDER,
           provideZonelessChangeDetection(),
           provideHttpClient(),
           provideHttpClientTesting(),
@@ -50,6 +52,7 @@ describe('WorkspaceManagementComponent workspace-delete gating', () => {
     await TestBed.configureTestingModule({
       imports: [WorkspaceManagementComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
