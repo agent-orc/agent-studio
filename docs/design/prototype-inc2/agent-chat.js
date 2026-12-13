@@ -771,6 +771,7 @@
     `;
 
     bindDockEvents(dock, D, state);
+    window.STUDIO_HOVER_CARDS?.enrich(dock);
   }
 
   // ==================== 2. CENTRAL ALL-SESSIONS CHAT HUB (#chat) ====================

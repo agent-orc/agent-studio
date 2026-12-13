@@ -2584,6 +2584,122 @@
       font-size: 11px;
       flex-wrap: wrap;
     }
+    /* Universal Floating Hover Inspector (.hv-*) & Day-Chapter Timeline (.ev-day-*) */
+    .hv-chip {
+      text-decoration: none;
+      border-bottom: 1px dotted color-mix(in srgb, var(--accent) 65%, transparent);
+      cursor: help;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+    .hv-chip:hover, .hv-chip:focus-visible {
+      border-bottom-color: var(--accent);
+    }
+    .hv-popover {
+      position: fixed;
+      z-index: 95;
+      width: 356px;
+      max-width: calc(100vw - 16px);
+      padding: 11px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      box-shadow: var(--shadow-pop);
+      color: var(--fg);
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: auto;
+    }
+    .hv-popover[hidden] { display: none !important; }
+    .hv-seg-bar {
+      display: flex;
+      height: 7px;
+      width: 100%;
+      border-radius: 999px;
+      overflow: hidden;
+      background: var(--bg-muted);
+      gap: 1px;
+    }
+    .hv-s-in    { background: #3b82f6; }
+    .hv-s-cache { background: #10b981; }
+    .hv-s-think { background: #f59e0b; }
+    .hv-s-out   { background: #8b5cf6; }
+    .hv-dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      margin-right: 4px;
+    }
+    .hv-dot.in    { background: #3b82f6; }
+    .hv-dot.cache { background: #10b981; }
+    .hv-dot.think { background: #f59e0b; }
+    .hv-dot.out   { background: #8b5cf6; }
+    .hv-model-row {
+      display: grid;
+      grid-template-columns: minmax(105px, auto) minmax(0, 1fr) auto 46px;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 6px;
+      border-radius: 5px;
+      background: var(--bg-subtle);
+      font-size: 11px;
+    }
+    .ev-day-group {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-bottom: 22px;
+      padding-bottom: 22px;
+      border-bottom: 1px dashed var(--border-strong);
+    }
+    .ev-day-group:last-child {
+      border-bottom: 0;
+      margin-bottom: 0;
+      padding-bottom: 0;
+    }
+    .ev-day-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px 14px;
+      padding: 10px 14px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-subtle);
+    }
+    .ev-day-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 750;
+      font-size: 13.5px;
+      color: var(--fg-strong);
+    }
+    .ev-day-rail {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding-left: 18px;
+      margin-left: 12px;
+      border-left: 2px solid var(--border-strong);
+      position: relative;
+    }
+    .ev-day-item {
+      position: relative;
+    }
+    .ev-day-dot {
+      position: absolute;
+      left: -24px;
+      top: 18px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--bg-surface);
+      border: 2.5px solid var(--accent);
+    }
     /* Evolution Chronicler (#progress) & Autonomous Team-Chef Pitch */
     .ev-autonomy-banner {
       display: flex;
@@ -2869,6 +2985,7 @@
 <script src="project-scope.js"></script>
 <script src="installation-cockpit.js"></script>
 <script src="evolution-story.js"></script>
+<script src="hover-telemetry.js"></script>
 <script src="pages-complete.js"></script>
 <script>
 (function () {
@@ -3329,9 +3446,10 @@
               <div class="doc-reader-row" style="padding:10px 12px;align-items:center;flex-wrap:wrap">
                 <div style="min-width:260px;flex:1">
                   <div style="display:flex;align-items:center;gap:6px;margin-bottom:2px;flex-wrap:wrap">
-                    <strong class="mono" style="color:var(--accent-strong)">${cd.id}</strong>
+                    <strong class="mono hv-chip" data-hover-dec="${cd.id}" style="color:var(--accent-strong)">${cd.id}</strong>
                     <a href="#tasks/${cd.task}" class="concept-chip" style="text-decoration:none">${cd.task} →</a>
                     <span class="badge ok" style="font-size:10.5px">${cd.by}</span>
+                    <span class="ver-chip mono hv-chip" data-hover-tok="dec:${cd.id}" style="font-size:10.5px">${cd.id === 'DEC-55' ? '44k tok · $0.31' : '62k tok · $0.44'}</span>
                   </div>
                   <div style="font-weight:600;color:var(--fg-strong);font-size:13px">${cd.q}</div>
                   <div class="dim" style="font-size:11.5px">Aktive Lösung: <strong>${cd.rec}</strong></div>
@@ -4459,6 +4577,7 @@
       window.STUDIO_AGENT_CHAT.renderDock(D, state);
     }
     bind();
+    window.STUDIO_HOVER_CARDS?.enrich(document.body);
   }
 
   function bind() {

@@ -30,6 +30,12 @@
   const MILESTONES = [
     {
       id: 'M-04',
+      dayId: 'DAY-1213',
+      dayTitle: 'Heute · Sonntag, 13. Dez 2026',
+      dayTokId: 'day:DAY-1213',
+      dayTokLabel: '812k tok · $5.48 · 3 Modelle',
+      tokId: 'milestone:M-04',
+      tokLabel: '346k tok · $2.38',
       date: 'Heute · 21:20',
       category: 'ui',
       autonomy: 'team-chef',
@@ -62,6 +68,12 @@
     },
     {
       id: 'M-03',
+      dayId: 'DAY-1213',
+      dayTitle: 'Heute · Sonntag, 13. Dez 2026',
+      dayTokId: 'day:DAY-1213',
+      dayTokLabel: '812k tok · $5.48 · 3 Modelle',
+      tokId: 'milestone:M-03',
+      tokLabel: '466k tok · $3.10',
       date: '13 Dec · 19:45',
       category: 'ui',
       autonomy: 'team-chef',
@@ -92,6 +104,12 @@
     },
     {
       id: 'M-02',
+      dayId: 'DAY-1212',
+      dayTitle: 'Gestern · Samstag, 12. Dez 2026',
+      dayTokId: 'day:DAY-1212',
+      dayTokLabel: '648k tok · $4.12 · 3 Modelle',
+      tokId: 'milestone:M-02',
+      tokLabel: '648k tok · $4.12',
       date: '12 Dec · 16:30',
       category: 'ops',
       autonomy: 'team-chef',
@@ -122,6 +140,12 @@
     },
     {
       id: 'M-01',
+      dayId: 'DAY-1210',
+      dayTitle: 'Donnerstag, 10. Dez 2026',
+      dayTokId: 'day:DAY-1210',
+      dayTokLabel: '520k tok · $3.28 · 2 Modelle',
+      tokId: 'milestone:M-01',
+      tokLabel: '520k tok · $3.28',
       date: '10 Dec · 08:15',
       category: 'ops',
       autonomy: 'owner',
@@ -237,113 +261,151 @@
         <span class="dim" style="font-size:12px">Klicke auf „Live-Nachher im Iframe laden“, um jeden historischen Screen direkt interaktiv zu prüfen.</span>
       </div>
 
-      <!-- Milestone Cards -->
-      <div style="display:flex;flex-direction:column;gap:14px">
-        ${filtered.map(m => {
-          const acked = !!evState.ack[m.id];
-          const vetos = evState.vetos[m.id] || [];
-          const showLive = !!evState.liveAfterOpen[m.id];
-          return `
-            <article class="ev-milestone">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-                <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
-                  <span class="mono" style="font-weight:750;color:var(--accent-strong);font-size:13px">${esc(m.id)}</span>
-                  <span class="mono dim" style="font-size:11.5px">${esc(m.date)}</span>
-                  <span class="badge ${m.autonomy === 'team-chef' ? 'ok' : 'info'}">${m.autonomy === 'team-chef' ? '⚡ Team-Chef autonom' : '✓ Owner-Entscheid'}</span>
-                  <span class="dim" style="font-size:11.5px">Entschieden: <strong style="color:var(--fg-strong)">${esc(m.decidedBy)}</strong></span>
-                  <span class="badge neutral">${esc(m.secondOpinion)}</span>
+      <!-- Milestones Grouped by Distinct Day Chapters -->
+      <div>
+        ${(() => {
+          const dayMap = [];
+          for (const m of filtered) {
+            let grp = dayMap.find(g => g.dayId === m.dayId);
+            if (!grp) {
+              grp = { dayId: m.dayId, dayTitle: m.dayTitle, dayTokId: m.dayTokId, dayTokLabel: m.dayTokLabel, items: [], add: 0, del: 0, screens: 0 };
+              dayMap.push(grp);
+            }
+            grp.items.push(m);
+            grp.add += m.codeDiff.add;
+            grp.del += m.codeDiff.del;
+            grp.screens += m.uiDiff.screensChanged;
+          }
+          if (!dayMap.length) {
+            return '<div class="panel" style="padding:18px;text-align:center" class="dim">Keine Meilensteine für diesen Filter.</div>';
+          }
+          return dayMap.map(day => `
+            <section class="ev-day-group" aria-label="${esc(day.dayTitle)}">
+              <div class="ev-day-head">
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                  <span class="ev-day-badge">
+                    <span class="dot ok"></span>
+                    <span>${esc(day.dayTitle)}</span>
+                  </span>
+                  <span class="badge neutral">${day.items.length} ${day.items.length === 1 ? 'Meilenstein' : 'Meilensteine'}</span>
+                  <span class="mono dim" style="font-size:11.5px">+${day.add.toLocaleString('en-US')} / −${day.del} LOC · ${day.screens} UI-Screens</span>
                 </div>
-                <div style="display:flex;gap:6px;align-items:center">
-                  ${vetos.length ? `<span class="badge warn">${vetos.length} Nachjustierung</span>` : acked ? `<span class="badge ok">Gesehen ✓</span>` : `<span class="badge info">Neu im Digest</span>`}
-                </div>
+                <span class="ver-chip current mono hv-chip" data-hover-tok="${esc(day.dayTokId)}" style="font-size:11px">⚡ ${esc(day.dayTokLabel)}</span>
               </div>
+              <div class="ev-day-rail">
+                ${day.items.map(m => {
+                  const acked = !!evState.ack[m.id];
+                  const vetos = evState.vetos[m.id] || [];
+                  const showLive = !!evState.liveAfterOpen[m.id];
+                  return `
+                    <div class="ev-day-item">
+                      <span class="ev-day-dot" aria-hidden="true"></span>
+                      <article class="ev-milestone">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                          <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+                            <span class="mono" style="font-weight:750;color:var(--accent-strong);font-size:13px">${esc(m.id)}</span>
+                            <span class="mono dim" style="font-size:11.5px">${esc(m.date)}</span>
+                            <span class="badge ${m.autonomy === 'team-chef' ? 'ok' : 'info'}">${m.autonomy === 'team-chef' ? '⚡ Team-Chef autonom' : '✓ Owner-Entscheid'}</span>
+                            <span class="dim" style="font-size:11.5px">Entschieden: <strong style="color:var(--fg-strong)">${esc(m.decidedBy)}</strong></span>
+                            <span class="badge neutral">${esc(m.secondOpinion)}</span>
+                          </div>
+                          <div style="display:flex;gap:6px;align-items:center">
+                            <span class="ver-chip mono hv-chip" data-hover-tok="${esc(m.tokId)}" style="font-size:10.5px">${esc(m.tokLabel)}</span>
+                            ${vetos.length ? `<span class="badge warn">${vetos.length} Nachjustierung</span>` : acked ? `<span class="badge ok">Gesehen ✓</span>` : `<span class="badge info">Neu im Digest</span>`}
+                          </div>
+                        </div>
 
-              <h2 style="margin:0;font-size:16px;color:var(--fg-strong)">${esc(m.title)}</h2>
+                        <h2 style="margin:0;font-size:16px;color:var(--fg-strong)">${esc(m.title)}</h2>
 
-              <!-- Team-Chef Pitch & Transparent Decision Trail -->
-              <div class="ev-pitch">
-                <div style="font-size:12.5px">
-                  <strong style="color:var(--fg-strong)">Team-Chef Pitch (Ergebnis &amp; Nutzen):</strong> ${esc(m.pitch)}
-                </div>
-                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-                  ${m.decisions.map(d => `<a href="${esc(d.href)}" class="ver-chip current" style="text-decoration:none"><strong>${esc(d.key)}</strong>: ${esc(d.choice)} →</a>`).join('')}
-                </div>
-              </div>
+                        <!-- Team-Chef Pitch & Transparent Decision Trail -->
+                        <div class="ev-pitch">
+                          <div style="font-size:12.5px">
+                            <strong style="color:var(--fg-strong)">Team-Chef Pitch (Ergebnis &amp; Nutzen):</strong> ${esc(m.pitch)}
+                          </div>
+                          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                            ${m.decisions.map(d => `<a href="${esc(d.href)}" ${/^DEC-/i.test(d.key) ? `data-hover-dec="${esc(d.key)}"` : ''} class="ver-chip current" style="text-decoration:none"><strong>${esc(d.key)}</strong>: ${esc(d.choice)} →</a>`).join('')}
+                          </div>
+                        </div>
 
-              <!-- Visual Before / After UI Diff + Quantitative Code Diff -->
-              <div class="ev-diff-grid">
-                <div class="ev-shot-box">
-                  <div class="ev-shot-head">
-                    <span><strong>Vorher</strong> · Historischer Screenshot</span>
-                    <span class="mono dim">${esc(m.uiDiff.visualDelta)} · ${m.uiDiff.regressions} Regressionen</span>
-                  </div>
-                  <img src="${esc(m.beforeShot)}" alt="${esc(m.beforeLabel)}" loading="lazy" style="width:100%;height:190px;object-fit:cover;object-position:top left;display:block;border-bottom:1px solid var(--border)">
-                  <div class="dim" style="padding:7px 10px;font-size:11.5px">${esc(m.beforeLabel)}</div>
-                </div>
+                        <!-- Visual Before / After UI Diff + Quantitative Code Diff -->
+                        <div class="ev-diff-grid">
+                          <div class="ev-shot-box">
+                            <div class="ev-shot-head">
+                              <span><strong>Vorher</strong> · Historischer Screenshot</span>
+                              <span class="mono dim">${esc(m.uiDiff.visualDelta)} · ${m.uiDiff.regressions} Regressionen</span>
+                            </div>
+                            <img src="${esc(m.beforeShot)}" alt="${esc(m.beforeLabel)}" loading="lazy" style="width:100%;height:190px;object-fit:cover;object-position:top left;display:block;border-bottom:1px solid var(--border)">
+                            <div class="dim" style="padding:7px 10px;font-size:11.5px">${esc(m.beforeLabel)}</div>
+                          </div>
 
-                <div class="ev-shot-box">
-                  <div class="ev-shot-head">
-                    <span><strong>Nachher</strong> · Aktueller Stand (${m.uiDiff.screensChanged} Screens · +${m.uiDiff.newModules} Module)</span>
-                    <button type="button" class="pill-btn ${showLive ? 'primary' : ''}" data-ev-live="${esc(m.id)}" style="height:22px;font-size:10.5px">${showLive ? '✕ Iframe schließen' : '▣ Live-Nachher im Iframe laden'}</button>
-                  </div>
-                  ${showLive ? `
-                    <div class="cw-browser-chrome" role="toolbar" aria-label="Embedded Browser Bar">
-                      <span class="cw-win-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                      <div class="cw-url-pill" title="http://127.0.0.1:4044/prototype-inc2/${esc(m.afterRoute)}">
-                        <span aria-hidden="true">🌐</span>
-                        <span class="cw-url-txt">http://127.0.0.1:4044/prototype-inc2/${esc(m.afterRoute)}</span>
-                      </div>
-                      <a href="${esc(m.afterRoute)}" target="_blank" rel="noopener" class="cw-nav-btn" title="In neuem Tab öffnen">↗</a>
+                          <div class="ev-shot-box">
+                            <div class="ev-shot-head">
+                              <span><strong>Nachher</strong> · Aktueller Stand (${m.uiDiff.screensChanged} Screens · +${m.uiDiff.newModules} Module)</span>
+                              <button type="button" class="pill-btn ${showLive ? 'primary' : ''}" data-ev-live="${esc(m.id)}" style="height:22px;font-size:10.5px">${showLive ? '✕ Iframe schließen' : '▣ Live-Nachher im Iframe laden'}</button>
+                            </div>
+                            ${showLive ? `
+                              <div class="cw-browser-chrome" role="toolbar" aria-label="Embedded Browser Bar">
+                                <span class="cw-win-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                                <div class="cw-url-pill" title="http://127.0.0.1:4044/prototype-inc2/${esc(m.afterRoute)}">
+                                  <span aria-hidden="true">🌐</span>
+                                  <span class="cw-url-txt">http://127.0.0.1:4044/prototype-inc2/${esc(m.afterRoute)}</span>
+                                </div>
+                                <a href="${esc(m.afterRoute)}" target="_blank" rel="noopener" class="cw-nav-btn" title="In neuem Tab öffnen">↗</a>
+                              </div>
+                              <iframe src="${esc(m.afterRoute)}" title="${esc(m.afterTitle)}" sandbox="allow-scripts allow-same-origin" style="width:100%;height:260px;border:0;display:block;background:var(--bg-surface)"></iframe>
+                            ` : `
+                              <div style="padding:10px 12px;display:flex;flex-direction:column;gap:6px">
+                                <strong style="font-size:12.5px;color:var(--fg-strong)">${esc(m.afterTitle)}</strong>
+                                ${m.afterHighlights.map(h => `<div style="font-size:12px;display:flex;gap:6px"><span style="color:var(--state-ok)">✓</span><span>${esc(h)}</span></div>`).join('')}
+                                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
+                                  <a href="#${esc(m.afterRoute.split('#')[1] || 'overview')}" class="pill-btn" style="height:24px;font-size:11px;text-decoration:none">Direkt zur Ansicht →</a>
+                                </div>
+                              </div>
+                            `}
+                          </div>
+                        </div>
+
+                        <!-- Code Diff Box -->
+                        <div style="padding:9px 11px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--bg-subtle);display:flex;flex-direction:column;gap:6px">
+                          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;font-size:12px">
+                            <span><strong style="color:var(--fg-strong)">Code-Diff:</strong> <span class="mono" style="color:var(--state-ok);font-weight:700">+${m.codeDiff.add.toLocaleString('en-US')}</span> <span class="mono dim">/ −${m.codeDiff.del} LOC</span> · ${m.codeDiff.files} Dateien</span>
+                            <span class="badge ok">Verify: ${esc(m.codeDiff.tests)}</span>
+                          </div>
+                          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px">
+                            ${m.files.map(f => `
+                              <div style="display:flex;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:6px;background:var(--bg-surface);border:1px solid var(--border-subtle);font-size:11px">
+                                <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg-strong)" title="${esc(f.note)}">${esc(f.path)}</span>
+                                <span class="mono" style="white-space:nowrap"><span style="color:var(--state-ok)">+${f.add}</span> <span class="dim">−${f.del}</span></span>
+                              </div>
+                            `).join('')}
+                          </div>
+                        </div>
+
+                        ${vetos.map(v => `<div class="doc-reader-row" style="font-size:12px"><span><strong>↺ Deine Nachjustierung:</strong> ${esc(v)}</span><span class="badge warn">Task-Follow-up vorgemerkt</span></div>`).join('')}
+
+                        ${evState.vetoFormOpen === m.id ? `
+                          <form data-ev-veto-form="${esc(m.id)}" style="display:flex;gap:6px">
+                            <input id="evVetoInp-${esc(m.id)}" class="input-compact" style="flex:1" placeholder="Was soll Team-Chef bei ${esc(m.id)} anpassen oder rückgängig machen?">
+                            <button type="submit" class="pill-btn primary" style="height:27px;font-size:11.5px">An Team-Chef senden</button>
+                          </form>
+                        ` : ''}
+
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:2px;border-top:1px solid var(--border-subtle)">
+                          <div style="display:flex;gap:6px;flex-wrap:wrap">
+                            <button type="button" class="pill-btn ${acked ? 'primary' : ''}" data-ev-ack="${esc(m.id)}" style="height:26px;font-size:11.5px">${acked ? 'Gesehen &amp; passt ✓' : '✓ Gesehen &amp; passt'}</button>
+                            <button type="button" class="pill-btn" data-ev-veto="${esc(m.id)}" style="height:26px;font-size:11.5px">↺ Nachjustieren / Veto</button>
+                            <button type="button" class="pill-btn" data-chat-launch="progress:${esc(m.id)}" style="height:26px;font-size:11.5px">✦ Mit @chronicler vertiefen</button>
+                          </div>
+                          <span class="mono dim" style="font-size:11px">Kuratierte Story · kein Execution-Blocker</span>
+                        </div>
+                      </article>
                     </div>
-                    <iframe src="${esc(m.afterRoute)}" title="${esc(m.afterTitle)}" sandbox="allow-scripts allow-same-origin" style="width:100%;height:260px;border:0;display:block;background:var(--bg-surface)"></iframe>
-                  ` : `
-                    <div style="padding:10px 12px;display:flex;flex-direction:column;gap:6px">
-                      <strong style="font-size:12.5px;color:var(--fg-strong)">${esc(m.afterTitle)}</strong>
-                      ${m.afterHighlights.map(h => `<div style="font-size:12px;display:flex;gap:6px"><span style="color:var(--state-ok)">✓</span><span>${esc(h)}</span></div>`).join('')}
-                      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px">
-                        <a href="#${esc(m.afterRoute.split('#')[1] || 'overview')}" class="pill-btn" style="height:24px;font-size:11px;text-decoration:none">Direkt zur Ansicht →</a>
-                      </div>
-                    </div>
-                  `}
-                </div>
+                  `;
+                }).join('')}
               </div>
-
-              <!-- Code Diff Box -->
-              <div style="padding:9px 11px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--bg-subtle);display:flex;flex-direction:column;gap:6px">
-                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;font-size:12px">
-                  <span><strong style="color:var(--fg-strong)">Code-Diff:</strong> <span class="mono" style="color:var(--state-ok);font-weight:700">+${m.codeDiff.add.toLocaleString('en-US')}</span> <span class="mono dim">/ −${m.codeDiff.del} LOC</span> · ${m.codeDiff.files} Dateien</span>
-                  <span class="badge ok">Verify: ${esc(m.codeDiff.tests)}</span>
-                </div>
-                <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px">
-                  ${m.files.map(f => `
-                    <div style="display:flex;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:6px;background:var(--bg-surface);border:1px solid var(--border-subtle);font-size:11px">
-                      <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg-strong)" title="${esc(f.note)}">${esc(f.path)}</span>
-                      <span class="mono" style="white-space:nowrap"><span style="color:var(--state-ok)">+${f.add}</span> <span class="dim">−${f.del}</span></span>
-                    </div>
-                  `).join('')}
-                </div>
-              </div>
-
-              ${vetos.map(v => `<div class="doc-reader-row" style="font-size:12px"><span><strong>↺ Deine Nachjustierung:</strong> ${esc(v)}</span><span class="badge warn">Task-Follow-up vorgemerkt</span></div>`).join('')}
-
-              ${evState.vetoFormOpen === m.id ? `
-                <form data-ev-veto-form="${esc(m.id)}" style="display:flex;gap:6px">
-                  <input id="evVetoInp-${esc(m.id)}" class="input-compact" style="flex:1" placeholder="Was soll Team-Chef bei ${esc(m.id)} anpassen oder rückgängig machen?">
-                  <button type="submit" class="pill-btn primary" style="height:27px;font-size:11.5px">An Team-Chef senden</button>
-                </form>
-              ` : ''}
-
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:2px;border-top:1px solid var(--border-subtle)">
-                <div style="display:flex;gap:6px;flex-wrap:wrap">
-                  <button type="button" class="pill-btn ${acked ? 'primary' : ''}" data-ev-ack="${esc(m.id)}" style="height:26px;font-size:11.5px">${acked ? 'Gesehen &amp; passt ✓' : '✓ Gesehen &amp; passt'}</button>
-                  <button type="button" class="pill-btn" data-ev-veto="${esc(m.id)}" style="height:26px;font-size:11.5px">↺ Nachjustieren / Veto</button>
-                  <button type="button" class="pill-btn" data-chat-launch="progress:${esc(m.id)}" style="height:26px;font-size:11.5px">✦ Mit @chronicler vertiefen</button>
-                </div>
-                <span class="mono dim" style="font-size:11px">Kuratierte Story · kein Execution-Blocker</span>
-              </div>
-            </article>
-          `;
-        }).join('')}
+            </section>
+          `).join('');
+        })()}
       </div>
     `;
   }

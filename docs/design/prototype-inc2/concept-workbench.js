@@ -358,7 +358,7 @@
             <span class="td-meta-chip">Owner: <strong>Product manager @ v2</strong></span>
             <span class="td-meta-chip">Blöcke: <strong>${approvedBlocks}/5 geprüft</strong></span>
             <span class="td-meta-chip">Entscheidungen: <strong>${decCount}/2 entschieden</strong></span>
-            <span class="td-meta-chip mono">194k tok · \$1.42</span>
+            <span class="td-meta-chip mono hv-chip" data-hover-tok="task:AGT-5017">194k tok · \$1.42</span>
           </div>
         </div>
       </header>
@@ -460,7 +460,7 @@
             </div>
             <div style="padding:9px 11px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--bg-subtle)">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px">
-                <strong style="color:var(--fg-strong);font-size:12.5px">Konzept-Entscheidung DEC-55: Wie vergibst oder entziehst du ein Recht im Chat? <span class="dim">(Action-Vorschläge selbst baut AGT-5008)</span></strong>
+                <strong class="hv-chip" data-hover-dec="DEC-55" style="color:var(--fg-strong);font-size:12.5px">Konzept-Entscheidung DEC-55: Wie vergibst oder entziehst du ein Recht im Chat? <span class="dim">(Action-Vorschläge selbst baut AGT-5008)</span></strong>
                 <span class="badge ${cwState.dec55By.startsWith('Owner') ? 'ok' : 'info'}">${cwState.dec55 ? esc(cwState.dec55By) : 'Deine Wahl'}</span>
               </div>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
@@ -518,7 +518,7 @@
             </table>
             <div style="padding:9px 11px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--bg-subtle)">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px">
-                <strong style="color:var(--fg-strong);font-size:12.5px">Konzept-Entscheidung DEC-56: Ziel-Sitzungsarchitektur festlegen</strong>
+                <strong class="hv-chip" data-hover-dec="DEC-56" style="color:var(--fg-strong);font-size:12.5px">Konzept-Entscheidung DEC-56: Ziel-Sitzungsarchitektur festlegen</strong>
                 <span class="badge ${cwState.dec56By.startsWith('Owner') ? 'ok' : 'info'}">${cwState.dec56 ? esc(cwState.dec56By) : 'Deine Wahl'}</span>
               </div>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">

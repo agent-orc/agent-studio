@@ -458,7 +458,7 @@
       const isTokOrCost =
         /\b\d+(?:\.\d+)?[km]\s*tok\b/i.test(txt) ||
         /\$\d+(?:\.\d+)?/.test(txt) ||
-        /\bQuota:\b/i.test(txt) ||
+        /\bQuota:/i.test(txt) ||
         (el.classList.contains('sym') && /Total card tokens/i.test(el.getAttribute('title') || ''));
 
       if (isTokOrCost) {
