@@ -36,6 +36,7 @@ internal static class RunnerRegistration
         registrations.AddSingleton<RemoteChatWorkBroker>();
         registrations.AddSingleton<LocalChatUsageTracker>();
         registrations.AddSingleton<OrchestratorChatService>();
+        registrations.AddSingleton<OrchestratorChatTurnService>();
         registrations.AddSingleton<OrchestratorRunner>(sp => new OrchestratorRunner(
             sp.GetRequiredService<ILogger<OrchestratorRunner>>(),
             sp.GetService<CliUsageParserRegistry>(),
