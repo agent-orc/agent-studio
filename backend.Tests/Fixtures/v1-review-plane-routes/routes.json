@@ -1,0 +1,123 @@
+{
+  "GET /api/v1/protocol": [
+    "route values: ",
+    "binds: ",
+    "cors preflight: False",
+    "permission GET: workspace.read"
+  ],
+  "GET /api/v1/reviews/attempts/{attemptId}": [
+    "route values: attemptId",
+    "binds: context:HttpContext, attemptId:String",
+    "cors preflight: False",
+    "permission GET: project.read"
+  ],
+  "GET /api/v1/runs/{runId}/result-handoff": [
+    "route values: runId",
+    "binds: runId:String",
+    "cors preflight: False",
+    "permission GET: runner.service"
+  ],
+  "POST /api/v1/protocol/compatibility": [
+    "route values: ",
+    "binds: request:ProtocolCompatibilityRequest",
+    "cors preflight: False",
+    "accepts: ProtocolCompatibilityRequest [application/json] optional=False",
+    "permission POST: workspace.read"
+  ],
+  "POST /api/v1/reviews/attempts/{attemptId}/cleanup": [
+    "route values: attemptId",
+    "binds: context:HttpContext, attemptId:String, request:ReviewCleanupRequest",
+    "cors preflight: False",
+    "accepts: ReviewCleanupRequest [application/json] optional=False",
+    "permission POST: runner.service",
+    "metadata: ExecutionRouteMetadata { Path = PostStep }",
+    "metadata: PublicDemoExecutionExpectationMetadata { Path = PostStep, ExpectedCode = execution-disabled }"
+  ],
+  "POST /api/v1/reviews/attempts/{attemptId}/lease/renew": [
+    "route values: attemptId",
+    "binds: context:HttpContext, attemptId:String, request:ReviewLeaseRenewRequest",
+    "cors preflight: False",
+    "accepts: ReviewLeaseRenewRequest [application/json] optional=False",
+    "permission POST: runner.service",
+    "metadata: ExecutionRouteMetadata { Path = Continue }",
+    "metadata: PublicDemoExecutionExpectationMetadata { Path = Continue, ExpectedCode = execution-disabled }"
+  ],
+  "POST /api/v1/reviews/attempts/{attemptId}/reclaim": [
+    "route values: attemptId",
+    "binds: context:HttpContext, attemptId:String, request:ReviewReClaimRequest",
+    "cors preflight: False",
+    "accepts: ReviewReClaimRequest [application/json] optional=False",
+    "permission POST: runner.service",
+    "metadata: ExecutionRouteMetadata { Path = Continue }",
+    "metadata: PublicDemoExecutionExpectationMetadata { Path = Continue, ExpectedCode = execution-disabled }"
+  ],
+  "POST /api/v1/reviews/attempts/{attemptId}/report": [
+    "route values: attemptId",
+    "binds: context:HttpContext, attemptId:String, request:ReviewReportRequest, ct:CancellationToken",
+    "cors preflight: False",
+    "accepts: ReviewReportRequest [application/json] optional=False",
+    "permission POST: runner.service",
+    "metadata: ExecutionRouteMetadata { Path = Review }",
+    "metadata: PublicDemoExecutionExpectationMetadata { Path = Review, ExpectedCode = execution-disabled }"
+  ],
+  "POST /api/v1/runners/{runnerId}/capability-failures": [
+    "route values: runnerId",
+    "binds: context:HttpContext, runnerId:String, request:CapabilityFailureRequest",
+    "cors preflight: False",
+    "accepts: CapabilityFailureRequest [application/json] optional=False",
+    "permission POST: runner.service"
+  ],
+  "POST /api/v1/runners/{runnerId}/quota/claim": [
+    "route values: runnerId",
+    "binds: context:HttpContext, runnerId:String, request:HostQuotaClaimRequest",
+    "cors preflight: False",
+    "accepts: HostQuotaClaimRequest [application/json] optional=False",
+    "permission POST: runner.service"
+  ],
+  "POST /api/v1/runners/{runnerId}/review-claims": [
+    "route values: runnerId",
+    "binds: context:HttpContext, runnerId:String, request:ReviewClaimRequest, ct:CancellationToken",
+    "cors preflight: False",
+    "accepts: ReviewClaimRequest [application/json] optional=False",
+    "permission POST: runner.service",
+    "metadata: CapabilityReprobeFilterMetadata { Claim = review }",
+    "metadata: ExecutionRouteMetadata { Path = Claim }",
+    "metadata: PublicDemoExecutionExpectationMetadata { Path = Claim, ExpectedCode = execution-disabled }"
+  ],
+  "POST,PUT /api/v1/runners/{runnerId}/capabilities": [
+    "route values: runnerId",
+    "binds: context:HttpContext, runnerId:String, request:CapabilityAdvertisementRequest, ct:CancellationToken",
+    "cors preflight: False",
+    "accepts: CapabilityAdvertisementRequest [application/json] optional=False",
+    "permission POST: runner.service",
+    "permission PUT: runner.service"
+  ],
+  "PUT /api/v1/runners/{runnerId}": [
+    "route values: runnerId",
+    "binds: context:HttpContext, runnerId:String, request:RegisterRunnerRequest, ct:CancellationToken",
+    "cors preflight: False",
+    "accepts: RegisterRunnerRequest [application/json] optional=False",
+    "permission PUT: runner.service"
+  ],
+  "PUT /api/v1/runners/{runnerId}/checkout-read-probe": [
+    "route values: runnerId",
+    "binds: context:HttpContext, runnerId:String, request:CheckoutReadProbeRequest",
+    "cors preflight: False",
+    "accepts: CheckoutReadProbeRequest [application/json] optional=False",
+    "permission PUT: runner.service"
+  ],
+  "PUT /api/v1/runners/{runnerId}/outbox-status": [
+    "route values: runnerId",
+    "binds: context:HttpContext, runnerId:String, request:RunnerOutboxStatusRequest",
+    "cors preflight: False",
+    "accepts: RunnerOutboxStatusRequest [application/json] optional=False",
+    "permission PUT: runner.service"
+  ],
+  "PUT /api/v1/runners/{runnerId}/quota/report": [
+    "route values: runnerId",
+    "binds: context:HttpContext, runnerId:String, request:HostQuotaReportRequest",
+    "cors preflight: False",
+    "accepts: HostQuotaReportRequest [application/json] optional=False",
+    "permission PUT: runner.service"
+  ]
+}

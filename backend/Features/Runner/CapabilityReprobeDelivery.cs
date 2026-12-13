@@ -5,6 +5,12 @@ using Contract = AgentStudio.TaskServer.Contracts;
 namespace AgentStudio.Runner;
 
 /// <summary>
+/// Marks a route that carries the re-probe endpoint filter. Endpoint filters
+/// are not endpoint metadata, so route snapshots read this marker instead.
+/// </summary>
+public sealed record CapabilityReprobeFilterMetadata(string Claim);
+
+/// <summary>
 /// AGT-3840: hands operator re-probe requests to the runner on its next claim
 /// answer. Requests stay queued until an answer of the expected shape carries
 /// them, so an error or an unauthorized poll does not drop a request.
@@ -12,7 +18,7 @@ namespace AgentStudio.Runner;
 public static class CapabilityReprobeDelivery
 {
     public static RouteHandlerBuilder WithReviewClaimReprobes(this RouteHandlerBuilder builder)
-        => builder.AddEndpointFilter(async (context, next) =>
+        => builder.WithMetadata(new CapabilityReprobeFilterMetadata("review")).AddEndpointFilter(async (context, next) =>
         {
             var result = await next(context);
             if (result is not Ok<Contract.ReviewClaimResponse> { Value: { } response }
@@ -27,7 +33,7 @@ public static class CapabilityReprobeDelivery
         });
 
     public static RouteHandlerBuilder WithCodingClaimReprobes(this RouteHandlerBuilder builder)
-        => builder.AddEndpointFilter(async (context, next) =>
+        => builder.WithMetadata(new CapabilityReprobeFilterMetadata("coding")).AddEndpointFilter(async (context, next) =>
         {
             var result = await next(context);
             if (result is not Ok<RunnerClaimResponse> { Value: { } response }
