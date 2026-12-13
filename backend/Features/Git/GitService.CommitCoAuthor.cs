@@ -67,7 +67,7 @@ public partial class GitService
         return WithCommitCoAuthor(repoRoot, mergeSubject ?? $"Merge {sourceRef}");
     }
 
-    private static string? GitAuthorEmail(string repoRoot, IReadOnlyDictionary<string, string?>? environment)
+    private string? GitAuthorEmail(string repoRoot, IReadOnlyDictionary<string, string?>? environment)
     {
         var (ident, _, code) = RunGitArgs(repoRoot, ["var", "GIT_AUTHOR_IDENT"], stdin: null, environment);
         if (code != 0) return null;
@@ -76,7 +76,7 @@ public partial class GitService
         return close > open + 1 ? ident[(open + 1)..close].Trim() : null;
     }
 
-    private static string? GitCommonDir(string path)
+    private string? GitCommonDir(string path)
     {
         if (!Directory.Exists(path)) return null;
         var key = Path.GetFullPath(path);

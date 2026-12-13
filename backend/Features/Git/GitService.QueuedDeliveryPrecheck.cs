@@ -128,7 +128,7 @@ public partial class GitService
 
     private sealed record MergeTreeOutcome(string Tree, IReadOnlyList<string> Files);
 
-    private static (MergeTreeOutcome Outcome, int Code) MergeTreeNames(
+    private (MergeTreeOutcome Outcome, int Code) MergeTreeNames(
         string repoRoot, string integrationTip, string deliverySha, string? mergeBase)
     {
         var arguments = new List<string> { "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z" };
@@ -141,7 +141,7 @@ public partial class GitService
             fields.Skip(1).Distinct(StringComparer.Ordinal).ToArray()), code);
     }
 
-    private static bool? HasPathAt(string repoRoot, string sha, string path)
+    private bool? HasPathAt(string repoRoot, string sha, string path)
     {
         var (_, _, code) = RunGitArgs(repoRoot, "cat-file", "-e", $"{sha}:{path}");
         return code switch { 0 => true, 128 => false, _ => null };
