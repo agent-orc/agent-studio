@@ -76,6 +76,36 @@ internal static class StudioDecisionEndpoints
             return cost is null ? Results.StatusCode(StatusCodes.Status503ServiceUnavailable) : Results.Ok(cost);
         }).RequirePermission(IamPermissions.ProjectRead);
 
+        // AGT-4978: figures before and after a watched change, its windows, what overlapped and the outcome.
+        // GET returns the stored measurement only; POST measures an open window first (it reads team
+        // definitions from the data repository, which no GET route may do).
+        records.MapGet("/{id}/effect", (string id, HttpContext context, StudioDecisionStore store, ProjectRegistry projects) =>
+        {
+            if (store.Read(id) is not { } record || !CanRead(context, record, projects) || StudioDecisionStore.Entry(record) is null)
+                return Results.NotFound();
+            return store.Effect(record.Id) is { } effect ? Results.Ok(effect)
+                : Results.NotFound(new { error = "change-effect-not-measured", message = "The effect of this change is not measured yet." });
+        }).RequirePermission(IamPermissions.ProjectRead);
+
+        records.MapPost("/{id}/effect", async (string id, HttpContext context, StudioDecisionStore store,
+            ProjectRegistry projects, ChangeEffectService effects, CancellationToken ct) =>
+        {
+            if (store.Read(id) is not { } record || !CanRead(context, record, projects) || StudioDecisionStore.Entry(record) is null)
+                return Results.NotFound();
+            try
+            {
+                return await effects.ReadAsync(record, ct) is { } effect ? Results.Ok(effect)
+                    : Results.NotFound(new { error = "change-effect-unavailable", message = "This change has no measurable area." });
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                or Microsoft.Data.Sqlite.SqliteException)
+            {
+                // A failed measurement still shows the last stored one.
+                return store.Effect(record.Id) is { } stored ? Results.Ok(stored)
+                    : Results.Problem("The effect could not be measured.", statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+        }).RequirePermission(IamPermissions.ProjectRead);
+
         records.MapGet("/{id}/context", (string id, HttpContext context, StudioDecisionStore store,
             ProjectRegistry projects, WorkspaceRegistry workspaces, MagazineStore magazine, AccessSecurityStore security) =>
             store.Read(id) is { } record && CanRead(context, record, projects)

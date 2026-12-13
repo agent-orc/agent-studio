@@ -249,7 +249,7 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
                     kind TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL,
                     decision TEXT NOT NULL REFERENCES decisions(id), PRIMARY KEY(kind, id, version, decision)
                 ) WITHOUT ROWID;
-                """);
+                """ + EffectSchema);
             schema.ExecuteNonQuery();
             return connection;
         }

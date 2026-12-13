@@ -221,6 +221,69 @@ export interface DecisionChangeEntry {
   change: DecisionChange | null;
   projectId: string | null;
   weeklyCostChangeUsd?: number | null;
+  /** AGT-4978: the measured effect; absent until the first measurement. */
+  effect?: ChangeEffectSummary | null;
+}
+
+type ChangeEffectOutcome = 'better' | 'worse' | 'no-visible-effect' | 'not-attributable';
+type ChangeEffectState = 'measuring' | 'still-measuring' | 'closed';
+
+/** AGT-4978: the outcome of a change as version histories, the decision log and the magazine list it. */
+export interface ChangeEffectSummary {
+  state: ChangeEffectState;
+  outcome: ChangeEffectOutcome | null;
+  afterEndUtc: string;
+  afterRuns: number;
+}
+
+export interface ChangeEffectFigure {
+  figure: string;
+  label: string;
+  unit: string;
+  lowerIsBetter: boolean;
+  before: number | null;
+  beforeBasis: number;
+  after: number | null;
+  afterBasis: number;
+  beforeWeeks: (number | null)[];
+  variation: number | null;
+  movement: 'better' | 'worse' | 'within-variation' | 'unknown';
+}
+
+/** AGT-4978: figures before and after a watched change, its windows, what overlapped and the outcome. */
+export interface ChangeEffect {
+  decisionId: string;
+  changedAtUtc: string;
+  area: { level: 'team' | 'member' | 'instruction'; objectKind: string; objectId: string; teamIds: string[]; teamMemberIds: string[] };
+  before: { startUtc: string; endUtc: string; runs: number };
+  after: { startUtc: string; endUtc: string; runs: number };
+  state: ChangeEffectState;
+  outcome: ChangeEffectOutcome | null;
+  reason: string;
+  figures: ChangeEffectFigure[];
+  overlaps: { kind: 'change' | 'platform' | 'model'; atUtc: string; label: string; decisionId: string | null; sameArea: boolean }[];
+  computedAtUtc: string;
+}
+
+const effectOutcomeLabels: Record<ChangeEffectOutcome, string> = {
+  'better': 'Better', 'worse': 'Worse', 'no-visible-effect': 'No visible effect', 'not-attributable': 'Not attributable',
+};
+
+/** The outcome, or the window state while it is still open. */
+export function changeEffectLabel(effect: Pick<ChangeEffectSummary, 'state' | 'outcome'>): string {
+  if (effect.outcome) return effectOutcomeLabels[effect.outcome];
+  return effect.state === 'still-measuring' ? 'Still measuring' : 'Measuring';
+}
+
+export function changeEffectTone(effect: Pick<ChangeEffectSummary, 'state' | 'outcome'>):
+  'success' | 'danger' | 'neutral' | 'warning' | 'info' {
+  switch (effect.outcome) {
+    case 'better': return 'success';
+    case 'worse': return 'danger';
+    case 'not-attributable': return 'warning';
+    case 'no-visible-effect': return 'neutral';
+    default: return effect.state === 'still-measuring' ? 'warning' : 'info';
+  }
 }
 
 export interface VersionHistoryEntry {

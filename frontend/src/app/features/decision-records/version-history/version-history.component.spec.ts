@@ -14,6 +14,7 @@ const history: VersionHistory = {
         decisionId: 'DEC-INST-7', kind: 'change', question: 'Change skill skill:.agents/skills/operator/SKILL.md',
         atUtc: '2026-12-12T10:05:00Z', actorKind: 'outside-studio', actor: 'commit:Grace Hopper',
         reason: 'Changed outside the Studio by a commit of Grace Hopper.', projectId: null,
+        effect: { state: 'closed', outcome: 'better', afterEndUtc: '2026-12-26T10:05:00Z', afterRuns: 24 },
         change: {
           objectKind: 'skill', objectId: 'skill:.agents/skills/operator/SKILL.md', beforeVersion: 'a'.repeat(40),
           afterVersion: 'b'.repeat(40), actorKind: 'outside-studio', actor: 'commit:Grace Hopper',
@@ -46,6 +47,8 @@ describe('VersionHistoryComponent', () => {
     expect(rows[0].textContent).toContain('Current');
     expect(rows[0].textContent).toContain('Outside the Studio · commit by Grace Hopper');
     expect(rows[0].textContent).toContain('+3 −1 lines');
+    expect(rows[0].querySelector('[data-testid="version-history-effect"]')?.textContent).toContain('Effect: Better');
+    expect(rows[1].querySelector('[data-testid="version-history-effect"]')).toBeNull();
     expect(rows[0].querySelector('a')?.getAttribute('href')).toBe('#/decisions/DEC-INST-7');
     expect(rows[1].textContent).toContain('No change record');
     http.verify();

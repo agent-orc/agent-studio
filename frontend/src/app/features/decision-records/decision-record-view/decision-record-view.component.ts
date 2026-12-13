@@ -11,13 +11,14 @@ import { DecisionVersionsComponent } from '../decision-versions/decision-version
 import { stepUpErrorCode } from '../../../services/step-up-error';
 import { decisionChoice, decisionRecordUrl, sourceRows, type DecisionContext, type DecisionCost, type DecisionRecord } from '../decision-record';
 import { ChangeConsequencesComponent } from '../../change-impact/change-consequences/change-consequences.component';
+import { ChangeEffectComponent } from '../change-effect/change-effect.component';
 
 @Component({
   selector: 'app-decision-record-view',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [DatePipe, TitleCasePipe, DecimalPipe, CurrencyPipe, JsonPipe, NgTemplateOutlet,
     LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, OwnerStepUpComponent, DecisionVersionsComponent,
-    ChangeConsequencesComponent],
+    ChangeConsequencesComponent, ChangeEffectComponent],
   templateUrl: './decision-record-view.component.html',
   styleUrl: './decision-record-view.component.scss',
 })
@@ -44,6 +45,8 @@ export class DecisionRecordViewComponent {
   protected readonly teamChange = computed(() => this.record()?.timeline[0]?.teamChange);
   protected readonly teamApproval = computed(() => this.record()?.timeline[0]?.teamHireApproval);
   protected readonly consequences = computed(() => this.record()?.timeline[0]?.consequencesShown ?? null);
+  /** AGT-4978: change and team-change records measure their effect before and after. */
+  protected readonly isChange = computed(() => ['change', 'team-change'].includes(this.record()?.timeline[0]?.kind ?? ''));
   protected readonly alternatives = computed(() => this.record()?.options.filter(option => option.id !== this.record()?.choice) ?? []);
   protected readonly showOverride = computed(() => this.context()?.canOverride && this.record()?.status !== 'open'
     && !this.teamApproval() && (!this.teamChange() || this.record()?.status === 'decided')

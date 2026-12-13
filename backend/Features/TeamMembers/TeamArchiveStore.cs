@@ -13,7 +13,14 @@ public sealed record TeamAssessmentFigure(string Figure, string Label, string Un
 /// <summary>The Organisation department's monthly assessment of one team.</summary>
 public sealed record TeamAssessment(string Team, string Month, string Status, string StatusReason,
     IReadOnlyList<TeamAssessmentFigure> Figures, string Recommendation, string? Version, int? VersionNumber,
-    string AuthorInstanceId, DateTime WrittenAtUtc);
+    string AuthorInstanceId, DateTime WrittenAtUtc)
+{
+    /// <summary>Change windows of the team's area still open 60 days after their change (AGT-4978).</summary>
+    public IReadOnlyList<TeamStillMeasuring> StillMeasuring { get; init; } = [];
+}
+
+/// <summary>A watched change whose effect window has not reached 14 days and 20 affected runs after 60 days.</summary>
+public sealed record TeamStillMeasuring(string DecisionId, DateTime ChangedAtUtc, int AfterRuns, string Reason);
 
 /// <summary>
 /// The team archive in the installation database: weekly figure points and version totals per
