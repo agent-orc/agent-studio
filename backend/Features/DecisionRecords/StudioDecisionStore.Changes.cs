@@ -41,6 +41,9 @@ public sealed partial class StudioDecisionStore
         string version, int number, DateTime at, bool inserted, StudioChangeActor? actor, bool current)
     {
         if (!StudioChanges.Watched(kind, id)) return;
+        // A Studio save that showed its consequences stores them on its record (AGT-4977).
+        if (actor is { ConsequencesShown: null } && ShownPreview(connection, transaction, kind, id, at) is { } shown)
+            actor = actor with { ConsequencesShown = shown };
         var head = Head(connection, transaction, kind, id);
         string before;
         if (inserted)
@@ -236,7 +239,7 @@ public sealed partial class StudioDecisionStore
             _ => "Saved a new version.",
         };
         var step = StudioDecisionWriter.Step(StudioChanges.Kind, at, "apply", reason, actor.Identity, actor.Kind)
-            with { Change = change };
+            with { Change = change, ConsequencesShown = actor.ConsequencesShown };
         var places = kind switch
         {
             StudioVersionKinds.TeamMember => new StudioDecisionPlaces { TeamMemberIds = [id] },

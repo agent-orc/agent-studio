@@ -26,6 +26,19 @@ const settingsHistoryFixture = {
     { version: '1', number: 1, atUtc: '2026-11-20T08:00:00Z', change: null },
   ],
 };
+/** AGT-4977: the consequences of a model category change, shown before it is saved. */
+const modelChangePreview = {
+  id: 'b'.repeat(32), kind: 'team-member', objectId: 'mira', action: 'settings', atUtc: '2026-12-13T10:00:00Z',
+  usedBy: [
+    { kind: 'relation', id: 'reports-to:mira:aster', label: 'Mira reports to Aster', detail: 'workspace team' },
+    { kind: 'goal', id: 'PROJ-002:DEMO-G2', label: 'Keep restore drills green', detail: 'Owner · DEMO-G2' },
+  ],
+  unheldRelations: [],
+  openCards: [{ project: 'PROJ-002', key: 'DEMO-41', title: 'Add the off-host backup check', state: '1-ready', reason: 'claimed' }],
+  runningDecisions: [{ id: 'DEC-DEMO-7', question: 'Requeue DEMO-41?', atUtc: '2026-12-13T09:00:00Z' }],
+  weeklyCost: { beforeUsd: 0.84, afterUsd: 2.1, basis: 'measured' },
+  violations: [], blocked: false,
+};
 const project = { sourceType: 'local-folder', id: 'PROJ-002', displayName: 'Demo Project', shortCode: 'DEMO',
   workspaceId: 'ws-demo', color: null, cliDefault: null, modelDefault: null, sortOrder: 0,
   storageLocation: '/tmp/demo-project', repositoryPath: null, rootPath: null, repositoryUrl: null,
@@ -259,6 +272,12 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     });
     if (path === '/api/magazine/owner-notifications') return json({ notices: [] });
     if (path.startsWith('/api/versions/history/team-member/')) return json(settingsHistoryFixture);
+    if (path === '/api/changes/preview') {
+      const request = route.request().postDataJSON() as { kind: string; id: string };
+      return json({ ...modelChangePreview, id: 'c'.repeat(32), kind: request.kind, objectId: request.id, weeklyCost: null,
+        usedBy: [{ kind: 'team-member', id: 'prs_proj-003', label: 'Quality · Website', detail: 'Reads them on every run' }],
+        openCards: [], runningDecisions: [] });
+    }
     if (path === '/api/v1/studio/auth/status') return json({ profile: 'local', bootstrapRequired: false, authenticated: true, user: options.owner ? { id: 'owner', role: 'owner', displayName: 'Studio Owner' } : null });
     if (path === '/api/v1/management/remote-hosts' || path === '/api/deploy/run-hosts' || path.startsWith('/api/bus/')) return json([]);
     if (/\/api\/(tags|clients|watch-paths)\/?$/.test(path) || /\/api\/(?:tasks|jobs)$/.test(path)) return json([]);
@@ -399,7 +418,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
         activation: { ...security.activation, state: 'retired' } }] : []),
     ] } });
     if (options.reportIssues) return route.fulfill({ json: { workspaceId: workspace.id, teamMembers: [] } });
-    return route.fulfill({ json: { workspaceId: 'ws-demo', teamMembers: [
+    return route.fulfill({ json: { workspaceId: 'ws-demo', modelCategories: ['Economy', 'Balanced', 'Frontier'], teamMembers: [
       makeEntry('mira', 'Mira', 'security', 100), makeEntry('aster', 'Aster', 'security', 150),
       ...(options.operator ? [makeEntry('otto', 'Otto', 'fleet-operator', 100)] : [])]
       .map(entry => options.inactiveTeamMembers?.has(entry.id) ? { ...entry, activation: { ...entry.activation, state: 'inactive' } } : entry) } });
@@ -1565,6 +1584,49 @@ test('shared decision record links from team member memory and the log pages in 
   expect(errors).toEqual([]);
 });
 
+test('team member settings show the consequences of a model change before saving in both themes', async ({ page }) => {
+  mkdirSync(resultDir, { recursive: true });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await setup(page);
+  const previews: unknown[] = [];
+  let saved: { body: unknown; preview: string | undefined } | undefined;
+  await page.route('**/api/changes/preview', route => {
+    previews.push(route.request().postDataJSON());
+    return route.fulfill({ json: modelChangePreview });
+  });
+  await page.route('**/api/workspaces/ws-demo/team-members/mira/attributes', route => {
+    saved = { body: route.request().postDataJSON(), preview: route.request().headers()['x-change-preview'] };
+    return route.fulfill({ json: {} });
+  });
+  await openTeamMember(page);
+  await openTab(page, 'Sheet');
+  const settings = page.getByTestId('team-member-settings');
+  await settings.getByTestId('team-member-model-category').selectOption('Frontier');
+  await settings.getByTestId('team-member-save-attributes').click();
+
+  const preview = settings.getByTestId('change-preview');
+  await expect(preview.getByTestId('change-cost-before')).toHaveText('$0.84');
+  await expect(preview.getByTestId('change-cost-after')).toHaveText('$2.10');
+  await expect(preview.getByTestId('change-used-by')).toContainText('Mira reports to Aster');
+  await expect(preview.getByTestId('change-used-by')).toContainText('Keep restore drills green');
+  await expect(preview.getByTestId('change-cards')).toContainText('DEMO-41');
+  await expect(preview.getByTestId('change-decisions')).toContainText('finish on the version they started with');
+  expect(previews).toEqual([{ kind: 'team-member', id: 'mira', workspaceId: 'ws-demo',
+    change: { action: 'settings', modelCategory: 'Frontier' } }]);
+  expect(saved).toBeUndefined();
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await settings.scrollIntoViewIfNeeded();
+    await settings.screenshot({ path: join(resultDir, `team-member-settings-preview-${theme}--mocked.png`), animations: 'disabled' });
+  }
+
+  await preview.getByTestId('change-preview-confirm').click();
+  await expect.poll(() => saved?.preview).toBe(modelChangePreview.id);
+  expect(saved!.body).toMatchObject({ attributes: { modelCategory: 'Frontier', thoroughness: 3 } });
+  await expect(settings.getByTestId('change-preview')).toHaveCount(0);
+});
+
 test('owner can edit, draft a rule from, and delete a Team member note', async ({ page }) => {
   mkdirSync(resultDir, { recursive: true });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -1605,6 +1667,9 @@ test('owner can edit, draft a rule from, and delete a Team member note', async (
   await memory.getByRole('button', { name: 'Edit', exact: true }).click();
   await memory.getByRole('textbox', { name: 'Note', exact: true }).fill('Link the original verification result in each evidence summary.');
   await memory.getByRole('button', { name: 'Save note' }).click();
+  // AGT-4977: an owner preference edit shows who reads the preferences before it is saved.
+  await expect(memory.getByTestId('change-used-by')).toContainText('Quality · Website');
+  await memory.getByTestId('change-preview-confirm').click();
   await expect(memory.getByRole('status')).toContainText('Edit queued');
   await expect(memory.getByText(row.note.text)).toBeVisible();
 
@@ -1621,6 +1686,7 @@ test('owner can edit, draft a rule from, and delete a Team member note', async (
   await expect(memory.getByRole('status')).toContainText('Draft card WEB-38 created');
   await memory.getByRole('button', { name: 'Delete', exact: true }).click();
   await memory.getByRole('button', { name: 'Delete note' }).click();
+  await memory.getByTestId('change-preview-confirm').click();
   await expect(memory.getByText('No notes recorded.')).toBeVisible();
 });
 

@@ -77,6 +77,9 @@ public sealed record StudioDecisionStep(string Kind, DateTime AtUtc, string Stat
     /// <summary>The changed object, its versions, actor and short diff of a <c>change</c> or <c>team-change</c> step (AGT-4976).</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioChange? Change { get; init; }
+    /// <summary>The preview shown before a watched change was saved (owner decision E55, AGT-4977).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioChangePreview? ConsequencesShown { get; init; }
 
     internal bool IsAdvisory => Kind is "brief-check-shadow" or "brief-check-shadow-unavailable";
 }

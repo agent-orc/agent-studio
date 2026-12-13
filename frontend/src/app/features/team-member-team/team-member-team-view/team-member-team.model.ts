@@ -8,6 +8,7 @@ export interface TeamMemberEntry {
 interface TeamMemberRoleDescriptor {
   title?: string; charter: string; cadence: { report: string }; budget: { tokensPerWeek: number };
   attributes: TeamMemberAttributes; places?: ('installation' | 'workspace' | 'project')[]; maxPerPlace?: number;
+  model?: { thinking: string; capabilityClass?: string | null };
   dispatch?: { strategy: { id: string; revision: string }; mode: string; parameters: Record<string, unknown> };
 }
 export interface TeamMemberInstance {
@@ -16,6 +17,8 @@ export interface TeamMemberInstance {
   place?: { kind: 'installation' | 'workspace' | 'project'; id: string };
   descriptor?: TeamMemberRoleDescriptor; state: string; descriptorRevision: string;
   activationRevision: number; attributes: TeamMemberAttributes; allowance: { tokensPerWeek: number };
+  /** The Owner's overrides; a model category set here replaces the Agent role's. */
+  settings?: { attributes?: { modelCategory?: string | null } | null } | null;
   history: { at: string; action: string; state: string; descriptorRevision: string }[];
 }
 

@@ -8,7 +8,7 @@ namespace AgentStudio.TeamMembers;
 internal sealed record TeamRetirementSnapshot(TeamDefinition? Definition, string MemberState, DateTime? PausedAt, DateTime? DeactivatedAt);
 
 internal sealed class TeamRetirements(TeamMemberActivationStore activations, StudioDataRepository data, TeamChangeLog changes,
-    AccessSecurityStore security)
+    AccessSecurityStore security, TeamDefinitionEditor editor)
 {
     internal TeamMemberActivationV1 Retire(string workspace, string key, TeamMemberChangeRequest request, HumanPrincipal owner)
     {
@@ -54,8 +54,13 @@ internal sealed class TeamRetirements(TeamMemberActivationStore activations, Stu
             : actor.MemberId is null ? actor.OwnerId : actor.Identity;
         var source = StudioDecisionWriter.Source("team-change", scope.WorkspaceId, "retire", id,
             (retired ? count : count + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), identity);
-        definition ??= scope.WorkspaceId == InstallationModelWatch.ScopeId ? null
-            : TeamDefinitionEditor.Definition(data.ReadSnapshot(refreshRemote: true), scope);
+        var snapshot = scope.WorkspaceId == InstallationModelWatch.ScopeId ? null
+            : data.ReadSnapshot(refreshRemote: definition is null);
+        // AGT-4977 (E55): only a fixed limit blocks; a relation left without a holder is shown, not refused.
+        if (!retired && snapshot is not null
+            && ChangeImpactTeams.RetirementLimits(editor, snapshot, member, scope.WorkspaceId) is [var limit, ..])
+            throw new SecurityOperationException(422, "change-fixed-limit", limit.Message);
+        definition ??= snapshot is null ? null : TeamDefinitionEditor.Definition(snapshot, scope);
         var intent = retired ? changes.Intent(source) : changes.Prepare(source, actor,
             new(scope.WorkspaceId, scope.ProjectId, "retire", Snapshot(definition, member), null,
                 -changes.MemberCost(scope.WorkspaceId, member), id),

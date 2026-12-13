@@ -67,7 +67,7 @@
 
 <ng-template #draftReview let-goal>
   @if (reviewing() === goal.key) {
-    <form class="goals__review" (submit)="decide($event, goal)">
+    <form class="goals__review" (submit)="decide($event, goal)" (input)="pendingDecision.set(null)">
       <label>Decision
         <select name="outcome" [value]="outcome()" #choice (change)="outcome.set(choice.value)">
           <option value="adopted">Adopt draft</option>
@@ -88,10 +88,17 @@
       }
       <label>Reason <input name="reason" required maxlength="500" /></label>
       @if (decisionError()) { <p role="alert">{{ decisionError() }}</p> }
-      <div class="goals__review-actions">
-        <button type="submit" class="studio-button studio-button--primary" [disabled]="saving()">Save decision</button>
-        <button type="button" class="studio-button studio-button--ghost" [disabled]="saving()" (click)="review(null)">Cancel</button>
-      </div>
+      @if (pendingDecision(); as pending) {
+        @if (pending.key === goal.key) {
+          <app-change-preview [request]="pending.request" confirmLabel="Save decision" [busy]="saving()"
+            (confirmed)="saveDecision(goal, $event)" (cancelled)="pendingDecision.set(null)" />
+        }
+      } @else {
+        <div class="goals__review-actions">
+          <button type="submit" class="studio-button studio-button--primary" [disabled]="saving()">Save decision</button>
+          <button type="button" class="studio-button studio-button--ghost" [disabled]="saving()" (click)="review(null)">Cancel</button>
+        </div>
+      }
     </form>
   } @else {
     <button type="button" class="studio-button studio-button--secondary" [disabled]="saving()" (click)="review(goal.key)">Review draft</button>

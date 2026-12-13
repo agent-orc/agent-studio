@@ -35,6 +35,7 @@ internal static class TeamMembersRegistration
         registrations.AddSingleton<PeoplePartner>();
         registrations.AddSingleton<HiringTrials>();
         registrations.AddSingleton<TeamHiring>();
+        registrations.AddSingleton<ChangeImpactService>();
         registrations.AddHttpClient(HiringTrials.ClientName)
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         if (!publicDemoExecutionProfile)

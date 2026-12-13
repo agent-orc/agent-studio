@@ -9,13 +9,15 @@ import { StudioTabStateService } from '../../studio-shell/services/studio-tab-st
 import { GoalCardComponent } from '../goal-card/goal-card';
 import { VersionHistoryComponent } from '../../decision-records/version-history/version-history.component';
 import { GoalDocument, GoalList, GoalView, sortGuardrails, sortOutcomes } from './goals.model';
+import { ChangePreviewComponent } from '../../change-impact/change-preview/change-preview.component';
+import { changePreviewHeaders, type ChangePreviewRequest } from '../../change-impact/change-impact.model';
 
 /**
  * Goals page of one project: Guardrails by rank beside Outcomes.
  * `projectId` may be a registry id, display name or short code; a project
  * missing from the workspace list still loads, the server resolves it.
  */
-@Component({ selector: 'app-goals-view', standalone: true, imports: [RelatedLayoutComponent, GoalCardComponent, LoadingSurfaceComponent, NgTemplateOutlet, VersionHistoryComponent],
+@Component({ selector: 'app-goals-view', standalone: true, imports: [RelatedLayoutComponent, GoalCardComponent, LoadingSurfaceComponent, NgTemplateOutlet, VersionHistoryComponent, ChangePreviewComponent],
   templateUrl: './goals-view.html', styleUrl: './goals-view.scss', changeDetection: ChangeDetectionStrategy.OnPush })
 export class GoalsViewComponent {
   readonly projectId = input.required<string>();
@@ -29,6 +31,8 @@ export class GoalsViewComponent {
   readonly outcome = signal('adopted');
   readonly saving = signal(false);
   readonly decisionError = signal('');
+  /** AGT-4977: a goal edit shows who reads the goal before the decision is saved. */
+  readonly pendingDecision = signal<{ key: string; body: Record<string, unknown>; request: ChangePreviewRequest } | null>(null);
   private readonly tabs = inject(StudioTabStateService);
   readonly list = signal<GoalList | null>(null);
   readonly loading = signal(false);
@@ -81,6 +85,7 @@ export class GoalsViewComponent {
   }
 
   review(key: string | null): void {
+    this.pendingDecision.set(null);
     this.reviewing.set(key);
     this.outcome.set('adopted');
     this.decisionError.set('');
@@ -93,10 +98,19 @@ export class GoalsViewComponent {
     const fields = Object.fromEntries(new FormData(event.target));
     const body = { ...fields, expectedRevision: goal.revision,
       ...(fields['rank'] ? { rank: Number(fields['rank']) } : {}) };
+    this.decisionError.set('');
+    this.pendingDecision.set({ key: goal.key, body, request: { kind: 'goal', id: `${project}:${goal.key}`, change: { action: 'edit' } } });
+  }
+
+  saveDecision(goal: GoalView, previewId: string): void {
+    const pending = this.pendingDecision();
+    if (this.saving() || !pending || pending.key !== goal.key) return;
+    const project = this.projectId();
     this.saving.set(true);
     this.decisionError.set('');
     this.http.post<{ goal: GoalView }>(
-      `/api/projects/${encodeURIComponent(project)}/goals/${goal.key}/draft-decision`, body,
+      `/api/projects/${encodeURIComponent(project)}/goals/${goal.key}/draft-decision`, pending.body,
+      { headers: changePreviewHeaders(previewId) },
     ).subscribe({
       next: result => {
         this.saving.set(false);

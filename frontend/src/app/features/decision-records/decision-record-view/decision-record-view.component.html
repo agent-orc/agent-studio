@@ -26,6 +26,8 @@
         </details>
       </section>
     }
+    @if (consequences(); as shown) { <section aria-labelledby="consequences-shown" data-testid="consequences-shown"><h2 id="consequences-shown">Consequences shown</h2>
+      <p class="muted">Shown before the change was saved.</p><app-change-consequences [preview]="shown" /></section> }
     @if (teamApproval(); as approval) {
       <section aria-labelledby="team-hire-approval">
         <h2 id="team-hire-approval">Hiring approval</h2>

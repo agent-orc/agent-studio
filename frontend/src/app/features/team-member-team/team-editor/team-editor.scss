@@ -126,3 +126,8 @@ h1 {
   padding: var(--studio-spacing-3) var(--studio-spacing-4);
   border-block-start: 1px solid var(--studio-border);
 }
+
+.editor-preview {
+  display: block;
+  margin: var(--studio-spacing-3) var(--studio-spacing-4);
+}

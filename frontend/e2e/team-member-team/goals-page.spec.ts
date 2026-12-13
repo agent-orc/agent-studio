@@ -82,6 +82,12 @@ async function mockStudio(page: Page, goalRequests: string[], owner = false) {
       return json({ success: true, goal: { ...draft, state: 'rejected', revision: 'r2',
         lastStateChange: { ...seeded, from: 'draft', to: 'rejected', reason: body.reason } } });
     }
+    // AGT-4977: a goal edit first shows who read the goal in the last 30 days.
+    if (path === '/api/changes/preview') return json({
+      id: 'd'.repeat(32), kind: 'goal', objectId: `${project.id}:${draft.key}`, action: 'edit', atUtc: stamp,
+      usedBy: [{ kind: 'team-member', id: 'prs_quality', label: 'Quality · AGT', detail: '3 runs' }],
+      unheldRelations: [], openCards: [], runningDecisions: [], weeklyCost: null, violations: [], blocked: false,
+    });
     if (path === `/api/workspaces/${workspace.id}/team-members`) return json({ teamMembers: [] });
     if (path.endsWith('/board')) return json({ backlog: [], preparation: [], orchestratorPrep: [], ready: [],
       progress: [], failedPickup: [], codeNotComplete: [], review: [], autoReview: [], humanReview: [],
@@ -175,11 +181,17 @@ for (const [device, viewport] of [
       await setTheme(page, theme);
       await card.screenshot({ path: join(resultDir, `goal-draft-review-${device}-${theme}.png`) });
     }
-    const request = page.waitForRequest(request => request.url().endsWith('/draft-decision'));
+    const preview = page.waitForRequest(request => request.url().endsWith('/api/changes/preview'));
     await card.getByRole('button', { name: 'Save decision' }).click();
-    expect((await request).postDataJSON()).toEqual({
+    expect((await preview).postDataJSON()).toEqual({ kind: 'goal', id: `${project.id}:${draft.key}`, change: { action: 'edit' } });
+    await expect(card.getByTestId('change-used-by')).toContainText('Quality · AGT');
+    const request = page.waitForRequest(request => request.url().endsWith('/draft-decision'));
+    await card.getByTestId('change-preview-confirm').click();
+    const saved = await request;
+    expect(saved.postDataJSON()).toEqual({
       outcome: 'rejected', reason: 'The delivery Guardrail already covers this.', expectedRevision: 'r1',
     });
+    expect(saved.headers()['x-change-preview']).toBe('d'.repeat(32));
     await expect(card.getByTestId(`goal-state-${draft.key}`)).toHaveText('Rejected');
     await expect(card.getByTestId('goal-last-change')).toContainText('The delivery Guardrail already covers this.');
   });

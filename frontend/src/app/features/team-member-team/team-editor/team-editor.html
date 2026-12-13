@@ -26,10 +26,14 @@
         <button type="button" class="btn" [appPendingButton]="busy() === 'check'"
           [disabled]="!!busy() || adding() || !!connection()" (click)="check()">Check</button>
         <button type="button" class="btn btn--primary" [appPendingButton]="busy() === 'publish'"
-          [disabled]="!canPublish()" (click)="publish()">Publish</button>
+          [disabled]="!canPublish() || !!publishPreview()" (click)="reviewPublish()">Publish</button>
       </div>
     }
   </header>
+  @if (publishPreview(); as request) {
+    <app-change-preview class="editor-preview" [request]="request" confirmLabel="Publish version"
+      [busy]="busy() === 'publish'" (confirmed)="publish($event)" (cancelled)="publishPreview.set(null)" />
+  }
 
   @if (loaded()) {
     <section class="template-tools" aria-label="Team templates">
