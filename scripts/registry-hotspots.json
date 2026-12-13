@@ -449,6 +449,27 @@
       "strategy": "Split by feature into contract pages beside it, linked from the field list and from docs/start/README.md, as AGT-4975 did with decision-record-versions.md. Next candidates are team changes, cost and Owner overrides. Keep IDs, the read API and the writer references here as the single entry point.",
       "lines": 275,
       "bytes": 18362
+    },
+    {
+      "path": "backend/Features/TeamMembers/TeamMembersRegistration.cs",
+      "status": "measured-backlog",
+      "strategy": "Feature additions go into TeamMembersRegistration partial files beside it, as AGT-4982 did with TeamMembersRegistration.Decisions.cs; TeamMembersRegistration.cs only takes the one call at its place in the order. Move the hiring, notes, steering and department groups into their own partials next, preserving registration order, the public-demo profile checks and the hosted-service order numbers.",
+      "lines": 116,
+      "bytes": 7541
+    },
+    {
+      "path": "backend/Features/DecisionRecords/StudioDecisionStore.cs",
+      "status": "measured-backlog",
+      "strategy": "Feature additions go into StudioDecisionStore partial files beside it (BriefHolds, Changes, Impact, Overrides, TeamChanges, TeamFlows, Versions); StudioDecisionStore.cs keeps the schema, the shared open and append path and the read API. Move the remaining step and place helpers into a partial next, preserving the single transaction per append.",
+      "lines": 298,
+      "bytes": 15449
+    },
+    {
+      "path": "docs/system/contracts/brief-check.md",
+      "status": "measured-backlog",
+      "strategy": "Split by feature into contract pages beside it, linked from their current headings and from docs/start/README.md: the Card steward hold review in Shadow with the team decision flow, Run anyway, disagree and skip, and the evaluation. Keep trigger, record, check, verdict and failure here as the single entry point.",
+      "lines": 333,
+      "bytes": 17773
     }
   ]
 }
