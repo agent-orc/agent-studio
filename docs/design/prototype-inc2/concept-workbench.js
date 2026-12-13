@@ -16,9 +16,15 @@
   const cwState = {
     stage: 'in-progress', // in-progress | concept-todo | approved
     tab: 'review',        // review | docs | preview | chat-sim | pipeline
+    autonomyMode: 'team-chef', // 'team-chef' | 'owner-gate'
+    ownerAck: false,
+    vetoOpen: false,
+    vetoNotes: [],
     blockStatus: { b1: 'open', b2: 'open', b3: 'open', b4: 'open', b5: 'open' },
-    dec55: null,          // 'confirm-card' | 'slash-grant'
-    dec56: null,          // 'hybrid' | 'api-only'
+    dec55: 'confirm-card',                    // 'confirm-card' | 'slash-grant'
+    dec55By: 'Chief of staff @ v3 (autonom)',
+    dec56: 'hybrid',                          // 'hybrid' | 'api-only'
+    dec56By: 'Chief of staff @ v3 (autonom)',
     selectedDocIdx: 0,
     docComments: {},      // file -> string[]
     spawnedCards: false,
@@ -30,7 +36,19 @@
     showSource: false,
     customFormOpen: false,
     customPreviews: [],
+    maximized: false,
+    reloadNonce: 0,
   };
+
+  if (!window.__CW_ESC_BOUND) {
+    window.__CW_ESC_BOUND = true;
+    window.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && cwState.maximized) {
+        cwState.maximized = false;
+        window.__STUDIO_RENDER?.();
+      }
+    });
+  }
 
   function buildPreviewHtml(generatorKey, theme, customHtml) {
     const isDark = theme === 'dark';
@@ -234,24 +252,58 @@
     if (previews.length === 0 && cwState.tab === 'preview') cwState.tab = 'review';
     const safeLeftIdx = Math.min(cwState.previewIdx, Math.max(0, previews.length - 1));
     const safeRightIdx = Math.min(cwState.compareRightIdx, Math.max(0, previews.length - 1));
-    const renderIframePane = (item, labelPrefix) => {
+    const chatOpen = !!(window.STUDIO_AGENT_CHAT && window.STUDIO_AGENT_CHAT.isDockOpen());
+    const buildSrcUrl = (u) => {
+      const raw = String(u || '');
+      if (!cwState.reloadNonce) return raw;
+      const hashIdx = raw.indexOf('#');
+      const base = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw;
+      const hash = hashIdx >= 0 ? raw.slice(hashIdx) : '';
+      const sep = base.includes('?') ? '&' : '?';
+      return `${base}${sep}_r=${cwState.reloadNonce}${hash}`;
+    };
+    const displayBrowserUrl = (item) => {
+      if (item.mode === 'url') {
+        const clean = String(item.url || '').replace(/^\.\.\//, '');
+        return `${location.origin}/${clean}`;
+      }
+      return `sandbox://${item.file || item.title || 'preview.html'}`;
+    };
+    const renderIframePane = (item, labelPrefix, itemIdx) => {
       if (!item) return '';
-      const rawHtml = item.mode === 'srcdoc' ? buildPreviewHtml(item.generator, state?.theme || 'light', item.customHtml) : '';
+      const rawHtml = item.mode === 'srcdoc'
+        ? `${buildPreviewHtml(item.generator, state?.theme || 'light', item.customHtml)}<!-- r:${cwState.reloadNonce} -->`
+        : '';
+      const addr = displayBrowserUrl(item);
       return `
         <div class="cw-iframe-pane">
-          <div class="cw-iframe-head">
+          <div class="cw-browser-chrome" role="toolbar" aria-label="Embedded Browser Bar">
+            <span class="cw-win-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <button type="button" class="cw-nav-btn" disabled title="Zurück">←</button>
+            <button type="button" class="cw-nav-btn" disabled title="Vorwärts">→</button>
+            <button type="button" class="cw-nav-btn" data-cw-reload title="Seite neu laden">↻</button>
+            <div class="cw-url-pill" title="${esc(addr)}">
+              <span aria-hidden="true">${item.mode === 'url' ? '🌐' : '🔒'}</span>
+              <span class="cw-url-txt">${esc(addr)}</span>
+              <span class="badge neutral" style="height:16px;font-size:9.5px;padding:0 5px">${cwState.viewport === '100%' ? 'Fluid' : esc(cwState.viewport)}</span>
+            </div>
+            ${item.mode === 'srcdoc' ? `<button type="button" class="cw-nav-btn" data-cw-src-toggle title="HTML-Quellcode umschalten" style="width:auto;padding:0 6px;font-family:var(--font-mono);font-size:10.5px">&lt;/&gt;</button>` : ''}
+            <button type="button" class="cw-nav-btn" data-cw-open-tab="${itemIdx}" title="In eigenem Browser-Tab öffnen">↗</button>
+            <button type="button" class="cw-nav-btn" data-cw-pane-max="${itemIdx}" title="${cwState.maximized ? 'Browser verkleinern (Esc)' : 'Diesen Browser maximieren'}">${cwState.maximized ? '⤡' : '⤢'}</button>
+          </div>
+          <div class="cw-ctx-strip">
             <span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">
               ${labelPrefix ? `<span class="badge neutral">${esc(labelPrefix)}</span>` : ''}
               <strong style="color:var(--fg-strong)">${esc(item.title)}</strong>
               <span class="badge info">${esc(item.kind || 'HTML')}</span>
             </span>
-            <span class="mono dim" style="font-size:10.5px">${esc(item.file || item.url || '')}</span>
+            <span class="mono dim" style="font-size:10px">${item.mode === 'url' ? 'Browser · Live-URL' : 'Browser · Sandboxed HTML'}</span>
           </div>
           ${cwState.showSource && item.mode === 'srcdoc'
-            ? `<pre style="margin:0;padding:12px;max-height:${cwState.iframeHeight}px;overflow:auto;font-size:11px;background:var(--bg-subtle);color:var(--fg)">${esc(rawHtml)}</pre>`
+            ? `<pre style="margin:0;padding:12px;max-height:${cwState.maximized ? '100%' : cwState.iframeHeight + 'px'};flex:1;overflow:auto;font-size:11px;background:var(--bg-subtle);color:var(--fg)">${esc(rawHtml)}</pre>`
             : item.mode === 'srcdoc'
-              ? `<iframe class="cw-iframe-el" title="${esc(item.title)}" sandbox="allow-scripts" srcdoc="${esc(rawHtml)}" style="width:${cwState.viewport};max-width:100%;height:${cwState.iframeHeight}px"></iframe>`
-              : `<iframe class="cw-iframe-el" title="${esc(item.title)}" sandbox="allow-scripts allow-same-origin" src="${esc(item.url)}" style="width:${cwState.viewport};max-width:100%;height:${cwState.iframeHeight}px"></iframe>`}
+              ? `<iframe class="cw-iframe-el" data-reload="${cwState.reloadNonce}" title="${esc(item.title)}" sandbox="allow-scripts" srcdoc="${esc(rawHtml)}" style="width:${cwState.viewport};max-width:100%;height:${cwState.iframeHeight}px"></iframe>`
+              : `<iframe class="cw-iframe-el" data-reload="${cwState.reloadNonce}" title="${esc(item.title)}" sandbox="allow-scripts allow-same-origin" src="${esc(buildSrcUrl(item.url))}" style="width:${cwState.viewport};max-width:100%;height:${cwState.iframeHeight}px"></iframe>`}
         </div>
       `;
     };
@@ -306,10 +358,47 @@
             <span class="td-meta-chip">Owner: <strong>Product manager @ v2</strong></span>
             <span class="td-meta-chip">Blöcke: <strong>${approvedBlocks}/5 geprüft</strong></span>
             <span class="td-meta-chip">Entscheidungen: <strong>${decCount}/2 entschieden</strong></span>
-            <span class="td-meta-chip mono">194k tok · \$1.42</span>
+            <span class="td-meta-chip mono hv-chip" data-hover-tok="task:AGT-5017">194k tok · \$1.42</span>
           </div>
         </div>
       </header>
+
+      <!-- Team-Chef Autonomous Decision & Transparent Pitch Card -->
+      <section class="ev-pitch" aria-label="Team-Chef Entscheidungsmodus">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+            <span class="badge ${cwState.autonomyMode === 'team-chef' ? 'ok' : 'warn'}">${cwState.autonomyMode === 'team-chef' ? '⚡ Team-Chef autonom (kein Operator-Blocker)' : '✋ Operator-Gate (wartet auf Freigabe)'}</span>
+            <strong style="color:var(--fg-strong);font-size:13px">${cwState.autonomyMode === 'team-chef' ? 'Chief of staff @ v3 hat vorab entschieden — Ergebnis läuft weiter' : 'Konzept wartet auf deine Entscheidung als Owner'}</strong>
+            <span class="badge neutral">Second opinion @ v2: Zugestimmt</span>
+          </div>
+          <div class="seg" role="group" aria-label="Autonomie-Modus">
+            <button type="button" class="${cwState.autonomyMode === 'team-chef' ? 'active' : ''}" data-cw-autonomy="team-chef">⚡ Team-Chef entscheidet</button>
+            <button type="button" class="${cwState.autonomyMode === 'owner-gate' ? 'active' : ''}" data-cw-autonomy="owner-gate">✋ Operator-Gate</button>
+          </div>
+        </div>
+        ${cwState.autonomyMode === 'team-chef' ? `
+          <div style="font-size:12.5px;color:var(--fg)">
+            <strong style="color:var(--fg-strong)">Pitch an dich („Warum &amp; was du davon hast“):</strong> Um <code>AGT-5018</code> (Chat-Lib &gt;0.6.0) und <code>AGT-5019</code> (Memory/TTFT) nicht zu blockieren, habe ich <strong>DEC-55</strong> (<em>Inline Rechte-Karte</em>) und <strong>DEC-56</strong> (<em>Hybrid: lokale CLIs warm ~0.5–0.9 s · Studio-Produkt nur API/agy</em>) freigegeben. Du behältst volle Transparenz &amp; jederzeitiges Veto-Recht, ohne dass der Flow steht.
+          </div>
+          ${cwState.vetoNotes.map(v => `<div class="doc-reader-row" style="font-size:12px"><span><strong>↺ Dein Veto / Hinweis:</strong> ${esc(v)}</span><span class="badge warn">An Team-Chef übermittelt</span></div>`).join('')}
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+              <button type="button" class="pill-btn ${cwState.ownerAck ? 'primary' : ''}" data-cw-ack style="height:25px;font-size:11.5px">${cwState.ownerAck ? 'Verstanden &amp; passt ✓' : '✓ Verstanden &amp; passt'}</button>
+              <button type="button" class="pill-btn" data-cw-veto-toggle style="height:25px;font-size:11.5px">↺ Veto / Nachjustieren</button>
+              <a href="#progress" class="pill-btn" style="height:25px;font-size:11.5px;text-decoration:none">✦ Im Progress &amp; Story Briefing ansehen →</a>
+            </div>
+            <span class="mono dim" style="font-size:11px">DEC-55: ${esc(cwState.dec55By)} · DEC-56: ${esc(cwState.dec56By)}</span>
+          </div>
+          ${cwState.vetoOpen ? `
+            <form id="cwVetoForm" style="display:flex;gap:6px;margin-top:2px">
+              <input id="cwVetoInput" class="input-compact" style="flex:1" placeholder="Kurskorrektur für Team-Chef eingeben (z. B. ‚Codex im Produkt doch sperren‘)…">
+              <button type="submit" class="pill-btn primary" style="height:27px;font-size:11.5px">Korrektur senden</button>
+            </form>
+          ` : ''}
+        ` : `
+          <div class="dim" style="font-size:12px">Konzept-Karten warten im Modus <strong>Operator-Gate</strong> explizit auf deine Wahl bei <code>DEC-55</code> und <code>DEC-56</code>, bevor Folge-Karten gestartet werden.</div>
+        `}
+      </section>
 
       <!-- Transparent Explanation: Why Concept Cards NEVER land in Escalated -->
       <section class="cw-lifecycle" aria-label="Konzept Workflow-Stufen">
@@ -371,8 +460,8 @@
             </div>
             <div style="padding:9px 11px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--bg-subtle)">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px">
-                <strong style="color:var(--fg-strong);font-size:12.5px">Konzept-Entscheidung DEC-55: Wie vergibst oder entziehst du ein Recht im Chat? <span class="dim">(Action-Vorschläge selbst baut AGT-5008)</span></strong>
-                ${cwState.dec55 ? '<span class="badge ok">Gewählt ✓</span>' : '<span class="badge info">Deine Wahl</span>'}
+                <strong class="hv-chip" data-hover-dec="DEC-55" style="color:var(--fg-strong);font-size:12.5px">Konzept-Entscheidung DEC-55: Wie vergibst oder entziehst du ein Recht im Chat? <span class="dim">(Action-Vorschläge selbst baut AGT-5008)</span></strong>
+                <span class="badge ${cwState.dec55By.startsWith('Owner') ? 'ok' : 'info'}">${cwState.dec55 ? esc(cwState.dec55By) : 'Deine Wahl'}</span>
               </div>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
                 <button type="button" class="td-dec-opt ${cwState.dec55 === 'confirm-card' ? 'selected' : ''}" data-cw-dec55="confirm-card">
@@ -429,8 +518,8 @@
             </table>
             <div style="padding:9px 11px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--bg-subtle)">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px">
-                <strong style="color:var(--fg-strong);font-size:12.5px">Konzept-Entscheidung DEC-56: Ziel-Sitzungsarchitektur festlegen</strong>
-                ${cwState.dec56 ? '<span class="badge ok">Gewählt ✓</span>' : '<span class="badge info">Deine Wahl</span>'}
+                <strong class="hv-chip" data-hover-dec="DEC-56" style="color:var(--fg-strong);font-size:12.5px">Konzept-Entscheidung DEC-56: Ziel-Sitzungsarchitektur festlegen</strong>
+                <span class="badge ${cwState.dec56By.startsWith('Owner') ? 'ok' : 'info'}">${cwState.dec56 ? esc(cwState.dec56By) : 'Deine Wahl'}</span>
               </div>
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
                 <button type="button" class="td-dec-opt ${cwState.dec56 === 'hybrid' ? 'selected' : ''}" data-cw-dec56="hybrid">
@@ -514,58 +603,65 @@
           </section>
         </div>
       ` : cwState.tab === 'preview' && previews.length > 0 ? `
-        <div style="display:flex;flex-direction:column;gap:10px">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 11px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--state-info-bg)">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px">
-              <span class="badge info">Karten-abhängiges Modul</span>
-              <span>Dieser Tab erscheint nur bei Karten mit angehängten HTML-Prototypen oder Vergleichs-URLs (<code>${esc(t.key)}</code>: ${previews.length} Artefakte).</span>
+        <div class="cw-wb ${cwState.maximized ? 'is-maximized' : ''}">
+          ${!cwState.maximized ? `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 11px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--state-info-bg)">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px">
+                <span class="badge info">Karten-abhängiges Browser-Modul</span>
+                <span>Eingebetteter Browser für Prototypen &amp; Live-Vergleiche (<code>${esc(t.key)}</code>: ${previews.length} Artefakte) — direkt maximierbar inkl. Chat &amp; Mini-Controls.</span>
+              </div>
+              <button type="button" class="pill-btn" data-cw-add-toggle style="height:25px;font-size:11px">+ HTML / URL einhängen</button>
             </div>
-            <button type="button" class="pill-btn" data-cw-add-toggle style="height:25px;font-size:11px">+ HTML / URL einhängen</button>
-          </div>
+          ` : ''}
 
           ${cwState.customFormOpen ? `
             <form id="cwCustomPreviewForm" class="cw-iframe-bar" style="background:var(--bg-surface)">
               <input id="cwCustomTitle" class="input-compact" style="min-width:170px" placeholder="Titel (z. B. Entwurf v2)">
               <input id="cwCustomInput" class="input-compact" style="flex:1;min-width:240px" placeholder="Relative/Lokale URL (../index.html) oder <html>…</html> Snippet">
-              <button type="submit" class="pill-btn primary" style="height:27px;font-size:11.5px">Im Iframe laden</button>
+              <button type="submit" class="pill-btn primary" style="height:27px;font-size:11.5px">Im Browser laden</button>
             </form>
           ` : ''}
 
           <div class="cw-iframe-bar">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-              <div class="seg" role="group" aria-label="Iframe Modus">
-                <button type="button" class="${!cwState.compareMode ? 'active' : ''}" data-cw-compare="0">Einzelansicht</button>
-                <button type="button" class="${cwState.compareMode ? 'active' : ''}" data-cw-compare="1">⇄ Vergleich (2 Iframes)</button>
+              ${cwState.maximized ? `<span class="concept-chip">🌐 ${esc(t.key)} · Browser</span>` : ''}
+              <div class="seg" role="group" aria-label="Browser Modus">
+                <button type="button" class="${!cwState.compareMode ? 'active' : ''}" data-cw-compare="0">Einzel-Browser</button>
+                <button type="button" class="${cwState.compareMode ? 'active' : ''}" data-cw-compare="1">⇄ 2-Browser Vergleich</button>
               </div>
               ${!cwState.compareMode ? previews.map((p, i) => `
                 <button type="button" class="pill-btn ${i === safeLeftIdx ? 'primary' : ''}" data-cw-prev-idx="${i}" style="height:26px;font-size:11px">${esc(p.kind)}: ${esc(p.title)}</button>
               `).join('') : `
                 <span class="dim" style="font-size:11px">Links:</span>
-                <select class="select-compact" data-cw-left-sel aria-label="Linkes Iframe">
+                <select class="select-compact" data-cw-left-sel aria-label="Linker Browser">
                   ${previews.map((p, i) => `<option value="${i}" ${i === safeLeftIdx ? 'selected' : ''}>${esc(p.title)}</option>`).join('')}
                 </select>
                 <span class="dim" style="font-size:11px">Rechts:</span>
-                <select class="select-compact" data-cw-right-sel aria-label="Rechtes Iframe">
+                <select class="select-compact" data-cw-right-sel aria-label="Rechter Browser">
                   ${previews.map((p, i) => `<option value="${i}" ${i === safeRightIdx ? 'selected' : ''}>${esc(p.title)}</option>`).join('')}
                 </select>
               `}
             </div>
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-              <div class="seg" role="group" aria-label="Viewport Breite">
+            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap">
+              <div class="seg" role="group" aria-label="Viewport Breite" style="height:26px">
                 ${['100%', '1280px', '768px', '390px'].map(vp => `
-                  <button type="button" class="${cwState.viewport === vp ? 'active' : ''}" data-cw-vp="${vp}">${vp === '100%' ? 'Full' : vp}</button>
+                  <button type="button" class="${cwState.viewport === vp ? 'active' : ''}" data-cw-vp="${vp}" style="font-size:11px;padding:0 7px">${vp === '100%' ? 'Full' : vp.replace('px', '')}</button>
                 `).join('')}
               </div>
-              <button type="button" class="pill-btn" data-cw-height style="height:26px;font-size:11px">Höhe: ${cwState.iframeHeight}px</button>
-              <button type="button" class="pill-btn ${cwState.showSource ? 'primary' : ''}" data-cw-src-toggle style="height:26px;font-size:11px">&lt;/&gt; HTML-Quelle</button>
+              <button type="button" class="pill-btn" data-cw-reload style="height:26px;font-size:11px;padding:0 8px" title="Alle Browser-Panes neu laden">↻</button>
+              ${!cwState.maximized ? `<button type="button" class="pill-btn" data-cw-height style="height:26px;font-size:11px;padding:0 8px">H: ${cwState.iframeHeight}</button>` : ''}
+              <button type="button" class="pill-btn ${cwState.showSource ? 'primary' : ''}" data-cw-src-toggle style="height:26px;font-size:11px;padding:0 8px" title="HTML-Quellcode">&lt;/&gt;</button>
+              <button type="button" class="pill-btn ${cwState.customFormOpen ? 'primary' : ''}" data-cw-add-toggle style="height:26px;font-size:11px;padding:0 8px" title="HTML oder URL einhängen">+ URL/HTML</button>
+              <button type="button" class="pill-btn ${chatOpen ? 'primary' : ''}" data-cw-toggle-chat style="height:26px;font-size:11px;padding:0 9px" title="Team-Chat (${esc(t.key)}) direkt neben dem Browser ein-/ausblenden">✦ Chat</button>
+              <button type="button" class="pill-btn ${cwState.maximized ? '' : 'primary'}" data-cw-maximize style="height:26px;font-size:11px;padding:0 9px">${cwState.maximized ? '✕ Verkleinern (Esc)' : '⤢ Maximize'}</button>
             </div>
           </div>
 
           <div class="cw-iframe-stage">
             <div class="cw-iframe-grid ${cwState.compareMode ? 'split' : ''}">
               ${cwState.compareMode
-                ? renderIframePane(previews[safeLeftIdx], 'Links · Soll / Vergleich') + renderIframePane(previews[safeRightIdx], 'Rechts · Referenz')
-                : renderIframePane(previews[safeLeftIdx], '')}
+                ? renderIframePane(previews[safeLeftIdx], 'Links · Soll / Vergleich', safeLeftIdx) + renderIframePane(previews[safeRightIdx], 'Rechts · Referenz', safeRightIdx)
+                : renderIframePane(previews[safeLeftIdx], '', safeLeftIdx)}
             </div>
           </div>
         </div>
@@ -611,8 +707,42 @@
       cwState.blockStatus[id] = cwState.blockStatus[id] === st ? 'open' : st;
       render();
     }));
-    viewRoot.querySelectorAll('[data-cw-dec55]').forEach(b => b.addEventListener('click', () => { cwState.dec55 = b.dataset.cwDec55; render(); }));
-    viewRoot.querySelectorAll('[data-cw-dec56]').forEach(b => b.addEventListener('click', () => { cwState.dec56 = b.dataset.cwDec56; render(); }));
+    viewRoot.querySelectorAll('[data-cw-dec55]').forEach(b => b.addEventListener('click', () => {
+      cwState.dec55 = b.dataset.cwDec55;
+      cwState.dec55By = 'Owner (überschrieben ✓)';
+      render();
+    }));
+    viewRoot.querySelectorAll('[data-cw-dec56]').forEach(b => b.addEventListener('click', () => {
+      cwState.dec56 = b.dataset.cwDec56;
+      cwState.dec56By = 'Owner (überschrieben ✓)';
+      render();
+    }));
+    viewRoot.querySelectorAll('[data-cw-autonomy]').forEach(b => b.addEventListener('click', () => {
+      cwState.autonomyMode = b.dataset.cwAutonomy;
+      if (cwState.autonomyMode === 'team-chef') {
+        if (!cwState.dec55) { cwState.dec55 = 'confirm-card'; cwState.dec55By = 'Chief of staff @ v3 (autonom)'; }
+        if (!cwState.dec56) { cwState.dec56 = 'hybrid'; cwState.dec56By = 'Chief of staff @ v3 (autonom)'; }
+      }
+      render();
+    }));
+    viewRoot.querySelector('[data-cw-ack]')?.addEventListener('click', () => {
+      cwState.ownerAck = !cwState.ownerAck;
+      render();
+    });
+    viewRoot.querySelector('[data-cw-veto-toggle]')?.addEventListener('click', () => {
+      cwState.vetoOpen = !cwState.vetoOpen;
+      render();
+    });
+    const vetoForm = viewRoot.querySelector('#cwVetoForm');
+    if (vetoForm) vetoForm.addEventListener('submit', e => {
+      e.preventDefault();
+      const inp = document.getElementById('cwVetoInput');
+      const txt = inp?.value.trim();
+      if (!txt) return;
+      cwState.vetoNotes.push(txt);
+      cwState.vetoOpen = false;
+      render();
+    });
     viewRoot.querySelectorAll('[data-cw-doc]').forEach(b => b.addEventListener('click', () => { cwState.selectedDocIdx = parseInt(b.dataset.cwDoc, 10) || 0; render(); }));
     const f = viewRoot.querySelector('#cwDocCommentForm');
     if (f) f.addEventListener('submit', e => {
@@ -660,14 +790,53 @@
       cwState.iframeHeight = cwState.iframeHeight === 540 ? 720 : 540;
       render();
     });
-    viewRoot.querySelector('[data-cw-src-toggle]')?.addEventListener('click', () => {
+    viewRoot.querySelectorAll('[data-cw-src-toggle]').forEach(b => b.addEventListener('click', () => {
       cwState.showSource = !cwState.showSource;
       render();
-    });
-    viewRoot.querySelector('[data-cw-add-toggle]')?.addEventListener('click', () => {
+    }));
+    viewRoot.querySelectorAll('[data-cw-add-toggle]').forEach(b => b.addEventListener('click', () => {
       cwState.customFormOpen = !cwState.customFormOpen;
       render();
-    });
+    }));
+    viewRoot.querySelectorAll('[data-cw-reload]').forEach(b => b.addEventListener('click', () => {
+      cwState.reloadNonce += 1;
+      render();
+    }));
+    viewRoot.querySelectorAll('[data-cw-maximize]').forEach(b => b.addEventListener('click', () => {
+      cwState.maximized = !cwState.maximized;
+      render();
+    }));
+    viewRoot.querySelectorAll('[data-cw-pane-max]').forEach(b => b.addEventListener('click', () => {
+      const idx = parseInt(b.dataset.cwPaneMax, 10) || 0;
+      if (cwState.maximized) {
+        cwState.maximized = false;
+      } else {
+        cwState.maximized = true;
+        cwState.compareMode = false;
+        cwState.previewIdx = idx;
+      }
+      render();
+    }));
+    viewRoot.querySelectorAll('[data-cw-toggle-chat]').forEach(b => b.addEventListener('click', () => {
+      const ac = window.STUDIO_AGENT_CHAT;
+      if (!ac) return;
+      if (ac.isDockOpen()) ac.toggleDock(render);
+      else ac.openForContext(`concept:${t.key}`, D, window.__STUDIO_STATE_REF || {}, render);
+    }));
+    viewRoot.querySelectorAll('[data-cw-open-tab]').forEach(b => b.addEventListener('click', () => {
+      const idx = parseInt(b.dataset.cwOpenTab, 10) || 0;
+      const list = [...(Array.isArray(t.htmlPreviews) ? t.htmlPreviews : []), ...cwState.customPreviews];
+      const item = list[idx];
+      if (!item) return;
+      if (item.mode === 'url' && item.url) {
+        window.open(item.url, '_blank', 'noopener');
+      } else {
+        const html = buildPreviewHtml(item.generator, document.documentElement.getAttribute('data-theme') || 'light', item.customHtml);
+        const blob = new Blob([html], { type: 'text/html' });
+        const blobUrl = URL.createObjectURL(blob);
+        window.open(blobUrl, '_blank', 'noopener');
+      }
+    }));
     const customForm = viewRoot.querySelector('#cwCustomPreviewForm');
     if (customForm) customForm.addEventListener('submit', e => {
       e.preventDefault();

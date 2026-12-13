@@ -466,7 +466,7 @@ window.STUDIO_EXTENDED_VIEWS = (function () {
   ];
 
   const USERS = [
-    { name: 'Robert Mischke', role: 'Owner', scope: 'Installation (18 projects)', auth: 'Hardware key + T2', tokens: '2 active (sat…426e)', lastSeen: '11 Dec, 23:22 UTC' },
+    { name: 'Studio Owner', role: 'Owner', scope: 'Installation (18 projects)', auth: 'Hardware key + T2', tokens: '2 active (sat…426e)', lastSeen: '11 Dec, 23:22 UTC' },
     { name: 'operator-agent (studio-op)', role: 'Operator agent', scope: '18 projects (fenced)', auth: 'API token (OA-D4)', tokens: '1 active (30d expiry)', lastSeen: '11 Dec, 23:10 UTC' },
     { name: 'runner-01-executor', role: 'Runner host', scope: 'Claim/Lease/Results', auth: 'Scoped principal', tokens: 'Volume credential', lastSeen: '11 Dec, 23:20 UTC' },
     { name: 'review-executor-01', role: 'Remote reviewer', scope: 'Read-only immutable refs', auth: 'Fenced principal', tokens: 'Volume credential', lastSeen: '11 Dec, 22:55 UTC' },

@@ -104,7 +104,7 @@
       counts: { tasks: 12, docs: 14, goals: 3, instr: 18, chats: 2, drift: 0 },
       urls: [],
       worktrees: [
-        { branch: 'feat/te-86-quota-gap', card: 'SPA-86', host: 'runner-02', path: '/srv/runners/wt/TE/86', dirty: 'Escalated · DEC-50' },
+        { branch: 'feat/spa-86-quota-gap', card: 'SPA-86', host: 'runner-02', path: '/srv/runners/wt/SPA/86', dirty: 'Escalated · DEC-50' },
       ],
       mergeQueue: [
         { card: 'SPA-84', title: 'Normalize cached token accounting per turn', target: 'main', sha: '7c4e12b', state: 'Verified ✓' },
@@ -144,7 +144,7 @@
         { id: 'qs-prev', name: 'Quality Dashboard Preview', url: 'http://127.0.0.1:4300', cmd: 'pnpm dev', health: 'Healthy', latency: '21ms', port: 4300 },
       ],
       worktrees: [
-        { branch: 'feat/qs-121-diff-score', card: 'SPB-121', host: 'review-executor-01', path: '/srv/runners/wt/QS/121', dirty: 'Human Review' },
+        { branch: 'feat/spb-121-diff-score', card: 'SPB-121', host: 'review-executor-01', path: '/srv/runners/wt/SPB/121', dirty: 'Human Review' },
       ],
       mergeQueue: [],
       components: [
@@ -213,7 +213,7 @@
       laneSort: { backlog: 'Priority', ready: 'FIFO', progress: 'Lease age', review: 'Latest' },
       counts: { tasks: 2, docs: 4, goals: 2, instr: 7, chats: 0, drift: 0 },
       urls: [],
-      worktrees: [{ branch: 'fix/aip-22-schema', card: 'SPJ-22', host: 'runner-01', path: '/srv/runners/wt/AIP/22', dirty: 'Escalated · Profile mismatch' }],
+      worktrees: [{ branch: 'fix/spj-22-schema', card: 'SPJ-22', host: 'runner-01', path: '/srv/runners/wt/SPJ/22', dirty: 'Escalated · Profile mismatch' }],
       mergeQueue: [],
       components: [{ name: 'Pattern Prompt Specs', kind: 'JSON Schema + MD', path: 'patterns/', owner: 'Product manager', deps: 'None' }],
       ownership: [{ glob: 'patterns/**', owner: 'Product manager (v2)', reviewer: 'Design lead (v4)', tier: 'Standard' }],
@@ -236,7 +236,7 @@
       spendCapDaily: 80, retentionDays: 'inherit',
       laneSort: { backlog: 'Priority', ready: 'FIFO', progress: 'Lease age', review: 'Latest' },
       counts: { tasks: 6, docs: 18, goals: 4, instr: 11, chats: 1, drift: 0 },
-      urls: [{ id: 'memo-prod', name: 'Sample live host', url: 'https://app.example.com', cmd: 'helm status sample-app', health: 'Healthy', latency: '27ms', port: 443 }],
+      urls: [{ id: 'memo-prod', name: 'Sample App Live Host', url: 'https://app.example.com', cmd: 'helm status sample-app', health: 'Healthy', latency: '27ms', port: 443 }],
       worktrees: [], mergeQueue: [],
       components: [{ name: 'Wiki Graph Engine', kind: '.NET + PostgreSQL', path: 'src/', owner: 'Operations warden', deps: 'k3s-node-01' }],
       ownership: [{ glob: '**', owner: 'Operations warden (v3)', reviewer: 'Reliability engineer (v2)', tier: 'Hosted Runtime' }],
@@ -294,6 +294,7 @@
     tasks: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="11" rx="1"/><rect x="17" y="4" width="4" height="14" rx="1"/></svg>',
     projects: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
     decisions: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m5 12 5 5L20 7"/></svg>',
+    progress: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 19h16M4 15l4-4 4 3 6-7"/><circle cx="18" cy="7" r="1.5"/></svg>',
     chat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
     branch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M18 8.5c0 4-12 3-12 7"/></svg>',
     link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M10 13a5 5 0 0 0 7.54.54l2-2a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-2 2a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
@@ -410,6 +411,7 @@
           ${navLink('#tasks', 'tasks', 'Taskboard', SVGS.tasks, openTasks)}
           ${navLink('#projects', 'projects', 'Projects', SVGS.projects, ws.projectCount)}
           ${navLink('#decisions/activity', 'decisions', 'Decisions', SVGS.decisions)}
+          ${navLink('#progress', 'progress', 'Progress &amp; Story', SVGS.progress, 4)}
           ${navLink('#chat', 'chat', 'Chat', SVGS.chat, chatCount)}
         </div>
         <div class="nav-group">
@@ -461,6 +463,7 @@
           ${navLink('#overview', 'overview', 'Overview', SVGS.overview)}
           ${navLink('#tasks', 'tasks', 'Taskboard', SVGS.tasks, cfg.counts.tasks)}
           ${navLink('#decisions/activity', 'decisions', 'Decisions', SVGS.decisions)}
+          ${navLink('#progress', 'progress', 'Progress &amp; Story', SVGS.progress, 4)}
           ${navLink('#chat', 'chat', 'Chat', SVGS.chat, cfg.counts.chats)}
         </div>
 

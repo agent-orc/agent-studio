@@ -1976,6 +1976,8 @@
       border-left: 1px solid var(--border);
       height: 100%;
       overflow: hidden;
+      position: relative;
+      z-index: 65;
     }
     .ac-dock[hidden] { display: none !important; }
     .ac-dock-head {
@@ -2452,6 +2454,320 @@
       transition: width 150ms ease;
       margin: 0 auto;
     }
+    /* Embedded Browser Chrome + Maximize Focus Mode + Dock Coexistence */
+    .cw-wb {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+    .cw-wb.is-maximized {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 55;
+      background: var(--bg-canvas);
+      padding: 8px 10px;
+      gap: 8px;
+      overflow: hidden;
+    }
+    .app-body:has(.ac-dock:not([hidden])) .cw-wb.is-maximized {
+      right: 410px;
+    }
+    .cw-wb.is-maximized .cw-iframe-bar {
+      margin-bottom: 0;
+      padding: 6px 9px;
+      gap: 6px;
+    }
+    .cw-wb.is-maximized .cw-iframe-stage {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      padding: 8px;
+    }
+    .cw-wb.is-maximized .cw-iframe-grid {
+      flex: 1;
+      min-height: 0;
+      height: 100%;
+      align-items: stretch;
+    }
+    .cw-wb.is-maximized .cw-iframe-pane {
+      height: 100%;
+    }
+    .cw-wb.is-maximized .cw-iframe-el {
+      flex: 1;
+      min-height: 0;
+      height: 100% !important;
+    }
+    .cw-browser-chrome {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px;
+      background: var(--bg-subtle);
+      border-bottom: 1px solid var(--border);
+      min-width: 0;
+      flex-wrap: nowrap;
+    }
+    .cw-win-dots {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .cw-win-dots i {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: block;
+      background: var(--border-strong);
+    }
+    .cw-win-dots i:first-child { background: color-mix(in srgb, var(--state-danger) 55%, var(--bg-muted)); }
+    .cw-win-dots i:nth-child(2) { background: color-mix(in srgb, var(--state-warn) 55%, var(--bg-muted)); }
+    .cw-win-dots i:nth-child(3) { background: color-mix(in srgb, var(--state-ok) 55%, var(--bg-muted)); }
+    .cw-nav-btn {
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--fg-dim);
+      display: inline-grid;
+      place-items: center;
+      font-size: 12px;
+      line-height: 1;
+      flex-shrink: 0;
+      text-decoration: none;
+    }
+    .cw-nav-btn:hover:not(:disabled) {
+      border-color: var(--border);
+      background: var(--bg-surface);
+      color: var(--fg-strong);
+    }
+    .cw-nav-btn:disabled { opacity: 0.4; cursor: default; }
+    .cw-url-pill {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      height: 24px;
+      padding: 0 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--fg-dim);
+      overflow: hidden;
+    }
+    .cw-url-txt {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--fg-strong);
+    }
+    .cw-ctx-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 4px 9px;
+      border-bottom: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      font-size: 11px;
+      flex-wrap: wrap;
+    }
+    /* Universal Floating Hover Inspector (.hv-*) & Day-Chapter Timeline (.ev-day-*) */
+    .hv-chip {
+      text-decoration: none;
+      border-bottom: 1px dotted color-mix(in srgb, var(--accent) 65%, transparent);
+      cursor: help;
+      transition: background 0.12s ease, border-color 0.12s ease;
+    }
+    .hv-chip:hover, .hv-chip:focus-visible {
+      border-bottom-color: var(--accent);
+    }
+    .hv-popover {
+      position: fixed;
+      z-index: 95;
+      width: 356px;
+      max-width: calc(100vw - 16px);
+      padding: 11px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      box-shadow: var(--shadow-pop);
+      color: var(--fg);
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      pointer-events: auto;
+    }
+    .hv-popover[hidden] { display: none !important; }
+    .hv-seg-bar {
+      display: flex;
+      height: 7px;
+      width: 100%;
+      border-radius: 999px;
+      overflow: hidden;
+      background: var(--bg-muted);
+      gap: 1px;
+    }
+    .hv-s-in    { background: #3b82f6; }
+    .hv-s-cache { background: #10b981; }
+    .hv-s-think { background: #f59e0b; }
+    .hv-s-out   { background: #8b5cf6; }
+    .hv-dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      margin-right: 4px;
+    }
+    .hv-dot.in    { background: #3b82f6; }
+    .hv-dot.cache { background: #10b981; }
+    .hv-dot.think { background: #f59e0b; }
+    .hv-dot.out   { background: #8b5cf6; }
+    .hv-model-row {
+      display: grid;
+      grid-template-columns: minmax(105px, auto) minmax(0, 1fr) auto 46px;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 6px;
+      border-radius: 5px;
+      background: var(--bg-subtle);
+      font-size: 11px;
+    }
+    .ev-day-group {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-bottom: 22px;
+      padding-bottom: 22px;
+      border-bottom: 1px dashed var(--border-strong);
+    }
+    .ev-day-group:last-child {
+      border-bottom: 0;
+      margin-bottom: 0;
+      padding-bottom: 0;
+    }
+    .ev-day-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px 14px;
+      padding: 10px 14px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-subtle);
+    }
+    .ev-day-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 750;
+      font-size: 13.5px;
+      color: var(--fg-strong);
+    }
+    .ev-day-rail {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding-left: 18px;
+      margin-left: 12px;
+      border-left: 2px solid var(--border-strong);
+      position: relative;
+    }
+    .ev-day-item {
+      position: relative;
+    }
+    .ev-day-dot {
+      position: absolute;
+      left: -24px;
+      top: 18px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--bg-surface);
+      border: 2.5px solid var(--accent);
+    }
+    /* Evolution Chronicler (#progress) & Autonomous Team-Chef Pitch */
+    .ev-autonomy-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px 14px;
+      padding: 10px 14px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--state-ok-border);
+      background: var(--state-ok-bg);
+      margin-bottom: 12px;
+    }
+    .ev-pitch {
+      padding: 11px 13px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: color-mix(in srgb, var(--accent) 4%, var(--bg-surface));
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .ev-milestone {
+      padding: 14px 16px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .ev-diff-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 10px;
+      align-items: start;
+    }
+    @media (max-width: 1020px) {
+      .ev-diff-grid { grid-template-columns: 1fr; }
+    }
+    .ev-shot-box {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      overflow: hidden;
+      min-width: 0;
+    }
+    .ev-shot-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-surface);
+      font-size: 11.5px;
+      flex-wrap: wrap;
+    }
+    .ev-code-bar {
+      padding: 9px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
     .topbar { gap: 8px; overflow: hidden; }
     .scope-crumb { min-width: 0; overflow: hidden; }
     .scope-select { max-width: 155px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2495,6 +2811,11 @@
           <a class="nav-item" href="#decisions/activity" data-nav="decisions">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m5 12 5 5L20 7"/></svg>
             <span class="nav-label">Decisions</span>
+          </a>
+          <a class="nav-item" href="#progress" data-nav="progress">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 19h16M4 15l4-4 4 3 6-7"/><circle cx="18" cy="7" r="1.5"/></svg>
+            <span class="nav-label">Progress &amp; Story</span>
+            <span class="nav-count">4</span>
           </a>
           <a class="nav-item" href="#chat" data-nav="chat">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
@@ -2663,6 +2984,8 @@
 <script src="agent-chat.js"></script>
 <script src="project-scope.js"></script>
 <script src="installation-cockpit.js"></script>
+<script src="evolution-story.js"></script>
+<script src="hover-telemetry.js"></script>
 <script src="pages-complete.js"></script>
 <script>
 (function () {
@@ -2746,6 +3069,7 @@
     if (raw.startsWith('project-graph')) return 'project-graph';
     if (raw.startsWith('project-workflow')) return 'project-workflow';
     if (raw.startsWith('projects')) return 'projects';
+    if (raw.startsWith('progress') || raw.startsWith('story')) return 'progress';
     if (raw.startsWith('chat')) return 'chat';
     if (raw.startsWith('goals')) return 'goals';
     if (raw.startsWith('instructions')) return 'instructions';
@@ -3066,6 +3390,7 @@
     return `
       <div class="subnav">
         <button class="subnav-tab active">Decision activity &amp; version provenance</button>
+        <button class="subnav-tab" type="button" data-jump-route="#progress">Progress &amp; Story (Team-Chef &amp; Chronicler) →</button>
       </div>
       <div class="page-head">
         <div class="page-head-left">
@@ -3108,29 +3433,30 @@
 
       <section class="panel">
         <div class="panel-head">
-          <div><h2 class="panel-title">✦ Konzept-Entscheidungen (kein Blocker · AGT-5017)</h2><span class="panel-sub">Konzept-Richtungsentscheidungen landen hier ruhig im Konzept-Postfach — niemals unter Escalated</span></div>
-          <span class="badge info">Ruhiger Konzept-Flow</span>
+          <div><h2 class="panel-title">✦ Autonome Team-Chef Konzept-Entscheide (kein Blocker · AGT-5017)</h2><span class="panel-sub">Chief of staff @ v3 entscheidet &amp; liefert ohne Operator-Pause — volle Transparenz &amp; jederzeitiges Veto-Recht</span></div>
+          <span class="badge ok">⚡ Autonom entschieden · 0 Blocker</span>
         </div>
         <div class="panel-body" style="display:flex;flex-direction:column;gap:8px">
           ${[
-            { id: 'DEC-55', task: 'AGT-5017', by: 'Product manager @ v2', q: 'Wie werden Team-Member-Rechte im Chat (AGT-5008) durch den Operator vergeben oder entzogen?', rec: 'T1/T2 Bestätigungskarte + /grant|/revoke im Chat' },
-            { id: 'DEC-56', task: 'AGT-5017', by: 'Security & Cost Counsel @ v2', q: 'Warme offene CLI-Sitzungen: Trennung zwischen Eigener Installation und Studio als Produkt?', rec: 'Hybrid (Eigene Inst.: warme CLI erlaubt · Produkt: API-Pool)' },
+            { id: 'DEC-55', task: 'AGT-5017', by: 'Chief of staff @ v3 (autonom)', q: 'Wie werden Team-Member-Rechte im Chat (AGT-5008) durch den Operator vergeben oder entzogen?', rec: 'T1/T2 Bestätigungskarte + /grant|/revoke im Chat' },
+            { id: 'DEC-56', task: 'AGT-5017', by: 'Chief of staff @ v3 (autonom)', q: 'Warme offene CLI-Sitzungen: Trennung zwischen Eigener Installation und Studio als Produkt?', rec: 'Hybrid (Eigene Inst.: warme CLI erlaubt · Produkt: API-Pool)' },
           ].map(cd => {
-            const done = !!state.taskVerdicts[cd.id];
+            const overridden = !!state.taskVerdicts[cd.id];
             return `
               <div class="doc-reader-row" style="padding:10px 12px;align-items:center;flex-wrap:wrap">
                 <div style="min-width:260px;flex:1">
-                  <div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
-                    <strong class="mono" style="color:var(--accent-strong)">${cd.id}</strong>
+                  <div style="display:flex;align-items:center;gap:6px;margin-bottom:2px;flex-wrap:wrap">
+                    <strong class="mono hv-chip" data-hover-dec="${cd.id}" style="color:var(--accent-strong)">${cd.id}</strong>
                     <a href="#tasks/${cd.task}" class="concept-chip" style="text-decoration:none">${cd.task} →</a>
-                    <span class="dim" style="font-size:11.5px">${cd.by}</span>
+                    <span class="badge ok" style="font-size:10.5px">${cd.by}</span>
+                    <span class="ver-chip mono hv-chip" data-hover-tok="dec:${cd.id}" style="font-size:10.5px">${cd.id === 'DEC-55' ? '44k tok · $0.31' : '62k tok · $0.44'}</span>
                   </div>
                   <div style="font-weight:600;color:var(--fg-strong);font-size:13px">${cd.q}</div>
-                  <div class="dim" style="font-size:11.5px">Konzept-Vorschlag: <strong>${cd.rec}</strong></div>
+                  <div class="dim" style="font-size:11.5px">Aktive Lösung: <strong>${cd.rec}</strong></div>
                 </div>
                 <div style="display:flex;gap:6px">
-                  ${done ? '<span class="badge ok">Entschieden ✓</span>' : `<button type="button" class="pill-btn primary" data-td-verdict="${cd.id}" data-verdict-val="Approved" style="height:26px;font-size:11.5px">Vorschlag übernehmen</button>`}
-                  <a href="#tasks/${cd.task}" class="pill-btn" style="height:26px;font-size:11.5px;text-decoration:none">Konzept-Modus →</a>
+                  ${overridden ? '<span class="badge warn">Überschrieben durch Owner ✓</span>' : `<button type="button" class="pill-btn" data-td-verdict="${cd.id}" data-verdict-val="Override" style="height:26px;font-size:11.5px">↺ Überschreiben</button>`}
+                  <a href="#tasks/${cd.task}" class="pill-btn primary" style="height:26px;font-size:11.5px;text-decoration:none">Pitch &amp; Konzept-Modus →</a>
                 </div>
               </div>`;
           }).join('')}
@@ -4200,6 +4526,7 @@
 
   function render() {
     window.__STUDIO_DATA_REF = D;
+    window.__STUDIO_STATE_REF = state;
     state.route = parseHash();
     window.STUDIO_PROJECT_SCOPE?.guardRouteForScope(state);
     window.STUDIO_PROJECT_SCOPE?.syncShellScope(state, D, setScope);
@@ -4219,6 +4546,7 @@
     else if (state.route === 'wiki') viewRoot.innerHTML = window.STUDIO_WIKI_WORKSPACE.render(D, state, getDocDetail);
     else if (state.route === 'documents') viewRoot.innerHTML = renderDocuments();
     else if (state.route === 'insights') viewRoot.innerHTML = renderJourneys();
+    else if (state.route === 'progress' && window.STUDIO_EVOLUTION_STORY) viewRoot.innerHTML = window.STUDIO_EVOLUTION_STORY.render(D, state);
     else if (state.route === 'chat') viewRoot.innerHTML = window.STUDIO_AGENT_CHAT.renderHub(D, state);
     else if (state.route === 'settings') {
       if (state.workspace === 'installation' && window.STUDIO_PROJECT_SCOPE) viewRoot.innerHTML = window.STUDIO_PROJECT_SCOPE.renderGlobalSettings(D, state);
@@ -4249,6 +4577,7 @@
       window.STUDIO_AGENT_CHAT.renderDock(D, state);
     }
     bind();
+    window.STUDIO_HOVER_CARDS?.enrich(document.body);
   }
 
   function bind() {
@@ -4301,6 +4630,9 @@
     }
     if (state.route === 'chat' && window.STUDIO_AGENT_CHAT) {
       window.STUDIO_AGENT_CHAT.bindHub(viewRoot, D, state, render);
+    }
+    if (state.route === 'progress' && window.STUDIO_EVOLUTION_STORY) {
+      window.STUDIO_EVOLUTION_STORY.bind(viewRoot, D, state, render);
     }
     window.STUDIO_PAGES_COMPLETE.bind(viewRoot, D, render, openDrawer);
     window.STUDIO_PROJECT_SCOPE?.bind(viewRoot, state, D, render, setScope);
@@ -4644,7 +4976,7 @@
   });
   document.getElementById('projectSelect')?.addEventListener('change', e => {
     const proj = e.target.value;
-    const stayInProject = ['overview', 'tasks', 'decisions', 'chat', 'documents', 'wiki', 'goals', 'hierarchy', 'instructions', 'development', 'delivery', 'operations', 'insights', 'monitoring', 'settings'];
+    const stayInProject = ['overview', 'tasks', 'decisions', 'progress', 'chat', 'documents', 'wiki', 'goals', 'hierarchy', 'instructions', 'development', 'delivery', 'operations', 'insights', 'monitoring', 'settings'];
     const targetHash = proj === 'all' ? (state.route.startsWith('project-') ? '#overview' : null) : (stayInProject.includes(state.route) ? null : '#overview');
     setScope(state.workspace, proj, targetHash);
   });

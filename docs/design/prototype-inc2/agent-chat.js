@@ -35,6 +35,7 @@
     { handle: '@security', actor: 'Security & Provider Counsel', role: 'ToS & Sandbox Compliance', defaultCli: 'opus-4.6' },
     { handle: '@cost', actor: 'Cost & Performance Steward', role: 'Warm CLI & TTFT Lead', defaultCli: 'gpt-6.2-sol' },
     { handle: '@design', actor: 'Chat Library Maintainer', role: 'UI & Library v0.6.1+', defaultCli: 'claude-4.5-sonnet' },
+    { handle: '@chronicler', actor: 'Evolution Chronicler', role: 'Story, UI & Code Diff Lead', defaultCli: 'claude-4.5-sonnet' },
     { handle: '@general', actor: 'Allgemeiner Studio-Chat', role: 'Default Fallback', defaultCli: 'gpt-6.2-mini' },
   ];
 
@@ -57,10 +58,13 @@
     if (ctx.includes('agt-5017') || ctx.includes('team-member-chat')) {
       return { member: TEAM_MEMBERS[0], reason: 'Kontext-Rolle · Besitzer von AGT-5017' };
     }
+    if (ctx.includes('progress') || ctx.includes('story') || session.originRoute === '#progress') {
+      return { member: memberByHandle('@chronicler'), reason: 'Kontext-Rolle · Evolution Chronicler (@chronicler)' };
+    }
     if (session.area === 'Server/Ops') {
       return { member: TEAM_MEMBERS[1], reason: 'Kontext-Rolle · Server/Ops' };
     }
-    return { member: TEAM_MEMBERS[5], reason: 'Kein @name & kein Rollen-Kontext → Allgemeiner Chat' };
+    return { member: memberByHandle('@general'), reason: 'Kein @name & kein Rollen-Kontext → Allgemeiner Chat' };
   }
 
   const cState = {
@@ -75,8 +79,9 @@
       '@product':  { proposeTask: true,  editDocs: true,  triggerRun: false, approveCli: false },
       '@quality':  { proposeTask: true,  editDocs: false, triggerRun: true,  approveCli: false },
       '@security': { proposeTask: false, editDocs: true,  triggerRun: false, approveCli: true  },
-      '@cost':     { proposeTask: true,  editDocs: false, triggerRun: true,  approveCli: false },
-      '@design':   { proposeTask: true,  editDocs: true,  triggerRun: false, approveCli: false },
+      '@cost':       { proposeTask: true,  editDocs: false, triggerRun: true,  approveCli: false },
+      '@design':     { proposeTask: true,  editDocs: true,  triggerRun: false, approveCli: false },
+      '@chronicler': { proposeTask: false, editDocs: true,  triggerRun: false, approveCli: false },
     },
     sessions: [
       {
@@ -766,6 +771,7 @@
     `;
 
     bindDockEvents(dock, D, state);
+    window.STUDIO_HOVER_CARDS?.enrich(dock);
   }
 
   // ==================== 2. CENTRAL ALL-SESSIONS CHAT HUB (#chat) ====================
@@ -1165,6 +1171,51 @@
     cState.dockOpen = true;
     if (launchKey && launchKey.startsWith('concept:AGT-5017')) {
       cState.activeSessionId = 'SES-108';
+    } else if (launchKey && launchKey.startsWith('progress:')) {
+      const mId = launchKey.split(':')[1] || 'digest';
+      let existing = cState.sessions.find(s => s.originRoute === '#progress' && s.milestoneRef === mId);
+      if (!existing) {
+        const sid = 'SES-' + (200 + cState.sessions.length);
+        existing = {
+          id: sid,
+          area: 'Goals/Org',
+          originRoute: '#progress',
+          originLabel: 'Progress & Story',
+          milestoneRef: mId,
+          title: mId === 'digest'
+            ? 'Evolution Briefing (7 Tage): +8,420 LOC · 11 UI-Screens · 86% Autonom'
+            : `Meilenstein ${mId} · UI-Diff, Code-Delta & Team-Chef Pitch`,
+          persona: 'Evolution Chronicler',
+          model: 'claude-4.5-sonnet',
+          effort: 'medium',
+          mode: 'Planning',
+          status: 'live',
+          createdAge: 'Just now',
+          lastActive: 'Just now',
+          sortOrder: Date.now(),
+          tokensIn: 9200, tokensCached: 6400, tokensThink: 1800, tokensOut: 1400,
+          contextMax: 200000, costUsd: 0.08,
+          pins: ['Evolution Chronicler @ v1', 'Chief of staff @ v3', 'Baseline vs Inc 2'],
+          attachedContext: ['@Progress', '@chronicler', ...(mId !== 'digest' ? [`@${mId}`] : [])],
+          turns: [{
+            role: 'agent',
+            actor: 'Evolution Chronicler',
+            actorRole: 'Story, UI & Code Diff Lead',
+            routeReason: 'Kontext-Rolle · Progress & Story (@chronicler)',
+            model: 'claude-4.5-sonnet',
+            time: 'Just now',
+            memory: {
+              read: ['role/chronicler.md@v1', 'screenshots/baseline-vs-inc2.json', 'decisions/autonomous-concept-log.md'],
+              written: `Briefing-Kontext für ${mId === 'digest' ? '7-Tage-Evolution' : mId} geladen.`,
+            },
+            text: `Hier ist die verdichtete Story (**${mId === 'digest' ? '4 Meilensteine in 7 Tagen' : mId}**): Insgesamt **+8,420 / −1,940 LOC** über **42 Dateien**, **11 UI-Screens** weiterentwickelt und **3 Konzept-Entscheide** durch \`Chief of staff @ v3\` autonom ohne Operator-Blocker vorangetrieben. Frag mich nach Details zum UI-Diff, Code-Risiken oder einem Veto!`,
+            tokDelta: '+7.8k tok',
+            costDelta: '$0.06',
+          }],
+        };
+        cState.sessions.unshift(existing);
+      }
+      cState.activeSessionId = existing.id;
     } else if (launchKey === 'alert:al-gate' || launchKey === 'ops:fleet') {
       cState.activeSessionId = 'SES-107';
     } else if (launchKey === 'ops:k3s') {

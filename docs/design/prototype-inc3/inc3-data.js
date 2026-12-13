@@ -23,7 +23,7 @@ window.STUDIO_INC3_DATA = (function () {
 
   // tone = avatar colour from the validated categorical palette.
   const MEMBERS = [
-    { id: 'owner', name: 'Robert', role: 'Owner', kind: 'human', handle: '@owner', place: 'Installation', reportsTo: null,
+    { id: 'owner', name: 'Studio Owner', role: 'Owner', kind: 'human', handle: '@owner', place: 'Installation', reportsTo: null,
       tone: '#475569', status: 'Active', remit: 'Sets hard limits, grants decision rights and accepts deliveries. Sees every decision record and can override.' },
     { id: 'morgan', name: 'Morgan', role: 'Lead', handle: '@morgan-agt', place: 'AGT', reportsTo: 'owner', tone: '#257de0',
       model: 'claude-opus-5-5', level: 'high', version: 'v4', roleVersion: '2026.12.2', status: 'Active',

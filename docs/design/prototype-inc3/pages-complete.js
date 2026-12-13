@@ -632,7 +632,7 @@
   function renderUsersComplete() {
     const tab = pState.usersTab;
     const tokens = [
-      { id: 'tok-1', prefix: 'sat…426e', owner: 'Robert Mischke', scope: 'Owner (T2 Hardware Key)', expires: '2027-03-01', lastUsed: '18m ago' },
+      { id: 'tok-1', prefix: 'sat…426e', owner: 'Studio Owner', scope: 'Owner (T2 Hardware Key)', expires: '2027-03-01', lastUsed: '18m ago' },
       { id: 'tok-2', prefix: 'sat…91c0', owner: 'operator-agent (studio-op)', scope: '18 projects (fenced OA-D4)', expires: '2027-01-10', lastUsed: '42m ago' },
       { id: 'tok-3', prefix: 'run…7a12', owner: 'runner-01 / runner-02', scope: 'Claim/Lease/Results only', expires: 'Rotating (7d)', lastUsed: '2m ago' },
       ...pState.extraTokens,
@@ -653,7 +653,7 @@
           <table class="data-table">
             <thead><tr><th>Principal</th><th>Role</th><th>Scope</th><th>Auth method</th><th>Tokens</th><th>Last active</th></tr></thead>
             <tbody>
-              <tr><td style="font-weight:650;color:var(--fg-strong)">Robert Mischke</td><td><span class="badge info">Owner</span></td><td class="dim">Installation (18 projects)</td><td class="mono dim">Hardware key + T2</td><td class="mono">2 active</td><td class="mono dim">18m ago</td></tr>
+              <tr><td style="font-weight:650;color:var(--fg-strong)">Studio Owner</td><td><span class="badge info">Owner</span></td><td class="dim">Installation (18 projects)</td><td class="mono dim">Hardware key + T2</td><td class="mono">2 active</td><td class="mono dim">18m ago</td></tr>
               <tr><td style="font-weight:650;color:var(--fg-strong)">operator-agent (studio-op)</td><td><span class="badge neutral">Operator agent</span></td><td class="dim">18 projects (fenced)</td><td class="mono dim">API token (OA-D4)</td><td class="mono">1 active</td><td class="mono dim">42m ago</td></tr>
               <tr><td style="font-weight:650;color:var(--fg-strong)">runner-01 / runner-02</td><td><span class="badge neutral">Runner host</span></td><td class="dim">Claim/Lease/Results</td><td class="mono dim">Volume credential</td><td class="mono">Rotating 7d</td><td class="mono dim">2m ago</td></tr>
               <tr><td style="font-weight:650;color:var(--fg-strong)">review-executor-01</td><td><span class="badge neutral">Remote reviewer</span></td><td class="dim">Read-only immutable refs</td><td class="mono dim">Fenced principal</td><td class="mono">Rotating 7d</td><td class="mono dim">25m ago</td></tr>
@@ -685,7 +685,7 @@
           <table class="data-table">
             <thead><tr><th>Timestamp</th><th>Principal</th><th>Event</th><th>Verification</th></tr></thead>
             <tbody>
-              <tr><td class="mono dim">11 Dec 09:12Z</td><td>Robert Mischke</td><td>Approved DEC-AGT-098 (Quinn (Quality lead) v2 → v3)</td><td><span class="badge ok">T2 Hardware Key</span></td></tr>
+              <tr><td class="mono dim">11 Dec 09:12Z</td><td>Studio Owner</td><td>Approved DEC-AGT-098 (Quinn (Quality lead) v2 → v3)</td><td><span class="badge ok">T2 Hardware Key</span></td></tr>
               <tr><td class="mono dim">10 Dec 14:20Z</td><td>Noa (Cost)</td><td>Updated G4 fallback threshold (90% → 85%)</td><td><span class="badge info">Within Charter</span></td></tr>
               <tr><td class="mono dim">09 Dec 19:40Z</td><td>operator-agent</td><td>Queried board working-set via studio-op</td><td><span class="badge ok">OA-D4 Fenced</span></td></tr>
             </tbody>
