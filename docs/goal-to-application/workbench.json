@@ -1,0 +1,245 @@
+{
+  "schemaVersion": 1,
+  "id": "goal-to-application",
+  "title": "Goal to application: card size and the path to a running app",
+  "summary": "Measured from git for 914 accepted code cards (1 November to 13 December 2026): the share needing a second run rises from 16.8 % at up to 400 changed lines to 43.4 % at 401 to 800 and 52.3 % above 800, and no Studio record shows strong models changing this (AGT-4646: Astra high 6 to 8 times the cost of Sol with no fewer blocks). Per-model cost and review figures need the Studio stores; a read-only census script is committed and slice T1 adds a report. The Dossier designs the path from an Outcome goal with a cost Guardrail to a running application: a new project from a template, one Plan of Planned cards of at most 400 forecast lines, a goal cost account with admission refusal and an 80 % ask, Single execution, Stage hosting on a run-target host, eight stop points and a room-booking pilot at 80 USD. Five open decisions, nine slices.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "kind": "plan",
+  "state": "proposed",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-13T21:00:00Z",
+  "sourceTaskKeys": [
+    "AGT-5014"
+  ],
+  "relatedTaskKeys": [
+    "AGT-4646",
+    "AGT-4723",
+    "AGT-4768",
+    "AGT-4929",
+    "AGT-4983"
+  ],
+  "openDecisions": [
+    {
+      "id": "D1",
+      "title": "Card size limit in application Plans",
+      "question": "How large may a Planned card be?",
+      "options": {
+        "A": "Target 400 forecast changed lines, hard limit 800 (mechanical changes excepted)",
+        "B": "Target 800 changed lines",
+        "C": "A separate limit per model, larger for strong models"
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "Git census of 914 accepted code cards: 16.8 % of cards up to 400 lines needed a second run, 43.4 % at 401 to 800, 52.3 % above 800. No Studio record shows strong models reduce this; AGT-4646 found Astra high blocked no less often than Sol at 6 to 8 times the cost."
+    },
+    {
+      "id": "D2",
+      "title": "How a goal's cost limit is enforced",
+      "question": "How is the cost limit of an application goal enforced?",
+      "options": {
+        "A": "Goal cost account over the goal's cards with an admission check; limit set per goal key in the quota store until AGT-4983",
+        "B": "Project weekly budget only",
+        "C": "Card budgets only"
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "The weekly budget resets every Monday and card budgets miss extra and rework cards; only a cumulative account bounds the whole goal. Option A adds code in Quota and Concept and none in Goals."
+    },
+    {
+      "id": "D3",
+      "title": "Operator approval of a Plan",
+      "question": "Where does the operator approve an application Plan?",
+      "options": {
+        "A": "Once per Plan through the Dossier decision lane, then only at stop points S2 to S8",
+        "B": "No approval inside the cost limit",
+        "C": "Approval of every Planned card"
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "One approval catches a wrong cut before spend starts; the stop points cover budget, repeated blocks, scope growth and the Administration boundary."
+    },
+    {
+      "id": "D4",
+      "title": "Execution pattern for Plan cards",
+      "question": "Which execution pattern do Plan cards use?",
+      "options": {
+        "A": "Single; repeated identical blocks escalate to the operator; Cascade only after AGT-4723's replay passes; Plan cards stay out of the Critique pilot",
+        "B": "Enrol Plan cards in the Critique pilot",
+        "C": "Strong model (Astra high or Fable 5.2) by default"
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "AGT-4723 recommends Single as the default with Critique and Cascade as measured experiments; mixing them into the pilot confounds both. AGT-4646 shows no block reduction from Astra high."
+    },
+    {
+      "id": "D5",
+      "title": "Pilot application",
+      "question": "Which small application is the pilot?",
+      "options": {
+        "A": "Room booking service on the container-service template, Stage on a run-target host, cost limit 80 USD",
+        "B": "Static reading list on the static-web template, cost limit 40 USD",
+        "C": "An internal Studio tool in the Studio repository"
+      },
+      "recommended": "A",
+      "status": "open",
+      "rationale": "Option A exercises a new project, backend, browser page, hosting and journeys at a forecast of 18 to 46 USD for about ten cards, leaving room for shaping and rework under 80 USD."
+    }
+  ],
+  "implementationTasks": [
+    {
+      "id": "T1",
+      "title": "Card outcome report: model, effort, cost and review per accepted card",
+      "summary": "Adds a read-only Task Server report that lists, per card in a date window, the leading coding model and effort, priced cost by call kind, unpriced calls, tokens, runs and review attempts. AGT-5014 measured card size and runs from git for 914 cards but could not read model, cost or review outcome from a remote runner, so the per-model sizing rule rests on older studies. The report changes no routing, budget or UI. It feeds the per-model figures of the goal-to-application Dossier and the pilot evaluation (T9).",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\nA read-only endpoint returns, for each card with ledger calls in a date window, the leading coding model and reasoning level, priced USD by call kind, unpriced call count, token totals, run count, review attempts and the first review outcome.\n\n## Why\n\nAGT-5014 (13 December 2026) measured 914 accepted code cards from git: the share needing a second run rose from 16.8 % at up to 400 changed lines to 52.3 % above 800. Git holds no model, effort, cost or review verdict, and the runner that ran AGT-5014 had no access to the Studio stores. The only per-model comparison, AGT-4646 (293 cards, 27 to 30 November), has no size split. the Dossier `docs/goal-to-application/index.html` (AGT-5014) names this report as the source for the per-model table.\n\n## Do\n\n1. Add `GET /api/v1/projects/{project}/model-calls/card-outcomes?from=YYYY-MM-DD&to=YYYY-MM-DD` next to the existing report routes in `task-server/ModelCalls/ModelCallEndpoints.Reports.cs`, with the query in `task-server/ModelCalls/ModelCallStore.Reports.cs`. Use the same authorization as the other model-call report routes.\n2. Per card key (`model_call.card`) return: the leading coding model, being the model with the largest priced share of the card's `kind = 'coding'` calls, its share, and that model's leading `reasoning_level`; priced USD by `kind`, using `model_call_price_repair.usd_nanos` for the current price revision when present and `model_call_revision.usd_nanos` otherwise; the number of unpriced calls; summed `fresh_input`, `cached_input`, `output` and `total_tokens`; and the number of distinct `run` values.\n3. Join `task-server.db` through `tasks.task_key`: the number of `review_attempts` rows with an outcome, the outcome of the lowest `attempt_number`, and `length(tasks.body)` as brief characters. Read through the existing store classes (`task-server/TaskServerStore.cs`, `task-server/TaskServerReviewStore.cs`); add a read method if none fits.\n4. Check that the Studio proxy in `backend/Host/TaskServerPlaneProxy.cs` forwards the new route under the existing model-calls prefix; extend it only if it does not.\n5. Add tests in `task-server.Tests` with a seeded store covering: the leading-model rule with two models, a repriced call, an unpriced call counted separately and never as zero, and the review join. Run them with `scripts/agent-check.sh test <filter> --project <task-server alias>` (see `scripts/agent-check.sh test --help`).\n6. Add one paragraph describing the route and its fields to `docs/system/domains/tokens.md`.\n\n## Not in this card\n\n- Changed-line size per card: it comes from git and is joined by `docs/goal-to-application/analysis/store_card_census.py`.\n- Any UI, routing or budget change.\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; another operator's cards (AGT-4965, AGT-4977 to AGT-4987) own them. If the change seems to need an edit there, keep the old entry point and list the case in the delivery.\n\n## Acceptance\n\n- The route returns one row per card with the fields listed in Do 2 and 3 for a seeded store.\n- A card with an unpriced call reports it in the unpriced count and its priced USD excludes it.\n- The new tests pass through `scripts/agent-check.sh`.\n- `docs/system/domains/tokens.md` describes the route.\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "T1: read-only card outcome report",
+        "criteria": [
+          "The card-outcomes route returns per card the leading coding model and effort, priced USD by kind, unpriced calls, tokens, runs and review attempts",
+          "Unpriced calls are counted separately and never as zero",
+          "Tests cover the leading-model rule, repricing, unpriced calls and the review join"
+        ]
+      }
+    },
+    {
+      "id": "T2",
+      "title": "Size forecast on Dossier implementation tasks, with an 800-line hard limit",
+      "summary": "Lets a Dossier implementation task carry a forecast of changed lines, rejects forecasts above 800 lines unless the change is marked mechanical, and records the forecast on the promoted card. AGT-5014 found that rework rises with card size (16.8 % up to 400 lines, 52.3 % above 800, 914 cards), and decision D1 recommends a 400-line target with an 800-line hard limit. Only the platform reader changes here; prompts start writing the field in T3 after this card is deployed on all hosts.",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\nDossier `implementationTasks` entries accept an optional `sizeForecast`; validation rejects a forecast above 800 changed lines unless it is marked mechanical, and promotion stores the forecast on the card.\n\n## Why\n\nAGT-5014 (13 December 2026), git census of 914 accepted code cards: 16.8 % of cards up to 400 changed lines needed a second run, 43.4 % at 401 to 800 and 52.3 % above 800. Brief length did not predict delivered size (Spearman 0.01, 57 cards), so size has to be forecast explicitly. Decision D1 of the Dossier `docs/goal-to-application/index.html` (AGT-5014) recommends a 400-line target and an 800-line hard limit; apply the recorded D1 option, or option A if none is recorded, and name the applied option in the delivery.\n\n## Do\n\n1. Add an optional `SizeForecast` property to `ConceptImplementationTask` in `backend/Shared/Models/ConceptWorkbench.cs`, serialized as `sizeForecast: { \"changedLines\": <int>, \"mechanical\": <bool, optional> }`. `changedLines` counts added plus deleted lines including tests.\n2. In `DossierImplementationCardPolicy.Validate` (`backend/Features/Concept/DossierImplementationCardPolicy.cs`), return a finding for a negative value and for `changedLines` above the hard limit (800 under D1 option A) when `mechanical` is not true. The message names the entry title, the forecast and the limit, and asks to split the slice.\n3. In `ConceptPromotionService.CodingRequest` (`backend/Features/Concept/ConceptPromotionService.cs`), add the routing policy's `largeCardTag` (`size-large` in `backend/Policies/model-routing-policy.v1.json`) to `Tags` when the forecast is above the hard limit and marked mechanical. Do not change the routing policy.\n4. Add `SizeForecastLines` (nullable int) to `TaskDossier` (`backend/Shared/Models/TaskDossier.cs`) and fill it at promotion, so a later evaluation can compare forecast and delivered size.\n5. Describe the field and the limits in `docs/operations/workflow-sized-task-cutting.md`.\n6. Add focused tests for validation, the mechanical tag and the stored forecast; run them with `scripts/agent-check.sh test <filter> --project <alias>`.\n\n## Not in this card\n\n- Writing the field from prompts: T3, after this card is deployed on all hosts.\n- Changes to model routing or the `estimatedSize` intake.\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; another operator's cards (AGT-4965, AGT-4977 to AGT-4987) own them. If the change seems to need an edit there, keep the old entry point and list the case in the delivery.\n\n## Acceptance\n\n- A workbench without `sizeForecast` validates and promotes as before (test).\n- A non-mechanical forecast above the hard limit is rejected with a message naming the limit (test).\n- A mechanical forecast above the hard limit promotes with the `size-large` tag (test).\n- The promoted card's `task.json` `dossier` block carries `sizeForecastLines` (test).\n- `docs/operations/workflow-sized-task-cutting.md` documents the field and the applied D1 option.\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "T2: sizeForecast reader, validation and promotion",
+        "criteria": [
+          "sizeForecast is optional and backwards compatible",
+          "Forecasts above the hard limit are rejected unless mechanical; mechanical ones get the size-large tag",
+          "The forecast is stored on the promoted card"
+        ]
+      }
+    },
+    {
+      "id": "T3",
+      "title": "Sizing rule in the concept prompt",
+      "summary": "Adds the card sizing rule to the concept prompt so every new Dossier forecasts changed lines per implementation task and splits slices above the limit. It follows the AGT-5014 census and decision D1. The card edits only `prompts/runtime/mode-framing-concept.md` and starts after T2, which reads the field, is deployed on all hosts.",
+      "dependsOn": [
+        "T2"
+      ],
+      "promptMarkdown": "## Goal\n\nThe concept prompt tells the agent to forecast changed lines for every implementation task, to keep each at or below the target, to split above the hard limit unless the change is mechanical, and to write `sizeForecast`.\n\n## Why\n\nAGT-5014 (13 December 2026) measured that rework rises with delivered size (16.8 % of 358 cards up to 400 lines, 43.4 % of 212 at 401 to 800, 52.3 % of 344 above 800) and that brief length does not predict size. T2 made the platform read `sizeForecast`. Decision D1 of the Dossier `docs/goal-to-application/index.html` (AGT-5014) recommends a 400-line target and an 800-line hard limit; apply the recorded D1 option, or option A if none is recorded.\n\n## Do\n\n1. Confirm that T2 is deployed on all hosts (the deployed version includes the T2 integration commit). If it is not, stop with `[[TASK_BLOCKED:t2-not-deployed]]`.\n2. In `prompts/runtime/mode-framing-concept.md`, add a short section \"Card size\": forecast added plus deleted lines including tests per implementation task; target at most 400 (or the applied D1 value); above 800 split the slice; mark generated files, renames or snapshot updates as `mechanical: true`; write `\"sizeForecast\": { \"changedLines\": n }` on each entry; brief length is not a size measure.\n3. Find the tests that pin the concept prompt text (search `backend.Tests` for `mode-framing-concept`) and update them; run them with `scripts/agent-check.sh`.\n\n## Not in this card\n\n- Platform validation of the field: T2.\n- The application Plan rules: T7.\n- The card-writing guide in `backend/Policies/prompt-rules/`: it belongs to another operator's cards.\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; another operator's cards (AGT-4965, AGT-4977 to AGT-4987) own them. If the change seems to need an edit there, keep the old entry point and list the case in the delivery.\n\n## Acceptance\n\n- `prompts/runtime/mode-framing-concept.md` contains the Card size section with the applied limits.\n- Prompt tests pass through `scripts/agent-check.sh`.\n- The delivery names the applied D1 option and the deployed version checked in Do 1.\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "T3: sizing rule in the concept prompt",
+        "criteria": [
+          "The concept prompt asks for sizeForecast per implementation task with the applied limits",
+          "Prompt tests pass"
+        ]
+      }
+    },
+    {
+      "id": "T4",
+      "title": "Goal key on Plans and on the cards promoted from them",
+      "summary": "Lets a Dossier name the goal keys it serves (`goalKeys`) and copies them onto every card promoted from it. A goal's cost limit can only be enforced when its cards are known; decision D2 recommends a goal cost account built on this link. The card reads goal keys as text and does not touch the Goals feature; prompts start writing the field in T7 after deployment.",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\nA Dossier `workbench.json` may carry `goalKeys` (array of goal keys), and promotion copies them into the `dossier` block of every promoted card.\n\n## Why\n\nThe owner's goals of 13 December 2026 ask the Studio to build an application from a goal and a cost limit. Today the weekly project budget resets every Monday and card budgets are per card, so no store knows which cards serve a goal. Decision D2 of the Dossier `docs/goal-to-application/index.html` (AGT-5014) recommends a goal cost account (T5) and admission check (T6) based on this link; apply the recorded D2 option, or option A if none is recorded. Goals are objects of AGT-4768 (keys such as `AGT-G1`, `docs/goals/`) and move to the data repository in AGT-4983.\n\n## Do\n\n1. Add optional `GoalKeys` (string array) to `ConceptWorkbenchDescriptor` in `backend/Shared/Models/ConceptWorkbench.cs`, serialized as `goalKeys`.\n2. Validate entries as non-empty, trimmed and unique; report a finding through the existing descriptor validation for an invalid list. Do not check whether the goal exists.\n3. Add `GoalKeys` (string array, default empty) to `TaskDossier` in `backend/Shared/Models/TaskDossier.cs` and fill it in `ConceptPromotionService` (`backend/Features/Concept/ConceptPromotionService.cs`) for coding, decision and small-story cards.\n4. Document `goalKeys` in `docs/operations/workflow-sized-task-cutting.md`.\n5. Add focused tests and run them with `scripts/agent-check.sh`.\n\n## Not in this card\n\n- Spend summation: T5. Admission: T6.\n- Writing `goalKeys` from prompts: T7, after this card is deployed on all hosts.\n- Any change to goal objects or the Goals API (AGT-4768, AGT-4983).\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; another operator's cards (AGT-4965, AGT-4977 to AGT-4987) own them. If the change seems to need an edit there, keep the old entry point and list the case in the delivery.\n\n## Acceptance\n\n- A workbench without `goalKeys` promotes as before (test).\n- A workbench with `goalKeys` produces cards whose `task.json` `dossier.goalKeys` holds the same keys (test).\n- An empty or duplicate key is reported by validation (test).\n- No file under `backend/Features/Goals/` changed.\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "T4: goalKeys on Dossiers and promoted cards",
+        "criteria": [
+          "goalKeys is optional and copied onto promoted cards",
+          "Invalid goal key lists are reported",
+          "The Goals feature is unchanged"
+        ]
+      }
+    },
+    {
+      "id": "T5",
+      "title": "Goal cost account: priced spend of all cards serving a goal",
+      "summary": "Adds a read-only account that sums the priced ledger spend of every card carrying a goal key and of the concept cards that wrote those Plans. It is the measurement behind the goal cost limit in decision D2 and the pilot's spend criterion. Unpriced usage is reported, never counted as zero; admission follows in T6.",
+      "dependsOn": [
+        "T4"
+      ],
+      "promptMarkdown": "## Goal\n\n`GET /api/workspaces/{workspaceId}/projects/{projectId}/quota/goals/{goalKey}` returns the cards serving a goal and their priced spend, unpriced entries and ledger freshness.\n\n## Why\n\nDecision D2 of the Dossier `docs/goal-to-application/index.html` (AGT-5014) (AGT-5014) recommends enforcing an application goal's cost limit with a goal cost account; apply the recorded D2 option, or option A if none is recorded. T4 copies `goalKeys` onto promoted cards. `WorkspaceQuotaService.CardAdmission` already prices one card's ledger entries (`backend/Features/Quota/WorkspaceQuotaService.cs`), but adds unpriced usage as zero.\n\n## Do\n\n1. Add `GoalCostAccount` in `backend/Features/Quota/`. For a goal key it selects cards whose `dossier.goalKeys` contain the key (using the scanner the quota service already uses, archive included) plus the concept cards named in `sourceTaskKeys` of the Dossiers those cards came from.\n2. Sum their ledger entries from the same `ProjectTokenLedgerSnapshot` and price function `CardAdmission` uses. Count entries without a price separately and do not add them as zero.\n3. Expose the result in `backend/Features/Quota/WorkspaceQuotaEndpoints.cs` as the GET route above: goal key, card keys with priced USD each, total priced USD, unpriced entry count and ledger freshness status. Use the authorization of the existing quota GET routes.\n4. Add one paragraph to `docs/system/domains/tokens.md` under Spend and admission budgets.\n5. Add focused tests (two cards, one concept card, one unpriced entry, incomplete ledger) and run them with `scripts/agent-check.sh`.\n\n## Not in this card\n\n- Refusing claims: T6.\n- Reading the limit from a Guardrail goal: after AGT-4983, in a card to be created \"Read the goal cost limit from the Guardrail goal\".\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; another operator's cards (AGT-4965, AGT-4977 to AGT-4987) own them. If the change seems to need an edit there, keep the old entry point and list the case in the delivery.\n\n## Acceptance\n\n- The route returns the cards, priced total and unpriced count for a seeded goal (test).\n- An unpriced entry raises the unpriced count and leaves the priced total unchanged (test).\n- An incomplete ledger is reported in the freshness field (test).\n- `docs/system/domains/tokens.md` documents the route.\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "T5: read-only goal cost account",
+        "criteria": [
+          "The goal cost route sums priced spend over goal cards and their concept cards",
+          "Unpriced entries are counted separately",
+          "Ledger freshness is reported"
+        ]
+      }
+    },
+    {
+      "id": "T6",
+      "title": "Goal budget: refuse claims at the limit and ask the operator at 80 percent",
+      "summary": "Adds a per-goal USD budget to the quota store and checks it at claim time: at 80 percent of the limit new claims for the goal wait for an operator acknowledgement, and at the limit they are refused. This is the budget guard of the goal-to-application path (decisions D2 and D3, stop points S2 and S3). Running cards are not interrupted, and the limit is set per goal key until a later card reads it from the Guardrail goal.",
+      "dependsOn": [
+        "T5"
+      ],
+      "promptMarkdown": "## Goal\n\nClaims for a card that carries a goal key with a goal budget are refused at the limit (`goal-budget-usd`) and held at the ask share (`goal-budget-ask`) until the operator acknowledges.\n\n## Why\n\nStop points S2 and S3 of the Dossier `docs/goal-to-application/index.html` (AGT-5014) (AGT-5014): an application goal with a cost limit must stop before the limit, not after. The weekly project budget resets each Monday and card budgets cover one card. Apply the recorded D2 and D3 options, or option A of each if none is recorded. T5 computes the goal's priced spend.\n\n## Do\n\n1. Add `GoalBudget(decimal Usd, decimal AskAtShare = 0.8m, decimal? AcknowledgedAtUsd = null)` to the state in `backend/Features/Quota/WorkspaceQuotaService.cs`, stored in `workspace-quotas.json` under `Goals` keyed by project id and goal key, with GET and PUT routes beside the card budget routes in `WorkspaceQuotaEndpoints.cs` (Owner role, as for card budgets) and `POST .../quota/goals/{goalKey}/acknowledge`, which records the current spend.\n2. In the admission path that calls `CardAdmission`, for each goal key on the card with a goal budget: refuse with `goal-budget-meter-unavailable` when the ledger is incomplete; refuse with `goal-budget-usd` when priced spend plus reserve reaches `Usd`; refuse with `goal-budget-ask` when it reaches `AskAtShare * Usd` and no acknowledgement covers that point. The reserve is the sum of the card budgets (`CardBudget.Usd`) of the goal's running cards, zero where none is set.\n3. Surface `goal-budget-ask` and `goal-budget-usd` once per crossing through the alert path the quota refusals already use; if quota refusals raise no alert today, return the reason on the admission result only and list the missing alert in the delivery.\n4. Document the budget, the routes and the reasons in `docs/system/domains/tokens.md`.\n5. Add focused tests for: below the ask share, at the ask share before and after acknowledgement, at the limit, the reserve, and an incomplete ledger. Run them with `scripts/agent-check.sh`.\n\n## Not in this card\n\n- Reading the limit from the Guardrail goal: card to be created \"Read the goal cost limit from the Guardrail goal\" after AGT-4983.\n- Stopping running cards: they finish under their own card budget.\n- UI for the goal budget.\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; another operator's cards (AGT-4965, AGT-4977 to AGT-4987) own them. If the change seems to need an edit there, keep the old entry point and list the case in the delivery.\n\n## Acceptance\n\n- Each refusal reason appears in a test with the state that triggers it.\n- An acknowledgement lets claims continue until the limit (test).\n- A card without goal keys or without a goal budget is admitted as before (test).\n- `docs/system/domains/tokens.md` documents the goal budget.\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "T6: goal budget admission",
+        "criteria": [
+          "Claims are refused at the goal limit and held at the ask share until acknowledged",
+          "The reserve of running cards counts towards the limit",
+          "Cards without a goal budget are unaffected"
+        ]
+      }
+    },
+    {
+      "id": "T7",
+      "title": "Application Plan rules in the concept prompt",
+      "summary": "Teaches the concept prompt how to cut an application goal with a cost limit into a Plan: goal keys, sized Planned cards, cost forecast, a hosting slice to Stage, an acceptance-journey slice and the stop rules. It applies decisions D1, D3 and D4 of the goal-to-application Dossier. The card edits only the concept prompt and starts after T3, T4 and T6 are deployed on all hosts; the pilot (D5) uses it.",
+      "dependsOn": [
+        "T3",
+        "T4",
+        "T6"
+      ],
+      "promptMarkdown": "## Goal\n\nWhen a concept card names an Outcome goal key and a cost limit, the concept prompt makes the resulting Plan carry `goalKeys`, sized slices, a cost forecast, a Stage hosting slice, an acceptance-journey slice and the stop rules.\n\n## Why\n\nThe owner's goals of 13 December 2026: the Studio builds complete applications from a goal and a cost limit. the Dossier `docs/goal-to-application/index.html` (AGT-5014) designs the path; apply the recorded options of D1, D3 and D4, or option A of each if none is recorded. T2 and T4 made the platform read `sizeForecast` and `goalKeys`; T6 enforces the goal budget.\n\n## Do\n\n1. Confirm that T3, T4 and T6 are deployed on all hosts. If not, stop with `[[TASK_BLOCKED:plan-platform-not-deployed]]`.\n2. In `prompts/runtime/mode-framing-concept.md`, add a section \"Application Plan from a goal\" that applies when the card names an Outcome goal key and a cost limit in USD. The Plan must: set `goalKeys` to the Outcome goal and its cost Guardrail; cut slices under the Card size section with `sizeForecast`; give each slice a cost forecast from the card outcome report (T1) for its route, or 1.75 to 4.57 USD per accepted card when the report has no figures; state the total forecast and, when it exceeds 80 % of the limit, say so and propose cuts; include one hosting slice that declares a Stage environment with `\"destination\": \"edge\"` on a run-target host and one slice that writes acceptance journeys against the Stage URL; keep domains, secrets, public exposure, installation settings and Prod promotion for the operator; use the Single pattern with no strong-model default; and ask before promoting more than 25 % extra cards over the approved Plan.\n3. Update the prompt tests that pin the concept prompt text and run them with `scripts/agent-check.sh`.\n\n## Not in this card\n\n- Platform fields and admission: T2, T4, T6.\n- Creating the pilot project or its goals: operator steps described in the Dossier's Pilot section.\n- The card-writing guide in `backend/Policies/prompt-rules/`.\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; another operator's cards (AGT-4965, AGT-4977 to AGT-4987) own them. If the change seems to need an edit there, keep the old entry point and list the case in the delivery.\n\n## Acceptance\n\n- The concept prompt contains the Application Plan section with each rule from Do 2.\n- Prompt tests pass through `scripts/agent-check.sh`.\n- The delivery names the applied D1, D3 and D4 options.\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "T7: application Plan rules in the concept prompt",
+        "criteria": [
+          "The concept prompt contains the Application Plan section with goal keys, sizing, cost forecast, hosting and journey slices and stop rules",
+          "Prompt tests pass"
+        ]
+      }
+    },
+    {
+      "id": "T8",
+      "title": "Stage acceptance journeys in the container-service template",
+      "summary": "Adds a dependency-free journey runner to `project-templates/container-service`: HTTP journeys under `node --test` that run against a Stage base URL and write a JUnit report. The pilot is judged by journeys passing on Stage (decision D5), and new projects need the harness from the start. Without a base URL the journeys are skipped, so the template's build and test stay green.",
+      "dependsOn": [],
+      "promptMarkdown": "## Goal\n\nNew projects from the container-service template contain `journeys/` with one example journey and an `npm run journeys` script that runs against `JOURNEY_BASE_URL` and writes a JUnit report.\n\n## Why\n\nPilot criterion 1 of the Dossier `docs/goal-to-application/index.html` (AGT-5014) (AGT-5014): the application goal is met when all acceptance journeys pass on Stage. Apply the recorded D5 option, or option A (room booking on the container-service template) if none is recorded. The template has `node --test` and no browser test dependency.\n\n## Do\n\n1. Add `project-templates/container-service/journeys/health.journey.mjs` using `node:test` and `fetch`: it reads `JOURNEY_BASE_URL`, skips with a clear message when unset, and checks the health route served by `health.mjs` and the root page status.\n2. Add `\"journeys\": \"node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=journeys-report.xml journeys/*.journey.mjs\"` to `package.json`; keep `npm test` unchanged; the `.journey.mjs` suffix keeps the files outside the default `node --test` patterns.\n3. Add `journeys-report.xml` to `.gitignore` and describe writing journeys and running them against Stage in `project-templates/container-service/docs/` (one short file).\n4. Run `npm test` and `npm run journeys` (skipped without a base URL) in the template directory and record the output in the delivery.\n\n## Not in this card\n\n- Browser journeys with Playwright: card to be created if HTTP journeys prove insufficient in the pilot.\n- The static-web template.\n- Deploying anything.\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; another operator's cards (AGT-4965, AGT-4977 to AGT-4987) own them. If the change seems to need an edit there, keep the old entry point and list the case in the delivery.\n\n## Acceptance\n\n- `npm test` in the template passes and does not run the journeys.\n- `npm run journeys` without `JOURNEY_BASE_URL` exits 0 with the skip message.\n- With `JOURNEY_BASE_URL` pointing at a locally started template server, the example journey passes and `journeys-report.xml` is written (command and output in the delivery).\n- The template docs describe the journeys.\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "T8: Stage journeys in the container-service template",
+        "criteria": [
+          "The template has a journeys folder and npm script that runs against JOURNEY_BASE_URL and writes a JUnit report",
+          "npm test is unchanged and passes"
+        ]
+      }
+    },
+    {
+      "id": "T9",
+      "title": "Pilot evaluation script for the goal-to-application pilot",
+      "summary": "Adds a read-only script that judges the pilot against the six criteria of the goal-to-application Dossier from the card outcome report, a git census of the pilot repository and the journey report. It makes the pilot result reproducible and comparable with later applications. The script reads exported files only and is tested on fixtures.",
+      "dependsOn": [
+        "T1",
+        "T8"
+      ],
+      "promptMarkdown": "## Goal\n\n`docs/goal-to-application/analysis/pilot_evaluation.py` prints pass or fail with figures for each pilot criterion from three input files and a cost limit.\n\n## Why\n\nThe Dossier `docs/goal-to-application/index.html` (AGT-5014) defines the pilot criteria: (1) all journeys pass on Stage; (2) priced spend at most the limit with no unpriced call; (3) at most two operator stops beyond Plan approval and Stage approval; (4) at most 10 % of cards with three or more runs; (5) wall time from Plan approval to green journeys, reported; (6) forecast against delivered size per card. T1 provides the card outcome report and T8 the JUnit journey report. Apply the recorded D5 option, or option A if none is recorded.\n\n## Do\n\n1. Write `pilot_evaluation.py` for `python3 -I`: arguments are the card-outcomes JSON (T1 route output), the output of `docs/goal-to-application/analysis/git_card_census.py` run on the pilot repository, the JUnit journey report, the cost limit in USD, the Plan approval time and an operator-stop count.\n2. Compute the six criteria; join cards by key; use `sizeForecastLines` from the card outcome rows when T2's field is present and report \"no forecast\" otherwise.\n3. Write `test_pilot_evaluation.py` with fixture files built at runtime, covering a passing pilot, an unpriced call, a failed journey and a card with three runs.\n4. Run both with `python3 -I` and record the output in the delivery.\n\n## Not in this card\n\n- Running the pilot: operator steps in the Dossier's Pilot section.\n- Changes to `index.html` or `workbench.json` of the Dossier.\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; another operator's cards (AGT-4965, AGT-4977 to AGT-4987) own them. If the change seems to need an edit there, keep the old entry point and list the case in the delivery.\n\n## Acceptance\n\n- The self-test passes with `python3 -I docs/goal-to-application/analysis/test_pilot_evaluation.py`.\n- Each criterion prints its figure and pass or fail.\n- An unpriced call fails criterion 2 (test).\n",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "T9: pilot evaluation script",
+        "criteria": [
+          "The script judges all six pilot criteria from exported files",
+          "The self-test covers a passing pilot, an unpriced call, a failed journey and a three-run card"
+        ]
+      }
+    }
+  ]
+}
