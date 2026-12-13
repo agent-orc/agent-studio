@@ -149,6 +149,48 @@ public sealed record ReviewCommandDto(
     public ReviewCommandDto? NonBlockingReviewer { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReviewFindingVerifierRoute? FindingVerifier { get; init; }
+
+    /// <summary>
+    /// AGT-4990: the memory the command's execution stage declares in
+    /// <c>.agent-studio/project.yml</c>. The review executor admits the command
+    /// with it; null keeps the executor's host envelope. Omitted from JSON when
+    /// null, so a plan written before this field reads and digests unchanged.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReviewStageMemoryDto? StageMemory { get; init; }
+
+    /// <summary>
+    /// AGT-4990: the environment the command's execution stage declares. The
+    /// review executor layers it over the tree-level <c>environment</c> of the
+    /// project definition, as the Integration check does
+    /// (<see cref="ProjectExecutionStagePolicy"/>).
+    /// Null or empty keeps the tree-level environment alone. Omitted from JSON
+    /// when null.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? StageEnvironment { get; init; }
+}
+
+/// <summary>
+/// AGT-4990: the memory values of one execution stage declaration
+/// (<see cref="ProjectStageResources"/>) carried into a review command.
+/// <paramref name="MemoryBytes"/> is the startup reservation; the measurement
+/// fields describe how the Integration check refines it from recorded peaks.
+/// </summary>
+public sealed record ReviewStageMemoryDto(
+    long MemoryBytes,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    long? MeasuredFloorBytes = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    int? PeakMarginPercent = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? MeasurementGroup = null)
+{
+    /// <summary>The stage's declared memory, or null when the stage declares none.</summary>
+    public static ReviewStageMemoryDto? From(ProjectStageResources? resources)
+        => resources is { MemoryBytes: > 0 }
+            ? new(resources.MemoryBytes, resources.MeasuredFloorBytes, resources.PeakMarginPercent, resources.MeasurementGroup)
+            : null;
 }
 
 public sealed record ReviewPlanDto(

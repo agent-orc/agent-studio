@@ -3722,6 +3722,22 @@ public static class V1ReviewPlaneEndpoints
             ? Math.Clamp(seconds, 1, ReviewCommandTimeoutCeilingSeconds)
             : ReviewCommandTimeoutCeilingSeconds;
 
+    /// <summary>
+    /// AGT-4990: the declared memory and environment of the command's execution
+    /// stage, so the review executor admits and starts it as the Integration
+    /// check does. A command without a stage, or a stage without them, is unchanged.
+    /// </summary>
+    internal static Contract.ReviewCommandDto WithStageDeclarations(
+        Contract.ReviewCommandDto command, Contract.ProjectExecutionStage? stage)
+        => command with
+        {
+            StageMemory = Contract.ReviewStageMemoryDto.From(stage?.Resources),
+            // Ordinal order keeps the sealed library payload independent of declaration order.
+            StageEnvironment = stage?.Environment is { Count: > 0 } environment
+                ? new SortedDictionary<string, string>(environment.ToDictionary(StringComparer.Ordinal), StringComparer.Ordinal)
+                : null,
+        };
+
     internal static Contract.ReviewPlanDto FallbackPlan(
         string? repositoryPath,
         string? projectName,
@@ -3822,18 +3838,19 @@ public static class V1ReviewPlaneEndpoints
                 var isToolsContract = command == toolsContract;
                 var stepId = isToolsContract ? "tools-contract" : command.RequiredTests is null ? $"verify-{index + 1}"
                     : "verify-required-" + HashId(command.WorkingSubdir + "\n" + command.Command);
-                return new Contract.ReviewCommandDto(
+                var stage = command.Stage ?? declared.Listed(command)?.Stage;
+                return WithStageDeclarations(new Contract.ReviewCommandDto(
                     stepId,
                     command.Kind == VerifyCommandKind.Lint ? "lint" : "build-tests",
                     "sh",
                     ["-lc", command.Command],
-                    TimeoutSeconds: CommandTimeoutSeconds(command.Stage ?? declared.Listed(command)?.Stage),
+                    TimeoutSeconds: CommandTimeoutSeconds(stage),
                     CompareToBaseline: !isToolsContract,
                     BaselineMode: command.Kind == VerifyCommandKind.Test
                         ? Contract.ReviewBaselineModes.TestFailures
                         : Contract.ReviewBaselineModes.ExitStatus,
                     WorkingSubdir: command.WorkingSubdir,
-                    RequiredTests: command.RequiredTests);
+                    RequiredTests: command.RequiredTests), stage);
             })
             .ToList();
         // AGT-2981: a delivery that can change the Compose stack renders it.
