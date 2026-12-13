@@ -3710,6 +3710,18 @@ public static class V1ReviewPlaneEndpoints
             settings.Get(task.ProjectName).IntegrationBranch,
             RemoteProjectRepositoryResolver.ReadRepositoryDefaultBranch(project));
 
+    /// <summary>
+    /// Ceiling the review library and the runner enforce on every review
+    /// command; a declared stage timeout above it is clamped, never raised.
+    /// </summary>
+    internal const int ReviewCommandTimeoutCeilingSeconds = 7200;
+
+    /// <summary>The declared stage timeout within the ceiling, or the ceiling when none is declared.</summary>
+    internal static int CommandTimeoutSeconds(Contract.ProjectExecutionStage? stage)
+        => stage?.TimeoutSeconds is { } seconds
+            ? Math.Clamp(seconds, 1, ReviewCommandTimeoutCeilingSeconds)
+            : ReviewCommandTimeoutCeilingSeconds;
+
     internal static Contract.ReviewPlanDto FallbackPlan(
         string? repositoryPath,
         string? projectName,
@@ -3765,7 +3777,8 @@ public static class V1ReviewPlaneEndpoints
                 "bash",
                 ["-lc", command.Command],
                 command.WorkingSubdir,
-                TimeoutSeconds: 7200,
+                // Preparation is not bound to an execution stage, so it keeps the default.
+                TimeoutSeconds: CommandTimeoutSeconds(null),
                 command.DependencyScopes
                     .Select(scope => new Contract.ReviewDependencyScopeDto(
                         scope.WorkingSubdir,
@@ -3796,6 +3809,8 @@ public static class V1ReviewPlaneEndpoints
                 // "<unparsed failure in verify-2>" ProductFailure (subject).
                 // Build/test verify commands get the full clamp window instead;
                 // the runner-side hard clamp (7200s) stays the ceiling.
+                // AGT-4989: a command whose execution stage declares
+                // TimeoutSeconds carries that value, clamped to the ceiling.
                 // AGT-2819: every deterministic gate is compared against the
                 // merge base before its failure is charged to the delivery. A
                 // lint or build gate has no failure names to diff, so it is
@@ -3812,7 +3827,7 @@ public static class V1ReviewPlaneEndpoints
                     command.Kind == VerifyCommandKind.Lint ? "lint" : "build-tests",
                     "sh",
                     ["-lc", command.Command],
-                    TimeoutSeconds: 7200,
+                    TimeoutSeconds: CommandTimeoutSeconds(command.Stage ?? declared.Listed(command)?.Stage),
                     CompareToBaseline: !isToolsContract,
                     BaselineMode: command.Kind == VerifyCommandKind.Test
                         ? Contract.ReviewBaselineModes.TestFailures
