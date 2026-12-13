@@ -235,7 +235,8 @@ public sealed partial class TeamMemberSchedulingService
         var state = !finished ? TeamMemberOccurrenceStates.Claimed :
             outcome is { Status: BriefCheckStatuses.Pass or BriefCheckStatuses.Findings }
                 ? TeamMemberOccurrenceStates.Completed : TeamMemberOccurrenceStates.Failed;
-        var row = new TeamMemberOccurrenceReceipt(key, scope, activation.TeamMemberId, CardStewardRole.Id,
+        // A second opinion or dispute decision on a hold runs under the deciding member's own role (AGT-4982).
+        var row = new TeamMemberOccurrenceReceipt(key, scope, activation.TeamMemberId, activation.RoleId ?? activation.Descriptor.Id,
             activation.DescriptorRevision, now, now, state, outcome?.Reason, [card], null,
             outcome?.InputTokens ?? 0, outcome?.OutputTokens ?? 0)
         {

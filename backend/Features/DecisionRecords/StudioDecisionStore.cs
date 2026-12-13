@@ -103,15 +103,7 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
                 """, ("$id", id), ("$card", linkedCard));
             card.ExecuteNonQuery();
         }
-        foreach (var member in teamMembers ?? [])
-        {
-            using var place = Command(connection, transaction, """
-                UPDATE decisions SET places = json_insert(places, '$.teamMemberIds[#]', $member)
-                WHERE id = $id AND NOT EXISTS (
-                    SELECT 1 FROM json_each(places, '$.teamMemberIds') WHERE value = $member)
-                """, ("$id", id), ("$member", member));
-            place.ExecuteNonQuery();
-        }
+        AddMemberPlaces(connection, transaction, id, teamMembers ?? []);
         AddStep(connection, transaction, id, operation, step, owner);
         if (hold is not null) QueueBriefHold(connection, transaction, id, hold);
         if (link is not null && !link(id)) return false;

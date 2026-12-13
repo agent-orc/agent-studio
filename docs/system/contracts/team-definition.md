@@ -123,6 +123,48 @@ HTTP 200 returns the requested `memberId`, `teamVersion` and `snapshotVersion`. 
 
 HTTP 400 covers missing or malformed lookup fields. HTTP 404 covers an unknown scope or member or a team whose file is absent. HTTP 409 with `team-definition-invalid` reports a published definition that fails against current member settings. HTTP 503 reports a data repository read failure. The project and workspace queries share the Studio server’s resolution service. In-process runtime callers can resolve against the locally observed branch with the same versioned result.
 
+## Decision flow
+
+The team decision coordinator (AGT-4982) applies these rights when a team member
+decides. A caller passes the decision ID, the team, the deciding member, the
+decision kind, the target and its revision, the allowed outcomes and the
+grounds. The coordinator resolves the member's right for the kind once, as
+described under [Resolution API](#resolution-api), and stores the result on the
+first step. The decision uses that team version's rights and relations until
+it ends. A newer team version applies only to decisions that start after it.
+
+| Right | Flow |
+|---|---|
+| `alone` | The member decides. A second opinion runs if the member rates the decision `sensitive` and the team names a `second-opinion-for` giver. Without a giver the record says "No second opinion in the team." |
+| `with-second-opinion` | The member and the giver start together, and the second opinion always runs. |
+| `upward-only` | The member records a proposal. Its `reports-to` member decides with the proposal. Without one, the first member on the `escalates-to` path decides, and an unavailable member passes it to the next one. Without either relation the owner receives an open decision. |
+| `owner-only` | The owner receives an open decision. No member verdict is recorded. |
+
+The giver starts as soon as the member reports its rating, before its verdict
+exists. The giver's input contains the grounds and not the first verdict. The
+verdicts are compared once both exist. If they agree, the first verdict stands.
+If they differ, the member named by `decides-disputes-of` decides with both
+verdicts and their reasons. If no dispute decider is named, or it is one of
+the two, the decision follows the member's `escalates-to` path. The first
+member on that path who is neither of the two decides, and a path that reaches
+the owner leaves an open owner decision.
+
+The coordinator imposes no time limit. A model or transport error, or a
+verdict outside the allowed outcomes, makes a check unavailable. A second
+opinion or dispute check that is unavailable is recorded, and the decision
+continues without it: the first verdict stands, or the split goes to the
+next member on the path. If the deciding member is unavailable, the owner
+receives the open decision. Denials and hard limits still apply.
+
+Every step is stored in the [decision record](decision-records.md#team-decisions).
+Before an effect, the coordinator checks only the target revision again. A
+changed revision is refused and nothing is applied. The final step and the
+effect are written in one decision-database transaction. A replay reuses
+recorded verdicts and returns the existing result without running the effect
+again. An effect that touches another store should also be idempotent for the
+decision ID. A Shadow decision applies no effect. Its steps are advisory and
+leave the record's status and choice unchanged.
+
 ## Team editor API
 
 In **Team**, the Owner can open the workspace team or a project team. Desktop
