@@ -1,0 +1,312 @@
+{
+  "schemaVersion": 1,
+  "id": "prototype-lifecycle",
+  "title": "Prototype lifecycle: create, version, compare, share and promote app prototypes",
+  "summary": "Agent Studio has parts of a prototype workflow (Angular mockup apps, Dossier prototypes, Documents with Plans and Planned cards, card previews) but no place that keeps an app prototype's versions, so the owner builds prototypes outside the product. This concept keeps each prototype in prototypes/<slug>/ of the app's repository with one immutable folder per version, lets a light-gated coding card create the next version in minutes, compares versions side by side, shares a version by an expiring link, and promotes an accepted version into a Plan whose Planned cards cite its screens and tokens. Eleven slices of 1 to 3 hours follow; PL-1 needs no open decision.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "kind": "plan",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-13T12:00:00Z",
+  "sourceTaskKeys": [
+    "AGT-5015"
+  ],
+  "relatedTaskKeys": [
+    "AGT-4929",
+    "AGT-4975",
+    "AGT-4024",
+    "AGT-3961"
+  ],
+  "openDecisions": [
+    {
+      "id": "PL-D1",
+      "decisionId": "prototype-location",
+      "title": "Where prototype files live",
+      "question": "Where are a prototype's files kept so that the Studio, reviewers and agents on remote hosts read the same thing?",
+      "options": {
+        "A": "prototypes/<slug>/ at the root of the repository of the project whose app it prototypes",
+        "B": "docs/<slug>/ as a Document of a new kind prototype",
+        "C": "A separate private project and repository for every prototype",
+        "D": "Studio workspace storage outside Git"
+      },
+      "recommended": "A",
+      "recommendation": "A. prototypes/<slug>/ at the root of the repository of the project whose app it prototypes",
+      "rationale": "Every runner already gets the project repository as a per-card worktree (runner/GitWorkspace.cs), so implementation agents read the reference without a new transfer. A keeps prototypes out of the Documents gallery and out of the docs review budget, and lets PL-3 light-gate them by path. B reuses the catalogue but the viewer runs only inline single-file pages. C stays available for a confidential prototype of a public product. D gives remote agents nothing to read.",
+      "status": "open"
+    },
+    {
+      "id": "PL-D2",
+      "decisionId": "version-storage",
+      "title": "How versions are kept",
+      "question": "How is each increment of a prototype kept as a version?",
+      "options": {
+        "A": "One immutable folder per version, v1/, v2/, ..., with version.json; captures are result files of the delivering card",
+        "B": "One working folder; a version is a Git tag",
+        "C": "One working folder; version records name commit SHAs"
+      },
+      "recommended": "A",
+      "recommendation": "A. One immutable folder per version with version.json; captures stay card results",
+      "rationale": "Two versions can be served and compared from one checkout without a Git operation, and a path such as prototypes/<slug>/v3/ stays valid after squash merges. The duplication is small: prototype HTML is 1.4 % of the bytes of the five Dossier prototypes and images are 81.7 %, so keeping captures out of Git removes most of the weight. B and C need a Git checkout per version to show or compare it.",
+      "status": "open"
+    },
+    {
+      "id": "PL-D3",
+      "decisionId": "creation-path",
+      "title": "How a prototype is created and iterated",
+      "question": "Which run creates a new prototype or its next version?",
+      "options": {
+        "A": "A coding card with a generated prototype brief, limited to prototypes/<slug>/ and light-gated by PL-3",
+        "B": "A new card mode prototype with its own pipeline",
+        "C": "A Studio chat session that writes the files"
+      },
+      "recommended": "A",
+      "recommendation": "A. A coding card with a generated prototype brief, limited to prototypes/<slug>/ and light-gated",
+      "rationale": "A reuses the run record, review and integration that exist, and PL-3 removes the full release gate that makes a prototype slow. B would touch the 32 non-test files that branch on TaskModes.Concept, IsConcept or IsReadOnly, and the orchestration rules. C has no card, no review record, and would need Git handling outside the backend, against the commit and push doctrine.",
+      "status": "open"
+    },
+    {
+      "id": "PL-D4",
+      "decisionId": "share-audience",
+      "title": "Who can open a shared preview",
+      "question": "How does the owner share a prototype version for review?",
+      "options": {
+        "A": "A version link with a random token, 7-day expiry and revocation, readable without a Studio login, served sandboxed",
+        "B": "Studio users with access to the project only",
+        "C": "A card preview deployment in the preview hosting stage"
+      },
+      "recommended": "A",
+      "recommendation": "A. A version link with a random token, 7-day expiry and revocation, readable without login, sandboxed",
+      "rationale": "Sharing usually means people without a Studio account. A exposes one read-only static version folder behind a 256-bit token, stores only its hash, and serves it with the same sandbox policy as PL-6. B is already covered by PL-7 and reaches no one outside. C is blocked: no IPreviewRunZone implementation exists, and a deployment is heavier than static files.",
+      "status": "open"
+    },
+    {
+      "id": "PL-D5",
+      "decisionId": "promotion-target",
+      "title": "What promotion of an accepted version produces",
+      "question": "What does promoting an accepted version create?",
+      "options": {
+        "A": "A concept card that writes a Plan Document docs/<slug>-implementation/ whose Planned cards cite the version's screens and tokens",
+        "B": "A Plan generated by the backend with one Planned card per screen, without an agent",
+        "C": "Implementation cards directly, without a Plan Document"
+      },
+      "recommended": "A",
+      "recommendation": "A. A concept card that writes a Plan Document whose Planned cards cite the version's screens and tokens",
+      "rationale": "A uses the existing Plan kind, Planned cards, sight review and promote-concept lane unchanged, and an agent can cut by behaviour rather than by screen. B produces cards that follow the screen list, not the work. C skips the review and decision lanes that every other plan passes.",
+      "status": "open"
+    }
+  ],
+  "implementationTasks": [
+    {
+      "id": "PL-1",
+      "title": "Prototype folder check and capture scripts",
+      "summary": "Adds two Node scripts that check a static prototype folder (size limits, no network loads) and capture every screen at 1440 and 390 CSS pixels in light and dark. Every later slice uses them, and they work on any folder, so this slice needs no open decision. Product code stays unchanged. The folder contract follows in PL-2.",
+      "dependsOn": [],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "PL-1 · Prototype folder check and capture scripts",
+        "criteria": [
+          "`node --test scripts/prototype/` passes.",
+          "`check.mjs` reports an error for the remote script, the 300,000-character file, the 2 MiB image and the symbolic link, and a warning for a 50,000-character file.",
+          "`capture.mjs` on the valid two-screen fixture writes 8 PNG files and a `capture-manifest.json` with no errors.",
+          "`git diff --stat` lists only files under `scripts/prototype/`."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nTwo scripts, `scripts/prototype/check.mjs` and `scripts/prototype/capture.mjs`, check a folder of static prototype files and capture its screens deterministically.\n\n## Why\n\nSource: Dossier `docs/prototype-lifecycle/index.html` (concept card AGT-5015, 13 December 2026). The owner builds prototypes as static HTML increments served by a local Node server outside any repository. Inside the repository each Dossier prototype brings its own capture script (`docs/deployment-dashboard-charts/capture.mjs`, `docs/live-structure-canvas/capture.mjs`). The review reads at most 40,000 characters of a diff file (`runner/ReviewAspectInputBudget.cs`, `MaximumFileCharacters`), and the Studio viewer blocks network loads. One shared check and one shared capture make every later prototype step repeatable.\n\n## Do\n\n1. Add `scripts/prototype/check.mjs <folder> [--json]`. It walks the folder and reports one line per finding with path, rule and severity. Limits: a text file at most 256,000 characters (the review snapshot limit) and a warning above 40,000 characters (the review cuts a diff file there, `runner/ReviewAspectInputBudget.cs`); an image or font file at most 1 MiB; a version folder at most 4 MiB; a prototype at most 40 MiB; no symbolic links; no network loads (no `http:`, `https:` or `//` URL in `src`, `href` of `link`, `url()`, `@import`, `fetch` or module imports), so every screen renders from `file://` and from the Studio file route. Exit code 1 on any error, 0 with warnings only.\n2. Add `scripts/prototype/capture.mjs <folder> <out-dir> [--screens a.html,b.html]`. Serve the folder from a static server on 127.0.0.1 with a free port (Node `http`, no new dependency). For every screen (default: every `*.html` file in the folder root and `screens/`) open a page at 1440 and 390 CSS pixels in `colorScheme` light and dark with `reducedMotion: 'reduce'`, wait for `load` and `document.fonts.ready`, and write `<screen>-<theme>-<width>.png`. Record page errors, console errors and failed requests per capture in `capture-manifest.json` (screen, theme, width, file, bytes, errors). Exit code 1 when any capture has an error. Load `playwright-core` from `frontend/node_modules` as `docs/deployment-dashboard-charts/capture.mjs` does.\n3. Add `scripts/prototype/check.test.mjs` and `scripts/prototype/capture.test.mjs` for `node --test`. Build fixtures at runtime in a temporary directory: a valid two-screen folder, a folder with `<script src=\"https://example.invalid/a.js\">`, a 300,000-character file, a 2 MiB image and a symbolic link.\n4. Add `scripts/prototype/README.md` with both commands, the rules and an example output.\n\n## Not in this card\n\n- The folder contract, `prototype.json` and `version.json`: PL-2.\n- Any backend, frontend or pipeline change.\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; if a change seems to need one of them, keep the existing entry point and list the case in the delivery.\n\n## Acceptance\n\n- `node --test scripts/prototype/` passes.\n- `check.mjs` reports an error for the remote script, the 300,000-character file, the 2 MiB image and the symbolic link, and a warning for a 50,000-character file.\n- `capture.mjs` on the valid two-screen fixture writes 8 PNG files and a `capture-manifest.json` with no errors.\n- `git diff --stat` lists only files under `scripts/prototype/`.\n"
+    },
+    {
+      "id": "PL-2",
+      "title": "Prototype folder contract and manifest validation",
+      "summary": "Writes the contract for `prototypes/<slug>/` with the mutable `prototype.json` index and one immutable `v<N>/` folder per version, and extends the PL-1 check to validate both manifests. The contract is what agents on remote hosts read, and the platform readers in PL-3 and PL-5 implement it. It applies decisions PL-D1 and PL-D2 as recommended unless the operator selected otherwise. The first real prototype is imported in PL-4.",
+      "dependsOn": [
+        "PL-1"
+      ],
+      "decisionId": "PL-D1",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "PL-2 · Prototype folder contract and manifest validation",
+        "criteria": [
+          "`node --test scripts/prototype/` passes, including tests for a version gap, a missing screen, an unknown `acceptedVersion` and a `basedOn` that names a later version.",
+          "`node scripts/prototype/check.mjs scripts/prototype/fixtures/example` exits 0.",
+          "`docs/system/contracts/prototype-folder.md` names every field of both manifests, the limits, the private-repository rule and the remote-host rule, and `docs/start/README.md` has its row."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nA written contract for prototype folders and a check that validates `prototype.json` and every `v<N>/version.json` against it.\n\n## Why\n\nSource: Dossier `docs/prototype-lifecycle/index.html` (concept card AGT-5015, 13 December 2026). The product has no prototype concept: 13 Angular mockup apps under `frontend/src/mockups/` and five Dossier prototypes (for example `docs/model-call-ledger/prototype.html`) each have their own layout and no versions. `docs/live-structure-canvas/reference/owner-choice-2026-11-24/` (AGT-4024) is a hand-made copy of an accepted prototype kept as the implementation reference. Decisions PL-D1 (location, recommended A: `prototypes/<slug>/` in the app's repository) and PL-D2 (versions, recommended A: one immutable folder per version) set the layout; use the recorded operator choice if it differs and say which option you implemented.\n\n## Do\n\n1. Write `docs/system/contracts/prototype-folder.md`. Prototype folder contract (from Dossier `docs/prototype-lifecycle/index.html`, section Files): a prototype lives at `prototypes/<slug>/` in the repository of the project whose app it prototypes. `prototypes/<slug>/prototype.json` is the mutable index (`schemaVersion`, `id`, `title`, `goal`, `createdBy`, `state` one of `exploring|accepted|promoted|archived`, `acceptedVersion` number or null, `reviews` map from version number to `in-review|superseded|rejected|accepted`). Each version is an immutable folder `prototypes/<slug>/v<N>/` (N = 1, 2, 3 without gaps) with `index.html`, screen files, `tokens.css` (design tokens as CSS custom properties, `light-dark()` where the prototype has two themes), `assets/`, and `version.json` (`number`, `title`, `basedOn` number or null, `createdBy` card key, `createdAt`, `screens` list of `{id, title, path}`, `tokens` path, `changes` list of short sentences). Only `v<N>/review.md` (the owner's review notes on that version) may be added after the version is delivered. Captures are not committed; they are result files of the card that delivered the version. Limits: a text file at most 256,000 characters (the review snapshot limit) and a warning above 40,000 characters (the review cuts a diff file there, `runner/ReviewAspectInputBudget.cs`); an image or font file at most 1 MiB; a version folder at most 4 MiB; a prototype at most 40 MiB; no symbolic links; no network loads (no `http:`, `https:` or `//` URL in `src`, `href` of `link`, `url()`, `@import`, `fetch` or module imports), so every screen renders from `file://` and from the Studio file route. Add sections: private versus product repository (one repository per project, `ProjectRecord.RepositoryPath`; a confidential prototype of a public product lives in a separate private project, and promotion copies the accepted version into the product repository), and how agents on remote hosts read the files (the runner's per-card worktree from `runner/GitWorkspace.cs` contains the folder; prompts name repository paths).\n2. Add one row for the new contract to `docs/start/README.md`.\n3. Add JSON Schemas `scripts/prototype/schema/prototype.schema.json` and `scripts/prototype/schema/version.schema.json` for the fields above.\n4. Extend `scripts/prototype/check.mjs`: when the folder holds `prototype.json`, validate it and every `v<N>/version.json` against the schemas without a new npm dependency (hand-written checks are fine), and check that version numbers have no gaps, `basedOn` names an earlier version, every screen path and the tokens file exist, `acceptedVersion` names an existing version, and the PL-1 limits hold per version and per prototype.\n5. Add a fixture prototype `scripts/prototype/fixtures/example/` with two small versions (under 20 KB in total) and tests for each rule.\n\n## Not in this card\n\n- Serving, listing or showing prototypes: PL-5 to PL-7.\n- Importing the owner's prototype increments: PL-4.\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; if a change seems to need one of them, keep the existing entry point and list the case in the delivery.\n\n## Acceptance\n\n- `node --test scripts/prototype/` passes, including tests for a version gap, a missing screen, an unknown `acceptedVersion` and a `basedOn` that names a later version.\n- `node scripts/prototype/check.mjs scripts/prototype/fixtures/example` exits 0.\n- `docs/system/contracts/prototype-folder.md` names every field of both manifests, the limits, the private-repository rule and the remote-host rule, and `docs/start/README.md` has its row.\n"
+    },
+    {
+      "id": "PL-3",
+      "title": "Prototype-only deliveries take the light gate",
+      "summary": "Classifies a delivery whose changed paths are all static files under `prototypes/<slug>/` like a documentation-only delivery, so it integrates through the conflict-checked merge probe instead of the full release gate. Without this a prototype with a `.js` file runs the whole product build and test, which defeats a prototype made in minutes. A guard keeps product code from importing prototype files. It depends on the folder contract in PL-2.",
+      "dependsOn": [
+        "PL-2"
+      ],
+      "decisionId": "PL-D1",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "PL-3 · Prototype-only deliveries take the light gate",
+        "criteria": [
+          "`scripts/agent-check.sh test PrototypeOnlyDeliveryPolicy --project backend` passes.",
+          "The tests show that a list with `prototypes/demo/v1/app.js` and `docs/x/index.html` is light-gated and a list that adds `backend/Program.cs` is not.",
+          "`scripts/agent-check.sh frontend-lint` passes, and an import from `prototypes/` in a fixture fails the new rule.",
+          "`scripts/agent-check.sh guards` passes."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nA delivery that changes only static files under `prototypes/` is classified as prototype-only and takes the same light gate as a documentation-only delivery.\n\n## Why\n\nSource: Dossier `docs/prototype-lifecycle/index.html` (concept card AGT-5015, 13 December 2026). `backend/Features/Integration/DocsOnlyDeliveryPolicy.cs` treats `.js`, `.mjs` and `.scss` as code and folders named `src`, `scripts` or `fixtures` as product folders, so a prototype version with JavaScript is not docs-only and runs the full-suite release gate (`backend/Features/Gates/BatchGate/BatchGatePolicy.cs`, `backend/Features/Review/RemoteReviewPlanBuilder.cs`). Prototype files are never built, tested or imported by the product, so the full gate adds time and no signal.\n\n## Do\n\n1. Add `PrototypeOnlyDeliveryPolicy.IsPrototypeOnly(IReadOnlyList<string>? changedPaths)` beside `DocsOnlyDeliveryPolicy` in `backend/Features/Integration/`. True only when every path starts with `prototypes/<slug>/`, contains no dot-directory segment, and has an extension from `.html .css .js .mjs .json .md .txt .svg .png .jpg .jpeg .webp .gif .woff2`. Fail closed for a null or empty list, as `DocsOnlyDeliveryPolicy` does.\n2. Where the light-gate decision uses `DocsOnlyDeliveryPolicy.IsDocsOnly` (`RemoteReviewPlanBuilder`, `BatchGatePolicy`, `MergeIntoDevelopRunner`), also accept a mix in which every path is documentation or prototype-only. Keep the existing docs-only messages and add a prototype-only reason text.\n3. Add an ESLint `no-restricted-imports` pattern for `**/prototypes/**` in `frontend/eslint.config.js`, and a .NET guard test that fails when a `.csproj` includes a path under `prototypes/`.\n4. Add focused tests for the policy (prototype-only, mixed with docs, mixed with one `backend/` file, dot directory, unknown extension, null and empty lists) and one test per changed call site.\n\n## Not in this card\n\n- Card mode changes or a new card mode: decision PL-D3 recommends none.\n- Any frontend view.\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; if a change seems to need one of them, keep the existing entry point and list the case in the delivery.\n\n## Acceptance\n\n- `scripts/agent-check.sh test PrototypeOnlyDeliveryPolicy --project backend` passes.\n- The tests show that a list with `prototypes/demo/v1/app.js` and `docs/x/index.html` is light-gated and a list that adds `backend/Program.cs` is not.\n- `scripts/agent-check.sh frontend-lint` passes, and an import from `prototypes/` in a fixture fails the new rule.\n- `scripts/agent-check.sh guards` passes.\n"
+    },
+    {
+      "id": "PL-4",
+      "title": "Import the owner's prototype increments as versions 1 to 3",
+      "summary": "Copies the owner's existing static prototype increments (the first prototype, increment 2 \"Versioning and change monitoring\", increment 3) into `prototypes/<slug>/v1` to `v3` with manifests, so the work that lives outside any repository today becomes versioned and readable by every agent. The card needs the owner's files as an attachment. Once delivered, the card to be created \"Adopt the new Studio design from the prototype files\" can start.",
+      "dependsOn": [
+        "PL-2"
+      ],
+      "decisionId": "PL-D2",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "PL-4 · Import the owner's prototype increments as versions 1 to 3",
+        "criteria": [
+          "`node scripts/prototype/check.mjs prototypes/<slug>` exits 0.",
+          "Each `capture-manifest.json` under `$JOB_RESULTS_DIR/captures/` lists no errors.",
+          "`git diff --stat` lists only files under `prototypes/<slug>/`.",
+          "The delivery names the slug and lists any URL or asset that was rewritten."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nThe owner's three prototype increments are in the repository as versions 1 to 3 of one prototype, valid under the folder contract.\n\n## Why\n\nSource: Dossier `docs/prototype-lifecycle/index.html` (concept card AGT-5015, 13 December 2026). On 13 December 2026 the owner described the increments as static HTML served by a local Node server and compared on a review page, in no repository. Agents on remote hosts can only read what is in the project repository (`runner/GitWorkspace.cs` creates one worktree per card from the project clone). The follow-up card \"Adopt the new Studio design from the prototype files\" waits for these files.\n\n## Do\n\n1. Take the increment folders from the files attached to this card. If no attachment is present, stop and report `[[TASK_NEEDS_INPUT:prototype-increment-files]]`.\n2. Choose the slug from the prototype's own title; use `studio-design` when the files are the Studio design. Write the choice into the delivery.\n3. Copy increment 1 to `prototypes/<slug>/v1/`, increment 2 to `v2/` and increment 3 to `v3/` without changing the screens. Remove the Node server and any file it alone needs; replace absolute or server-relative URLs with relative ones; inline or copy any remote asset into `assets/`.\n4. Extract the design tokens each version uses into `v<N>/tokens.css` as CSS custom properties, without changing the rendered result.\n5. Write `v<N>/version.json` and `prototypes/<slug>/prototype.json` by the contract in `docs/system/contracts/prototype-folder.md`: Prototype folder contract (from Dossier `docs/prototype-lifecycle/index.html`, section Files): a prototype lives at `prototypes/<slug>/` in the repository of the project whose app it prototypes. `prototypes/<slug>/prototype.json` is the mutable index (`schemaVersion`, `id`, `title`, `goal`, `createdBy`, `state` one of `exploring|accepted|promoted|archived`, `acceptedVersion` number or null, `reviews` map from version number to `in-review|superseded|rejected|accepted`). Each version is an immutable folder `prototypes/<slug>/v<N>/` (N = 1, 2, 3 without gaps) with `index.html`, screen files, `tokens.css` (design tokens as CSS custom properties, `light-dark()` where the prototype has two themes), `assets/`, and `version.json` (`number`, `title`, `basedOn` number or null, `createdBy` card key, `createdAt`, `screens` list of `{id, title, path}`, `tokens` path, `changes` list of short sentences). Only `v<N>/review.md` (the owner's review notes on that version) may be added after the version is delivered. Captures are not committed; they are result files of the card that delivered the version. Set `state` to `exploring`, `acceptedVersion` to null, version 3 to `in-review`, versions 1 and 2 to `superseded`.\n6. Put review notes from the owner's review page, if the attachment has them, into `v<N>/review.md` word for word.\n7. Run `node scripts/prototype/check.mjs prototypes/<slug>` and `node scripts/prototype/capture.mjs prototypes/<slug>/v<N> $JOB_RESULTS_DIR/captures/v<N>` for each version.\n\n## Not in this card\n\n- Adopting the design in the Studio: card to be created \"Adopt the new Studio design from the prototype files\".\n- Any change outside `prototypes/<slug>/`.\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; if a change seems to need one of them, keep the existing entry point and list the case in the delivery.\n\n## Acceptance\n\n- `node scripts/prototype/check.mjs prototypes/<slug>` exits 0.\n- Each `capture-manifest.json` under `$JOB_RESULTS_DIR/captures/` lists no errors.\n- `git diff --stat` lists only files under `prototypes/<slug>/`.\n- The delivery names the slug and lists any URL or asset that was rewritten.\n"
+    },
+    {
+      "id": "PL-5",
+      "title": "Backend prototype catalogue",
+      "summary": "Adds a read-only backend service and two endpoints that list a project's prototypes and their versions from the repository checkout. It reads the folder contract from PL-2, so the Studio view and every later action have one source. It reads Git-tracked files only and writes nothing. The file route follows in PL-6.",
+      "dependsOn": [
+        "PL-2"
+      ],
+      "decisionId": "PL-D1",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "PL-5 · Backend prototype catalogue",
+        "criteria": [
+          "`scripts/agent-check.sh test PrototypeCatalogue --project backend` passes.",
+          "A slug with `..` returns 404 and a symbolic link is not followed, both shown by tests.",
+          "A malformed `version.json` appears as a finding in the response, shown by a test."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\n`GET /api/projects/{projectName}/prototypes` and `GET /api/projects/{projectName}/prototypes/{slug}` return the prototypes and versions found under `prototypes/` in the project's repository.\n\n## Why\n\nSource: Dossier `docs/prototype-lifecycle/index.html` (concept card AGT-5015, 13 December 2026). Documents are discovered by `backend/Features/Docs/Dossier/WorkbenchCatalogueService.cs`, which reads `docs/**/workbench.json` from the project's `RepositoryPath` checkout or a configured Git ref, with containment and symbolic-link checks. Prototypes need the same for `prototypes/*/prototype.json`.\n\n## Do\n\n1. Add `backend/Features/Prototypes/PrototypeCatalogueService.cs`. Resolve the project root the way `WorkbenchCatalogueService` does, enumerate `prototypes/*/prototype.json`, read every `v<N>/version.json`, and reject symbolic links and paths outside the root. Prototype folder contract (from Dossier `docs/prototype-lifecycle/index.html`, section Files): a prototype lives at `prototypes/<slug>/` in the repository of the project whose app it prototypes. `prototypes/<slug>/prototype.json` is the mutable index (`schemaVersion`, `id`, `title`, `goal`, `createdBy`, `state` one of `exploring|accepted|promoted|archived`, `acceptedVersion` number or null, `reviews` map from version number to `in-review|superseded|rejected|accepted`). Each version is an immutable folder `prototypes/<slug>/v<N>/` (N = 1, 2, 3 without gaps) with `index.html`, screen files, `tokens.css` (design tokens as CSS custom properties, `light-dark()` where the prototype has two themes), `assets/`, and `version.json` (`number`, `title`, `basedOn` number or null, `createdBy` card key, `createdAt`, `screens` list of `{id, title, path}`, `tokens` path, `changes` list of short sentences). Only `v<N>/review.md` (the owner's review notes on that version) may be added after the version is delivered. Captures are not committed; they are result files of the card that delivered the version.\n2. Return per prototype: slug, title, goal, state, acceptedVersion, createdBy, and per version: number, title, basedOn, createdBy, createdAt, review state, screens, tokens path, changes, and whether `review.md` exists. A malformed manifest is returned with a `findings` list, not as an error response.\n3. Add `backend/Features/Prototypes/PrototypeEndpoints.cs` with `GET /api/projects/{projectName}/prototypes` and `GET /api/projects/{projectName}/prototypes/{slug}`, using the same project authorization as `ProjectDocsEndpoints`, and map them in `backend/Host/EndpointMapping.cs`.\n4. Add tests with a temporary repository fixture: two prototypes, a malformed manifest, a symbolic link, and a slug with `..`.\n5. Add the two endpoints to `docs/system/contracts/prototype-folder.md`.\n\n## Not in this card\n\n- Serving version files: PL-6.\n- Any frontend change.\n- Writing to the repository.\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; if a change seems to need one of them, keep the existing entry point and list the case in the delivery.\n\n## Acceptance\n\n- `scripts/agent-check.sh test PrototypeCatalogue --project backend` passes.\n- A slug with `..` returns 404 and a symbolic link is not followed, both shown by tests.\n- A malformed `version.json` appears as a finding in the response, shown by a test.\n"
+    },
+    {
+      "id": "PL-6",
+      "title": "Sandboxed file route for prototype versions",
+      "summary": "Serves every file of one prototype version from the repository through a Studio route with a sandbox Content-Security-Policy, so multi-file prototypes with their own CSS and JavaScript run inside the Studio. The Dossier viewer cannot do this: it inlines one HTML file and serves only images. It builds on the catalogue from PL-5, and the Studio view in PL-7 uses it.",
+      "dependsOn": [
+        "PL-5"
+      ],
+      "decisionId": "PL-D1",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "PL-6 · Sandboxed file route for prototype versions",
+        "criteria": [
+          "`scripts/agent-check.sh test PrototypeEndpoints --project backend` passes.",
+          "`scripts/agent-check.sh frontend-e2e frontend/e2e/prototypes/prototype-files.spec.ts` passes.",
+          "Every response from the route carries the sandbox policy, shown by a test."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\n`GET /api/projects/{projectName}/prototypes/{slug}/versions/{n}/files/{**path}` serves the version's files with a sandbox policy so the prototype runs isolated from the Studio.\n\n## Why\n\nSource: Dossier `docs/prototype-lifecycle/index.html` (concept card AGT-5015, 13 December 2026). The Dossier viewer renders `index.html` as `srcdoc` in a frame with `sandbox=\"allow-scripts\"` and a policy that allows only inline scripts (`frontend/src/app/services/sandboxed-html.util.ts`), and `GET /api/projects/{projectName}/wiki/assets/{**relPath}` serves image types only (`backend/Features/Docs/ProjectDocs/ProjectDocsEndpoints.cs`). A prototype such as `docs/live-structure-canvas/reference/owner-choice-2026-11-24/` with `css/` and `js/` files therefore cannot run there.\n\n## Do\n\n1. Add the route to `backend/Features/Prototypes/PrototypeEndpoints.cs`. Resolve the file through `PrototypeCatalogueService` (version must exist, path inside `v<N>/`, no symbolic link) and return 404 otherwise.\n2. Set the content type by extension for the extensions in the folder contract and `X-Content-Type-Options: nosniff`.\n3. Send `Content-Security-Policy: sandbox allow-scripts allow-forms; default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'self'` on every response, so the page is sandboxed even when opened in its own tab.\n4. Send an `ETag` from the file's Git blob id or content hash, and answer `If-None-Match` with 304.\n5. Add backend tests for traversal, symbolic link, unknown version, the headers, and an HTML, CSS and JS file. Add one Playwright check in `frontend/e2e/prototypes/prototype-files.spec.ts` that opens a fixture version through the route and asserts that its CSS and JS loaded and that no page error occurred; start the dev backend only through `frontend/e2e/fixtures/dev-backend.ts`.\n\n## Not in this card\n\n- Links readable without a Studio login: PL-10.\n- The Studio view: PL-7.\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; if a change seems to need one of them, keep the existing entry point and list the case in the delivery.\n\n## Acceptance\n\n- `scripts/agent-check.sh test PrototypeEndpoints --project backend` passes.\n- `scripts/agent-check.sh frontend-e2e frontend/e2e/prototypes/prototype-files.spec.ts` passes.\n- Every response from the route carries the sandbox policy, shown by a test.\n"
+    },
+    {
+      "id": "PL-7",
+      "title": "Studio Prototypes view with version timeline and preview",
+      "summary": "Adds a Prototypes rail to the project with a list of prototypes, a timeline of each prototype's versions and a live preview of a chosen screen at desktop or phone width. The owner can then review a version inside the Studio instead of on a local server. It reads PL-5 and frames PL-6. Comparison, actions and sharing follow in PL-8 to PL-11.",
+      "dependsOn": [
+        "PL-6"
+      ],
+      "decisionId": "PL-D2",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "PL-7 · Studio Prototypes view with version timeline and preview",
+        "criteria": [
+          "`scripts/agent-check.sh frontend-e2e frontend/e2e/prototypes/prototypes-view.spec.ts` passes.",
+          "`scripts/agent-check.sh frontend-lint` passes.",
+          "Light and dark captures at 1440 and 390 are in the results and show the timeline and the preview of the fixture."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nRoutes `#/projects/<slug>/prototypes` and `#/projects/<slug>/prototypes/<prototype>/v/<n>` show the prototypes, their versions and a live preview.\n\n## Why\n\nSource: Dossier `docs/prototype-lifecycle/index.html` (concept card AGT-5015, 13 December 2026). Today a prototype is reviewed outside the product. The project rails are configured in `frontend/src/app/features/project-detail/components/project-shell/project-shell.config.ts`, and hash routes are parsed in `frontend/src/app/features/studio-shell/services/studio-route.ts`.\n\n## Do\n\n1. Add the rail key `prototypes`, labelled \"Prototypes\", to `project-shell.config.ts`, and the two routes to `studio-route.ts`.\n2. Add `frontend/src/app/features/prototypes/` with a service for the PL-5 endpoints and a list component: title, state, accepted version, version count, last change.\n3. Add a prototype page: versions as a vertical timeline (number, title, review state, delivering card key as a link, `basedOn`, the `changes` sentences), and a preview frame of the selected version and screen using the PL-6 route with `sandbox=\"allow-scripts allow-forms\"`, a width switch 1440 or 390, and a link that opens the screen in its own tab.\n4. Show `review.md`, when present, as Markdown with the existing Markdown renderer.\n5. Use the shared components and tokens from `frontend/projects/studio-ui` and follow `docs/quality/design/style-guide-hard-rules.md`; no raw pixel spacing.\n6. Add `frontend/e2e/prototypes/prototypes-view.spec.ts` with a fixture prototype of two versions; capture the view in light and dark at 1440 and 390 into `$JOB_RESULTS_DIR`.\n\n## Not in this card\n\n- Version comparison: PL-8.\n- Creating or iterating a prototype: PL-9.\n- Share links: PL-10.\n- Promotion: PL-11.\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; if a change seems to need one of them, keep the existing entry point and list the case in the delivery.\n\n## Acceptance\n\n- `scripts/agent-check.sh frontend-e2e frontend/e2e/prototypes/prototypes-view.spec.ts` passes.\n- `scripts/agent-check.sh frontend-lint` passes.\n- Light and dark captures at 1440 and 390 are in the results and show the timeline and the preview of the fixture.\n"
+    },
+    {
+      "id": "PL-8",
+      "title": "Compare two prototype versions side by side",
+      "summary": "Adds a comparison page that shows two versions of a prototype side by side for the same screen, width and theme, with their captures, the files changed between them and both versions' change and review notes. This makes the step from one increment to the next visible, which the owner does today on a separate review page. It uses the view from PL-7 and the captures from PL-1.",
+      "dependsOn": [
+        "PL-7",
+        "PL-1"
+      ],
+      "decisionId": "PL-D2",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "PL-8 · Compare two prototype versions side by side",
+        "criteria": [
+          "`scripts/agent-check.sh test PrototypeCompare --project backend` passes.",
+          "`scripts/agent-check.sh frontend-e2e frontend/e2e/prototypes/prototype-compare.spec.ts` passes.",
+          "Captures of the comparison page in light and dark are in the results."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nRoute `#/projects/<slug>/prototypes/<prototype>/compare/<a>/<b>` shows versions a and b side by side with captures, changed files and notes.\n\n## Why\n\nSource: Dossier `docs/prototype-lifecycle/index.html` (concept card AGT-5015, 13 December 2026). The product has no comparison of two increments: only code diffs (`diff-tab-view`) and no visual diff. The owner compares increments on a review page outside the Studio. Captures are result files of the card that delivered a version (`GET /api/tasks/{jobId}/results/{**path}`, with `capture-manifest.json` from `scripts/prototype/capture.mjs`).\n\n## Do\n\n1. Add `GET /api/projects/{projectName}/prototypes/{slug}/compare?from=a&to=b` to `PrototypeEndpoints.cs`: files added, removed and changed between `v<a>/` and `v<b>/` with changed line counts for text files and byte sizes for binaries, computed from the two folders.\n2. Add the comparison page: two columns, one screen picker, a width switch 1440 or 390, a theme switch light or dark. Each column shows the capture of that version from the delivering card's results when `capture-manifest.json` lists it, and the live frame from the PL-6 route otherwise. A switch shows the live frames for both.\n3. Show both versions' `changes` sentences and `review.md` under the columns, and the changed-file list with counts.\n4. Link \"Compare with previous\" from each version in the PL-7 timeline.\n5. Add backend tests for the compare endpoint and `frontend/e2e/prototypes/prototype-compare.spec.ts`; put light and dark captures of the page into `$JOB_RESULTS_DIR`.\n\n## Not in this card\n\n- Pixel difference overlays.\n- Writing review notes: they arrive through the next-version card in PL-9.\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; if a change seems to need one of them, keep the existing entry point and list the case in the delivery.\n\n## Acceptance\n\n- `scripts/agent-check.sh test PrototypeCompare --project backend` passes.\n- `scripts/agent-check.sh frontend-e2e frontend/e2e/prototypes/prototype-compare.spec.ts` passes.\n- Captures of the comparison page in light and dark are in the results.\n"
+    },
+    {
+      "id": "PL-9",
+      "title": "New prototype, next version and accept actions",
+      "summary": "Adds three actions on the Prototypes view: start a prototype from a goal or a sketch, ask for the next version with review notes, and accept a version. Each creates a coding card with a generated brief limited to `prototypes/<slug>/`, which PL-3 light-gates, so a version can return in minutes. It implements decision PL-D3 as recommended unless the operator selected otherwise. Promotion of an accepted version follows in PL-11.",
+      "dependsOn": [
+        "PL-7",
+        "PL-3"
+      ],
+      "decisionId": "PL-D3",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "PL-9 · New prototype, next version and accept actions",
+        "criteria": [
+          "`scripts/agent-check.sh test PrototypeBrief --project backend` passes.",
+          "`scripts/agent-check.sh frontend-e2e frontend/e2e/prototypes/prototype-actions.spec.ts` passes.",
+          "A test shows that each created card has `acceptanceScope.deliveryMode` `bounded-slice` and a brief with the sections Goal, Why, Do, Not in this card and Acceptance."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nThe owner can create a prototype, request its next version and accept a version from the Studio, and each action creates one bounded card.\n\n## Why\n\nSource: Dossier `docs/prototype-lifecycle/index.html` (concept card AGT-5015, 13 December 2026). Decision PL-D3 recommends option A: a coding card with a generated prototype brief and a bounded acceptance scope, no new card mode. A new mode would touch the 32 non-test files that branch on `TaskModes.Concept`, `TaskModes.IsConcept` or `TaskModes.IsReadOnly` today. Prompt images already exist (`frontend/e2e/visual-evidence/prompt-screenshot-attachment.spec.ts`), so a sketch can travel as an image attachment.\n\n## Do\n\n1. Add `POST /api/projects/{projectName}/prototypes` (title, goal text, optional sketch image) and `POST /api/projects/{projectName}/prototypes/{slug}/versions` (base version, review notes, change request) and `POST /api/projects/{projectName}/prototypes/{slug}/versions/{n}/accept` to `PrototypeEndpoints.cs`. Each creates one coding card through the existing task creation service with an `acceptanceScope` of `bounded-slice` and a brief from a template in `backend/Features/Prototypes/PrototypeBriefTemplates.cs`.\n2. The new-prototype brief tells the agent to write `prototypes/<slug>/prototype.json` and `v1/` by `docs/system/contracts/prototype-folder.md`, to use the sketch image as the layout reference, and to run `node scripts/prototype/check.mjs` and `node scripts/prototype/capture.mjs` with captures into `$JOB_RESULTS_DIR/captures/`.\n3. The next-version brief tells the agent to write the review notes word for word into `v<base>/review.md`, copy `v<base>/` to `v<base+1>/`, apply the change request, set `basedOn`, list the changes in `version.json`, update the `reviews` map, and run the check and the capture.\n4. The accept brief tells the agent to set `acceptedVersion`, `state: accepted` and the review states in `prototype.json`, write the acceptance note into `v<n>/review.md`, and change nothing else.\n5. Every brief limits changes to `prototypes/<slug>/` and states that a change outside it fails acceptance.\n6. Add the three actions as dialogs to the PL-7 view: \"New prototype\", \"Next version\" on a version, \"Accept\" on a version.\n7. Add backend tests for the briefs and the acceptance scope, and `frontend/e2e/prototypes/prototype-actions.spec.ts` that submits each dialog against the dev backend and asserts the created card's title and brief.\n\n## Not in this card\n\n- A new card mode: rejected by PL-D3.\n- Promotion into a Plan: PL-11.\n- Share links: PL-10.\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; if a change seems to need one of them, keep the existing entry point and list the case in the delivery.\n\n## Acceptance\n\n- `scripts/agent-check.sh test PrototypeBrief --project backend` passes.\n- `scripts/agent-check.sh frontend-e2e frontend/e2e/prototypes/prototype-actions.spec.ts` passes.\n- A test shows that each created card has `acceptanceScope.deliveryMode` `bounded-slice` and a brief with the sections Goal, Why, Do, Not in this card and Acceptance.\n"
+    },
+    {
+      "id": "PL-10",
+      "title": "Share links for a prototype version",
+      "summary": "Adds share links that open one prototype version without a Studio login, with a random token, a 7-day expiry and revocation. It covers the share step of the flow, which nothing in the product offers today: card previews need a run zone that is not implemented, and Project URLs proxy only registered addresses. It implements decision PL-D4 as recommended unless the operator selected otherwise, and it reuses the PL-6 file route.",
+      "dependsOn": [
+        "PL-7"
+      ],
+      "decisionId": "PL-D4",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "PL-10 · Share links for a prototype version",
+        "criteria": [
+          "`scripts/agent-check.sh test PrototypeShare --project backend` passes.",
+          "A test shows that a revoked token returns 404 and that `/api/` routes still require authentication in the networked profile.",
+          "The share store holds only token hashes, shown by a test that reads the stored file."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nThe owner can create, list and revoke a link that opens one prototype version, read-only and sandboxed, for people without a Studio account.\n\n## Why\n\nSource: Dossier `docs/prototype-lifecycle/index.html` (concept card AGT-5015, 13 December 2026). Card previews (`backend/Features/Deploy/Previews/`) expire after 7 idle days, but preview jobs fail because `runner/PreviewRunZone.cs` has no implementation and `runner/DeployHostCommand.cs` passes `previewZone: null`. `GET /api/projects/{PROJ-nnn}/urls/{urlId}/preview/{**path}` (`ProjectUrlPreviewProxy`) proxies registered project URLs only. No route is reachable without a login.\n\n## Do\n\n1. Add a store `backend/Features/Prototypes/PrototypeShareStore.cs` that keeps per project: share id, slug, version, SHA-256 hash of the token, created, expires (default 7 days, the card preview lifetime), revoked. Never store the token itself.\n2. Add `POST /api/projects/{projectName}/prototypes/{slug}/versions/{n}/shares` (returns the URL once), `GET .../prototypes/{slug}/shares` and `DELETE .../shares/{shareId}`.\n3. Add the anonymous route `GET /p/{token}/{**path}` that resolves the token to project, slug and version and serves the file exactly as PL-6 does, with the same sandbox policy and `Referrer-Policy: no-referrer`. Expired, revoked and unknown tokens return 404. Allow this route, and only this route, through the networked-profile access check in `backend/Features/Security/AccessSecurityMiddleware.cs`.\n4. Generate tokens with 32 random bytes in URL-safe Base64.\n5. Add a \"Share\" action with the list of active links and \"Revoke\" to the PL-7 view.\n6. Add backend tests for expiry, revocation, unknown token, path traversal through the anonymous route, and the middleware exemption covering only `/p/`.\n\n## Not in this card\n\n- Deployment of a prototype to a hosting stage.\n- Links to a whole prototype rather than one version.\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; if a change seems to need one of them, keep the existing entry point and list the case in the delivery.\n\n## Acceptance\n\n- `scripts/agent-check.sh test PrototypeShare --project backend` passes.\n- A test shows that a revoked token returns 404 and that `/api/` routes still require authentication in the networked profile.\n- The share store holds only token hashes, shown by a test that reads the stored file.\n"
+    },
+    {
+      "id": "PL-11",
+      "title": "Promote an accepted version into a Plan with Planned cards",
+      "summary": "Adds a Promote action on an accepted version that creates a concept card. The card writes a Plan Document whose Planned cards each cite the accepted version's screens and `tokens.css` as the implementation reference. The Plan then goes through the existing sight review, decision and promotion lanes, and its planned cards become implementation cards there. It implements decision PL-D5 as recommended unless the operator selected otherwise.",
+      "dependsOn": [
+        "PL-9"
+      ],
+      "decisionId": "PL-D5",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "PL-11 · Promote an accepted version into a Plan with Planned cards",
+        "criteria": [
+          "`scripts/agent-check.sh test PrototypePromote --project backend` passes.",
+          "`scripts/agent-check.sh frontend-e2e frontend/e2e/prototypes/prototype-promote.spec.ts` passes.",
+          "A test shows that the generated brief names the version's screen paths and `tokens.css` path."
+        ]
+      },
+      "promptMarkdown": "## Goal\n\nThe owner can promote an accepted prototype version into a Plan Document at `docs/<slug>-implementation/` whose Planned cards reference the version's screens and tokens.\n\n## Why\n\nSource: Dossier `docs/prototype-lifecycle/index.html` (concept card AGT-5015, 13 December 2026). A Plan is a Document of kind `plan` (`backend/Policies/dossier-kinds.v1.json`), and its `implementationTasks` appear as Planned cards until `POST /api/tasks/{jobId}/promote-concept` (`backend/Features/Concept/ConceptPromotionService.cs`) turns them into cards (`docs/operations/workflow-sized-task-cutting.md`). The owner-chosen live structure prototype was carried into implementation by hand (`docs/live-structure-canvas/reference/owner-choice-2026-11-24/`, AGT-4024).\n\n## Do\n\n1. Add `POST /api/projects/{projectName}/prototypes/{slug}/versions/{n}/promote` to `PrototypeEndpoints.cs`. Refuse with 409 unless `acceptedVersion` equals n. Create one card in mode `concept` through the existing task creation service, linked to the card that delivered the version.\n2. Write the brief template in `PrototypeBriefTemplates.cs`: create the Plan Document `docs/<slug>-implementation/` (`kind: plan`) by the concept-mode rules; cut implementation tasks of 1 to 3 hours of agent work; in each task's `promptMarkdown` list, as the first Do step, the repository paths of the reference screens `prototypes/<slug>/v<n>/...`, the tokens file `prototypes/<slug>/v<n>/tokens.css` and the commit at which the version was accepted; map prototype tokens to the target app's token files instead of copying colour values; when the prototype lives in a different project than the product, make the first task copy `v<n>/` into the product repository's `prototypes/<slug>/v<n>/`.\n3. Show \"Promote\" on the accepted version in the PL-7 view, and after promotion a link to `#/projects/<slug>/workbenches/<slug>-implementation`.\n4. Add backend tests for the 409 case and the brief, and `frontend/e2e/prototypes/prototype-promote.spec.ts` that promotes the fixture's accepted version and asserts the created concept card.\n\n## Not in this card\n\n- Turning Planned cards into cards: the existing promotion lane does that.\n- Changing concept mode or `ConceptPromotionService`.\n- Do not edit `backend/Features/TeamMembers/**`, `backend/Features/DecisionRecords/**`, `backend/Features/Goals/**`, `backend/Features/StudioData/**`, `backend/Policies/prompt-rules/**`, `.agent-studio/prompt-rules/**`, `frontend/src/app/features/team-member-team/**` or `frontend/src/app/features/decision-records/**`; if a change seems to need one of them, keep the existing entry point and list the case in the delivery.\n\n## Acceptance\n\n- `scripts/agent-check.sh test PrototypePromote --project backend` passes.\n- `scripts/agent-check.sh frontend-e2e frontend/e2e/prototypes/prototype-promote.spec.ts` passes.\n- A test shows that the generated brief names the version's screen paths and `tokens.css` path.\n"
+    }
+  ]
+}
