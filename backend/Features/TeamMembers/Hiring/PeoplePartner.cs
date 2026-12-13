@@ -109,7 +109,9 @@ internal sealed class PeoplePartner(TeamMemberCatalogue catalogue, TeamDefinitio
         }
         var reported = reports.List(scope.WorkspaceId).Where(report => report.IsCompleted &&
             report.PublishedAtUtc >= Now.AddDays(-14)).Select(report => report.InstanceId).ToHashSet();
-        foreach (var topic in team.GroupBy(member => member.Descriptor.Aspect, StringComparer.Ordinal))
+        // The Organisation department reports monthly, so a two-week gap is its normal rhythm.
+        foreach (var topic in team.Where(member => !OrganisationDepartment.Is(member))
+                     .GroupBy(member => member.Descriptor.Aspect, StringComparer.Ordinal))
         {
             if (topic.All(member => !reported.Contains(member.InstanceId)))
                 gaps.Add(new("unreported-topic", $"Restore regular reporting on {topic.Key}.", topic.First().RoleId));

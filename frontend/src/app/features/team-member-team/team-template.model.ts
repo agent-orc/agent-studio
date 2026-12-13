@@ -1,4 +1,5 @@
 import type { TeamDefinition, TeamEditorMember } from './team-editor.model';
+import type { TeamFigureValue } from './team-evaluation.model';
 
 export interface TemplateVersion {
   id: string;
@@ -16,6 +17,8 @@ export interface TemplateEntry {
   name: string;
   roles: string[];
   runs: TemplatePlace[];
+  /** Figures of the current versions of the teams placed from this template version (AGT-4965). */
+  figures?: TeamFigureValue[];
 }
 
 export interface TemplateCatalog {
