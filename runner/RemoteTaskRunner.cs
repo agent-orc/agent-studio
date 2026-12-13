@@ -2018,10 +2018,10 @@ public sealed class RemoteTaskRunner
 
         Task<ProjectPreparationResult> RunOnceAsync(
             Action<ProcessStartInfo>? configureLaunch, ProjectDefinitionTarget? integrationTarget)
-            => ProjectPreparationExecutor.RunAsync(
+            => ProjectPreparationExecutor.RunCodingCheckoutAsync(
                 workspace.RepoPath, workspace.PreparationCachePath,
                 Path.Combine(resultsDir, ProjectPreparationPaths.ManifestFileName),
-                workspace.BaseSha, log, TimeSpan.FromMinutes(20), ct, copyId,
+                workspace.BaseSha, log, ct, copyId,
                 federatedProvider ? start =>
                 {
                     ProviderAuthEnvironment.RemoveOverrides(start.Environment);
