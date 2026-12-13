@@ -4,7 +4,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { firstValueFrom, timer } from 'rxjs';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { PageSectionComponent } from '../../../../components/page-section/page-section.component';
-import { routeSegmentOf } from '../../../../services/url-hash.util';
+import { routeSegmentOf } from '../../../../core/navigation/url-hash.util';
 import { formatAccessTime } from '../../models/access.model';
 import { enrollmentMemory, HOST_PURPOSE_LABELS, type RunnerEnrollmentRequest } from '../../models/runner-enrollment-request.model';
 import { AccessService } from '../../services/access.service';

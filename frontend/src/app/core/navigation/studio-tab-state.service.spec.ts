@@ -1,9 +1,9 @@
 import { TestBed } from '@angular/core/testing';
 import { StudioTabStateService } from './studio-tab-state.service';
 import { StudioPanelStateService } from './studio-panel-state.service';
-import type { StudioTab } from '../studio-shell.types';
-import { studioTabKey } from '../studio-shell.types';
-import { ensureBrowserStorage } from '../../../../testing/browser-storage';
+import type { StudioTab } from './studio-tab';
+import { studioTabKey } from './studio-tab';
+import { ensureBrowserStorage } from '../../../testing/browser-storage';
 
 const STORAGE_KEY = 'atp.studio.tabs.v1';
 const ALL_BOARD_KEY = 'board:__all__';

@@ -1,6 +1,6 @@
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
 import type { WorkbenchOverviewItem } from '../../../../models/project-docs.model';
-import { replaceStudioRouteQuery } from '../../../studio-shell/services/studio-route';
+import { replaceStudioRouteQuery } from '../../../../core/navigation/studio-route';
 import { overviewRouteQuery } from '../../state/document-overview-route';
 import { NowTickService } from '../../../../services/now-tick.service';
 

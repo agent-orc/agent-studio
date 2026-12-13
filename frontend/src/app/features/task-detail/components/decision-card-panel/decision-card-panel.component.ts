@@ -15,7 +15,7 @@ import { ClientService } from '../../../../services/client.service';
 import { formatDateTimeUtc } from '../../../../services/format.util';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { PublicDemoModeService } from '../../../../services/public-demo-mode.service';
-import { studioProjectSlug } from '../../../../services/studio-project-slug.util';
+import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { TaskService } from '../../../../services/task.service';
 

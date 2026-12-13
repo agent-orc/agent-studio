@@ -21,7 +21,7 @@ import {
   stateWording,
   type UsageChipState,
 } from './usage-chip.util';
-import { LEDGER_SCOPE_KEYS, kvValueOf, routeSegmentOf } from '../../services/url-hash.util';
+import { LEDGER_SCOPE_KEYS, kvValueOf, routeSegmentOf } from '../../core/navigation/url-hash.util';
 
 /**
  * Pure view models for the usage detail popover and sheet (HUC-S3,
@@ -114,7 +114,7 @@ export function formatCountdown(iso: string | null | undefined, now: number): st
 // ---------------------------------------------------------- ledger links
 
 /** Re-export the registered hash keys for usage-detail callers. */
-export { LEDGER_SCOPE_KEYS } from '../../services/url-hash.util';
+export { LEDGER_SCOPE_KEYS } from '../../core/navigation/url-hash.util';
 
 export type UsageLedgerRange = 'today' | 'week';
 

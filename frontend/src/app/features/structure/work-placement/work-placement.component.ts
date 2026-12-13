@@ -3,7 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { executionHostRoute } from '../../../models/remedy-action.model';
-import { withRouteSegment } from '../../../services/url-hash.util';
+import { withRouteSegment } from '../../../core/navigation/url-hash.util';
 import { RemedyNavigationService } from '../../../services/remedy-navigation.service';
 import { PLACEMENT_COPY, placementLanguage, type PlacementCopyKey } from './work-placement.copy';
 

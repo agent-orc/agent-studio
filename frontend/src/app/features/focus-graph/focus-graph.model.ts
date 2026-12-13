@@ -17,43 +17,6 @@ export const GRAPH_METRICS = {
 
 export type GraphType = keyof typeof GRAPH_TYPES;
 export type GraphMetric = keyof typeof GRAPH_METRICS;
-export interface GraphOptions {
-  focus?: string;
-  depth?: string;
-  metric?: string;
-  types?: string;
-  kind?: string;
-  area?: string;
-  state?: string;
-  owner?: string;
-  from?: string;
-  until?: string;
-  expand?: string;
-  page?: string;
-  relations?: string;
-}
-
-export const GRAPH_QUERY_KEYS: readonly (keyof GraphOptions)[] =
-  ['focus', 'depth', 'metric', 'types', 'kind', 'area', 'state', 'owner', 'from', 'until', 'expand', 'page', 'relations'];
-
-export function readGraphOptions(query: URLSearchParams): GraphOptions {
-  const options: GraphOptions = {};
-  for (const key of GRAPH_QUERY_KEYS) {
-    const value = query.get(key);
-    if (value) options[key] = value;
-  }
-  return options;
-}
-
-export function graphQuery(options: GraphOptions): URLSearchParams {
-  const query = new URLSearchParams();
-  for (const key of GRAPH_QUERY_KEYS) {
-    const value = options[key];
-    if (value) query.set(key, value);
-  }
-  return query;
-}
-
 export interface GraphOption { value: string; label: string }
 export interface GraphNode {
   id: string;
@@ -95,9 +58,4 @@ export interface GraphNeighbourhood {
   budgetExceeded: boolean;
   hasRelations: boolean;
   lineage?: { node: GraphNode; alternatives: GraphNode[] }[] | null;
-}
-
-export function workbenchItemFocus(workbenchId: string, candidate: string | null): string | undefined {
-  return candidate && ['decision', 'planned'].some(type => candidate.startsWith(`${type}:${workbenchId}:`))
-    ? candidate : undefined;
 }

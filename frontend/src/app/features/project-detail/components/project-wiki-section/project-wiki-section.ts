@@ -106,7 +106,7 @@ import {
 import { WikiClassMeta, classificationBadges, classificationMeta, classificationStatusTone } from './wiki-classification';
 import { driftScoreBandTone } from './wiki-drift-band';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { withRouteSegment } from '../../../../services/url-hash.util';
+import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { ClientService } from '../../../../services/client.service';
 import { buildDecisionInboxItems, type DecisionInboxItem } from '../../../../models/decision-card-presentation';

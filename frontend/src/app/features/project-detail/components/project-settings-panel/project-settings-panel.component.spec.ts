@@ -5,7 +5,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { By } from '@angular/platform-browser';
-import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { ProjectSettingsPanelComponent } from './project-settings-panel.component';
 import { ProjectBasicsCardComponent } from '../project-basics-card/project-basics-card.component';
 import type { RegistryProjectSummary } from '../../../../models/task.model';

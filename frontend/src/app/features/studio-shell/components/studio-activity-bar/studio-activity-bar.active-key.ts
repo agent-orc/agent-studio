@@ -1,4 +1,5 @@
-import type { StudioPanelKind, StudioTabKind } from '../../studio-shell.types';
+import type { StudioActivityMarkerOwner, StudioPanelKind } from '../../../../core/navigation/studio-panel-state.service';
+import type { StudioTabKind } from '../../../../core/navigation/studio-tab';
 
 /**
  * Every item the ActivityBar can mark as active. This is the union of the
@@ -31,10 +32,10 @@ export type StudioActivityItemKey = StudioPanelKind | 'workbenches' | 'graph';
  *  4. Otherwise nothing is active.
  *
  * A missing `markerOwner` (e.g. older stored state) behaves like `'editor'`,
- * i.e. the pre-AGT-3351 priority where the destination tab wins.
+ * i.e. the pre-AGT-3351 priority where the destination tab wins. The
+ * owner itself is panel posture and lives with StudioPanelStateService in
+ * core/navigation (frontend layering F02).
  */
-export type StudioActivityMarkerOwner = 'panel' | 'editor';
-
 export function resolveActiveActivityKey(state: {
   activeTabKind: StudioTabKind | undefined;
   activePanel: StudioPanelKind;

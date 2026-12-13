@@ -4,7 +4,7 @@ import { forkJoin, map } from 'rxjs';
 import { CLI_TYPES } from '../../../../models/task.model';
 import { cliTypeLabel } from '../../../../services/format.util';
 import { NowTickService } from '../../../../services/now-tick.service';
-import { withRouteSegment } from '../../../../services/url-hash.util';
+import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
 import { QuotaApiService, type QuotaForecast, type QuotaHistoryResponse } from '../../../quota';
 import { pollExecutionEvidence, readExecutionEvidence } from '../../services/execution-evidence-poll';
 

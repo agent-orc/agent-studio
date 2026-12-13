@@ -1,5 +1,5 @@
 import { Injectable, computed, signal } from '@angular/core';
-import { routeSegmentOf, withRouteSegment } from '../../../services/url-hash.util';
+import { routeSegmentOf, withRouteSegment } from '../../../core/navigation/url-hash.util';
 import { ledgerScopeFromHash, type UsageLedgerScope } from '../../usage-cockpit';
 
 /**

@@ -17,7 +17,7 @@ import {
 } from './task-url';
 import { ProjectLookupService } from '../../../services/project-lookup.service';
 import { TaskSectionAccessService } from '../../../services/task-section-access.service';
-import { parseStudioRoute } from '../../studio-shell/services/studio-route';
+import { parseStudioRoute } from '../../../core/navigation/studio-route';
 import { taskCoreKey, type TaskCore, type TaskCoreResult, type TaskDocumentData, type TaskResource,
   type ResourceName, type TaskUsageData, type TaskReviewData, type TaskHistoryData,
   type TaskGitData, type TaskOverviewData } from '../../../models/task-core.model';
