@@ -59,11 +59,21 @@ internal sealed class GitCommandRunner
     internal static readonly TimeSpan RollbackRetryTimeout = TimeSpan.FromSeconds(120);
 
     private readonly IConfiguration _config;
+    private readonly Action<ProcessStartInfo>? _afterCommand;
 
-    internal GitCommandRunner(IConfiguration? config, IGitCommandTransport transport)
+    /// <param name="afterCommand">
+    /// Called with each command after it ended, also when it failed or threw.
+    /// The <see cref="GitService"/> facade uses it to invalidate its read cache
+    /// after a write (<see cref="GitReadCache.InvalidateAfterWrite"/>).
+    /// </param>
+    internal GitCommandRunner(
+        IConfiguration? config,
+        IGitCommandTransport transport,
+        Action<ProcessStartInfo>? afterCommand = null)
     {
         _config = config ?? new ConfigurationBuilder().Build();
         Transport = transport;
+        _afterCommand = afterCommand;
     }
 
     /// <summary>
@@ -147,7 +157,17 @@ internal sealed class GitCommandRunner
         string? stdin,
         TimeSpan timeout,
         CancellationToken cancellationToken = default)
-        => Transport.Run(startInfo, stdin, timeout, cancellationToken);
+    {
+        if (_afterCommand is null) return Transport.Run(startInfo, stdin, timeout, cancellationToken);
+        try
+        {
+            return Transport.Run(startInfo, stdin, timeout, cancellationToken);
+        }
+        finally
+        {
+            _afterCommand(startInfo);
+        }
+    }
 
     /// <summary>Runs a prepared command with <see cref="DefaultTimeout"/>.</summary>
     internal (string Out, string Err, int Code) RunTuple(
