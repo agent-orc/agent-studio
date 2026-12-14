@@ -1,6 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
 import { api, BACKEND } from '../helpers/api';
 import { listJobs } from '../helpers/jobs';
+import { openPane } from '../helpers/task-panes';
 
 /**
  * Interactive chat continuation — Send button must visibly continue a task.
@@ -108,7 +109,7 @@ test.describe('Activity tab — interactive chat continuation', () => {
     }
 
     await openJobDetail(page, target);
-    await page.getByTestId('inspector-tab-activity').click();
+    await openPane(page, 'runs');
 
     const input = page.getByTestId('activity-chat-input');
     const send = page.getByTestId('activity-chat-send');
@@ -167,7 +168,7 @@ test.describe('Activity tab — interactive chat continuation', () => {
     }
 
     await openJobDetail(page, target);
-    await page.getByTestId('inspector-tab-activity').click();
+    await openPane(page, 'runs');
 
     const input = page.getByTestId('activity-chat-input');
     const send = page.getByTestId('activity-chat-send');

@@ -5,6 +5,7 @@ import { startLongTaskRecorder } from '../helpers/timing';
 import { setTheme } from '../helpers/theme';
 import { mkdirSync } from 'fs';
 import { join } from 'path';
+import { openPane } from '../helpers/task-panes';
 
 interface WatchPath { name: string; path: string; rootPath: string; }
 
@@ -100,7 +101,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.setViewportSize({ width: 1280, height: 820 });
       await openJobInDetail(page, job.id, wp.path);
       await setTheme(page, theme);
-      await page.getByTestId('inspector-tab-activity').click();
+      await openPane(page, 'runs');
       await expect(page.getByTestId('activity-panel')).toContainText('Use Promote to Ready, then Run now');
       await expect(page.getByTestId('studio-triage-action-run-now')).toHaveCount(0);
       await page.getByTestId('studio-triage-action-promote-ready').click();

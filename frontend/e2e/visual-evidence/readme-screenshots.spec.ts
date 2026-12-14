@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { openPane, openPaneTab } from '../helpers/task-panes';
 
 // On-demand visual documentation screenshot generator. It uses the versioned
 // pinned workspace seeded by scripts/seed-demo-workspace.mjs and writes output
@@ -41,18 +42,6 @@ async function openPinnedTask(page: Page, label: string): Promise<void> {
   await expect(card).toBeVisible({ timeout: 15_000 });
   await card.scrollIntoViewIfNeeded();
   await card.click();
-}
-
-async function clickVisibleTestId(page: Page, testIds: readonly string[]): Promise<void> {
-  for (const testId of testIds) {
-    const locator = page.getByTestId(testId).first();
-    if (await locator.isVisible()) {
-      await locator.click();
-      return;
-    }
-  }
-
-  await page.getByTestId(testIds[0]).first().click({ force: true });
 }
 
 async function dismissBlockingOverlays(page: Page): Promise<void> {
@@ -107,50 +96,44 @@ test('readme screenshots - board and task detail states', async ({ page }) => {
   await capture(page, 'board-overview--pinned.png');
 
   await openPinnedTask(page, PRIMARY_TASK_LABEL);
-  await expect(page.getByTestId('pane-protocol')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('task-header')).toBeVisible({ timeout: 10_000 });
+  await openPaneTab(page, 'overview', 10_000);
   await expect(page.getByTestId('overview-tab')).toBeVisible({ timeout: 10_000 });
   await capture(page, 'detail-overview--pinned.png');
 
-  await page.getByTestId('prompt-tab-description').click();
+  await openPaneTab(page, 'description');
   await expect(page.getByTestId('files-pane')).toBeVisible({ timeout: 10_000 });
   await capture(page, 'detail-files--pinned.png');
 
-  await page.getByTestId('prompt-tab-timeline').click();
+  await openPaneTab(page, 'timeline');
   await expect(page.getByTestId('timeline-tab')).toBeVisible({ timeout: 10_000 });
   await capture(page, 'detail-timeline--pinned.png');
 
-  await page.getByTestId('prompt-tab-evidence').click();
+  await openPaneTab(page, 'evidence');
   await expect(page.getByTestId('evidence-view')).toBeVisible({ timeout: 10_000 });
   await capture(page, 'detail-evidence--pinned.png');
 
-  await page.getByTestId('prompt-tab-code-review').click();
+  await openPaneTab(page, 'code-review');
   await expect(page.getByTestId('code-review-panel')).toBeVisible({ timeout: 10_000 });
   await capture(page, 'detail-code-review--pinned.png');
 
-  await page.getByTestId('prompt-tab-overview').click();
+  // AGT-5021: one pane at a time; Result holds the protocol, Runs the
+  // Activity, Changes the Git evidence.
+  await openPane(page, 'result');
   await expect(page.getByTestId('pane-protocol')).toBeVisible({ timeout: 10_000 });
   await capture(page, 'detail-protocol--pinned.png');
 
-  await page.getByTestId('inspector-tab-activity').click();
+  await openPane(page, 'runs');
   await expect(page.getByTestId('activity-panel')).toBeVisible({ timeout: 10_000 });
   await capture(page, 'detail-activity--pinned.png');
 
-  await clickVisibleTestId(page, ['studio-pane-toggle-git', 'pane-toggle-git']);
+  await openPane(page, 'changes');
   await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 5_000 });
   await capture(page, 'detail-three-panes--pinned.png');
-
-  await clickVisibleTestId(page, ['studio-pane-toggle-prompt', 'pane-toggle-prompt']);
-  await clickVisibleTestId(page, ['studio-pane-toggle-protocol', 'pane-toggle-protocol']);
-  await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 5_000 });
   await capture(page, 'detail-git-focus--pinned.png');
 
-  await clickVisibleTestId(page, ['studio-pane-toggle-prompt', 'pane-toggle-prompt']);
-  await clickVisibleTestId(page, ['studio-pane-toggle-protocol', 'pane-toggle-protocol']);
+  await openPane(page, 'result');
   await expect(page.getByTestId('pane-protocol')).toBeVisible({ timeout: 5_000 });
-  const protocolTab = page.getByTestId('inspector-tab-protocol');
-  if (await protocolTab.isVisible() && await protocolTab.isEnabled()) {
-    await protocolTab.click();
-  }
   await capture(page, 'detail-quality-gate--pinned.png');
 });
 

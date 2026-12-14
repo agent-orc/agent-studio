@@ -1,77 +1,92 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
+import type { TaskInfo } from '../../../../models/task.model';
 import { CommandDeckComponent } from './command-deck.component';
 
-/**
- * Cycle 11c smoke. Compiles + instantiates the standalone component.
- * What this catches: broken templateUrl/styleUrl resolution, broken
- * inject() wiring, broken signal init, decorator metadata regressions.
- *
- * What it does NOT catch: full render-path bugs that require seeded
- * inputs or per-component service stubs — those would need a
- * hand-tuned spec. `detectChanges()` is wrapped in try/catch so a
- * missing-input or missing-provider failure surfaces as a console
- * note instead of a red test, which keeps this generator-driven layer
- * stable across template tweaks.
- */
-describe('CommandDeckComponent (smoke)', () => {
-  it('compiles + instantiates without throwing', async () => {
-    await TestBed.configureTestingModule({
-      imports: [CommandDeckComponent],
-      providers: [
-        provideZonelessChangeDetection(),
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        provideRouter([]),
-      ],
-    }).compileComponents();
-    const fixture = TestBed.createComponent(CommandDeckComponent);
-    fixture.componentRef.setInput('currentWatchPath', undefined);
-    fixture.componentRef.setInput('cliTypeDraft', undefined);
-    fixture.componentRef.setInput('modelDraft', undefined);
+function job(overrides: Partial<TaskInfo> = {}): TaskInfo {
+  return {
+    id: 'task-1', taskKey: 'ws::task-1', title: 'A task', state: '2-ready', watchPath: '/workspace', projectName: 'demo',
+    cliType: 'codex', model: 'gpt-6', ...overrides,
+  } as TaskInfo;
+}
 
-    // Required inputs seeded with undefined — replace with realistic defaults if needed:
-    // currentWatchPath, cliTypeDraft, modelDraft
-    try { fixture.detectChanges(); } catch (e) {
-      // Render needs more setup than the generic generator provides.
-      // The instantiation above is still a real smoke check.
-      console.warn('[smoke] CommandDeckComponent initial render skipped:', (e as Error).message);
-    }
-    expect(fixture.componentInstance).toBeTruthy();
+async function build(open: boolean, overrides: Partial<TaskInfo> = {}, isRunning = false) {
+  TestBed.resetTestingModule();
+  await TestBed.configureTestingModule({
+    imports: [CommandDeckComponent],
+    providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+  }).compileComponents();
+  const fixture = TestBed.createComponent(CommandDeckComponent);
+  fixture.componentRef.setInput('job', job(overrides));
+  fixture.componentRef.setInput('watchPaths', [{ path: '/workspace', name: 'demo' }]);
+  fixture.componentRef.setInput('cliTypeDraft', 'codex');
+  fixture.componentRef.setInput('modelDraft', 'gpt-6');
+  fixture.componentRef.setInput('thinkingLevelDraft', 'high');
+  fixture.componentRef.setInput('isRunning', isRunning);
+  fixture.componentRef.setInput('open', open);
+  fixture.detectChanges();
+  return fixture;
+}
+
+const query = (fixture: Awaited<ReturnType<typeof build>>, testId: string) =>
+  fixture.nativeElement.querySelector(`[data-testid="${testId}"]`) as HTMLElement | null;
+
+afterEach(() => TestBed.resetTestingModule());
+
+describe('CommandDeckComponent (AGT-5021 deck)', () => {
+  it('starts closed with the agent in one line and the disclosure marker first', async () => {
+    const fixture = await build(false);
+    const toggle = query(fixture, 'deck-toggle')!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.firstElementChild?.tagName.toLowerCase()).toBe('app-disclosure-marker');
+    expect(query(fixture, 'deck-summary')?.textContent).toContain('gpt-6 · high');
+    expect(query(fixture, 'deck-body')).toBeNull();
   });
-});
 
-describe('CommandDeckComponent remote run control', () => {
-  it('renders Stop and emits the stop request while remote ownership is active', async () => {
-    await TestBed.configureTestingModule({
-      imports: [CommandDeckComponent],
-      providers: [
-        provideZonelessChangeDetection(),
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        provideRouter([]),
-      ],
-    }).compileComponents();
-    const fixture = TestBed.createComponent(CommandDeckComponent);
-    fixture.componentRef.setInput('currentWatchPath', '/workspace');
-    fixture.componentRef.setInput('cliTypeDraft', 'codex');
-    fixture.componentRef.setInput('modelDraft', 'gpt-6');
-    fixture.componentRef.setInput('isRunning', true);
-    fixture.componentRef.setInput('canStart', false);
-    fixture.detectChanges();
+  it('shows project, agent, pin mode, worktree and branch when open', async () => {
+    const fixture = await build(true, {
+      executionLocation: { state: 'running', executionKind: 'local', worktreePath: '/wt/agt-1', branch: 'task/agt-1' } as unknown as TaskInfo['executionLocation'],
+    });
+    expect(query(fixture, 'commandbar-project')).not.toBeNull();
+    expect(query(fixture, 'overview-agent')).not.toBeNull();
+    expect(query(fixture, 'deck-worktree')?.textContent).toBe('/wt/agt-1');
+    expect(query(fixture, 'deck-branch')?.textContent).toBe('task/agt-1');
+  });
 
-    let stops = 0;
-    fixture.componentInstance.stopRequest.subscribe(() => stops++);
-    const stop = fixture.nativeElement.querySelector('.btn-exec--stop') as HTMLButtonElement;
-    expect(stop).not.toBeNull();
-    expect(fixture.nativeElement.querySelector('[data-testid="command-deck-start"]')).toBeNull();
-    stop.click();
-    expect(stops).toBe(1);
-    const running = fixture.nativeElement.querySelector('[data-testid="commandbar-running"]') as HTMLElement;
-    expect(running.getAttribute('data-tone')).toBe('running');
+  it('leaves out a worktree and branch the card does not have', async () => {
+    const fixture = await build(true);
+    expect(query(fixture, 'deck-worktree')).toBeNull();
+    expect(query(fixture, 'deck-branch')).toBeNull();
+  });
+
+  it('emits the toggle, the CLI log and Open in VS Code', async () => {
+    const fixture = await build(false);
+    const seen: string[] = [];
+    fixture.componentInstance.toggleOpen.subscribe(() => seen.push('toggle'));
+    fixture.componentInstance.openLog.subscribe(() => seen.push('log'));
+    fixture.componentInstance.openInVsCode.subscribe(() => seen.push('vscode'));
+    query(fixture, 'deck-toggle')!.click();
+    query(fixture, 'deck-cli-log')!.click();
+    query(fixture, 'open-in-vscode')!.click();
+    expect(seen).toEqual(['toggle', 'log', 'vscode']);
+  });
+
+  it.each(['6-completed', '7-archive'])('keeps the agent selection read-only in terminal state %s', async state => {
+    const fixture = await build(true, { state });
+    const trigger = fixture.nativeElement.querySelector(
+      '[data-testid="overview-agent"] [data-testid="chat-compose-model"]') as HTMLButtonElement;
+    expect(trigger.disabled).toBe(true);
+  });
+
+  it('keeps the agent selection editable before delivery and locked while the agent runs', async () => {
+    const trigger = (fixture: Awaited<ReturnType<typeof build>>) => fixture.nativeElement.querySelector(
+      '[data-testid="overview-agent"] [data-testid="chat-compose-model"]') as HTMLButtonElement;
+    expect(trigger(await build(true)).disabled).toBe(false);
+    expect(trigger(await build(true, {}, true)).disabled).toBe(true);
+    expect(query(await build(true), 'overview-agent-cli')?.textContent).toContain('Codex');
   });
 });

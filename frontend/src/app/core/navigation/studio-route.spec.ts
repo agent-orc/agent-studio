@@ -5,7 +5,7 @@ import {
   parseStudioRoute,
   navigateStudioRoute,
   replaceStudioRouteQuery,
-  replaceTaskViewRoute,
+  replaceTaskPaneRoute,
   studioRouteForTab,
   teamHref,
 } from './studio-route';
@@ -170,11 +170,17 @@ describe('Studio route contract', () => {
     expect(parseStudioRoute('#/projects/agent-studio/epics')).toEqual({
       kind: 'workbenches', projectSlug: 'agent-studio', legacy: true,
     });
-    expect(parseStudioRoute('#/tasks/AGT-2291?view=timeline%3Aactivity')).toEqual({
+    expect(parseStudioRoute('#/tasks/AGT-2291/runs')).toEqual({
       kind: 'task',
       reference: 'AGT-2291',
-      tab: 'timeline',
-      inspector: 'activity',
+      pane: 'runs',
+      subTab: null,
+    });
+    expect(parseStudioRoute('#/tasks/AGT-2291')).toEqual({
+      kind: 'task',
+      reference: 'AGT-2291',
+      pane: null,
+      subTab: null,
     });
     expect(parseStudioRoute('#/workspace/settings/task-server')).toEqual({
       kind: 'workspace-settings',
@@ -309,41 +315,46 @@ describe('Studio route contract', () => {
     expect(location.hash).toBe('#/board');
   });
 
-  it('round-trips Task detail and inspector tab state without adding history', () => {
+  it('switches the Task pane in place, keeping the history state and sibling segments', () => {
     const taskHistoryState = { studioTaskPager: { lane: '5-human-review', index: 2 } };
     history.replaceState(taskHistoryState, '', '/#/tasks/AGT-2291&filters=x');
     const replace = vi.spyOn(history, 'replaceState');
+    const push = vi.spyOn(history, 'pushState');
 
-    replaceTaskViewRoute('code-review', 'activity');
+    replaceTaskPaneRoute('AGT-2291', 'review');
 
     expect(replace).toHaveBeenCalledTimes(1);
+    expect(push).not.toHaveBeenCalled();
     expect(history.state).toEqual(taskHistoryState);
-    expect(location.hash).toBe('#/tasks/AGT-2291?view=code-review%3Aactivity&filters=x');
-    expect(parseStudioRoute(location.hash)).toEqual({
-      kind: 'task',
-      reference: 'AGT-2291',
-      tab: 'code-review',
-      inspector: 'activity',
-    });
+    expect(location.hash).toBe('#/tasks/AGT-2291/review&filters=x');
+    expect(parseStudioRoute(location.hash)).toEqual({ kind: 'task', reference: 'AGT-2291', pane: 'review', subTab: null });
+
+    replaceTaskPaneRoute('AGT-2291', null);
+    expect(location.hash).toBe('#/tasks/AGT-2291&filters=x');
   });
 
-  it('round-trips the Task inspector tab', () => {
-    const parsed = parseStudioRoute('#/tasks/AGT-2408?view=overview%3Atask');
-    expect(parsed).toEqual({
-      kind: 'task',
-      reference: 'AGT-2408',
-      tab: 'overview',
-      inspector: 'task',
-    });
+  it('parses every Task pane path and rejects an unknown pane', () => {
+    for (const pane of ['brief', 'concept', 'runs', 'review', 'changes', 'relations', 'result'] as const) {
+      expect(parseStudioRoute(`#/tasks/AGT-2408/${pane}`)).toEqual({ kind: 'task', reference: 'AGT-2408', pane, subTab: null });
+    }
+    expect(parseStudioRoute('#/tasks/AGT-2408/history')).toBeNull();
   });
 
-  it('falls back to Result for a legacy Task Chat inspector route', () => {
-    const parsed = parseStudioRoute('#/tasks/AGT-2574?view=overview%3Achat');
-    expect(parsed).toEqual({
-      kind: 'task',
-      reference: 'AGT-2574',
-      tab: 'overview',
-      inspector: 'protocol',
-    });
+  // AGT-5021: every old `?view=<tab>:<inspector>` address opens the pane that now shows its content.
+  const legacyViews: [string, { pane: string; subTab: string | null }][] = [
+    ['overview:protocol', { pane: 'brief', subTab: 'overview' }],
+    ['overview:task', { pane: 'brief', subTab: 'prompt' }],
+    ['overview:activity', { pane: 'runs', subTab: null }],
+    ['overview:chat', { pane: 'brief', subTab: 'overview' }],
+    ['description:protocol', { pane: 'brief', subTab: 'description' }],
+    ['concept:protocol', { pane: 'concept', subTab: 'concept' }],
+    ['timeline:activity', { pane: 'runs', subTab: 'timeline' }],
+    ['evidence:protocol', { pane: 'review', subTab: 'evidence' }],
+    ['code-review:activity', { pane: 'review', subTab: 'code-review' }],
+    ['unknown:activity', { pane: 'runs', subTab: null }],
+  ];
+  it.each(legacyViews)('maps the old ?view=%s address to its pane', (view, expected) => {
+    expect(parseStudioRoute(`#/tasks/AGT-2574?view=${encodeURIComponent(view)}`))
+      .toEqual({ kind: 'task', reference: 'AGT-2574', ...expected, legacyView: true });
   });
 });

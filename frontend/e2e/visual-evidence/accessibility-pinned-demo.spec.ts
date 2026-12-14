@@ -56,7 +56,7 @@ async function openBoard(page: Page): Promise<void> {
 /** The phone layout has no inspector pane; the view bar names the open task. */
 async function expectTaskOpen(page: Page, width: number): Promise<void> {
   await expect(page.getByTestId('studio-view-title')).toContainText(/DEMO-\d+/);
-  await expect(width < 720 ? page.locator('app-mobile-pane-switcher') : page.getByTestId('pane-protocol')).toBeVisible();
+  await expect(page.getByTestId('task-header')).toBeVisible();
 }
 
 /** The 390 px board shows one lane at a time behind the Board lane select. */

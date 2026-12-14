@@ -191,17 +191,7 @@ html[data-studio-theme='light'] {
 
   // ---- Detail view: top-level container + panes ----
   .detail { background: var(--studio-bg-editor); color: var(--studio-fg-strong); }
-  .detail__header {
-    background: var(--studio-bg-surface);
-    border-bottom-color: var(--studio-border);
-    color: var(--studio-fg-strong);
-  }
-  .detail__title, .detail__project, .detail__meta { color: var(--studio-fg-strong); }
-  .pane {
-    background: transparent;
-    border: none;
-    color: var(--studio-fg-strong);
-  }
+  .pane { color: var(--studio-fg-strong); }
   .pane__header {
     background: transparent;
     border-bottom-color: var(--studio-border);

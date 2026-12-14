@@ -2,6 +2,7 @@ import { type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, expect } from '../fixtures/dev-backend';
+import { openPipeline } from '../helpers/task-panes';
 
 const JOB_ID = 'agt-2427-remote-lifecycle';
 const WATCH_PATH = 'C:/fixtures/agt-2427';
@@ -360,6 +361,7 @@ test('AGT-2427 before and after: remote lifecycle, review, gate, and ledger cost
     `/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`,
   );
 
+  await openPipeline(page);
   const pipeline = page.getByTestId('overview-pipeline');
   await expect(pipeline).toBeVisible({ timeout: 10_000 });
   await expandAllPipelineSections(page);
@@ -371,6 +373,7 @@ test('AGT-2427 before and after: remote lifecycle, review, gate, and ledger cost
     'data-status',
     'not-run',
   );
+  await openPipeline(page);
   await expect(page.getByTestId('overview-pipeline-total-cost')).toContainText('$0.00');
 
   await mkdir(RESULTS_DIR, { recursive: true });
@@ -401,6 +404,7 @@ test('AGT-2427 before and after: remote lifecycle, review, gate, and ledger cost
   await expect(gateRow).toHaveAttribute('data-status', 'passed');
   await expect(gateRow).toContainText('23m');
   await expect(decisionRow).toHaveAttribute('data-status', 'passed');
+  await openPipeline(page);
   await expect(decisionRow.getByTestId('overview-pipeline-step-decision')).toHaveAttribute(
     'data-verdict',
     'pass',
@@ -436,6 +440,7 @@ test('remote review concerns and published batch appear on pipeline rows', async
   const id = JOB_ID.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   await page.route(new RegExp(`/api/tasks/${id}/pipeline(\\?|$)`), route => route.fulfill(json(response)));
   await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+  await openPipeline(page);
   await expect(page.getByTestId('overview-pipeline')).toBeVisible();
   await expandAllPipelineSections(page);
   const aspectRow = page.locator('[data-step-id="aspect-code-quality"]');

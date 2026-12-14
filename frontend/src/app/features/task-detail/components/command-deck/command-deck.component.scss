@@ -1,165 +1,91 @@
-/* Compact command bar (Project | CLI | Model | Start/Stop) */
-:host { display: block; }
+@use '../../../../../styles/mixins' as m;
+@use '../../../../../styles/work-panel' as work;
 
-.commandbar {
+// Increment 3 deck (AGT-5021, prototype `.td-deck-bar` and `.td-command-deck`):
+// a quiet bar with the deck toggle and two actions, and below it, when open,
+// one flat bordered row of the run settings. Tokens only (R5), no edge (R1).
+:host { display: block; min-width: 0; }
+
+.td-deck { display: flex; flex-direction: column; gap: var(--studio-spacing-2); }
+
+.td-deck__bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--studio-spacing-2);
-  padding: var(--studio-spacing-1) var(--studio-spacing-2);
-  background: var(--studio-bg-editor);
-  border: 1px solid var(--studio-border);
-  border-radius: var(--studio-compat-radius-6);
-  flex-wrap: wrap;
-  min-height: 30px;
 }
-.commandbar__field {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--studio-spacing-1);
-  min-width: 0;
-}
-.commandbar__field--project { flex: 0 1 200px; }
-.commandbar__field--grow { flex: 1 1 200px; min-width: 140px; }
-.commandbar__field--chip {
-  position: relative;
-}
-.commandbar__label {
-  font-size: var(--studio-compat-type-1);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--studio-fg-muted);
-  white-space: nowrap;
-}
-/*
- * The visible "Project" / "Model" labels were the loudest chrome in
- * the old command bar; the chat-first redesign drops them from the
- * visible row and keeps them only for assistive tech via the aria
- * label on the <select>. The dropdown chevron + selected option text
- * is enough cue for sighted users. */
-.commandbar__label--sr {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: var(--studio-spacing-0);
-  margin: var(--studio-compat-space-36);
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-.commandbar__select {
-  flex: 1;
-  min-width: 0;
-  background: var(--studio-bg-hover);
+
+.td-deck__toggle {
+  @include m.disclosure-control;
+  width: auto;
   color: var(--studio-fg-strong);
-  border: 1px solid var(--studio-border);
-  border-radius: var(--studio-compat-radius-9);
-  padding: var(--studio-compat-space-1) var(--studio-compat-space-2);
-  font-size: var(--studio-font-size-sm);
-}
-.commandbar__select--chip {
-  /* Read like a small chip rather than a full <select>: shorter
-   * padding, native chevron rendered by the browser, calm border. */
-  padding: var(--studio-compat-space-4) var(--studio-compat-space-2);
-  font-size: var(--studio-compat-type-19);
-  height: 22px;
-  line-height: 1.2;
-}
-.commandbar__select:focus { outline: none; border-color: var(--studio-accent); }
-.commandbar__select:disabled { opacity: 0.6; cursor: not-allowed; }
-.commandbar__cli {
-  display: inline-flex;
-  gap: var(--studio-compat-space-4);
-  padding: var(--studio-compat-space-4);
-  border: 1px solid var(--studio-border);
-  border-radius: var(--studio-compat-radius-9);
-  background: var(--studio-bg-hover);
-}
-.commandbar__cli-btn {
-  border: 0;
-  background: transparent;
-  color: var(--studio-fg-dim);
-  padding: var(--studio-compat-space-4) var(--studio-compat-space-11);
-  font-size: var(--studio-compat-type-6);
-  border-radius: var(--studio-compat-radius-8);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--studio-compat-space-1);
-}
-.commandbar__cli-icon { font-size: var(--studio-font-size-sm); line-height: 1; }
-.commandbar__cli-btn:hover:not(:disabled) { color: var(--studio-fg-strong); background: var(--studio-bg-elevated); }
-.commandbar__cli-btn--active {
-  // Brand-orange tint for the active CLI selector matches the rest
-  // of the studio's active state. Old indigo lavender clashed.
-  background: var(--studio-bg-selected);
-  color: var(--studio-fg-strong);
-}
-.commandbar__cli-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-
-/*
- * Below ~720 px wide the CLI text labels collapse to icon-only so the
- * single header row keeps its 30px height instead of wrapping. The
- * `title` attribute carries the label for hover. */
-@media (max-width: 1100px) {
-  .commandbar__cli-text { display: none; }
-  .commandbar__cli-btn { padding: var(--studio-compat-space-4) var(--studio-compat-space-7); }
-}
-
-.commandbar__action { padding: var(--studio-spacing-1) var(--studio-compat-space-5); font-size: var(--studio-font-size-sm); border-radius: var(--studio-compat-radius-9); }
-.commandbar__spacer { flex: 1 1 auto; }
-.commandbar__compact-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--studio-compat-space-2);
-  flex-wrap: wrap;
-}
-.commandbar__chip {
-  font-size: var(--studio-compat-type-6);
-  padding: var(--studio-compat-space-6) var(--studio-compat-space-11);
-  border-radius: var(--studio-compat-radius-9);
-  background: color-mix(in srgb, var(--studio-accent) 18%, transparent);
-  color: var(--studio-accent-strong);
-  border: 1px solid color-mix(in srgb, var(--studio-accent) 30%, transparent);
-  white-space: nowrap;
-}
-.commandbar__chip--muted {
-  background: var(--studio-bg-hover);
-  color: var(--studio-fg-dim);
-  border-color: var(--studio-border);
-  font-family: var(--font-mono, monospace);
-}
-.commandbar__toggle {
-  background: transparent;
-  border: 1px solid var(--studio-border);
-  color: var(--studio-fg);
-  border-radius: var(--studio-compat-radius-9);
-  padding: var(--studio-compat-space-1) var(--studio-spacing-2);
-  font-size: var(--studio-compat-type-6);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.commandbar__toggle:hover { background: var(--studio-bg-hover); color: var(--studio-fg-strong); }
-.commandbar--collapsed { padding: var(--studio-compat-space-1) var(--studio-spacing-2); }
-
-.btn-exec {
-  border: none;
-  padding: var(--studio-spacing-1) var(--studio-spacing-3);
-  border-radius: var(--studio-compat-radius-9);
-  cursor: pointer;
   font-size: var(--studio-font-size-sm);
   font-weight: 600;
 }
-.btn-exec--start {
-  background: color-mix(in srgb, var(--severity-pass) 18%, transparent);
-  color: var(--severity-pass);
-  border: 1px solid color-mix(in srgb, var(--severity-pass) 35%, transparent);
+
+.td-deck__summary {
+  overflow: hidden;
+  color: var(--studio-fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--studio-compat-type-4);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.btn-exec--start:hover { background: color-mix(in srgb, var(--severity-pass) 28%, transparent); }
-.btn-exec--stop {
-  background: color-mix(in srgb, var(--severity-high) 18%, transparent);
-  color: var(--severity-high);
-  border: 1px solid color-mix(in srgb, var(--severity-high) 35%, transparent);
+
+.td-deck__spacer { flex: 1; }
+
+.td-deck__action {
+  @include work.button;
+  font-weight: 500;
 }
-.btn-exec--stop:hover { background: color-mix(in srgb, var(--severity-high) 28%, transparent); }
-.btn-exec:disabled { opacity: 0.5; cursor: wait; }
+
+.td-deck__body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2) var(--studio-spacing-5);
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-compat-radius-3);
+  background: var(--studio-bg-surface);
+}
+
+.td-deck__field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  min-width: 0;
+}
+
+.td-deck__label { @include m.type-label; }
+
+.td-deck__select {
+  min-height: 28px;
+  padding: var(--studio-spacing-0) var(--studio-spacing-2);
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-compat-radius-6);
+  background: var(--studio-bg-surface);
+  color: var(--studio-fg);
+  font: inherit;
+  font-size: var(--studio-font-size-sm);
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
+}
+
+.td-deck__cli {
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+}
+
+.td-deck__code {
+  overflow: hidden;
+  max-width: 48ch;
+  padding: var(--studio-compat-space-1) var(--studio-spacing-1);
+  border-radius: var(--studio-compat-radius-6);
+  background: var(--studio-bg-elevated);
+  color: var(--studio-fg);
+  font-family: var(--font-mono);
+  font-size: var(--studio-compat-type-4);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

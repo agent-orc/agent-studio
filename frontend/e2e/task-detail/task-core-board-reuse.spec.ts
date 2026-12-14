@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { openPaneTab } from '../helpers/task-panes';
 
 /**
  * AGT-2956 board record reuse (task-switch Dossier card 5).
@@ -187,8 +188,8 @@ function installPaintProbe(): void {
         && head('task-core-status').includes(`Status of ${target.id}`)
         && head('task-core-timeline').includes('Created') ? 'core' : null;
     }
-    // The detail header stays mounted when the selected inspector tab changes.
-    const title = task.querySelector('app-detail-header h2')?.textContent ?? '';
+    // The task header stays mounted when the selected pane changes.
+    const title = task.querySelector('[data-testid="task-header-title"]')?.textContent ?? '';
     return title.includes(target.title) ? 'rich-view' : null;
   };
   document.addEventListener('click', event => {
@@ -361,7 +362,7 @@ test.describe('Task core board reuse (AGT-2956)', () => {
 
     releaseDocuments();
     await expect(sections).toHaveCount(0);
-    await expect(page.getByTestId('overview-title')).toContainText('Reuse task-10');
+    await expect(page.getByTestId('task-header-title')).toContainText('Reuse task-10');
     expect(traffic.legacyDetail).toBe(0);
   });
 
@@ -375,11 +376,11 @@ test.describe('Task core board reuse (AGT-2956)', () => {
 
     await card(page, REUSE, 4).click();
     await waitForTask(page, 'Reuse task-04');
-    await expect(page.getByTestId('overview-title')).toContainText('Reuse task-04');
+    await expect(page.getByTestId('task-header-title')).toContainText('Reuse task-04');
     await expect.poll(() => resources.filter(resource => resource === 'overview').length).toBe(1);
     expect(resources).not.toContain('review');
 
-    await page.getByTestId('prompt-tab-code-review').click();
+    await openPaneTab(page, 'code-review');
     await expect.poll(() => resources.filter(resource => resource === 'review').length).toBe(1);
     if (RESULTS_DIR) {
       fs.mkdirSync(RESULTS_DIR, { recursive: true });

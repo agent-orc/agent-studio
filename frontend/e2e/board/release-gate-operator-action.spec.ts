@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import * as path from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 import { openBoardFilters } from '../helpers/studio-nav';
+import { openPane } from '../helpers/task-panes';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
@@ -234,6 +235,8 @@ async function openDetail(page: Page, jobId: string): Promise<void> {
     { waitUntil: 'domcontentloaded' },
   );
   await dismissDevErrorDialog(page);
+  // AGT-5021: the references sit in the Relations pane.
+  await openPane(page, 'relations');
   await expect(page.getByTestId('references-section')).toBeVisible({ timeout: 15_000 });
 }
 

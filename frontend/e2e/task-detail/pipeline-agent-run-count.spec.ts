@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
+import { openPipeline } from '../helpers/task-panes';
 
 /**
  * Pipeline "Agent execution" row: run count + hover/focus details popover.
@@ -347,6 +348,7 @@ async function dismissErrorDialog(page: Page): Promise<void> {
 async function openDetail(page: Page): Promise<void> {
   await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
   await dismissErrorDialog(page);
+  await openPipeline(page);
   await expect(page.getByTestId('overview-pipeline')).toBeVisible({ timeout: 10_000 });
 }
 

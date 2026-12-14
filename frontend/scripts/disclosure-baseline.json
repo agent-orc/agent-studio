@@ -10,6 +10,7 @@
   ],
   "enforced": [
     "src/app/features/task-detail/components/concept-preview-workbench/concept-preview-workbench.component.html",
+    "src/app/features/task-detail/components/command-deck/command-deck.component.html",
     "src/app/features/progress-story/milestone-card/milestone-card.html",
     "src/app/features/team-member-team/departments-view/departments-view.html",
     "src/app/features/decision-records/decision-versions/decision-versions.component.html",
@@ -172,21 +173,17 @@
       "kind": "staged-adoption",
       "reason": "In-place disclosure that ADM-17 covers. AGT-2813 converted the reported surfaces only; adoption stays incremental per the chapter 05 contract. Adopt <app-disclosure-marker> and move this file to \"enforced\" the next time the surface is touched."
     },
-    "src/app/features/studio-shell/components/studio-tab-actions/studio-tab-actions.component.html": {
-      "kind": "popup-trigger",
-      "reason": "Studio tab overflow: aria-haspopup=\"menu\" trigger that opens an overlay menu, not an in-place body. Menu grammar, see chapter 02."
-    },
     "src/app/features/task-detail/components/activity-log-view/activity-log-view.html": {
       "kind": "popup-trigger",
       "reason": "Mixed file: the toolbar trigger is an overlay menu (aria-haspopup). The in-place tool-burst toggle beside it is staged adoption and joins the enforced list when the conversation view is next touched."
     },
-    "src/app/features/task-detail/components/detail-header/detail-header.component.html": {
-      "kind": "popup-trigger",
-      "reason": "Triage overflow menu trigger (aria-haspopup=\"menu\")."
-    },
     "src/app/features/task-detail/components/escalation-summary/escalation-summary.component.html": {
       "kind": "staged-adoption",
       "reason": "In-place disclosure that ADM-17 covers. AGT-2813 converted the reported surfaces only; adoption stays incremental per the chapter 05 contract. Adopt <app-disclosure-marker> and move this file to \"enforced\" the next time the surface is touched."
+    },
+    "src/app/features/task-detail/components/task-header/task-header.component.html": {
+      "kind": "popup-trigger",
+      "reason": "Task header triage overflow: aria-haspopup=\"menu\" trigger that opens an overlay menu, not an in-place body (AGT-5021). Menu grammar, see chapter 02."
     },
     "src/app/features/task-detail/components/git-pane/git-file-tree/git-file-tree.component.html": {
       "kind": "tree-chevron",

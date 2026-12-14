@@ -2,15 +2,7 @@ import { graphQuery, readGraphOptions, workbenchItemFocus, type GraphOptions } f
 import { routeSegmentOf, withRouteSegment } from './url-hash.util';
 import { studioProjectSlug } from './studio-project-slug.util';
 import { DECISIONS_VIEWS, RUN_AREA_VIEWS, isRunArea, isRunAreaView, type DecisionRecordTab, type DecisionsView, type MagazineLocation, type RunPageTab, type StudioTab, type TeamTab, type WorkspacePage } from './studio-tab';
-
-const TASK_DETAIL_TABS = [
-  'overview',
-  'concept',
-  'timeline',
-  'evidence',
-  'code-review',
-  'description',
-] as const;
+import { isTaskDetailPane, taskPaneForLegacyView, taskPanePath, type TaskDetailPane, type TaskDetailSubTab } from './task-detail-pane';
 
 const SETTINGS_PAGE_SECTIONS: Readonly<Record<string, string>> = {
   users: 'access',
@@ -18,9 +10,6 @@ const SETTINGS_PAGE_SECTIONS: Readonly<Record<string, string>> = {
   instructions: 'prompts',
   settings: 'overview',
 };
-
-export type TaskDetailRouteTab = typeof TASK_DETAIL_TABS[number];
-export type TaskInspectorRouteTab = 'task' | 'activity' | 'protocol';
 
 export type StudioRoute =
   | { kind: 'board'; projectSlug: string | null }
@@ -35,7 +24,13 @@ export type StudioRoute =
   | { kind: 'graph'; projectSlug: string | null; options: GraphOptions }
   | { kind: 'workbenches'; projectSlug: string | null; legacy?: true }
   | { kind: 'workbench'; projectSlug: string; workbenchId: string; objectFocus?: string }
-  | { kind: 'task'; reference: string; tab: TaskDetailRouteTab; inspector: TaskInspectorRouteTab }
+  /**
+   * A task, on the pane its path names (`/tasks/<key>/<pane>`) or, without
+   * one, on the pane its lane calls for. `legacyView` marks an old
+   * `?view=<tab>:<inspector>` address mapped onto a pane, which the app
+   * rewrites to the pane path.
+   */
+  | { kind: 'task'; reference: string; pane: TaskDetailPane | null; subTab: TaskDetailSubTab | null; legacyView?: true }
   | { kind: 'workspace-settings'; section: string; detail: string | null }
   | { kind: 'deployment-dashboard' }
   | { kind: 'structure'; projectSlug?: string }
@@ -118,14 +113,14 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   if (segments.join('/') === 'workspace/operations/structure') return { kind: 'structure' };
   if (segments.length === 4 && segments[0] === 'projects' && segments[2] === 'operations' && segments[3] === 'structure')
     return { kind: 'structure', projectSlug: segments[1] };
+  if (segments.length === 3 && segments[0] === 'tasks' && segments[1] && isTaskDetailPane(segments[2])) {
+    return { kind: 'task', reference: segments[1], pane: segments[2], subTab: null };
+  }
   if (segments.length === 2 && segments[0] === 'tasks' && segments[1]) {
-    const [viewTab, viewInspector] = (query.get('view') ?? '').split(':', 2);
-    return {
-      kind: 'task',
-      reference: segments[1],
-      tab: isTaskDetailTab(viewTab) ? viewTab : 'overview',
-      inspector: isTaskInspectorTab(viewInspector) ? viewInspector : 'protocol',
-    };
+    const legacy = taskPaneForLegacyView(query.get('view'));
+    return legacy
+      ? { kind: 'task', reference: segments[1], ...legacy, legacyView: true }
+      : { kind: 'task', reference: segments[1], pane: null, subTab: null };
   }
   // AGT-5022: the Users, Installation and Instructions pages, and the
   // prototype's address of Workspace settings; WorkspaceOverlaysService owns
@@ -328,6 +323,30 @@ export function replaceStudioRoute(route: string): void {
   window.history.replaceState(null, '', window.location.pathname + window.location.search + target);
 }
 
+/**
+ * Show another pane of the open task without a history entry (AGT-5021). The
+ * history state stays, so the lane pager's position survives a pane switch,
+ * and so does the route query of the same task (an evidence `focus`), except
+ * the retired `view`.
+ */
+export function replaceTaskPaneRoute(reference: string, pane: TaskDetailPane | null): void {
+  if (typeof window === 'undefined') return;
+  const current = routeSegmentOf(window.location.hash) ?? '';
+  const query = new URLSearchParams(isTaskRouteOf(reference) ? current.split('?', 2)[1] ?? '' : '');
+  query.delete('view');
+  const suffix = query.toString();
+  const target = withRouteSegment(window.location.hash, taskPanePath(reference, pane) + (suffix ? `?${suffix}` : ''));
+  if (target === window.location.hash) return;
+  window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search + target);
+}
+
+/** True when the address shows this task, on any pane (AGT-5021). */
+export function isTaskRouteOf(reference: string): boolean {
+  if (typeof window === 'undefined') return false;
+  const route = parseStudioRoute(window.location.hash);
+  return route?.kind === 'task' && route.reference.toLowerCase() === reference.toLowerCase();
+}
+
 /** Replace only the query carried by the current canonical route. */
 export function replaceStudioRouteQuery(
   updates: Readonly<Record<string, string | null>>,
@@ -351,24 +370,6 @@ export function replaceStudioRouteQuery(
     '',
     window.location.pathname + window.location.search + target,
   );
-}
-
-/** Route the two visible Task-detail tab strips through one hash query value. */
-export function replaceTaskViewRoute(
-  tab: TaskDetailRouteTab,
-  inspector: TaskInspectorRouteTab,
-): void {
-  replaceStudioRouteQuery({
-    view: tab === 'overview' && inspector === 'protocol' ? null : `${tab}:${inspector}`,
-  });
-}
-
-function isTaskDetailTab(value: string | null): value is TaskDetailRouteTab {
-  return value !== null && (TASK_DETAIL_TABS as readonly string[]).includes(value);
-}
-
-function isTaskInspectorTab(value: string | null): value is TaskInspectorRouteTab {
-  return value === 'task' || value === 'activity' || value === 'protocol';
 }
 
 function sameRouteBase(current: string | null, target: string): boolean {

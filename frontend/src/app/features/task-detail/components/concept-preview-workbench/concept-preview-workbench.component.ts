@@ -72,7 +72,9 @@ export class ConceptPreviewWorkbenchComponent {
     this.filesState.set('loading');
     const subscription = this.docs.getWorkbenchPreviews(project, id).subscribe({
       next: list => {
-        this.files.set(list.items);
+        // The Concept pane opens first on a concept card (AGT-5021); a reply
+        // without its list must not take the card page down.
+        this.files.set(list?.items ?? []);
         this.filesState.set('ready');
       },
       error: () => {

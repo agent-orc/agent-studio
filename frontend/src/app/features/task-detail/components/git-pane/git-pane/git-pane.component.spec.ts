@@ -418,12 +418,12 @@ describe('GitPaneComponent', () => {
     expect(badge?.textContent).toContain('Concerns');
     expect(badge?.querySelector('[data-testid="git-commit-review-state"]')?.getAttribute('data-tone')).toBe('warning');
 
-    // Clicking asks the shared layout service to reveal + focus the Code
-    // Review tab of the prompt pane.
+    // Clicking asks the shared layout service to open the Review pane on its
+    // Code Review tab (AGT-5021).
     const layout = TestBed.inject(LayoutPanesService);
     badge?.click();
     expect(layout.requestedPromptTab()).toBe('code-review');
-    expect(layout.panesVisible().prompt).toBe(true);
+    expect(layout.requestedPane()).toBe('review');
   });
 
   it('shows no rating badge when no review matches the shown commit (AGT-1995)', async () => {

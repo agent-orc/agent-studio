@@ -3,6 +3,7 @@ import { mkdirSync } from 'fs';
 import * as path from 'path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 import { SNAPSHOT } from '../../src/mockups/usage-chips/app/usage-chips.fixtures';
+import { openPaneTab } from '../helpers/task-panes';
 
 const PROJECT = 'Concept dossier fixture';
 const WATCH_PATH = 'C:/fixtures/concept-dossier';
@@ -190,6 +191,8 @@ test('concept Dossier shows its stage before publication', async ({ page }) => {
   const { mutationBodies } = await installRoutes(page);
   await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
   await dismissDevErrorDialog(page);
+  // AGT-5021: the Dossier notice sits in the Brief pane's Overview.
+  await openPaneTab(page, 'overview', 30_000);
 
   const notice = page.getByTestId('concept-dossier-notice');
   await expect(notice).toHaveCount(1);
@@ -224,6 +227,8 @@ test('published concept Dossier opens its integration Workbench', async ({ page 
   await installRoutes(page, true);
   await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
   await dismissDevErrorDialog(page);
+  // AGT-5021: the Dossier notice sits in the Brief pane's Overview.
+  await openPaneTab(page, 'overview', 30_000);
   const link = page.getByTestId('concept-dossier-link');
   await expect(link).toHaveText(DOSSIER_PATH);
   await expect(link).toHaveAttribute(
@@ -239,6 +244,8 @@ test('concept detail omits delivery context and the Git pane in both themes and 
   await installRoutes(page, false, true);
   await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
   await dismissDevErrorDialog(page);
+  // AGT-5021: the Dossier notice sits in the Brief pane's Overview.
+  await openPaneTab(page, 'overview', 30_000);
 
   await expect(page.getByTestId('concept-dossier-notice')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId('error-dialog')).toHaveCount(0);

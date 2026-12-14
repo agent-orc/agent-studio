@@ -3,6 +3,7 @@ import path from 'node:path';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 import { openSidebarItem } from '../helpers/studio-nav';
+import { openPane } from '../helpers/task-panes';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
@@ -259,7 +260,7 @@ async function screenshot(page: Page, fileName: string, extra: string[] = []): P
   if (!RESULTS_DIR) return;
   mkdirSync(RESULTS_DIR, { recursive: true });
   const boxes = [];
-  for (const testId of ['studio-pane-toggles', 'studio-triage-panel', ...extra]) {
+  for (const testId of ['task-header-pager', 'studio-triage-panel', ...extra]) {
     const box = await page.getByTestId(testId).boundingBox();
     if (box) boxes.push(box);
   }
@@ -279,7 +280,9 @@ test.describe('Concept and held Accept in Human review (AGT-3704)', () => {
     const traffic = await mockApplication(page, CONCEPT, route => json(route, {}));
     await openCoreFirst(page, CONCEPT);
 
-    await expect(page.getByTestId('studio-pane-toggle-git')).toHaveAttribute('aria-pressed', 'false');
+    // A concept card has no Changes pane (AGT-5021); the Git reads still run for Accept.
+    await expect(page.getByTestId('task-pane-tab-changes')).toHaveCount(0);
+    await expect(page.getByTestId('pane-git')).toHaveCount(0);
     const accept = page.getByTestId('studio-triage-action-mark-done');
     await expect(accept).toHaveText(/Accept/, { timeout: 15_000 });
     await expect(accept).toBeEnabled({ timeout: 15_000 });
@@ -543,10 +546,10 @@ type Box = { x: number; y: number; width: number; height: number };
 const overlaps = (a: Box, b: Box) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
-/** The refusal toast sits below the view bar's task toolbar and never over the open override form. */
+/** The refusal toast sits below the task header's actions and never over the open override form. */
 async function expectToastClear(page: Page, toast: ReturnType<Page['getByTestId']>): Promise<void> {
   await expect.poll(async () => {
-    const [bar, box, formBox] = await Promise.all([page.getByTestId('studio-viewbar').boundingBox(),
+    const [bar, box, formBox] = await Promise.all([page.getByTestId('task-header').boundingBox(),
       toast.boundingBox(), page.getByTestId('acceptance-refusal-form').boundingBox()]);
     return !!bar && !!box && !!formBox && box.y >= bar.y + bar.height && !overlaps(box, formBox);
   }).toBe(true);
@@ -655,7 +658,7 @@ test.describe('Refused Accept offers its next step where it is named (AGT-3873)'
       await fullShot(page, `agt3873-park-${width}-${value}.png`);
 
       // 5. The Result head states the lane and the merged delivery, never "Pipeline failure".
-      if (width < 600) await page.getByTestId('detail-mobile-pane-result').click();
+      await openPane(page, 'result');
       const result = page.getByTestId('result-view');
       await expect(result.getByTestId('result-case-badge')).toContainText('Human review', { timeout: 15_000 });
       await expect(result.getByTestId('result-case-badge')).not.toContainText('Pipeline failure');

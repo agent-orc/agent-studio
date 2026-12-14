@@ -127,6 +127,11 @@ export class StudioShellComponent {
    */
   readonly knownProjectNames = input<readonly string[]>([]);
   readonly openTaskProjectName = input<string | null>(null);
+  /**
+   * AGT-5021: the open task renders its own header (key, title, way back).
+   * While the task is still loading or failed to load, the view bar names it.
+   */
+  readonly taskHeaderShown = input(false);
   readonly pickupModes = input<Readonly<Record<string, ProjectPickupMode>>>({});
 
   /** Backend WatchPaths feeding the rename-stable `projectStorageByName` join

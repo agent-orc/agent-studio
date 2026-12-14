@@ -1,5 +1,4 @@
 @use '../../../styles/lane-tone';
-@use './review-budget';
     .session-usage {
       display: flex;
       flex-direction: column;
@@ -216,312 +215,87 @@
       font-size: var(--studio-compat-type-12);
     }
     /* Command-bar styles moved to ./job-detail/command-deck/command-deck.component.scss */
-    /* Chat-first redesign: heavy 24 / 20 / 16 px radii brought down to
-       4 px so the page reads as IDE chrome, not a marketing card. The
-       dark Catppuccin background palette is preserved unchanged. */
+    /* Increment 3 task detail (AGT-5021): one scrolling page with the
+       header, notices, deck, summary tiles and pane tabs above one pane at
+       a time. The pane keeps a viewport-high frame so the Activity
+       transcript and the diff scroll inside it. */
     .detail {
-      // Detail surface — paper-white on light, cleanest body tone on
-      // dark. Operator polish 2026-05-28: removed the 1px studio-border
-      // ring and the 4px corner radius that read as a "white rand"
-      // around the panes; whitespace now lives as padding inside the
-      // host so the splitter and tabs sit flush against the edge.
-      background: var(--studio-bg-surface);
+      background: var(--studio-bg-editor);
       border: 0;
       border-radius: var(--studio-radius-none);
-      padding: var(--studio-spacing-3) var(--studio-spacing-3);
+      padding: var(--studio-spacing-0) var(--studio-spacing-0) var(--studio-spacing-4);
       height: 100%;
       min-height: 0;
       display: flex;
       flex-direction: column;
-      gap: var(--studio-spacing-2);
+      gap: var(--studio-spacing-3);
       position: relative;
       box-sizing: border-box;
+      overflow-y: auto;
+      // The Runs split follows the room the detail has, not the viewport:
+      // the sidebar and the Related rail take their share first.
+      container: task-detail / inline-size;
     }
-
-    .detail__header {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: var(--studio-spacing-4);
+    .detail > :not(app-task-header, app-mobile-lane-primary, app-task-resource-status, app-escalation-summary) {
+      margin-inline: var(--studio-spacing-5);
     }
-    .detail__header-main {
-      display: flex;
-      align-items: center;
-      gap: var(--studio-compat-space-5);
-      min-width: 0;
-      flex: 1;
-    }
-    .detail__headline {
-      min-width: 0;
-    }
-    .detail__back {
-      background: var(--studio-bg-hover);
-      border: none;
-      color: var(--studio-fg-dim);
-      width: 28px; height: 28px;
-      border-radius: var(--studio-compat-radius-5);
-      cursor: pointer;
-      font-size: var(--studio-font-size-lg);
-      display: grid; place-items: center;
-      flex-shrink: 0;
-    }
-    .detail__back:hover { background: var(--studio-bg-elevated); color: var(--studio-fg-strong); }
-    .detail__title {
-      margin: var(--studio-spacing-0);
-      font-size: var(--studio-font-size-xl);
-      line-height: 1.25;
-      color: var(--studio-fg-strong);
-      word-break: break-word;
-      cursor: text;
-      display: inline-flex;
-      align-items: center;
-      gap: var(--studio-compat-space-5);
-      border-radius: var(--studio-compat-radius-7);
-      padding: var(--studio-compat-space-4) var(--studio-compat-space-2);
-      margin-left: var(--studio-compat-space-43);
-      transition: background var(--studio-compat-duration-9);
-    }
-    .detail__title:hover { background: var(--alpha-white-04); }
-    .detail__meta {
-      display: flex;
-      gap: var(--studio-spacing-3);
-      margin-top: var(--studio-spacing-1);
-      padding-left: var(--studio-compat-space-2);
-      font-size: var(--studio-compat-type-6);
-      color: var(--studio-fg-dim);
-    }
-    .detail__meta-item { cursor: help; user-select: none; }
-    .detail__title:hover .detail__title-edit-btn { opacity: 1; }
-    .detail__title-edit-btn {
-      background: var(--alpha-white-08);
-      border: 1px solid var(--alpha-white-10);
-      color: var(--studio-fg-dim);
-      width: 28px; height: 28px;
-      border-radius: var(--studio-compat-radius-5);
-      cursor: pointer;
-      font-size: var(--studio-font-size-lg);
-      line-height: 1;
-      display: grid; place-items: center;
-      opacity: 0;
-      transition: opacity var(--studio-compat-duration-9), background var(--studio-compat-duration-9), color var(--studio-compat-duration-9);
-      flex-shrink: 0;
-    }
-    .detail__title-edit-btn:hover {
-      background: color-mix(in srgb, var(--studio-accent-3) 20%, transparent);
-      color: var(--studio-accent-3);
-    }
-    .detail__title-edit {
-      display: flex;
-      flex-direction: column;
-      gap: var(--studio-spacing-2);
-      width: 100%;
-    }
-    .detail__title-input {
-      background: color-mix(in srgb, var(--color-slate-900) 60%, transparent);
-      border: 1px solid color-mix(in srgb, var(--studio-accent-3) 50%, transparent);
-      color: var(--studio-fg-strong);
-      font-size: var(--studio-font-size-xl);
-      line-height: 1.25;
-      font-weight: inherit;
-      font-family: inherit;
-      padding: var(--studio-compat-space-2) var(--studio-compat-space-5);
-      border-radius: var(--studio-compat-radius-5);
-      outline: none;
-      width: 100%;
-      box-sizing: border-box;
-    }
-    .detail__title-input:focus {
-      border-color: var(--studio-accent-3);
-      box-shadow: var(--studio-title-input-ring);
-    }
-    .detail__title-actions {
-      display: flex;
-      gap: var(--studio-spacing-2);
-    }
-    .detail__state {
-      font-size: var(--studio-compat-type-6);
-      text-transform: uppercase;
-      padding: var(--studio-compat-space-11) var(--studio-spacing-3);
-      border-radius: var(--studio-compat-radius-2);
-      font-weight: 600;
-      letter-spacing: 0.5px;
-      flex-shrink: 0;
-    }
-    /* The state pill is a <select> so the user can move the job to a
-       different lane straight from the detail view. Discoverability:
-       a visible lane-tinted border and a clearly drawn chevron mark
-       it as an interactive control, not a static label. Hover and
-       focus-visible amplify the affordance. */
-    .detail__state--select {
-      appearance: none;
-      -webkit-appearance: none;
-      -moz-appearance: none;
-      border: 1px solid currentColor;
-      cursor: pointer;
-      padding-right: var(--studio-compat-space-44);
-      background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
-                        linear-gradient(135deg, currentColor 50%, transparent 50%);
-      background-position: calc(100% - 16px) 55%, calc(100% - 10px) 55%;
-      background-size: 7px 7px, 7px 7px;
-      background-repeat: no-repeat;
-      font-family: inherit;
-      line-height: 1;
-      transition: filter var(--studio-compat-duration-9) ease, box-shadow var(--studio-compat-duration-9) ease;
-    }
-    .detail__state--select:hover:not(:disabled) {
-      filter: brightness(1.25);
-      box-shadow: var(--studio-compat-elevation-16);
-    }
-    .detail__state--select:focus-visible {
-      outline: 2px solid currentColor;
-      outline-offset: 2px;
-    }
-    .detail__state--select:disabled {
-      opacity: 0.55;
-      cursor: progress;
-    }
-    .detail__state--select option {
-      color: var(--studio-fg);
-      background: var(--studio-bg-elevated);
-      text-transform: none;
-      letter-spacing: normal;
-    }
-    // Lane chip tone. AGT-2715: the per-state selector list that used to live
-    // here is gone; the chip resolves its one tone from `data-lane-tone`, the
-    // same attribute the board column header and the Result header dot read,
-    // so a lane can no longer be purple on the chip and amber on the Result.
-    // Legacy lane keys (4-review, 5-completed, 6-archive) keep working because
-    // the presentation catalogue maps them onto their parent lane's tone.
-    // NOTE: this component renders with ViewEncapsulation.None, so keep the
-    // rule anchored on .detail__state. A bare [data-lane-tone] selector would
-    // leak the pill background onto every lane-toned element in the app.
-    .detail__state[data-lane-tone] {
-      @include lane-tone.vars;
-
-      background: var(--lane-tone-bg);
-      color: var(--lane-tone-fg);
-    }
-    /* "Do Next" — visible only on 2-ready cards. Uses the brand-orange
-       accent to echo the start CTA on in-progress lanes. */
-    .detail__do-next {
-      background: color-mix(in srgb, var(--studio-accent) 12%, transparent);
-      border: 1px solid color-mix(in srgb, var(--studio-accent) 35%, transparent);
-      color: var(--studio-accent-strong);
-      padding: var(--studio-compat-space-11) var(--studio-compat-space-3);
-      border-radius: var(--studio-compat-radius-2);
-      cursor: pointer;
-      font-size: var(--studio-font-size-sm);
-      font-weight: 600;
-      white-space: nowrap;
-      transition: background var(--studio-compat-duration-9), border-color var(--studio-compat-duration-9), color var(--studio-compat-duration-9);
-      flex-shrink: 0;
-    }
-    .detail__do-next:hover:not(:disabled) {
-      background: color-mix(in srgb, var(--studio-accent) 22%, transparent);
-      border-color: color-mix(in srgb, var(--studio-accent) 60%, transparent);
-      filter: brightness(1.06);
-    }
-    .detail__do-next:disabled {
-      opacity: 0.5;
-      cursor: default;
-    }
-
-    .detail__meta {
-      display: flex;
-      flex-wrap: wrap;
-      gap: var(--studio-spacing-2) var(--studio-spacing-4);
-      align-items: center;
-    }
-    .detail__meta-item {
-      display: flex;
-      align-items: center;
-      gap: var(--studio-compat-space-2);
-      min-width: 0;
-    }
-    .detail__meta-item--project {
-      flex: 1 1 220px;
-    }
-    .detail__meta-label {
-      font-size: var(--studio-compat-type-1);
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--studio-fg-muted);
-    }
-    .detail__meta-value {
-      font-size: var(--studio-font-size-sm);
-      color: var(--studio-fg-dim);
-    }
-    .detail__project-select {
-      background: var(--studio-bg-hover);
-      border: 1px solid var(--studio-border);
-      color: var(--studio-fg-strong);
-      padding: var(--studio-spacing-1) var(--studio-spacing-2);
-      border-radius: var(--studio-compat-radius-5);
-      font-size: var(--studio-font-size-sm);
-      cursor: pointer;
-      max-width: 280px;
-    }
-    .detail__project-select:hover { border-color: var(--alpha-white-20); }
-    .detail__project-select:focus { outline: none; border-color: var(--studio-accent-3); }
-
-    .detail__tools {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-      gap: var(--studio-spacing-4);
-    }
-
-    .detail__layout {
-      display: grid;
-      grid-template-columns: minmax(320px, var(--detail-left, 54%)) 10px minmax(360px, 1fr);
-      gap: var(--studio-compat-space-5);
-      align-items: start;
-      min-height: 0;
-      flex: 1;
-    }
-    /* === 3-pane layout =================================================== */
-    .detail__panes-toolbar {
-      display: flex;
-      align-items: center;
-      gap: var(--studio-compat-space-2);
-      padding: var(--studio-compat-space-2) var(--studio-spacing-1) var(--studio-compat-space-5);
+    /* The page scrolls; no block shrinks to fit the viewport. */
+    .detail > * { flex-shrink: 0; }
+    /* A notice with nothing to say renders no element and takes no gap. */
+    .detail > :empty { display: none; }
+    /* The shared strip lets header tabs shrink inside a pane header; the
+       pane tab row is a page row and keeps its height. */
+    .detail > app-pane-tabs.detail__pane-tabs.pane-tabs-host--header {
+      flex: 0 0 auto;
+      min-height: 36px;
       border-bottom: 1px solid var(--studio-border);
-      margin-bottom: var(--studio-spacing-2);
+
+      .pane-tab {
+        padding-inline: var(--studio-spacing-3);
+        font-size: var(--studio-font-size-md);
+        font-weight: 600;
+      }
+      .pane-tab:focus-visible {
+        outline: 2px solid var(--studio-accent);
+        outline-offset: -2px;
+      }
     }
-    .detail__panes-toolbar-label {
-      font-size: var(--studio-compat-type-6);
-      letter-spacing: 0.04em;
-      color: var(--studio-fg-dim);
-      text-transform: uppercase;
-      margin-right: var(--studio-spacing-1);
-    }
-    .detail__panes-toolbar-spacer { flex: 1; }
+
+    /* === Pane frame: one pane, or Runs with its Activity beside it ===== */
     .detail__panes {
-      // Panes bleed through the host padding.
-      display: flex;
-      flex: 1;
-      align-items: stretch;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--studio-spacing-3);
+      flex: 0 0 auto;
+      height: max(520px, calc(100dvh - 150px));
       min-height: 0;
-      gap: var(--studio-spacing-0);
-      margin-left: calc(var(--studio-spacing-3) * -1);
-      margin-right: calc(var(--studio-spacing-3) * -1);
     }
-    .detail__panes--incident { display: block; overflow: auto; }
+    // The Pipeline keeps the room its token and timing columns need
+    // (overview-pane hides tokens below 460 px); Activity takes the rest.
+    .detail__panes--split {
+      grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr);
+    }
+    @container task-detail (max-width: 820px) {
+      .detail__panes--split {
+        grid-template-columns: minmax(0, 1fr);
+        grid-auto-rows: max(480px, calc(100dvh - 150px));
+        height: auto;
+      }
+    }
+    .detail__panes > app-relations-pane { overflow-y: auto; min-height: 0; }
+    .detail__panes--incident { height: auto; }
     .pane {
       display: flex;
       flex-direction: column;
-      flex: var(--pane-weight, 1 1 auto);
+      border: 1px solid var(--studio-border);
+      border-radius: var(--studio-compat-radius-3);
+      background: var(--studio-bg-surface);
       // Pane contents own their responsive collapse. A fixed 240 px floor made
       // three visible panes wider than the editor at compact viewports and was
       // the upstream source of clipped headers and horizontal scroll ranges.
       min-width: 0;
       min-height: 0;
-      background: transparent;
       overflow: hidden;
-    }
-    // Keep Overview and Timeline reachable beside Result and Git at the
-    // owner's 1280 px three-pane layout.
-    @media (min-width: 1200px) and (max-width: 1400px) {
-      .pane--prompt { min-width: min(250px, 42%); }
     }
     .pane__header {
       display: flex;
@@ -577,7 +351,6 @@
       border-color: var(--studio-border);
       background: var(--studio-bg-hover);
     }
-    .detail__panes--maximized .pane { min-width: 0; }
     .pane__body {
       flex: 1;
       display: flex;
@@ -600,86 +373,7 @@
      * drag both turn the visible line accent-orange so the click
      * target is unambiguous.
      */
-    .pane__splitter {
-      flex: 0 0 1px;
-      align-self: stretch;
-      position: relative;
-      display: flex;
-      justify-content: center;
-      cursor: col-resize;
-      touch-action: none;
-      background: var(--studio-border);
-      transition: background var(--studio-compat-duration-1) ease;
-      z-index: 1;
-    }
-    .pane__splitter::before {
-      content: '';
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      // Hit-box widened to 9 px total (1 px line + 4 px on each side)
-      // so a 3-4 px miss still drags. Touch widens to 17 px.
-      left: calc(var(--studio-spacing-1) * -1);
-      right: calc(var(--studio-spacing-1) * -1);
-      cursor: col-resize;
-    }
-    .pane__splitter span {
-      width: 0;
-      min-height: 100%;
-    }
-    .pane__splitter:hover,
-    .pane__splitter--dragging {
-      background: var(--studio-accent);
-    }
-    .pane__splitter:hover span,
-    .pane__splitter--dragging span { width: 0; }
-    @media (pointer: coarse) {
-      .pane__splitter::before {
-        left: calc(var(--studio-spacing-2) * -1);
-        right: calc(var(--studio-spacing-2) * -1);
-      }
-    }
-    .detail__panes-empty {
-      flex: 1;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: var(--studio-fg-dim);
-      font-size: var(--studio-font-size-md);
-    }
     /* Git view styles moved to ./job-detail/git-pane/git-pane.component.scss */
-    .detail__splitter {
-      align-self: stretch;
-      display: flex;
-      justify-content: center;
-      cursor: col-resize;
-      touch-action: none;
-      min-height: 100%;
-      border-radius: var(--studio-compat-radius-2);
-    }
-    .detail__splitter span {
-      width: 2px;
-      min-height: 100%;
-      border-radius: var(--studio-compat-radius-2);
-      background: var(--studio-border);
-      transition: background var(--studio-compat-duration-9) ease, width var(--studio-compat-duration-9) ease;
-    }
-    .detail__splitter:hover span {
-      width: 4px;
-      background: color-mix(in srgb, var(--studio-accent-3) 55%, transparent);
-    }
-    .detail__main {
-      display: flex;
-      flex-direction: column;
-      min-width: 0;
-      min-height: 0;
-    }
-    .detail__inspector {
-      display: flex;
-      flex-direction: column;
-      min-width: 0;
-      min-height: 0;
-    }
     .inspector {
       background: transparent;
       padding: var(--studio-spacing-2) var(--studio-compat-space-5);
@@ -1166,57 +860,35 @@
       to { opacity: 1; transform: translateY(0); }
     }
     @media (max-width: 1200px) {
-      .detail__layout,
       .log-overlay__content {
         grid-template-columns: 1fr;
-      }
-      .detail__splitter {
-        display: none;
       }
       .inspector__header {
         flex-direction: column;
       }
     }
     @media (max-width: 720px) {
-      .detail {
-        padding: var(--studio-spacing-3);
-        padding-bottom: var(--studio-spacing-0);
-        overflow: hidden;
+      .detail > :not(app-task-header, app-mobile-lane-primary, app-task-resource-status, app-escalation-summary) {
+        margin-inline: var(--studio-spacing-3);
       }
-      .detail__panes {
-        flex-direction: column;
-        flex: 1 1 auto;
-        min-height: 0;
-        overflow: hidden;
+      /* The pane tabs are the phone's pane switcher: full touch targets. */
+      .detail > app-pane-tabs.detail__pane-tabs.pane-tabs-host--header .pane-tab {
+        min-height: var(--studio-target-coarse-min);
+        min-width: var(--studio-target-coarse-min);
       }
-      .detail__panes .pane {
-        flex: 1 1 0;
-        min-height: 0;
+    }
+    /* A phone scrolls the detail once: the pane grows with its content
+       instead of scrolling inside a fixed frame. */
+    @media (max-width: 599px) {
+      .detail .detail__panes,
+      .detail .detail__panes .pane,
+      .detail .detail__panes .pane__body {
+        flex: 0 0 auto;
+        height: auto;
+        min-height: auto;
+        overflow: visible;
       }
-      .detail__panes--maximized .pane { flex: 1 1 auto; }
-      .detail__panes .pane--protocol {
-        border-top: 1px solid var(--studio-border);
-      }
-      .detail__panes .pane__splitter {
-        display: none;
-      }
-      .detail__header {
-        flex-direction: column;
-        align-items: stretch;
-        min-width: 0;
-      }
-      .detail__header-main {
-        flex-wrap: wrap;
-      }
-      .detail__headline {
-        flex: 1 1 calc(100% - 40px);
-      }
-      .detail__title {
-        font-size: var(--studio-compat-type-43);
-      }
-      .detail__tools {
-        grid-template-columns: 1fr;
-      }
+      .detail .detail__panes { grid-auto-rows: auto; }
       .execution-bar {
         flex-direction: column;
         align-items: stretch;

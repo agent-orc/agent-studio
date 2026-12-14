@@ -1,5 +1,4 @@
 @use '../../../styles/mixins' as m;
-@use '../../../styles/lane-tone';
 
 // =============================================================================
 // Increment 3 shell (AGT-5019, docs/design/prototype-inc3/styles.css "App Shell").
@@ -556,6 +555,9 @@
   0%, 100% { opacity: 0.6; }
   50% { opacity: 1; }
 }
+@media (prefers-reduced-motion: reduce) {
+  .studio-tree-project--moving { animation-duration: 2.4s; }
+}
 
 .studio-explorer__move-error {
   margin: var(--studio-compat-space-2) var(--studio-spacing-2) var(--studio-spacing-0);
@@ -687,69 +689,12 @@
   margin: var(--studio-spacing-0);
 }
 
-// Detail view inside the studio editor body — bring the legacy
-// app-job-detail markup closer to the reference (.reference-layout/
-// detail.jsx). Goals: hide / compact the dense top toolbars (command-
-// deck + pane-toggle-bar move into per-tab actions and the chat
-// composer in the new design); give each pane card-like chrome
-// (rounded, subtle border, dense header); keep all functionality
-// intact (the legacy template still owns the bindings — we only
-// restyle).
+// Task detail inside the studio editor body (Increment 3, AGT-5021): the
+// detail owns its header, deck, tiles and pane frame; the editor body only
+// drops its own inset so the header band reaches the edges.
 .workspace__main--studio {
   background: var(--studio-bg-editor);
-  // Detail panes sit flush against the editor content edges — no
-  // decorative outer inset under the tab bar or beside the rail. The
-  // panes previously cancelled a 12px side inset via negative margins
-  // (removed below), so both must move together.
   padding: var(--studio-spacing-0);
-
-  .detail {
-    gap: var(--studio-spacing-0);
-    height: 100%;
-    background: transparent;
-    // Base .detail carries a 12px top padding; drop it so the first
-    // pane sits flush under the tab bar (no outer inset).
-    padding-top: var(--studio-spacing-0);
-  }
-
-  // Escalation is a workspace decision strip, so it spans the editor instead
-  // of floating inside the detail view's horizontal content inset.
-  app-escalation-summary {
-    margin-inline: calc(-1 * var(--studio-spacing-3));
-  }
-
-  .detail__header {
-    background: transparent;
-    border-bottom: 1px solid var(--studio-border);
-    padding: var(--studio-spacing-1) var(--studio-spacing-2);
-    min-height: 36px;
-  }
-
-  // Hide the wide legacy chrome — the studio tab-bar slim header
-  // already surfaces pane toggles + pager + complete, and the
-  // start/stop control now lives inside the chat composer at the
-  // bottom of the protocol pane. The legacy detail header strip
-  // (back button + title + state badges + pager) is hidden too
-  // since the title sits in the tab and the same actions are in
-  // the slim tab-bar header.
-  app-detail-header,
-  app-command-deck,
-  app-pane-toggle-bar,
-  .detail__header {
-    display: none;
-  }
-
-  .detail__panes {
-    gap: var(--studio-spacing-0);
-    padding-top: var(--studio-spacing-0);
-    flex: 1;
-    min-height: 0;
-  }
-
-  .pane {
-    background: transparent;
-    overflow: hidden;
-  }
 
   .pane__header {
     padding: var(--studio-compat-space-2) var(--studio-spacing-3);
@@ -997,85 +942,10 @@
   width: 1px;
   height: 18px;
   background: var(--studio-border-strong);
-  // Was 4px → 8px so the separator visually divides three groups
-  // (pane-toggles | pager | complete) rather than being eaten by the
-  // gap between adjacent buttons.
+  // 8px so the separator visually divides the board action groups rather
+  // than being eaten by the gap between adjacent buttons.
   margin: var(--studio-spacing-0) var(--studio-spacing-2);
   flex-shrink: 0;
-}
-
-.studio-tab-action__pane-toggles {
-  display: inline-flex;
-  align-items: center;
-  // 4px gap between the three pane-toggle icons (book / bot / diff)
-  // gives them breathing room without looking disconnected.
-  gap: var(--studio-spacing-1);
-  // Sub-group has its own padded shell so the trio reads as one cluster
-  // of pane toggles, not as three loose icons. Matches the visual grouping
-  // of pager arrows + Complete pill on the right side.
-  padding: var(--studio-spacing-0) var(--studio-compat-space-4);
-
-  // position: relative anchors the git-diff count badge. The active state
-  // is intentionally NOT redefined here — pane toggles share the canonical
-  // .studio-tab-action--active pill so all tab-bar button groups match.
-  .studio-tab-action {
-    position: relative;
-  }
-}
-
-// Triage cluster (primary lane action + ⋯ overflow) inside the slim
-// tab-bar header. Sits to the right of the Complete pill so the
-// "primary task action right now" reads in one row. Mirrors the cluster
-// rendered inside <app-detail-header> for the kanban detail panel.
-.studio-tab-action__triage {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--studio-spacing-1);
-  padding: var(--studio-spacing-0) var(--studio-compat-space-4);
-
-  // Screen-reader-only label for the skeleton loading state (AGT-2006); the
-  // visible content is the shimmer bar, the text is announced to AT.
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: var(--studio-spacing-0);
-    margin: var(--studio-compat-space-36);
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-  }
-}
-
-@keyframes studio-triage-skeleton-shimmer {
-  from { background-position: 200% 0; }
-  to { background-position: -200% 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .studio-tab-action__skeleton { animation-duration: 2.4s; }
-}
-
-/* The landed-status pill that used to sit beside the Human Review acceptance
-   primary was removed (UI-feedback 2026-07-09): the task's on-develop state is
-   shown once, at the task commit (git pane landed ladder). The primary itself
-   still relabels to "Accept" once the work has landed, and its hover tooltip
-   carries the merge detail. */
-
-/* ASS-1751: run-activity state in the slim tab-bar header (the studio shell
-   hides <app-detail-header>, so the open task's run state surfaces here).
-   The shared status indicator carries the tone (AGT-3403). */
-.studio-tab-action__run-activity {
-  display: inline-flex;
-  align-items: center;
-}
-
-.studio-tab-action__pager {
-  font-family: var(--font-mono);
-  font-size: var(--studio-compat-type-1);
-  color: var(--studio-fg-muted);
-  padding: var(--studio-spacing-0) var(--studio-spacing-1);
-  white-space: nowrap;
 }
 
 .studio-tab-action {
@@ -1127,32 +997,6 @@
     }
   }
 
-  // AGT-2006: the git-dependent acceptance primary held disabled until the live
-  // branch/merge status resolves. A shimmer skeleton stands in for the label so
-  // the button reads as "loading", never as an actionable "Merge into Develop"
-  // that would later flip to "Accept". A min-width reserves the label footprint
-  // so the atomic switch to the real label does not shift the tab-bar layout.
-  &--git-loading {
-    cursor: progress;
-    min-width: 108px;
-    justify-content: center;
-  }
-
-  &__skeleton {
-    display: block;
-    width: 80px;
-    height: 10px;
-    border-radius: var(--studio-radius-pill);
-    background: linear-gradient(
-      90deg,
-      color-mix(in srgb, var(--studio-fg-muted) 24%, transparent) 25%,
-      color-mix(in srgb, var(--studio-fg-muted) 44%, transparent) 50%,
-      color-mix(in srgb, var(--studio-fg-muted) 24%, transparent) 75%
-    );
-    background-size: 200% 100%;
-    animation: studio-triage-skeleton-shimmer 1.1s ease-in-out infinite;
-  }
-
   // Must precede `&--active` so the pressed state wins on equal specificity.
   &--toggle {
     background: var(--studio-bg-elevated);
@@ -1194,67 +1038,7 @@
     }
   }
 
-  // Pager position counter ("2 / 26") sitting between the prev/next
-  // arrows. Read-only — not a button, no hover state.
-  &--counter {
-    cursor: default;
-    padding: var(--studio-spacing-0) var(--studio-compat-space-2);
-    color: var(--studio-fg);
-    font-family: var(--font-mono);
-    font-size: var(--studio-compat-type-6);
-    font-weight: 600;
-    pointer-events: none;
-    &:hover { background: transparent; color: var(--studio-fg); }
-  }
 
-  // Lane dropdown in the slim tab-bar header. The studio shell hides the
-  // projected <app-detail-header>, so this <select> is the detail view's
-  // path to move the task to an arbitrary lane. Drawn as a bordered pill
-  // with an explicit chevron so it reads as an interactive control, not a
-  // static label. AGT-2715: `data-lane-tone` tints it to the lane's one tone —
-  // the same token the detail header chip, the Result header dot, and the
-  // board column header read. It used to lean on the `state--*` rules that
-  // task-detail.scss happened to expose globally.
-  &--lane-select {
-    appearance: none;
-    -webkit-appearance: none;
-    -moz-appearance: none;
-    border: 1px solid var(--studio-border-strong);
-    border-radius: var(--studio-compat-radius-6);
-    padding: var(--studio-spacing-0) var(--studio-spacing-5) var(--studio-spacing-0) var(--studio-compat-space-5);
-    font-family: inherit;
-    font-weight: 600;
-    color: var(--studio-fg);
-    background-color: transparent;
-    background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
-                      linear-gradient(135deg, currentColor 50%, transparent 50%);
-    background-position: calc(100% - 12px) 55%, calc(100% - 8px) 55%;
-    background-size: 5px 5px, 5px 5px;
-    background-repeat: no-repeat;
-
-    @include lane-tone.vars;
-
-    &[data-lane-tone] {
-      color: var(--lane-tone-fg);
-      background-color: var(--lane-tone-bg);
-      border-color: var(--lane-tone-border);
-    }
-
-    &:hover:not([disabled]) {
-      background-color: var(--studio-bg-hover);
-      color: var(--studio-fg-strong);
-      border-color: currentColor;
-    }
-    &:focus-visible {
-      outline: 2px solid var(--studio-accent);
-      outline-offset: 1px;
-    }
-    option {
-      color: var(--studio-fg);
-      background: var(--studio-bg-elevated);
-      font-weight: 400;
-    }
-  }
 }
 
 // Flex row so the board controls get even spacing; the projected wrapper is

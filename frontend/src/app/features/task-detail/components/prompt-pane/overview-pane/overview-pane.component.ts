@@ -1,7 +1,6 @@
 import { EvidenceTargetDirective } from '../../../../../directives/evidence-target.directive';
 import { EvidenceRouteFocusService } from '../../../../../services/evidence-route-focus.service';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal } from '@angular/core';
-import { CardPinModeComponent } from './card-pin-mode/card-pin-mode.component';
 import { FormsModule } from '@angular/forms';
 import { TaskState, type CliType, type TaskInfo } from '../../../../../models/task.model';
 import type { CliModelInfo } from '../../../../cli';
@@ -19,7 +18,6 @@ import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-ic
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { RegressionRadarComponent } from '../../../../regression-radar';
 import type { PipelineStepResultHeader } from '../pipeline-step-result/pipeline-step-result.component';
-import { ReferencesSectionComponent } from '../../references-section/references-section.component';
 import { TooltipDirective, type StructuredTooltip, type TooltipSeverity } from 'coding-agent-chat/shared';
 import { PipelineRunHistoryComponent } from '../pipeline-run-history/pipeline-run-history.component';
 import { PipelineTokenUsageComponent } from '../pipeline-token-usage/pipeline-token-usage.component';
@@ -100,7 +98,7 @@ import {
   selector: 'app-overview-pane',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [EvidenceTargetDirective, CardPinModeComponent, FormsModule, StatusIndicatorComponent, CliModelSelectorComponent, RegressionRadarComponent, ReferencesSectionComponent, TooltipDirective, CompletionLoopIndicatorComponent, SteeringReceiptStatusComponent, PipelineRunHistoryComponent, PipelineTokenUsageComponent, PipelineStepDetailsComponent, PipelineStepToggleComponent, PostStepControlsComponent, StudioIconComponent, DisclosureMarkerComponent, CostBreakdownTriggerDirective, PipelineHistoryNoticeComponent, OverviewRunsComponent, OverviewTitleBlockComponent, OverviewStepTokenModalComponent, OverviewAgentWorkComponent, PipelineAspectResultComponent, PipelineDecisionChainComponent],
+  imports: [EvidenceTargetDirective, FormsModule, StatusIndicatorComponent, CliModelSelectorComponent, RegressionRadarComponent, TooltipDirective, CompletionLoopIndicatorComponent, SteeringReceiptStatusComponent, PipelineRunHistoryComponent, PipelineTokenUsageComponent, PipelineStepDetailsComponent, PipelineStepToggleComponent, PostStepControlsComponent, StudioIconComponent, DisclosureMarkerComponent, CostBreakdownTriggerDirective, PipelineHistoryNoticeComponent, OverviewRunsComponent, OverviewTitleBlockComponent, OverviewStepTokenModalComponent, OverviewAgentWorkComponent, PipelineAspectResultComponent, PipelineDecisionChainComponent],
   templateUrl: './overview-pane.component.html',
   styleUrl: './overview-pane.component.scss',
 })
@@ -118,6 +116,12 @@ export class OverviewPaneComponent {
   readonly formatDuration = formatDuration;
 
   readonly job = input.required<TaskInfo>();
+  /**
+   * Which part of the Overview a pane shows (AGT-5021): `brief` is the title
+   * block and status in the Brief pane, `runs` the pipeline, token usage,
+   * agent work, runs and regression radar in the Runs pane.
+   */
+  readonly section = input<'brief' | 'runs'>('brief');
   /** Raw task prompt markdown (`promptMarkdown`), surfaced via the Prompt
    *  popover next to the title. Empty/absent hides the trigger. */
   readonly promptMarkdown = input<string | null | undefined>('');
@@ -125,15 +129,10 @@ export class OverviewPaneComponent {
   readonly isRunning = input(false);
   readonly cliTypeOverride = input<CliType | null | undefined>(undefined);
   readonly modelOverride = input<string | null | undefined>(undefined);
-  readonly thinkingLevelOverride = input<string | null | undefined>(undefined);
   readonly runOutcome = input<ProtocolVerdict | null>(null);
 
-  readonly agentConfigCommit = output<{ cliType: CliType; model: string; thinkingLevel: string | null }>();
   readonly referencesChanged = output<void>();
-  /** Fired after a successful title PUT so the parent can re-fetch the
-   *  detail and let the optimistic override drop back to the canonical
-   *  `job().title`. */
-  readonly titleSaved = output<void>(); readonly documentRequested = output<string>(); readonly reviewAttemptRequested = output<string>();
+  readonly documentRequested = output<string>(); readonly reviewAttemptRequested = output<string>();
 
   private readonly runTimelinePoll = inject(RunTimelinePollService);
   private readonly agentWorkPoll = inject(AgentWorkSummaryPollService);
@@ -189,11 +188,6 @@ export class OverviewPaneComponent {
     const override = this.modelOverride();
     return override !== undefined ? override : this.job().model;
   });
-  readonly effectiveThinkingLevel = computed<string | null>(() => {
-    const override = this.thinkingLevelOverride();
-    return override !== undefined ? override : (this.job().thinkingLevel ?? null);
-  });
-  readonly agentConfigReadOnly = computed(() => this.job().state === TaskState.Completed || this.job().state === TaskState.Archive);
   readonly agentWork = this.agentWorkPoll.summary;
 
   readonly hasAgentWork = computed(() => {
@@ -251,10 +245,12 @@ export class OverviewPaneComponent {
    */
   readonly pipelineRows = computed<PipelineRowVm[]>(() => {
     const res = this.pipelinePoll.pipeline();
-    if (res == null) return [];
+    // A reply without its catalogue names no steps; Runs renders the
+    // Pipeline beside Activity, so it must not take the pane down (AGT-5021).
+    if (res?.pipeline == null) return [];
     const steps: PipelineStep[] =
       res.pipeline.allSteps ??
-      [...res.pipeline.pre, ...res.pipeline.core, ...res.pipeline.post];
+      [...(res.pipeline.pre ?? []), ...(res.pipeline.core ?? []), ...(res.pipeline.post ?? [])];
 
     const selectedExecution = this.selectedPipelineExecution();
     const isCurrentRun = this.selectedPipelineIsCurrent();

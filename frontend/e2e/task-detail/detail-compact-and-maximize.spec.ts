@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { api } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
+import { openPane } from '../helpers/task-panes';
 
 interface WatchPath { path: string; name?: string }
 
@@ -51,7 +52,7 @@ test.describe('Detail view — compact command bar and pane maximize', () => {
       await expect(page.getByTestId('pane-prompt')).toBeVisible();
 
       // Show & maximize Git.
-      await page.getByTestId('pane-toggle-git').click();
+      await openPane(page, 'changes');
       await page.getByTestId('pane-maximize-git').click();
       await expect(page.getByTestId('pane-git')).toBeVisible();
       await expect(page.getByTestId('pane-prompt')).toHaveCount(0);

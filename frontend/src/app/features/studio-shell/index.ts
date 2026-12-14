@@ -1,10 +1,4 @@
 export { StudioShellComponent } from './studio-shell.component';
-export type {
-  ShellPanesVisible,
-  StudioLaneOption,
-  StudioTabPager,
-  StudioTabTriage,
-} from './components/studio-tab-actions/studio-tab-actions.component';
 export { ProjectHubUrlService } from './services/project-hub-url.service';
 export { ThemeService } from './services/theme.service';
 // Hash routing, tab state, task tab scope and panel posture live in
