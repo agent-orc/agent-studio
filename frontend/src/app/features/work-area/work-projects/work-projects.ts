@@ -1,42 +1,158 @@
-import { ChangeDetectionStrategy, Component, computed, inject, output, signal } from '@angular/core';
+import { DecimalPipe } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
+import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
+import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { catchError, distinctUntilChanged, forkJoin, from, map, mergeMap, of, scan, startWith, switchMap, type ObservedValueOf } from 'rxjs';
+import { openDecisionCards } from '../../../models/decision-card-presentation';
+import type { ProjectEnvironments } from '../../../models/project-overview.model';
+import { isTerminalTaskState, TaskState, type RegistryWorkspaceListItem } from '../../../models/task.model';
+import { RECENT_COMPLETED_DAYS, projectWorkTable, sum, type ProjectWorkRow, type ProjectWorkTable } from '../../../models/work-lanes';
 import { ProjectLookupService } from '../../../services/project-lookup.service';
 import { TaskService } from '../../../services/task.service';
-import { RECENT_COMPLETED_DAYS, projectWorkTable, type ProjectWorkTable } from '../../../models/work-lanes';
 import { WorkProjectTableComponent } from '../work-project-table/work-project-table';
 
-/**
- * Increment 3 Projects list (AGT-5020): every registry project with its open
- * cards by lane and a total row. The filter narrows the rows; the total row
- * then sums the rows shown (R3). A row opens the project hub.
- */
+const PROJECTS_PER_WORKSPACE = 5;
+
+interface PortfolioMetrics {
+  tokens: ObservedValueOf<ReturnType<TaskService['getProjectTokenUsageSummary']>> | null;
+  operations: ReturnType<typeof operationsStatus>;
+}
+
 @Component({
   selector: 'app-work-projects',
-  imports: [WorkProjectTableComponent],
+  imports: [DecimalPipe, DisclosureMarkerComponent, StatusIndicatorComponent, WorkProjectTableComponent],
   templateUrl: './work-projects.html',
   styleUrl: './work-projects.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class WorkProjectsComponent {
+  readonly workspaces = input<readonly RegistryWorkspaceListItem[]>([]);
   readonly openProject = output<string>();
   readonly openBoard = output<void>();
+
   private readonly tasks = inject(TaskService);
   private readonly lookup = inject(ProjectLookupService);
   protected readonly query = signal('');
+  protected readonly showLanes = signal(false);
   protected readonly recentDays = RECENT_COMPLETED_DAYS;
+  private readonly expanded = signal<ReadonlySet<string>>(new Set());
 
   private readonly all = computed(() => projectWorkTable(
     this.tasks.grouped(),
     this.lookup.allProjects().filter(project => !project.archived).map(project => project.displayName),
     Date.now(),
   ));
+  protected readonly projectCount = computed(() => this.all().rows.length);
+  protected readonly openCount = computed(() => this.all().totals.open);
+  protected readonly completedCount = computed(() => this.all().totals.completedRecent);
+  protected readonly workspaceName = computed(() => {
+    const workspaces = this.workspaces();
+    return workspaces.length === 1 && this.all().rows.every(row =>
+      workspaces[0].projects.some(project => project.displayName === row.project))
+      ? workspaces[0].displayName : null;
+  });
+  private readonly decisions = computed(() => {
+    const counts = new Map<string, number>();
+    for (const card of openDecisionCards(this.tasks.jobs())) {
+      if (isTerminalTaskState(card.state)) continue;
+      counts.set(card.projectName, (counts.get(card.projectName) ?? 0) + 1);
+    }
+    return counts;
+  });
+
+  private readonly projectNames = computed(() => this.all().rows.map(row => row.project).sort());
+  private readonly metrics = toSignal(toObservable(this.projectNames).pipe(
+    distinctUntilChanged((left, right) => left.length === right.length && left.every((name, idx) => name === right[idx])),
+    switchMap(names => from(names).pipe(
+      // Cap the per-project reads and stream each row as it finishes.
+      mergeMap(project => forkJoin({
+        tokens: this.tasks.getProjectTokenUsageSummary(project).pipe(catchError(() => of(null))),
+        operations: this.tasks.getProjectEnvironments(project).pipe(
+          map(operationsStatus),
+          catchError(() => of({ label: 'Unavailable', attention: false })),
+        ),
+      }).pipe(map(metrics => ({ project, metrics }))), 4),
+      scan((rows, { project, metrics }) => new Map(rows).set(project, metrics), new Map<string, PortfolioMetrics>()),
+      startWith(new Map<string, PortfolioMetrics>()),
+    )),
+  ), { initialValue: new Map<string, PortfolioMetrics>() });
+
   protected readonly table = computed<ProjectWorkTable>(() => {
     const needle = this.query().trim().toLowerCase();
     const all = this.all();
     if (!needle) return all;
-    const shortCodes = new Map(this.lookup.allProjects().map(project => [project.displayName, project.shortCode ?? '']));
-    return filterProjectTable(all, row => `${row.project} ${shortCodes.get(row.project) ?? ''}`.toLowerCase().includes(needle));
+    return filterProjectTable(all, row => {
+      const prefix = this.lookup.getProjectDisplay(row.project).shortCode ?? '';
+      const operations = this.metrics().get(row.project)?.operations.label ?? '';
+      return `${row.project} ${prefix} ${operations}`.toLowerCase().includes(needle);
+    });
   });
-  protected readonly projectCount = computed(() => this.all().rows.length);
+  protected readonly portfolio = computed(() => {
+    const rows = new Map(this.table().rows.map(row => [row.project, row]));
+    const workspaces = this.workspaces().map(workspace => {
+      const projects = workspace.projects.flatMap(project => {
+        const row = rows.get(project.displayName);
+        if (!row) return [];
+        rows.delete(project.displayName);
+        return [row];
+      });
+      return { key: workspace.id, label: workspace.displayName, projects };
+    }).filter(workspace => workspace.projects.length > 0);
+    if (rows.size) workspaces.push({ key: '', label: 'Projects outside the registry', projects: [...rows.values()] });
+
+    return workspaces.map(({ key, label, projects }) => {
+      const cutoff = this.query().trim() ? projects.length : PROJECTS_PER_WORKSPACE;
+      const projectRows = projects.map(row => this.portfolioRow(row));
+      const further = projectRows.slice(cutoff);
+      return {
+        key, label, cutoff, rows: projectRows,
+        furtherCount: further.length,
+        furtherCompleted: sum(further.map(row => row.completedRecent)),
+        furtherOpen: sum(further.map(row => row.summary.total)),
+        furtherDecisions: sum(further.map(row => row.decisions)),
+        furtherEscalated: sum(further.map(row => row.escalated)),
+        furtherReview: sum(further.map(row => row.review)),
+      };
+    });
+  });
+  protected readonly filteredDecisions = computed(() =>
+    sum(this.table().rows.map(row => this.decisions().get(row.project) ?? 0)));
+
+  protected isExpanded(workspace: string): boolean {
+    return this.expanded().has(workspace);
+  }
+
+  protected toggleWorkspace(workspace: string): void {
+    this.expanded.update(current => {
+      const next = new Set(current);
+      if (next.has(workspace)) next.delete(workspace);
+      else next.add(workspace);
+      return next;
+    });
+  }
+
+  private portfolioRow(row: ProjectWorkRow) {
+    return {
+      ...row,
+      identity: this.lookup.getProjectDisplay(row.project),
+      decisions: this.decisions().get(row.project) ?? 0,
+      metrics: this.metrics().get(row.project),
+      escalated: row.summary.lanes.find(lane => lane.state === TaskState.Escalated)?.count ?? 0,
+      review: row.summary.lanes.find(lane => lane.state === TaskState.HumanReview)?.count ?? 0,
+    };
+  }
+}
+
+function operationsStatus(value: ProjectEnvironments) {
+  const environments = value.environments;
+  if (!environments.length) return { label: 'No environments', attention: false };
+
+  const failing = environments.filter(({ health }) => health === 'failed' || health === 'crash-loop').length;
+  if (failing) return { label: failing === 1 ? '1 environment needs attention' : `${failing} environments need attention`, attention: true };
+
+  const healthy = environments.filter(({ health }) => health === 'healthy').length;
+  return { label: `${healthy} of ${environments.length} healthy`, attention: false };
 }
 
 /** Keeps the rows `keep` accepts and recomputes the total row from them (R3). */

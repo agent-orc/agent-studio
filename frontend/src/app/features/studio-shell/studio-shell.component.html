@@ -201,7 +201,7 @@
           }
         }
         @if (tab.kind === 'welcome' && tab.page === 'projects' && !productWithoutProject()) {
-          <app-work-projects (openProject)="openHub($event)" (openBoard)="openBoard(allProjectsBoardName)" />
+          <app-work-projects [workspaces]="registryWorkspaces()" (openProject)="openHub($event)" (openBoard)="openBoard(allProjectsBoardName)" />
           <section class="studio-projects" data-testid="studio-projects" aria-label="Workspaces and project destinations">
             <h2 class="studio-projects__title">Workspaces and destinations</h2>
             <div class="studio-projects__actions">
