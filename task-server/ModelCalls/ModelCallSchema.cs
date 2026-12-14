@@ -10,6 +10,20 @@ internal static partial class ModelCallSchema
         ALTER TABLE model_call_revision ADD COLUMN current_price_revision INTEGER;
         """;
 
+    // AGT-4986: rows written before the team member names use the earlier spelling.
+    // Each statement matches only rows that still carry it, so a second run changes nothing.
+    // Replay and payload hashes keep the earlier spelling and stay valid.
+    public const string TeamMemberNames = """
+        UPDATE OR IGNORE model_call_backfill SET source = 'team-member' WHERE source = 'persona';
+        UPDATE one_shot_execution SET source_json = json_set(source_json, '$.Step', 'team-member')
+         WHERE json_extract(source_json, '$.Step') = 'persona';
+        UPDATE one_shot_execution SET source_json = json_set(source_json, '$.Invocation.Kind', 'team-member')
+         WHERE json_extract(source_json, '$.Invocation.Kind') = 'persona';
+        UPDATE one_shot_execution SET source_json = json_remove(json_set(source_json, '$.Invocation.TeamMember',
+                json_extract(source_json, '$.Invocation.Persona')), '$.Invocation.Persona')
+         WHERE json_type(source_json, '$.Invocation.Persona') IS NOT NULL;
+        """;
+
     public const string Create = """
         CREATE TABLE IF NOT EXISTS model_call_import (
             workspace_id TEXT NOT NULL,

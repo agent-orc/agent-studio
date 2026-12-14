@@ -150,7 +150,7 @@ public sealed class TeamMemberItemStore
 
     internal TeamMemberItemStore(IConfiguration configuration) : this(
         string.IsNullOrWhiteSpace(configuration["TaskRepository"]) ? null
-            : Path.Combine(configuration["TaskRepository"]!, ".metadata", "persona-items")) { }
+            : TeamMemberStorageFolders.Migrate(Path.Combine(configuration["TaskRepository"]!, ".metadata", "team-member-items"))) { }
     public TeamMemberItemStore(string? root) => _root = root;
 
     internal string? GoalDecisionDirectory => _root is null ? null : Path.Combine(_root, "goal-decisions");

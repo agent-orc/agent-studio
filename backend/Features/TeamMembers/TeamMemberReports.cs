@@ -46,7 +46,7 @@ public sealed class TeamMemberReportStore
 
     public TeamMemberReportStore(IConfiguration configuration) : this(
         string.IsNullOrWhiteSpace(configuration["TaskRepository"]) ? null
-            : Path.Combine(configuration["TaskRepository"]!, ".metadata", "persona-reports")) { }
+            : TeamMemberStorageFolders.Migrate(Path.Combine(configuration["TaskRepository"]!, ".metadata", "team-member-reports"))) { }
     public TeamMemberReportStore(string? root) => _root = root;
 
     public IReadOnlyList<TeamMemberReportRecordV1> List(string workspaceId)

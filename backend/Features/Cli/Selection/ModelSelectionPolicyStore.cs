@@ -149,18 +149,11 @@ public sealed class ModelSelectionPolicyStore(
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
-        DictionaryKeyPolicy = new StoredConsumerKeyPolicy(),
         TypeInfoResolver = new DefaultJsonTypeInfoResolver
         {
             Modifiers = { TeamMemberDataNames.UseStorageProperties, IncludeQuotaChanges },
         },
     };
-
-    private sealed class StoredConsumerKeyPolicy : JsonNamingPolicy
-    {
-        public override string ConvertName(string name) =>
-            name == SelectionConsumers.TeamMember ? TeamMemberDataNames.LegacyKind : name;
-    }
 
     // Request details belong to the Owner-only quota route, not policy readers.
     private static void IncludeQuotaChanges(JsonTypeInfo type)
@@ -195,6 +188,7 @@ public sealed class ModelSelectionPolicyStore(
                 var stored = JsonSerializer.Deserialize<ModelSelectionPolicy>(File.ReadAllText(path), Json)
                     ?? throw new InvalidDataException($"Invalid model selection policy: {path}");
                 var consumers = new Dictionary<string, ConsumerModelPolicy>(stored.Consumers, StringComparer.OrdinalIgnoreCase);
+                // Policies written before AGT-4986 keep the team member consumer under the earlier key.
                 if (consumers.Remove(TeamMemberDataNames.LegacyKind, out var previous))
                     consumers.TryAdd(SelectionConsumers.TeamMember, previous);
                 var policyWithComparers = stored with

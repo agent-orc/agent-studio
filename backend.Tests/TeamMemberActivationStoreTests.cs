@@ -52,7 +52,7 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
     [Theory]
     [InlineData("personaId", "persona")]
     [InlineData("teamMemberId", "team-member")]
-    public void Reads_both_record_names_and_writes_the_existing_name(string storedId, string storedKind)
+    public void Reads_both_record_names_and_writes_the_team_member_name(string storedId, string storedKind)
     {
         var directory = Path.Combine(_root, "stored");
         TeamMemberActivationStore Open() => new(directory, new TeamMemberCatalogue(), _security,
@@ -60,15 +60,24 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
         var activation = Open().Activate(Workspace, Warden, new(), SteppedUpOwner());
         var path = Path.Combine(directory, Workspace + ".json");
         var written = File.ReadAllText(path);
-        Assert.Contains("\"personaId\"", written);
-        Assert.DoesNotContain("\"teamMemberId\"", written);
-        File.WriteAllText(path, written.Replace("\"personaId\"", $"\"{storedId}\"", StringComparison.Ordinal)
-            .Replace("\"kind\": \"persona\"", $"\"kind\": \"{storedKind}\"", StringComparison.Ordinal));
+        Assert.Contains("\"teamMemberId\"", written);
+        Assert.Contains("\"kind\": \"team-member\"", written);
+        Assert.DoesNotContain("\"personaId\"", written);
+        File.WriteAllText(path, written.Replace("\"teamMemberId\"", $"\"{storedId}\"", StringComparison.Ordinal)
+            .Replace("\"kind\": \"team-member\"", $"\"kind\": \"{storedKind}\"", StringComparison.Ordinal));
 
-        var loaded = Open().List(Workspace).TeamMembers.Single(row => row.Id == Warden).Activation!;
+        var store = Open();
+        var loaded = store.List(Workspace).TeamMembers.Single(row => row.Id == Warden).Activation!;
         Assert.Equal(activation.TeamMemberId, loaded.TeamMemberId);
         Assert.Equal(activation.Descriptor.Kind, loaded.Descriptor.Kind);
         Assert.Equal(activation.InstanceId, loaded.InstanceId);
+        Assert.Equal(activation.DescriptorDigest, TeamMemberDescriptorDigest.Compute(loaded.Descriptor));
+
+        // The next write of the record uses the team member names.
+        store.Pause(Workspace, Warden, new TeamMemberChangeRequest("Rename check"), Owner());
+        var rewritten = File.ReadAllText(path);
+        Assert.Contains("\"teamMemberId\"", rewritten);
+        Assert.DoesNotContain("\"personaId\"", rewritten);
     }
 
     [Theory]
@@ -215,7 +224,7 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
 
         TeamMemberActivationV1[] old = [Legacy(wardenRole, TeamMemberStates.Paused), Legacy(steeringRole, TeamMemberStates.Paused, binding)];
         var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-        var folder = Path.Combine(_root, ".metadata", "personas");
+        var folder = Path.Combine(_root, ".metadata", "team-members");
         Directory.CreateDirectory(folder);
         var path = Path.Combine(folder, Workspace + ".json");
         File.WriteAllText(path, JsonSerializer.Serialize(new TeamMemberWorkspaceStateV1(1, Workspace, old, []),
@@ -465,7 +474,7 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
             store.Activate(Workspace, "cost-controller", new TeamMemberActivateRequest(), owner)).Code);
 
         var audit = Assert.Single(TeamMemberAudit(auditStart));
-        Assert.Equal(("persona.activate", $"persona:{Workspace}/{Warden}", $"human:{_ownerId}"), (audit.Operation, audit.Target, audit.Actor));
+        Assert.Equal(("team-member.activate", $"team-member:{Workspace}/{Warden}", $"human:{_ownerId}"), (audit.Operation, audit.Target, audit.Actor));
         Assert.True(_security.ControlPlaneAudit.VerifyChain().Ok);
 
         // The record survives a restart, and the warden shadow period ends after two weeks.
@@ -496,7 +505,7 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
         // Repeating a change that already holds is not a change and writes nothing.
         store.Deactivate(Workspace, Warden, new TeamMemberChangeRequest(), owner);
         Assert.Equal(
-            ["persona.pause", "persona.resume", "persona.pause", "persona.deactivate"],
+            ["team-member.pause", "team-member.resume", "team-member.pause", "team-member.deactivate"],
             TeamMemberAudit(auditStart).Select(entry => entry.Operation));
         Assert.All(TeamMemberAudit(auditStart), entry => Assert.Equal($"human:{_ownerId}", entry.Actor));
         Assert.Equal("team-member-not-active", Refused(() => store.Pause(Workspace, Warden, new TeamMemberChangeRequest(), owner)).Code);
@@ -572,7 +581,7 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
         // The catalogue activation still runs 2026.12.4 until the Owner adopts it as well.
         Assert.Equal("2026.12.4", Entry(upgraded, Warden).Activation!.DescriptorRevision);
         Assert.Equal("2026.12.5", upgraded.Adopt(Workspace, Warden, new TeamMemberChangeRequest(), SteppedUpOwner()).Activation!.DescriptorRevision);
-        Assert.Equal(["persona.adopt", "persona.adopt"], TeamMemberAudit(auditStart).Select(entry => entry.Operation));
+        Assert.Equal(["team-member.adopt", "team-member.adopt"], TeamMemberAudit(auditStart).Select(entry => entry.Operation));
     }
 
     [Fact]
@@ -592,7 +601,7 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
         Assert.Equal("team-member-exists", Refused(() => store.Fork(Workspace, Warden, new TeamMemberForkRequest("mine"), Owner())).Code);
         Assert.Equal("fork-source-not-catalogue", Refused(() =>
             store.Fork(Workspace, "mine", new TeamMemberForkRequest("mine-too"), Owner())).Code);
-        Assert.Equal("persona.fork", Assert.Single(TeamMemberAudit(auditStart)).Operation);
+        Assert.Equal("team-member.fork", Assert.Single(TeamMemberAudit(auditStart)).Operation);
         Assert.Equal(new TeamMemberCatalogue().Entries.Count + 1, store.List(Workspace).TeamMembers.Count);
     }
 
@@ -664,7 +673,7 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
     }
 
     private TeamMemberActivationStore Store(TeamMemberCatalogue? catalogue = null)
-        => new(Path.Combine(_root, ".metadata", "personas"), catalogue ?? new TeamMemberCatalogue(), _security,
+        => new(Path.Combine(_root, ".metadata", "team-members"), catalogue ?? new TeamMemberCatalogue(), _security,
             id => string.Equals(id, Workspace, StringComparison.OrdinalIgnoreCase) ? Workspace : null, _clock);
 
     private static TeamMemberEntryV1 Entry(TeamMemberActivationStore store, string id)
@@ -672,7 +681,7 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
 
     private List<ControlPlaneAuditEntry> TeamMemberAudit(long after)
         => _security.ControlPlaneAudit.Read(after + 1, 100)
-            .Where(entry => entry.Stream == ControlPlaneAuditStreams.Iam && entry.Target?.StartsWith("persona:") == true).ToList();
+            .Where(entry => entry.Stream == ControlPlaneAuditStreams.Iam && entry.Target?.StartsWith("team-member:") == true).ToList();
 
     private HumanPrincipal Owner() => _security.AuthenticateSession(_ownerSession)!;
 
