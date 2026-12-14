@@ -44,6 +44,7 @@ import { OrchestratorContextReceiptComponent } from '../orchestrator-context-rec
 import { OrchestratorContextPickerComponent } from '../orchestrator-context-picker/orchestrator-context-picker.component';
 import { OrchestratorChatWaitingComponent } from '../orchestrator-chat-waiting/orchestrator-chat-waiting.component';
 import { OrchestratorChatUsageHeaderComponent } from '../orchestrator-chat-usage-header/orchestrator-chat-usage-header.component';
+import { OrchestratorChatProposalsComponent } from '../orchestrator-chat-proposals/orchestrator-chat-proposals.component';
 import { OrchestratorPanelStateService } from '../../state/orchestrator-panel-state.service';
 import { OrchestratorChatActivityService } from '../../state/orchestrator-chat-activity.service';
 import { OrchestratorChatSessionsStore } from '../../state/orchestrator-chat-sessions.store';
@@ -93,7 +94,7 @@ import { ConversationScrollFocusDirective } from '../../../../directives/convers
     OrchestratorContextReceiptComponent,
     OrchestratorContextPickerComponent,
     OrchestratorChatWaitingComponent,
-    OrchestratorChatUsageHeaderComponent,
+    OrchestratorChatUsageHeaderComponent, OrchestratorChatProposalsComponent,
     OrchestratorPanelHeaderComponent,
     OrchestratorJumpLatestComponent,
     PlanStripComponent,
@@ -917,7 +918,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
 
     // The bug directive uses the active project and appends to this chat's events.
     if (text === '/bug' || text.startsWith('/bug ') || text.startsWith('/bug\n')) {
-      this.handleBugDirective(text, proj);
+      this.handleBugDirective(text, proj, contextKey);
       return;
     }
 
@@ -999,17 +1000,15 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Slice E: parse `/bug <description>` and create a backlog task via
-   * the existing `POST /api/tasks` endpoint. The directive must land in
-   * `0-backlog` with `taskType=bug` so it goes through triage instead of
-   * skipping straight into `2-ready`. Hashtag patterns at the start of
-   * any line in the description are parsed into workspace tag ids.
+   * Slice E: file `/bug <description>` as a `0-backlog` card with `taskType=bug`
+   * through the chat action route (CH-7), so it goes through triage. Hashtags
+   * at the start of a description line become workspace tag ids.
    */
-  private handleBugDirective(text: string, project: string): void {
+  private handleBugDirective(text: string, project: string, contextKey: string): void {
     void import('./orchestrator-side-sheet.lazy').then(({ handleBugDirective }) => {
       handleBugDirective({
         text,
-        project,
+        project, contextKey,
         watchPaths: this.watchPaths(),
         jobService: this.jobService,
         appendUser: (id, ts, body) => this.localTurns.update(current => [

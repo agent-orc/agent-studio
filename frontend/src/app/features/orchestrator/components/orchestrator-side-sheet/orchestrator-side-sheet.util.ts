@@ -85,7 +85,8 @@ export function sameOrchestratorChatTurns(
       && sameContextReceipt(left.contextReceipt, right.contextReceipt)
       && sameTokenUsage(left.tokenUsage, right.tokenUsage)
       && JSON.stringify(left.metadata ?? null) === JSON.stringify(right.metadata ?? null)
-      && sameAttachments(left.attachments, right.attachments);
+      && sameAttachments(left.attachments, right.attachments)
+      && JSON.stringify(left.proposals ?? null) === JSON.stringify(right.proposals ?? null);
   });
 }
 
