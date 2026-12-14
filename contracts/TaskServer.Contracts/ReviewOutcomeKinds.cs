@@ -17,6 +17,10 @@ public static class ReviewOutcomeKinds
         => report is { Outcome: DeliveryPredatesReviewPlan, Commands.Count: 0, Verdicts.Count: 0 }
            && !string.IsNullOrWhiteSpace(plan?.IntegrationRef)
            && !string.IsNullOrWhiteSpace(report.Summary);
+
+    /// <summary>The worker stopped the plan on a conflict between the delivery and the integration tip.</summary>
+    public static bool IsTargetMergeConflictReport(ReviewReportRequest report, ReviewPlanDto? plan)
+        => report.Outcome == DeliveryMergeConflict && ReviewTargetMergeConflictDto.IsValid(report, plan);
 }
 
 public static class CompletionOutcomeKinds
