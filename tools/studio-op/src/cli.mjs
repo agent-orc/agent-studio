@@ -25,7 +25,7 @@ export const DEFAULT_URL = 'http://127.0.0.1:5031';
 const CONFIG_KEYS = new Set(['url', 'credential', 'clientId', 'hardwareDeviceKeys', 'tokenFile', 'profile']);
 /** AGT-5031: environment variables a profile refuses, because they would replace its credential or origin. */
 export const PROFILE_AMBIENT_OVERRIDES = ['STUDIO_OP_TOKEN', 'AGENT_STUDIO_API_TOKEN', 'STUDIO_OP_URL'];
-const GROUPS = { auth: ['status'], deploy: ['plan'], doc: ['new', 'publish', 'set', 'move', 'list', 'show', 'board'], goal: ['new', 'list', 'show', 'set', 'move', 'continue'], host: ['drain', 'status', 'resume', 'set', 'reprobe'], log: ['append'], magazine: ['publish'], 'post-merge': ['lift-stop', 'run-again'], prompt: ['append'],
+const GROUPS = { auth: ['status'], deploy: ['plan'], doc: ['new', 'publish', 'set', 'move', 'delete', 'list', 'show', 'board'], goal: ['new', 'list', 'show', 'set', 'move', 'continue'], host: ['drain', 'status', 'resume', 'set', 'reprobe'], log: ['append'], magazine: ['publish'], 'post-merge': ['lift-stop', 'run-again'], prompt: ['append'],
   routing: ['drill', 'set-step', 'receipt', 'apply', 'extend', 'undo', 'changes', 'prefer'],
   role: ['list', 'activate', 'pause', 'resume', 'deactivate', 'set'],
   member: ['list', 'show', 'create', 'rename', 'pause', 'resume', 'retire', 'memory', 'decisions', 'log'] };

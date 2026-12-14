@@ -10,8 +10,12 @@ namespace AgentStudio.Runner;
 /// <item><c>card.move</c>: <c>POST /api/tasks/{card}/move</c> (never to the accepted lane)</item>
 /// <item><c>card.continue</c>: <c>POST /api/tasks/{card}/continue</c></item>
 /// <item><c>dossier.document</c>: <c>POST /api/projects/{project}/workbenches/{id}/document</c></item>
+/// <item><c>document.create</c>: <c>POST /api/projects/{project}/dossiers</c>, a Draft (CH-8)</item>
+/// <item><c>document.publish</c>: <c>POST /api/projects/{project}/dossiers/{id}/move</c> out of the draft column</item>
+/// <item><c>document.move</c>: <c>POST /api/projects/{project}/dossiers/{id}/move</c></item>
 /// </list>
-/// <c>document.*</c> and <c>goal.set</c> are not on the list yet.
+/// The <c>document.*</c> kinds run through <see cref="AgentStudio.Docs.DossierAuthoringService"/>, the
+/// service behind <c>studio-op doc</c>; the backend owns every commit. <c>goal.set</c> is not on the list yet.
 /// </summary>
 public static class ChatActionKinds
 {
@@ -19,8 +23,15 @@ public static class ChatActionKinds
     public const string CardMove = "card.move";
     public const string CardContinue = "card.continue";
     public const string DossierDocument = "dossier.document";
+    public const string DocumentCreate = "document.create";
+    public const string DocumentPublish = "document.publish";
+    public const string DocumentMove = "document.move";
 
-    public static readonly IReadOnlyList<string> All = [CardCreate, CardMove, CardContinue, DossierDocument];
+    public static readonly IReadOnlyList<string> All =
+        [CardCreate, CardMove, CardContinue, DossierDocument, DocumentCreate, DocumentPublish, DocumentMove];
+
+    /// <summary>The kinds whose result is a card, so the operator log names its key.</summary>
+    public static bool TouchesCard(string kind) => kind.StartsWith("card.", StringComparison.Ordinal);
 
     public static bool IsAllowed(string? kind) => kind is not null && All.Contains(kind, StringComparer.Ordinal);
 }
@@ -36,12 +47,14 @@ public static class ChatActionStatuses
     public const string Failed = "failed";
 }
 
-/// <summary>Who wrote the action: the model in a reply, or the person through a composer directive.</summary>
+/// <summary>Who wrote the action: the model in a reply, or the person through a composer directive or a control.</summary>
 public static class ChatActionOrigins
 {
     public const string Model = "model";
     /// <summary>The <c>/bug</c> directive: the person typed it, so it runs at once.</summary>
     public const string Directive = "directive";
+    /// <summary>A control the person clicked (the Publish button of a Draft); the proposal still waits for Approve.</summary>
+    public const string Person = "person";
 }
 
 /// <summary>
@@ -64,8 +77,9 @@ public sealed record ChatActionProposal
     /// <summary>The effect stated in the approval block, written by the Studio, not the model.</summary>
     public string Effect { get; init; } = "";
     /// <summary>
-    /// CH-D3 option A: false only for <c>card.create</c> into Backlog, which runs
-    /// on one click and offers Undo. Every other action shows the approval block.
+    /// CH-D3 option A: false only for the Drafts, <c>card.create</c> into Backlog and
+    /// <c>document.create</c>, which run on one click and offer Undo. Every other
+    /// action, publishing and moving a document included, shows the approval block.
     /// </summary>
     public bool RequiresApproval { get; init; } = true;
     public bool Undoable { get; init; }
@@ -74,14 +88,21 @@ public sealed record ChatActionProposal
     public DateTime? DecidedAt { get; init; }
     public string? DecidedBy { get; init; }
     public DateTime? FinishedAt { get; init; }
-    /// <summary>The card key or Dossier id the executed action touched.</summary>
+    /// <summary>The card key or Dossier key (id when it has none) the executed action touched.</summary>
     public string? ResultKey { get; init; }
-    /// <summary>Storage id of a created card, used by Undo.</summary>
+    /// <summary>Storage id of a created card, or the id of the touched document; Undo uses it.</summary>
     public string? ResultId { get; init; }
+    /// <summary>Repository path of the touched document's page, for the inline Draft (CH-8).</summary>
+    public string? ResultPath { get; init; }
     public string? Error { get; init; }
     public DateTime? UndoneAt { get; init; }
     public string? UndoneBy { get; init; }
 }
 
-/// <summary>Body of the composer directive route (the <c>/bug</c> workflow).</summary>
-public sealed record ChatDirectiveActionRequest(string? Kind, JsonElement Args, string? Rationale);
+/// <summary>
+/// Body of the person's action route: the <c>/bug</c> directive (<c>card.create</c>,
+/// runs at once), or the Publish button of an inline Draft (<c>document.publish</c>,
+/// stored as a proposal that waits for Approve). <paramref name="TurnId"/> anchors
+/// the proposal to the reply turn that created the Draft, so it shows beside it.
+/// </summary>
+public sealed record ChatDirectiveActionRequest(string? Kind, JsonElement Args, string? Rationale, string? TurnId = null);

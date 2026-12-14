@@ -1,0 +1,63 @@
+@use '../../../../../styles/mixins' as m;
+
+@include m.action-buttons;
+
+:host {
+  display: block;
+}
+
+.draft {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-2);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-compat-radius-1);
+}
+
+.draft__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-2);
+  min-width: 0;
+}
+
+.draft__heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--studio-spacing-2);
+  min-width: 0;
+}
+
+.draft__title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.draft__key {
+  color: var(--studio-fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.draft__page {
+  max-height: 320px;
+  overflow: auto;
+  padding: var(--studio-spacing-2) var(--studio-spacing-3);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-compat-radius-1);
+  background: var(--studio-bg-elevated);
+}
+
+.draft__note {
+  margin: 0;
+  color: var(--studio-fg-dim);
+}
+
+.draft__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+}

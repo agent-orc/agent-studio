@@ -362,6 +362,38 @@ public sealed class DossierAuthoringService
         });
     }
 
+    // --- delete a draft ------------------------------------------------------
+
+    /// <summary>
+    /// Removes a Dossier that is still a Draft, folder and all, in one managed
+    /// commit (CH-8). This is the Undo of a create: a Dossier that left the
+    /// draft column is refused and is archived with a move instead. The
+    /// revision check makes sure only the Draft the caller read is removed.
+    /// </summary>
+    /// <param name="requireRevision">
+    /// False for the chat Undo, which removes the Draft it created as long as it
+    /// is still a Draft, like the card Undo; the route always checks the revision.
+    /// </param>
+    public DossierWriteResult DeleteDraft(string projectName, string id, string? expectedRevision, string actor,
+        bool requireRevision = true)
+        => Mutate(projectName, id, expectedRevision, snapshot =>
+        {
+            var column = DossierKinds.Column(snapshot.Item.Kind, snapshot.Item.State, snapshot.Item.Status);
+            if (column != DossierKinds.DraftColumn)
+                return Failure(id, "not-draft",
+                    $"{Label(snapshot)} is no longer a Draft ({snapshot.Item.State ?? snapshot.Item.Status}); archive it with a move instead.");
+            var folder = Path.GetDirectoryName(snapshot.DescriptorPath)!;
+            var folderRel = Path.GetRelativePath(snapshot.Root, folder).Replace('\\', '/');
+            // Only a Dossier's own folder under docs/ goes, never docs/ itself.
+            if (!folderRel.StartsWith("docs/", StringComparison.Ordinal) || folderRel.Length <= "docs/".Length)
+                return Failure(id, "validation", "This Dossier does not live in its own docs/ folder; it cannot be deleted here.");
+            return new Plan(DeleteOperation, $"docs(dossier): delete draft {Label(snapshot)}",
+                [snapshot.DescriptorRelPath, snapshot.EntryRelPath, folderRel], snapshot.EntryPath,
+                () => Directory.Delete(folder, recursive: true));
+        }, requireRevision);
+
+    private const string DeleteOperation = "delete";
+
     public DossierWriteResult ChangeDecision(string projectName, string id, DocumentDecisionChange change, string actor)
     {
         if (change.Reason?.Length > 500)
@@ -512,6 +544,13 @@ public sealed class DossierAuthoringService
                 return mutation.PreconditionFailed
                     ? Failure(id, "stale-revision", mutation.Error ?? "The Dossier changed while the write was being applied.")
                     : WriteFailure(id, mutation);
+            if (plan.Operation == DeleteOperation)
+                return new DossierWriteResult
+                {
+                    Success = true, Changed = true, Id = id, Key = snapshot.Item.Key, Path = snapshot.EntryRelPath,
+                    Status = "deleted", Kind = snapshot.Item.Kind, Title = snapshot.Item.Title, Tags = snapshot.Item.Tags,
+                    EntryFormat = snapshot.Item.EntryFormat, CommitSha = mutation.CommitSha,
+                };
             var descriptor = snapshot.Descriptor;
             var kind = StringValue(descriptor["kind"]) is { } storedKind && DossierKinds.IsKind(storedKind) ? storedKind : null;
             var state = DossierKinds.State(kind, StringValue(descriptor["state"]))?.State;

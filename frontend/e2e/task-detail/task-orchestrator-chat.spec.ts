@@ -372,3 +372,156 @@ test('Chat proposals: continue waits for Approve, a Backlog draft runs on one cl
   await setTheme(page, 'dark');
   await captureWorkspace(page, testInfo, 'chat-proposals-executed-dark');
 });
+
+const DRAFT_PAGE = '# Export retention options\n\n| Option | Keeps | Cost |\n|---|---|---|\n| A | 30 days | low |\n| B | 1 year | medium |\n';
+
+function documentProposal(id: string, overrides: Record<string, unknown>): Record<string, unknown> {
+  return {
+    id, contextKey: CONTEXT_KEY, project: PROJECT, turnId: 'reply-documents', origin: 'model',
+    rationale: '', effect: '', requiresApproval: true, undoable: false, status: 'proposed',
+    createdAt: '2026-12-14T11:00:00Z', ...overrides,
+  };
+}
+
+test('Chat documents: a Draft opens inline, Undo removes it, Publish and Move wait for Approve (CH-8)', async (
+  { page },
+  testInfo,
+) => {
+  const documentsReply: ChatTurn = {
+    id: 'reply-documents',
+    ts: '2026-12-14T11:00:00Z',
+    role: 'orchestrator',
+    text: 'I wrote the retention options up as two Draft documents.',
+    proposals: [
+      documentProposal('reply-documents-1', {
+        kind: 'document.create', requiresApproval: false, undoable: true,
+        args: { title: 'Export retention options', body: DRAFT_PAGE },
+        rationale: 'You asked for a comparison.',
+        effect: `Creates the Draft document "Export retention options" in ${PROJECT}.`,
+      }),
+      documentProposal('reply-documents-2', {
+        kind: 'document.create', requiresApproval: false, undoable: true,
+        args: { title: 'Scratch notes', body: '# Scratch notes\n' },
+        effect: `Creates the Draft document "Scratch notes" in ${PROJECT}.`,
+      }),
+    ],
+  };
+  const documentCalls: string[] = [];
+  const pages = new Map<string, string>();
+  await installRoutes(page, [], [documentsReply]);
+  const proposals = () => documentsReply.proposals!;
+  const replace = (id: string, change: Record<string, unknown>) => {
+    documentsReply.proposals = proposals().map(item => item['id'] === id ? { ...item, ...change } : item);
+    return proposals().find(item => item['id'] === id)!;
+  };
+  // Registered after the generic mock, so these routes win. They follow ChatActionService:
+  // a create runs on one click, Publish stores a proposal, Approve runs it.
+  await page.route(/\/api\/runner\/task:[^/]+\/[^/]+\/orchestrator-chat\/(proposals\/[^/]+\/(approve|reject|undo)|actions)$/, async route => {
+    const pathname = decodeURIComponent(new URL(route.request().url()).pathname);
+    const now = new Date().toISOString();
+    if (pathname.endsWith('/actions')) {
+      const body = route.request().postDataJSON() as { kind: string; args: { document: string }; turnId: string };
+      documentCalls.push(`publish-click:${body.args.document}`);
+      const proposal = documentProposal('reply-documents-publish', {
+        origin: 'person', kind: 'document.publish', args: body.args, turnId: body.turnId,
+        effect: 'Publishes AS-W31 "Export retention options": moves it from Draft to documented, so it appears on the Documents list.',
+      });
+      documentsReply.proposals = [...proposals(), proposal];
+      return json(route, { contextKey: CONTEXT_KEY, proposal });
+    }
+    const [, id, verb] = /proposals\/([^/]+)\/(approve|reject|undo)$/.exec(pathname)!;
+    documentCalls.push(`${verb}:${id}`);
+    const current = proposals().find(item => item['id'] === id)!;
+    if (verb === 'undo') return json(route, { contextKey: CONTEXT_KEY, proposal: replace(id, { undoneAt: now }) });
+    if (verb === 'reject') return json(route, { contextKey: CONTEXT_KEY, proposal: replace(id, { status: 'rejected' }) });
+    if (current['kind'] === 'document.create') {
+      const documentId = id === 'reply-documents-1' ? 'export-retention-options' : 'scratch-notes';
+      pages.set(`${documentId}/index.md`, String((current['args'] as Record<string, unknown>)['body']));
+      return json(route, { contextKey: CONTEXT_KEY, proposal: replace(id, {
+        status: 'executed', finishedAt: now, resultId: documentId,
+        resultKey: id === 'reply-documents-1' ? 'AS-W31' : 'AS-W32', resultPath: `docs/${documentId}/index.md`,
+      }) });
+    }
+    return json(route, { contextKey: CONTEXT_KEY, proposal: replace(id, {
+      status: 'executed', finishedAt: now, resultId: 'export-retention-options', resultKey: 'AS-W31',
+    }) });
+  });
+  await page.route(/\/api\/projects\/[^/]+\/wiki\/files\/.+$/, async route => {
+    const relPath = decodeURIComponent(new URL(route.request().url()).pathname).replace(/^.*\/wiki\/files\//, '');
+    const content = pages.get(relPath);
+    return content === undefined ? route.fulfill({ status: 404, body: '{}' }) : json(route, { relPath, content });
+  });
+
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto(`/?job=${TASK_ID}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+  await expect(page.getByTestId('inspector-tab-activity')).toBeVisible({ timeout: 15_000 });
+  await dismissDevErrorDialog(page);
+  await page.getByTestId('studio-nav-chat').click();
+  const sheet = page.getByTestId('orch-side-sheet');
+  const click = (testId: string) => sheet.getByTestId(testId).click();
+
+  // Create: one click, no approval block.
+  const create = sheet.getByTestId('orch-chat-proposal-approve-reply-documents-1');
+  await expect(create).toHaveText('Create draft');
+  await expect(sheet.getByTestId('orch-chat-proposal-reply-documents-1').getByTestId('orch-chat-proposal-effect')).toHaveCount(0);
+  await create.click();
+  await click('orch-chat-proposal-approve-reply-documents-2');
+
+  // Inline open: the Draft's page renders in the side sheet.
+  const draft = sheet.getByTestId('orch-chat-document-draft-reply-documents-1');
+  await expect(draft.getByTestId('orch-chat-document-draft-status-reply-documents-1')).toContainText('Draft');
+  await expect(draft.getByTestId('orch-chat-document-draft-page').locator('table')).toContainText('30 days');
+  await expect(sheet.getByTestId('orch-chat-document-draft-reply-documents-2')).toBeVisible();
+  await setTheme(page, 'light');
+  await captureWorkspace(page, testInfo, 'chat-document-draft-light');
+  await setTheme(page, 'dark');
+  await captureWorkspace(page, testInfo, 'chat-document-draft-dark');
+
+  // Undo deletes the second Draft; its inline view goes away.
+  await click('orch-chat-proposal-undo-reply-documents-2');
+  await expect(sheet.getByTestId('orch-chat-proposal-reply-documents-2')).toContainText('Undone');
+  await expect(sheet.getByTestId('orch-chat-document-draft-reply-documents-2')).toHaveCount(0);
+
+  // Add to context makes the Draft an explicit chip.
+  await click('orch-chat-document-context-reply-documents-1');
+  await expect(sheet.getByTestId('orch-chat-document-context-reply-documents-1')).toHaveText('In context');
+
+  // Publish asks first: the click stores a proposal, nothing is published before Approve.
+  await click('orch-chat-document-publish-reply-documents-1');
+  const publish = sheet.getByTestId('orch-chat-proposal-reply-documents-publish');
+  await expect(publish).toContainText('Needs approval');
+  await expect(publish.getByTestId('orch-chat-proposal-effect')).toContainText('appears on the Documents list');
+  await expect(draft.getByTestId('orch-chat-document-draft-status-reply-documents-1')).toContainText('Publish needs approval');
+  expect(documentCalls).toEqual([
+    'approve:reply-documents-1', 'approve:reply-documents-2', 'undo:reply-documents-2', 'publish-click:export-retention-options',
+  ]);
+  await setTheme(page, 'light');
+  await captureWorkspace(page, testInfo, 'chat-document-publish-approval-light');
+  // A later answer proposes a move; the transcript read after the approval brings it in.
+  documentsReply.proposals = [...proposals(), documentProposal('reply-documents-3', {
+    kind: 'document.move', args: { document: 'AS-W31', to: 'archived' }, rationale: 'Superseded by the new policy.',
+    effect: 'Moves AS-W31 "Export retention options" from documented to archived.',
+  })];
+  await click('orch-chat-proposal-approve-reply-documents-publish');
+  await expect(draft.getByTestId('orch-chat-document-draft-status-reply-documents-1')).toContainText('Published');
+  await expect(sheet.getByTestId('orch-chat-proposal-undo-reply-documents-1')).toHaveCount(0);
+  await setTheme(page, 'dark');
+  await captureWorkspace(page, testInfo, 'chat-document-published-dark');
+
+  // Move: the approval block runs it only after Approve.
+  const move = sheet.getByTestId('orch-chat-proposal-reply-documents-3');
+  await expect(move).toContainText('Needs approval');
+  await expect(move.getByTestId('orch-chat-proposal-effect')).toContainText('from documented to archived');
+  expect(documentCalls.filter(call => call.endsWith('reply-documents-3'))).toEqual([]);
+  await setTheme(page, 'light');
+  await captureWorkspace(page, testInfo, 'chat-document-move-approval-light');
+  await click('orch-chat-proposal-approve-reply-documents-3');
+  await expect(move).toContainText('Done: AS-W31');
+  expect(documentCalls.at(-1)).toBe('approve:reply-documents-3');
+
+  // Open in tab opens the document's Studio tab.
+  await click('orch-chat-document-open-reply-documents-1');
+  await expect(page.getByTestId('workbench-viewer')).toBeVisible();
+  await expect(page.getByTestId('orch-side-sheet')).toContainText('Questions automatically refer to Dossier AS-W31');
+  await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
+});

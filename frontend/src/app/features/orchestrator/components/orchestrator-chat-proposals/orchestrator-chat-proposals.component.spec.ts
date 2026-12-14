@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { OrchestratorChatProposalsComponent, visibleChatProposals } from './orchestrator-chat-proposals.component';
+import { OrchestratorChatProposalsComponent, chatDocumentStates, visibleChatProposals } from './orchestrator-chat-proposals.component';
 import type { ChatActionProposal, OrchestratorChatTurn } from '../../models/orchestrator.model';
 
 function proposal(overrides: Partial<ChatActionProposal>): ChatActionProposal {
@@ -91,5 +91,63 @@ describe('OrchestratorChatProposalsComponent', () => {
     const { root } = mount(turns);
     expect(root.querySelector('[role="alert"]')?.textContent).toContain('cannot move a card to 6-completed');
     expect(root.querySelector('[data-testid="orch-chat-proposal-approve-turn2-1"]')).toBeNull();
+  });
+
+  it('opens a created document inline as a Draft; Publish stores a proposal that waits for Approve (CH-8)', () => {
+    const created = proposal({
+      kind: 'document.create', args: { title: 'Export retention options' }, requiresApproval: false, undoable: true,
+      effect: 'Creates the Draft document "Export retention options" in demo.', status: 'executed',
+      resultKey: 'DEMO-W7', resultId: 'export-retention-options', resultPath: 'docs/export-retention-options/index.md',
+    });
+    const { fixture, http, root } = mount([reply('turn1', [created])]);
+    const attached: string[] = [];
+    fixture.componentInstance.addContext.subscribe(source => attached.push(source.reference.reference));
+
+    http.expectOne('/api/projects/demo/wiki/files/export-retention-options/index.md')
+      .flush({ relPath: 'export-retention-options/index.md', content: '# Export retention options\n\nOption A keeps 30 days.' });
+    fixture.detectChanges();
+    const draft = root.querySelector('[data-testid="orch-chat-document-draft-turn1-1"]') as HTMLElement;
+    expect(draft.textContent).toContain('Draft');
+    expect(draft.querySelector('[data-testid="orch-chat-document-draft-page"]')?.textContent).toContain('Option A keeps 30 days.');
+    expect(root.querySelector('[data-testid="orch-chat-proposal-undo-turn1-1"]')).not.toBeNull();
+
+    (root.querySelector('[data-testid="orch-chat-document-context-turn1-1"]') as HTMLButtonElement).click();
+    expect(attached).toEqual(['page:demo/docs/export-retention-options/index.md']);
+
+    (root.querySelector('[data-testid="orch-chat-document-publish-turn1-1"]') as HTMLButtonElement).click();
+    const publish = http.expectOne('/api/runner/project:demo/orchestrator-chat/actions');
+    expect(publish.request.body).toMatchObject({
+      kind: 'document.publish', turnId: 'turn1', args: { document: 'export-retention-options' },
+    });
+    publish.flush({ contextKey: 'project:demo', proposal: null });
+
+    const waiting = proposal({
+      id: 'turn1-publish-1', kind: 'document.publish', origin: 'person', args: { document: 'export-retention-options' },
+      effect: 'Publishes DEMO-W7 "Export retention options": moves it from Draft to documented.',
+    });
+    fixture.componentRef.setInput('turns', [reply('turn1', [created, waiting])]);
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="orch-chat-document-draft-status-turn1-1"]')?.textContent).toContain('Publish needs approval');
+    expect(root.querySelector('[data-testid="orch-chat-document-publish-turn1-1"]')).toBeNull();
+    expect(root.querySelector('[data-testid="orch-chat-proposal-turn1-publish-1"]')?.textContent).toContain('Needs approval');
+    http.verify();
+  });
+
+  it('marks a document published once its publish ran, and then offers no Undo', () => {
+    const created = proposal({
+      kind: 'document.create', args: { title: 'Guide' }, requiresApproval: false, undoable: true, status: 'executed',
+      resultKey: 'DEMO-W8', resultId: 'guide', resultPath: 'docs/guide/index.md',
+    });
+    const published = proposal({
+      id: 'turn1-2', kind: 'document.publish', args: { document: 'DEMO-W8' }, status: 'executed', resultId: 'guide',
+    });
+    const turns = [reply('turn1', [created, published])];
+    expect(chatDocumentStates(turns).get('guide')).toBe('published');
+
+    const { http, root } = mount(turns);
+    http.expectOne('/api/projects/demo/wiki/files/guide/index.md').flush({ relPath: 'guide/index.md', content: '# Guide' });
+    expect(root.querySelector('[data-testid="orch-chat-proposal-undo-turn1-1"]')).toBeNull();
+    expect(root.querySelector('[data-testid="orch-chat-document-publish-turn1-1"]')).toBeNull();
+    http.verify();
   });
 });
