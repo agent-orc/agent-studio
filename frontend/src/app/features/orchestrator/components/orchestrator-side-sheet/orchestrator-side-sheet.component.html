@@ -206,6 +206,8 @@
             variant="embedded"
             emptyState=""
             [pending]="sending()"
+            [stoppable]="sending() && turnStream.running(contextKey()) !== null"
+            [stopLabel]="turnStream.running(contextKey())?.stopRequested ? 'Stopping…' : 'Stop'"
             [disabled]="sending() || loading() || executionReadiness()?.ready === false"
             [allowAttachments]="false"
             [contextAttachments]="cacContextAttachments()"
@@ -214,6 +216,7 @@
             (contextAttachmentAddRequested)="requestContextAttachment()"
             (contextAttachmentRemoved)="onContextAttachmentRemoved($event)"
             (submitMessage)="referenceMentions.reset(); onSubmit($event)"
+            (stopRequested)="turnStream.stop(contextKey())"
             (modelCommit)="onModelCommit($event)"
             (modelCatalogRequested)="composerModel.requestCatalog()"
             (modelRefreshRequested)="composerModel.requestCatalog(true)">

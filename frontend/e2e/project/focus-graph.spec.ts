@@ -6,6 +6,7 @@ import { api } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
 import { setTheme } from '../helpers/theme';
 import { openAreaView, openSidebarItem } from '../helpers/studio-nav';
+import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 
 const project = {
   sourceType: 'local-folder', id: 'PROJ-900', displayName: 'Recovery', shortCode: 'REC',
@@ -233,6 +234,7 @@ async function mockStudio(page: Page, referenceFixtures = false) {
       metric: { name: metric, fromMs: metric === 'tokens' ? 1795653600000 : null, untilMs: null },
     });
   });
+  await installStreamedTurnBridge(page);
 }
 
 const graphRoute = '/#/projects/PROJ-900/graph';

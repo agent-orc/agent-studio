@@ -137,7 +137,7 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
 
     for (const text of ['Why is status.md relevant?', 'What does it say now?']) {
       await c.onSubmit({ text, attachments: [] } as never);
-      const send = http.expectOne(route);
+      const send = http.expectOne(`${route}/turns`);
       expect(send.request.method).toBe('POST');
       expect(send.request.body.navigationContext).toMatchObject({
         currentPage: 'task-detail',
@@ -161,7 +161,15 @@ describe('OrchestratorSideSheetComponent · navigation context + pin', () => {
       });
       expect(send.request.body.contextEnvelope.capturedAt)
         .toBe(send.request.body.navigationContext.viewportTimestamp);
-      send.flush({ project: 'Quality Studio', reply: { id: 'reply', role: 'orchestrator', text: 'ok' } });
+      send.flush({ contextKey: 'task:Quality Studio/QS-54', turnId: `turn-${text.length}`, status: 'running' });
+      http.expectOne(request => request.url === `${route}/turns/turn-${text.length}/events`).flush({
+        contextKey: 'task:Quality Studio/QS-54', turnId: `turn-${text.length}`, status: 'completed', lastSeq: 1,
+        droppedEvents: 0,
+        events: [{
+          type: 'turn.finished', contextKey: 'task:Quality Studio/QS-54', turnId: `turn-${text.length}`, seq: 1,
+          at: '2026-12-14T08:00:01Z', label: 'Answer ready', status: 'completed', replyTurnId: 'reply',
+        }],
+      });
 
       const read = http.expectOne(route);
       expect(read.request.method).toBe('GET');

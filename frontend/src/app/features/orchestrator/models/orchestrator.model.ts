@@ -209,6 +209,47 @@ export interface OrchestratorChatTurn {
   attachments?: OrchestratorChatAttachment[] | null;
 }
 
+/** Status of a streamed chat turn (CH-1, `OrchestratorChatTurnStatus`). */
+export type OrchestratorChatTurnStatus = 'running' | 'completed' | 'stopped' | 'failed';
+
+/** `202` answer of `POST /api/runner/{contextKey}/orchestrator-chat/turns`. */
+export interface OrchestratorChatTurnAccepted {
+  contextKey: string;
+  turnId: string;
+  status: OrchestratorChatTurnStatus;
+}
+
+/**
+ * One streamed chat turn event (CH-1, `OrchestratorChatTurnEvent`). It reaches
+ * the browser as the hub's `orchestratorChatTurnEvent` and through the replay
+ * route; `seq` starts at 1 and grows by one per event of the turn.
+ */
+export interface OrchestratorChatTurnStreamEvent {
+  type: 'step.started' | 'step.completed' | 'text.delta' | 'text.completed'
+    | 'turn.finished' | 'turn.stopped' | 'turn.failed';
+  contextKey: string;
+  turnId: string;
+  seq: number;
+  at: string;
+  label: string;
+  stepId?: string | null;
+  kind?: string | null;
+  status?: string | null;
+  text?: string | null;
+  replyTurnId?: string | null;
+  error?: string | null;
+}
+
+/** Answer of `GET .../orchestrator-chat/turns/{turnId}/events?after={seq}`. */
+export interface OrchestratorChatTurnEventPage {
+  contextKey: string;
+  turnId: string;
+  status: OrchestratorChatTurnStatus;
+  lastSeq: number;
+  droppedEvents: number;
+  events: OrchestratorChatTurnStreamEvent[];
+}
+
 export interface StudioChatTurnMetadata {
   model?: string | null;
   effort?: string | null;
