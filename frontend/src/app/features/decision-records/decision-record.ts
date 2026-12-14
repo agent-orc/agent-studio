@@ -34,6 +34,8 @@ interface DecisionStep {
   teamHireApproval?: TeamHireApproval;
   /** AGT-4977: the consequences shown before a watched change was saved. */
   consequencesShown?: ChangePreview | null;
+  /** AGT-4976: the changed object and its versions on a change step. */
+  change?: DecisionChange | null;
   sensitivity?: string | null;
   /** AGT-4982: one step of a team decision flow. */
   teamDecision?: TeamDecisionStep | null;
@@ -415,6 +417,71 @@ export function changeEffectTone(effect: Pick<ChangeEffectSummary, 'state' | 'ou
     default: return effect.state === 'still-measuring' ? 'warning' : 'info';
   }
 }
+
+/** AGT-4979: one sampled run a comparison would replay, with the estimate of its three calls. */
+export interface ComparisonCandidate {
+  run: string;
+  kind: 'team-member' | 'engine';
+  atUtc: string;
+  cli: string | null;
+  model: string;
+  thinkingLevel: string | null;
+  estimatedUsd: number;
+  priced: boolean;
+}
+
+/** AGT-4979: what a comparison run would replay and cost, or why none is possible. */
+export interface ComparisonPlan {
+  decisionId: string;
+  objectKind: string;
+  objectId: string;
+  beforeVersion: string | null;
+  afterVersion: string | null;
+  available: boolean;
+  reason: string | null;
+  limit: number;
+  maxLimit: number;
+  cases: ComparisonCandidate[];
+  estimatedUsd: number;
+  priced: boolean;
+}
+
+type ComparisonVerdict = 'better' | 'worse' | 'same';
+
+export interface ComparisonSide { score: number | null; verdict: ComparisonVerdict | null; note: string | null; costUsd: number }
+
+interface ComparisonCase {
+  run: string;
+  kind: ComparisonCandidate['kind'];
+  atUtc: string;
+  model: string;
+  thinkingLevel: string | null;
+  scoring: 'judge';
+  old: ComparisonSide;
+  new: ComparisonSide;
+  costUsd: number;
+  error?: string | null;
+}
+
+/** AGT-4979: a comparison run of the old and the new version, kept on the change record. */
+export interface ChangeComparison {
+  decisionId: string;
+  objectKind: string;
+  objectId: string;
+  beforeVersion: string;
+  afterVersion: string;
+  state: 'running' | 'completed' | 'failed' | 'interrupted';
+  summary: 'new-better' | 'new-worse' | 'same' | null;
+  limit: number;
+  startedBy: string;
+  startedAtUtc: string;
+  finishedAtUtc: string | null;
+  estimatedUsd: number;
+  actualUsd: number;
+  cases: ComparisonCase[];
+}
+
+export interface ChangeComparisonView { plan: ComparisonPlan; result: ChangeComparison | null }
 
 export interface VersionHistoryEntry {
   version: string | null;

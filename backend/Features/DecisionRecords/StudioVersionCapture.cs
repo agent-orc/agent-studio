@@ -268,11 +268,13 @@ public sealed class StudioVersionCapture(IServiceProvider services)
 
     /// <summary>
     /// What a team member run knows when it starts: its team, its own settings revision,
-    /// agent role, charter, owner preferences, goals, prompt, model and platform.
+    /// agent role, charter, owner preferences, goals, prompt and the templates rendered into it,
+    /// model and platform.
     /// </summary>
     internal IReadOnlyList<StudioDecisionVersion> TeamMemberRun(string workspace, TeamMemberActivationV1 activation,
         string? provider, string model, string? thinking, string instructions,
-        IReadOnlyList<TeamMemberGoalGround>? goals, IEnumerable<StudioDecisionSource> reads, DateTime at)
+        IReadOnlyList<TeamMemberGoalGround>? goals, IEnumerable<StudioDecisionSource> reads, DateTime at,
+        IReadOnlyList<string>? templates = null)
     {
         var instance = activation.InstanceId ?? activation.TeamMemberId;
         var role = activation.RoleId ?? activation.Descriptor.Id;
@@ -293,6 +295,9 @@ public sealed class StudioVersionCapture(IServiceProvider services)
                 Keep(StudioVersionKinds.Goal, goal.ProjectId + ":" + goal.Key, goalRevision, at, goal.Content);
             }
         entries.Add(AssembledPrompt(TeamMemberPrompt + ":" + instance, instructions, at));
+        // Runtime prompt templates rendered into the instructions, so a change of one finds this run (AGT-4979).
+        foreach (var template in templates ?? [])
+            if (Prompt(template, at) is { } prompt) entries.Add(prompt);
         entries.Add(StudioVersionIdentity.Model(provider, model, thinking));
         if (Platform() is { } platform) entries.Add(platform);
         entries.AddRange(reads.Select(StudioVersionIdentity.FromSource).OfType<StudioDecisionVersion>());
