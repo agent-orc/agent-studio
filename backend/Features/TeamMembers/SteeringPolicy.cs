@@ -53,8 +53,9 @@ internal static partial class SteeringPolicy
     internal const string Create = "steering.card.create";
     internal const string Steer = "steering.card.steer";
 
-    internal static readonly (SteeringRole Value, string Digest) Role = Load<SteeringRole>("role");
-    internal static readonly (SteeringGrants Value, string Digest) Grants = Load<SteeringGrants>("grants");
+    internal static readonly (SteeringRole Value, string Digest) Role = Load("role", ReadRole);
+    internal static readonly (SteeringGrants Value, string Digest) Grants = Load("grants", bytes => JsonSerializer.Deserialize<SteeringGrants>(bytes,
+        new JsonSerializerOptions(JsonSerializerDefaults.Web))!);
 
     internal static IReadOnlyList<string> Operations { get; } =
         Grants.Value.Grants.Where(grant => grant.Tier == "T1").Select(grant => grant.Operation).ToArray();
@@ -93,19 +94,26 @@ internal static partial class SteeringPolicy
     [GeneratedRegex(@"\A\.agent-studio/build/[a-zA-Z0-9][a-zA-Z0-9_-]*\.sh\z", RegexOptions.CultureInvariant)]
     private static partial Regex BuildScriptPath();
 
-    private static (T, string) Load<T>(string kind)
+    private static SteeringRole ReadRole(byte[] bytes)
+    {
+        using var document = JsonDocument.Parse(bytes);
+        return AgentRoleDescriptorJson.Read<SteeringRole>(document.RootElement);
+    }
+
+    private static (T, string) Load<T>(string kind, Func<byte[], T> read)
     {
         using var stream = typeof(SteeringPolicy).Assembly
             .GetManifestResourceStream($"Policies.team-members.steering.{kind}.v1.json")!;
         using var buffer = new MemoryStream();
         stream.CopyTo(buffer);
         var bytes = buffer.ToArray();
-        return (JsonSerializer.Deserialize<T>(bytes, new JsonSerializerOptions(JsonSerializerDefaults.Web))!, Hash(bytes));
+        return (read(bytes), Hash(bytes));
     }
 
     private static string Hash(byte[] bytes) => "sha256:" + Convert.ToHexStringLower(SHA256.HashData(bytes));
 
-    internal sealed record SteeringRole(string Revision, string Area, IReadOnlyList<string> Evidence);
+    internal sealed record SteeringRole(int SchemaVersion, string Id, string Revision, string Area, IReadOnlyList<string> Evidence)
+        : AgentRoleDescriptorV1(SchemaVersion, Id);
     internal sealed record SteeringGrants(string Revision, IReadOnlyList<SteeringGrant> Grants);
     internal sealed record SteeringGrant(string Operation, string Tier);
 }
