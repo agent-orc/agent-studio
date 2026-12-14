@@ -24,6 +24,8 @@ internal static class GitRegistration
         // AGT-3337: removes ref locks a killed fetch left behind, before a fetch and after a timeout.
         registrations.AddSingleton<GitRefLockJanitor>();
         registrations.AddSingleton<GitService>();
+        // AGT-4853 slice git-read: the read-only repository queries behind the facade.
+        registrations.AddSingleton(sp => sp.GetRequiredService<GitService>().Reader);
         registrations.AddSingleton<GitMaintenanceService>();
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(955, () => registrations.AddHostedService(sp => sp.GetRequiredService<GitMaintenanceService>()));

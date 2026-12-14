@@ -19,7 +19,7 @@ import type {
   StepCostBasis,
   StepKind,
 } from '../../../../../task-pipeline/models/task-pipeline.model';
-import { formatTokenCostUsd } from '../../../../../tokens/token-cost-tooltip.util';
+import { formatTokenCostUsd } from '../../../../../../domain/tokens/token-cost-tooltip.util';
 
 /** How a transition's cost reads: a priced amount, a measured zero, an unpriced model, or a gap. */
 export type DecisionCostTone = 'priced' | 'zero' | 'unpriced' | 'unmeasured';

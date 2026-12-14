@@ -153,8 +153,8 @@ test.describe('Board search (header icon)', () => {
       const card = page.locator('app-job-card', { hasText: unique }).first();
       await expect(card).toBeVisible({ timeout: 15_000 });
       await card.click();
-      // Detail screen mounts a back-to-board control, signaling "in detail".
-      await expect(page.getByTestId('back-to-board').first()).toBeVisible();
+      // The task view replaces the board, signaling "in detail".
+      await expect(page.getByTestId('studio-task')).toBeVisible();
       await expect(page.getByTestId('board-search-icon')).toHaveCount(0);
       await expect(page.getByTestId('board-search-input')).toHaveCount(0);
       await expect(page.getByTestId('board-search-chip')).toHaveCount(0);

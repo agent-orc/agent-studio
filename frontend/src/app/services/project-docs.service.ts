@@ -31,6 +31,7 @@ import {
   WikiTree,
   WorkbenchCatalogue,
   WorkbenchDocument,
+  WorkbenchPreviewList,
   DossierCardList,
   WorkbenchTaskReferences,
   WorkbenchOverview,
@@ -227,6 +228,18 @@ export class ProjectDocsService {
     return this.http.get<WorkbenchDocument>(
       `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/workbenches/${encodeURIComponent(id)}`,
     );
+  }
+
+  /** The HTML files below the Dossier folder, for the Concept tab previews (AGT-5027). */
+  getWorkbenchPreviews(projectName: string, id: string) {
+    return this.http.get<WorkbenchPreviewList>(
+      `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/workbenches/${encodeURIComponent(id)}/previews`,
+    );
+  }
+
+  /** The source of one file served by the sandboxed preview route, as text. */
+  getWorkbenchPreviewSource(url: string) {
+    return this.http.get(url, { responseType: 'text' });
   }
 
   recordWorkbenchReview(projectName: string, id: string, review: RecordWorkbenchReviewRequest) {

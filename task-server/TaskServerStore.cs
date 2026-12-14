@@ -454,7 +454,7 @@ public sealed partial class TaskServerStore
                 version,
                 _serverId,
                 ["studio", "runner", "review-runner", TaskServerProtocol.EngineClientKind, "management"],
-                ["coding-plane", "review-plane", "orchestration-plane", "host-orchestrator", "management-plane", "credential-observation-v2", "credential-health-v2", "credential-registry-github-v1", HostPlacementProtocol.Capability],
+                ["coding-plane", "review-plane", "orchestration-plane", "host-orchestrator", "management-plane", "credential-observation-v2", "credential-health-v2", "credential-registry-github-v1", HostPlacementProtocol.Capability, LiveProbeAdmissionProtocol.Capability],
                 [TaskServerHubProtocol.StudioRange()]),
             _startedAt,
             _outboxBacklog,
@@ -811,7 +811,7 @@ public sealed partial class TaskServerStore
                    (SELECT json_extract(payload_json, '$.text') FROM events
                     WHERE run_id = r.id AND kind = $statusKind AND json_valid(payload_json)
                     ORDER BY cursor DESC LIMIT 1),
-                   r.result_sha, r.repository_id
+                   r.result_sha, r.repository_id, r.execution_choice_json
               FROM runs r WHERE r.task_id = $task ORDER BY r.created_at, r.id;
             """, ("$task", taskId), ("$statusKind", StatusCommandRunSummary.EventKind));
         await using var reader = await runCommand.ExecuteReaderAsync(ct);
@@ -821,6 +821,7 @@ public sealed partial class TaskServerStore
             {
                 ResultSha = reader.IsDBNull(11) ? null : reader.GetString(11),
                 RepositoryId = reader.IsDBNull(12) ? null : reader.GetString(12),
+                Execution = ReadExecutionChoice(reader, 13),
             };
             var outcomePayload = reader.IsDBNull(9) ? null : reader.GetString(9);
             var decision = string.IsNullOrWhiteSpace(outcomePayload) ? null
@@ -4391,6 +4392,18 @@ public sealed partial class TaskServerStore
                 canary_started_at TEXT,
                 canary_until TEXT
             );
+            CREATE TABLE IF NOT EXISTS live_probe_admissions(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                meter_label TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                runner_id TEXT NOT NULL,
+                instance_id TEXT NOT NULL,
+                admitted_at TEXT NOT NULL,
+                active_until TEXT NOT NULL,
+                cost_micro_usd INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS ix_live_probe_admissions_admitted
+                ON live_probe_admissions(meter_label, admitted_at);
             CREATE TABLE IF NOT EXISTS provider_health_items(
                 cohort_key TEXT NOT NULL,
                 credential_generation TEXT NOT NULL,
@@ -5111,6 +5124,7 @@ public sealed partial class TaskServerStore
         await ApplyStudioP2MigrationAsync(connection, ct);
         await EnsureColumnAsync(connection, "review_attempts", "required_capabilities_json", "TEXT NOT NULL DEFAULT '[]'", ct);
         await EnsureColumnAsync(connection, "review_attempts", "canary_capabilities_json", "TEXT NOT NULL DEFAULT '[]'", ct);
+        await ApplyAttemptExecutionChoiceMigrationAsync(connection, ct);
         await EnsureColumnAsync(connection, "tasks", "rank", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnAsync(connection, "studio_sessions", "expires_at", "TEXT", ct);
         await EnsureColumnAsync(connection, "studio_sessions", "absolute_expires_at", "TEXT", ct);

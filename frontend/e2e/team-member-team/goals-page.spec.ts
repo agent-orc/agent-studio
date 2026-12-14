@@ -6,6 +6,9 @@ import { setTheme } from '../helpers/theme';
 // Goals in the Team view, including Owner review of team member drafts.
 const resultDir = process.env.JOB_RESULTS_DIR ?? 'test-results/team-member-team';
 const stamp = '2026-12-01T09:00:00Z';
+// AGT-4983: goal files live in the Studio data repository; a revision is the file's last data commit.
+const dataGoals = 'workspaces/ws-goals/projects/PROJ-002/goals';
+const fileVersion = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const project = { sourceType: 'local-folder', id: 'PROJ-002', displayName: 'Demo Project', shortCode: 'AGT',
   workspaceId: 'ws-goals', color: null, cliDefault: null, modelDefault: null, sortOrder: 0,
   storageLocation: '/tmp/demo-project', repositoryPath: null, rootPath: null, repositoryUrl: null,
@@ -25,7 +28,7 @@ const guardrails = [
 ] as const;
 const base = { measure: null, targetDate: null, health: null, heldAs: null, check: null, threshold: null, consequence: null,
   reviewDate: null, rank: null, hardLimit: false, continuesOutcome: null, history: [seeded], lastStateChange: seeded,
-  documents: [], revision: 'r1' };
+  documents: [], revision: fileVersion };
 const items = [
   ...guardrails.map(([title, owner, contributors, hardLimit], index) => ({ ...base, key: `AGT-G${index + 1}`, type: 'guardrail',
     title, state: 'defined', owner, contributors, rank: index + 1, hardLimit,
@@ -33,10 +36,10 @@ const items = [
     threshold: { value: 'To be agreed with the Owner', status: 'proposed' },
     ...(index === 0 ? { stale: true, lastReport: { atUtc: stamp, state: 'healthy', trend: 'steady' } } : {}),
     consequence: 'Work that breaks it stops until it holds again.', reviewDate: '2027-03-01',
-    path: `docs/goals/AGT-G${index + 1}.json` })),
+    path: `${dataGoals}/AGT-G${index + 1}.json` })),
   { ...base, key: 'AGT-G9', type: 'outcome', title: 'Goals are visible in the Studio', state: 'active', health: 'on-track',
     owner: 'product-manager', contributors: ['design-lead'], measure: 'Every project shows its Guardrails and Outcomes on one page.',
-    targetDate: '2027-01-31', path: 'docs/goals/AGT-G9.json',
+    targetDate: '2027-01-31', path: `${dataGoals}/AGT-G9.json`,
     history: [seeded, { at: '2026-12-05T14:30:00Z', actor: 'Operator', reason: 'The Goals page work started.', from: 'proposed', to: 'active' }],
     lastStateChange: { at: '2026-12-05T14:30:00Z', actor: 'Operator', reason: 'The Goals page work started.', from: 'proposed', to: 'active' },
     documents: [{ id: 'goal-objects', key: 'AGT-W12', title: 'Goal objects', status: 'active', entryPath: 'docs/workbenches/goal-objects/index.html' }] },
@@ -46,7 +49,7 @@ const goalList = { projectName: project.displayName, folder: 'docs/goals', count
 const proposed = { at: stamp, actor: '@quality-agt', reason: 'Proposed for Owner review.', from: null, to: 'draft' };
 const draft = { ...base, history: [proposed], lastStateChange: proposed, key: 'AGT-G10', type: 'guardrail', title: 'Keep review churn low', state: 'draft',
   owner: '@quality-agt', ownerName: 'Quality · AGT', contributors: [], measure: 'Review rounds per card',
-  threshold: { value: 'At most two', status: 'proposed' }, path: 'docs/goals/AGT-G10.json' };
+  threshold: { value: 'At most two', status: 'proposed' }, path: `${dataGoals}/AGT-G10.json` };
 
 async function mockStudio(page: Page, goalRequests: string[], owner = false) {
   await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill({ json: {
@@ -189,7 +192,7 @@ for (const [device, viewport] of [
     await card.getByTestId('change-preview-confirm').click();
     const saved = await request;
     expect(saved.postDataJSON()).toEqual({
-      outcome: 'rejected', reason: 'The delivery Guardrail already covers this.', expectedRevision: 'r1',
+      outcome: 'rejected', reason: 'The delivery Guardrail already covers this.', expectedRevision: fileVersion,
     });
     expect(saved.headers()['x-change-preview']).toBe('d'.repeat(32));
     await expect(card.getByTestId(`goal-state-${draft.key}`)).toHaveText('Rejected');

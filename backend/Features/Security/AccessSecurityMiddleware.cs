@@ -1100,8 +1100,14 @@ public sealed class AccessSecurityMiddleware
             return;
         }
         // A team member's T1 request runs under its standing grant (SM-4); an operator
-        // token or session at level free needs none (AGT-4747).
-        if (breakGlass is null && !levelGated && operation is { Tier: OperatorTier.T1 })
+        // token or session at level free needs none (AGT-4747). AGT-5016: neither does
+        // a team member's plain archive at level free; the move handler applies the
+        // archive reason and delivery rules of OperatorArchivePolicy.
+        if (breakGlass is null && !levelGated && operation is { Id: OperatorOperationIds.CardArchive }
+            && AgentStudio.Tasks.OperatorArchivePolicy.AdmitsTeamMemberArchive(account, operation.Id,
+                _store.OperatorConfirmationLevel(operation.Id)))
+            context.Items[OperatorPolicyItem] = OperatorPolicyDecision.AdmitFree(operation);
+        else if (breakGlass is null && !levelGated && operation is { Tier: OperatorTier.T1 })
         {
             var granted = _store.AdmitOperatorGrant(account.AccountId, operation,
                 OperatorRequestClassifier.GrantTarget(operation, target, key => key == "project"
@@ -1518,6 +1524,7 @@ public sealed class AccessSecurityMiddleware
             if (HttpMethods.IsPost(method) && path.EndsWith("/capability-failures", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
             if (HttpMethods.IsPost(method) && path.EndsWith("/cli-update/result", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
             if (HttpMethods.IsPost(method) && path.Contains("/provider-canary/", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
+            if (HttpMethods.IsPost(method) && path.Contains("/live-probe/", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
             if (HttpMethods.IsPost(method) && path.EndsWith("/quota/claim", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
             if (HttpMethods.IsPut(method) && path.EndsWith("/quota/report", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
             if (HttpMethods.IsGet(method) && (path.EndsWith("/cli-update", StringComparison.OrdinalIgnoreCase)

@@ -403,3 +403,10 @@ describe('hidden-provider alarms', () => {
     expect(view.ariaLabel).not.toMatch(/Warning|Limited|attention/);
   });
 });
+
+describe('partial snapshots', () => {
+  it('observes nothing for a projection without a CLI list instead of throwing', () => {
+    const partial = { workspaceId: 'ws-1', cost: null } as unknown as Parameters<typeof observeSnapshot>[0];
+    expect(observeSnapshot(partial, Date.UTC(2026, 11, 14))).toEqual([]);
+  });
+});

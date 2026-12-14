@@ -192,7 +192,9 @@ public sealed record GateAttempt(
     DateTime? ReportedAt,
     DateTime? CleanedAt,
     long Fence,
-    DateTime? Deadline);
+    DateTime? Deadline,
+    // AGT-5038: executor and capability choice recorded before launch; absent on older attempts.
+    AttemptExecutionRecord? Execution = null);
 
 public sealed record GateLease(
     string LeaseId,

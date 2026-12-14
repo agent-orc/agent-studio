@@ -75,7 +75,9 @@ internal static class CodexExecutionModelCatalogue
             Models = models.Values.Select(model =>
             {
                 var available = advertised.Contains(model.Id) && !model.Deprecated;
+                // GPT-6.3 Astra is newer than the routed GPT-6.2 pair, not superseded by it.
                 var superseded = !CodexRoutingPolicy.IsGpt62(model.Id)
+                    && !string.Equals(model.Id, CodexCliRelease.Gpt63Astra, StringComparison.OrdinalIgnoreCase)
                     && (ModelMetadataRegistry.Find(model.Id) is not null || model.Id == ModelIds.Gpt56Sol);
                 return model with
                 {

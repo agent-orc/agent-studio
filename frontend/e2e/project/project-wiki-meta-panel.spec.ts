@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT_NAME = 'Wiki Meta Panel Fixture';
 const PROJECT_ID = 'PROJ-002';
@@ -34,6 +35,7 @@ async function mockWiki(page: Page, projectName: string, options: WikiMockOption
   let pendingPageUpdate = false;
   // Broad fallback first. Later feature routes have priority in Playwright.
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/board**', route => json(route, {
     backlog: [],
     preparation: [],
@@ -241,7 +243,6 @@ function evidencePath(testInfo: { outputPath(fileName: string): string }, fileNa
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '1');
     localStorage.setItem('atp.studio.openProjectChatOnEntry.v1', '0');
     localStorage.removeItem('atp.studio.tabs.v1');
   });

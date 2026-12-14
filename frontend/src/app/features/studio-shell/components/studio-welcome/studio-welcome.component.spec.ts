@@ -23,7 +23,7 @@ describe('StudioWelcomeComponent', () => {
     fixture.componentInstance.chatOpened.subscribe(chatOpened);
     fixture.detectChanges();
 
-    expect(fixture.nativeElement.textContent).toContain('No tabs open.');
+    expect(fixture.nativeElement.textContent).toContain('No view open.');
     expect(fixture.nativeElement.textContent).toContain('Project boards');
     expect(fixture.nativeElement.querySelector('[data-testid="studio-welcome-chat-hint"]')?.textContent)
       .toContain('Open project chat');

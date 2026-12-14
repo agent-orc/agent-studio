@@ -76,8 +76,12 @@ catalog, archives and receipt directory.
 The networked monolith deploy provisions this directory as
 `<STUDIO_DATA_DIR>/runtime-compatibility`. The API mounts it read-only at
 `/run/runtime-compatibility`. Before admission reopens, the deploy writes one record
-and archive for each Studio, gate and runner release it installed. It keeps the records
-of the previous deploy and prunes older deploy generations. The server switch records the
+and archive for each Studio, gate and runner release it installed. Retention follows the
+reader cohort of the operator catalog diagnostics read below (AGT-5032): the deploy keeps
+the generations of the candidate, of the exact rollback release and of every observed
+reader, and prunes the others only after that check. An unknown or unresolved reader, a
+missing rollback generation or an unresolved archive holds pruning. An unavailable cohort
+or an unresolved candidate reader keeps admission closed. The server switch records the
 SSH gate release together with the gate worker path it describes. The
 [networked deploy runbook](../../operations/setup/networked-deploy.md#runtime-compatibility-catalog)
 lists the record values, retention and the steps to rebuild the catalog by hand. At startup
@@ -192,7 +196,9 @@ legacy wire payload.
 
 The [prompt enrichment step](../domains/pipeline.md#mandatory-prompt-rules)
 loads platform defaults from the installed backend assembly and project blocks
-from the configured project repository. The backend validates every required
+from the installation's [Studio data repository](studio-data-repository.md#goals-and-rules-for-agents).
+Until a project's migration commit exists, it also reads the legacy blocks in
+`.agent-studio/prompt-rules/` of the configured project repository. The backend validates every required
 default before accepting work. A project rule read or validation failure is
 scoped to that file and appears as a typed warning in the enrichment report.
 The project file `card-writing-guide.md` is an addition to the platform

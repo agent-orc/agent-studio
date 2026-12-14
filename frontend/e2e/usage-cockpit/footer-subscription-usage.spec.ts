@@ -164,10 +164,10 @@ test('one footer entry per subscription, honest age, host problem, account and r
   await expect(footer.getByTestId('footer-host-problem-claude')).toHaveCount(0);
   await expect(page.getByTestId('cockpit-header-usage-row')).toHaveCount(0);
   await expect(page.getByTestId('studio-titlebar').locator('[data-usage-trigger]')).toHaveCount(0);
-  await expect(page.getByTestId('studio-titlebar-settings')).toBeVisible();
+  await expect(page.getByTestId('studio-nav-settings')).toBeVisible();
   await expect(page.getByTestId('studio-titlebar-defaults')).toBeVisible();
   await expect(page.getByTestId('studio-titlebar-account')).toContainText('Owner');
-  await expect(page.getByTestId('studio-ab-settings')).toHaveCount(0);
+  await expect(page.getByTestId('studio-activity-bar')).toHaveCount(0);
   await page.getByTestId('studio-titlebar-account').click();
   await expect(page.getByTestId('studio-account-menu-item-sign-out')).toBeVisible();
   await page.keyboard.press('Escape');
@@ -264,7 +264,7 @@ test('one footer entry per subscription, honest age, host problem, account and r
   }
   await page.setViewportSize({ width: 320, height: 900 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(2);
-  for (const id of ['cockpit-header-more', 'studio-titlebar-defaults', 'studio-titlebar-settings', 'studio-titlebar-account']) {
+  for (const id of ['studio-nav-menu', 'studio-titlebar-defaults', 'studio-titlebar-account']) {
     const target = await page.getByTestId(id).boundingBox();
     expect(target && target.x >= 0 && target.x + target.width <= 320).toBe(true);
   }
@@ -303,33 +303,11 @@ test('local profile shows Settings without an account control', async ({ page })
   } }));
   await page.goto('/');
   await dismissDevErrorDialog(page);
-  await expect(page.getByTestId('studio-titlebar-settings')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('studio-nav-settings')).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId('studio-titlebar-defaults')).toBeVisible();
   await expect(page.getByTestId('studio-titlebar-account')).toHaveCount(0);
   await expect(page.getByTestId('status-bar').getByText('Settings', { exact: true })).toHaveCount(0);
 });
-
-test('legacy shell keeps usage in the footer and account actions in the header', async ({ page }) => {
-  test.setTimeout(90_000);
-  await page.addInitScript(() => localStorage.setItem('atp.flag.vsCodeLayout', '0'));
-  await page.route('**/api/v1/studio/auth/status', route => route.fulfill({ json: {
-    profile: 'networked', bootstrapRequired: false, authenticated: true,
-    user: { id: 'owner', username: 'owner', displayName: 'Owner', role: 'owner', projects: [], disabled: false, mustChangePassword: false },
-  } }));
-  await page.route('**/api/v1/management/remote-hosts', route => route.fulfill({ json: hosts(false) }));
-  await page.route('**/api/v1/management/links', route => route.fulfill({ json: [] }));
-  await page.route('**/api/usage/cockpit**', route => route.fulfill({ json: cockpit() }));
-  await page.goto('/');
-  await dismissDevErrorDialog(page);
-  await expect(page.getByTestId('studio-titlebar-settings')).toBeVisible();
-  await expect(page.getByTestId('studio-titlebar-account')).toContainText('Owner');
-  await expect(page.getByTestId('footer-usage-claude')).toContainText('WK 7%', { timeout: 60_000 });
-  await expect(page.locator('header [data-usage-trigger]')).toHaveCount(0);
-  await page.getByTestId('footer-usage-cost').click();
-  await expect(page.getByTestId('usage-detail-surface')).toBeVisible();
-  await page.getByTestId('usage-detail-close').click();
-});
-
 
 test('all-model and model weekly allowances keep distinct names and resets at narrow widths', async ({ page }) => {
   mkdirSync(shots, { recursive: true });

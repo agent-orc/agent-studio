@@ -396,6 +396,7 @@ builder.Services.AddModelRouting();
 builder.Services.AddOperator(builder.Configuration, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddOrchestrator(publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddTeamMembers(publicDemoExecutionProfile, registrationOrder);
+builder.Services.AddTeamEvaluation(publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddPipeline(registrationOrder);
 builder.Services.AddProjectChat(registrationOrder);
 builder.Services.AddProjectGraph();

@@ -1,0 +1,155 @@
+@use '../team-editor-controls' as controls;
+
+:host {
+  display: block;
+  container-type: inline-size;
+}
+
+.evaluation {
+  @include controls.action-buttons;
+  @include controls.fields;
+  @include controls.touch-targets;
+  padding: var(--studio-spacing-5);
+  color: var(--studio-text-primary);
+}
+
+.evaluation-header {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  padding-block-end: var(--studio-spacing-4);
+  border-block-end: 1px solid var(--studio-border);
+  margin-block-end: var(--studio-spacing-5);
+}
+
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  color: var(--studio-text-secondary);
+}
+
+h1, h2, p, ul { margin: 0; }
+h1 { font-size: var(--studio-font-size-2xl); }
+h2 { font-size: var(--studio-font-size-lg); }
+ul { list-style: none; padding: 0; }
+
+.lede, .muted, .unit, .empty { color: var(--studio-text-secondary); }
+.request-error { color: var(--studio-error); margin-block: var(--studio-spacing-3); }
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--studio-spacing-4);
+  padding: var(--studio-spacing-4);
+  margin-block-end: var(--studio-spacing-5);
+  background: var(--studio-surface);
+
+  div { display: grid; align-content: start; justify-items: start; gap: var(--studio-spacing-1); min-width: 0; }
+  strong { font-size: var(--studio-font-size-lg); font-variant-numeric: tabular-nums; }
+  .muted { font-size: var(--studio-font-size-sm); }
+}
+
+.evaluation-body {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-areas: 'comparison assessment' 'weekly assessment' 'projects projects';
+  gap: var(--studio-spacing-5) var(--studio-spacing-6);
+  align-items: start;
+}
+
+.comparison { grid-area: comparison; }
+.assessment { grid-area: assessment; }
+.weekly { grid-area: weekly; }
+.projects { grid-area: projects; }
+
+.comparison, .weekly, .projects {
+  display: grid;
+  gap: var(--studio-spacing-3);
+  min-width: 0;
+}
+
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--studio-spacing-3);
+}
+
+.pickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-3);
+}
+
+.tally { color: var(--studio-text-secondary); }
+
+.figures {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+
+  th, td {
+    padding: var(--studio-spacing-2) var(--studio-spacing-3);
+    border-block-end: 1px solid var(--studio-border);
+    text-align: start;
+    vertical-align: baseline;
+  }
+
+  thead th {
+    color: var(--studio-text-secondary);
+    font-size: var(--studio-font-size-sm);
+    font-weight: 600;
+  }
+
+  tbody th { font-weight: 400; overflow-wrap: anywhere; }
+  .number { text-align: end; white-space: nowrap; }
+  .code { font-weight: 600; margin-inline-end: var(--studio-spacing-1); }
+  .unit { display: block; font-size: var(--studio-font-size-sm); }
+  .basis th, .basis td { font-weight: 600; }
+  .self { background: var(--studio-bg-selected); }
+  .link { padding: 0; text-decoration: underline; color: var(--studio-text-primary); }
+}
+
+.assessment {
+  display: grid;
+  gap: var(--studio-spacing-3);
+  padding: var(--studio-spacing-4);
+  background: var(--studio-surface);
+  overflow-wrap: anywhere;
+}
+
+.assessment-status {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+}
+
+.assessment-figures li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--studio-spacing-3);
+  padding-block: var(--studio-spacing-2);
+  border-block-end: 1px solid var(--studio-border);
+
+  .number { font-variant-numeric: tabular-nums; white-space: nowrap; }
+}
+
+.recommendation {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  padding-block-start: var(--studio-spacing-2);
+}
+
+@container (width < 760px) {
+  .evaluation { padding: var(--studio-spacing-3); }
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .evaluation-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'comparison' 'assessment' 'weekly' 'projects';
+    gap: var(--studio-spacing-4);
+  }
+  .projects { overflow-x: auto; }
+  .projects .figures { min-inline-size: 34rem; }
+  .projects tbody th { overflow-wrap: normal; }
+}

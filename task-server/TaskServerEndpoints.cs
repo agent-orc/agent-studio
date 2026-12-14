@@ -505,6 +505,16 @@ public static class TaskServerEndpoints
                 return Results.Forbid();
             return await InvokeAsync(() => store.ReserveProviderCanaryAsync(runnerId, instanceId, provider, ct));
         });
+        runners.MapPost("/{runnerId}/live-probe/{provider}", async (
+            HttpContext context, string runnerId, string provider, string instanceId,
+            TaskServerStore store, CancellationToken ct) =>
+        {
+            var principal = context.TaskServerPrincipal();
+            if (principal is not { Kind: TaskServerPrincipalKinds.Runner, RunnerId: { } boundRunner }
+                || !string.Equals(boundRunner, runnerId, StringComparison.Ordinal))
+                return Results.Forbid();
+            return await InvokeAsync(() => store.AdmitLiveProbeAsync(runnerId, instanceId, provider, ct));
+        });
         runners.MapGet("/{runnerId}/provider-comparison", async (
             HttpContext context, string runnerId, string provider, string? generation,
             string requestShape, string effectiveSource, string failureSignature,
@@ -681,6 +691,12 @@ public static class TaskServerEndpoints
                 return new { recorded = true };
             });
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
+        // AGT-5038: executor and capability choice, recorded before launch.
+        runs.MapPost("/{runId}/execution-choice", async (
+            HttpContext context, string runId, AttemptExecutionChoiceRequest request,
+            TaskServerStore store, CancellationToken ct)
+            => await RecordExecutionChoiceAsync(context, AttemptExecutionRoles.Coding, runId, request, store, ct))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
         runs.MapPost("/{runId}/reconcile", async (
             HttpContext context,
             string runId,
@@ -923,6 +939,12 @@ public static class TaskServerEndpoints
                 : GateRunnerPrincipalPolicy.Denied())
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue)
             .RequireTaskServerScope(TaskServerScopes.ReviewsWrite);
+        gates.MapPost("/attempts/{attemptId}/execution-choice", async (
+            HttpContext context, string attemptId, AttemptExecutionChoiceRequest request,
+            TaskServerStore store, CancellationToken ct)
+            => await RecordExecutionChoiceAsync(context, AttemptExecutionRoles.Verification, attemptId, request, store, ct))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start)
+            .RequireTaskServerScope(TaskServerScopes.ReviewsWrite);
         gates.MapPost("/attempts/{attemptId}/phase", async (
             HttpContext context, string attemptId, GatePhaseRequest request, TaskServerStore store, CancellationToken ct)
             => GateRunnerPrincipalPolicy.Matches(context.TaskServerPrincipal(), request.Authority.ExecutorId)
@@ -1058,6 +1080,11 @@ public static class TaskServerEndpoints
             HttpContext context, string attemptId, ReviewLeaseRenewRequest request, TaskServerStore store, CancellationToken ct)
             => await InvokeAsync(() => store.RenewReviewLeaseAsync(attemptId, request, Actor(context), ct)))
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
+        reviews.MapPost("/attempts/{attemptId}/execution-choice", async (
+            HttpContext context, string attemptId, AttemptExecutionChoiceRequest request,
+            TaskServerStore store, CancellationToken ct)
+            => await RecordExecutionChoiceAsync(context, AttemptExecutionRoles.Review, attemptId, request, store, ct))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
         reviews.MapPost("/attempts/{attemptId}/reclaim", async (
             HttpContext context,
             string attemptId,
@@ -1661,6 +1688,14 @@ public static class TaskServerEndpoints
             out var version)
             ? version
             : 0;
+
+    /// <summary>A Runner principal records the executor choice only for its own lease.</summary>
+    private static async Task<IResult> RecordExecutionChoiceAsync(HttpContext context, string role, string attemptId,
+        AttemptExecutionChoiceRequest request, TaskServerStore store, CancellationToken ct)
+        => GateRunnerPrincipalPolicy.Matches(context.TaskServerPrincipal(), request.ExecutorId)
+            ? await InvokeAsync(() => store.RecordAttemptExecutionChoiceAsync(role, attemptId, request, ct))
+            : Results.Json(new ApiError("runner-identity-mismatch",
+                "Executor choice identity differs from its principal."), statusCode: StatusCodes.Status403Forbidden);
 
     internal static async Task<IResult> InvokeAsync<T>(Func<Task<T>> action, int successStatus = StatusCodes.Status200OK)
     {

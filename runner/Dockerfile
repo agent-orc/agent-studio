@@ -15,7 +15,7 @@ RUN dotnet publish runner/AgentRunner.csproj -c Release -o /app /p:UseAppHost=fa
 FROM mcr.microsoft.com/dotnet/sdk:10.0@sha256:aff8e56307cc2389d1b07d60a2d9512402361d445be6e24630e1edf89ae50bcd
 ARG VERSION=0.0.0-dev
 ARG SHA=unknown
-ARG CODEX_CLI_VERSION=0.172.0
+ARG CODEX_CLI_VERSION=0.177.4
 ARG CLAUDE_CLI_VERSION=2.1.332
 LABEL org.opencontainers.image.title="agent-host" \
       org.opencontainers.image.version="$VERSION" \

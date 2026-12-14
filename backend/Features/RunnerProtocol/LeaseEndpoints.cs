@@ -525,9 +525,16 @@ public static partial class LeaseEndpoints
         // card runs. Studio queues an opaque request for the project's assigned
         // runner; the host claims, renews and completes it with a claim token.
         // No central process reaches into the runner over SSH.
+        // A local turn that waits for the per-context chat gate (CH-4) reports
+        // its queue position through the same status the waiting component reads.
         app.MapGet("/api/runner/project-chat/status",
-            (string projectName, string? contextKey, RemoteChatWorkBroker broker) =>
-                Results.Ok(broker.GetStatus(projectName, contextKey)));
+            (string projectName, string? contextKey, RemoteChatWorkBroker broker, OrchestratorChatTurnGate localTurns) =>
+            {
+                var local = localTurns.GetStatus(projectName, contextKey);
+                return Results.Ok(local is { State: "queued" }
+                    ? local
+                    : broker.GetStatus(projectName, contextKey) ?? local);
+            });
         app.MapGet("/api/runner/project-chat/usage",
             (RemoteChatWorkBroker broker) => Results.Ok(broker.GetUsage()));
         app.MapPost("/api/runner/project-chat/claim",
@@ -2113,7 +2120,14 @@ public static partial class LeaseEndpoints
                 return Results.NotFound(new RemoteRunCompletionResponse(
                     req.TaskKey, reportedOutcome, TaskStates.Progress, $"No task '{req.TaskKey}'."));
 
-            var outcome = reportedOutcome.Trim().ToLowerInvariant();
+            // AGT-5018: a delivered concept that asks for input completes as Done; the
+            // reported status and its question stay on the card for the concept review.
+            var reportedStatus = reportedOutcome.Trim().ToLowerInvariant();
+            var outcome = MonolithTransitionAdapter.TransitionDecisionPolicyConceptCompletionOutcome(
+                reportedStatus, TaskModes.IsConcept(task.Mode),
+                ReviewSubjectStore.IsValidResultSha(req.ResultSha)
+                && !string.IsNullOrWhiteSpace(req.AttemptChainId)
+                && string.Equals(req.AttemptChainId, req.LeaseId, StringComparison.Ordinal));
             var repositoryPreparationFailed = outcome == "environmentfailure"
                 && CodingPreparationFailure.IsPreparationFailure(req.Reason);
             var preparationHolds = new CodingPreparationHolds(timeline, clock);
@@ -2847,6 +2861,7 @@ public static partial class LeaseEndpoints
                     _ => $"TASK_{outcome.ToUpperInvariant()}",
                 },
             };
+            if (reportedStatus != outcome) details["reportedStatus"] = reportedStatus;
             if (tokenReceipt.StatusCommands is { } statusCommands)
             {
                 details["commandCalls"] = statusCommands.CommandCalls.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -2963,7 +2978,7 @@ public static partial class LeaseEndpoints
                 artifactCommits.TryCommitArtifactUpload(null, task.Id, task.FolderPath, [gateFile]);
             }
             NeedsInputStatus? needsInput = null;
-            if (outcome == "needsinput" && !string.IsNullOrWhiteSpace(req.NeedsInputMessage))
+            if (reportedStatus == "needsinput" && !string.IsNullOrWhiteSpace(req.NeedsInputMessage))
             {
                 var needsInputLogger = loggerFactory.CreateLogger("AgentStudio.Tasks.NeedsInput");
                 var uploadedNeedsInput = NeedsInputArtifact.TryRead(task.FolderPath, needsInputLogger);

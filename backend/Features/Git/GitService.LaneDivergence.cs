@@ -164,7 +164,7 @@ public partial class GitService
         return facts;
     }
 
-    private static string? NetChangeSource(string repoRoot, string commit)
+    private string? NetChangeSource(string repoRoot, string commit)
     {
         var (message, _, code) = RunGitArgs(repoRoot, "show", "-s", "--format=%B", commit);
         if (code != 0) return null;
@@ -191,7 +191,7 @@ public partial class GitService
     public string? GetNetChangeSource(string repoRoot, string commit)
         => NetChangeSource(repoRoot, commit);
 
-    private static bool CommitExists(string repoRoot, string sha)
+    private bool CommitExists(string repoRoot, string sha)
     {
         var (_, _, code) = RunGitArgs(repoRoot, "cat-file", "-e", sha + "^{commit}");
         return code == 0;
@@ -208,7 +208,7 @@ public partial class GitService
     /// with them any conflict resolution, so a delivery that carries a merge is
     /// left to the tree check of <see cref="IsDeliveryPublished"/>.
     /// </summary>
-    private static bool IsDeliveryPatchEquivalent(string repoRoot, string deliverySha, string publishedTip)
+    private bool IsDeliveryPatchEquivalent(string repoRoot, string deliverySha, string publishedTip)
     {
         var (merges, _, mergesCode) = RunGitArgs(
             repoRoot, "rev-list", "--merges", "--count", $"{publishedTip}..{deliverySha}");

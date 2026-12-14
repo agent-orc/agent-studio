@@ -222,6 +222,9 @@ their original charge, including across a ceiling reduction.
 
 #### Runner clean-context lifecycle lookup
 
+The route remains available for older runner versions. Current runners sweep
+session homes using the local 90-day inactivity window.
+
 `POST /api/v1/runners/{runnerId}/clean-context/terminal` is a read-only
 lookup on both Studio's backend and the standalone Task Server. It requires a
 runner credential bound to the exact runner ID in the route. Studio requires

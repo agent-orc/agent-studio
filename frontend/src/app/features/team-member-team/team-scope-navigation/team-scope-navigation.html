@@ -11,6 +11,17 @@
       }
     </div>
   </section>
+  <section data-testid="team-evaluation-links">
+    <h2>Team evaluation</h2>
+    <div class="actions">
+      <button type="button" (click)="openView.emit('evaluation')">Evaluate workspace team</button>
+      @for (project of projects(); track project.id) {
+        @if (!project.archived) {
+          <button type="button" (click)="openView.emit('evaluation:' + project.id)">Evaluate {{ project.displayName }} team</button>
+        }
+      }
+    </div>
+  </section>
 }
 <section>
   <h2>Dispatch review by project</h2>

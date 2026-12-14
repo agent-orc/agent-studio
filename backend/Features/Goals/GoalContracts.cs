@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace AgentStudio.Goals;
@@ -108,6 +110,66 @@ public static partial class GoalContracts
         DatePattern().IsMatch(value)
         && DateOnly.TryParseExact(value, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
             System.Globalization.DateTimeStyles.None, out _);
+
+    /// <summary>The schema error of a goal file's text, or null for a valid goal named by <paramref name="fileKey"/>.</summary>
+    internal static string? FileError(string text, string fileKey)
+    {
+        try
+        {
+            if (JsonNode.Parse(text) is not JsonObject goal)
+                return "A goal file holds one JSON object.";
+            Validate(goal, fileKey);
+            return null;
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException
+            or InvalidOperationException or FormatException)
+        {
+            return ex.Message;
+        }
+    }
+
+    /// <summary>Checks one goal object against the goal schema; the key must match the file name.</summary>
+    internal static void Validate(JsonObject goal, string fileKey)
+    {
+        if (goal["schemaVersion"]?.GetValue<int>() != SchemaVersion)
+            throw new InvalidDataException($"schemaVersion must be {SchemaVersion}.");
+        var key = goal["key"]?.GetValue<string>();
+        if (!IsKey(key) || key != fileKey)
+            throw new InvalidDataException("key must use the form 'PROJECT-G<number>' and match the file name.");
+        var type = goal["type"]?.GetValue<string>();
+        if (!IsType(type)) throw new InvalidDataException("type must be outcome or guardrail.");
+        if (string.IsNullOrWhiteSpace(goal["title"]?.GetValue<string>())) throw new InvalidDataException("title is required.");
+        if (!IsState(type!, goal["state"]?.GetValue<string>()))
+            throw new InvalidDataException($"state is not a {type} state.");
+        if (!IsTeamMemberReference(Text(goal["owner"])))
+            throw new InvalidDataException("owner must be one team member handle or legacy role id.");
+        if (goal["contributors"] is not (null or JsonArray) || Strings(goal["contributors"]).Any(id => !IsTeamMemberReference(id)))
+            throw new InvalidDataException("contributors must be an array of team member references.");
+        if (type == Guardrail && Text(goal["state"]) is not (Draft or Rejected))
+        {
+            if (goal["rank"]?.GetValue<int>() is not (>= 1 and <= MaxRank))
+                throw new InvalidDataException("A Guardrail needs a rank.");
+            if (goal["check"] is not JsonObject check || string.IsNullOrWhiteSpace(check["what"]?.GetValue<string>()))
+                throw new InvalidDataException("A Guardrail needs a check.");
+            if (goal["threshold"] is not JsonObject threshold
+                || threshold["status"]?.GetValue<string>() is not (ThresholdProposed or ThresholdConfirmed))
+                throw new InvalidDataException("A Guardrail needs a threshold with status proposed or confirmed.");
+        }
+        if (goal["hardLimit"] is { } hardLimit && (hardLimit is not JsonValue flag || !flag.TryGetValue<bool>(out _)))
+            throw new InvalidDataException("hardLimit must be true or false.");
+        if (goal["rank"] is { } rankNode && (rankNode is not JsonValue rankValue || !rankValue.TryGetValue<int>(out _)))
+            throw new InvalidDataException("rank must be a whole number.");
+        if (goal["history"] is not (null or JsonArray)) throw new InvalidDataException("history must be an array.");
+    }
+
+    private static bool IsTeamMemberReference(string? value) => IsTeamMemberId(value) || IsTeamMemberHandle(value);
+
+    private static IEnumerable<string?> Strings(JsonNode? node) =>
+        node is JsonArray array
+            ? array.Select(item => item is JsonValue value && value.TryGetValue<string>(out var text) ? text : null) : [];
+
+    private static string? Text(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 
     /// <summary>One line of text between 1 and <paramref name="max"/> characters, or an error naming <paramref name="field"/>.</summary>
     public static string? LineError(string? value, string field, int max)

@@ -265,7 +265,7 @@ event. All exit codes are in
 | Exit | Class | First step |
 |---:|---|---|
 | 20 | `escalation.opened` | Read the card and its timeline in Studio; continue with a precise prompt or leave it to the Owner. |
-| 21 | `human-review.ready` | `studio-op accept <card>`; on exit 7 log the reasons and leave the card. |
+| 21 | `human-review.ready` | `studio-op accept <card>`; on exit 7 log the reasons and leave the card. A concept card (`conceptReview` set on the card and on its attention item) waits for the Owner's concept review on its Concept tab, where approval also creates its cards: log it as `observed` and do not accept it. |
 | 22 | `decision-card.opened` | Owner decision. Log it as `observed`; do not act. |
 | 23 | `backend.stalled`, `progress.idle-with-ready`, `gate-host.unreachable` | `studio-op capacity`, then `studio-op triage`. For idle slots with Ready work, runbook "Stalled Ready queue". For an unreachable gate host the Owner brings it back or points `RemoteGate:SshHost` elsewhere; the gate resumes on its own. |
 | 24 | `batch.red`, `batch.isolating`, `batch.running-without-gate`, `batch.record-unreadable` | Runbook "Stuck batch flight", "Base-verdict quarantine" or "Unreadable batch record"; for `batch.running-without-gate` (a Running batch has had no live gate flight past its timeout), read `studio-op triage` and tell the Owner; the gate retries on its own tick. |

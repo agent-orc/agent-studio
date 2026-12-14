@@ -127,7 +127,8 @@ instance. Existing team member placement and lifecycle permissions apply. The
 role has no scheduled runs.
 
 The one-shot call uses the project's brief-check CLI and model, with the role's thinking level. It supplies
-the card text, applicable repository rule data from `.agent-studio/prompt-rules/`,
+the card text, the applicable project rules from the Studio data repository (legacy
+`.agent-studio/prompt-rules/` files until the project's migration),
 the Team member's unexpired notes and its recorded Owner outcomes with reasons.
 The call uses source and step `card-steward` in the usage ledger. The Team member
 log records the run and its source IDs. The model must name one or more
@@ -151,6 +152,20 @@ In the registered project with short code `AGT`, the worker starts the Card
 steward after the guide records findings. It uses the project Card steward
 instance and treats its answer as Shadow even if that instance is active.
 Projects outside AGT keep the Ready check described above.
+
+Since AGT-4982, the review runs through the
+[team decision flow](team-definition.md#decision-flow) in Shadow. Its
+decision kind is `card.object`, its target is the card and its revision is
+the hold's brief hash. The steward's right in the project team file decides
+whether a second opinion, dispute decider or upward decision runs. Each
+member called receives the same hold prompt with its own title, charter,
+notes and role. Only a dispute or upward decider also sees `verdicts`.
+Before a team file names the steward, the steward decides alone. If the
+team file cannot be read, the hold is recorded as unavailable. The
+steward's run returns its rating together with its verdict, so for `alone`
+the giver starts once that answer arrives. Under `with-second-opinion`, both
+start together. The weekly report compares the team's `outcome` step with the
+human decision. Real effects remain off.
 
 The guide opens the shared decision record and queues the brief revision and
 findings in the installation decision database. The review also reads the

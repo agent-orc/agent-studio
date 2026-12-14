@@ -104,7 +104,8 @@ public sealed class TeamMemberSweepCoordinator
         foreach (var workspace in _workspaces.List())
         {
             var projects = _projects.List().Where(p => p.WorkspaceId == workspace.Id && !p.Archived).ToArray();
-            var activations = _activations.Instances(workspace.Id).Where(a => a.Steering is null
+            // The Organisation department wakes on its own monthly rhythm without a model (AGT-4965).
+            var activations = _activations.Instances(workspace.Id).Where(a => a.Steering is null && !OrganisationDepartment.Is(a)
                 && (a.Place?.Kind != TeamMemberPlaces.Project || projects.Any(p => p.Id == a.Place.Id))).ToArray();
             if (activations.Length == 0) continue;
             if (_goals is not null && !_security.OperatorKillRequested)
@@ -177,6 +178,7 @@ public sealed class TeamMemberSweepCoordinator
         if (client is null || !EligibleClient(client)) return false;
         var projects = _projects.List().Where(project => project.WorkspaceId == workspaceId && !project.Archived).ToArray();
         var activations = _activations.Instances(workspaceId).Where(activation => activation.Steering is null
+            && !OrganisationDepartment.Is(activation)
             && (activation.Place?.Kind != TeamMemberPlaces.Project || projects.Any(project => project.Id == activation.Place.Id)))
             .ToArray();
         var triggers = activations.Where(activation => request.FleetDiagnosisSupported && FleetOperatorPolicy.Is(activation))

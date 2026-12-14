@@ -19,7 +19,11 @@ Imports via `from './features/tokens'`. See [`index.ts`](./index.ts).
 - `TokenTimeline`, `TokenTimelineProject`, `TokenTimelineCell` — workspace timeline shape.
 - `AdHocUsageAggregate`, `AdHocUsageBySource`, `AdHocUsageByDay`, `AdHocUsageByModel` — ad-hoc CLI usage outside jobs (developer's `claude` / `codex` shells).
 
+## Domain contracts
+
+Model list prices (`ModelPriceStore`, `modelPriceLabel`), `TokenPriceBasis`, token-cost tooltip formatting, `TaskTokenSummary` and the run-timeline wire types live in [`domain/tokens/`](../../domain/tokens/) (frontend layering slice F04). They import nothing from features. This barrel keeps re-exporting the tooltip helpers and `TaskTokenSummary`; cost dialogs, charts and timeline presentation stay in feature UI.
+
 ## Notable
 
 - Numbers come straight from the JSONL logs (per-turn token usage) — they're authoritative, not estimates.
-- The workspace timeline overlay open/close lives in `features/shell/state/workspace-overlays.service.ts`.
+- The workspace timeline overlay open/close lives in `core/workspace/workspace-overlays.service.ts`.

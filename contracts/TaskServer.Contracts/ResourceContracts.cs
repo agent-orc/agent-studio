@@ -89,7 +89,9 @@ public sealed record RunDto(
     string? ResultSha = null,
     string? RepositoryId = null,
     string? BriefVersion = null,
-    StatusCommandSummary? StatusCommands = null);
+    StatusCommandSummary? StatusCommands = null,
+    // AGT-5038: executor and capability choice recorded before launch; absent on older runs.
+    AttemptExecutionRecord? Execution = null);
 
 public sealed record OlderBriefDeliveryDto(
     string RunId, string BriefVersion, string CurrentBriefVersion,

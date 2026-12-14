@@ -178,6 +178,19 @@ routing, green acceptance and archives run at once.
    a relative `tokenFile` resolves beside that config file. Without a `url`,
    `studio-op` uses the local stable backend on IPv4 loopback, port 5031.
 
+   **Installation profiles** (AGT-5031): a config with a `profile` key (for
+   example `agt-dev` or `agt-prod`, lowercase letters, digits and hyphens) is
+   one explicit installation profile. It must name its own `url` (HTTPS; a
+   loopback address is allowed for tests), `clientId` (not `local-default`) and
+   `tokenFile` or `credential`; otherwise it is refused with `config-invalid`.
+   It refuses `STUDIO_OP_TOKEN`, `AGENT_STUDIO_API_TOKEN`, `STUDIO_OP_URL` and
+   `--token-file` with `profile-ambient-override` (exit 3) before any request,
+   so nothing in the environment can send another installation's token or
+   reach another origin. `auth status` prints `Profile:` with the profile name,
+   client id and config file, and `--json` returns them under `profile`
+   (`name` is `null` without a profile). The AGT-DEV and AGT-PROD setup is in
+   [Separate AGT-DEV and AGT-PROD identities](dev-prod-identities.md#3-two-studio-op-profiles-owner).
+
    The config `url` is the origin a credential belongs to. A token file or
    token variable is sent only to that origin, and an `operator-session` only
    to the origin `studio-op login` recorded for it. `--url` and
@@ -293,7 +306,7 @@ named cards at the head of Ready.
 | Command | Behavior |
 |---|---|
 | `snap [--timing]` | Counts every lane (Archive uses the paged endpoint's total), Progress with CLI, escalations with date and first reason line, Human Review with an `accept` verdict, gate slots and pending work per project, open batches. `--timing` writes one line per HTTP request to stderr as it finishes, with the method, API path and elapsed milliseconds. Timing is off by default and stdout keeps the same format, including with `--json`. |
-| `card KEY... [--project NAME]` | Lane, CLI, model, reasoning level, parked reason (an operator park from `studio-op park`, else a decision-lane park), review verdict and integration state. |
+| `card KEY... [--project NAME]` | Lane, CLI, model, reasoning level, parked reason (an operator park from `studio-op park`, else a decision-lane park), review verdict and integration state. A card marked to run alone ends its line with `exclusive=<reason> (by <actor> at <time>)`; `--json` carries the mark as `exclusive` or `null`. |
 | `ready [--project NAME]` | Ready in the order the remote claim scan offers it, from [`GET /api/tasks/ready-queue`](../operator-api.md#ready-queue-order). Each line reads `POSITION KEY PROJECT MODEL LEVEL`. Within a project this is the dispatch order. Across projects the cards interleave by rank, so each project's head comes before any second card. This order is not the board list, which shows one project after the other. The claim skips cards that the asking runner cannot take, such as cards with an open dependency, and those cards keep their place. |
 | `deps [LANE...]` | Edges of open cards and each predecessor's current lane, including archived predecessors; missing targets say `not-found`. |
 | `continue KEY FILE [LEVEL] [CLI] [MODEL]` | Read the file and submit a round. Also accepts the existing `--prompt-file`, `--thinking`, `--cli` and `--model` options. Reports the actual server status: queued to Ready, started, or saved. |
@@ -543,6 +556,7 @@ The existing advanced operator commands remain available:
 | `attempts <card> [--project <p>]` | `GET /api/attempts/tasks/{card}`; for a legacy card without attempts under its key, the same route with its task key or id | Current (`*`) and earlier run and review attempts: state, outcome, runner, start, lease expiry, pending completion and since when, result branch, terminal reason. See [Single-card operations](#single-card-operations). Needs `workspace.operate`. |
 | `park <card> --reason <text> [--stop]` | `GET /api/attempts/tasks/{card}`, `.../attention`, `POST /api/tasks/{card}/park`; with `--stop` and a live run first `POST /api/tasks/{card}/stop` | Holds the card out of dispatch in its lane. `run-live` (6) with a live run and no `--stop`. Operation `card.requeue`. |
 | `unpark <card>` | `.../attention`, `POST /api/tasks/{card}/unpark` | Returns the card to dispatch; says so when it was not parked. Operation `card.requeue`. |
+| `exclusive <card> on --reason <text>` / `exclusive <card> off` | `.../attention`, `PUT /api/tasks/{card}/exclusive` | `on` marks the card to run alone in its project with a one-line reason (8 to 500 characters); `off` clears the mark and says so when there was none. Operation `card.exclusive`. See [Single-card operations](#single-card-operations). |
 | `brief <card> [--file <f>]` | `GET /api/tasks/{card}`; with `--file` also `GET /api/attempts/tasks/{card}`, `.../attention`, `PUT /api/tasks/{card}/files/prompt.md` | Prints the brief; `--file` replaces it (up to 256 KB) and prints a short diff. `run-live` (6) while a run is live. |
 | `delete <card> --yes [--reason <text>]` | `GET /api/tasks/{card}`, `GET /api/attempts/tasks/{card}`, `.../attention`, `DELETE /api/tasks/{card}` | Drafts that never started only. `data.delete`, `second-factor` by default: prints the confirmation link and exits 12; with `--wait` it waits for the Owner and repeats the request. |
 | `summary <card> <text>` | `.../attention`, `PUT /api/tasks/{card}/summary` | The short summary, at most 1,000 characters; Studio refuses it while a run is live (`task-running`, 6). |
@@ -783,7 +797,9 @@ this mode. It:
 1. creates the local lock `~/.config/agent-studio/studio-op-watch.lock`
    (mode 600, holding the process id and lease id); a second watch on the same
    machine exits 9 with `scope: local-lock` without a request, and a lock left
-   by a dead process is replaced;
+   by a dead process is replaced. The lock belongs to the home, not to the
+   selected config file: run one watcher per home, and give the AGT-DEV and
+   AGT-PROD watchers separate OS users when both run at once;
 2. takes the installation's watcher lease; a watcher on another machine gets
    409 `watcher-active` and exits 9 with `scope: server-lease`, the holder, its
    session label and its last heartbeat;
@@ -880,7 +896,8 @@ These commands replace raw API calls and Studio clicks for one card
 a missing card, 6 for the refusals below, 12 for an Owner confirmation.
 
 - `studio-op card KEY` prints the lane, route, parked reason, review verdict,
-  integration status and `brief=<status>(<finding count>)`. Cards without a
+  integration status, `brief=<status>(<finding count>)` and, for a card marked
+  to run alone, `exclusive=<reason> (by <actor> at <time>)`. Cards without a
   brief-check record show `brief=-(0)`. Status `findings` lists the item,
   quote and proposal below the summary. With `--json`, each entry in `cards`
   includes the original `briefCheck` record or `null`.
@@ -898,6 +915,19 @@ a missing card, 6 for the refusals below, 12 for an Owner confirmation.
   `parked`; the board shows the `operator-park` hold. The park stays across
   lane moves until `studio-op unpark AGT-4745`. Studio refuses a Completed or
   Archived card (`card-terminal`) and a card in run admission (`card-park-busy`).
+- `studio-op exclusive AGT-5029 on --reason "Migration touches every module"`
+  marks the card to run alone in its project (AGT-5029). While it runs, no
+  other card of the project starts, locally or by a remote claim; it starts
+  only when no other card of the project runs. Studio stores the mark as
+  `task.json.exclusive` with `reason`, `by` and `at` and writes an
+  `exclusive_mark_changed` timeline row. A waiting card names the cause in
+  `studio-op why KEY`, for example `admission: exclusive task '<id>' is
+  running` or `admission: exclusive: waits for 2 running task(s) to drain`.
+  `studio-op exclusive AGT-5029 off` clears the mark and writes a timeline
+  row too. Studio refuses a Completed or Archived card (`card-terminal`), a
+  planning or research card (`card-read-only`) and a card in run admission
+  (`card-exclusive-busy`). A running card can be marked; the mark then holds
+  new starts until the run ends.
 - `studio-op brief AGT-4744` prints the brief. `--file brief.md` sends the
   file as the request body, so a large brief never becomes a shell argument.
   It is refused with `run-live` while a run is live: Studio refuses a local CLI

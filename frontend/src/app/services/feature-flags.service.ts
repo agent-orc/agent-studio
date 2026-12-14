@@ -1,54 +1,35 @@
 import { Injectable, signal } from '@angular/core';
 
 /**
- * Frontend-only feature flags persisted in localStorage. Most flags ship
- * default-off; `vsCodeLayout` is the exception — it ships default-on now
- * that the Agent Software Studio shell migration completed (titlebar,
- * activity bar, sidebar panels, tab host, chat rail, hub + diff +
- * activity tabs). Set the storage key to '0' to opt back into the
- * legacy chrome.
+ * Frontend-only feature flags and small display toggles persisted in
+ * localStorage.
  *
  * Flags here are not user-facing settings. They are dev/QA hooks for in-flight
- * UI redesigns. Tests flip them via `localStorage` before navigating, the way
+ * UI work. Tests flip them via `localStorage` before navigating, the way
  * Playwright already does for other persisted preferences.
  *
- * To opt back into the legacy chrome from the browser console:
+ * The Increment 3 shell (AGT-5019) is the only Studio layout; it has no flag.
+ * A stored value of the retired layout flag is ignored.
  *
- *   localStorage.setItem('atp.flag.vsCodeLayout', '0'); location.reload();
+ * To switch the next-gen chat grammar off from the browser console:
  *
- * To enable other flags:
- *
- *   localStorage.setItem('atp.flag.nextGenChat', '1'); location.reload();
+ *   localStorage.setItem('atp.flag.nextGenChat', '0'); location.reload();
  */
 @Injectable({ providedIn: 'root' })
 export class FeatureFlagsService {
-  private static readonly KEY_VS_CODE_LAYOUT = 'atp.flag.vsCodeLayout';
-  private static readonly KEY_VS_CODE_META_OPEN = 'atp.flag.vsCodeLayout.metaOpen';
-  private static readonly KEY_KANBAN_DESIGN_SPEC_V1 = 'atp.flag.kanbanDesignSpecV1';
+  private static readonly KEY_PROTOCOL_TELEMETRY_OPEN = 'atp.ui.protocolTelemetryOpen';
   private static readonly KEY_NEXT_GEN_CHAT = 'atp.flag.nextGenChat';
 
   /**
-   * `Frontend:VsCodeLayout` — Agent Software Studio shell.
-   * Default ON: absence of the storage key counts as opt-in.
-   * The user can set the key to '0' to fall back to the legacy chrome.
+   * Telemetry chips (rate limit, session, watchdog) on the task protocol
+   * pane header. Hidden until the pane's "i" toggle reveals them.
    */
-  readonly vsCodeLayout = signal<boolean>(this.readWithDefault(FeatureFlagsService.KEY_VS_CODE_LAYOUT, true));
-
-  /** Meta-pane open state for the VS Code layout. Persisted independently. */
-  readonly vsCodeMetaOpen = signal<boolean>(this.read(FeatureFlagsService.KEY_VS_CODE_META_OPEN));
-
-  /**
-   * `Frontend:KanbanDesignSpecV1` — slice 1 of the Kanban board design
-   * spec at docs/mockups/kanban-board-design/. Lands the locked grid
-   * template and the spacing/sizing rhythm. Off keeps the legacy flex
-   * layout untouched.
-   */
-  readonly kanbanDesignSpecV1 = signal<boolean>(this.read(FeatureFlagsService.KEY_KANBAN_DESIGN_SPEC_V1));
+  readonly protocolTelemetryOpen = signal<boolean>(this.read(FeatureFlagsService.KEY_PROTOCOL_TELEMETRY_OPEN));
 
   /**
    * `Frontend:NextGenChat` - production rollout flag for the next-gen chat
    * conversation grammar inside the existing task Activity tab and project
-   * side sheet. Independent from `Frontend:VsCodeLayout`.
+   * side sheet.
    *
    * Default ON now that the single-pane conversation renderer is the
    * best-in-class chat view (single shared pane, coalesced agent turns,
@@ -61,26 +42,14 @@ export class FeatureFlagsService {
    */
   readonly nextGenChat = signal<boolean>(this.readWithDefault(FeatureFlagsService.KEY_NEXT_GEN_CHAT, true));
 
-  setVsCodeLayout(on: boolean): void {
-    this.vsCodeLayout.set(on);
-    // Default is ON now, so off must be written explicitly as '0' instead of
-    // removing the key (a missing key is read as "use the default").
-    this.writeExplicit(FeatureFlagsService.KEY_VS_CODE_LAYOUT, on);
-  }
-
-  setVsCodeMetaOpen(open: boolean): void {
-    this.vsCodeMetaOpen.set(open);
-    this.write(FeatureFlagsService.KEY_VS_CODE_META_OPEN, open);
-  }
-
-  setKanbanDesignSpecV1(on: boolean): void {
-    this.kanbanDesignSpecV1.set(on);
-    this.write(FeatureFlagsService.KEY_KANBAN_DESIGN_SPEC_V1, on);
+  setProtocolTelemetryOpen(open: boolean): void {
+    this.protocolTelemetryOpen.set(open);
+    this.write(FeatureFlagsService.KEY_PROTOCOL_TELEMETRY_OPEN, open);
   }
 
   setNextGenChat(on: boolean): void {
     this.nextGenChat.set(on);
-    // Default is ON now, so off must be written explicitly as '0' instead of
+    // Default is ON, so off must be written explicitly as '0' instead of
     // removing the key (a missing key is read as "use the default").
     this.writeExplicit(FeatureFlagsService.KEY_NEXT_GEN_CHAT, on);
   }

@@ -52,7 +52,7 @@ See [RemoteTaskRunner.cs](../../../runner/RemoteTaskRunner.cs) and [GitWorkspace
 | Memory gate (AGT-4234) | Closes claims at once while `MemAvailable` is below 15 % or memory PSI `some avg10` is at or above 10 % |
 | Worker memory limit | The kernel kills the offending process inside the worker; a killed CLI ends with the typed outcome `OutOfMemory` |
 | Preparation copies | Swept every five minutes down to the smaller of 20 GB and 15 % of the work disk |
-| Clean context homes | Idle task homes expire after two days |
+| Clean context homes | Idle task homes and their transcripts expire after 90 days |
 
 ## How it fits together
 
@@ -125,6 +125,7 @@ The Task Server owns claims, leases and results; the host owns only execution. R
 | Document | What it covers |
 | --- | --- |
 | [Execution platform](../../execution-platform/index.html) | Decided k3s platform for qualified installations; native start for one developer |
+| [Execution contract](execution-contract.md) | One contract for every executor backend: operations, states, error classes and the executor and capability choice recorded on each attempt before launch (AGT-5038) |
 | [Dynamic placement](../../dynamic-placement/index.html) | Archived: host agent, work containers, Kubernetes Job and post adapter (DP-S1 to DP-S8, built) |
 | [Fluid capacity](../../fluid-capacity/index.html) | Archived: half-core grants, host allocation and capacity check |
 | [Isolated execution migration](../../operations/docker-ausfuehrungswelt-migration/index.html) | Archived: preparation scripts and isolation plan (M1 shipped) |

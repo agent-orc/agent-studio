@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
 
@@ -131,6 +132,44 @@ public sealed class ReviewLibraryStepPolicyTests
         Assert.Contains(key, emitted);
         Assert.All(emitted, item => Assert.Contains(
             ReviewLibraryStepPolicy.ToolchainRequirements, requirement => requirement.Key == item));
+    }
+
+    /// <summary>
+    /// AGT-4990: the stage memory and environment fields are optional on the
+    /// wire. A command without them serializes and digests exactly as before,
+    /// a plan JSON written before them still reads and validates, and a
+    /// command that carries them keeps its sealed digest across a round trip.
+    /// </summary>
+    [Fact]
+    public void Stage_declarations_are_additive_on_the_wire_and_in_the_library_digest()
+    {
+        var plain = Plan();
+        var sealedPlain = ReviewLibraryStepPolicy.Seal(plain, SubjectSha);
+        var oldJson = JsonSerializer.Serialize(sealedPlain, JsonSerializerOptions.Web);
+        Assert.DoesNotContain("stageMemory", oldJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("stageEnvironment", oldJson, StringComparison.Ordinal);
+        var old = JsonSerializer.Deserialize<ReviewPlanDto>(oldJson, JsonSerializerOptions.Web)!;
+        Assert.Null(old.Commands[0].StageMemory);
+        Assert.Null(old.Commands[0].StageEnvironment);
+        Assert.True(ReviewLibraryStepPolicy.ValidPlan(old, SubjectSha));
+
+        var staged = plain with { Commands = [plain.Commands[0] with
+        {
+            StageMemory = new ReviewStageMemoryDto(16L << 30, 4L << 30, 25, "backend-routine"),
+            StageEnvironment = new SortedDictionary<string, string>(StringComparer.Ordinal) { ["GOMEMLIMIT"] = "8GiB" },
+        }] };
+        var sealedStaged = ReviewLibraryStepPolicy.Seal(staged, SubjectSha);
+        Assert.NotEqual(sealedPlain.Commands[0].LibraryStep!.Digest, sealedStaged.Commands[0].LibraryStep!.Digest);
+        var json = JsonSerializer.Serialize(sealedStaged, JsonSerializerOptions.Web);
+        var read = JsonSerializer.Deserialize<ReviewPlanDto>(json, JsonSerializerOptions.Web)!;
+        Assert.True(ReviewLibraryStepPolicy.ValidPlan(read, SubjectSha));
+        Assert.Equal(16L << 30, read.Commands[0].StageMemory!.MemoryBytes);
+        Assert.Equal("backend-routine", read.Commands[0].StageMemory!.MeasurementGroup);
+        Assert.Equal("8GiB", read.Commands[0].StageEnvironment!["GOMEMLIMIT"]);
+
+        // A memory declaration without measurement omits the measurement fields.
+        var memoryOnly = JsonSerializer.Serialize(new ReviewStageMemoryDto(1L << 30), JsonSerializerOptions.Web);
+        Assert.Equal("{\"memoryBytes\":1073741824}", memoryOnly);
     }
 
     private static ReviewPlanDto Plan()

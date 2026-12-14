@@ -82,6 +82,8 @@
     "GET /api/projects/{projectName}/workbenches/{id} -> project.read",
     "GET /api/projects/{projectName}/workbenches/{id}/cards -> project.read",
     "GET /api/projects/{projectName}/workbenches/{id}/decision-references -> project.read",
+    "GET /api/projects/{projectName}/workbenches/{id}/previews -> project.read",
+    "GET /api/projects/{projectName}/workbenches/{id}/previews/{**relPath} -> project.read",
     "GET /api/projects/{projectName}/workbenches/{key}/references -> project.read",
     "GET /api/workbenches -> project.read",
     "POST /api/projects/{projectName}/wiki/folders -> project.docs.write",

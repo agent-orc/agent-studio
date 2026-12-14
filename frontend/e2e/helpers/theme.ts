@@ -102,15 +102,10 @@ export async function sampleColours(
   });
 }
 
-/** Switch the real shell theme, including its responsive More-menu destination. */
+/** Switch the real shell theme through the header theme button (shown at every width). */
 export async function setThemeThroughControl(page: Page, theme: Theme): Promise<void> {
   if (await page.locator('html').getAttribute('data-studio-theme') !== theme) {
-    const button = page.getByTestId('studio-titlebar-theme');
-    if (await button.isVisible()) await button.click();
-    else {
-      await page.getByTestId('cockpit-header-more').click();
-      await page.getByRole('menuitem', { name: 'Switch theme', exact: true }).click();
-    }
+    await page.getByTestId('studio-titlebar-theme').click();
   }
   await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);
 }

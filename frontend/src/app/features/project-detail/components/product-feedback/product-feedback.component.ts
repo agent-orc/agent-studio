@@ -63,8 +63,8 @@ export class ProductFeedbackComponent {
 
   @HostListener('window:resize')
   collapseNavigationOnPhone(): void {
-    if (typeof window !== 'undefined' && window.innerWidth <= 600 && this.panels.visible())
-      this.panels.setVisible(false);
+    if (typeof window !== 'undefined' && window.innerWidth <= 600 && this.panels.mobileNavOpen())
+      this.panels.setMobileNavOpen(false);
   }
 
   openChat(): void { this.chat.setOpen(true); }

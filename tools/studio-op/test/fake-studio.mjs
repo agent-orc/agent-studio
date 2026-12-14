@@ -322,6 +322,15 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
         entry.card.operatorPark = { reason: body?.reason, parkedAt: '2026-12-07T10:00:00Z', parkedBy: 'service-account:demo' };
         return send(200, { state: entry.card.state, operatorPark: entry.card.operatorPark, revision: `"r${revision}"` });
       }
+      // AGT-5029: the exclusive mark, as Studio answers it.
+      if (method === 'PUT' && rest === '/exclusive') {
+        if (typeof body?.exclusive !== 'boolean') return send(400, { error: 'exclusive-required' });
+        if (body.exclusive && !body.reason) return send(400, { error: 'exclusive-reason-required' });
+        const before = entry.card.exclusive ?? null;
+        entry.card.exclusive = body.exclusive ? { reason: body.reason, at: '2026-12-13T10:00:00Z', by: 'service-account:demo' } : null;
+        return send(200, { key: entry.card.key, state: entry.card.state, exclusive: entry.card.exclusive,
+          changed: body.exclusive ? before?.reason !== body.reason : before !== null, revision: `"r${revision}"` });
+      }
       if (method === 'POST' && rest === '/unpark') {
         const wasParked = Boolean(entry.card.operatorPark);
         entry.card.operatorPark = null;

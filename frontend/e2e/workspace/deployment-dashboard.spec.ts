@@ -119,7 +119,9 @@ test('workspace deployment matrix filters and opens project deployment in both t
   await expect(dashboard.getByRole('columnheader')).toHaveCount(2);
   await expect(dashboard.getByText('Awaiting approval')).toBeVisible();
   await dashboard.getByRole('button', { name: 'Website acme Production deployment' }).click();
-  await expect(page.getByTestId('studio-tab-hub:Website')).toBeVisible();
+  // The project's Deploy section opens under the sidebar Delivery item.
+  await expect(page.getByTestId('studio-view-title')).toContainText('Deploy');
+  await expect(page.getByTestId('studio-nav-delivery')).toHaveAttribute('aria-current', 'page');
 });
 
 // AGT-3949: the owner's report of 17 November 2026. The instance deploys

@@ -1,15 +1,16 @@
 # shell
 
-Application shell: status bar, workspace banner, and the workspace-level overlays + their open/close state.
+Application shell: status bar, workspace banner, and the renderers of the workspace-level overlays.
 
 ## Public API
 
 Imports via `from './features/shell'`. See [`index.ts`](./index.ts).
 
-**State services**:
+**State services** live in [`core/workspace`](../../core/workspace/) since frontend layering F03; import them from their files there, not through this barrel:
 
 - `UiPreferencesService` — `taskNavCollapsed`, `sideSheetWidth` (persisted to localStorage). The abolished `compactCards` card-density pref was removed (AGT-2035) and its stored key is cleared on boot.
 - `WorkspaceOverlaysService` drives one global Workspace-settings home: `settingsOpen` + `section` grouped General / Global / Workspace: `overview` (General); `appearance` / `updates` / `workspaces` / `task-server` / `remote-hosts` / `orchestrator` (Global); `caps` / `prompts` / `tokens` / `screenshots` (Workspace). Canonical URL-hash sync uses `#/workspace/settings[/<section>]`; Environment uses `#/workspace/settings/environment`, while the former `execution-hosts` and `remote-hosts` routes remain readable aliases. The former `#/workspace/tokens` and `#/workspace/screenshots` shapes also remain readable aliases. The retired `summary` section is gone; its `#/workspace/summary` / `#/summary` deep-links resolve to `overview` (migration: no crash). Legacy `tokensOpen` / `screenshotsOpen` / `cliAdminOpen` / `promptAdminOpen` remain as section-derived computeds so older callers and deep-links keep resolving.
+- `WorkspaceManagerService`: create-workspace and project-onboarding dialog state, known workspace names, and the registry-changed counter. It reads names and refreshes tasks through the `WORKSPACE_DIRECTORY` port, which `app.config.ts` binds once.
 
 **Components**:
 

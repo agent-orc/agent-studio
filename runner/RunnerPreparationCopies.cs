@@ -214,7 +214,7 @@ internal sealed class RunnerPreparationCopies(RunnerOptions options, RunnerState
             while (await timer.WaitForNextTickAsync(stop))
             {
                 Sweep(startup: false);
-                await cleanContexts.SweepAsync(DateTimeOffset.UtcNow, stop);
+                cleanContexts.Sweep(DateTimeOffset.UtcNow, stop);
             }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }

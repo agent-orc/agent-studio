@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { openAreaView } from '../helpers/studio-nav';
 
 /**
  * AGT-3585 (walkthrough AGT-3561, finding F10): a burst of automatic
@@ -227,7 +228,7 @@ test('Escalated lane groups the burst by cause; counts add up and a bulk requeue
 
 test('Activity across projects folds the burst into one row per cause with its cards and bulk actions', async ({ page }) => {
   await boot(page);
-  await page.getByTestId('studio-ab-activity').click();
+  await openAreaView(page, 'overview', 'feed');
   await expect(page).toHaveURL(/#\/feed$/);
 
   const bursts = page.getByTestId('orchestrator-feed-burst');

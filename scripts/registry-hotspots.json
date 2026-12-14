@@ -449,6 +449,41 @@
       "strategy": "Split by feature into contract pages beside it, linked from the field list and from docs/start/README.md, as AGT-4975 did with decision-record-versions.md. Next candidates are team changes, cost and Owner overrides. Keep IDs, the read API and the writer references here as the single entry point.",
       "lines": 275,
       "bytes": 18362
+    },
+    {
+      "path": "backend/Features/TeamMembers/TeamMembersRegistration.cs",
+      "status": "measured-backlog",
+      "strategy": "Feature additions go into TeamMembersRegistration partial files beside it, as AGT-4982 did with TeamMembersRegistration.Decisions.cs; TeamMembersRegistration.cs only takes the one call at its place in the order. Move the hiring, notes, steering and department groups into their own partials next, preserving registration order, the public-demo profile checks and the hosted-service order numbers.",
+      "lines": 116,
+      "bytes": 7541
+    },
+    {
+      "path": "backend/Features/DecisionRecords/StudioDecisionStore.cs",
+      "status": "measured-backlog",
+      "strategy": "Feature additions go into StudioDecisionStore partial files beside it (BriefHolds, Changes, Impact, Overrides, TeamChanges, TeamFlows, Versions); StudioDecisionStore.cs keeps the schema, the shared open and append path and the read API. Move the remaining step and place helpers into a partial next, preserving the single transaction per append.",
+      "lines": 298,
+      "bytes": 15449
+    },
+    {
+      "path": "backend/Features/TeamMembers/TeamMemberOccurrence.cs",
+      "status": "measured-backlog",
+      "strategy": "Move run version capture (StartRunVersions, CardGuide) into TeamMemberOccurrence.Versions.cs, fleet claim and completion into TeamMemberOccurrence.Fleet.cs, and report and item publication into TeamMemberOccurrence.Publication.cs, next to the existing History partial.",
+      "lines": 1451,
+      "bytes": 94134
+    },
+    {
+      "path": "docs/system/contracts/brief-check.md",
+      "status": "measured-backlog",
+      "strategy": "Move the Card steward section and its AGT hold review in Shadow into docs/system/contracts/card-steward.md, linked from the Card steward heading; keep trigger, record, hold, verdict and failure rules here.",
+      "lines": 320,
+      "bytes": 16950
+    },
+    {
+      "path": "docs/system/contracts/runtime-assets.md",
+      "status": "measured-backlog",
+      "strategy": "Move the Prompt rule blocks section into docs/system/contracts/prompt-rules.md, linked from the pipeline's mandatory prompt rules; keep runtime asset publication, catalog diagnostics and release rehearsal here.",
+      "lines": 202,
+      "bytes": 15170
     }
   ]
 }

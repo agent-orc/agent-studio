@@ -1,18 +1,39 @@
 import type { PaneTabDef } from '@studio/ui/components/pane-tabs/pane-tabs.component';
 
-export type PromptPaneTabId = 'overview' | 'description' | 'timeline' | 'evidence' | 'code-review';
+export type PromptPaneTabId = 'overview' | 'concept' | 'description' | 'timeline' | 'evidence' | 'code-review';
 
+const PROMPT_PANE_TAB_IDS: readonly string[] = ['overview', 'concept', 'description', 'timeline', 'evidence', 'code-review'];
+
+/** Type-safe bridge from the generic pane-tabs `tabChange` id. */
+export function isPromptPaneTabId(id: string): id is PromptPaneTabId {
+  return PROMPT_PANE_TAB_IDS.includes(id);
+}
+
+const CONCEPT_TAB: PaneTabDef = {
+  id: 'concept',
+  label: 'Concept',
+  icon: 'check',
+  testid: 'prompt-tab-concept',
+};
+
+/**
+ * The tab a task opens on. An ordinary switch lands on Overview; a concept card
+ * that waits for its concept review opens on its Concept tab (AGT-5018), also on
+ * the first task the pane shows.
+ */
 export function nextPromptPaneTabForJobSwitch(
   activeTab: PromptPaneTabId,
   previousJobKey: string | null,
   nextJobKey: string | null,
+  awaitsConceptReview = false,
 ): PromptPaneTabId {
-  return previousJobKey !== null && nextJobKey !== null && nextJobKey !== previousJobKey
-    ? 'overview'
-    : activeTab;
+  if (nextJobKey === null || nextJobKey === previousJobKey) return activeTab;
+  if (awaitsConceptReview) return 'concept';
+  return previousJobKey !== null ? 'overview' : activeTab;
 }
 
-export function buildPromptTabs(filesCount: number, visualEvidenceCount: number): readonly PaneTabDef[] {
+export function buildPromptTabs(filesCount: number, visualEvidenceCount: number,
+  concept = false): readonly PaneTabDef[] {
   return [
     {
       id: 'overview',
@@ -20,6 +41,7 @@ export function buildPromptTabs(filesCount: number, visualEvidenceCount: number)
       icon: 'layout',
       testid: 'prompt-tab-overview',
     },
+    ...(concept ? [CONCEPT_TAB] : []),
     {
       id: 'timeline',
       label: 'Timeline',

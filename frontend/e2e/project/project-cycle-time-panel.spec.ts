@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 import { runTimeCardsFixture, runTimeDocsOnlyFixture, runTimeFixture } from '../../src/app/features/project-cycle-time/components/cycle-time-run-time/run-time-fixtures';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * Project Deck "Cycle Time" rail. Fully mocked (only the frontend is needed):
@@ -213,6 +214,7 @@ async function json(route: Route, body: unknown): Promise<void> {
 
 async function installRoutes(page: Page): Promise<void> {
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   // The shared usage header expects an object; keep it inert for this panel fixture.
   await page.route('**/api/usage/cockpit**', route => route.fulfill({ status: 503,
     contentType: 'application/json', body: '{}' }));
@@ -279,7 +281,6 @@ test.beforeEach(async ({ page }) => {
   fs.mkdirSync(RESULTS_DIR, { recursive: true });
   await installRoutes(page);
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '1');
     localStorage.removeItem('atp.studio.tabs.v1');
   });
 });

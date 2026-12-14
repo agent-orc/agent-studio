@@ -1127,6 +1127,7 @@ public sealed class ProviderAuthProbe
     private ProviderStatusIncidentAdapter? _incidentAdapter;
     private Func<ProviderComparisonQuery, CancellationToken, Task<ProviderComparisonSnapshot>>? _comparisonAdapter;
     private Func<string, CancellationToken, Task<ProviderCanaryPermitDto>>? _canaryPermit;
+    private Func<string, CancellationToken, Task<LiveProbeAdmissionDto>>? _liveProbeAdmission;
     private string _hostId = "";
     public static readonly TimeSpan HealthyRealCheckCeiling = TimeSpan.FromMinutes(30);
     public static readonly TimeSpan LastGoodWindow = TimeSpan.FromMinutes(10);
@@ -1150,6 +1151,16 @@ public sealed class ProviderAuthProbe
     public void UseCanaryPermit(Func<string, CancellationToken, Task<ProviderCanaryPermitDto>> permit)
     {
         lock (_sync) _canaryPermit = permit;
+    }
+
+    /// <summary>
+    /// AGT-5031 (AGT-4893 D7): asked right before each real provider request, after
+    /// the local pacing and budget allow it. A refusal (the DEV installation's spend
+    /// or concurrency cap) skips the request and keeps the current status.
+    /// </summary>
+    public void UseLiveProbeAdmission(Func<string, CancellationToken, Task<LiveProbeAdmissionDto>> admission)
+    {
+        lock (_sync) _liveProbeAdmission = admission;
     }
 
     public void UseRealRequest(ProviderAuthLauncher launcher, ProviderStatusIncidentAdapter incidentAdapter)
@@ -1438,6 +1449,7 @@ public sealed class ProviderAuthProbe
         ProviderStatusIncidentAdapter? incidents;
         Func<ProviderComparisonQuery, CancellationToken, Task<ProviderComparisonSnapshot>>? comparisons;
         Func<string, CancellationToken, Task<ProviderCanaryPermitDto>>? canaryPermit;
+        Func<string, CancellationToken, Task<LiveProbeAdmissionDto>>? liveProbeAdmission;
         string hostId;
         lock (_sync)
         {
@@ -1445,6 +1457,7 @@ public sealed class ProviderAuthProbe
             incidents = _incidentAdapter;
             comparisons = _comparisonAdapter;
             canaryPermit = _canaryPermit;
+            liveProbeAdmission = _liveProbeAdmission;
             hostId = _hostId;
         }
         if (launcher is null || status.Status == Limited
@@ -1511,6 +1524,30 @@ public sealed class ProviderAuthProbe
                 return expired;
             }
             _lastRealAttempts[cliBinary] = now;
+        }
+        if (liveProbeAdmission is not null)
+        {
+            LiveProbeAdmissionDto admission;
+            try { admission = await liveProbeAdmission(provider, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception exception)
+            {
+                admission = new(false, null, "admission-unavailable:" + exception.GetType().Name);
+            }
+            if (!admission.Allowed)
+            {
+                Action<string>? refusedLog;
+                lock (_sync)
+                {
+                    refusedLog = _diagnosticLog;
+                    // The request was not made, so it does not spend the local daily budget.
+                    if (charged && _realBudgets.TryGetValue(provider, out var unused) && unused.Used > 0)
+                        _realBudgets[provider] = (unused.Window, unused.Used - 1);
+                }
+                refusedLog?.Invoke($"provider-auth live probe not admitted provider={provider} "
+                    + $"reason={admission.Reason} meter={admission.MeterLabel ?? "none"}");
+                return status;
+            }
         }
         // One deadline spans the real request, the incident lookup and the
         // comparison wait, so a probe holds this provider's single flight for

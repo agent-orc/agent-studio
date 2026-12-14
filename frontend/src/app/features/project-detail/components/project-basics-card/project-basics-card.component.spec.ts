@@ -10,10 +10,11 @@ import { CliCatalogStore } from '../../../cli';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';
 import { TaskService } from '../../../../services/task.service';
-import { WorkspaceManagerService } from '../../../shell';
+import { WorkspaceManagerService } from '../../../../core/workspace/workspace-manager.service';
 import { ProjectOverlaysService } from '../../state/project-overlays.service';
 import { ProjectBasicsCardComponent } from './project-basics-card.component';
 import { urlProject } from '../../../server-checkout/testing/server-checkout.fixtures';
+import { WORKSPACE_DIRECTORY_PROVIDER } from '../../../../services/workspace-directory.provider';
 
 describe('ProjectBasicsCardComponent (smoke)', () => {
   it('does not ask for checkout lag for a URL project without a checkout', async () => {
@@ -23,6 +24,7 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [ProjectBasicsCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
         { provide: TaskService, useValue: { getRegistryWorkspaces: () => of(workspaces), getAllProjectSettings: () => of({}) } },
         { provide: CliCatalogStore, useValue: { ensure: () => of([]), modelsFor: () => [] } },
@@ -43,6 +45,7 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [ProjectBasicsCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -96,6 +99,7 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [ProjectBasicsCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -148,6 +152,7 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [ProjectBasicsCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
         { provide: TaskService, useValue: taskStub },
         { provide: CliCatalogStore, useValue: { ensure: () => of([]), modelsFor: () => [] } },

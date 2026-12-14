@@ -5126,6 +5126,26 @@ Rules an agent must follow when it writes the file:
   Playwright caches.
 - Empty `build`, `test` and `lint` lists are valid. The gate then has no
   verify command and records `NotApplicable` (`No build/test defined`).
+- `preparation.timeoutSeconds` is optional (AGT-4997). It is how long the
+  prepare script of a coding checkout may run, in the local `ProjectRunner`
+  and the remote runner. A positive whole number of seconds; anything else is
+  `preparation-timeout-invalid`, and other fields under `preparation` are
+  `unknown-field`. The host bounds the value by
+  `ProjectPreparationTimeout.HostUpperLimitSeconds` (7200, 2 hours); a missing
+  field keeps `ProjectPreparationTimeout.DefaultSeconds` (1200, 20 minutes).
+  `ProjectPreparationExecutor.RunCodingCheckoutAsync` applies it, also when
+  the run is prepared with the integration target's definition, and reports
+  the applied budget as `ProjectPreparationResult.Timeout` and in the
+  `project-prepare started ... timeout=<seconds>s` log line. Build-test gates
+  and work containers keep their own budgets. A reader older than AGT-4997
+  rejects the section as `unknown-field`, so declare it only after every
+  runner and gate host runs the new reader. Agent Studio's own definition
+  omits it.
+
+  ```yaml
+  preparation:
+    timeoutSeconds: 3600
+  ```
 
 An invalid definition is a code failure of the delivery that carries it, in
 every gate path. A coding run on a card checkout is the one exception that may
@@ -5850,6 +5870,28 @@ and build-script changes retain the complete build because they can alter
 both build contracts. Cold workers and invalidated package/tool inputs also
 require preparation. Promotion retains its full verification.
 
+When integration verification cannot fence a contained delivery's diff (no
+review subject, or no readable delivery range), scope recovery adds the
+existing stack entry points to the changed paths so a docs-only visible diff
+cannot write a false NotApplicable receipt for earlier code. The defaults are
+top-level `*.sln` and `*.slnx` files and `frontend/package.json`. A repository
+whose build inputs live elsewhere, such as a Python or nested .NET project,
+declares further anchors in `.agent-studio/project.yml` (GAT-1):
+
+```yaml
+integration:
+  buildAnchors:
+    - pyproject.toml
+    - service/pyproject.toml
+```
+
+Each entry is a repository-relative file path; recovery adds it when the file
+exists in the integration checkout. A missing `integration` section declares
+no anchors and keeps the defaults. An absolute path, `.` or `..` segment,
+backslash, trailing slash or wildcard is refused as `build-anchor-invalid`;
+other fields under `integration` are reported as `unknown-field`. Agent
+Studio's own definition omits the field because the defaults cover it.
+
 A green Remote Review for the exact integration tree can supply the build
 verdict without another command. Under a compile-only strategy, changed commit
 ancestry or mechanical replay alone does not invalidate identical tree proof.
@@ -5934,10 +5976,14 @@ repository guardrails retain their authority.
 - Platform defaults ship as embedded resources under
   [backend/Policies/prompt-rules](../../../backend/Policies/prompt-rules). The
   backend validates its required default catalogue at startup.
-- Projects publish one UTF-8 Markdown file per block directly under
-  `.agent-studio/prompt-rules/` in their configured repository. This directory
-  is independent of `.agent-studio/project.yml`. Repository paths containing
-  symbolic links are excluded. The standalone v1 Task Server claim plane
+- Projects keep one UTF-8 Markdown file per block in the installation's
+  [Studio data repository](../contracts/studio-data-repository.md#goals-and-rules-for-agents),
+  at `workspaces/<workspace>/projects/<project>/rules/<id>.md` (AGT-4983).
+  Until a project's migration commit exists, the legacy files directly under
+  `.agent-studio/prompt-rules/` of its configured repository also apply for
+  ids the data repository does not hold; repository paths containing
+  symbolic links are excluded. A project without rule files of its own gets
+  the platform defaults alone. The standalone v1 Task Server claim plane
   does not invoke this backend enrichment step.
 - Platform ids are reserved. Platform rules are considered first in catalogue
   order, followed by project files in ordinal filename order. A heading
@@ -5967,7 +6013,7 @@ the default body, and its receipt has source `project` and reason
 `project-addition`. The [card-writing guide](../contracts/card-writing-guide.md)
 is the only such rule today.
 
-For example, `.agent-studio/prompt-rules/check-fixtures.md` could contain:
+For example, the project rule `rules/check-fixtures.md` could contain:
 
 ```markdown
 ---
@@ -5982,8 +6028,11 @@ For example, `.agent-studio/prompt-rules/check-fixtures.md` could contain:
 Check the fixture inventory before publishing a delivery.
 ```
 
-Update a project block through an ordinary project card. Keep its id and
-filename and bump its version with every content or selector change. Use a
+The Owner updates a project block with
+`PUT /api/projects/{projectName}/prompt-rules/{id}`, which commits it to the
+data repository under the Owner's name, or with a hand commit in the data
+repository. Keep its id and filename and bump its version with every content
+or selector change. Use a
 patch for clarifications, a minor for compatible additions, and a major for
 changes to required workflow or applicability. The same convention applies to
 shipped defaults. Adding a platform default also registers its id in the
@@ -5992,7 +6041,9 @@ required catalogue.
 The Task tab shows the latest `enrichment-report.json`. Its `ruleBlocks`
 entries carry the id, version, source (`platform-default` or `project`),
 source path, SHA-256 of the file bytes, decision (`included` or `skipped`) and
-reason. For an invalid file, metadata or its digest can be unavailable.
+reason. A project rule read from the data repository also carries
+`fileVersion`, its data-repository file version, which the run's version set
+records. For an invalid file, metadata or its digest can be unavailable.
 `ruleWarnings` carries a code, source path and message. A pre-step execution
 links to its own report in `intake/enrichment-reports/` so prior runs retain
 their recorded versions in pipeline history. Older reports load with empty

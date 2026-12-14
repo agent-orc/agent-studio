@@ -4,6 +4,7 @@ import { cleanupE2eClients, registerE2eClient, type ClientSummary } from '../hel
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { openBoardFilters } from '../helpers/studio-nav';
 
 /**
  * Client identity + per-task attribution.
@@ -13,10 +14,8 @@ import { setTheme } from '../helpers/theme';
  * - registering a new identity returns a kebab-case id;
  * - mutations from an unknown X-Client-Id are rejected with 401;
  * - a job created with `ownerClientId` renders an owner chip on its card;
- * - the Owner filter (studio-shell "Filters" rail) narrows the board to a
- *   single client. The legacy top-bar `client-filter-select` dropdown lives
- *   only in the pre-studio-shell layout (vsCodeLayout=0); the shipping default
- *   layout exposes the same filter as an owner radio list in the activity-bar.
+ * - the Owner filter (an owner radio list in the board's Filters panel)
+ *   narrows the board to a single client.
  */
 
 interface WatchPath { name: string; path: string; rootPath: string; }
@@ -138,10 +137,9 @@ test.describe('Client identity + attribution', () => {
     await page.screenshot({ path: join(resultDir, 'client-attribution-two-owners-390.png'), fullPage: true });
     await page.setViewportSize({ width: 1280, height: 800 });
 
-    // Filter narrows the board to the chosen client. In the shipping
-    // studio-shell layout the owner filter is a radio list inside the
-    // activity-bar "Filters" rail, so open that rail first.
-    await page.getByTestId('studio-ab-filters').click();
+    // Filter narrows the board to the chosen client. The owner filter is a
+    // radio list inside the board's Filters panel, so open that panel first.
+    await openBoardFilters(page);
     const ownerRadioA = page.getByTestId(`kanban-filter-owner-${ownerA.id}`);
     const ownerRadioB = page.getByTestId(`kanban-filter-owner-${ownerB.id}`);
     const ownerRadioAll = page.getByTestId('kanban-filter-owner-all');

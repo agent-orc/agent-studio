@@ -2,6 +2,8 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'fs';
 import * as path from 'path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { openProjectDirectory } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-2795 decision cards, frontend (Dossier docs/operations/decision-cards).
@@ -172,6 +174,7 @@ async function installRoutes(page: Page): Promise<Fixture> {
     });
   });
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => json(route, {
     profile: 'local', bootstrapRequired: false, authenticated: false, user: null,
   }));
@@ -285,9 +288,6 @@ test.describe('Decision cards (AGT-2795)', () => {
     await expect(decision).toHaveText('Decision');
     await expect(page.getByTestId('task-card-decider')).toHaveText('Decider: Operator');
     await expect(page.getByTestId('task-card-blocked-by')).toHaveText('blocked by AGT-2792');
-    const decisionsCounter = page.getByTestId(`studio-explorer-project-board-count-decisions-${PROJECT}`);
-    if (!(await decisionsCounter.isVisible())) await page.getByTestId(`studio-explorer-project-${PROJECT}`).click();
-    await expect(decisionsCounter).toHaveText('1');
     // The dependant's generic waits-on chip does not repeat the decision edge.
     await expect(page.getByTestId('task-card-waiting-on')).toHaveCount(0);
 
@@ -299,8 +299,19 @@ test.describe('Decision cards (AGT-2795)', () => {
       await shot(page, `decision-board-desktop-${theme}`);
       await shot(page, `decision-board-card-desktop-${theme}`, decisionCardEl);
       await shot(page, `decision-board-dependant-card-desktop-${theme}`, dependantCardEl);
+    }
+
+    // The project row's decision count lives on the Projects page since AGT-5019.
+    await openProjectDirectory(page);
+    const decisionsCounter = page.getByTestId(`studio-explorer-project-board-count-decisions-${PROJECT}`);
+    if (!(await decisionsCounter.isVisible())) await page.getByTestId(`studio-explorer-project-${PROJECT}`).click();
+    await expect(decisionsCounter).toHaveText('1');
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
       await shot(page, `decision-header-count-desktop-${theme}`, page.getByTestId(`studio-explorer-project-board-${PROJECT}`));
     }
+    await page.goBack();
+    await expect(decisionCardEl).toBeVisible();
 
     await toPhone(page);
     await decisionCardEl.scrollIntoViewIfNeeded();

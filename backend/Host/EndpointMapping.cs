@@ -155,6 +155,7 @@ public static class EndpointMapping
         app.MapProjectDocsEndpoints();
         app.MapDossierAuthoringEndpoints();
         AgentStudio.Goals.GoalEndpoints.MapGoalEndpoints(app);
+        AgentStudio.StudioData.ProjectRuleEndpoints.MapProjectRuleEndpoints(app);
         AgentStudio.FocusGraph.FocusGraphEndpoints.MapFocusGraphEndpoints(app);
         app.MapBriefCheckProjectEndpoints();
         app.MapStudioDecisionEndpoints();
