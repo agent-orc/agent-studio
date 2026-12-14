@@ -19,6 +19,7 @@
         <span class="task-card__project-disk" aria-hidden="true">{{ identity().initial }}</span>
         <span class="task-card__project-name" data-testid="task-card-project-name">{{ job().projectName }}</span>
       </span>
+      <app-task-card-lane-facts [job]="job()" part="age" />
       @if ((job().state === '4-review' || job().state === '5-human-review') && job().qualityStudioVerdict === 'block') {
         <span class="task-card__quality-block-dot" data-testid="task-card-quality-block"
               role="img" aria-label="Quality review block" [cacTooltip]="'Quality Studio: Block'"></span>
@@ -73,6 +74,7 @@
       <span class="task-card__compact-time" [cacTooltip]="'Last activity: ' + relativeActivity()">{{ relativeActivity() }}</span>
     }
   </h3>
+  <app-task-card-lane-facts [job]="job()" part="reason" />
   @if (job().summary; as summary) {
     <p class="task-card__summary" data-testid="task-card-summary"
        [attr.data-dossier-item-scope]="job().projectName" [textContent]="summary"></p>

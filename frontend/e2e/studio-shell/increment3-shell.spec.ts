@@ -21,7 +21,7 @@ const VIEWS = [
   { name: 'overview', hash: '#/overview', prototype: '#overview', item: 'overview' },
   { name: 'taskboard', hash: '#/board', prototype: '#tasks', item: 'taskboard' },
   { name: 'projects', hash: '#/projects', prototype: '#projects', item: 'projects' },
-  { name: 'decisions', hash: '#/decision-desk', prototype: '#decisions/activity', item: 'decisions' },
+  { name: 'decisions', hash: '#/decisions/activity', prototype: '#decisions/activity', item: 'decisions' },
   { name: 'delivery', hash: '#/workspace/deployments', prototype: '#delivery/environments', item: 'delivery' },
   { name: 'settings', hash: '#/workspace/settings', prototype: '#settings/models', item: 'settings' },
 ] as const;

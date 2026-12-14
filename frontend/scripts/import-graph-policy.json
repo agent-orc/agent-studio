@@ -133,6 +133,9 @@
     ],
     "watcher": [
       "features/watcher/index.ts"
+    ],
+    "work-area": [
+      "features/work-area/index.ts"
     ]
   }
 }

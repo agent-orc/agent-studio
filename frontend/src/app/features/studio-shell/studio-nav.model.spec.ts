@@ -19,11 +19,17 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     ]);
   });
 
+  it('gives Decisions one view tab per Increment 3 tab (AGT-5020)', () => {
+    expect(studioNavItem('decisions').views.map(view => [view.id, view.label])).toEqual([
+      ['needs', 'Needs decision'], ['log', 'Log'], ['changes', 'Changes'], ['activity', 'Activity'],
+    ]);
+  });
+
   it('opens the current view the card names for each item', () => {
     const first = (id: Parameters<typeof studioNavItem>[0]) => studioNavItem(id).views[0].target;
     expect(first('overview')).toEqual({ kind: 'overview' });
     expect(first('taskboard')).toEqual({ kind: 'board' });
-    expect(first('decisions')).toEqual({ kind: 'decision-desk' });
+    expect(first('decisions')).toEqual({ kind: 'decisions', view: 'needs' });
     expect(first('chat')).toEqual({ kind: 'chat' });
     expect(first('documents')).toEqual({ kind: 'workbenches' });
     expect(first('wiki')).toEqual({ kind: 'hub', section: 'wiki' });
@@ -47,9 +53,13 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     ['chat sessions', { kind: 'welcome', page: 'chats' }, 'overview', null, { item: 'overview', view: 'chats' }],
     ['feed', { kind: 'feed' }, 'overview', null, { item: 'overview', view: 'feed' }],
     ['task detail', { kind: 'task', taskKey: 'a::AGT-1' }, 'overview', null, { item: 'taskboard', view: 'board' }],
-    ['decision record', { kind: 'decision-record', id: 'DEC-AGT-1' }, 'overview', null, { item: 'decisions', view: 'desk' }],
+    ['decision record', { kind: 'decision-record', id: 'DEC-AGT-1' }, 'overview', null, { item: 'decisions', view: 'log' }],
+    ['old decision desk', { kind: 'decision-desk' }, 'overview', null, { item: 'decisions', view: 'needs' }],
+    ['decision log tab', { kind: 'decision-desk', view: 'log' }, 'overview', null, { item: 'decisions', view: 'log' }],
+    ['decision changes tab', { kind: 'decision-desk', view: 'changes' }, 'overview', null, { item: 'decisions', view: 'changes' }],
+    ['decision activity tab', { kind: 'decision-desk', view: 'activity' }, 'overview', null, { item: 'decisions', view: 'activity' }],
     ['dossier', { kind: 'workbench', projectName: 'A', workbenchId: 'w' }, 'overview', null, { item: 'documents', view: 'documents' }],
-    ['project overview', { kind: 'hub', projectName: 'A' }, 'overview', 'overview', { item: 'overview', view: 'overview' }],
+    ['project overview', { kind: 'hub', projectName: 'A' }, 'overview', 'overview', { item: 'projects', view: null }],
     ['git view', { kind: 'hub', projectName: 'A', section: 'git' }, 'overview', 'git', { item: 'development', view: 'git' }],
     ['project deploy alias', { kind: 'hub', projectName: 'A', section: 'deployment' }, 'overview', 'deploy', { item: 'delivery', view: 'deploy' }],
     ['other project section', { kind: 'hub', projectName: 'A', section: 'security' }, 'overview', 'security', { item: 'projects', view: null }],

@@ -95,7 +95,7 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
     expect(tabs.activeTab()).toEqual({ kind: 'board', projectName: '__all__' });
 
     click(root, 'studio-nav-decisions');
-    expect(tabs.activeTab()).toEqual({ kind: 'decision-desk' });
+    expect(tabs.activeTab()).toEqual({ kind: 'decision-desk', view: 'needs' });
 
     click(root, 'studio-nav-documents');
     expect(tabs.activeTab()).toEqual({ kind: 'workbenches', projectName: null });
