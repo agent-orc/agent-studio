@@ -1069,6 +1069,8 @@ public class TaskScannerService : ITaskScanner
                         : null,
                 PostProcessingChecks = ReadPostProcessingChecks(jobDir, resolvedState),
                 SteerPendingSince = ReadSteerPendingSince(jobDir, resolvedState),
+                ConceptReview = ReadConceptReview(jobDir, resolvedState,
+                    raw.TryGetProperty("mode", out var conceptMode) ? conceptMode.GetString() : null),
                 ParkedBlocker = ReadParkedBlocker(jobDir, resolvedState),
                 NeedsInput = ReadNeedsInput(jobDir, resolvedState),
                 TaskType = ReadTaskType(raw),
@@ -1910,6 +1912,41 @@ public class TaskScannerService : ITaskScanner
     }
 
     /// <summary>
+    /// AGT-5018: a concept card in Human review waits for its concept review.
+    /// The sight-review marker (<c>steer-pending.json</c>, kind
+    /// <c>concept-sight-review</c>) adds the question and the wait start when
+    /// the delivery wrote it; a concept moved there another way still carries
+    /// the marker, so the decision desk lists every such card under Concept review.
+    /// </summary>
+    internal static ConceptReviewMarker? ReadConceptReview(string jobFolder, string state, string? mode)
+    {
+        if (!string.Equals(state, TaskStates.HumanReview, StringComparison.OrdinalIgnoreCase)
+            || !TaskModes.IsConcept(mode)) return null;
+        var path = Path.Combine(jobFolder, "steer-pending.json");
+        if (!TaskIndexWork.Exists(path)) return new(null, null);
+        try
+        {
+            var raw = TaskIndexWork.ReadBoundedText(path, BoundedFileRead.SidecarBytes);
+            if (raw is null) return new(null, null);
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("kind", out var kind) || kind.GetString() != "concept-sight-review")
+                return new(null, null);
+            var question = root.TryGetProperty("question", out var q) && q.ValueKind == JsonValueKind.String
+                ? q.GetString() : null;
+            DateTime? since = root.TryGetProperty("waitStartedAt", out var started)
+                && started.ValueKind == JsonValueKind.String && started.TryGetDateTime(out var at)
+                    ? at.ToUniversalTime() : null;
+            return new(question, since);
+        }
+        catch (Exception ex)
+        {
+            SilentCatch.Note(ex, "TaskScannerService: unreadable steer-pending.json - concept review without question");
+            return new(null, null);
+        }
+    }
+
+    /// <summary>
     /// AGT-2492: projects the durable park marker onto the card. Only the two
     /// human-decision lanes carry it, so a card that has moved on never shows a
     /// stale blocker even if its marker file outlives the park.
@@ -2741,6 +2778,7 @@ public class TaskScannerService : ITaskScanner
             OlderBriefDelivery = OlderBriefDeliveryStore.Read(jobDir),
             PostProcessingChecks = ReadPostProcessingChecks(jobDir, cached.State),
             SteerPendingSince = ReadSteerPendingSince(jobDir, cached.State),
+            ConceptReview = ReadConceptReview(jobDir, cached.State, cached.Mode),
             ParkedBlocker = ReadParkedBlocker(jobDir, cached.State),
             NeedsInput = ReadNeedsInput(jobDir, cached.State),
             Preview = AgentStudio.Deploy.CardPreviewStore.Read(jobDir)?.Preview,

@@ -9,7 +9,7 @@ import type { PrepareWorkbenchDecisionRequest, WorkbenchDecisionResult } from '.
 import { AuthSessionState } from '../../../../services/auth.service';
 import { PublicDemoModeService } from '../../../../services/public-demo-mode.service';
 import { TaskService } from '../../../../services/task.service';
-import { WorkbenchDecisionStore } from '../../../project-detail/state/workbench-decision.store';
+import { WorkbenchDecisionStore } from '../../../../services/workbench-decision.store';
 import { createOperationId } from '../../../project-detail/components/workbench-decision-panel/workbench-decision-panel.util';
 import { laneName } from '../../../../models/lane-presentation';
 import { deciderName } from '../../../../models/decision-card-presentation';

@@ -1,0 +1,1619 @@
+<!doctype html>
+<html lang="de" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Studio Prototyp — Review &amp; Inkrement-Vergleich (Inc 0 bis Inc 3)</title>
+  <style>
+    :root {
+      --bg: #f7f7f9;
+      --surface: #ffffff;
+      --subtle: #f1f3f7;
+      --line: #e1e4ec;
+      --line-strong: #cdd2de;
+      --fg-strong: #111827;
+      --fg: #2b3342;
+      --muted: #5d677a;
+      --accent: #b65f44;
+      --accent-strong: #964830;
+      --accent-soft: rgba(182, 95, 68, 0.11);
+      --accent-border: rgba(182, 95, 68, 0.30);
+      --accent-fg: #ffffff;
+      --ok: #1d7a46;
+      --ok-bg: rgba(29, 122, 70, 0.10);
+      --warn: #b05c0d;
+      --warn-bg: rgba(176, 92, 13, 0.11);
+      --danger: #c6362b;
+      --danger-bg: rgba(198, 54, 43, 0.10);
+      --info: #2e59c7;
+      --info-bg: rgba(46, 89, 199, 0.10);
+      --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+      --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, monospace;
+      --radius: 10px;
+    }
+    :root[data-theme="dark"] {
+      --bg: #0f0f1a;
+      --surface: #181825;
+      --subtle: #1e1e2e;
+      --line: #2b2c3f;
+      --line-strong: #3d3f58;
+      --fg-strong: #f1f5f9;
+      --fg: #cdd6f4;
+      --muted: #98a2bd;
+      --accent: #e08263;
+      --accent-strong: #ef9e83;
+      --accent-soft: rgba(224, 130, 99, 0.15);
+      --accent-border: rgba(224, 130, 99, 0.34);
+      --accent-fg: #11111b;
+      --ok: #a6e3a1;
+      --ok-bg: rgba(166, 227, 161, 0.12);
+      --warn: #fab387;
+      --warn-bg: rgba(250, 179, 135, 0.13);
+      --danger: #f38ba8;
+      --danger-bg: rgba(243, 139, 168, 0.14);
+      --info: #89b4fa;
+      --info-bg: rgba(137, 180, 250, 0.13);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font: 14px/1.55 var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition-duration: 0.001ms !important; animation-duration: 0.001ms !important; }
+    }
+    button, select, input, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .mono { font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .muted { color: var(--muted); }
+    a { color: var(--accent-strong); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    /* Top Sticky Navigation */
+    .doc-header {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+      padding: 8px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: nowrap;
+      gap: 8px 12px;
+    }
+    .doc-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      color: var(--fg-strong);
+      font-size: 14px;
+      white-space: nowrap;
+    }
+    .doc-nav { display: flex; align-items: center; gap: 2px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    .doc-nav a {
+      padding: 4px 8px;
+      border-radius: 6px;
+      color: var(--muted);
+      font-size: 12.5px;
+      font-weight: 550;
+      white-space: nowrap;
+    }
+    .doc-nav a:hover { background: var(--subtle); color: var(--fg-strong); text-decoration: none; }
+    .doc-controls { display: flex; align-items: center; gap: 8px; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 11px;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--fg-strong);
+      font-size: 12.5px;
+      font-weight: 550;
+      white-space: nowrap;
+    }
+    .btn:hover { background: var(--subtle); border-color: var(--line-strong); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+    .btn.primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
+
+    .wrap { width: 100%; padding: 20px 18px 72px; --reading-max: 1120px; }
+    .section { margin-bottom: 36px; scroll-margin-top: 68px; }
+    .reading-section {
+      max-width: var(--reading-max);
+      margin-inline: auto;
+      transition: max-width 150ms ease;
+    }
+    .wrap[data-reading="narrow"] .imp-list,
+    .wrap[data-imp-cols="1"] .imp-list { grid-template-columns: 1fr; }
+    .wrap[data-reading="narrow"] .two-col { grid-template-columns: 1fr; }
+    .wrap[data-reading="narrow"] .impact-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .width-ctrl {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: clamp(24px, 2.8vw, 34px);
+      line-height: 1.15;
+      letter-spacing: -0.025em;
+      color: var(--fg-strong);
+    }
+    h2 {
+      margin: 0 0 12px;
+      font-size: 20px;
+      letter-spacing: -0.015em;
+      color: var(--fg-strong);
+    }
+    h3 { margin: 0 0 6px; font-size: 15px; color: var(--fg-strong); }
+    p { margin: 0 0 10px; }
+
+    /* Badges & Tags (R1 compliant: no left stripes anywhere) */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 99px;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .badge.accent { background: var(--accent-soft); color: var(--accent-strong); border: 1px solid var(--accent-border); }
+    .badge.ok { background: var(--ok-bg); color: var(--ok); }
+    .badge.warn { background: var(--warn-bg); color: var(--warn); }
+    .badge.danger { background: var(--danger-bg); color: var(--danger); }
+    .badge.info { background: var(--info-bg); color: var(--info); }
+    .badge.neutral { background: var(--subtle); color: var(--muted); }
+
+    /* Hero KPI Impact Strip */
+    .impact-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 18px;
+    }
+    .impact-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 12px 14px;
+    }
+    .impact-label { font-size: 11.5px; color: var(--muted); font-weight: 550; }
+    .impact-delta {
+      margin-top: 4px;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--fg-strong);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+    }
+    .impact-delta .arrow { color: var(--accent); margin: 0 4px; font-weight: 600; }
+    .impact-note { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+
+    /* ---- LIVE SIDE-BY-SIDE INCREMENT COMPARATOR ---- */
+    .comparator {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .comp-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px 14px;
+      padding: 10px 14px;
+      background: var(--subtle);
+      border-bottom: 1px solid var(--line);
+    }
+    .comp-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .seg {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+    }
+    .seg button {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      padding: 4px 10px;
+      border-radius: 5px;
+      font-size: 12px;
+      font-weight: 550;
+      white-space: nowrap;
+    }
+    .seg button.active {
+      background: var(--accent);
+      color: var(--accent-fg);
+      font-weight: 600;
+    }
+    .view-tabs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface);
+      overflow-x: auto;
+      overflow-y: hidden;
+      scrollbar-width: none;
+    }
+    .view-tabs::-webkit-scrollbar { display: none; }
+    .view-tab {
+      border: 0;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      padding: 9px 11px 8px;
+      font-size: 13px;
+      font-weight: 550;
+      white-space: nowrap;
+    }
+    .view-tab:hover { color: var(--fg-strong); }
+    .view-tab.active { color: var(--fg-strong); font-weight: 650; border-bottom-color: var(--accent); }
+
+    .comp-stage {
+      display: flex;
+      height: min(820px, 80vh);
+      min-height: 560px;
+      background: var(--bg);
+      position: relative;
+      overflow: hidden;
+    }
+    .comp-pane {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      height: 100%;
+      overflow: hidden;
+    }
+    .comp-pane-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 12px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+    .comp-frame-wrap {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      justify-content: center;
+      background: var(--subtle);
+      overflow: auto;
+      position: relative;
+    }
+    .comp-frame {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      background: var(--surface);
+      display: block;
+    }
+    .comp-shot {
+      width: 100%;
+      height: auto;
+      display: block;
+      object-fit: contain;
+      align-self: flex-start;
+    }
+    .comp-divider {
+      width: 8px;
+      flex: 0 0 8px;
+      background: var(--line);
+      cursor: col-resize;
+      position: relative;
+      display: grid;
+      place-items: center;
+    }
+    .comp-divider:hover, .comp-divider.dragging { background: var(--accent); }
+    .comp-divider::after {
+      content: "";
+      width: 2px;
+      height: 28px;
+      border-radius: 2px;
+      background: var(--surface);
+    }
+
+    /* Viewport width simulation */
+    .vp-mobile .comp-frame, .vp-mobile .comp-shot { width: 390px; border-left: 1px solid var(--line-strong); border-right: 1px solid var(--line-strong); }
+    .vp-laptop .comp-frame { width: 1200px; }
+
+    /* Context Callout Bar under Comparator */
+    .comp-notes {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      padding: 10px 12px;
+      border-top: 1px solid var(--line);
+      background: var(--subtle);
+      font-size: 12.5px;
+    }
+    .comp-notes.two-up { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .comp-note-box {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+
+    /* Feedback Grid */
+    .two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+    .card ul { margin: 8px 0 0; padding-left: 18px; }
+    .card li { margin-bottom: 6px; }
+
+    /* Improvement Register */
+    .filter-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .imp-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .imp-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .imp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .imp-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      font-size: 12.5px;
+    }
+    .imp-col {
+      padding: 8px 10px;
+      border-radius: 7px;
+      background: var(--subtle);
+    }
+    .imp-col strong { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 3px; }
+    .imp-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 6px;
+      border-top: 1px solid var(--line);
+      font-size: 12px;
+    }
+
+    /* Audit Table */
+    table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; font-size: 13px; }
+    th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { background: var(--subtle); font-size: 12px; color: var(--muted); font-weight: 650; }
+    tr:last-child td { border-bottom: 0; }
+
+    /* Decision Export */
+    .verdict-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .verdict-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .verdict-card input {
+      width: 100%;
+      padding: 6px 8px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--bg);
+      font-size: 12.5px;
+    }
+    textarea.export-out {
+      width: 100%;
+      min-height: 150px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      resize: vertical;
+    }
+
+    @media (max-width: 1280px) {
+      .impact-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .imp-list { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 900px) {
+      .two-col, .comp-notes, .verdict-grid { grid-template-columns: 1fr; }
+      .impact-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .imp-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+<header class="doc-header">
+  <div class="doc-brand">
+    <span class="badge accent">Inkrement-Workbench</span>
+    <span>Agent Studio · Inc 0 → Inc 1 → Inc 2 → Inc 3</span>
+  </div>
+  <nav class="doc-nav" aria-label="Dokumentabschnitte">
+    <a href="#inc3">Inc 3</a>
+    <a href="#compare">Live-Vergleich</a>
+    <a href="#feedback">Review</a>
+    <a href="#improvements">Verbesserungen (30)</a>
+    <a href="#rules">Hard Rules</a>
+    <a href="#verdict">Export</a>
+  </nav>
+  <div class="doc-controls">
+    <div class="width-ctrl" title="Synchronisiert Review, Argumente, Register & Entscheidungen automatisch mit der oben gewählten Ansicht">
+      <span>Fokus:</span>
+      <div class="seg" id="autoScopeSeg" role="group" aria-label="Automatischer Ansichts-Filter">
+        <button type="button" data-scope="auto" class="active" id="autoScopeBtn">Aktuelle Ansicht</button>
+        <button type="button" data-scope="all">Alle</button>
+      </div>
+    </div>
+    <div class="width-ctrl" title="Breite für Text-, Review- und Register-Abschnitte (Live-Vergleich bleibt vollbreit)">
+      <span>Breite:</span>
+      <div class="seg" id="readingWidthSeg" role="group" aria-label="Lesebreite konfigurieren">
+        <button type="button" data-rw="narrow" data-px="920px">920</button>
+        <button type="button" data-rw="medium" data-px="1120px" class="active">1120</button>
+        <button type="button" data-rw="wide" data-px="1440px">1440</button>
+        <button type="button" data-rw="full" data-px="100%">Voll</button>
+      </div>
+    </div>
+    <a class="btn" href="http://127.0.0.1:4043/" target="_blank" rel="noopener">Inc 0 ↗</a>
+    <a class="btn" href="prototype/index.html" target="_blank" rel="noopener">Inc 1 ↗</a>
+    <a class="btn primary" href="prototype-inc2/index.html" target="_blank" rel="noopener">Inc 2 ↗</a>
+    <button class="btn" id="docThemeBtn" type="button">Dunkel</button>
+  </div>
+</header>
+
+<main class="wrap" id="docWrap" data-reading="medium" data-imp-cols="1">
+  <!-- Intro & Quantitative Impact -->
+  <section class="section reading-section">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+      <span class="badge neutral">Stand: 13.12.2026</span>
+      <span class="badge neutral">Inc 0: agt-studio-prototype @ 84781572</span>
+      <span class="badge ok">Inc 1: Dichte, R3 &amp; Konsistenz</span>
+      <span class="badge accent">Inc 2: Versionierung, Folgen-Analyse &amp; Change-Monitor</span>
+      <span class="badge ok">Inc 3: release-nah, echter AGT-Stand 13.12., entschiedene Begriffe</span>
+    </div>
+    <h1>Review des Agent Studio Prototyps &amp; Multi-Inkrement-Vergleich</h1>
+    <p class="muted" style="max-width:92ch">
+      Dieses Dokument kombiniert das Review des aktuellen Prototyps (<strong>Inc 0</strong>, live auf <span class="mono">http://127.0.0.1:4043</span>) mit zwei direkt vergleichbaren Ausbaustufen: <strong>Inc 1</strong> (visuelle Dichte, R3-Summen, einheitliche Navigation) und <strong>Inc 2</strong> (universelle Versionierung für Team-Mitglieder, Goals, Prompts/Skills &amp; Dokumente, unveränderliche Versions-Pins auf historischen Entscheidungen, Folgen-Vorschau und die neue Rolle <strong>Org &amp; Change Steward</strong> mit Vorher/Nachher-Wirkungsmonitoring).
+    </p>
+
+    <div class="impact-grid">
+      <div class="impact-card">
+        <div class="impact-label">Taskboard-Karten im Viewport</div>
+        <div class="impact-delta">~1,5 <span class="arrow">→</span> 4+</div>
+        <div class="impact-note">~280 px → ~115 px Höhe (Working)</div>
+      </div>
+      <div class="impact-card">
+        <div class="impact-label">Org-Chart Chrome-Höhe</div>
+        <div class="impact-delta">~340 px <span class="arrow">→</span> ~156 px</div>
+        <div class="impact-note">+184 px freie Canvas-Fläche</div>
+      </div>
+      <div class="impact-card">
+        <div class="impact-label">Document-Board Spaltenbreite</div>
+        <div class="impact-delta">5× 20% <span class="arrow">→</span> +22%</div>
+        <div class="impact-note">Leere Draft-Spalte als 44px-Rail</div>
+      </div>
+      <div class="impact-card">
+        <div class="impact-label">R3 Summen-Abweichungen</div>
+        <div class="impact-delta">2 <span class="arrow">→</span> 0</div>
+        <div class="impact-note">Overview (160) &amp; Wiki (151) exakt</div>
+      </div>
+      <div class="impact-card">
+        <div class="impact-label">Tab-Designmuster</div>
+        <div class="impact-delta">3 <span class="arrow">→</span> 1</div>
+        <div class="impact-note">Eine einheitliche Unterstreichungs-Leiste</div>
+      </div>
+      <div class="impact-card">
+        <div class="impact-label">Journey-Tabelle (1440×900)</div>
+        <div class="impact-delta">unter Fold <span class="arrow">→</span> sichtbar</div>
+        <div class="impact-note">Phasen-Balken statt 4-Zeilen-Tabelle</div>
+      </div>
+    </div>
+  </section>
+
+
+  <!-- SECTION 0: INC 3 REVIEW + CHANGES -->
+  <section class="section reading-section" id="inc3">
+    <h2>Inc 3 · Review von Inc 2 und release-naher Stand</h2>
+    <p class="muted" style="max-width:92ch">
+      Inc 3 baut auf Inc 2 auf und soll die Vorlage für die nächste Produktversion werden. Grundlage sind der echte AGT-Stand vom
+      <strong>13.12.2026, 20:07 UTC</strong> (per <span class="mono">studio-op</span>: 130 offene Karten, Deploy 82, Eskalationen, Quota)
+      und die entschiedenen Begriffe (Team member statt Persona, Organisation department, Decision record und Change record, Product language English).
+      Öffnen: <a href="prototype-inc3/index.html#overview" target="_blank" rel="noopener"><span class="mono">prototype-inc3/index.html#overview</span></a>.
+      Der Schalter <strong>Prototype notes</strong> unten im Footer zeigt je Ansicht, welche AGT-Karten sie abbildet, und markiert Tabs mit Beispieldaten.
+    </p>
+    <div class="impact-grid">
+      <div class="impact-card"><div class="impact-label">Offene Karten</div><div class="impact-delta">160 <span class="arrow">→</span> 130</div><div class="impact-note">Echter Board-Stand statt Beispielzahl</div></div>
+      <div class="impact-card"><div class="impact-label">Lanes</div><div class="impact-delta">4 Gruppen <span class="arrow">→</span> 7 Lanes</div><div class="impact-note">Plan 72 + Run 8 + Decide 50 = 130</div></div>
+      <div class="impact-card"><div class="impact-label">Begriffe</div><div class="impact-delta">Persona <span class="arrow">→</span> Team member</div><div class="impact-note">Org &amp; Change Steward → Organisation department (Ellis)</div></div>
+      <div class="impact-card"><div class="impact-label">Live-Stand</div><div class="impact-delta">Hold e1aaf37af <span class="arrow">→</span> Deploy 82</div><div class="impact-note">ae2e8dd92, live seit 13.12. 10:52 UTC</div></div>
+      <div class="impact-card"><div class="impact-label">Change Monitor</div><div class="impact-delta">Nav-Punkt <span class="arrow">→</span> Decisions › Changes</div><div class="impact-note">Change record = Decision record der Art Change</div></div>
+      <div class="impact-card"><div class="impact-label">Prüfung</div><div class="impact-delta">87 Ansichten</div><div class="impact-note">hell, dunkel, mobil: 0 JS-Fehler, kein Überlauf</div></div>
+    </div>
+
+    <h3 style="margin-top:18px">Befunde aus dem Inc-2-Review</h3>
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr><th style="width:34px">#</th><th>Befund in Inc 2</th><th style="width:80px">Gewicht</th><th>In Inc 3</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td>Prototyp-Hinweise im Produkt-UI: „Inc 2“-Badge, „R3 exact“, „New (Inc 2)“, Steward-Text im Footer</td><td>hoch</td><td>Entfernt. Hinweise nur noch über den Schalter Prototype notes.</td></tr>
+          <tr><td>2</td><td>Erfundene Installationsrolle „Org &amp; Change Steward“, widerspricht E53–E59</td><td>hoch</td><td>Organisation department je Team (Ellis), Status Not activated; schlägt Rücknahmen vor, entscheidet nicht.</td></tr>
+          <tr><td>3</td><td>„Persona“ statt „Team member“ (E40, E45), Rollen-Namen statt Vornamen</td><td>hoch</td><td>Team member und Agent role überall; neutrale Vornamen (E41), Handle @name-agt (E43).</td></tr>
+          <tr><td>4</td><td>Lane-Modell falsch: „Done &amp; Decide 107“ als offen gezählt, Preparation und Auto review fehlen</td><td>hoch</td><td>Sieben echte Lanes in drei Gruppen; Summen stimmen auf Overview, Taskboard und Projekten.</td></tr>
+          <tr><td>5</td><td>Veraltete Daten: 160 offen, Release-Hold e1aaf37af, Prod 9b9c53b6, Opus 4.6 / Sonnet 4.5, Quota 73/23</td><td>hoch</td><td>Capture vom 13.12.: Deploy 82, Opus 5.5 / GPT-6.2 Sol, Claude 44 % / Codex 5 %.</td></tr>
+          <tr><td>6</td><td>IDs CHG-xx und DEC-xx statt einer Decision-record-ID</td><td>mittel</td><td>DEC-AGT-nnn und CH-AGT-nn; Querverweise zwischen Seiten angepasst.</td></tr>
+          <tr><td>7</td><td>Change Monitor als eigener Menüpunkt mit Alarm-Badge</td><td>mittel</td><td>Unter Decisions › Changes: Erwartung vor dem Speichern, Fenster 14 Tage oder 20 Läufe, Overlap, Verdict, Aktionen.</td></tr>
+          <tr><td>8</td><td>Task detail bietet drei Layout-Varianten statt einer Entscheidung</td><td>mittel</td><td>Ein Layout; Lane- und Modell-Auswahl mit echten Lanes und Modellen.</td></tr>
+          <tr><td>9</td><td>Deutsche Texte im UI („Folgen bei Änderung“, „Konzeptionell“, „Übergangsgarantien“)</td><td>mittel</td><td>Englisch (Produktsprache).</td></tr>
+          <tr><td>10</td><td>Dünne, erfundene Run-Seiten (Development, Delivery, Operations, Installation)</td><td>mittel</td><td>Deploy-Historie 78–82, Deploy-Ablauf mit Dauern, Hosts, laufende Karten, Infrastruktur-Eskalationen, Backups nicht aktiv (AGT-4570).</td></tr>
+          <tr><td>11</td><td>Seitentitel mit Slogans („Second Organizational Pillar“, „Population Analytics“)</td><td>niedrig</td><td>Sachliche Titel.</td></tr>
+          <tr><td>12</td><td>Kryptische Symbolzeilen auf Board-Karten</td><td>niedrig</td><td>Karten zeigen Modell, Denkstufe, Alter und bei Eskalation den Grund.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3 style="margin-top:18px">Was Inc 3 je Bereich zeigt</h3>
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr><th style="width:150px">Bereich</th><th>Inhalt</th><th style="width:140px">Daten</th></tr></thead>
+        <tbody>
+          <tr><td><a href="prototype-inc3/index.html#overview" target="_blank" rel="noopener">Overview</a></td><td>Was den Owner braucht (Escalated, Human review, Changes im Fenster, Abteilungen), 130 offene Karten als Summenbalken, Abteilungsberichte mit Status und Kennzahlen, Running now, Completed per day, Recent changes, Capacity, Projekte mit Summenzeile</td><td>echt, Abteilungen Beispiel</td></tr>
+          <tr><td><a href="prototype-inc3/index.html#tasks" target="_blank" rel="noopener">Taskboard</a></td><td>Alle 130 Karten in Plan · Run · Decide, Backlog eingeklappt, Suche, Projektfilter, Board und List; jede Karte öffnet das Task detail</td><td>echt</td></tr>
+          <tr><td><a href="prototype-inc3/index.html#hierarchy" target="_blank" rel="noopener">Team</a></td><td>Team chart (Owner → Lead → Members → Departments), Profil mit Kennzahlen, Kontext je Sitzung, Rechten und Relationen; Members, Departments, Agent roles, Team catalog; „Change model“ zeigt die Folgen vor dem Speichern und legt einen Change record an</td><td>Beispiel auf Basis der Konzeptseite</td></tr>
+          <tr><td><a href="prototype-inc3/index.html#decisions" target="_blank" rel="noopener">Decisions</a></td><td>Needs decision (Eskalationen nach Art, Human review), Decision log mit Second opinion und Dispute decider, Changes mit Verdict und Aktionen (Keep, Propose revert, Comparison run mit Kosten), Activity</td><td>Eskalationen echt, Records Beispiel</td></tr>
+          <tr><td><a href="prototype-inc3/index.html#development" target="_blank" rel="noopener">Run-Bereich</a></td><td>Development, Delivery, Operations, Installation mit Deploy 82 und Historie; Security-, Usage- und Rollout-Tabs als Beispiel markiert</td><td>echt, Rest Beispiel</td></tr>
+          <tr><td>Global</td><td>Suche mit Ctrl K über Karten, Team members, Decision und Change records; Live-Chip „Deploy 82“; Footer mit Capture-Zeit und Quota</td><td>echt</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3 style="margin-top:18px">Noch Beispieldaten oder offen</h3>
+    <ul class="muted" style="max-width:92ch">
+      <li>Documents, Wiki, Goals, Insights, Chat, Users, Settings und Instructions sind aus Inc 2 übernommen und nur sprachlich bereinigt; die Zahlen dort sind Beispiele.</li>
+      <li>Team-Kennzahlen (Läufe, Kosten, Annahmequote), Abteilungsberichte und die meisten Decision- und Change-Records sind plausible Beispiele, angelehnt an die gelieferten Karten AGT-4955 bis AGT-4980.</li>
+      <li>Product state (Planned, On develop, Released, Live) ist auf den Dokumentkarten noch nicht zu sehen.</li>
+      <li>Frage an dich: Bleiben Goals, Insights und Chat in der ersten Release-Version, oder werden sie zurückgestellt?</li>
+    </ul>
+  </section>
+
+  <!-- SECTION 1: LIVE 3-WAY SIDE-BY-SIDE INCREMENT COMPARATOR -->
+  <section class="section" id="compare">
+    <div style="display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+      <h2>1. Interaktiver Inkrement-Vergleich (bis zu 3 nebeneinander)</h2>
+      <div class="seg" id="pairPresetSeg" role="group" aria-label="Schnellauswahl Inkremente">
+        <button type="button" data-preset="triple" class="active">Inc 1 | 2 | 3</button>
+        <button type="button" data-preset="inc0-live|inc1-live">Inc 0 ↔ Inc 1</button>
+        <button type="button" data-preset="inc1-live|inc2-live">Inc 1 ↔ Inc 2</button>
+        <button type="button" data-preset="inc0-live|inc2-live">Inc 0 ↔ Inc 2</button>
+        <button type="button" data-preset="inc2-live|inc3-live">Inc 2 ↔ Inc 3</button>
+      </div>
+    </div>
+
+    <div class="comparator">
+      <div class="comp-toolbar">
+        <div class="comp-group">
+          <label class="muted" style="font-size:12px">1:</label>
+          <select id="leftIncSelect" class="btn" style="height:28px;padding:0 8px">
+            <option value="inc0-live">Inc 0 · Original (:4043)</option>
+            <option value="inc0-shot">Inc 0 · Offline-Snapshot</option>
+            <option value="inc1-live" selected>Inc 1 · Dichte &amp; R3</option>
+            <option value="inc2-live">Inc 2 · Versionierung</option>
+            <option value="inc3-live">Inc 3 · Release-nah</option>
+          </select>
+          <span id="midSelectWrap" style="display:inline-flex;align-items:center;gap:6px">
+            <label class="muted" style="font-size:12px">2:</label>
+            <select id="midIncSelect" class="btn" style="height:28px;padding:0 8px">
+              <option value="inc2-live" selected>Inc 2 · Versionierung</option>
+              <option value="inc1-live">Inc 1 · Dichte &amp; R3</option>
+              <option value="inc0-live">Inc 0 · Original (:4043)</option>
+              <option value="inc3-live">Inc 3 · Release-nah</option>
+            </select>
+          </span>
+          <label class="muted" style="font-size:12px">3:</label>
+          <select id="rightIncSelect" class="btn" style="height:28px;padding:0 8px">
+            <option value="inc3-live" selected>Inc 3 · Release-nah</option>
+            <option value="inc2-live">Inc 2 · Versionierung</option>
+            <option value="inc1-live">Inc 1 · Dichte &amp; R3</option>
+            <option value="inc0-live">Inc 0 · Original (:4043)</option>
+          </select>
+        </div>
+
+        <div class="comp-group">
+          <div class="seg" id="modeSeg" role="group" aria-label="Vergleichsmodus">
+            <button type="button" data-mode="triple" class="active">3 Spalten</button>
+            <button type="button" data-mode="split">2 Spalten</button>
+            <button type="button" data-mode="ab">Flip (1/2/3)</button>
+            <button type="button" data-mode="left">Nur 1</button>
+            <button type="button" data-mode="mid">Nur 2</button>
+            <button type="button" data-mode="right">Nur 3</button>
+          </div>
+          <div class="seg" id="vpSeg" role="group" aria-label="Viewport">
+            <button type="button" data-vp="desktop" class="active">Desktop</button>
+            <button type="button" data-vp="mobile">Mobile 390px</button>
+          </div>
+          <button type="button" class="btn" style="height:28px;font-size:12px" id="flipAbBtn" hidden>Wechseln (1/2/3)</button>
+        </div>
+      </div>
+
+      <div class="view-tabs" id="compViewTabs" role="tablist" aria-label="Ansichten synchron umschalten"></div>
+
+      <div class="comp-stage" id="compStage">
+        <!-- Pane 1 (Inc 0) -->
+        <div class="comp-pane" id="paneLeft" style="flex:0 0 33.33%">
+          <div class="comp-pane-head">
+            <div style="display:flex;align-items:center;gap:6px;min-width:0">
+              <span class="badge neutral" id="leftBadgeLabel">Inc 0 · Baseline</span>
+              <span class="mono muted" id="leftUrlLabel" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+            </div>
+            <a id="leftOpenLink" href="http://127.0.0.1:4043/#overview" target="_blank" rel="noopener" style="font-size:12px;flex-shrink:0">↗</a>
+          </div>
+          <div class="comp-frame-wrap" id="leftFrameWrap">
+            <iframe class="comp-frame" id="leftFrame" title="Spalte 1"></iframe>
+          </div>
+        </div>
+
+        <!-- Divider 1 -->
+        <div class="comp-divider" id="compDivider1" role="separator" aria-orientation="vertical" aria-label="Breite Spalte 1/2 anpassen" tabindex="0"></div>
+
+        <!-- Pane 2 (Inc 1) -->
+        <div class="comp-pane" id="paneMid" style="flex:0 0 33.33%">
+          <div class="comp-pane-head">
+            <div style="display:flex;align-items:center;gap:6px;min-width:0">
+              <span class="badge ok" id="midBadgeLabel">Inc 1 · Dichte &amp; R3</span>
+              <span class="mono muted" id="midUrlLabel" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+            </div>
+            <a id="midOpenLink" href="prototype/index.html#overview" target="_blank" rel="noopener" style="font-size:12px;flex-shrink:0">↗</a>
+          </div>
+          <div class="comp-frame-wrap" id="midFrameWrap">
+            <iframe class="comp-frame" id="midFrame" title="Spalte 2"></iframe>
+          </div>
+        </div>
+
+        <!-- Divider 2 -->
+        <div class="comp-divider" id="compDivider2" role="separator" aria-orientation="vertical" aria-label="Breite Spalte 2/3 anpassen" tabindex="0"></div>
+
+        <!-- Pane 3 (Inc 2) -->
+        <div class="comp-pane" id="paneRight" style="flex:1 1 33.34%">
+          <div class="comp-pane-head">
+            <div style="display:flex;align-items:center;gap:6px;min-width:0">
+              <span class="badge accent" id="rightBadgeLabel">Inc 2 · Versionierung &amp; Impact</span>
+              <span class="mono muted" id="rightUrlLabel" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+            </div>
+            <a id="rightOpenLink" href="prototype-inc2/index.html#overview" target="_blank" rel="noopener" style="font-size:12px;flex-shrink:0">↗</a>
+          </div>
+          <div class="comp-frame-wrap" id="rightFrameWrap">
+            <iframe class="comp-frame" id="rightFrame" title="Spalte 3"></iframe>
+          </div>
+        </div>
+      </div>
+
+      <!-- Per-View 3-Column Delta Summary -->
+      <div class="comp-notes" id="compNotes">
+        <div class="comp-note-box">
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--muted);margin-bottom:4px">Inc 0 · Befund (Baseline)</div>
+          <div id="noteBefore"></div>
+        </div>
+        <div class="comp-note-box" id="noteMidBox">
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--ok);margin-bottom:4px">Inc 1 · Dichte, R3 &amp; Konsistenz</div>
+          <div id="noteInc1"></div>
+        </div>
+        <div class="comp-note-box">
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--accent-strong);margin-bottom:4px">Inc 2 · Versionierung &amp; Change-Monitor</div>
+          <div id="noteInc2"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 2: CONTEXT-SYNCED REVIEW, ARGUMENTS & RATIONALE -->
+  <section class="section reading-section" id="feedback">
+    <div style="display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <h2 style="margin:0" id="feedbackHeading">2. Review, Überlegungen &amp; Argumente</h2>
+        <span class="badge accent" id="feedbackScopeBadge">Fokus: Overview</span>
+      </div>
+      <button type="button" class="btn" style="height:26px;font-size:12px" data-toggle-scope="1" id="feedbackToggleBtn">Alle Ansichten zeigen</button>
+    </div>
+    <div id="feedbackDynamic"></div>
+    <div id="feedbackGlobal" hidden>
+    <div class="two-col">
+      <div class="card">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+          <span class="badge ok">Stärken</span>
+          <h3 style="margin:0">Was bereits außergewöhnlich gut funktioniert</h3>
+        </div>
+        <ul>
+          <li><strong>Ehrliche, evidenzbasierte Datenbasis:</strong> Kein Marketing-Dummy, sondern echte <span class="mono">studio-op</span>-Captures mit expliziten Datenlücken („Not measured“, „No drill recorded“) und sauberer Trennung zwischen <em>Studio capture</em> und <em>Capture + examples</em>.</li>
+          <li><strong>Starkes Token- und Theme-Fundament:</strong> Sowohl Hell- als auch Dunkelmodus sind kontraststark, ruhig und halten R1 (keine bunten linken Randbalken) konsequent ein.</li>
+          <li><strong>Hohe Domänentiefe:</strong> Vom Portfolio über Taskboard, Entscheidungen, Wiki/Dokumente, Org-Chart und Instruktionen bis zu <em>Task Journeys</em> und <em>Sample App Operations</em> ist der gesamte Software-Lifecycle glaubwürdig abgedeckt.</li>
+          <li><strong>Klare Operations- &amp; Journey-Basis:</strong> <span class="mono">#operations</span> und <span class="mono">#insights/journey</span> zeigen bereits eine sehr gute Struktur für operative Diagnose und Cycle-Time-Analyse.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+          <span class="badge danger">Kernprobleme</span>
+          <h3 style="margin:0">Wo der Prototyp aktuell Reibung und Unruhe erzeugt</h3>
+        </div>
+        <ul>
+          <li><strong>Taskboard-Karten sind ~2,3× zu hoch:</strong> Jede Karte wiederholt 5 verbose Label-Zeilen, 2× „not recorded“-Rauschen und einen 2-zeiligen Snapshot-Footer (obwohl der Capture-Stand oben global steht) plus leere <span class="mono">...</span>-Zeile. Auf 900 px Höhe passen nur ~1,5 Karten pro Spalte.</li>
+          <li><strong>Overview vergräbt die Triage &amp; bricht R3:</strong> Oben stehen <em>66 + 6 + 84 = 156</em> („In testing“ vermischt Reviews &amp; Eskalationen), das Board zählt <em>160</em>; akute Eskalationen (12) und Release-Hold sind rechts in der Tabelle bzw. erst weit unter dem Fold sichtbar; 8 Sektionen bilden eine Endlos-Scrollseite.</li>
+          <li><strong>Drei konkurrierende Tab-Systeme &amp; zwei Akzentfarben:</strong> Terrakotta-Unterstreichung oben, blaue Unterstreichung direkt darunter (Org-Chart, Document Board), und umrandete Pill-Buttons im Wiki. Das erzeugt visuellen „Werkzeugkasten-Stil“ statt einer konsistenten App-Sprache.</li>
+          <li><strong>Spalten-Kollaps &amp; Chrome-Overhead:</strong> Im Document Board frisst das leere <em>Draft (0)</em> 20% Breite und zerreißt deutsche Komposita (<span class="mono">Ausführungsmod / ell</span>). Im Org-Chart liegen 340 px Navigation/Controls über dem Canvas plus doppelter Inspektor darunter.</li>
+        </ul>
+      </div>
+    </div>
+    </div>
+  </section>
+
+  <!-- SECTION 3: COMPLETE IMPROVEMENT REGISTER -->
+  <section class="section reading-section" id="improvements">
+    <div style="display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <h2 style="margin:0">3. Verbesserungs-Register &amp; Maßnahmen</h2>
+        <span class="badge accent" id="impScopeBadge">Automatisch gefiltert: Overview</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn" style="height:26px;font-size:12px" data-toggle-scope="1" id="impToggleBtn">Alle 22 zeigen</button>
+        <div class="seg" id="impColsSeg" role="group" aria-label="Spaltenzahl im Register">
+          <button type="button" data-cols="1" class="active">1 Spalte (ruhig)</button>
+          <button type="button" data-cols="2">2 Spalten</button>
+        </div>
+      </div>
+    </div>
+    <div class="filter-bar">
+      <div class="seg" id="catFilterSeg" role="group" aria-label="Nach Kategorie filtern">
+        <button type="button" data-cat="all" class="active">Alle (30)</button>
+        <button type="button" data-cat="Inc 3 · Release-nah">Inc 3 · Release-nah (8)</button>
+        <button type="button" data-cat="Versionierung & Impact">Inc 2 · Versionierung &amp; Impact (6)</button>
+        <button type="button" data-cat="Inhalt & IA">Inhalt &amp; IA</button>
+        <button type="button" data-cat="Visuelle Dichte">Visuelle Dichte</button>
+        <button type="button" data-cat="Konsistenz">Konsistenz</button>
+        <button type="button" data-cat="Hard Rules">Hard Rules</button>
+        <button type="button" data-cat="Mobile">Mobile</button>
+      </div>
+      <span class="muted" id="impCountLabel" style="font-size:12.5px">22 Verbesserungen sichtbar</span>
+    </div>
+    <div class="imp-list" id="impList"></div>
+  </section>
+
+  <!-- SECTION 4: HARD RULES AUDIT -->
+  <section class="section reading-section" id="rules">
+    <div style="display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <h2 style="margin:0">4. Audit gegen Style-Guide Hard Rules (R1–R9)</h2>
+        <span class="badge neutral" id="rulesScopeBadge">Relevante Regeln für Overview</span>
+      </div>
+    </div>
+    <div style="overflow-x:auto">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:90px">Regel</th>
+            <th>Anforderung</th>
+            <th>Status Inc 0 (Baseline)</th>
+            <th>Status Inc 1 / Inc 2 (Verbessert)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr data-rule="R1">
+            <td class="mono"><strong>R1</strong></td>
+            <td>Keine farbigen linken Akzentbalken (Ausnahme: aktiver Nav-Indikator)</td>
+            <td><span class="badge ok">Eingehalten</span></td>
+            <td><span class="badge ok">Eingehalten</span> (Status nur per Surface-Tint, Badge, Dot)</td>
+          </tr>
+          <tr data-rule="R2">
+            <td class="mono"><strong>R2</strong></td>
+            <td>Full-Bleed-Ansichten ohne künstliches Narrow-Cap</td>
+            <td><span class="badge warn">Teilweise</span> (<span class="mono">max-width: 105rem</span>, Decisions-Text auf ~65ch gedrückt)</td>
+            <td><span class="badge ok">Behoben</span> (volle Breite, Decisions-Erklärung 2-spaltig ausbalanciert)</td>
+          </tr>
+          <tr data-rule="R3">
+            <td class="mono"><strong>R3</strong></td>
+            <td>Aggregat-Summen = Summe sichtbarer Kinder (Sum Invariant)</td>
+            <td><span class="badge danger">2 Abweichungen</span> (Overview 156 vs. Board 160; Wiki 142 vs. Sidebar 151)</td>
+            <td><span class="badge ok">Behoben</span> (160 = 48+5+107 &amp; Projektsumme; Wiki 141+1+9 = 151)</td>
+          </tr>
+          <tr data-rule="R4">
+            <td class="mono"><strong>R4</strong></td>
+            <td>Akute Signale nur für akute Zustände, ruhige Historie</td>
+            <td><span class="badge ok">Gut</span> (akute Eskalationen jedoch untergeordnet)</td>
+            <td><span class="badge ok">Geschärft</span> (Action-First Attention Strip ganz oben, Historie ruhig)</td>
+          </tr>
+          <tr data-rule="R5">
+            <td class="mono"><strong>R5</strong></td>
+            <td>Hell- &amp; Dunkelmodus durchgängig + <span class="mono">prefers-reduced-motion</span></td>
+            <td><span class="badge ok">Eingehalten</span></td>
+            <td><span class="badge ok">Eingehalten</span> (Live-Synchronisation über beide Modi)</td>
+          </tr>
+          <tr data-rule="R7">
+            <td class="mono"><strong>R7</strong></td>
+            <td>Flache Admin-Grammatik, einzeilige Köpfe, keine Wiederholung impliziter Fakten</td>
+            <td><span class="badge danger">Verletzt</span> (Capture-Timestamps auf jeder Karte; „Not recorded“-Zeilen)</td>
+            <td><span class="badge ok">Behoben</span> (globaler Capture-Stamp; leere Felder in Inspektor/Empty-Hint)</td>
+          </tr>
+          <tr data-rule="R8">
+            <td class="mono"><strong>R8</strong></td>
+            <td>Scroll-Panel hält vertikale Tastatur-Navigation im Panel</td>
+            <td><span class="badge ok">Vorhanden</span></td>
+            <td><span class="badge ok">Eingehalten</span> (Slide-Over-Inspektor fängt Pfeil-/Page-Tasten ab)</td>
+          </tr>
+          <tr data-rule="R9">
+            <td class="mono"><strong>R9</strong></td>
+            <td>Ein Name und ein Ton pro Lane aus einer Quelle</td>
+            <td><span class="badge warn">Drift</span> („In testing“ auf Overview vs. „Human Review / Escalated“ auf Board)</td>
+            <td><span class="badge ok">Vereinheitlicht</span> (durchgängige Lane-Namen &amp; Token-Töne)</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- SECTION 5: REVIEW VERDICT & EXPORT -->
+  <section class="section reading-section" id="verdict">
+    <div style="display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <h2 style="margin:0">5. Deine Entscheidung &amp; Export für Inc 3 / AGT-Karte</h2>
+        <span class="badge accent" id="verdictScopeBadge">Fokus: Overview</span>
+      </div>
+      <button type="button" class="btn" style="height:26px;font-size:12px" data-toggle-scope="1" id="verdictToggleBtn">Alle Ansichten bewerten</button>
+    </div>
+    <p class="muted" id="verdictSubtitle">Im Fokus-Modus bewertest du direkt die oben gewählte Ansicht; der Markdown-Export sammelt alle Bewertungen über sämtliche Ansichten.</p>
+    <div class="verdict-grid" id="verdictGrid"></div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;gap:10px;flex-wrap:wrap">
+      <strong style="font-size:13px;color:var(--fg-strong)">Export-Vorschau (Markdown)</strong>
+      <button type="button" class="btn primary" id="copyVerdictBtn">Entscheidung kopieren</button>
+    </div>
+    <textarea class="export-out" id="verdictOut" readonly></textarea>
+  </section>
+</main>
+
+<script>
+(function () {
+  // Extensible Increment Registry — add Inc 2, Inc 3 here in future iterations!
+  const VIEWS = [
+    {
+      id: 'overview',
+      inc3Hash: '#overview',
+      label: 'Overview',
+      inc0Hash: '#overview',
+      inc1Hash: '#overview',
+      shot: 'baseline-shots/overview.png',
+      before: '8 gestapelte Sektionen auf einer Endlos-Seite; akute Eskalationen (12) und Release-Hold sind rechts in der Tabelle bzw. unter dem Fold versteckt; KPI-Köpfe summieren 66+6+84=156 (statt 160) und mischen Reviews unter „In testing“; 4-Spalten-Ops-Kacheln brechen „installation-wide“ und „None recorded“ unsauber um.',
+      after: 'Action-First Attention Strip ganz oben (12 Escalations · 46 Human Reviews · Release Hold e1aaf37af mit 1-Klick-Triage); R3-exakte KPI-Karten (160 = 48 Backlog + 5 Active + 107 Done & Decide); klare 2-Tab-Teilung („Portfolio & Attention“ | „Operations & Briefings“) statt Endlos-Scroll; umbruchfreie Ops-Kacheln.',
+    },
+    {
+      id: 'tasks',
+      inc3Hash: '#tasks',
+      label: 'Taskboard',
+      inc0Hash: '#tasks',
+      inc1Hash: '#tasks',
+      shot: 'baseline-shots/taskboard.png',
+      before: 'Karten sind ~280 px hoch (nur ~1,5 Karten pro Spalte bei 900 px Höhe): 5 ausführliche Label-Zeilen, wiederholtes „Assignment not recorded“ / „No step recorded“, 2-zeiliger Capture-Footer auf JEDER Karte und eigene „…“-Zeile. Toolbar bricht in 2 Zeilen um.',
+      after: 'Einzeilige Toolbar mit globalem Capture-Badge (einmal statt 160×) und Density-Umschalter (Compact | Working | Detail). Working-Karten sind ~115 px hoch (4+ Karten pro Spalte!), zeigen nur echte Fakten (Key, Projekt, Titel, Modell, akute Blocker) und öffnen per Klick den rechten Slide-Over-Inspektor mit voller Provenienz.',
+    },
+    {
+      id: 'journeys',
+      inc3Hash: '#insights/journey',
+      label: 'Task Journeys',
+      inc0Hash: '#insights/journey',
+      inc1Hash: '#insights/journey',
+      shot: 'baseline-shots/journeys.png',
+      before: 'Filterzeile + 4 KPIs + 4-Zeilen-Group-Comparison-Tabelle (mit 3 leeren „—“ Timing-Zeilen) drücken die eigentlichen „Journey cases“ komplett unter den Fold. In der Scale-Simulation entstehen Wortdopplungen („Review review timeout“).',
+      after: 'Kompakter Kopfbereich + interaktiver Phasen-Verteilungsbalken (Klick filtert direkt die Fälle!) bringt die Journey-Cases-Tabelle direkt ÜBER den Fold. Jede Zeile zeigt Active- vs. Wait-Zeit und öffnet den Timeline-Inspektor; Simulationstitel sind bereinigt.',
+    },
+    {
+      id: 'documents',
+      inc3Hash: '#documents',
+      label: 'Document Board & Wiki',
+      inc0Hash: '#documents',
+      inc1Hash: '#documents',
+      shot: 'baseline-shots/documents.png',
+      before: 'Leere „Draft (0)“-Spalte blockiert 20% Breite und quetscht aktive Spalten, sodass deutsche Komposita mitten im Wort brechen („Ausführungsmod / ell“). Zwei gestapelte Tab-Leisten (Terrakotta + Blau) plus Pill-Buttons im Wiki; Wiki-Summe (142) widerspricht Sidebar (151).',
+      after: 'Leere Draft-Spalte klappt automatisch zu einer 44px-Rail ein (+22% Breite für aktive Spalten, per Klick aufklappbar). Saubere Silbentrennung (lang="de", hyphens: auto), Read-Aktion im Kartenkopf, eine einheitliche Tab-Leiste und exakte R3-Überleitung (141 + 1 + 9 = 151).',
+    },
+    {
+      id: 'hierarchy',
+      inc3Hash: '#hierarchy',
+      label: 'Org Chart & Team',
+      inc0Hash: '#hierarchy',
+      inc1Hash: '#hierarchy',
+      shot: 'baseline-shots/hierarchy.png',
+      before: 'Zwei gestapelte Tab-Leisten (Terrakotta + Blau) + Filterzeile + Legende + überlappende Canvas-Buttons fressen ~340 px Höhe über dem Graphen. Der ausgewählte Knoten wird im rechten Inspektor UND nochmals darunter dupliziert.',
+      after: 'Eine einzige einheitliche Tab-Leiste (+184 px Canvas-Höhe!), sauber angedockte Canvas-Leiste ohne Überlappung, interaktives Zoomen und „+ Add position“, und ein einziger autoritativer Inspektor rechts (kein Duplikat darunter).',
+    },
+    {
+      id: 'decisions',
+      inc3Hash: '#decisions',
+      label: 'Decision Activity',
+      inc0Hash: '#decisions/activity',
+      inc1Hash: '#decisions/activity',
+      inc2Hash: '#decisions/activity',
+      shot: 'baseline-shots/decisions.png',
+      before: 'Erklärungstext unter dem Balken ist auf ~65ch links eingeklemmt; historische Entscheidungen referenzieren keine konkreten Dokument-/Team-/Goal-Versionen.',
+      after: 'Inc 1: Ausgewogenes 2-Spalten-Raster mit Balken-Filter. Inc 2: Jede historische Entscheidung (DEC-48, DEC-44, DEC-41) zeigt unveränderliche Versions-Pins (Team @ vN, Goal @ vN, Prompt @ vN, Doc @ vN) inkl. ruhiger Markierung überholter Versionen.',
+    },
+    {
+      id: 'monitoring',
+      inc3Hash: '#decisions/changes',
+      label: 'Changes (Inc 2: Monitor · Inc 3: Decisions › Changes)',
+      inc0Hash: '#insights/activity',
+      inc1Hash: '#insights/journey',
+      inc2Hash: '#monitoring/changes',
+      shot: 'baseline-shots/journeys.png',
+      before: 'Kein dediziertes Monitoring für die Folgen von Team-, Goal-, Prompt- oder Dokumentänderungen und keine Rolle, die Maßnahmen-Wirkungen systematisch beobachtet.',
+      after: 'Inc 2 führt den dedizierten Change & Impact Monitor unter Verantwortung des neuen „Org & Change Steward“ ein: universeller Änderungs-Stream, Diff (vN→vN+1), Vorher/Nachher-Wirkungsbalken, Blast-Radius & 1-Klick-Drift-Synchronisation.',
+    },
+    {
+      id: 'settings',
+      inc3Hash: '#settings/models',
+      label: 'Models & CLIs',
+      inc0Hash: '#settings/models',
+      inc1Hash: '#settings/models',
+      inc2Hash: '#settings/models',
+      shot: 'baseline-shots/settings.png',
+      before: 'Aufgeklappte Sektionsköpfe zeigen ein nach rechts zeigendes „>“ statt nach unten; leere Gruppen zeigen redundante „Recorded value | Not recorded“-Zeilen ohne Handlungs-Affordance.',
+      after: 'Korrekte rotierende Chevrons (▸ zu / ▾ offen), visuelle Quota-Balken mit Live-Kopplung an den Footer (Subscription vs. Metered) und Verknüpfung zur versionierten G4-Guardrail (CHG-13).',
+    },
+    {
+      id: 'goals',
+      inc3Hash: '#goals',
+      label: 'Goals & System Canvas',
+      inc0Hash: '#goals',
+      inc1Hash: '#goals',
+      inc2Hash: '#goals',
+      shot: 'baseline-shots/overview.png',
+      before: 'Goals (G1–G8) stehen isoliert ohne direkte Sicht auf zugehörige Entscheidungen, Karten, Team-Kosten oder die kausale System-Entwicklung.',
+      after: 'Goals als zweite große Organisationsebene: Jedes Goal zeigt Team-Owner, Entscheidungen ($-Kosten), Karten, Reports & Trend — plus großer dualer System Canvas: (1) Konzeptionell (Goals → Teams → Decisions → Cards → Reports mit Lineage-Highlight) und (2) Im Flow (zeitliche System-Entwicklung 07–11 Dec mit Kausal-Pfeilen & Replay).',
+    },
+    {
+      id: 'instructions',
+      inc3Hash: '#instructions',
+      label: 'Instructions (103)',
+      inc0Hash: '#instructions',
+      inc1Hash: '#instructions',
+      inc2Hash: '#instructions',
+      shot: 'baseline-shots/wiki.png',
+      before: '103 Instruktionen (69 Prompts, 19 Charter, 10 Skills, 5 Agent-Docs) im separaten Katalog.',
+      after: 'Vollständig in der Sidebar verankert mit exakter R3-Aufschlüsselung (69+19+10+5=103); in Inc 2 inkl. Charter für Org & Change Steward und Drift-Markierung auf prompt-review v5.',
+    },
+    {
+      id: 'operations',
+      inc3Hash: '#operations',
+      label: 'Operations',
+      inc0Hash: '#operations',
+      inc1Hash: '#operations',
+      inc2Hash: '#operations',
+      shot: 'baseline-shots/operations.png',
+      before: 'Sehr gute Operations-Basis, jedoch mit Zeilenumbruch-Schwächen bei engen Kacheln („installation-wide“, „None recorded“).',
+      after: 'Vollständiger Run-Bereich (Development, Delivery, Operations, Insights) mit umbruchfreien 4-Spalten-Kacheln und direktem Link zum Release-Hold.',
+    },
+    {
+      id: 'delivery',
+      inc3Hash: '#delivery',
+      label: 'Delivery & Deploys (Inc 3)',
+      inc0Hash: '#operations',
+      inc1Hash: '#operations',
+      inc2Hash: '#delivery',
+      shot: 'baseline-shots/operations.png',
+      before: 'Inc 2: erfundene Umgebungen (k3s-stage, exec-eu-02), Release-Hold auf e1aaf37af und Produktion auf 9b9c53b6 — beides widerspricht dem echten Stand (e1aaf37af war Deploy 78).',
+      after: 'Inc 3: Environments mit Deploy 82 (ae2e8dd92) auf agent-runner-01, Gate worker kori-gate, Review-Hosts auf KORI; Deploy-Ablauf mit echten Dauern (Build 6 min, Verify 14 min, Entscheidung 2,5 min, Switch 47 s) und Historie 78–82.',
+    },
+  ];
+
+  const IMPROVEMENTS = [
+    { id: 'I-01', view: 'overview', cat: 'Inhalt & IA', rule: 'R4', title: 'Action-First Attention Strip ganz oben auf Overview', before: '12 Eskalationen, 46 Human Reviews und der aktive Release-Hold sind rechts in der Tabelle und unter dem Fold versteckt.', after: 'Kompakter Triage-Streifen direkt unter der H1 fasst alle akuten Operator-Aufgaben zusammen und verlinkt per 1-Klick gefiltert ins Board.', impact: 'Sofortige Orientierung beim Öffnen (<2s statt Scrollen)' },
+    { id: 'I-02', view: 'overview', cat: 'Hard Rules', rule: 'R3 / R9', title: 'Exakte R3-Summen-Übereinstimmung auf Overview & Board', before: 'Overview zeigt 66 + 6 + 84 = 156 („In testing“ vermischt Reviews & Eskalationen), Taskboard zeigt 160.', after: 'KPI-Leiste summiert exakt auf 160 (48 Backlog + 5 Active + 107 Done & Decide) und schlüsselt Escalated (12) & Human Review (46) sauber auf.', impact: '0 Summen-Widersprüche; einheitliche Lane-Begriffe' },
+    { id: 'I-03', view: 'overview', cat: 'Inhalt & IA', rule: 'R2', title: 'Overview in 2 fokussierte Tabs statt 8-Sektionen-Endlosseite', before: 'Portfolio, Infra-Dashboard, Current Work, Briefings, Deployments, Goals, Waiting & Activity stapeln sich auf einer sehr langen Seite.', after: 'Klare Teilung in „Portfolio & Attention“ (Standard) und „Operations & Briefings“ (mit Alert-Badge) hält den Startschirm kompakt und scannbar.', impact: '~60% weniger Scroll-Last auf der Startseite' },
+    { id: 'I-04', view: 'overview', cat: 'Visuelle Dichte', rule: 'R7', title: 'Umbruchfreie Operational-Dashboard-Kacheln & ausgewogene 4. Spalte', before: '„installation-wide“ bricht auf „wide“ um, „None recorded“ auf 2 Zeilen; 4. Kachel („0 of 18“) bleibt weitgehend leer.', after: 'Knappe Labels ohne Silben-Waisen, Fortschrittsbalken und ergänzte Kapazitätswerte (Runner slots, Codex weekly) balancieren alle 4 Kacheln aus.', impact: 'Ruhiges 4-Spalten-Raster ohne Layout-Ausfransung' },
+    { id: 'I-05', view: 'tasks', cat: 'Visuelle Dichte', rule: 'R7', title: 'Taskboard-Karten um ~58% kompakter (Working-Modus ~115 px)', before: 'Jede Karte zeigt 5 Label-Zeilen, 2× „not recorded“, 2-zeiligen Capture-Footer und leere „…“-Zeile (~280 px Höhe).', after: 'Kompakter 3-Zeilen-Aufbau: Key + Projekt + akuter Blocker, 2-zeiliger Titel, kompakte Meta-Pills; fehlende Felder werden nicht mehr als Rauschen gerendert.', impact: '4+ statt ~1,5 Karten pro Spalte gleichzeitig sichtbar' },
+    { id: 'I-06', view: 'tasks', cat: 'Hard Rules', rule: 'R7', title: 'Globaler Capture-Zeitstempel statt 160× Wiederholung', before: 'Jede einzelne Karte wiederholt „Board capture · 9 Dec… / Signals · 10 Dec…“ als zweizeiligen Footer.', after: 'Zeitstempel steht einmal klar in der Kopfzeile („Capture 10 Dec 21:24Z · Signals 06:39Z“) und detailliert im Slide-Over-Inspektor.', impact: 'Massive Reduktion visueller Redundanz' },
+    { id: 'I-07', view: 'tasks', cat: 'Visuelle Dichte', rule: 'R8', title: 'Einzeilige Taskboard-Toolbar + Density-Switch + Slide-Over-Inspektor', before: 'Filter und Karten-Modus brechen auf 1440px in 2 Zeilen um; Klick-Kontext erfordert Seitenwechsel.', after: 'Alle Filter + Density-Umschalter (Compact | Working | Detail) in einer Zeile; Klick öffnet den R8-konformen rechten Inspektor-Drawer.', impact: 'Schnellere Board-Triage ohne Kontextverlust' },
+    { id: 'I-08', view: 'journeys', cat: 'Visuelle Dichte', rule: 'R2', title: 'Interaktiver Phasen-Balken bringt Journey-Cases über den Fold', before: '4-Zeilen-Group-Comparison-Tabelle (mit 3 leeren „—“-Zeilen) drängt die eigentliche Falltabelle unter den Fold.', after: 'Kompakter gestapelter Phasen-Balken mit Klick-Filter ersetzt die Platz fressende Zwischentabelle — Journey-Cases starten direkt sichtbar.', impact: 'Kernliste sofort sichtbar + direkte Filterung' },
+    { id: 'I-09', view: 'journeys', cat: 'Inhalt & IA', rule: 'R7', title: 'Active- vs. Wait-Zeit direkt in der Tabelle & bereinigte Simulationstitel', before: 'Viele „—“-Werte ohne sichtbare Unterscheidung zwischen aktiver Arbeit und Wartezeit; Wortdopplung „Review review timeout“ in Simulation.', after: 'Eigene Spalten für Active, Wait und Total to prod pro Fall + bereinigte, eindeutige Titel im Scale-Simulation-Modus.', impact: 'Engpass (Wartezeit > Arbeitszeit) sofort erkennbar' },
+    { id: 'I-10', view: 'documents', cat: 'Visuelle Dichte', rule: 'R2', title: 'Leere „Draft (0)“-Spalte klappt als 44px-Rail ein', before: 'Leere Spalte „Draft (0)“ blockiert 20% der gesamten Breite, während die 4 gefüllten Spalten eng gequetscht werden.', after: 'Leere Spalten rendern standardmäßig als schmale, vertikal beschriftete 44px-Rail (per Klick oder Button aufklappbar).', impact: '+22% mehr horizontale Breite für aktive Spalten' },
+    { id: 'I-11', view: 'documents', cat: 'Visuelle Dichte', rule: 'R7', title: 'Saubere deutsche Silbentrennung & Read-Action im Kartenkopf', before: 'Rechte Icon-Spalte frisst Breite und erzeugt Brüche wie „Ausführungsmod / ell: Container-Default“.', after: 'Read-Link wandert in die Meta-Kopfzeile, Titel bekommen volle Kartenbreite mit lang="de" & hyphens: auto.', impact: 'Keine zerrissenen deutschen Komposita mehr' },
+    { id: 'I-12', view: 'documents', cat: 'Hard Rules', rule: 'R3', title: 'Transparente R3-Überleitung zwischen Document Board & Wiki', before: 'Sidebar zeigt 151 Dokumente, Wiki-Ordner summiert 141 + 1 = 142 (Differenz von 9 unerklärt).', after: 'Explizite Aufschlüsselung: 151 gesamt = 141 mit Repo-Pfad + 1 unfiled + 9 externe Studio-Records.', impact: '100% Nachvollziehbarkeit aller Zähler' },
+    { id: 'I-13', view: 'hierarchy', cat: 'Konsistenz', rule: 'R1 / R7', title: 'Einheitliche einzeilige Tab-Sprache & ein primärer Akzent', before: 'Drei verschiedene Tab-Muster (Terrakotta-Underline, Blau-Underline direkt darunter, Pill-Box im Wiki) und zwei konkurrierende Akzentfarben.', after: 'Überall exakt ein Subnav-Muster (Terrakotta-Unterstreichung); Blau bleibt streng auf Daten-Charts/Visualisierungen beschränkt.', impact: 'Deutlich ruhigere, konsistente Markenidentität' },
+    { id: 'I-14', view: 'hierarchy', cat: 'Visuelle Dichte', rule: 'R2', title: 'Org-Chart: +184 px Canvas-Höhe & Entfernung des doppelten Inspektors', before: '340 px gestapelte Navigation/Toolbar + überlappende Floating-Buttons + doppelte „Decision position“-Karte unter dem Canvas.', after: 'Eine Tab-Leiste, angedockte nicht-überlappende Canvas-Toolbar und genau ein rechter Inspektor.', impact: 'Gesamte Kern-Hierarchie ohne Scrollen sichtbar' },
+    { id: 'I-15', view: 'decisions', cat: 'Visuelle Dichte', rule: 'R2', title: 'Ausbalancierte Decision-Activity-Karten & interaktive Balken-Filter', before: 'Erklärungstext klebt schmal links (~65ch) mit großer leerer Fläche rechts; Segmente sind statisch.', after: '2-spaltige, strukturierte Erklärung je Ergebnis-Typ über volle Breite + Klick-Filter direkt am Balken.', impact: 'Bessere Flächennutzung & direktes Drill-down' },
+    { id: 'I-16', view: 'settings', cat: 'Mobile', rule: 'R5 / R7', title: 'Korrekte Settings-Chevrons, echte Empty-Hints & einzeilige Mobile-Topbar', before: 'Aufgeklappte Settings zeigen „>“; „Recorded value: Not recorded“-Zeilen; Mobile-Topbar bricht auf 390px in 3 Zeilen um + Doppel-Scrollbar.', after: 'Rotierende Chevrons (▸/▾), sprechende Default-Hinweise mit Override-Button, kompakte einzeilige Mobile-Topbar mit Drawer-Menü und Single-Scroll.', impact: 'Saubere Bedienung auf Desktop und Smartphone' },
+    { id: 'I-17', view: 'monitoring', cat: 'Versionierung & Impact', rule: 'Inc 2 · Kern', title: 'Universelle Versionierung (vN) für Team-Mitglieder, Goals, Prompts/Skills & Dokumente', before: 'Nur Prompts & Skills waren explizit versioniert; Änderungen an Team-Mitgliedern, Goals und Dokumenten hinterließen keinen klaren Versions-Anker.', after: 'Jede Wissens- und Team-Entität (Personas/Rollen, Goals/Guardrails, Prompts/Skills, Dokumente) trägt eine unveränderliche Version (v1, v2, v3…).', impact: 'Vollständige Nachvollziehbarkeit über das ganze System' },
+    { id: 'I-18', view: 'decisions', cat: 'Versionierung & Impact', rule: 'Inc 2 · R4', title: 'Historische Entscheidungen pinnen auf die konkrete Artefakt-Version', before: 'Historische Entscheidungen verlinken auf veränderliche „aktuelle“ Dokumente/Rollen — spätere Änderungen verfälschen rückwirkend den Kontext.', after: 'Jede Entscheidung (DEC-48, DEC-44, DEC-41) zeigt exakte Versions-Chips (z. B. AGT-W3473 @ v3, G4 @ v1) und markiert später überholte Stände ruhig.', impact: 'Unverfälschte Entscheidungs-Historie' },
+    { id: 'I-19', view: 'hierarchy', cat: 'Versionierung & Impact', rule: 'Inc 2 · Rolle', title: 'Neue Rolle „Org & Change Steward“ im Org-Chart', before: 'Niemand hat explizit den Auftrag, das Zusammenspiel von Team-Änderungen, Regeln und Systemwirkung ganzheitlich im Blick zu behalten.', after: 'Eigene beratende Rolle (Org & Change Steward v1) neben Chief of staff überwacht Änderungen über alle 4 Artefakt-Typen und veröffentlicht Impact-Bewertungen.', impact: 'Klare Verantwortung für Team- & Regel-Hygiene' },
+    { id: 'I-20', view: 'monitoring', cat: 'Versionierung & Impact', rule: 'Inc 2 · Monitor', title: 'Dedizierter Change & Impact Monitor mit Vorher/Nachher-Wirkungsmessung', before: 'Es war nicht messbar sichtbar, ob eine Maßnahme (z. B. strengeres Review-Gate oder Quota-Schwelle) wirklich geholfen oder Nebenwirkungen erzeugt hat.', after: 'Jede Änderung (CHG-11 bis CHG-14) vergleicht konkrete Metriken vor vs. nach dem Stichtag (z. B. Quality lead v2→v3: -80% False-Passes vs. +44% Human-Review-Stau).', impact: 'Evidenzbasierte Bewertung jeder Maßnahme' },
+    { id: 'I-21', view: 'hierarchy', cat: 'Versionierung & Impact', rule: 'Inc 2 · Folgen', title: 'Blast-Radius & Folgen-Vorschau vor Änderungen an Team-Mitgliedern', before: 'Beim Bearbeiten einer Position im Org-Chart waren betroffene Karten, Rollen und Ziele nicht direkt sichtbar.', after: 'Inspektor & „Simulate change impact“-Drawer zeigen vorab betroffene offene Karten, abhängige Rollen, Ziele und das aktivierte 7-Tage-Monitoring.', impact: 'Keine blinden Nebenwirkungen bei Rollen-Änderungen' },
+    { id: 'I-22', view: 'tasks', cat: 'Versionierung & Impact', rule: 'Inc 2 · Drift', title: 'Version-Drift-Erkennung auf Taskboard & Document Board + Kausal-Marker', before: 'Offene Karten liefen unbemerkt weiter auf veralteten Dokument- oder Prompt-Ständen.', after: 'Karten & Dokumente markieren Drift („Version drift“, „2 drift“), zeigen im Inspektor den exakten Versions-Snapshot und lassen sich im Monitor synchronisieren.', impact: 'Verhindert stilles Auseinanderlaufen von Team & Arbeit' },
+
+    { id: 'I-23', view: 'overview', cat: 'Inc 3 · Release-nah', rule: 'Inc 3 · Daten', title: 'Echter AGT-Stand statt Beispielzahlen', before: '160 offene Karten, Release-Hold e1aaf37af, Prod 9b9c53b6, veraltete Modellnamen und Quota.', after: 'Capture vom 13.12. 20:07 UTC: 130 offene Karten in 7 Lanes, Deploy 82, Opus 5.5 / GPT-6.2 Sol, Claude 44 % / Codex 5 %.', impact: 'Vorlage zeigt, was das Produkt heute wirklich anzeigen muss' },
+    { id: 'I-24', view: 'tasks', cat: 'Inc 3 · Release-nah', rule: 'Inc 3 · Lanes', title: 'Sieben echte Lanes in drei Gruppen', before: '„Done & Decide 107“ als offen gezählt; Preparation und Auto review fehlten.', after: 'Plan (Backlog, Preparation, Ready) · Run (In progress, Auto review) · Decide (Escalated, Human review); Backlog eingeklappt.', impact: 'Summen stimmen überall (72 + 8 + 50 = 130)' },
+    { id: 'I-25', view: 'hierarchy', cat: 'Inc 3 · Release-nah', rule: 'E40–E59', title: 'Team statt Org-Chart mit Personas', before: 'Personas mit Rollentiteln, Installationsrolle „Org & Change Steward“.', after: 'Team AGT v6: Owner, Lead, Members, Departments mit Vornamen; Organisation department (Ellis) je Team, Not activated.', impact: 'Entspricht den entschiedenen Begriffen' },
+    { id: 'I-26', view: 'hierarchy', cat: 'Inc 3 · Release-nah', rule: 'E55', title: 'Folgen vor dem Speichern, dann Change record', before: 'Blast-Radius-Vorschau ohne festen Ablauf.', after: '„Change model“ zeigt Relationen, laufende Entscheidungen, offene Karten, Kosten und feste Grenzen; Speichern legt CH-AGT-32 an und öffnet ihn.', impact: 'Nur feste Grenzen blockieren, alles andere ist sichtbar' },
+    { id: 'I-27', view: 'monitoring', cat: 'Inc 3 · Release-nah', rule: 'E56–E59', title: 'Changes unter Decisions mit Effekt-Fenster', before: 'Eigener Change Monitor mit Alarm-Badge im Menü.', after: 'Decisions › Changes: Erwartung, Fenster 14 Tage oder 20 Läufe, Overlap-Markierung, Verdict (Better, Worse, Mixed, No visible effect), Keep, Propose revert, Comparison run mit Kosten.', impact: 'Ein Ort für Entscheidungen und ihre Wirkung' },
+    { id: 'I-28', view: 'decisions', cat: 'Inc 3 · Release-nah', rule: 'E10–E15', title: 'Second opinion blind, Streit entscheidet der Dispute decider', before: 'Owner entschied Streitfälle zwischen Personas.', after: 'Decision log zeigt Second opinion (blind, parallel) und bei Uneinigkeit den Dispute decider des Teams (Morgan).', impact: 'Owner wird nur bei echten Owner-Entscheidungen gefragt' },
+    { id: 'I-29', view: 'delivery', cat: 'Inc 3 · Release-nah', rule: 'Inc 3 · Run', title: 'Run-Bereich mit echten Deploy-Daten', before: 'Dünne Seiten mit erfundenen Umgebungen und Hosts.', after: 'Development, Delivery, Operations, Installation zeigen Deploy 82, Historie 78–82, Deploy-Ablauf, Hosts, laufende Karten, Infrastruktur-Eskalationen.', impact: 'Run-Seiten tragen echte Betriebsinformation' },
+    { id: 'I-30', view: 'overview', cat: 'Inc 3 · Release-nah', rule: 'Inc 3 · UI', title: 'Prototyp-Hinweise nur auf Wunsch', before: '„Inc 2“-Badge, „R3 exact“, Layout-Umschalter und Steward-Text im Produkt-UI.', after: 'Produkt-UI ohne Prototyp-Rauschen; Schalter „Prototype notes“ blendet Karten-Bezüge und Beispieldaten-Marker ein.', impact: 'Seiten sehen aus wie das spätere Produkt' },
+  ];
+
+  const INCREMENT_META = {
+    'inc0-live': { badge: 'Inc 0 · Baseline (:4043)', type: 'iframe', base: 'http://127.0.0.1:4043/' },
+    'inc0-shot': { badge: 'Inc 0 · Offline-Snapshot', type: 'shot', base: '' },
+    'inc1-live': { badge: 'Inc 1 · Dichte & R3', type: 'iframe', base: 'prototype/index.html' },
+    'inc2-live': { badge: 'Inc 2 · Versionierung & Impact', type: 'iframe', base: 'prototype-inc2/index.html' },
+    'inc3-live': { badge: 'Inc 3 · Release-nah (AGT-Stand 13.12.)', type: 'iframe', base: 'prototype-inc3/index.html' },
+  };
+
+  const cState = {
+    viewId: 'overview',
+    scopeMode: 'auto',  // auto (sync to active view) | all
+    leftSource: 'inc1-live',
+    midSource: 'inc2-live',
+    rightSource: 'inc3-live',
+    mode: 'triple',     // triple | split | ab | left | mid | right
+    abShowing: 'right', // left | mid | right
+    vp: 'desktop',      // desktop | mobile
+    theme: 'light',
+    catFilter: 'all',
+    splitPct: 50,
+    col1Pct: 33.33,
+    col2Pct: 33.33,
+    verdicts: Object.fromEntries(VIEWS.map(v => [v.id, { status: 'offen', note: '' }])),
+  };
+
+  const leftFrameWrap = document.getElementById('leftFrameWrap');
+  const midFrameWrap = document.getElementById('midFrameWrap');
+  const rightFrameWrap = document.getElementById('rightFrameWrap');
+  const paneLeft = document.getElementById('paneLeft');
+  const paneMid = document.getElementById('paneMid');
+  const paneRight = document.getElementById('paneRight');
+  const divider1 = document.getElementById('compDivider1');
+  const divider2 = document.getElementById('compDivider2');
+  const compStage = document.getElementById('compStage');
+  const flipAbBtn = document.getElementById('flipAbBtn');
+  const midSelectWrap = document.getElementById('midSelectWrap');
+  const compNotes = document.getElementById('compNotes');
+
+  function currentView() { return VIEWS.find(v => v.id === cState.viewId) || VIEWS[0]; }
+
+  function renderTabs() {
+    const el = document.getElementById('compViewTabs');
+    el.innerHTML = VIEWS.map(v => `
+      <button type="button" class="view-tab ${v.id === cState.viewId ? 'active' : ''}" data-vid="${v.id}">${v.label}</button>
+    `).join('');
+    el.querySelectorAll('[data-vid]').forEach(b => b.addEventListener('click', () => {
+      cState.viewId = b.dataset.vid;
+      updateComparator();
+    }));
+  }
+
+  function resolveUrl(srcKey, v) {
+    const meta = INCREMENT_META[srcKey];
+    if (meta.type === 'shot') return v.shot;
+    const hash = srcKey === 'inc0-live' ? v.inc0Hash : srcKey === 'inc1-live' ? v.inc1Hash : srcKey === 'inc3-live' ? (v.inc3Hash || v.inc2Hash || v.inc1Hash) : (v.inc2Hash || v.inc1Hash);
+    return meta.base + hash;
+  }
+
+  function renderPane(srcKey, v, wrapEl, frameId, badgeEl, urlEl, openEl) {
+    const meta = INCREMENT_META[srcKey];
+    const url = resolveUrl(srcKey, v);
+    badgeEl.textContent = meta.badge;
+    urlEl.textContent = url;
+    openEl.href = url;
+    if (meta.type === 'shot') {
+      wrapEl.innerHTML = `<img class="comp-shot" src="${url}" alt="${meta.badge}: ${v.label}">`;
+      return null;
+    }
+    let fr = document.getElementById(frameId);
+    if (!fr) {
+      wrapEl.innerHTML = `<iframe class="comp-frame" id="${frameId}" title="${meta.badge}"></iframe>`;
+      fr = document.getElementById(frameId);
+      fr.addEventListener('load', () => { try { fr.contentWindow.postMessage({ type: 'sync-theme', theme: cState.theme }, '*'); } catch {} });
+    }
+    if (fr.getAttribute('src') !== url) fr.setAttribute('src', url);
+    try { fr.contentWindow.postMessage({ type: 'sync-theme', theme: cState.theme }, '*'); } catch {}
+    return fr;
+  }
+
+  function updateComparator() {
+    const v = currentView();
+    document.querySelectorAll('.view-tab').forEach(b => b.classList.toggle('active', b.dataset.vid === v.id));
+
+    renderPane(cState.leftSource, v, leftFrameWrap, 'leftFrame', document.getElementById('leftBadgeLabel'), document.getElementById('leftUrlLabel'), document.getElementById('leftOpenLink'));
+    if (cState.mode === 'triple' || cState.mode === 'mid' || cState.mode === 'ab') {
+      renderPane(cState.midSource, v, midFrameWrap, 'midFrame', document.getElementById('midBadgeLabel'), document.getElementById('midUrlLabel'), document.getElementById('midOpenLink'));
+    }
+    renderPane(cState.rightSource, v, rightFrameWrap, 'rightFrame', document.getElementById('rightBadgeLabel'), document.getElementById('rightUrlLabel'), document.getElementById('rightOpenLink'));
+
+    // Layout mode
+    compStage.classList.toggle('vp-mobile', cState.vp === 'mobile');
+    flipAbBtn.hidden = cState.mode !== 'ab';
+    midSelectWrap.style.display = cState.mode === 'split' ? 'none' : 'inline-flex';
+
+    if (cState.mode === 'triple') {
+      paneLeft.style.display = 'flex';
+      paneMid.style.display = 'flex';
+      paneRight.style.display = 'flex';
+      divider1.style.display = 'grid';
+      divider2.style.display = 'grid';
+      paneLeft.style.flex = `0 0 ${cState.col1Pct}%`;
+      paneMid.style.flex = `0 0 ${cState.col2Pct}%`;
+      paneRight.style.flex = '1 1 0';
+    } else if (cState.mode === 'split') {
+      paneLeft.style.display = 'flex';
+      paneMid.style.display = 'none';
+      paneRight.style.display = 'flex';
+      divider1.style.display = 'grid';
+      divider2.style.display = 'none';
+      paneLeft.style.flex = `0 0 ${cState.splitPct}%`;
+      paneRight.style.flex = '1 1 0';
+    } else {
+      const target = cState.mode === 'ab' ? cState.abShowing : cState.mode;
+      paneLeft.style.display = target === 'left' ? 'flex' : 'none';
+      paneMid.style.display = target === 'mid' ? 'flex' : 'none';
+      paneRight.style.display = target === 'right' ? 'flex' : 'none';
+      paneLeft.style.flex = '1 1 100%';
+      paneMid.style.flex = '1 1 100%';
+      paneRight.style.flex = '1 1 100%';
+      divider1.style.display = 'none';
+      divider2.style.display = 'none';
+      const label = target === 'left' ? '1 (Inc 0)' : target === 'mid' ? '2 (Inc 1)' : '3 (Inc 2)';
+      flipAbBtn.textContent = `Zeige: ${label} → nächste`;
+    }
+
+    document.getElementById('noteBefore').textContent = v.before;
+    document.getElementById('noteInc1').textContent = v.after;
+    const inc2Hints = {
+      overview: 'Ergänzt Change-Pulse & Version-Drift-Warnungen im Attention Strip („CHG-14 Trade-off · 2 cards on stale doc v3“) + Steward-KPI.',
+      tasks: 'Flaches, randloses Spalten-Layout (keine Ränder in Rändern!), Handoff- & Live-Signale komplett (Tests, Grade A/B/C, Commits, Deps 1/3, Dossier, Decision-Link, 5-Dot-Pipeline, Tokens, Pick-Next ⤴), Symbol-Grammatik ohne redundantes „codex ·“ (Icon + Modellname + 3-Bar-Reasoning-Meter), Scan | Handoff | Detail & Version-Drift-Pins.',
+      journeys: 'Kausal-Leiste korreliert konkrete Artefakt-Änderungen (CHG-12, CHG-13, CHG-14) direkt mit den Cycle-Time-Sprüngen.',
+      documents: 'Jedes Dokument trägt eine unveränderliche Version (v1..v6) und markiert veraltete offene Karten direkt als Drift-Badge.',
+      hierarchy: 'Neue Rolle „Org & Change Steward (v1)“, Versions-Chips an allen 7 Knoten + „Simulate change impact“ Blast-Radius-Vorschau im Inspektor.',
+      decisions: 'Historische Entscheidungen (DEC-48, DEC-44, DEC-41) sind fest auf die damals aktiven Versionen gepinnt; spätere Versionen werden ruhig markiert.',
+      monitoring: 'Neue dedizierte Ansicht: Universeller Änderungs-Stream (Team, Goals, Prompts, Docs), Diff, Vorher/Nachher-Balken, Blast-Radius & Steward-Bewertung.',
+      settings: 'Verknüpft Quota- & Fallback-Schwellen direkt mit der versionierten Guardrail G4 @ v2 und ihrer gemessenen Wirkung (CHG-13: -68% Waits).',
+    };
+    document.getElementById('noteInc2').textContent = inc2Hints[v.id] || v.after;
+    renderContextScopedSections();
+  }
+
+  // Per-view Arguments, Rationale & Relevant Hard Rules for Automatic Context Filter
+  const VIEW_RATIONALE = {
+    overview: {
+      rules: ['R2', 'R3', 'R4', 'R7', 'R9'],
+      problem: 'Die Startseite stapelt 8 sehr unterschiedliche Sektionen untereinander, mischt Reviews unter „In testing“ (156 statt 160 → R3-Bruch) und vergräbt akute Eskalationen & Release-Holds rechts in der Tabelle bzw. unter dem Fold.',
+      arguments: [
+        'Ein Operator, der morgens das Studio öffnet, braucht in unter 2 Sekunden die Antwort auf: „Was blockiert und braucht MICH jetzt?“ → Action-First Attention Strip ganz oben.',
+        'R3-Sum-Invariant erzwingt Vertrauen in Zahlen: 160 = 48 Backlog + 5 Active + 107 Done & Decide (identisch mit Taskboard und Projektsumme).',
+        'Trennung in 2 Tabs („Portfolio & Attention“ | „Operations & Briefings“) reduziert kognitive Last ohne Informationsverlust.',
+      ],
+      decisionPrompt: 'Soll Overview künftig standardmäßig mit Attention Strip + 2 Tabs starten (Inc 1) und zusätzlich Change-/Drift-Signale des Steward aufnehmen (Inc 2)?',
+    },
+    tasks: {
+      rules: ['R1', 'R4', 'R7', 'R8', 'R9'],
+      problem: 'Jede Karte in Inc 0 ist ~280 px hoch, wiederholt den Capture-Zeitstempel 160× zweizeilig und druckt „Assignment not recorded“ / „No step recorded“ als vollwertige Zeilen. Dadurch passen nur ~1,5 Karten pro Spalte in den Viewport.',
+      arguments: [
+        'R7 verbietet das Wiederholen impliziter Fakten: Der Capture-Zeitstempel gehört einmal in die Kopfzeile, nicht 160× auf jede Karte; „codex · gpt-6.2-sol · high“ wird zum kompakten Provider-Symbol + Modellnamen + 3-Balken-Reasoning-Meter.',
+        'In Inc 2 fallen alle verschachtelten Box-Ränder („Ränder in Rändern“) weg — Spalten trennen sich über feine Haarlinien, Lanes über flache einklappbare Köpfe, sodass nur noch die Karte selbst gerahmt ist (+44 px Breite pro Spalte, kein Abschneiden).',
+        'Alle Signale der Handoff-Referenzkarte und der Live-Seite (Review-Grade A/B/C, Owner-Initialen, Dossier, Decision-Link, Tests, Commits, Dependencies 1/3, 5-Dot-Pipeline, Tokens, ⤴ Pick-Next & Version-Drift) bleiben komplett per Symbolen sichtbar.',
+      ],
+      decisionPrompt: 'Passt das flache, randfreie Handoff-Board mit Symbol-Grammatik & Scan | Handoff | Detail in Inc 2?',
+    },
+    journeys: {
+      rules: ['R2', 'R4', 'R7'],
+      problem: 'Die 4-Zeilen-Group-Comparison-Tabelle (mit 3 leeren „—“-Zeilen) drückt die eigentlichen Journey-Fälle komplett unter den Fold; in der Simulation treten doppelte Wörter („Review review timeout“) auf.',
+      arguments: [
+        'Ein interaktiver Phasen-Verteilungsbalken vermittelt die Gewichtung sofort visuell, spart ~210 px Höhe und dient zugleich als 1-Klick-Filter.',
+        'Eigene Spalten für Active- vs. Wait-Zeit machen den echten Engpass (Wartezeit dominiert Durchlaufzeit) sofort sichtbar.',
+        'Inc 2 korreliert Artefakt-Änderungen (CHG-12, CHG-13, CHG-14) direkt kausal mit Cycle-Time-Sprüngen.',
+      ],
+      decisionPrompt: 'Ersetzen wir die Group-Comparison-Tabelle durch den interaktiven Phasen-Balken + Active/Wait-Spalten + kausale Change-Marker?',
+    },
+    documents: {
+      rules: ['R2', 'R3', 'R7'],
+      problem: 'Die leere Spalte „Draft (0)“ blockiert 20% Breite und zerreißt deutsche Komposita („Ausführungsmod / ell“). Zusätzlich widerspricht die Wiki-Zählung (142) der Sidebar (151).',
+      arguments: [
+        'Einklappbare Leerspalten (44px-Rail) geben aktiven Spalten +22% Breite ohne die Existenz der Draft-Lane zu verstecken.',
+        'Silbentrennung (lang="de", hyphens: auto) + Read-Link im Kartenkopf beseitigen zerrissene Wörter vollständig.',
+        'Inc 2 verankert an jedem Dokument eine unveränderliche Version (v1..v6) und zeigt Drift offener Karten direkt an.',
+      ],
+      decisionPrompt: 'Soll Draft (0) automatisch als 44px-Rail starten und jedes Dokument eine explizite Version (vN) + Drift-Indikator tragen?',
+    },
+    hierarchy: {
+      rules: ['R1', 'R2', 'R7'],
+      problem: 'Zwei gestapelte Tab-Leisten (Terrakotta + Blau) + Filter + Legende + schwebende Buttons kosten ~340 px Höhe über dem Canvas, und der ausgewählte Knoten wird unter dem Canvas dupliziert.',
+      arguments: [
+        'Eine einheitliche Tab-Leiste + angedockte Canvas-Toolbar bringen +184 px freie Arbeitsfläche; Drag-to-Move, Pan, Inline-Edit und +Add funktionieren direkt im Canvas.',
+        'In Inc 2 bekommt jede Rolle eine Version (vN), eine Folgen-Vorschau (Blast Radius) vor Änderungen und die neue Rolle „Org & Change Steward“ behält das Team im Blick.',
+      ],
+      decisionPrompt: 'Übernehmen wir das aufgeräumte Einzel-Inspektor-Org-Chart (Inc 1) inkl. neuer Rolle „Org & Change Steward“ & Blast-Radius-Vorschau (Inc 2)?',
+    },
+    decisions: {
+      rules: ['R2', 'R4', 'R7'],
+      problem: 'Der Erklärungstext klebt schmal links (~65ch), und historische Entscheidungen referenzieren veränderliche „aktuelle“ Dokumente/Rollen statt konkreter Versionen.',
+      arguments: [
+        '2-spaltige Erklärungs-Karten mit Klick-Filter nutzen die volle Breite sauber aus.',
+        'Entscheidend (Inc 2): Jede historische Entscheidung pinnt auf die exakt damals gültigen Versionen (Team @ vN, Goal @ vN, Prompt @ vN, Doc @ vN) — spätere Versionen überschreiben die Vergangenheit nie.',
+      ],
+      decisionPrompt: 'Sollen alle historischen Entscheidungen künftig unveränderliche Versions-Pins tragen und überholte Stände ruhig (R4) markieren?',
+    },
+    monitoring: {
+      rules: ['R1', 'R4', 'R7'],
+      problem: 'Bisher fehlte eine dedizierte Sicht, um die Folgen von Team-, Goal-, Prompt- und Dokumentänderungen vorab abzuschätzen und nachträglich real zu messen.',
+      arguments: [
+        'Änderungen an Team-Mitgliedern oder Regeln erzeugen oft Trade-offs (z. B. CHG-14: -80% False-Passes, aber +44% Human-Review-Stau). Nur Vorher/Nachher-Monitoring macht solche Effekte sichtbar.',
+        'Der „Org & Change Steward“ übernimmt explizit die Beobachtung aller 4 Artefakt-Typen und erkennt Version-Drift, bevor Arbeit still auseinanderläuft.',
+      ],
+      decisionPrompt: 'Soll der „Change & Impact Monitor“ als eigene Ansicht unter RUN + Rolle „Org & Change Steward“ fester Bestandteil des Produkts werden?',
+    },
+    settings: {
+      rules: ['R5', 'R7'],
+      problem: 'Aufgeklappte Settings-Gruppen zeigen ein nach rechts zeigendes „>“ und drucken leere „Recorded value: Not recorded“-Zeilen ohne Handlungs-Option.',
+      arguments: [
+        'Rotierende Chevrons (▸/▾), visuelle Quota-Balken und klare Default-Hinweise mit Override-Button machen den Zustand sofort erfassbar.',
+        'Inc 2 koppelt Schwellenwerte (85% Fallback) direkt an die versionierte Guardrail G4 @ v2 und deren gemessene Wirkung.',
+      ],
+      decisionPrompt: 'Übernehmen wir die bereinigten Accordions, Quota-Balken und die Verknüpfung zur versionierten Guardrail G4?',
+    },
+      goals: {
+      rules: ['R2', 'R3', 'R4'],
+      problem: 'Teams arbeiten auf Goals hin — bisher war an einem Goal aber nicht unmittelbar sichtbar, welche Entscheidungen, Karten, Reports und Kosten darauf einzahlen und wie sich das System im Flow entwickelt.',
+      arguments: [
+        'Goals werden zur zweiten großen Organisationsebene neben Teams: Jedes Goal verknüpft Team-Owner, Entscheidungen (mit Kosten & Version), Karten, Reports und den gemessenen Trend.',
+        'Der große System Canvas bietet exakt 2 Perspektiven: (1) Konzeptionell (Organisation: 5 Spalten Goals → Teams → Decisions → Cards → Reports mit Klick-Lineage-Highlight) und (2) Im Flow (chronologische System-Entwicklung 07–11 Dec mit Kausal-Pfeilen & Tages-Replay).',
+      ],
+      decisionPrompt: 'Passt das Goals-Lineage-Konzept inkl. dualem System Canvas (1: Konzeptionell / 2: Im Flow) in Inc 2?',
+    },
+    instructions: {
+      rules: ['R3', 'R7'],
+      problem: '103 Instruktionen (69 Prompts, 19 Charter, 10 Skills, 5 Agent-Docs) sollen vollständig in der Navigation bleiben und Drift sichtbar machen.',
+      arguments: [
+        'Exakte R3-Aufschlüsselung (69+19+10+5 = 103), Live-Filter nach Typ/Suche und klare Drift-Hinweise bei überholten Versionen.',
+      ],
+      decisionPrompt: 'Passt die Integration der 103 Instruktionen inkl. Steward-Charter und Drift-Markierung?',
+    },
+    operations: {
+      rules: ['R2', 'R4', 'R7'],
+      problem: 'Enge 4-Spalten-Kacheln erzeugen unsaubere Umbrüche („installation-wide“, „None recorded“) und unausgewogene 4. Spalte.',
+      arguments: [
+        'Umbruchfreie Operational-Dashboard-Kacheln, interaktive Sub-Tabs und direkte Verknüpfung zum aktiven Release-Hold (AGT-4966).',
+      ],
+      decisionPrompt: 'Übernehmen wir das bereinigte 4-Spalten-Operations-Layout?',
+    },
+  };
+
+  function renderContextScopedSections() {
+    const v = currentView();
+    const isAuto = cState.scopeMode === 'auto';
+    const rat = VIEW_RATIONALE[v.id] || VIEW_RATIONALE.overview;
+
+    // Header pill update
+    document.getElementById('autoScopeBtn').textContent = `Aktuelle Ansicht (${v.label})`;
+    document.querySelectorAll('#autoScopeSeg button').forEach(b => b.classList.toggle('active', b.dataset.scope === cState.scopeMode));
+
+    // Section 2: Scoped Review & Arguments vs Global
+    document.getElementById('feedbackScopeBadge').textContent = isAuto ? `Fokus: ${v.label}` : 'Alle Ansichten';
+    document.getElementById('feedbackToggleBtn').textContent = isAuto ? 'Gesamt-Review zeigen' : `Auf ${v.label} fokussieren`;
+    document.getElementById('feedbackGlobal').hidden = isAuto;
+    const dyn = document.getElementById('feedbackDynamic');
+    if (isAuto) {
+      dyn.hidden = false;
+      dyn.innerHTML = `
+        <div class="card">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+            <div style="display:flex;align-items:center;gap:8px">
+              <span class="badge accent">${v.label}</span>
+              <h3 style="margin:0">Überlegungen, Befund &amp; Argumente für diese Ansicht</h3>
+            </div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap">${rat.rules.map(r => `<span class="badge info">${r}</span>`).join('')}</div>
+          </div>
+          <div style="padding:10px 12px;border-radius:8px;background:var(--danger-bg);margin-bottom:12px;font-size:13px">
+            <strong style="color:var(--danger)">Befund in Inc 0:</strong> ${rat.problem}
+          </div>
+          <h3 style="font-size:13.5px;margin:0 0 6px">Warum Inc 1 &amp; Inc 2 so gestaltet wurden (Argumente):</h3>
+          <ul style="margin:0 0 12px;padding-left:18px;font-size:13px">
+            ${rat.arguments.map(a => `<li style="margin-bottom:5px">${a}</li>`).join('')}
+          </ul>
+          <div style="padding:10px 12px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent-border);font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <div><strong style="color:var(--accent-strong)">Entscheidungsfrage:</strong> ${rat.decisionPrompt}</div>
+            <a class="btn primary" style="height:28px;font-size:12px;text-decoration:none" href="#verdict">Jetzt entscheiden ↓</a>
+          </div>
+        </div>
+      `;
+    } else {
+      dyn.hidden = true;
+    }
+
+    // Section 3: Scoped Improvements
+    document.getElementById('impScopeBadge').textContent = isAuto ? `Automatisch gefiltert: ${v.label}` : 'Alle Ansichten (22)';
+    document.getElementById('impToggleBtn').textContent = isAuto ? 'Alle 22 zeigen' : `Nur ${v.label}`;
+    renderImprovements();
+
+    // Section 4: Relevant Hard Rules
+    document.getElementById('rulesScopeBadge').textContent = isAuto ? `Relevante Regeln für ${v.label}: ${rat.rules.join(', ')}` : 'Alle Hard Rules (R1–R9)';
+    document.querySelectorAll('#rules tbody tr[data-rule]').forEach(tr => {
+      tr.hidden = isAuto && !rat.rules.includes(tr.dataset.rule);
+    });
+
+    // Section 5: Scoped Verdict Cards
+    document.getElementById('verdictScopeBadge').textContent = isAuto ? `Fokus: ${v.label}` : `Alle ${VIEWS.length} Ansichten`;
+    document.getElementById('verdictToggleBtn').textContent = isAuto ? `Alle ${VIEWS.length} Ansichten bewerten` : `Nur ${v.label}`;
+    renderVerdicts();
+  }
+
+  // Draggable dividers (supports both 2-column and 3-column resizing!)
+  let activeDivider = 0;
+  divider1.addEventListener('mousedown', () => { activeDivider = 1; divider1.classList.add('dragging'); document.body.style.userSelect = 'none'; });
+  divider2.addEventListener('mousedown', () => { activeDivider = 2; divider2.classList.add('dragging'); document.body.style.userSelect = 'none'; });
+  window.addEventListener('mousemove', e => {
+    if (!activeDivider) return;
+    const rect = compStage.getBoundingClientRect();
+    const pct = ((e.clientX - rect.left) / rect.width) * 100;
+    if (cState.mode === 'split') {
+      cState.splitPct = Math.max(20, Math.min(80, pct));
+      paneLeft.style.flex = `0 0 ${cState.splitPct}%`;
+    } else if (cState.mode === 'triple') {
+      if (activeDivider === 1) {
+        const max1 = 100 - 18 - (100 - cState.col1Pct - cState.col2Pct);
+        const rightPct = Math.max(18, 100 - cState.col1Pct - cState.col2Pct);
+        const new1 = Math.max(18, Math.min(100 - rightPct - 18, pct));
+        cState.col2Pct = Math.max(18, 100 - new1 - rightPct);
+        cState.col1Pct = new1;
+      } else {
+        const new2 = Math.max(18, Math.min(100 - cState.col1Pct - 18, pct - cState.col1Pct));
+        cState.col2Pct = new2;
+      }
+      paneLeft.style.flex = `0 0 ${cState.col1Pct}%`;
+      paneMid.style.flex = `0 0 ${cState.col2Pct}%`;
+    }
+  });
+  window.addEventListener('mouseup', () => {
+    if (!activeDivider) return;
+    activeDivider = 0;
+    divider1.classList.remove('dragging');
+    divider2.classList.remove('dragging');
+    document.body.style.userSelect = '';
+  });
+
+  // Controls
+  document.getElementById('leftIncSelect').addEventListener('change', e => { cState.leftSource = e.target.value; updateComparator(); });
+  document.getElementById('midIncSelect').addEventListener('change', e => { cState.midSource = e.target.value; updateComparator(); });
+  document.getElementById('rightIncSelect').addEventListener('change', e => { cState.rightSource = e.target.value; updateComparator(); });
+
+  function setModeUi(mode) {
+    cState.mode = mode;
+    document.querySelectorAll('#modeSeg button').forEach(x => x.classList.toggle('active', x.dataset.mode === mode));
+  }
+
+  document.querySelectorAll('#pairPresetSeg button').forEach(b => b.addEventListener('click', () => {
+    const preset = b.dataset.preset;
+    document.querySelectorAll('#pairPresetSeg button').forEach(x => x.classList.toggle('active', x === b));
+    if (preset === 'triple') {
+      cState.leftSource = 'inc1-live';
+      cState.midSource = 'inc2-live';
+      cState.rightSource = 'inc3-live';
+      document.getElementById('leftIncSelect').value = 'inc1-live';
+      document.getElementById('midIncSelect').value = 'inc2-live';
+      document.getElementById('rightIncSelect').value = 'inc3-live';
+      setModeUi('triple');
+    } else {
+      const [l, r] = preset.split('|');
+      cState.leftSource = l;
+      cState.rightSource = r;
+      document.getElementById('leftIncSelect').value = l;
+      document.getElementById('rightIncSelect').value = r;
+      setModeUi('split');
+    }
+    updateComparator();
+  }));
+  document.querySelectorAll('#modeSeg button').forEach(b => b.addEventListener('click', () => {
+    setModeUi(b.dataset.mode);
+    updateComparator();
+  }));
+  document.querySelectorAll('#vpSeg button').forEach(b => b.addEventListener('click', () => {
+    cState.vp = b.dataset.vp;
+    document.querySelectorAll('#vpSeg button').forEach(x => x.classList.toggle('active', x === b));
+    updateComparator();
+  }));
+  flipAbBtn.addEventListener('click', () => {
+    const order = ['left', 'mid', 'right'];
+    cState.abShowing = order[(order.indexOf(cState.abShowing) + 1) % 3];
+    updateComparator();
+  });
+  window.addEventListener('keydown', e => {
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+    if (cState.mode === 'ab' && ['1', '2', '3'].includes(e.key)) {
+      cState.abShowing = e.key === '1' ? 'left' : e.key === '2' ? 'mid' : 'right';
+      updateComparator();
+    }
+  });
+
+  document.getElementById('docThemeBtn').addEventListener('click', () => {
+    cState.theme = cState.theme === 'light' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', cState.theme);
+    document.getElementById('docThemeBtn').textContent = cState.theme === 'light' ? 'Dunkel' : 'Hell';
+    ['leftFrame', 'midFrame', 'rightFrame'].forEach(id => {
+      const f = document.getElementById(id);
+      if (f) try { f.contentWindow.postMessage({ type: 'sync-theme', theme: cState.theme }, '*'); } catch {}
+    });
+  });
+
+  // Improvement Register (respects automatic active-view filter!)
+  function renderImprovements() {
+    const v = currentView();
+    const items = IMPROVEMENTS.filter(i => {
+      if (cState.scopeMode === 'auto' && i.view !== v.id) return false;
+      if (cState.catFilter !== 'all' && i.cat !== cState.catFilter) return false;
+      return true;
+    });
+    document.getElementById('impCountLabel').textContent = cState.scopeMode === 'auto'
+      ? `${items.length} Maßnahmen für „${v.label}“ (von ${IMPROVEMENTS.length} gesamt)`
+      : `${items.length} von ${IMPROVEMENTS.length} Verbesserungen sichtbar`;
+    const list = document.getElementById('impList');
+    list.innerHTML = items.length ? items.map(i => `
+      <article class="imp-card">
+        <div class="imp-head">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span class="mono muted"><strong>${i.id}</strong></span>
+            <span class="badge neutral">${i.cat}</span>
+            <span class="badge info">${i.rule}</span>
+          </div>
+          <span class="badge ok">${i.impact}</span>
+        </div>
+        <h3 style="margin:0">${i.title}</h3>
+        <div class="imp-grid">
+          <div class="imp-col"><strong>Vorher (Inc 0)</strong>${i.before}</div>
+          <div class="imp-col"><strong>Nachher (${i.rule.includes('Inc 2') ? 'Inc 2' : 'Inc 1'})</strong>${i.after}</div>
+        </div>
+        <div class="imp-foot">
+          <span class="muted">Ansicht: <strong>${VIEWS.find(vw => vw.id === i.view)?.label}</strong></span>
+          <button type="button" class="btn" style="height:26px;font-size:12px" data-jump-view="${i.view}">Im Vergleich öffnen ↑</button>
+        </div>
+      </article>
+    `).join('') : `<div class="card muted">Für „${v.label}“ gibt es in dieser Kategorie keine separaten Einträge — wähle Kategorie „Alle“ oder „Alle 22 zeigen“.</div>`;
+    list.querySelectorAll('[data-jump-view]').forEach(b => b.addEventListener('click', () => {
+      cState.viewId = b.dataset.jumpView;
+      updateComparator();
+      document.getElementById('compare').scrollIntoView({ behavior: 'smooth' });
+    }));
+  }
+
+  document.querySelectorAll('#catFilterSeg button').forEach(b => b.addEventListener('click', () => {
+    cState.catFilter = b.dataset.cat;
+    document.querySelectorAll('#catFilterSeg button').forEach(x => x.classList.toggle('active', x === b));
+    renderImprovements();
+  }));
+
+  // Verdict Export (respects automatic active-view focus, always exports ALL decisions!)
+  function renderVerdicts() {
+    const grid = document.getElementById('verdictGrid');
+    const visibleViews = cState.scopeMode === 'auto' ? [currentView()] : VIEWS;
+    grid.style.gridTemplateColumns = visibleViews.length === 1 ? '1fr' : '';
+    grid.innerHTML = visibleViews.map(v => {
+      const cur = cState.verdicts[v.id];
+      const rat = VIEW_RATIONALE[v.id];
+      return `
+        <div class="verdict-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+            <strong>${v.label}</strong>
+            <span class="badge ${cur.status === 'übernehmen' ? 'ok' : cur.status === 'anpassen' ? 'warn' : cur.status === 'verwerfen' ? 'danger' : 'neutral'}">${cur.status}</span>
+          </div>
+          ${visibleViews.length === 1 && rat ? `<div class="muted" style="font-size:12.5px">${rat.decisionPrompt}</div>` : ''}
+          <div class="seg" style="width:100%">
+            ${['übernehmen', 'anpassen', 'verwerfen'].map(st => `
+              <button type="button" style="flex:1" class="${cur.status === st ? 'active' : ''}" data-vv="${v.id}" data-vst="${st}">${st[0].toUpperCase() + st.slice(1)}</button>
+            `).join('')}
+          </div>
+          <input type="text" placeholder="Notiz / Begründung für Inc 3 oder AGT-Karte…" value="${cur.note.replace(/"/g, '&quot;')}" data-vnote="${v.id}">
+        </div>`;
+    }).join('');
+
+    grid.querySelectorAll('[data-vv]').forEach(b => b.addEventListener('click', () => {
+      cState.verdicts[b.dataset.vv].status = b.dataset.vst;
+      renderVerdicts();
+    }));
+    grid.querySelectorAll('[data-vnote]').forEach(inp => inp.addEventListener('input', e => {
+      cState.verdicts[e.target.dataset.vnote].note = e.target.value;
+      updateExportText();
+    }));
+    updateExportText();
+  }
+
+  function updateExportText() {
+    const lines = [
+      '# Agent Studio Prototyp — Inkrement-Entscheidungen (Inc 0 | Inc 1 | Inc 2)',
+      'Stand: 13.12.2026 | Baseline: agt-studio-prototype @ 84781572',
+      '',
+    ];
+    for (const v of VIEWS) {
+      const cur = cState.verdicts[v.id];
+      lines.push(`- **${v.label}**: ${cur.status}${cur.note.trim() ? ' — ' + cur.note.trim() : ''}`);
+    }
+    document.getElementById('verdictOut').value = lines.join('\n');
+  }
+
+  document.getElementById('copyVerdictBtn').addEventListener('click', async () => {
+    const txt = document.getElementById('verdictOut').value;
+    try { await navigator.clipboard.writeText(txt); } catch {}
+    const btn = document.getElementById('copyVerdictBtn');
+    btn.textContent = 'Kopiert ✓';
+    setTimeout(() => { btn.textContent = 'Entscheidung kopieren'; }, 1600);
+  });
+
+  // Configurable Reading Width & Register Column Layout (persisted in localStorage)
+  const docWrap = document.getElementById('docWrap');
+  function applyReadingWidth(key) {
+    const map = { narrow: '920px', medium: '1120px', wide: '1440px', full: '100%' };
+    const safeKey = map[key] ? key : 'medium';
+    docWrap.dataset.reading = safeKey;
+    docWrap.style.setProperty('--reading-max', map[safeKey]);
+    document.querySelectorAll('#readingWidthSeg button').forEach(b => b.classList.toggle('active', b.dataset.rw === safeKey));
+    try { localStorage.setItem('agtReviewReadingWidth', safeKey); } catch {}
+  }
+  function applyImpCols(cols) {
+    const safe = cols === '2' ? '2' : '1';
+    docWrap.dataset.impCols = safe;
+    document.querySelectorAll('#impColsSeg button').forEach(b => b.classList.toggle('active', b.dataset.cols === safe));
+    try { localStorage.setItem('agtReviewImpCols', safe); } catch {}
+  }
+  document.querySelectorAll('#readingWidthSeg button').forEach(b => b.addEventListener('click', () => applyReadingWidth(b.dataset.rw)));
+  document.querySelectorAll('#impColsSeg button').forEach(b => b.addEventListener('click', () => applyImpCols(b.dataset.cols)));
+  try {
+    applyReadingWidth(localStorage.getItem('agtReviewReadingWidth') || 'medium');
+    applyImpCols(localStorage.getItem('agtReviewImpCols') || '1');
+  } catch {
+    applyReadingWidth('medium');
+    applyImpCols('1');
+  }
+
+  document.querySelectorAll('#autoScopeSeg button').forEach(b => b.addEventListener('click', () => {
+    cState.scopeMode = b.dataset.scope;
+    renderContextScopedSections();
+  }));
+  document.querySelectorAll('[data-toggle-scope]').forEach(b => b.addEventListener('click', () => {
+    cState.scopeMode = cState.scopeMode === 'auto' ? 'all' : 'auto';
+    renderContextScopedSections();
+  }));
+
+  renderTabs();
+  updateComparator();
+})();
+</script>
+</body>
+</html>

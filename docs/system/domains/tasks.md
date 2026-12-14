@@ -474,7 +474,46 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   reference.
 - A delivered concept waits in `5-human-review` with a
   `concept-sight-review` marker. This is a successful delivery state, including
-  when the agent reports `NEEDS_INPUT`; it is not an escalation.
+  when the agent reports `NEEDS_INPUT`; it is not an escalation (owner decision
+  E3, AGT-5018). Open workbench decisions and a concept review result never
+  move a concept to `5e-escalated`:
+  - A Remote completion of a concept that reports `NeedsInput` with a delivered
+    result (valid `resultSha`, attempt chain of the lease) completes as `Done`
+    (`TransitionDecisionPolicy.ConceptCompletionOutcome`); the timeline keeps
+    the report as `reportedStatus`. Without a delivered result it still escalates.
+  - A concept review that read the placed Dossier and found gaps writes the
+    marker with the findings as its question and waits in `5-human-review`,
+    locally and on the Remote path. A missing placement record or an
+    unavailable repository is a real failure and still escalates.
+  - A Remote review whose concept-fit block would escalate at the round limit
+    (`TaskMode` `concept`) returns `HumanReview` instead.
+  - A failed run, a refused Dossier placement (product code changed), or a
+    review infrastructure failure still escalate.
+  `TaskInfo.ConceptReview` (`conceptReview`, `{ question, since }`) marks every
+  concept card in `5-human-review`; the question and wait start come from the
+  sight-review marker when the delivery wrote one. The operator attention
+  stream keeps the `human-review.ready` type for such a card and sets
+  `conceptReview: true` on the item; the decision desk lists it in its own
+  group **Concept review** and leaves it out of the Human review group answer.
+- The task detail of a concept card with a Dossier has a **Concept** tab
+  (route tab `concept`); a card that waits for its concept review opens on it.
+  The tab shows one block per workbench decision (inline decision markup plus
+  the matching `openDecisions` entry: question, options, recommendation and
+  reason), the delivered document as paragraphs that each take a comment, and
+  a summary line with blocks decided and the card's estimated run cost.
+  Deciding a block writes the whole answer set as a `record-only` decision
+  through `POST /api/projects/{project}/workbenches/{id}/decisions/prepare` and
+  `/decisions/confirm` with the actor `Owner`. **Send comments as follow-up
+  round** posts one `POST /api/tasks/{id}/continue` with `modeOverride:
+  concept` whose prompt quotes each comment with its paragraph text.
+  **Approve and create cards** is enabled when every block is decided: it
+  creates the implementation cards through `promote-concept` (idempotent per
+  slice) and then accepts the card through `POST /api/tasks/{id}/human-review/accept`
+  with the block decisions and card keys in the note. The team decision
+  coordinator (AGT-4982) cannot take concept decisions yet, so the owner
+  decides and approves and there are no course corrections on the card; the
+  card to be created is "Route concept decisions through the team decision
+  coordinator".
 - Sight-review acceptance moves the concept to `6-completed`. The concept
   promotion endpoint creates idempotent coding cards in `1-preparation` and
   relates them to the source concept. Each `implementationTasks` entry is one

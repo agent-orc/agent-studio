@@ -596,6 +596,13 @@ export interface ConceptDossierSummary {
   contractSatisfied: boolean;
 }
 
+/** A concept card waiting in Human review for its concept review (backend `ConceptReviewMarker`). */
+interface ConceptReviewMarker {
+  /** The sight-review question; a review with gaps names its findings here. */
+  question: string | null;
+  since: string | null;
+}
+
 /** Informational Token Economy alternative for the task's selected route. */
 export interface BetterCandidate {
   model: string;
@@ -1088,6 +1095,11 @@ export interface TaskInfo {
   planningSpawn?: PlanningSpawnSummary | null;
   /** Concept dossier link or deliberate no-dossier decision. Null outside concept mode. */
   conceptDossier?: ConceptDossierSummary | null;
+  /**
+   * AGT-5018 (owner decision E3): set on a concept card in Human review that waits
+   * for its concept review. Null in every other lane and mode.
+   */
+  conceptReview?: ConceptReviewMarker | null;
 }
 
 export interface TaskPreview {

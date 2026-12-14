@@ -175,7 +175,7 @@ export class DecisionDeskComponent {
     const row = this.selected();
     if (!row) return '';
     if (row.item.dossierId) return 'Open Dossier';
-    if (row.item.type === 'human-review.ready') return 'Open review card';
+    if (row.item.type === 'human-review.ready') return row.spec.key === 'concept-review' ? 'Open concept review' : 'Open review card';
     if (row.item.type === 'decision-card.opened') return 'Open decision card';
     return attentionActionLabel(row.item, row.spec);
   });

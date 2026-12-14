@@ -25,6 +25,14 @@ integration status says pending. A pending review held by its host shows the
 current load or slot-capacity reason in the live status line instead of a queue
 position.
 
+A concept card with a Dossier has a Concept tab (AGT-5018) and opens on it
+while it waits for its concept review: the workbench decisions as blocks, the
+delivered document with a comment per paragraph, and the approval that creates
+the implementation cards. The decision desk lists such a card under Concept
+review. The rules and routes are in
+[tasks.md](tasks.md); `e2e/task-detail/concept-review-on-card.spec.ts` covers
+them on the demo stack.
+
 Use this when a change touches Angular code, visual design, task-detail,
 kanban, project pages, frontend polling, model selectors, menus, or Playwright
 coverage.

@@ -37,3 +37,16 @@ describe('PromptPane tab badges', () => {
     expect(tabs.find(t => t.id === 'description')?.badge).toBeNull();
   });
 });
+
+describe('PromptPane Concept tab (AGT-5018)', () => {
+  it('adds the Concept tab after Overview only for a concept card with a workbench', () => {
+    expect(buildPromptTabs(1, 0).map(tab => tab.id)).not.toContain('concept');
+    expect(buildPromptTabs(1, 0, true).slice(0, 2).map(tab => tab.id)).toEqual(['overview', 'concept']);
+  });
+
+  it('opens a concept that waits for its concept review on the Concept tab', () => {
+    expect(nextPromptPaneTabForJobSwitch('overview', null, 'wp::concept', true)).toBe('concept');
+    expect(nextPromptPaneTabForJobSwitch('timeline', 'wp::task-a', 'wp::concept', true)).toBe('concept');
+    expect(nextPromptPaneTabForJobSwitch('timeline', 'wp::concept', 'wp::concept', true)).toBe('timeline');
+  });
+});

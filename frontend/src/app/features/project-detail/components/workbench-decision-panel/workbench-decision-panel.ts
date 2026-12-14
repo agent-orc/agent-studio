@@ -32,7 +32,7 @@ import { PublicDemoModeService } from '../../../../services/public-demo-mode.ser
 import { TaskService } from '../../../../services/task.service';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { WorkbenchDecisionDraftStore } from '../../state/workbench-decision-draft.store';
-import { WorkbenchDecisionStore } from '../../state/workbench-decision.store';
+import { WorkbenchDecisionStore } from '../../../../services/workbench-decision.store';
 import { WorkbenchDecisionActionsComponent } from '../workbench-decision-actions/workbench-decision-actions.component';
 import {
   agentRouteText,

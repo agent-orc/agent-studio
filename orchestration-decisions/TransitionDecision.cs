@@ -104,6 +104,13 @@ public static class TransitionDecisionPolicy
             action = TransitionAction.DeferToBatch;
             reason = "The batch gate owns full verification and integration.";
         }
+        else if (review.Escalate && string.Equals(facts.Review.Plan?.TaskMode, "concept", StringComparison.OrdinalIgnoreCase))
+        {
+            // AGT-5018 (owner decision E3): a repeated concept review block is a concept
+            // review result. The concept waits for its concept review in Human review.
+            action = TransitionAction.HumanReview;
+            reason = "The concept review keeps blocking. The concept waits for its concept review in Human review.";
+        }
         else if (review.Escalate)
         {
             action = TransitionAction.Escalate;
@@ -218,6 +225,18 @@ public static class TransitionDecisionPolicy
             CompletionOutcomeKinds.EnvironmentFailure or CompletionOutcomeKinds.Stopped or CompletionOutcomeKinds.MechanicalFallback or CompletionOutcomeKinds.TransientFailure => TaskStates.Ready,
             _ => string.Empty,
         };
+
+    /// <summary>
+    /// AGT-5018 (owner decision E3): a concept run that delivered a result and then asks
+    /// for input completes like Done. Its open questions are the Dossier's open decisions;
+    /// the delivery goes through review and integration and waits in Human review for its
+    /// concept review. Without a delivered result the report keeps its own outcome.
+    /// </summary>
+    public static string ConceptCompletionOutcome(string outcome, bool concept, bool delivered)
+        => concept && delivered && string.Equals(outcome.Trim(), CompletionOutcomeKinds.NeedsInput,
+            StringComparison.OrdinalIgnoreCase)
+            ? CompletionOutcomeKinds.Done
+            : outcome;
 
     public static bool CreateReview(string outcome, bool verifiedDelivery, bool reportOnly)
         => outcome is CompletionOutcomeKinds.Done or CompletionOutcomeKinds.NoOp && verifiedDelivery && !reportOnly;
