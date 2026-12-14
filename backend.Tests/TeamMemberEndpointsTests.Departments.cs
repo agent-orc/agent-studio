@@ -130,7 +130,7 @@ public sealed partial class TeamMemberEndpointsTests
         var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(body));
         var claim = Assert.IsType<TeamMemberOccurrenceReceipt>(
             scheduling.Claim(workspace, admitted.Key, "runner", now, digest, "model"));
-        var groundsDir = Path.Combine(_workspace, ".metadata", "persona-grounds");
+        var groundsDir = Path.Combine(_workspace, ".metadata", "team-member-grounds");
         Directory.CreateDirectory(groundsDir);
         await File.WriteAllBytesAsync(Path.Combine(groundsDir, claim.ClaimToken + ".json"), body);
 

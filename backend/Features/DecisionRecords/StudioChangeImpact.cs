@@ -33,6 +33,10 @@ public sealed record StudioChangePreview(string Id, string Kind, string ObjectId
     /// <summary>Lists longer than this are cut; the stored preview stays small.</summary>
     internal const int MaxRows = 50;
 
+    /// <summary>A retirement's possible successors: serving members of the same Agent role in its team (AGT-4984).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<StudioChangeUser>? Successors { get; init; }
+
     public bool Blocked => Violations.Count > 0;
 }
 

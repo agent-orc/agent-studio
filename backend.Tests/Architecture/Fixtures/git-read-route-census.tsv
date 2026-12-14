@@ -340,6 +340,7 @@
 /api/projects/{projectName}/graph	free	-	-	-
 /api/projects/{projectName}/incident-webhook	free	-	-	-
 /api/projects/{projectName}/lane-sort-strategies	free	-	-	-
+/api/projects/{projectName}/milestones	free	-	-	-
 /api/projects/{projectName}/operator-sweeps	free	-	-	-
 /api/projects/{projectName}/post-work/shadow	free	-	-	-
 /api/projects/{projectName}/pipeline-definition	reachable	gap	Pipeline	Pipeline reads from the Git fact store
@@ -639,6 +640,7 @@
 /api/workspaces/{id}/team-members/manager-actions	free	-	-	-
 /api/workspaces/{id}/team-members/reports	free	-	-	-
 /api/workspaces/{id}/team-members/reports/ratings	free	-	-	-
+/api/workspaces/{id}/team-members/reviews	free	-	-	-
 /api/workspaces/{id}/team-members/steering/activation-preview	free	-	-	-
 /api/workspaces/{id}/team-members/steering/cases	free	-	-	-
 /api/workspaces/{id}/team-members/steering/operator-activation-preview	free	-	-	-

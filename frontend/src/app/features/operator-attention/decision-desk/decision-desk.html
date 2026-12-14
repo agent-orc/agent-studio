@@ -1,5 +1,5 @@
 <header class="desk-head">
-  <h1 #pageHeading tabindex="-1">Decision Desk</h1>
+  <h1 #pageHeading tabindex="-1">{{ heading() }}</h1>
   @if (allowed()) {
     <div class="desk-tools">
       <button type="button" class="btn" (click)="refresh()">Refresh</button>
@@ -11,8 +11,8 @@
 @if (!allowed()) {
   <p class="desk-state" role="status">You do not have access to the Decision Desk.</p>
 } @else {
-  <sui-segmented-control class="desk-views" ariaLabel="Decision Desk views"
-    [options]="views()" [value]="view()" (valueChange)="view.set($event)" />
+  @if (!fixedView()) { <sui-segmented-control class="desk-views" ariaLabel="Decision Desk views"
+    [options]="views()" [value]="view()" (valueChange)="view.set($event)" /> }
   @if (view() !== 'team-changes' && pinnedTeamEntries().length) { <app-team-decision-list class="desk-history" title="Pinned team decisions" [entries]="pinnedTeamEntries()" /> }
   @if (view() === 'team-changes') { <app-team-decision-list class="desk-history" title="Team changes" [entries]="teamEntries()" [failed]="teamEntriesError()" /> } @else if (view() === 'changes') { <app-change-decision-list class="desk-history" [reload]="retry()" /> }
   @else if (view() === 'answered') {

@@ -67,6 +67,8 @@ import type {
   OrchestratorContextDigest,
   OrchestratorChatResponse,
   OrchestratorChatTurn,
+  OrchestratorChatTurnAccepted,
+  OrchestratorChatTurnEventPage,
 } from '../features/orchestrator';
 import type {
   ProjectTokenUsageSummary,
@@ -3300,11 +3302,12 @@ export class TaskService {
 
   /**
    * MC-2 (Concept §4): send a user message scoped to a navigation context.
-   * Hits `POST /api/runner/{contextKey}/orchestrator-chat` so a task context's
-   * turns land in and are read back from its own thread, while a `project:`
-   * context resolves to the same canonical per-project thread
-   * {@link sendOrchestratorChat} writes to. Prompt execution and usage
-   * accounting remain project-scoped while persistence stays context-scoped.
+   * Since CH-3 the send goes through the streamed turns route of CH-1,
+   * `POST /api/runner/{contextKey}/orchestrator-chat/turns`, which answers
+   * `202` with the turn id before the model finishes. The turn's steps and
+   * text then arrive as `orchestratorChatTurnEvent` on the hub and through
+   * {@link getOrchestratorChatTurnEvents}; the reply is stored in the
+   * context's own thread exactly as the synchronous route stores it.
    */
   sendOrchestratorChatByContext(
     contextKey: string,
@@ -3323,13 +3326,25 @@ export class TaskService {
       selectionSource?: 'explicit' | 'inherited';
     },
   ) {
-    return this.http.post<{
-      project: string;
-      reply: OrchestratorChatTurn;
-      executionContext?: import('../features/orchestrator').ChatExecutionContext | null;
-    }>(
-      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat`,
+    return this.http.post<OrchestratorChatTurnAccepted>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/turns`,
       body,
+    );
+  }
+
+  /** Replay a streamed turn's events whose `seq` is greater than `after` (CH-1). */
+  getOrchestratorChatTurnEvents(contextKey: string, turnId: string, after: number) {
+    return this.http.get<OrchestratorChatTurnEventPage>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/turns/${encodeURIComponent(turnId)}/events`,
+      { params: { after: String(after) } },
+    );
+  }
+
+  /** Stop a streamed turn; the backend keeps the answer text seen so far (CH-1). */
+  stopOrchestratorChatTurn(contextKey: string, turnId: string) {
+    return this.http.post<OrchestratorChatTurnAccepted>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/turns/${encodeURIComponent(turnId)}/stop`,
+      {},
     );
   }
 

@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Publish the images of a Studio release as studio-release-builder (AGT-5033).
+
+    publish-images --release v<major>.<minor>.<patch> [--record release-images.json] [--dry-run]
+
+The record is the release-images.json attached to the GitHub release
+(deploy/k8s/release-images.md). The images were built once and are present
+locally as <repository>:<release>. For every image the script first checks
+the registry: a release tag that already holds the recorded digest is left
+alone, a release tag that holds another digest is refused (a release tag never
+moves), and only then are the missing tags pushed. After the push every tag
+must resolve to the digest of the record.
+
+The push identity is studio-release-builder: its token is read from the file
+named by STUDIO_REGISTRY_TOKEN_FILE (owner-only, outside the repository) and
+logged in to a temporary Docker configuration that is removed afterwards.
+STUDIO_REGISTRY_USER names the registry account (default
+studio-release-builder). --dry-run validates the record and prints the plan
+without touching the registry or any credential.
+"""
+
+import argparse
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import deploy_tools  # noqa: E402
+from deploy_tools import ScriptError, release_images, run, tool  # noqa: E402
+
+IDENTITY = "studio-release-builder"
+
+
+def registry_digest(reference, environment):
+    """The digest the registry holds for reference, or None when the tag does not exist."""
+    repository, tag = reference.rsplit(":", 1)
+    tags = run([*tool("REGCTL", "regctl"), "tag", "ls", repository], env=environment).stdout.split()
+    if tag not in tags:
+        return None
+    digest = run([*tool("REGCTL", "regctl"), "image", "digest", reference], env=environment).stdout.strip()
+    if not release_images.DIGEST.fullmatch(digest):
+        raise ScriptError(f"the registry answered {digest!r} for {reference}")
+    return digest
+
+
+def publish(args):
+    record = deploy_tools.load_release(args.record, args.release)
+    plan = [(key, f"{entry['repository']}:{args.release}", entry["digest"]) for key, entry in record["images"].items()]
+    if args.dry_run:
+        print(f"Dry run: would push {len(plan)} images of {args.release} as {IDENTITY} and verify their digests:")
+        for key, reference, digest in plan:
+            print(f"  {key:18} {reference} -> {digest}")
+        return 0
+
+    deploy_tools.check_credential(IDENTITY)
+    token = Path(os.environ["STUDIO_REGISTRY_TOKEN_FILE"]).read_text(encoding="utf-8").strip()
+    config = tempfile.mkdtemp(prefix="publish-images-")
+    environment = dict(os.environ, DOCKER_CONFIG=config)
+    try:
+        registry = plan[0][1].split("/", 1)[0]
+        run([*tool("DOCKER", "docker"), "login", registry, "--username",
+             os.environ.get("STUDIO_REGISTRY_USER", IDENTITY), "--password-stdin"], input_text=token, env=environment)
+        # Check every image before the first push, so a refusal leaves the registry untouched.
+        missing = []
+        for key, reference, digest in plan:
+            present = registry_digest(reference, environment)
+            if present is None:
+                run([*tool("DOCKER", "docker"), "image", "inspect", reference], env=environment)
+                missing.append((key, reference, digest))
+            elif present != digest:
+                raise ScriptError(f"{reference} already holds {present}, not the recorded {digest}; "
+                                  "a release tag never moves")
+            else:
+                print(f"{key}: {reference} already holds {digest}")
+        for key, reference, digest in missing:
+            run([*tool("DOCKER", "docker"), "push", reference], env=environment)
+            pushed = registry_digest(reference, environment)
+            if pushed != digest:
+                raise ScriptError(f"{reference} was pushed as {pushed}, not as the recorded {digest}; "
+                                  "the local image is not the one the release built. Restore the tag before "
+                                  "any deploy uses it")
+            print(f"{key}: pushed {reference} -> {digest}")
+    finally:
+        shutil.rmtree(config, ignore_errors=True)
+    print(f"All {len(plan)} images of {args.release} are published with the digests of {args.record}.")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--release", required=True, help="release id v<major>.<minor>.<patch>")
+    parser.add_argument("--record", default="release-images.json",
+                        help="release-images.json of the release (default: ./release-images.json)")
+    parser.add_argument("--dry-run", action="store_true", help="validate and print the plan only")
+    args = parser.parse_args()
+    return deploy_tools.main(lambda: publish(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

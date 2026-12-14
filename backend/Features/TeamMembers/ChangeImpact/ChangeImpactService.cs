@@ -16,7 +16,11 @@ namespace AgentStudio.TeamMembers;
 /// </summary>
 internal sealed record ChangePreviewProposal(string? Action = null, string? ModelCategory = null,
     bool ResetModelCategory = false, JsonElement? Definition = null, string? ShortlistId = null, string? Candidate = null,
-    bool TemplateDraft = false);
+    bool TemplateDraft = false, string? Successor = null, IReadOnlyList<TeamMemberRelationChoice>? Relations = null)
+{
+    /// <summary>The handover choices a retirement preview checks its fixed limits with (AGT-4984).</summary>
+    internal TeamMemberHandover Handover => new(string.IsNullOrWhiteSpace(Successor) ? null : Successor.Trim(), Relations);
+}
 
 /// <summary><c>POST /api/changes/preview</c>: the object by its version set kind and id, and the proposed change.</summary>
 internal sealed record ChangePreviewRequest(string Kind, string Id, string? WorkspaceId = null, ChangePreviewProposal? Change = null);

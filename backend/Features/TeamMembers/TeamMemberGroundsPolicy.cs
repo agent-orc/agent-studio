@@ -71,7 +71,7 @@ public static class TeamMemberGroundsPolicy
     internal static IReadOnlyList<StudioDecisionSource> DecisionSources(TeamMemberGroundsV1 grounds, JsonSerializerOptions? json = null) =>
     [
         .. grounds.Sources.Select(source => StudioDecisionSource.CaptureContext(
-            source.DocumentPath is null ? source.Kind : "document", source.Ref, source,
+            SourceKind(source), source.Ref, source,
             project: source.Project, key: source.DocumentPath, json: json)),
         .. (grounds.Decisions ?? []).Select(row => StudioDecisionSource.CaptureContext("decision", row.Id, row, json: json)),
         .. (grounds.Notes ?? []).Select(row => StudioDecisionSource.CaptureContext(
@@ -171,8 +171,22 @@ public static class TeamMemberGroundsPolicy
 
     public static IReadOnlyList<TeamMemberGroundsSourceV1> Filter(TeamMemberActivationV1 activation,
         IEnumerable<TeamMemberGroundsSourceV1> sources)
-        => sources.Where(source => source.Area is null
+    {
+        var trimmed = activation.Settings.Scope?.ExcludedSources ?? [];
+        return sources.Where(source => (source.Area is null
             ? source.Kind is "typed-fact" or "prior-outcome"
             : activation.Scope.Areas.Contains(source.Area, StringComparer.Ordinal) &&
-              activation.Descriptor.Scope.Areas.Contains(source.Area, StringComparer.Ordinal)).ToArray();
+              activation.Descriptor.Scope.Areas.Contains(source.Area, StringComparer.Ordinal))
+            && (!Trimmable(SourceKind(source)) || !trimmed.Contains(SourceKind(source), StringComparer.Ordinal))).ToArray();
+    }
+
+    /// <summary>The kind a grounds source has in the read list of a run (profile value P6).</summary>
+    internal static string SourceKind(TeamMemberGroundsSourceV1 source) => source.DocumentPath is null ? source.Kind : "document";
+
+    /// <summary>
+    /// AGT-4984: a People partner trim proposal may stop evidence sources. Verified trigger facts,
+    /// the member's own decisions, notes and goals, and the trigger of the run stay.
+    /// </summary>
+    internal static bool Trimmable(string kind) =>
+        kind is not ("typed-fact" or "decision" or "note" or "goal" or "event" or "team-member-item" or "trigger" or "source");
 }

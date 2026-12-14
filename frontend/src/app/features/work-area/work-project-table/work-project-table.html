@@ -1,0 +1,77 @@
+<div class="project-table__scroll">
+  <table class="project-table" data-testid="work-project-table" [attr.data-mode]="mode()">
+    <thead>
+      @if (mode() === 'lanes') {
+        <tr class="project-table__groups">
+          <th scope="col"></th>
+          @for (head of laneHeads(); track head.group.id) {
+            <th scope="colgroup" class="num" [attr.colspan]="head.lanes.length">{{ head.group.label }}</th>
+          }
+          <th scope="col" colspan="2"></th>
+        </tr>
+      }
+      <tr>
+        <th scope="col">Project</th>
+        @if (mode() === 'lanes') {
+          @for (lane of laneColumns(); track lane.state) {
+            <th scope="col" class="num" [attr.data-state]="lane.state">
+              <span class="project-table__dot" [attr.data-lane-tone]="laneTone(lane.state)" aria-hidden="true"></span>{{ lane.name }}
+            </th>
+          }
+        } @else {
+          @for (group of groups; track group.id) { <th scope="col" class="num">{{ group.label }}</th> }
+        }
+        <th scope="col" class="num">Open</th>
+        <th scope="col" class="num">Completed ({{ recentDays }} days)</th>
+        @if (mode() === 'groups') { <th scope="col">Needs attention</th> }
+      </tr>
+    </thead>
+    <tbody>
+      @for (row of table().rows; track row.project) {
+        <tr data-testid="work-project-row" [attr.data-project]="row.project">
+          <th scope="row">
+            <button type="button" class="project-table__name" data-testid="work-project-open"
+                    [attr.aria-label]="'Open project ' + row.project" (click)="openProject.emit(row.project)">{{ row.project }}</button>
+          </th>
+          @if (mode() === 'lanes') {
+            @for (lane of laneColumns(); track lane.state) {
+              <td class="num" data-testid="work-project-lane" [attr.data-state]="lane.state">{{ laneCount(row, lane.state) }}</td>
+            }
+          } @else {
+            @for (group of groups; track group.id) {
+              <td class="num" data-testid="work-project-group" [attr.data-group]="group.id">{{ groupTotal(row, group.id) }}</td>
+            }
+          }
+          <td class="num"><strong data-testid="work-project-open-count">{{ row.summary.total }}</strong></td>
+          <td class="num">{{ row.completedRecent }}</td>
+          @if (mode() === 'groups') {
+            <td><span class="project-table__attention">
+              @if (escalated(row)) { <app-status-indicator tone="danger" [label]="escalated(row) + ' escalated'" [compact]="true" /> }
+              @if (review(row)) { <app-status-indicator tone="info" [label]="review(row) + ' review'" [compact]="true" /> }
+              @if (!escalated(row) && !review(row)) { <span class="project-table__none">—</span> }
+            </span></td>
+          }
+        </tr>
+      } @empty {
+        <tr><td class="project-table__none" [attr.colspan]="mode() === 'lanes' ? laneColumns().length + 3 : 7">No projects yet.</td></tr>
+      }
+    </tbody>
+    <tfoot>
+      <tr data-testid="work-project-total">
+        <th scope="row">Total</th>
+        @if (mode() === 'lanes') {
+          @for (lane of table().totals.lanes; track lane.state) {
+            <td class="num" data-testid="work-project-total-lane" [attr.data-state]="lane.state">{{ lane.count }}</td>
+          }
+        } @else {
+          @for (group of groups; track group.id) {
+            <td class="num" data-testid="work-project-total-group" [attr.data-group]="group.id">{{ totalGroup(group.id) }}</td>
+          }
+        }
+        <td class="num"><strong data-testid="work-project-total-open">{{ table().totals.open }}</strong></td>
+        <td class="num" data-testid="work-project-total-completed">{{ table().totals.completedRecent }}</td>
+        @if (mode() === 'groups') { <td></td> }
+      </tr>
+    </tfoot>
+  </table>
+</div>

@@ -858,23 +858,34 @@ describe('TaskService', () => {
     req.flush({ project: 'Agent Studio', turns: [] });
   });
 
-  it('sends a task-context message to the context route so it lands in its own thread', () => {
-    let reply = '';
+  it('sends a task-context message to the streamed turns route of its own thread', () => {
+    let turnId = '';
     service
       .sendOrchestratorChatByContext('task:Agent Studio/AGT-1916', { text: 'where do you stand?' })
-      .subscribe((r) => {
-        reply = r.reply.text ?? '';
+      .subscribe((accepted) => {
+        turnId = accepted.turnId;
       });
 
-    const req = http.expectOne('/api/runner/task:Agent%20Studio/AGT-1916/orchestrator-chat');
+    const req = http.expectOne('/api/runner/task:Agent%20Studio/AGT-1916/orchestrator-chat/turns');
     expect(req.request.method).toBe('POST');
     expect(req.request.body).toEqual({ text: 'where do you stand?' });
-    req.flush({
-      project: 'Agent Studio',
-      reply: { id: '2', ts: '2026-07-09T00:00:01Z', role: 'orchestrator', text: 'on the header' },
-    });
+    req.flush({ contextKey: 'task:Agent Studio/AGT-1916', turnId: 'turn-1', status: 'running' });
 
-    expect(reply).toBe('on the header');
+    expect(turnId).toBe('turn-1');
+  });
+
+  it('replays and stops a streamed turn on the context routes', () => {
+    service.getOrchestratorChatTurnEvents('task:Agent Studio/AGT-1916', 'turn-1', 4).subscribe();
+    const replay = http.expectOne(request =>
+      request.url === '/api/runner/task:Agent%20Studio/AGT-1916/orchestrator-chat/turns/turn-1/events');
+    expect(replay.request.method).toBe('GET');
+    expect(replay.request.params.get('after')).toBe('4');
+    replay.flush({ contextKey: 'task:Agent Studio/AGT-1916', turnId: 'turn-1', status: 'running', lastSeq: 4, droppedEvents: 0, events: [] });
+
+    service.stopOrchestratorChatTurn('task:Agent Studio/AGT-1916', 'turn-1').subscribe();
+    const stop = http.expectOne('/api/runner/task:Agent%20Studio/AGT-1916/orchestrator-chat/turns/turn-1/stop');
+    expect(stop.request.method).toBe('POST');
+    stop.flush({ contextKey: 'task:Agent Studio/AGT-1916', turnId: 'turn-1', status: 'stopped' });
   });
 
   it('reads a project-scoped orchestrator context digest with safe path encoding', () => {

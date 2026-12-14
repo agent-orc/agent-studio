@@ -112,7 +112,9 @@ export class DecisionDeskComponent {
   private readonly pointPicker = viewChild<ElementRef<HTMLSelectElement>>('pointPicker');
   private readonly evidenceHeading = viewChild<ElementRef<HTMLElement>>('evidenceHeading');
 
-  readonly view = signal<DeskView>('open');
+  readonly fixedView = input<DeskView | null>(null); // AGT-5020: a Decisions tab pins one view; #/decision-desk keeps the switch.
+  readonly heading = input('Decision Desk');
+  readonly view = linkedSignal<DeskView>(() => this.fixedView() ?? 'open');
   protected readonly teamEntries = signal<readonly TeamDecisionEntry[]>([]);
   protected readonly pinnedTeamEntries = computed(() => this.teamEntries().filter(entry => entry.pinned));
   protected readonly teamEntriesError = signal(false);
@@ -211,7 +213,7 @@ export class DecisionDeskComponent {
       const project = params.get('decisionProject');
       if (!id || !project) return;
       this.openedReceipt.set(id);
-      this.view.set('answered');
+      if (!untracked(this.fixedView)) this.view.set('answered');
       this.receiptError.set(null);
       this.receiptLoading.set(true);
       const subscription = untracked(() => this.actions.read(project, id).subscribe({
@@ -329,7 +331,7 @@ export class DecisionDeskComponent {
 
   actionFinished(detail?: DecisionDetail): void {
     if (detail) this.reads.rememberOutcome(detail);
-    this.view.set('answered');
+    if (!this.fixedView()) this.view.set('answered');
     this.refresh();
     this.focusAfterRender();
   }

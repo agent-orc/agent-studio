@@ -1,0 +1,10 @@
+@if (part() === 'age') {
+  @if (age()) {
+    <span class="lane-facts__age" data-testid="task-card-lane-age" [cacTooltip]="ageTooltip()"
+          [attr.aria-label]="ageTooltip() + ': ' + age()">{{ age() }}</span>
+  }
+} @else if (reason(); as reason) {
+  <p class="lane-facts__reason" data-testid="task-card-escalation-reason" [cacTooltip]="reason.text">
+    <span class="lane-facts__kind">{{ reason.kind }}</span> {{ reason.text }}
+  </p>
+}

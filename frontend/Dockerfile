@@ -4,9 +4,6 @@
 FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS build
 WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json ./
-# postinstall runs scripts/patch-coding-agent-chat-model-selector.mjs, so the
-# scripts folder must be present in the restore layer already.
-COPY frontend/scripts/ ./scripts/
 RUN corepack npm ci
 COPY frontend/ ./
 # Angular's application builder emits dist/frontend/browser; older layouts

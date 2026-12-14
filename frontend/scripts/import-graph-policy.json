@@ -14,6 +14,9 @@
     "board": [
       "features/board/index.ts"
     ],
+    "change-impact": [
+      "features/change-impact/index.ts"
+    ],
     "claude": [
       "features/claude/index.ts"
     ],
@@ -130,6 +133,9 @@
     ],
     "watcher": [
       "features/watcher/index.ts"
+    ],
+    "work-area": [
+      "features/work-area/index.ts"
     ]
   }
 }

@@ -148,9 +148,10 @@ test.describe('Narrow board: one container at a time (AGT-3590)', () => {
       const switcher = page.getByTestId('board-group-switcher');
       await expect(switcher).toBeVisible();
       const groups = [
-        { id: 'backlog', label: 'Backlog', count: READY.length + BACKLOG.length },
-        { id: 'active', label: 'Active', count: PROGRESS.length },
-        { id: 'decide', label: 'Done & Decide', count: HUMAN_REVIEW.length + COMPLETED.length },
+        { id: 'backlog', label: 'Plan', count: READY.length + BACKLOG.length },
+        { id: 'active', label: 'Run', count: PROGRESS.length },
+        { id: 'decide', label: 'Decide', count: HUMAN_REVIEW.length },
+        { id: 'done', label: 'Done', count: COMPLETED.length },
       ];
 
       for (const group of groups) {
@@ -186,10 +187,10 @@ test.describe('Narrow board: one container at a time (AGT-3590)', () => {
     });
   }
 
-  test('desktop keeps the three containers side by side without the switcher', async ({ page }) => {
+  test('desktop keeps the containers side by side without the switcher', async ({ page }) => {
     const errors = await bootBoard(page, DESKTOP);
     await expect(page.getByTestId('board-group-switcher')).toHaveCount(0);
-    for (const id of ['backlog', 'active', 'decide']) {
+    for (const id of ['backlog', 'active', 'decide', 'done']) {
       await expect(page.getByTestId(`lane-group-${id}`)).toBeVisible();
     }
     // A phone pick does not leave the wide board focused.
@@ -198,7 +199,7 @@ test.describe('Narrow board: one container at a time (AGT-3590)', () => {
     await expect(page.getByTestId('lane-group-backlog')).toBeHidden();
     await page.setViewportSize(DESKTOP);
     await expect(page.getByTestId('board-group-switcher')).toHaveCount(0);
-    for (const id of ['backlog', 'active', 'decide']) {
+    for (const id of ['backlog', 'active', 'decide', 'done']) {
       await expect(page.getByTestId(`lane-group-${id}`)).toBeVisible();
     }
     expect(errors, 'no page errors').toEqual([]);

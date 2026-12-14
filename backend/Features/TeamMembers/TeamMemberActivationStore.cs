@@ -51,7 +51,12 @@ public sealed record TeamMemberScopeNarrowingV1(
     IReadOnlyList<string>? Projects = null,
     IReadOnlyList<string>? Areas = null,
     IReadOnlyList<string>? ExcludedPaths = null,
-    IReadOnlyList<string>? Hosts = null);
+    IReadOnlyList<string>? Hosts = null)
+{
+    /// <summary>Source kinds the member no longer reads, set by an accepted trim proposal (AGT-4984).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? ExcludedSources { get; init; }
+}
 
 public sealed record TeamMemberActivateRequest(
     TeamMemberAttributesOverrideV1? Attributes = null,
@@ -212,7 +217,7 @@ public sealed partial class TeamMemberActivationStore
         ProjectRegistry projects, TeamMemberNotesService? notes = null, TeamMemberNamingSettings? namingSettings = null,
         AgentStudio.DecisionRecords.StudioDecisionStore? versions = null)
         : this(string.IsNullOrWhiteSpace(config["TaskRepository"]) ? null
-            : Path.Combine(config["TaskRepository"]!, ".metadata", "personas"),
+            : TeamMemberStorageFolders.Migrate(Path.Combine(config["TaskRepository"]!, ".metadata", "team-members")),
             catalogue, security, id => workspaces.Find(id)?.Id, time, projects.FindById,
             id => workspaces.Find(id)?.DisplayName, namingSettings)
     {

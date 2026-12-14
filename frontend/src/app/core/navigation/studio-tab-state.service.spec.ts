@@ -106,6 +106,24 @@ describe('StudioTabStateService', () => {
     expect(restored.activeKey()).toBe('welcome:chats');
   });
 
+  it('stores team tabs with teamMemberId and still restores the earlier id field (AGT-4986)', () => {
+    TestBed.resetTestingModule();
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      v: 1,
+      tabs: [{ kind: 'team', personaId: 'prs_one' }],
+      activeKey: 'team:prs_one',
+    }));
+    TestBed.configureTestingModule({ providers: [StudioTabStateService] });
+    const restored = TestBed.inject(StudioTabStateService);
+
+    expect(restored.tabs()).toEqual([{ kind: 'team', teamMemberId: 'prs_one' }]);
+    restored.open({ kind: 'feed' });
+    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY)!) as { tabs: Record<string, unknown>[] };
+    const team = stored.tabs.find(tab => tab['kind'] === 'team')!;
+    expect(team['teamMemberId']).toBe('prs_one');
+    expect('personaId' in team).toBe(false);
+  });
+
   it('keeps only the most recently used views when many are opened (AGT-5019)', () => {
     const service = TestBed.inject(StudioTabStateService);
     for (let index = 0; index < 25; index += 1) service.open({ kind: 'decision-record', id: `DEC-AGT-${index}` });

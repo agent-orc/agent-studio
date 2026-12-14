@@ -46,6 +46,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                     + (version < 3 ? ModelCallSchema.AddPricingFacts : "")
                     + (version < 6 ? ModelCallSchema.AddReconciliation : "")
                     + (version < 7 ? ModelCallSchema.AddExplorer : "")
+                    + ModelCallSchema.TeamMemberNames
                     + $"PRAGMA user_version = {ModelCallSchema.Version};";
                 await command.ExecuteNonQueryAsync(ct);
                 transaction.Commit();

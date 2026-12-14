@@ -29,6 +29,9 @@ internal sealed class TeamChangeLog(StudioDecisionStore decisions, TimeProvider 
 
     internal TeamChangeIntent? Intent(string source) => decisions.TeamIntent(source);
 
+    internal (string Source, TeamChangeIntent Intent)? PendingRetirement(string workspace, string memberId) =>
+        decisions.PendingTeamRetirement(workspace, memberId);
+
     internal TeamChangeIntent Prepare(string source, TeamActor actor, StudioTeamChange change, string title, string reason) =>
         decisions.PrepareTeamChange(source, new(change, actor.Identity, actor.Kind, title, reason));
 

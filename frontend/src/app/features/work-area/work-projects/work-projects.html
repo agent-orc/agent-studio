@@ -1,0 +1,17 @@
+<section class="work-projects" data-testid="work-projects" aria-label="Projects">
+  <header class="work-projects__head">
+    <p class="work-projects__meta" data-testid="work-projects-meta">
+      {{ projectCount() }} projects · {{ table().totals.open }} open cards · {{ table().totals.completedRecent }} completed ({{ recentDays }} days)
+    </p>
+    <div class="work-projects__actions">
+      <input class="work-projects__filter" type="search" placeholder="Filter projects…" aria-label="Filter projects"
+             data-testid="work-projects-filter" [value]="query()" (input)="query.set($any($event.target).value)" />
+      <button type="button" class="work-projects__btn" data-testid="work-projects-open-board" (click)="openBoard.emit()">
+        Open taskboard ({{ table().totals.open }})
+      </button>
+    </div>
+  </header>
+  <div class="work-projects__panel">
+    <app-work-project-table [table]="table()" mode="lanes" (openProject)="openProject.emit($event)" />
+  </div>
+</section>
