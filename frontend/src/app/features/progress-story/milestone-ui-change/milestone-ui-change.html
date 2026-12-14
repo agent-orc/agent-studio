@@ -1,0 +1,49 @@
+@if (view(); as current) {
+  @if (views().length > 1) {
+    <label class="ui-pick">
+      <span>View</span>
+      <select [value]="index()" (change)="choose($any($event.target).value)" data-testid="milestone-view-select">
+        @for (option of views(); track option.view; let i = $index) {
+          <option [value]="i">{{ option.view }}</option>
+        }
+      </select>
+      <span class="ui-pick__count">{{ views().length }} views</span>
+    </label>
+  }
+  <div class="ui-grid">
+    <figure class="shot" data-testid="milestone-before">
+      <figcaption class="shot__head">
+        <span><strong>Before</strong> · {{ current.view }}</span>
+        <span class="shot__meta">{{ current.before.cardKey }} · {{ time(current.before.takenAt) }}</span>
+      </figcaption>
+      <img class="shot__image" [src]="current.before.url" [alt]="'Before: ' + (current.before.caption || current.view)" loading="lazy">
+    </figure>
+    <figure class="shot" data-testid="milestone-after" [attr.data-route]="route()">
+      <figcaption class="shot__head">
+        <span><strong>After</strong> · {{ current.after.cardKey }} · {{ time(current.after.takenAt) }}</span>
+        @if (route()) {
+          <button type="button" class="shot__button" data-testid="milestone-live-after"
+                  (click)="toggleLive()">{{ liveOpen() ? 'Close live after' : 'Load live after' }}</button>
+        }
+      </figcaption>
+      @if (liveUrl(); as url) {
+        <div class="shot__frame-bar">
+          <span class="shot__route" data-testid="milestone-live-route">{{ route() }}</span>
+          <a class="shot__link" [href]="route()">Open the view</a>
+        </div>
+        <iframe class="shot__frame" [src]="url" [title]="'Live after: ' + current.view" sandbox="allow-scripts allow-same-origin allow-forms"
+                data-testid="milestone-live-frame"></iframe>
+      } @else if (route()) {
+        <div class="shot__placeholder" data-testid="milestone-after-route">
+          <span>The after view is the live Studio at</span>
+          <code>{{ route() }}</code>
+        </div>
+      } @else {
+        <img class="shot__image" [src]="current.after.url" [alt]="'After: ' + (current.after.caption || current.view)" loading="lazy"
+             data-testid="milestone-after-shot">
+      }
+    </figure>
+  </div>
+} @else {
+  <p class="ui-empty" data-testid="milestone-no-views">No screenshots between this milestone and the previous one.</p>
+}

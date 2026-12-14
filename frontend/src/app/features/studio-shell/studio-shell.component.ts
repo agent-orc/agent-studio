@@ -61,6 +61,8 @@ import { ExplorerWorkbenchStateService } from './services/explorer-workbench-sta
 import type { ProjectSidebarRow } from './studio-shell.project-rows';
 import { activeRegistryWorkspaces, archivedTabProject, visibleProjectRows } from './studio-shell.archive-state';
 import type { MagazineTab, StudioTab } from '../../core/navigation/studio-tab';
+import { replaceStudioRoute } from '../../core/navigation/studio-route';
+import { studioProjectSlug } from '../../core/navigation/studio-project-slug.util';
 import { teamTabLabel } from './studio-shell.tab-labels';
 import { taskIdFromKey, titleFromDocumentPath, truncateTabTitle } from './studio-shell.tab-labels';
 import { requestErrorMessage } from './studio-shell.request-error';
@@ -73,6 +75,7 @@ import { OperatorAttentionService } from '../operator-attention';
 import { DecisionRecordViewComponent } from '../decision-records/decision-record-view/decision-record-view.component';
 import { DecisionDeskComponent, DecisionsAreaComponent } from '../operator-attention/lazy';
 import { WorkOverviewComponent, WorkProjectsComponent } from '../work-area';
+import { MilestoneDigestStore, ProgressStoryComponent } from '../progress-story';
 import { UsageDetailSurfaceComponent } from '../usage-cockpit/lazy';
 import { WorkspaceQuotaBannerComponent } from '../quota';
 import { AccountControlComponent, ProjectDragDropService } from '../shell';
@@ -103,7 +106,7 @@ import { normalizeStorage } from './studio-shell.utils';
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [NgComponentOutlet, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
+  imports: [NgComponentOutlet, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -145,6 +148,7 @@ export class StudioShellComponent {
   private readonly workspaceOverlays = inject(WorkspaceOverlaysService);
   private readonly projectLookup = inject(ProjectLookupService);
   private readonly operatorAttention = inject(OperatorAttentionService);
+  private readonly milestoneDigest = inject(MilestoneDigestStore);
   readonly attentionControl = viewChild<AttentionControlComponent>('attentionControl');
   readonly decisionDesk = viewChild<DecisionDeskComponent>('decisionDesk');
   private readonly decisionsArea = viewChild<DecisionsAreaComponent>('decisionsArea');
@@ -281,6 +285,7 @@ export class StudioShellComponent {
       this.tabState.open({ kind: 'hub', projectName: name, section: active.section });
       return;
     }
+    if (active?.kind === 'welcome' && active.page === 'progress') { this.openProgress(name); return; }
     this.openBoard(name);
   }
 
@@ -539,7 +544,36 @@ export class StudioShellComponent {
       return taskTabProjectScope(tab, key => this.findJob(key)?.projectName) ?? null;
     }
     if (tab.kind === 'activity') return this.findJob(tab.taskKey)?.projectName ?? null;
+    if (tab.kind === 'welcome' && tab.page === 'progress') return tab.projectName ?? null;
     return null;
+  });
+
+  /**
+   * AGT-5026: the Progress & Story digest and its sidebar badge follow the
+   * scoped project, else the first project. Owner and operator sessions only;
+   * the item is theirs.
+   */
+  private readonly milestoneProjectFx = effect(() => {
+    const tab = this.activeTab();
+    if (tab?.kind === 'welcome' && tab.page === 'progress' && !tab.projectName) return;
+    const project = this.headerCockpit.shellAccess.operator() ? this.navProject() : null;
+    untracked(() => this.milestoneDigest.setProject(project));
+  });
+
+  /**
+   * `#/progress` names no project: keep the project the digest already shows
+   * (the last scoped one), else the first, and write it into the route
+   * without a history entry so Back does not return to the bare route.
+   */
+  private readonly progressProjectFx = effect(() => {
+    const tab = this.activeTab();
+    if (tab?.kind !== 'welcome' || tab.page !== 'progress' || tab.projectName) return;
+    const project = untracked(() => this.milestoneDigest.project()) ?? this.projectRows()[0]?.name ?? null;
+    if (!project) return;
+    untracked(() => {
+      replaceStudioRoute(`/progress/${studioProjectSlug(project)}`);
+      this.openProgress(project);
+    });
   });
 
   private readonly feedSeenFx = effect(() => {
@@ -725,17 +759,29 @@ export class StudioShellComponent {
   readonly areaViews = computed<readonly PaneTabDef[]>(() => this.activeNavItem().operatorOnly && !this.headerCockpit.shellAccess.operator()
     ? []
     : this.activeNavItem().views.map(view => ({ id: view.id, label: view.label, testid: `studio-view-tab-${view.id}` })));
-  /** Decisions shows the Needs you count: the same rows as the Decision desk (R3), tinted only when nonzero (R4). */
+  /**
+   * Decisions shows the Needs you count: the same rows as the Decision desk (R3), tinted only when nonzero (R4).
+   * Progress & Story shows the scoped project's unread milestones, never tinted: reading them blocks nothing.
+   */
   readonly navCounts = computed<Partial<Record<StudioNavItemId, StudioNavCount>>>(() => {
     if (!this.headerCockpit.shellAccess.operator()) return {};
+    const counts: Partial<Record<StudioNavItemId, StudioNavCount>> = {};
     const count = this.operatorAttention.count();
-    return count > 0 ? { decisions: { value: count, acute: true } } : {};
+    if (count > 0) counts.decisions = { value: count, acute: true };
+    const unread = this.milestoneDigest.unreadCount();
+    if (unread > 0) counts.progress = { value: unread, acute: false };
+    return counts;
   });
   /** The start page before any view is open, and the product session without a project. */
   readonly welcomeVisible = computed(() => {
     const tab = this.activeTab();
     return tab === null
       || (this.productWithoutProject() && tab.kind !== 'decision-desk' && tab.kind !== 'decision-record');
+  });
+  /** AGT-5026: Progress & Story, a page of the Work group. */
+  readonly progressVisible = computed(() => {
+    const tab = this.activeTab();
+    return tab?.kind === 'welcome' && tab.page === 'progress' && !this.productWithoutProject();
   });
   /** AGT-5020: the Overview item and `#/overview` open the Increment 3 Overview across all projects. */
   readonly overviewVisible = computed(() => {
@@ -779,6 +825,11 @@ export class StudioShellComponent {
     if (target) this.openNavTarget(target);
   }
 
+  /** Progress & Story of a project; without one the view takes the scoped or first project. */
+  openProgress(projectName: string | null): void {
+    this.tabState.open({ kind: 'welcome', page: 'progress', ...(projectName ? { projectName } : {}) });
+  }
+
   /** Project a project-bound sidebar view opens: the scoped project, else the first project. */
   private navProject(): string | null {
     return this.activeProjectName() ?? this.projectRows()[0]?.name ?? null;
@@ -793,6 +844,7 @@ export class StudioShellComponent {
       case 'board': this.openBoard(this.activeProjectName() ?? ALL_PROJECTS_BOARD_NAME); return;
       case 'projects': this.tabState.open({ kind: 'welcome', page: 'projects' }); return;
       case 'decisions': this.tabState.open({ kind: 'decision-desk', view: target.view }); return;
+      case 'progress': this.openProgress(this.navProject()); return;
       case 'chat': this.chatToggle.emit(); return;
       case 'workbenches': this.openWorkbenches(this.activeProjectName()); return;
       case 'hub': {
@@ -916,7 +968,8 @@ export class StudioShellComponent {
       case 'team': return teamTabLabel(tab, this.registryProjects());
       case 'deployment-dashboard': return 'Deployment dashboard';
       case 'structure': return 'Structure';
-      case 'welcome': return tab.page === 'projects' ? 'Projects' : tab.page === 'chats' ? 'Chat sessions' : 'Overview';
+      case 'welcome': return tab.page === 'projects' ? 'Projects' : tab.page === 'chats' ? 'Chat sessions'
+        : tab.page === 'progress' ? 'Progress & Story' : 'Overview';
       default:
         return '';
     }

@@ -1,0 +1,52 @@
+<div class="digest-tiles" data-testid="progress-summary">
+  <div class="digest-tile">
+    <span class="digest-tile__label">Unread milestones</span>
+    <span class="digest-tile__value" data-testid="progress-summary-unread">{{ summary().unreadCount }}</span>
+    <span class="digest-tile__sub">Not yet marked as seen by you</span>
+  </div>
+  <div class="digest-tile">
+    <span class="digest-tile__label">Open course corrections</span>
+    <span class="digest-tile__value" data-testid="progress-summary-corrections">{{ summary().openCourseCorrections.length }}</span>
+    <span class="digest-tile__sub">
+      @if (summary().openCourseCorrections[0]; as latest) { Latest on {{ latest.milestoneId }}: {{ latest.text }} }
+      @else { None waiting for the team lead }
+    </span>
+  </div>
+  <div class="digest-tile">
+    <span class="digest-tile__label">Autonomy share</span>
+    <span class="digest-tile__value" data-testid="progress-summary-autonomy">{{ autonomy() }}</span>
+    <span class="digest-tile__sub" data-testid="progress-summary-autonomy-detail">
+      {{ summary().teamMemberDecisions }} by team members · {{ summary().ownerDecisions }} by the owner
+    </span>
+  </div>
+</div>
+
+<section class="digest-areas" data-testid="progress-areas" aria-labelledby="progress-areas-title">
+  <header class="digest-areas__head">
+    <h2 class="digest-areas__title" id="progress-areas-title">Code change by area</h2>
+    <p class="digest-areas__sub" data-testid="progress-areas-total">
+      Over {{ listed() }} listed {{ listed() === 1 ? 'milestone' : 'milestones' }} ·
+      +{{ count(totals().added) }} / −{{ count(totals().removed) }} lines · {{ count(totals().files) }} files
+    </p>
+  </header>
+  @if (bars().length === 0) {
+    <p class="digest-areas__empty">No code comparison among the listed milestones.</p>
+  } @else {
+    <ul class="digest-areas__list">
+      @for (bar of bars(); track bar.area) {
+        <li class="area-bar" data-testid="progress-area">
+          <span class="area-bar__name" data-testid="progress-area-name">{{ bar.area }}</span>
+          <span class="area-bar__numbers">
+            <span class="area-bar__added" data-testid="progress-area-added">+{{ count(bar.linesAdded) }}</span>
+            <span class="area-bar__removed" data-testid="progress-area-removed">−{{ count(bar.linesRemoved) }}</span>
+            <span class="area-bar__files" data-testid="progress-area-files">{{ count(bar.filesChanged) }} {{ bar.filesChanged === 1 ? 'file' : 'files' }}</span>
+          </span>
+          <span class="area-bar__track" aria-hidden="true">
+            <span class="area-bar__fill area-bar__fill--added" [style.width.%]="bar.addedPercent"></span>
+            <span class="area-bar__fill area-bar__fill--removed" [style.width.%]="bar.removedPercent"></span>
+          </span>
+        </li>
+      }
+    </ul>
+  }
+</section>

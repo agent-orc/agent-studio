@@ -339,6 +339,7 @@ export class StudioTabStateService {
       if (t.kind === 'board' && t.projectName !== ALL_PROJECTS) return validNames.has(t.projectName);
       if (t.kind === 'hub') return validNames.has(t.projectName);
       if (t.kind === 'structure' && t.projectName) return validNames.has(t.projectName);
+      if (t.kind === 'welcome' && t.page === 'progress' && t.projectName) return validNames.has(t.projectName);
       if (t.kind === 'workbenches' && t.projectName !== null) return validNames.has(t.projectName);
       if (t.kind === 'workbench') return validNames.has(t.projectName);
       if (t.kind === 'url-preview') return validNames.has(t.projectName);
@@ -370,6 +371,8 @@ export class StudioTabStateService {
         case 'url-preview':
         case 'structure':
           return tab.projectName === previousName ? { ...tab, projectName: currentName } : tab;
+        case 'welcome':
+          return tab.page === 'progress' && tab.projectName === previousName ? { ...tab, projectName: currentName } : tab;
         default:
           return tab;
       }
@@ -521,6 +524,7 @@ export class StudioTabStateService {
       case 'structure':
         return { kind: 'structure', ...(tab.projectName ? { projectName: tab.projectName } : {}) };
       case 'welcome':
+        if (tab.page === 'progress') return { kind: 'welcome', page: 'progress', ...(tab.projectName ? { projectName: tab.projectName } : {}) };
         return tab.page === 'projects' || tab.page === 'chats' ? { kind: 'welcome', page: tab.page } : { kind: 'welcome' };
     }
   }
