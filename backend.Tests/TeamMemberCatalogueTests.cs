@@ -1,4 +1,6 @@
 using System.Text.Json;
+using AgentStudio.Operator;
+using AgentStudio.Security;
 using AgentStudio.TeamMembers;
 using Xunit;
 
@@ -16,7 +18,7 @@ public sealed class TeamMemberCatalogueTests
 {
     private static readonly string[] StarterIds =
     [
-        "area-warden", "budget-steward", "card-steward", "chief-of-staff", "chronicler", "cost-controller", "design-lead", "documentation-editor", "fleet-operator", "historian", "improvement-scout", "operations-warden", "organisation", "packer", "people-partner",
+        "area-warden", "budget-steward", "card-steward", "chief-of-staff", "chronicler", "cost-controller", "deployment-hosting", "design-lead", "documentation-editor", "fleet-operator", "historian", "improvement-scout", "operations-warden", "organisation", "packer", "people-partner",
         "presenter", "product-manager", "production-lead", "quality-lead", "queue-keeper", "reliability-engineer", "review-lead", "security-officer", "steering", "surveyor",
     ];
 
@@ -55,10 +57,10 @@ public sealed class TeamMemberCatalogueTests
         var entries = new TeamMemberCatalogue().Entries.Select(entry => entry.Descriptor).ToList();
 
         // The scout joins the catalogue with its former 110,000-token Watcher subceiling.
-        Assert.Equal(1_565_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
-        Assert.Equal(["cost-controller", "operations-warden"],
+        Assert.Equal(1_635_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
+        Assert.Equal(["cost-controller", "deployment-hosting", "operations-warden"],
             entries.Where(descriptor => descriptor.StartsActive == true).Select(descriptor => descriptor.Id));
-        Assert.Equal((17, 1, 2), (entries.Count(d => d.Kind == TeamMemberKinds.TeamMember), entries.Count(d => d.Kind == TeamMemberKinds.Presenter),
+        Assert.Equal((18, 1, 2), (entries.Count(d => d.Kind == TeamMemberKinds.TeamMember), entries.Count(d => d.Kind == TeamMemberKinds.Presenter),
             entries.Count(d => d.Kind == TeamMemberKinds.Manager)));
         Assert.All(entries.Where(d => (d.Kind is TeamMemberKinds.TeamMember or TeamMemberKinds.Presenter) &&
             d.Id is not ("operations-warden" or CardStewardRole.Id)), d => Assert.NotNull(TeamMemberReportTemplates.Find(d.Report.Template)));
@@ -75,6 +77,36 @@ public sealed class TeamMemberCatalogueTests
         {
             "backup.none-scheduled:95", "backup.last-good-age>48h:90", "credential.expired:95", "restore-test.age>35d:70",
             "escrow.unconfirmed:85",
+        });
+    }
+
+    [Fact]
+    public void Deployment_hosting_only_uses_catalogued_triggers_and_proposal_authority()
+    {
+        var descriptor = new TeamMemberCatalogue().Find("deployment-hosting")!.Descriptor;
+        Assert.Equal("Deployment and hosting", descriptor.Title);
+        Assert.Equal(["installation", "workspace"], descriptor.Places);
+        Assert.True(descriptor.StartsActive);
+        Assert.Equal("P1D", descriptor.Cadence.Report);
+        Assert.Contains(OperatorDecisionTypes.DeployCompleted, descriptor.Triggers);
+        Assert.All(descriptor.Triggers, trigger => Assert.Contains(trigger, OperatorDecisionTypes.All));
+        Assert.Equal([OperatorOperationIds.Observe, .. OperatorOperationIds.TeamMemberPublish], descriptor.Operations);
+        Assert.Equal(descriptor.Operations, TeamMemberAutonomy.Grantable(descriptor, descriptor.Attributes.Autonomy));
+
+        using var policy = JsonDocument.Parse(File.ReadAllText(Path.Combine(TeamMembersFolder(),
+            "deployment-hosting.grants.v1.json")));
+        var root = policy.RootElement;
+        Assert.Equal(["grants", "role", "schemaVersion"], root.EnumerateObject().Select(field => field.Name).Order());
+        Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal(descriptor.Id, root.GetProperty("role").GetString());
+        var grants = root.GetProperty("grants").EnumerateArray().ToArray();
+        Assert.Equal(descriptor.Operations, grants.Select(grant => grant.GetProperty("operation").GetString()));
+        Assert.All(grants, grant =>
+        {
+            Assert.Equal(["operation", "target", "tier"], grant.EnumerateObject().Select(field => field.Name).Order());
+            var operation = Assert.IsType<OperatorOperation>(OperatorOperationCatalog.Find(grant.GetProperty("operation").GetString()));
+            Assert.Equal(OperatorScopeKinds.Workspace, operation.ScopeKind);
+            Assert.Equal(operation.Tier.ToString(), grant.GetProperty("tier").GetString());
         });
     }
 

@@ -2556,8 +2556,9 @@ records the Owner's decisions for PT-14.
   backend (`TeamMemberCatalogue`). `revisions.lock.json` beside them records the
   digest of every published revision; `TeamMemberCatalogueTests` validates every
   file against the schema and fails when a file changed without a new
-  revision. The operations warden and the cost controller carry
-  `startsActive: true`; activation still needs the Owner.
+  revision. Operations warden, Cost controller and
+  [Deployment and hosting](../../global-personas/index.html#deployment-hosting)
+  carry `startsActive: true`. The Owner authorizes each activation.
 - **Department reports.** `GET /api/workspaces/{id}/team-members/reports` serves
   workspace readers, including the Owner and the Team overview. The overview
   associates the latest report with each Team member using `instanceId`.
@@ -2594,7 +2595,8 @@ records the Owner's decisions for PT-14.
   `allowance` and `scope` (narrowing only) and `reason`; it needs an active
   Owner and a fresh, single-use step-up (`403 step-up-required` otherwise),
   records `descriptorRevision`, `descriptorDigest` and the operations its
-  autonomy grants, and starts in `shadow` until one report period has passed.
+  autonomy grants. The built-in Deployment and hosting role enters `active`
+  on direct activation. Other roles use their existing shadow periods.
   On Team, verify an authenticator or recovery code, or select Use passkey if
   the signed-in account has one. Activate submits the current session to the
   server. A successful activation consumes verification, and another activation
