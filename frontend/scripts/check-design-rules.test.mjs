@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { check, findings, leftAccent, rawSpacing } from './check-design-rules.mjs';
 import { validateRules, validateRulesFile } from './design-rules-file.mjs';
+import { checkDesignSkill, checkDesignSkillFile, updateDesignSkill } from './generate-design-skill.mjs';
 
 const scripts = { lint: 'node scripts/lint/run.mjs all', 'lint:design': 'node scripts/lint/run.mjs design' };
 const steps = [{ name: 'design-rules', groups: ['design'], args: [] }];
@@ -19,6 +20,31 @@ const rulesFile = rules => [
 
 test('the rules file lists every rule with owner, version and a check that exists', () => {
   assert.deepEqual(validateRulesFile(), []);
+});
+
+test('the shipped Studio design skill matches the rules file', () => {
+  checkDesignSkillFile();
+});
+
+test('changing a rule statement requires regenerating the Studio design skill', () => {
+  const template = [
+    '# Studio design',
+    '<!-- BEGIN GENERATED DESIGN RULES -->',
+    '<!-- END GENERATED DESIGN RULES -->',
+    'Keep this procedure.',
+  ].join('\n');
+  const hard = { id: 'DR-1', kind: 'hard', statement: 'No accent bars.', check: 'lint:design' };
+  const soft = { id: 'DR-2', kind: 'soft', statement: 'Sums add up.', check: 'visual-review' };
+  const before = updateDesignSkill(template, rulesFile([hard, soft]));
+  const changedRules = rulesFile([hard, { ...soft, statement: 'Visible sums add up.' }]);
+  assert.throws(() => checkDesignSkill(before, changedRules), /rules are stale/);
+
+  const after = updateDesignSkill(before, changedRules);
+  checkDesignSkill(after, changedRules);
+  assert.match(after, /DR-1.*No accent bars\..*lint:design/);
+  assert.match(after, /DR-2.*Visible sums add up\./);
+  assert.ok(after.startsWith('# Studio design\n'));
+  assert.ok(after.endsWith('Keep this procedure.'));
 });
 
 test('a hard rule that names no existing lint script fails', () => {
