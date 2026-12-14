@@ -45,6 +45,9 @@ public sealed record TeamMemberDescriptorV1(
     [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Alarms { get; init; }
 
+    [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<RoleSkillDeclaration>? Skills { get; init; }
+
     public bool AllowsPlace(string kind) => Places?.Contains(kind, StringComparer.Ordinal) ?? kind == TeamMemberPlaces.Workspace;
 
     [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -248,6 +251,7 @@ public static partial class TeamMemberDescriptorValidator
                 && places.All(place => place is TeamMemberPlaces.Installation or TeamMemberPlaces.Workspace or TeamMemberPlaces.Project),
                 "places must be a non-empty list of distinct installation, workspace, or project values.");
         Check(d.MaxPerPlace is null or >= 1, "maxPerPlace must be a positive integer.");
+        RoleSkillValidator.Validate(d.Skills, errors);
         ValidateScope(d.Scope, errors);
         ValidateAttributes(d.Kind, d.Attributes, errors);
         Check(d.Operations is { Count: > 0 } && d.Operations.Distinct().Count() == d.Operations.Count

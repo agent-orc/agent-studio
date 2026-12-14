@@ -37,7 +37,8 @@
       "2026.12.2": "sha256:3a899bf7ffee9e736e511201c9a8908ba0b8e4641b62b316e2ad68ffead348cf",
       "2026.12.3": "sha256:2b59bbc359238d38658cfb0a13fbeb9642b28ea2d8fe5d176d2ab7e09db43fdd",
       "2026.12.4": "sha256:852a8992b0628f32202f668991862c92f0991ed3cbf0f3db7ce85a8f040dd47c",
-      "2026.12.5": "sha256:be83c81494cc1a0fcf21e0f9318f1b16ca03b47b14a9fd35a5ada1f0f055de08"
+      "2026.12.5": "sha256:be83c81494cc1a0fcf21e0f9318f1b16ca03b47b14a9fd35a5ada1f0f055de08",
+      "2026.12.6": "sha256:16b839a3aa21b6333432ae25cf210c8fb32c6fe0b158188beb2009ba559ab054"
     },
     "documentation-editor": {
       "2026.11.1": "sha256:761765453deb9b67a8bd535f34db923bb5bcbb8dccb89853432b26791b3cb107",
@@ -158,6 +159,9 @@
     }
   },
   "policyRevisions": {
+    "developer.role": {
+      "2026.12.1": "sha256:cf99b62f8f1c0c2da154a81ce7c88b69894158d37b276e61d4802ea1f417c565"
+    },
     "steering.role": {
       "2026.12.1": "sha256:fb15e286afdc2a1f2edda61336ca65e6b25919f2be97676cf36e18a9735814f1"
     },
