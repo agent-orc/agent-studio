@@ -31,7 +31,7 @@ test.describe('Chat sticky composer', () => {
     await page.mouse.move(0, 0);
     await page.waitForTimeout(500);
 
-    const toggle = page.getByTestId('orch-side-sheet-toggle');
+    const toggle = page.getByTestId('studio-nav-chat');
     await expect(toggle).toBeVisible({ timeout: 10_000 });
     await toggle.click();
 
@@ -73,7 +73,7 @@ test.describe('Chat sticky composer', () => {
     await page.mouse.move(0, 0);
     await page.waitForTimeout(500);
 
-    const toggle = page.getByTestId('orch-side-sheet-toggle');
+    const toggle = page.getByTestId('studio-nav-chat');
     await expect(toggle).toBeVisible({ timeout: 10_000 });
     await toggle.click();
 
@@ -116,7 +116,7 @@ test.describe('Chat sticky composer', () => {
     await page.mouse.move(0, 0);
     await page.waitForTimeout(500);
 
-    const toggle = page.getByTestId('orch-side-sheet-toggle');
+    const toggle = page.getByTestId('studio-nav-chat');
     await expect(toggle).toBeVisible({ timeout: 10_000 });
     await toggle.click();
 

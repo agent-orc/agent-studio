@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 
 const PROJECT = 'model-picker-project';
 const TASK_KEY = 'AGT-2163';
@@ -132,6 +133,7 @@ async function stubWorkspace(
     }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ project: PROJECT, turns: [] }) });
   });
+  await installStreamedTurnBridge(page);
 }
 
 async function choose(page: Page, model: string, reasoning: string) {
@@ -168,7 +170,7 @@ test('full live GPT picker persists across Board and Task contexts', async ({ pa
     ].join('\n'),
   });
   await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
-  await page.getByTestId('orch-side-sheet-toggle').click();
+  await page.getByTestId('studio-nav-chat').click();
   await expect(page.getByTestId('orch-side-sheet')).toBeVisible();
   const automaticChip = page.getByTestId('chat-context-attachment-context:automatic');
   await expect(automaticChip).toContainText('Board');

@@ -20,6 +20,8 @@ export type {
   OrchestratorContextDigestSource,
   OrchestratorContextDigestSourceName,
   OrchestratorChatTurn,
+  OrchestratorChatTurnAccepted,
+  OrchestratorChatTurnEventPage,
   OrchestratorContextReceipt,
   OrchestratorContextBudgetReceipt,
   OrchestratorContextSourceReceipt,

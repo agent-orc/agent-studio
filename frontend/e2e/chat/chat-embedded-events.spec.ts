@@ -35,7 +35,7 @@ test.describe('Project chat next-gen semantic events', () => {
     await page.goto('/?demoEvents=1');
     await page.waitForLoadState('domcontentloaded');
 
-    const toggle = page.getByTestId('orch-side-sheet-toggle');
+    const toggle = page.getByTestId('studio-nav-chat');
     await expect(toggle).toBeVisible({ timeout: 10_000 });
     await toggle.click();
 
@@ -47,12 +47,16 @@ test.describe('Project chat next-gen semantic events', () => {
 
     // Three event kinds must render, in chronological order.
     const toolCall = conversation.getByTestId('conversation-tool-burst').first();
-    const watchdog = conversation.getByTestId('conversation-supervisor-wait').first();
+    // coding-agent-chat 0.5 folds non-terminal supervisor waits into a group row.
+    const watchdogGroup = conversation.getByTestId('conversation-supervisor-wait-group').first();
+    const watchdog = watchdogGroup.getByTestId('conversation-supervisor-wait-event').first();
     const rateLimit = conversation.locator(
       '[data-testid="conversation-system-status"][data-category="rate-limit"]'
     );
 
     await expect(toolCall).toBeVisible();
+    await expect(watchdogGroup).toBeVisible();
+    await watchdogGroup.getByTestId('conversation-supervisor-wait-toggle').click();
     await expect(watchdog).toBeVisible();
     await expect(rateLimit).toBeVisible();
 

@@ -8,6 +8,10 @@ describe('chat turn metadata adapter', () => {
     expect(chatMetadataLibraryEnabled('1.0.0')).toBe(true);
   });
 
+  it('is open for the pinned coding-agent-chat dependency', () => {
+    expect(chatMetadataLibraryEnabled()).toBe(true);
+  });
+
   it('maps usage, price, provider identity and queue plus run durations', () => {
     expect(adaptChatTurnMetadata({
       model: 'gpt-6-astra', effort: 'medium', providerThreadId: 'thread-1', host: 'runner-01',
