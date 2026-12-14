@@ -13,7 +13,7 @@ namespace AgentStudio.TeamMembers;
 internal sealed class OrganisationDepartment(TeamEvaluationService evaluation, TeamArchiveStore archive,
     TeamMemberActivationStore activations, TeamMemberReportStore reports, StudioDataRepository data,
     TeamDefinitionEditor editor, StudioDecisionStore decisions, ProjectRegistry projects, WorkspaceRegistry workspaces,
-    TimeProvider clock, ILogger<OrganisationDepartment> logger)
+    ChangeEffectService effects, TimeProvider clock, ILogger<OrganisationDepartment> logger)
 {
     internal const string RoleId = "organisation";
 
@@ -168,8 +168,14 @@ internal sealed class OrganisationDepartment(TeamEvaluationService evaluation, T
         else
             recommendation = $"Keep version {label} and compare it again next month.";
 
+        var members = TeamDefinitionEditor.Definition(snapshot, scope)?.Members.ToHashSet(StringComparer.Ordinal) ?? [];
         return new(run.TeamId, monthStart.ToString("yyyy-MM", CultureInfo.InvariantCulture), status, reason, figures,
-            recommendation, version, number, author, now);
+            recommendation, version, number, author, now)
+        {
+            StillMeasuring = effects.StillMeasuring(run.TeamId, members)
+                .Select(effect => new TeamStillMeasuring(effect.DecisionId, effect.ChangedAtUtc, effect.After.Runs, effect.Reason))
+                .ToArray(),
+        };
     }
 
     /// <summary>The assessment is also the member's department report, once per month.</summary>
@@ -178,7 +184,9 @@ internal sealed class OrganisationDepartment(TeamEvaluationService evaluation, T
         reports.SaveCompleted(scope.WorkspaceId, new TeamMemberReportRecordV1("prp_" + Guid.CreateVersion7().ToString("N"),
             member.TeamMemberId, RoleId, $"organisation:{assessment.Team}:{assessment.Month}", DepartmentReport.Template,
             "published", "completed", assessment.WrittenAtUtc,
-            [new TeamMemberReportItemV1("recommendation", assessment.Recommendation, 50)],
+            [new TeamMemberReportItemV1("recommendation", assessment.Recommendation, 50),
+                .. assessment.StillMeasuring.Select(open => new TeamMemberReportItemV1("still-measuring:" + open.DecisionId,
+                    $"Still measuring {open.DecisionId}, changed {open.ChangedAtUtc:yyyy-MM-dd}", 20) { Body = open.Reason })],
             [$"team-archive:{assessment.Team}:{assessment.Month}"], [], 0, 0)
         {
             InstanceId = member.InstanceId,
