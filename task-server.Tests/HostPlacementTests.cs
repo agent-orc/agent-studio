@@ -10,6 +10,7 @@ using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Security;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TestSupport;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -41,10 +42,7 @@ public sealed class HostPlacementTests
         await GitAsync(seed, ct, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
             "commit", "--allow-empty", "-m", "Fixture commit");
         await GitAsync(temp.Path, ct, "clone", "--bare", seed, "origin.git");
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
+        var port = BuiltProcessLauncher.FreePort();
         using var git = Process.Start(new ProcessStartInfo("git",
             ["daemon", "--reuseaddr", "--export-all", "--enable=receive-pack",
                 "--listen=127.0.0.1", $"--port={port}", $"--base-path={temp.Path}", temp.Path])
