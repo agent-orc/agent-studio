@@ -1582,6 +1582,9 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             : entry.RepositoryPath;
         var stored = ConceptWorkbenchStore.Read(current.FolderPath);
         ConceptWorkbenchReview review;
+        // Only a review that read the placed Dossier is a concept review result. A missing
+        // placement record or an unavailable repository is a real failure and escalates.
+        var reviewed = false;
         if (stored is null)
         {
             review = new ConceptWorkbenchReview(
@@ -1600,6 +1603,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
                 repositoryRoot,
                 stored.RepoRelativeDirectory,
                 current.Key ?? current.Id);
+            reviewed = true;
         }
 
         var projectSettings = _projectSettings?.Get(entry.Name);
@@ -1609,30 +1613,53 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             ProjectPipelineOrder.Apply(PipelineCatalogue.Concept, settings),
             entry.Name,
             current.Id);
-        ConceptSightReviewHandoff.Record(_pipelineLog, _chatLog, _logger, current, review, stored);
-        if (review.IsComplete)
+        ConceptSightReviewHandoff.Record(_pipelineLog, _chatLog, _logger, current, review, stored,
+            awaitReviewWithGaps: reviewed);
+        if (review.IsComplete || reviewed)
             _scanner.InvalidateCache(changedPath: SteerPendingMarker.PathFor(current.FolderPath));
 
-        if (!review.IsComplete)
+        if (!review.IsComplete && !reviewed)
         {
             _pipelineLog?.Complete(
                 current.FolderPath,
                 pendingStepReason: "Concept review failed: " + review.Summary);
-            var reason = HumanReviewEscalation.FormatReason(
-                HumanReviewEscalationCategories.AutoReviewEscalation,
-                "Concept review failed: " + review.Summary);
             _chatLog.AppendSupervisor(
                 current,
                 "escalate",
-                $"Concept review found an incomplete or uncontained Dossier. {review.Summary} Promoted to {TaskStates.Escalated}.");
+                $"Concept review could not read the Dossier. {review.Summary} Promoted to {TaskStates.Escalated}.");
             var failedMove = GuardedMoveJob(
                 current.Id, TaskStates.Escalated, entry.Path,
-                transitionCause: LaneChangeCauses.Escalated, transitionDetail: "concept-review-failed");
+                transitionCause: LaneChangeCauses.Escalated, transitionDetail: "concept-review-failed",
+                reason: HumanReviewEscalation.FormatReason(
+                    HumanReviewEscalationCategories.AutoReviewEscalation,
+                    "Concept review failed: " + review.Summary));
             if (failedMove.Status != MoveJobStatus.Success)
             {
                 _logger.LogWarning(
                     "Concept review could not move {Project}/{JobId} to Escalated: {Status} {Message}",
                     entry.Name, current.Id, failedMove.Status, failedMove.Message);
+            }
+            return Task.CompletedTask;
+        }
+
+        // AGT-5018 (owner decision E3): a concept review result never escalates. A review
+        // with gaps waits in Human review with its findings on the sight-review marker,
+        // where the owner sends a follow-up round or accepts the concept.
+        if (!review.IsComplete)
+        {
+            _chatLog.AppendSupervisor(
+                current,
+                "concept-review",
+                $"Concept review found an incomplete or uncontained Dossier. {review.Summary} The concept waits in {TaskStates.HumanReview} for its concept review.");
+            var gapsMove = GuardedMoveJob(
+                current.Id, TaskStates.HumanReview, entry.Path,
+                transitionCause: LaneChangeCauses.ReviewVerdict, transitionDetail: "concept-review-gaps",
+                reason: "Concept review found gaps: " + review.Summary);
+            if (gapsMove.Status != MoveJobStatus.Success)
+            {
+                _logger.LogWarning(
+                    "Concept review could not move {Project}/{JobId} to concept review: {Status} {Message}",
+                    entry.Name, current.Id, gapsMove.Status, gapsMove.Message);
             }
             return Task.CompletedTask;
         }

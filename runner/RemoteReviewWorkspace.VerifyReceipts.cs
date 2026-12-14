@@ -226,6 +226,9 @@ public sealed partial class RemoteReviewWorkspace
                 _candidateDeclaration
                 ?? ProjectDefinitionReader.ReadWorkspace(RepositoryPath).Definition?.Environment
                 ?? TestEnvelope.EmptyEnvironment));
+        // AGT-4990: only a command whose stage declares variables gets the extra field.
+        if (command.StageEnvironment is { Count: > 0 } stage)
+            text.Append("\0stage-environment=").Append(TestEnvelope.DeclaredDigest(stage));
         foreach (var preparation in plan.Preparation ?? [])
         {
             text.Append("\0prepare:").Append(preparation.StepId).Append('=').Append(preparation.FileName);

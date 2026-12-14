@@ -836,6 +836,9 @@ public static class MonolithTransitionAdapter
     public static string TransitionDecisionPolicyCompletionLane(string outcome, bool providerRejected)
         => TransitionDecisionPolicy.CompletionLane(outcome, providerRejected);
 
+    public static string TransitionDecisionPolicyConceptCompletionOutcome(string outcome, bool concept, bool delivered)
+        => TransitionDecisionPolicy.ConceptCompletionOutcome(outcome, concept, delivered);
+
     public static bool TransitionDecisionPolicyCreateReview(string outcome, bool verifiedDelivery, bool reportOnly)
         => TransitionDecisionPolicy.CreateReview(outcome, verifiedDelivery, reportOnly);
 

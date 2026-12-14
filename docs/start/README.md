@@ -41,6 +41,7 @@ Use this page as the first stop when you need the right document quickly.
 | [codex-only-installation/](../codex-only-installation/index.html) | Coding, review and integration with only a Codex sign-in across supported installations. |
 | [deployment-dashboard-charts/](../deployment-dashboard-charts/index.html) | Deployment dashboard chart designs and interactive prototypes. |
 | [deployment-structure-view/](../deployment-structure-view/index.html) | Graphical deployment inventory and topology across hosts, workloads and stores. |
+| [design/](../design/README.md) | Studio design prototypes Increment 2 and Increment 3 ([Increment 3 files](../design/prototype-inc3/README.md)), the owner's prototype review and the owner decisions E1 to E9 of 13 December 2026. |
 | [dossier-review-round-2-2026-09/](../dossier-review-round-2-2026-09/index.html) | September Dossier review reconciliation and remaining metadata corrections. |
 | [economy-dial/](../economy-dial/index.html) | Proposed workspace control for model, reasoning level and quota use. |
 | [execution-patterns/](../execution-patterns/index.html) | Single-run execution, cross-family critique and escalation experiments. |
@@ -185,6 +186,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Proposed tagging golden set: 60 cards, 20 Dossiers, item rationales and area glossaries (AGT-2804) | [quality/tagging-golden-set/index.html](../quality/tagging-golden-set/index.html) |
 | Operator decision on the proposed tagging golden set and glossaries (AGT-2804) | [operations/tagging-golden-set-approval/index.html](../operations/tagging-golden-set-approval/index.html) |
 | Remote execution outcome and recovery | [contracts/run-outcome.md](../system/contracts/run-outcome.md#remote-execution-outcome-adapter) |
+| Execution contract: one contract for process, container and later Kubernetes Job executors (submit, lookup, cancel, collect result, acknowledge), states, error classes and the executor and capability choice on every attempt record (AGT-5038) | [areas/execution-and-runner/execution-contract.md](../areas/execution-and-runner/execution-contract.md) |
 | Operator API reference: continue with the card's result ref (`baseRef`, resolved `base`), the `batch-isolation-active` guard on continue, steer and requeue, and eject (AGT-3483) | [contracts/operator-api.md](../system/contracts/operator-api.md) |
 | Scoped operator shadow cases and stable comparison export | [API reference](../system/contracts/operator-api.md#operator-shadow-cases) · [v1 schema](../app/schemas/operator-case-export.schema.json) |
 | Review Plane claim/report/replay contract (two-phase report hand-off, idempotent replay, stale-lease claim requeue; AGT-2762) | [contracts/review-plane.md](../system/contracts/review-plane.md) |
@@ -358,6 +360,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Windows Task Server fallback runbook (Phase B slice B4: install, warm standby, sub-15-minute switch drill both directions; AGT-2735) | [operations/setup/windows-fallback-runbook.md](../operations/setup/windows-fallback-runbook.md) |
 | Hosted Wiki publication (published revision, freshness SLO, credentials, atomic promotion, typed failures, rollback drill) | [operations/setup/hosted-wiki-publication.md](../operations/setup/hosted-wiki-publication.md) |
 | GitHub App: connect in the browser, short-lived tokens for every host and repository, host keys, migration from personal tokens | [operations/setup/github-app.md](../operations/setup/github-app.md) |
+| Separate AGT-DEV and AGT-PROD identities: GitHub Apps, runner enrollment, environment-repository folders, registry push and pull, studio-op profiles, DEV provider accounts and the DEV live-probe cap, dry-run authorization matrix (AGT-5031) | [operations/setup/dev-prod-identities.md](../operations/setup/dev-prod-identities.md) |
 | Secret provider: `secret://` references, scopes, versions, rotation, revocation, write without read, built-in envelope-encrypted store, scoped Vault/OpenBao and 1Password Connect adapters, key custody, audit and log scrubbing (IP-6, IP-9) | [operations/security/secret-provider.md](../operations/security/secret-provider.md) |
 | Common problems | [common-problems/README.md](../operations/common-problems/README.md) |
 | Background polling leaves an open HTTP request at `verify()` | [system/common-problems/open-http-request-at-verify-from-chat-polling/](../system/common-problems/open-http-request-at-verify-from-chat-polling/) |

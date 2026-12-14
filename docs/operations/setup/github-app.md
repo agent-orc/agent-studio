@@ -43,6 +43,11 @@ Studio's `/github-app/callback`.
 A Studio that moves to another address needs the new address added to the App's
 callback URLs on GitHub.
 
+Two installations (AGT-DEV and AGT-PROD) never share an App: each has its own
+App, private key and callback origin, and the DEV App is installed only on
+rehearsal repositories. See
+[Separate AGT-DEV and AGT-PROD identities](dev-prod-identities.md#1-github-apps-owner).
+
 ## Give a host access in the local profile
 
 The local profile has no sign-in, and the hosts reach its API through their SSH

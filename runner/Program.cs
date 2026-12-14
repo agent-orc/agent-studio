@@ -302,6 +302,7 @@ ProviderAuthProbe.Shared.UseRealRequest(
     client.ReadProviderComparisonAsync,
     options.Hostname);
 ProviderAuthProbe.Shared.UseCanaryPermit(client.ReserveProviderCanaryAsync);
+ProviderAuthProbe.Shared.UseLiveProbeAdmission(client.AdmitLiveProbeAsync);
 
 // An operator-supplied generation labels an environment login. Otherwise the
 // daemon session is the fallback identity; completed device logins invalidate

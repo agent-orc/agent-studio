@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input } from '@angular/core';
 import type { OrchestratorChatTurn } from '../../models/orchestrator.model';
-import { UiPreferencesService } from '../../../shell/state/ui-preferences.service';
+import { UiPreferencesService } from '../../../../core/workspace/ui-preferences.service';
 
 @Component({
   selector: 'app-orchestrator-chat-usage-header',

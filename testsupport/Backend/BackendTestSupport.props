@@ -1,0 +1,14 @@
+<Project>
+
+  <!-- Backend test fixtures (AGT-4853, backend fixture packaging "Link backend
+       builders from testsupport"). These sources reference backend internals,
+       so they are compiled as linked sources into every backend test assembly
+       (OrchestratorApi.*Tests) instead of into AgentStudio.TestSupport, which
+       keeps its current dependency direction. The root Directory.Build.props
+       imports this file. -->
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)ScriptedGitCommandTransport.cs" Link="TestSupport\Backend\ScriptedGitCommandTransport.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)GitServiceTestBuilder.cs" Link="TestSupport\Backend\GitServiceTestBuilder.cs" />
+  </ItemGroup>
+
+</Project>

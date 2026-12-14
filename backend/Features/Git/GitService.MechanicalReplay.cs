@@ -1,4 +1,3 @@
-using System.Diagnostics;
 
 namespace AgentStudio.Git;
 
@@ -79,19 +78,10 @@ public partial class GitService
         return false;
     }
 
-    private static GitWorktreeResult AddMechanicalWorktree(string repoRoot, string worktreePath, string atRef)
+    private GitWorktreeResult AddMechanicalWorktree(string repoRoot, string worktreePath, string atRef)
     {
-        var start = new ProcessStartInfo("git")
-        {
-            WorkingDirectory = repoRoot,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        foreach (var arg in new[] { "worktree", "add", "--detach", worktreePath, atRef })
-            start.ArgumentList.Add(arg);
-        var result = GitProcessBoundary.Run(start, timeout: TimeSpan.FromMinutes(3));
+        var start = GitCommandRunner.CreateStartInfo(repoRoot, ["worktree", "add", "--detach", worktreePath, atRef]);
+        var result = _commands.Run(start, stdin: null, TimeSpan.FromMinutes(3));
         return result.Success
             ? new GitWorktreeResult(true, worktreePath, null)
             : new GitWorktreeResult(false, null, result.StandardError.Trim());

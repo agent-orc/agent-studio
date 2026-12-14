@@ -11,6 +11,7 @@ import { StudioTabStateService as LegacyStudioTabStateService } from './features
 import { TaskSelectionService } from './features/task-detail/runtime';
 import { taskReferenceFromUrl, writeTaskUrl } from './features/task-detail/state/task-url';
 import { ensureBrowserStorage } from '../testing/browser-storage';
+import { WORKSPACE_DIRECTORY_PROVIDER } from './services/workspace-directory.provider';
 
 ensureBrowserStorage();
 
@@ -45,6 +46,7 @@ function boot(layout: 'studio' | 'legacy'): { app: App; restore: ReturnType<type
   localStorage.setItem(VSCODE_FLAG_KEY, layout === 'studio' ? '1' : '0');
   TestBed.configureTestingModule({
     providers: [
+      WORKSPACE_DIRECTORY_PROVIDER,
       App,
       provideZonelessChangeDetection(),
       provideHttpClient(),

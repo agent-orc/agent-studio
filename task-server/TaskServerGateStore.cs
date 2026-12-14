@@ -982,7 +982,8 @@ public sealed partial class TaskServerStore
     {
         await using var command = Command(connection, """
             SELECT id, subject_id, attempt_number, state, executor_id, host_id, failure_classification,
-                   outcome, created_at, claimed_at, reported_at, cleaned_at, fence, deadline
+                   outcome, created_at, claimed_at, reported_at, cleaned_at, fence, deadline,
+                   execution_choice_json
               FROM gate_attempts WHERE id = $id;
             """, transaction, ("$id", id));
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -996,7 +997,7 @@ public sealed partial class TaskServerStore
             Parse(reader.GetString(8)), reader.IsDBNull(9) ? null : Parse(reader.GetString(9)),
             reader.IsDBNull(10) ? null : Parse(reader.GetString(10)),
             reader.IsDBNull(11) ? null : Parse(reader.GetString(11)), reader.GetInt64(12),
-            reader.IsDBNull(13) ? null : Parse(reader.GetString(13)));
+            reader.IsDBNull(13) ? null : Parse(reader.GetString(13)), ReadExecutionChoice(reader, 14));
 
     private static async Task<GateLease> ReadGateLeaseAsync(SqliteConnection connection,
         SqliteTransaction transaction, string id, CancellationToken ct)
@@ -1022,7 +1023,8 @@ public sealed partial class TaskServerStore
         var attempts = new List<GateAttempt>();
         await using (var command = Command(connection, """
             SELECT id, subject_id, attempt_number, state, executor_id, host_id, failure_classification,
-                   outcome, created_at, claimed_at, reported_at, cleaned_at, fence, deadline
+                   outcome, created_at, claimed_at, reported_at, cleaned_at, fence, deadline,
+                   execution_choice_json
               FROM gate_attempts WHERE subject_id = $id ORDER BY attempt_number;
             """, transaction, ("$id", subjectId)))
         await using (var reader = await command.ExecuteReaderAsync(ct))

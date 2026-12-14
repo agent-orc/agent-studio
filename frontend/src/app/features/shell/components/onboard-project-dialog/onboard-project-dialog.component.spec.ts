@@ -4,7 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { HttpClient } from '@angular/common/http';
 import { OnboardProjectDialogComponent } from './onboard-project-dialog.component';
-import { WorkspaceManagerService } from '../../state/workspace-manager.service';
+import { WorkspaceManagerService } from '../../../../core/workspace/workspace-manager.service';
 import { TaskService } from '../../../../services/task.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { CliCatalogStore } from '../../../cli';

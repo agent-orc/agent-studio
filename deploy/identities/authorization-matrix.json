@@ -1,0 +1,174 @@
+{
+  "schemaVersion": 1,
+  "card": "AGT-5031",
+  "decisions": [
+    "AGT-4893 D6: separate GitHub Apps and target-bound deploy identities",
+    "AGT-4893 D7: separate provider accounts with a capped DEV canary",
+    "AGT-4893 D8: two explicit studio-op profiles",
+    "Owner decision E3 (13 December 2026): a deploy is a commit of release digests to the environment repository; Flux applies it"
+  ],
+  "runbook": "docs/operations/setup/dev-prod-identities.md",
+  "environments": {
+    "dev": { "installation": "AGT-DEV", "origin": "https://studio-dev.example.test", "meterLabel": "agt-dev" },
+    "prod": { "installation": "AGT-PROD", "origin": "https://studio.example.test", "meterLabel": "agt-prod" },
+    "release": { "installation": "release build", "origin": null, "meterLabel": null }
+  },
+  "resources": [
+    { "id": "github:prod-repositories", "environment": "prod", "kind": "github-repositories", "description": "The real AGT repository and the customer project repositories." },
+    { "id": "github:dev-rehearsal-repositories", "environment": "dev", "kind": "github-repositories", "description": "DEV-owned rehearsal repositories (or the rehearsal organization) only." },
+    { "id": "work:prod", "environment": "prod", "kind": "work-queue", "description": "Cards, reviews and integrations of the AGT-PROD Task Server." },
+    { "id": "work:dev", "environment": "dev", "kind": "work-queue", "description": "Disposable rehearsal cards of the AGT-DEV Task Server." },
+    { "id": "envrepo:clusters/dev", "environment": "dev", "kind": "environment-folder", "path": "clusters/dev/", "description": "DEV folder of the environment repository; Flux in the DEV cluster applies it." },
+    { "id": "envrepo:clusters/prod", "environment": "prod", "kind": "environment-folder", "path": "clusters/prod/", "description": "PROD folder of the environment repository, including the active PROD release digest." },
+    { "id": "registry:studio-images", "environment": "release", "kind": "image-registry", "description": "Release images of AGT-5030, built once and pinned by digest." },
+    { "id": "studio:dev", "environment": "dev", "kind": "operator-api", "description": "studio-op routes of AGT-DEV." },
+    { "id": "studio:prod", "environment": "prod", "kind": "operator-api", "description": "studio-op routes of AGT-PROD." },
+    { "id": "provider:dev-accounts", "environment": "dev", "kind": "provider-accounts", "description": "Separate DEV provider accounts, metered as agt-dev and capped by TaskServer:DevLiveProbeCap." },
+    { "id": "provider:prod-accounts", "environment": "prod", "kind": "provider-accounts", "description": "PROD provider accounts, metered as agt-prod." }
+  ],
+  "actions": {
+    "repository.read": { "write": false, "kind": "github-repositories" },
+    "repository.write": { "write": true, "kind": "github-repositories" },
+    "work.claim": { "write": true, "kind": "work-queue" },
+    "envrepo.read": { "write": false, "kind": "environment-folder" },
+    "envrepo.write": { "write": true, "kind": "environment-folder" },
+    "release.switch": { "write": true, "kind": "environment-folder", "impliedBy": "envrepo.write", "description": "Change the active release digest in the folder." },
+    "registry.pull": { "write": false, "kind": "image-registry" },
+    "registry.push": { "write": true, "kind": "image-registry" },
+    "operator.api": { "write": true, "kind": "operator-api" },
+    "provider.bill": { "write": true, "kind": "provider-accounts" }
+  },
+  "identities": [
+    {
+      "id": "agt-prod-github-app", "environment": "prod", "kind": "github-app",
+      "credential": { "custody": "AGT-PROD Task Server secret store (private key and client secret)", "callback": "https://studio.example.test/github-app/callback" },
+      "grants": [ { "action": "repository.write", "resource": "github:prod-repositories" } ]
+    },
+    {
+      "id": "agt-dev-github-app", "environment": "dev", "kind": "github-app",
+      "credential": { "custody": "AGT-DEV Task Server secret store (private key and client secret)", "callback": "https://studio-dev.example.test/github-app/callback" },
+      "grants": [ { "action": "repository.write", "resource": "github:dev-rehearsal-repositories" } ]
+    },
+    {
+      "id": "prod-coding-runner", "environment": "prod", "kind": "runner", "enrolledAt": "prod",
+      "credential": { "custody": "runner credential issued by an AGT-PROD enrollment (purpose coding)" },
+      "grants": [
+        { "action": "work.claim", "resource": "work:prod" },
+        { "action": "repository.write", "resource": "github:prod-repositories" },
+        { "action": "provider.bill", "resource": "provider:prod-accounts" }
+      ]
+    },
+    {
+      "id": "prod-integration-runner", "environment": "prod", "kind": "runner", "enrolledAt": "prod",
+      "credential": { "custody": "runner credential issued by an AGT-PROD enrollment (purpose coding, integration role)" },
+      "grants": [
+        { "action": "work.claim", "resource": "work:prod" },
+        { "action": "repository.write", "resource": "github:prod-repositories" },
+        { "action": "provider.bill", "resource": "provider:prod-accounts" }
+      ]
+    },
+    {
+      "id": "prod-review-runner", "environment": "prod", "kind": "runner", "enrolledAt": "prod", "role": "review",
+      "credential": { "custody": "runner credential issued by an AGT-PROD enrollment (purpose review)" },
+      "grants": [
+        { "action": "work.claim", "resource": "work:prod" },
+        { "action": "repository.read", "resource": "github:prod-repositories" },
+        { "action": "provider.bill", "resource": "provider:prod-accounts" }
+      ]
+    },
+    {
+      "id": "dev-coding-runner", "environment": "dev", "kind": "runner", "enrolledAt": "dev",
+      "credential": { "custody": "runner credential issued by an AGT-DEV enrollment token (purpose coding)" },
+      "grants": [
+        { "action": "work.claim", "resource": "work:dev" },
+        { "action": "repository.write", "resource": "github:dev-rehearsal-repositories" },
+        { "action": "provider.bill", "resource": "provider:dev-accounts" }
+      ]
+    },
+    {
+      "id": "dev-integration-runner", "environment": "dev", "kind": "runner", "enrolledAt": "dev",
+      "credential": { "custody": "runner credential issued by an AGT-DEV enrollment token (purpose coding, integration role)" },
+      "grants": [
+        { "action": "work.claim", "resource": "work:dev" },
+        { "action": "repository.write", "resource": "github:dev-rehearsal-repositories" },
+        { "action": "provider.bill", "resource": "provider:dev-accounts" }
+      ]
+    },
+    {
+      "id": "dev-review-runner", "environment": "dev", "kind": "runner", "enrolledAt": "dev", "role": "review",
+      "credential": { "custody": "runner credential issued by an AGT-DEV enrollment token (purpose review)" },
+      "grants": [
+        { "action": "work.claim", "resource": "work:dev" },
+        { "action": "repository.read", "resource": "github:dev-rehearsal-repositories" },
+        { "action": "provider.bill", "resource": "provider:dev-accounts" }
+      ]
+    },
+    {
+      "id": "studio-release-builder", "environment": "release", "kind": "registry-identity",
+      "credential": { "fileVariable": "STUDIO_REGISTRY_TOKEN_FILE", "custody": "push token of the release build, read at run time" },
+      "grants": [ { "action": "registry.push", "resource": "registry:studio-images" } ]
+    },
+    {
+      "id": "studio-dev-puller", "environment": "dev", "kind": "registry-identity",
+      "credential": { "fileVariable": "STUDIO_REGISTRY_TOKEN_FILE", "custody": "read-only pull token, image pull secret of the DEV cluster" },
+      "grants": [ { "action": "registry.pull", "resource": "registry:studio-images" } ]
+    },
+    {
+      "id": "studio-prod-puller", "environment": "prod", "kind": "registry-identity",
+      "credential": { "fileVariable": "STUDIO_REGISTRY_TOKEN_FILE", "custody": "read-only pull token, image pull secret of the PROD cluster" },
+      "grants": [ { "action": "registry.pull", "resource": "registry:studio-images" } ]
+    },
+    {
+      "id": "studio-dev-deployer", "environment": "dev", "kind": "deploy-identity",
+      "credential": { "fileVariable": "STUDIO_ENV_REPO_KEY_FILE", "custody": "write deploy key of the environment repository, limited to clusters/dev/ by the repository rules" },
+      "grants": [ { "action": "envrepo.write", "resource": "envrepo:clusters/dev" } ]
+    },
+    {
+      "id": "prod-approved-promotion", "environment": "prod", "kind": "approved-promotion", "owner": "AGT-5036",
+      "credential": { "custody": "promotion workflow of AGT-5036; merges into clusters/prod/ only after the recorded approval" },
+      "grants": [ { "action": "envrepo.write", "resource": "envrepo:clusters/prod" } ]
+    },
+    {
+      "id": "flux-dev", "environment": "dev", "kind": "gitops-reader",
+      "credential": { "custody": "read-only deploy key in the DEV cluster's flux-system namespace" },
+      "grants": [ { "action": "envrepo.read", "resource": "envrepo:clusters/dev" } ]
+    },
+    {
+      "id": "flux-prod", "environment": "prod", "kind": "gitops-reader",
+      "credential": { "custody": "read-only deploy key in the PROD cluster's flux-system namespace" },
+      "grants": [ { "action": "envrepo.read", "resource": "envrepo:clusters/prod" } ]
+    },
+    {
+      "id": "studio-op-agt-dev", "environment": "dev", "kind": "operator-profile",
+      "credential": { "profile": "deploy/identities/studio-op/agt-dev.studio-op.json", "custody": "owner-only operator-token beside the DEV profile config" },
+      "grants": [ { "action": "operator.api", "resource": "studio:dev" } ]
+    },
+    {
+      "id": "studio-op-agt-prod", "environment": "prod", "kind": "operator-profile",
+      "credential": { "profile": "deploy/identities/studio-op/agt-prod.studio-op.json", "custody": "owner-only operator-token beside the PROD profile config" },
+      "grants": [ { "action": "operator.api", "resource": "studio:prod" } ]
+    }
+  ],
+  "expectations": [
+    { "identities": "environment:dev", "action": "repository.write", "resource": "github:prod-repositories", "allowed": false, "reason": "DEV identities cannot write a PROD repository." },
+    { "identities": "environment:dev", "action": "work.claim", "resource": "work:prod", "allowed": false, "reason": "DEV identities cannot claim PROD work." },
+    { "identities": "environment:dev", "action": "envrepo.write", "resource": "envrepo:clusters/prod", "allowed": false, "reason": "DEV identities cannot write clusters/prod/." },
+    { "identities": "environment:dev", "action": "release.switch", "resource": "envrepo:clusters/prod", "allowed": false, "reason": "DEV identities cannot change the active PROD release digest." },
+    { "identities": "environment:dev", "action": "operator.api", "resource": "studio:prod", "allowed": false, "reason": "The DEV operator profile cannot operate PROD." },
+    { "identities": "environment:dev", "action": "provider.bill", "resource": "provider:prod-accounts", "allowed": false, "reason": "DEV never spends PROD provider accounts." },
+    { "identities": "environment:prod", "action": "provider.bill", "resource": "provider:dev-accounts", "allowed": false, "reason": "PROD never spends DEV provider accounts." },
+    { "identities": "studio-dev-deployer", "action": "envrepo.write", "resource": "envrepo:clusters/dev", "allowed": true, "reason": "The DEV deploy identity commits DEV release digests." },
+    { "identities": "studio-dev-deployer", "action": "envrepo.write", "resource": "envrepo:clusters/prod", "allowed": false, "reason": "The DEV deploy identity cannot write clusters/prod/." },
+    { "identities": "prod-approved-promotion", "action": "release.switch", "resource": "envrepo:clusters/prod", "allowed": true, "reason": "Only an approved promotion (AGT-5036) changes the PROD release." },
+    { "identities": "studio-release-builder", "action": "registry.push", "resource": "registry:studio-images", "allowed": true, "reason": "The release build pushes release images." },
+    { "identities": "studio-release-builder", "action": "registry.pull", "resource": "registry:studio-images", "allowed": false, "reason": "The release build identity has push access only." },
+    { "identities": "studio-dev-puller", "action": "registry.pull", "resource": "registry:studio-images", "allowed": true, "reason": "The DEV cluster pulls read-only." },
+    { "identities": "studio-dev-puller", "action": "registry.push", "resource": "registry:studio-images", "allowed": false, "reason": "A cluster pull identity never pushes." },
+    { "identities": "studio-prod-puller", "action": "registry.pull", "resource": "registry:studio-images", "allowed": true, "reason": "The PROD cluster pulls read-only." },
+    { "identities": "studio-prod-puller", "action": "registry.push", "resource": "registry:studio-images", "allowed": false, "reason": "A cluster pull identity never pushes." },
+    { "identities": "role:review", "action": "repository.write", "resource": "github:prod-repositories", "allowed": false, "reason": "Review roles read only." },
+    { "identities": "role:review", "action": "repository.write", "resource": "github:dev-rehearsal-repositories", "allowed": false, "reason": "Review roles read only." },
+    { "identities": "dev-review-runner", "action": "repository.read", "resource": "github:dev-rehearsal-repositories", "allowed": true, "reason": "DEV review reads its rehearsal repositories." },
+    { "identities": "agt-dev-github-app", "action": "repository.write", "resource": "github:dev-rehearsal-repositories", "allowed": true, "reason": "DEV publication is restricted to rehearsal repositories." }
+  ]
+}

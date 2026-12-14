@@ -9,11 +9,12 @@ import type { RegistryProjectSummary, RegistryWorkspaceListItem, TaskInfo } from
 import { TaskService } from '../../services/task.service';
 import { StudioTabStateService } from '../../core/navigation/studio-tab-state.service';
 import { projectIdentity } from '../../services/project-identity.util';
+import { WORKSPACE_DIRECTORY_PROVIDER } from '../../services/workspace-directory.provider';
 
 beforeEach(async () => {
   // Individual specs must not depend on the smoke test running first to
   // resolve the component's external template and styles.
-  await TestBed.configureTestingModule({ imports: [StudioShellComponent] }).compileComponents();
+  await TestBed.configureTestingModule({ imports: [StudioShellComponent], providers: [WORKSPACE_DIRECTORY_PROVIDER] }).compileComponents();
 }, 90_000);
 
 // AGT-2035: the workspace-delete gating helpers (`canDeleteWorkspace` /
@@ -38,6 +39,7 @@ describe('StudioShellComponent (smoke)', () => {
       await TestBed.configureTestingModule({
         imports: [StudioShellComponent],
         providers: [
+          WORKSPACE_DIRECTORY_PROVIDER,
           provideZonelessChangeDetection(),
           provideHttpClient(),
           provideHttpClientTesting(),
@@ -63,7 +65,7 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
   it('keeps the current project section when the picker changes project', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(),
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
         provideHttpClientTesting(), provideRouter([])],
     });
     const fixture = TestBed.createComponent(StudioShellComponent);
@@ -110,7 +112,7 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
   it('hides archived registry projects from the picker and Explorer rows', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     });
     const fixture = TestBed.createComponent(StudioShellComponent);
     const component = fixture.componentInstance;
@@ -125,7 +127,7 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
   it('shows an archived notice when an open Human Review task belongs to an archived project', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     });
     const fixture = TestBed.createComponent(StudioShellComponent);
     const component = fixture.componentInstance;
@@ -152,6 +154,7 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -187,6 +190,7 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -238,6 +242,7 @@ describe('StudioShellComponent global search', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -265,7 +270,7 @@ describe('StudioShellComponent global search', () => {
     it(`opens search with ${chord.ctrlKey ? 'Ctrl' : 'Cmd'}+K before search was ever opened`, async () => {
       TestBed.configureTestingModule({
         imports: [StudioShellComponent],
-        providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+        providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
       });
       const fixture = TestBed.createComponent(StudioShellComponent);
       fixture.detectChanges();
@@ -287,7 +292,7 @@ describe('StudioShellComponent global search', () => {
   it('starts with a skip link to the main content', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     });
     const fixture = TestBed.createComponent(StudioShellComponent);
     fixture.detectChanges();
@@ -306,6 +311,7 @@ describe('StudioShellComponent project lane counts', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -569,6 +575,7 @@ describe('StudioShellComponent hub tab label + icon', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -681,6 +688,7 @@ describe('StudioShellComponent tab closing', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -707,6 +715,7 @@ describe('StudioShellComponent tab closing', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(), provideHttpClient(),
         provideHttpClientTesting(), provideRouter([]),
       ],
@@ -739,6 +748,7 @@ describe('StudioShellComponent tab closing', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(), provideHttpClient(),
         provideHttpClientTesting(), provideRouter([]),
       ],
@@ -773,6 +783,7 @@ describe('StudioShellComponent active-tab scroll-into-view (AGT-2135)', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),

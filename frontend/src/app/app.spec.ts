@@ -15,6 +15,7 @@ import { TaskSelectionService, TriageController } from './features/task-detail/r
 import { ensureBrowserStorage } from '../testing/browser-storage';
 import { OrchestratorFeedStore } from './features/orchestrator/state/orchestrator-feed.store';
 import { PageContextService } from './services/page-context.service';
+import { WORKSPACE_DIRECTORY_PROVIDER } from './services/workspace-directory.provider';
 
 ensureBrowserStorage();
 
@@ -23,7 +24,7 @@ describe('App page chat request', () => {
 
   it('consumes only the handled request, so a later sheet mount cannot replay an old project', () => {
     TestBed.configureTestingModule({
-      providers: [App, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, App, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     });
     const app = TestBed.inject(App);
     const pages = TestBed.inject(PageContextService);
@@ -49,7 +50,7 @@ describe('App workspace Feed navigation', () => {
   it('focuses the feed tab, marks alerts seen, and never opens the project overlay', () => {
     localStorage.removeItem('atp.studio.tabs.v1');
     TestBed.configureTestingModule({
-      providers: [App, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, App, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     });
     const app = TestBed.inject(App);
     const feed = TestBed.inject(OrchestratorFeedStore);
@@ -76,7 +77,7 @@ describe('App boot board reads (AGT-3088)', () => {
   function configure(): { app: App; taskService: TaskService; http: HttpTestingController } {
     localStorage.removeItem('atp.studio.tabs.v1');
     TestBed.configureTestingModule({
-      providers: [App, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, App, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     });
     return { app: TestBed.inject(App), taskService: TestBed.inject(TaskService), http: TestBed.inject(HttpTestingController) };
   }
@@ -155,6 +156,7 @@ describe('App (smoke)', () => {
       await TestBed.configureTestingModule({
         imports: [App],
         providers: [
+          WORKSPACE_DIRECTORY_PROVIDER,
           provideZonelessChangeDetection(),
           provideHttpClient(),
           provideHttpClientTesting(),
@@ -188,6 +190,7 @@ describe('App studio-tab mirror (pager reuse)', () => {
     localStorage.setItem(VSCODE_FLAG_KEY, '1');
     TestBed.configureTestingModule({
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         App,
         provideZonelessChangeDetection(),
         provideHttpClient(),
@@ -296,6 +299,7 @@ describe('App browser-history lane reconciliation', () => {
   it('suppresses the restored mismatch once, then handles a later external lane change', () => {
     TestBed.configureTestingModule({
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         App,
         provideZonelessChangeDetection(),
         provideHttpClient(),
@@ -384,6 +388,7 @@ describe('App active project scope on task open', () => {
     localStorage.setItem(VSCODE_FLAG_KEY, '1');
     TestBed.configureTestingModule({
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         App,
         provideZonelessChangeDetection(),
         provideHttpClient(),

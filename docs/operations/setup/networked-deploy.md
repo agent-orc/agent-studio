@@ -561,8 +561,10 @@ provisions and fills that catalog (AGT-4758).
   `RuntimeCompatibility__ArtifactRoot` to that path. The API user, its agents
   and every runner host have no write access.
 - **Contents.** `catalog.json`, one `<sha256>.zip` archive per reader release,
-  and `deploy-generations.json`, which lists the records each deploy wrote.
-  Only deploy tooling or the operator writes them.
+  and `deploy-generations.json`, which lists the records each deploy wrote
+  together with its `installation` (the manifest `targetEnvironment`), `commit`
+  and API image digest (`apiDigest`). Only deploy tooling or the operator writes
+  them, under the lock file `.catalog.lock`.
 - **Compose files.** Install the current `compose.yaml` together with
   `runtime-compatibility.yaml` from
   [`deploy/compose/monolith-networked/`](../../../deploy/compose/monolith-networked/).
@@ -572,11 +574,15 @@ provisions and fills that catalog (AGT-4758).
   [`manifest.example.json`](../../../deploy/networked/manifest.example.json) to
   the private manifest. Validation refuses a manifest without it. Take a new
   snapshot and plan after you install this release: the server snapshot now
-  also records `gateRelease` and `gateRevision`.
+  also records `gateRelease` and `gateRevision`. The optional `runtime_readers`
+  command reads Studio's reader cohort; without it the deploy runs
+  `studio-op get /api/operator/runtime-compatibility/readers --json` with the
+  operator's `studio-op` configuration for this installation (AGT-5032).
 
 After the review hosts and before admission resumes, the `runtime_catalog`
-step writes one record and archive for each reader release the deploy
-installed:
+step reads the [reader cohort](../../system/contracts/runtime-assets.md#operator-catalog-diagnostics)
+Studio observes, then writes one record and archive for each reader release the
+deploy installed:
 
 | Role | Release | Revision | Integrity | Archive and entry point |
 | --- | --- | --- | --- | --- |
@@ -598,26 +604,67 @@ server environment together with `STUDIO_GATE_WORKER_PATH`, and
 `STUDIO_GATE_SSH_HOST`. A rollback restores the recorded values of the captured
 release.
 
-Each deploy replaces its own generation in `deploy-generations.json`, so a
-retry adds nothing. The catalog keeps the records of the current deploy and of
-the previous one. Readers of the previous release are drained before the
-switch, but they can still hold unresolved work. Records of older generations
-are pruned, together with archives that no remaining record names. Records
-that no generation lists, such as records added by hand, stay until the
-operator removes them.
+Each deploy adds its records to its own generation in
+`deploy-generations.json`, so a retry adds nothing twice. Retention follows live
+readers and rollback evidence, not a fixed number of generations (AGT-5032; on
+7 December Deploy 77 evicted a generation that older review workers still read).
+A generation stays while it is:
+
+- the candidate, the generation of this deploy;
+- the intended rollback, the generation whose `commit` and `apiDigest` equal
+  the server snapshot of this deploy (for generations written before AGT-5032,
+  which carry no identity, the newest earlier generation);
+- live, because a reader in the cohort resolves to one of its records. The
+  cohort covers the running API, registered runners, unresolved review leases
+  on older releases, pull-gate workers, the SSH gate release and, when one is
+  configured, the Task Server and its unresolved workers.
+
+Every other generation is retired, and only after a checked retirement are its
+records pruned and archives no remaining record names removed. Retention holds,
+pruning nothing, when a reader reports no release identity, a reader resolves
+to no record or to several, the rollback release has no generation, or a needed
+archive is missing or has other bytes. The journal names the reasons under
+`runtimeCatalog.retention.held`; publication holds for the same readers until
+their records exist. Records that no generation lists, such as records added by
+hand, stay until the operator removes them. A catalog that belongs to another
+installation, by the generations' `installation`, refuses the write.
 
 The step fails and names the role when it cannot write a record, for example
 when an install returned no release identity or an archive lacks its entry
 point. It also fails when the existing `catalog.json` is unreadable. It
-writes archives first, then the catalog, then the retention list, so the
-catalog never names a missing archive. A failure leaves admission drained, like
+writes archives first, then the catalog, then the retention list, and removes
+archives last, so the catalog never names a missing archive and a retry finds
+every referenced archive. The step also fails, after adding the candidate
+records and pruning nothing, when the cohort stays unavailable after three
+reads, when the cohort's Studio is not the candidate, or when a candidate
+reader (the running Studio, or a runner or gate of the deployed commit) does
+not resolve, before or after the write. A failure leaves admission drained, like
 any other failure after a confirmed switch. Fix the cause, add the records by
 hand if needed, then reopen admission through the installation controls.
 
-A deploy with `workerRollout` does not learn the runner release identities of
-site-defined worker slots. It skips this step and records
-`runtimeCatalog.status: "manual"` in the journal. Add the new reader records by
-hand.
+A deploy with `workerRollout` has no server drain, so the
+`runtime_catalog_stage` step writes the candidate Studio and gate records before
+the server switch. Worker slots start site-defined runner releases. When a
+slot receipt reports a started candidate (`staging`, `draining` or `completed`),
+the deploy reads the cohort and records each unresolved runner or gate reader
+of the candidate commit with the pinned agent-host or gate-worker archive the
+slot installed. It lists them under `runtimeCatalogReconciled` and never retires
+anything there. After every host completes, the `runtime_catalog` step applies
+retention as above; `resume-workers` repeats it. A slot that registers after a
+reconcile can claim before its record exists; publication holds for that reader
+until the next reconcile or the final step records it.
+
+### Check retention in the journal
+
+`runtimeCatalog` in the deploy journal records `observedReaders` (the cohort
+Studio resolved after the write), `unresolvedReaders`, and `retention` with
+`status` (`applied` or `held`), `held` reasons, the `rollback` generation and
+its `artifacts`, the `retained` generations with their reason and the `retired`
+ones. `pruned` and `removedArchives` list what the step removed.
+
+```sh
+python3 -c 'import json,sys; c=json.load(open(sys.argv[1]))["runtimeCatalog"]; print(json.dumps({k: c.get(k) for k in ("status","unresolvedReaders","pruned","removedArchives")}, indent=2)); print(json.dumps(c["retention"], indent=2))' "$journal"
+```
 
 At startup the API logs one warning and raises one `runtime_compatibility_unavailable`
 advisory in the operator feed when `RuntimeCompatibility:ArtifactRoot` is
@@ -664,14 +711,17 @@ print(json.dumps({"action": "runtime_catalog", "host": {"envFile": env},
 PY
 ```
 
-Add one `readers` entry per runner release. A record for a reader outside the
-manifest, such as a Task Server, can also be added directly. Zip the release
+Add one `readers` entry per runner release. The hand writer only adds records
+and retires nothing; the next deploy applies retention. A record for a reader
+outside the manifest, such as a Task Server, can also be added directly. Zip the release
 directory with its dependency files at the archive root, place it as
 `<sha256>.zip`, and append a `catalog.json` row with `role`, `release`, the full
 40-character `revision`, `integrity` (or `null`), `archive`, `sha256` and the
 managed `entryPoint`. Keep files mode 0644 and replace `catalog.json`
 atomically, for example by writing a temporary file in the same directory and
-renaming it.
+renaming it. Hold the writer's lock while you copy the archive and edit the
+catalog, for example `flock <STUDIO_DATA_DIR>/runtime-compatibility/.catalog.lock sh`,
+so a concurrent deploy neither overwrites the edit nor removes the new archive.
 
 If the gate record is missing from the API, set `STUDIO_GATE_RELEASE` to the
 gate release directory name and `STUDIO_GATE_REVISION` to its full commit in

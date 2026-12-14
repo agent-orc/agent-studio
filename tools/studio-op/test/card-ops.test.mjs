@@ -195,6 +195,42 @@ test('park holds a Ready card in its lane with a reason; card shows it; unpark r
   assert.equal((await run(['unpark', 'DEMO-7'], { json: false })).stdout.trim(), 'DEMO-7 was not parked.');
 });
 
+// AGT-5029: on 13 December 2026 the Owner asked for a way to say "this card has to run alone in the project".
+test('exclusive on marks a card to run alone with a reason; card shows it; exclusive off clears it', async t => {
+  const { run, studio, writes } = await fixture(t, { 'DEMO-7': { card: card('DEMO-7', { state: '2-ready' }) } });
+  const marked = await run(['exclusive', 'DEMO-7', 'on', '--reason', 'Migration touches every module']);
+  assert.equal(marked.code, 0, marked.stderr);
+  assert.equal(marked.data.exclusive.reason, 'Migration touches every module');
+  assert.equal(marked.data.exclusive.by, 'service-account:demo');
+  const write = studio.requests.find(request => request.path === '/api/tasks/DEMO-7/exclusive');
+  assert.equal(write.method, 'PUT');
+  assert.deepEqual(write.body, { exclusive: true, reason: 'Migration touches every module' });
+  assert.match(write.ifMatch, /^"r\d+"$/, 'the mark is a fenced card write');
+  assert.ok(!writes().some(request => request.path.endsWith('/move')), 'marking never moves the card');
+
+  const shown = await run(['card', 'DEMO-7'], { json: false });
+  assert.match(shown.stdout, /^DEMO-7 2-ready .* exclusive=Migration touches every module \(by service-account:demo at 2026-12-13T10:00:00Z\)$/m);
+  const json = await run(['card', 'DEMO-7']);
+  assert.equal(json.data.cards[0].exclusive.reason, 'Migration touches every module');
+
+  const cleared = await run(['exclusive', 'DEMO-7', 'off'], { json: false });
+  assert.equal(cleared.code, 0, cleared.stderr);
+  assert.equal(cleared.stdout.trim(), 'DEMO-7 no longer runs alone; other cards of its project may run beside it.');
+  const clear = studio.requests.filter(request => request.path === '/api/tasks/DEMO-7/exclusive').at(-1);
+  assert.deepEqual(clear.body, { exclusive: false });
+  assert.doesNotMatch((await run(['card', 'DEMO-7'], { json: false })).stdout, /exclusive=/);
+  assert.equal((await run(['exclusive', 'DEMO-7', 'off'], { json: false })).stdout.trim(), 'DEMO-7 was not marked to run alone.');
+});
+
+test('exclusive needs on with a one-line reason or off, before any request', async t => {
+  const { run, studio } = await fixture(t, { 'DEMO-7': { card: card('DEMO-7', { state: '2-ready' }) } });
+  for (const args of [['exclusive', 'DEMO-7'], ['exclusive', 'DEMO-7', 'on'], ['exclusive', 'DEMO-7', 'on', '--reason', 'short'],
+    ['exclusive', 'DEMO-7', 'on', '--reason', 'first line\nsecond line'], ['exclusive', 'DEMO-7', 'maybe'],
+    ['exclusive', 'DEMO-7', 'off', '--reason', 'No longer needed here'], ['exclusive', 'on', '--reason', 'Migration touches every module']])
+    assert.equal((await run(args)).code, 2, args.join(' '));
+  assert.equal(studio.requests.length, 0);
+});
+
 test('park refuses a live run without --stop, and with --stop stops it, waits, then parks', async t => {
   const entry = { card: card('AGT-4745', { state: '3-progress' }), attempts: liveProjection('AGT-4745') };
   const { run, studio } = await fixture(t, { 'AGT-4745': entry });

@@ -1,0 +1,41 @@
+using Microsoft.AspNetCore.Http;
+using static AgentStudio.Review.V1ReviewPlaneEndpoints;
+using Contract = AgentStudio.TaskServer.Contracts;
+
+namespace AgentStudio.Review;
+
+/// <summary>
+/// POST /api/v1/reviews/attempts/{attemptId}/lease/renew: renews the fenced review lease of its holder.
+/// </summary>
+internal sealed class RenewReviewLeaseHandler(
+    AttemptAuthorityService authority)
+{
+    public IResult Handle(HttpContext context, string attemptId, Contract.ReviewLeaseRenewRequest request)
+    {
+        if (!RunnerMatches(context, request.ExecutorId))
+            return Results.Unauthorized();
+        if (!TryValidateLease(
+                authority,
+                attemptId,
+                request.ExecutorId,
+                request.InstanceId,
+                request.LeaseId,
+                request.Fence,
+                request.AuthorityEpoch,
+                out var review,
+                out var error))
+            return error!;
+
+        var renewed = authority.RenewReview(
+            new AttemptWriteReference(
+                attemptId,
+                request.Fence,
+                request.AuthorityEpoch,
+                request.IdempotencyKey),
+            request.ExecutorId,
+            request.RequestedTtlSeconds);
+        return renewed.Accepted && renewed.ReviewAttempt is not null
+            ? Results.Ok(ToLease(authority, renewed.ReviewAttempt))
+            : AttemptError(renewed);
+    }
+}

@@ -8,7 +8,7 @@ import { AuthService, type AuthStatus } from '../../services/auth.service';
 import { ProjectLookupService } from '../../services/project-lookup.service';
 import { TaskService } from '../../services/task.service';
 import type { RegistryWorkspaceListItem } from '../../models/task.model';
-import { WorkspaceManagerService } from '../shell/state/workspace-manager.service';
+import { WorkspaceManagerService } from '../../core/workspace/workspace-manager.service';
 import { ServerCheckoutStore } from './server-checkout.store';
 import { urlProject } from './testing/server-checkout.fixtures';
 

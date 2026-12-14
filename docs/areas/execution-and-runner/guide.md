@@ -125,6 +125,7 @@ The Task Server owns claims, leases and results; the host owns only execution. R
 | Document | What it covers |
 | --- | --- |
 | [Execution platform](../../execution-platform/index.html) | Decided k3s platform for qualified installations; native start for one developer |
+| [Execution contract](execution-contract.md) | One contract for every executor backend: operations, states, error classes and the executor and capability choice recorded on each attempt before launch (AGT-5038) |
 | [Dynamic placement](../../dynamic-placement/index.html) | Archived: host agent, work containers, Kubernetes Job and post adapter (DP-S1 to DP-S8, built) |
 | [Fluid capacity](../../fluid-capacity/index.html) | Archived: half-core grants, host allocation and capacity check |
 | [Isolated execution migration](../../operations/docker-ausfuehrungswelt-migration/index.html) | Archived: preparation scripts and isolation plan (M1 shipped) |

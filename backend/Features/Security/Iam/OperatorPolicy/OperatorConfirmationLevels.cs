@@ -56,6 +56,7 @@ public static class OperatorConfirmationLevels
         [OperatorOperationIds.CardArchive] = Free,
         [OperatorOperationIds.CardAccept] = Free,
         [OperatorOperationIds.CardRoute] = Free,
+        [OperatorOperationIds.CardExclusive] = Free,
         [OperatorOperationIds.CardPromptAppend] = Free,
         [OperatorOperationIds.StepRouteSet] = Free,
         [OperatorOperationIds.ProviderPreferenceSet] = Free,

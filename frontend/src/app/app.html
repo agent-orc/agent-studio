@@ -256,7 +256,7 @@
                                   (triageMoveRequested)="onTriageMove(detail.info, $event)"
                                   (triageMoveToTopRequested)="onTriageMoveToTop(detail.info, $event)"
                                   (triageDeleteRequested)="onTriageDelete(detail.info, $event)"
-                                  (triageStartRequested)="onTriageStart(detail.info, $event)"
+                                  (triageStartRequested)="onTriageStart(detail.info, $event)" (triageExclusiveRequested)="onTriageExclusive(detail.info, $event)"
                                   (nextInLaneRequested)="onTriageNext(detail.info)"
                                   (prevInLaneRequested)="onTriagePrev(detail.info)"
                                   (detailTabChange)="onTaskDetailTabChange($event)"
@@ -635,7 +635,7 @@
                               (triageMoveRequested)="onTriageMove(detail.info, $event)"
                               (triageMoveToTopRequested)="onTriageMoveToTop(detail.info, $event)"
                               (triageDeleteRequested)="onTriageDelete(detail.info, $event)"
-                              (triageStartRequested)="onTriageStart(detail.info, $event)"
+                              (triageStartRequested)="onTriageStart(detail.info, $event)" (triageExclusiveRequested)="onTriageExclusive(detail.info, $event)"
                               (nextInLaneRequested)="onTriageNext(detail.info)"
                               (prevInLaneRequested)="onTriagePrev(detail.info)" />
               } @placeholder {

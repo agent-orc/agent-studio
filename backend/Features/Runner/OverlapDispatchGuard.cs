@@ -158,7 +158,7 @@ public sealed class OverlapDispatchGuard(TimeProvider time, ILogger<OverlapDispa
         var now = time.GetUtcNow().UtcDateTime;
         var scope = TaskScopePrediction.Predict(card) with { BypassScope = OverlapComparisonSet.IsDeliveryRecovery(card) };
         var fingerprint = Hash(string.Join('|', window, max, card.State, card.EnteredLaneAt.Ticks,
-            card.PendingIntent?.SavedAt.Ticks, card.PendingIntent?.SavedReason, scope.BypassScope,
+            card.PendingIntent?.SavedAt.Ticks, card.PendingIntent?.SavedReason, scope.BypassScope, scope.Exclusive,
             string.Join(',', scope.PredictedScope),
             string.Join(';', running.Select(row => $"{row.TaskId}:{row.Version}:{row.Parallelism.Exclusive}:{string.Join(',', row.Parallelism.PredictedScope)}")),
             string.Join(';', inFlight.Select(row => $"{row.TaskId}:{row.Version}:{row.Lane}:{string.Join(',', row.Parallelism.PredictedScope)}"))));

@@ -159,6 +159,30 @@ public static class ProjectDocsEndpoints
                 });
         });
 
+        // AGT-5027: the HTML previews of a delivered Dossier for the Concept tab.
+        // The list names every .html file below the Dossier folder; the file
+        // route serves one file below it (and the styles, scripts and images it
+        // loads by relative path) with a sandbox policy, so agent-written HTML
+        // never runs with the Studio origin, framed or in a tab of its own.
+        app.MapGet("/api/projects/{projectName}/workbenches/{id}/previews",
+            (string projectName, string id, ProjectDocsService docs) =>
+            {
+                var previews = docs.ListWikiWorkbenchPreviews(projectName, id);
+                return previews == null
+                    ? Results.NotFound(new { error = "Dossier is not available in the selected Wiki source." })
+                    : Results.Ok(previews);
+            });
+
+        app.MapGet("/api/projects/{projectName}/workbenches/{id}/previews/{**relPath}",
+            (string projectName, string id, string relPath, HttpResponse response, ProjectDocsService docs) =>
+            {
+                var path = docs.ResolveWikiWorkbenchPreview(projectName, id, relPath);
+                if (path == null)
+                    return Results.NotFound(new { error = "File not found below the Dossier folder or path rejected" });
+                WorkbenchPreviewFiles.ApplyHeaders(response.Headers);
+                return Results.File(path, WorkbenchPreviewFiles.ContentTypeOf(path));
+            });
+
         app.MapGet("/api/projects/{projectName}/workbenches/{key}/references",
             (string projectName, string key, WorkbenchCatalogueService workbenches) =>
             {

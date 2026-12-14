@@ -11,6 +11,7 @@ import { ProjectBasicsCardComponent } from '../project-basics-card/project-basic
 import type { RegistryProjectSummary } from '../../../../models/task.model';
 import { ServerCheckoutStore, serverCheckoutView } from '../../../server-checkout';
 import { urlProject } from '../../../server-checkout/testing/server-checkout.fixtures';
+import { WORKSPACE_DIRECTORY_PROVIDER } from '../../../../services/workspace-directory.provider';
 
 const CHECKOUT_MISSING_GATE = {
   profile: null, gateApplicable: false, verifyPlan: { source: 'none', commands: [] },
@@ -28,7 +29,7 @@ async function settingsWithoutCheckout(project: RegistryProjectSummary) {
   };
   await TestBed.configureTestingModule({
     imports: [ProjectSettingsPanelComponent],
-    providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(),
+    providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(),
       provideRouter([]), { provide: ServerCheckoutStore, useValue: store }],
   }).compileComponents();
   const fixture = TestBed.createComponent(ProjectSettingsPanelComponent);
@@ -58,7 +59,7 @@ describe('ProjectSettingsPanelComponent (smoke)', () => {
   it('links review aspects to Deploy Run steps for this project', async () => {
     await TestBed.configureTestingModule({
       imports: [ProjectSettingsPanelComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(),
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
         provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(ProjectSettingsPanelComponent);
@@ -78,7 +79,7 @@ describe('ProjectSettingsPanelComponent (smoke)', () => {
   it('refreshes the verify gate when Project basics saves paths', async () => {
     await TestBed.configureTestingModule({
       imports: [ProjectSettingsPanelComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(),
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
         provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(ProjectSettingsPanelComponent);

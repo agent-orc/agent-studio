@@ -25,6 +25,24 @@ integration status says pending. A pending review held by its host shows the
 current load or slot-capacity reason in the live status line instead of a queue
 position.
 
+A concept card with a Dossier has a Concept tab (AGT-5018) and opens on it
+while it waits for its concept review: the workbench decisions as blocks, the
+delivered document with a comment per paragraph, and the approval that creates
+the implementation cards. The decision desk lists such a card under Concept
+review. The rules and routes are in
+[tasks.md](tasks.md); `e2e/task-detail/concept-review-on-card.spec.ts` covers
+them on the demo stack.
+
+The Concept tab also frames the HTML previews of the delivery (AGT-5027):
+every `.html` file below the Dossier folder and every `https:` link of the
+document, in one frame or two side by side, with viewport width, reload,
+source view, open in a new tab, maximize (Esc returns) and adjustable height.
+An HTML file or URL added through its form lives in the browser session only.
+Every preview frame has `sandbox="allow-scripts"` and never
+`allow-same-origin`; a URL frame takes only `https:` URLs or Studio-relative
+paths. `e2e/task-detail/concept-previews-on-card.spec.ts` covers it on the
+demo stack.
+
 Use this when a change touches Angular code, visual design, task-detail,
 kanban, project pages, frontend polling, model selectors, menus, or Playwright
 coverage.

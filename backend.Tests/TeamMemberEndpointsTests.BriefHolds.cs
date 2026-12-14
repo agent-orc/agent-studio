@@ -106,7 +106,15 @@ public sealed partial class TeamMemberEndpointsTests
             model.FinishHold.TrySetResult();
             await run.WaitAsync(deadline.Token);
             var shadow = records.Read(firstId)!;
-            var shadowStep = Assert.Single(shadow.Timeline, step => step.Kind == "brief-check-shadow");
+            // AGT-4982: without a published team the steward decides alone in Shadow; its sensitive
+            // rating finds no second-opinion giver, and the team outcome carries its verdict.
+            var shadowStep = Assert.Single(shadow.Timeline, step => step.TeamDecision?.Role == TeamDecisionCoordinator.First);
+            Assert.Equal("No second opinion in the team.", Assert.Single(shadow.Timeline,
+                step => step.TeamDecision?.Role == TeamDecisionCoordinator.NoSecondOpinion).Reasons);
+            var teamOutcome = Assert.Single(shadow.Timeline, step => step.TeamDecision?.Role == TeamDecisionCoordinator.Outcome);
+            Assert.Equal(shadowStep.Choice, teamOutcome.Choice);
+            Assert.All(shadow.Timeline.Where(step => step.TeamDecision is not null), step => Assert.True(step.TeamDecision!.Shadow));
+            Assert.Empty(records.PendingBriefHolds());
             var decider = Assert.Single(shadowStep.Deciders);
             Assert.Equal((true, activation.InstanceId), (decider.Shadow, decider.Identity));
             Assert.Contains(decider.ReadSources!, source => source.Ref == "finding:1");
