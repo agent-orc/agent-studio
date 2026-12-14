@@ -16,7 +16,8 @@ agy_pin_validate() {
     jq -es '
         def archive($url):
             type == "object" and .url == $url and
-            (.sha512 | type == "string" and test("\\A[0-9a-f]{128}\\z"));
+            (.sha512 | type == "string" and test("\\A[0-9a-f]{128}\\z")) and
+            (if has("sha256") then (.sha256 | type == "string" and test("\\A[0-9a-f]{64}\\z")) else true end);
         length == 1 and (.[0] |
             (.version | type == "string" and test("\\A[0-9]+\\.[0-9]+\\.[0-9]+\\z")
                 and (split(".") | map(tonumber)) >= [1,5,30]) and
@@ -32,7 +33,7 @@ agy_pin_validate() {
 }
 
 agy_pin_download() {
-    local pin=$1 platform=$2 archive=$3 url sha512 actual
+    local pin=$1 platform=$2 archive=$3 url sha512 sha256 actual
     url=$(jq -er --arg platform "$platform" '.[$platform].url' "$pin")
     sha512=$(jq -er --arg platform "$platform" '.[$platform].sha512' "$pin")
     agy_pin_fetch --output "$archive" "$url"
@@ -42,10 +43,20 @@ agy_pin_download() {
         return 1
     fi
     printf 'Verified SHA-512 for %s (%s)\n' "$platform" "$url"
+    sha256=$(jq -r --arg platform "$platform" '.[$platform].sha256 // empty' "$pin")
+    if [[ -n $sha256 ]]; then
+        actual=$(sha256sum < "$archive")
+        if [[ ${actual%% *} != "$sha256" ]]; then
+            printf 'SHA-256 mismatch for %s (%s)\n' "$platform" "$url" >&2
+            return 1
+        fi
+        printf 'Verified SHA-256 for %s (%s)\n' "$platform" "$url"
+    fi
 }
 
 agy_pin_resolve() {
-    local pin=$1 manifests=https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests
+    local pin=$1 platform sha256
+    local manifests=https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests
     agy_pin_fetch --output "$scratch/linux_amd64.json" "$manifests/linux_amd64.json"
     agy_pin_fetch --output "$scratch/linux_amd64_musl.json" "$manifests/linux_amd64_musl.json"
     jq -es '
@@ -62,6 +73,13 @@ agy_pin_resolve() {
         end
     ' "$scratch/linux_amd64.json" "$scratch/linux_amd64_musl.json" > "$scratch/agy-release.json"
     agy_pin_validate "$scratch/agy-release.json"
+    for platform in linux_amd64 linux_amd64_musl; do
+        agy_pin_download "$scratch/agy-release.json" "$platform" "$scratch/archive.tar.gz"
+        sha256=$(sha256sum < "$scratch/archive.tar.gz")
+        jq --arg platform "$platform" --arg sha256 "${sha256%% *}" '.[$platform].sha256 = $sha256' \
+            "$scratch/agy-release.json" > "$scratch/updated.json"
+        mv -fT -- "$scratch/updated.json" "$scratch/agy-release.json"
+    done
     mv -fT -- "$scratch/agy-release.json" "$pin"
     printf 'Resolved agy %s to %s\n' "$(jq -r '.version' "$pin")" "$pin"
 }

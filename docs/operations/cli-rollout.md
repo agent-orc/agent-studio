@@ -70,12 +70,12 @@ Existing per-attempt containers keep their original digest until they finish.
 ## Antigravity release pin
 
 The [agy release pin](../../deploy/agy/agy-release.json) records Google's
-`version` and `buildId`, plus the versioned tarball `url` and hex `sha512`
+`version` and `buildId`, plus the versioned tarball `url` and hex `sha512` and `sha256`
 under `linux_amd64` (glibc) and `linux_amd64_musl` (musl). The image and
 Linux host rollout steps use this file to select the same release.
 
 Run these commands from the repository root on Linux with Bash, curl, jq,
-and SHA-512 utilities:
+and SHA-512 and SHA-256 utilities:
 
 ```bash
 scripts/agy-release-pin.sh --resolve
@@ -83,10 +83,23 @@ scripts/agy-release-pin.sh --verify
 ```
 
 `--resolve` refreshes the pin from Google's two Linux x64 manifests. It
-replaces the file only after both manifests describe the same release and
-build, at version 1.5.30 or later. `--verify` downloads both pinned archives
-and exits nonzero on download or checksum failure. To check a candidate pin,
-pass its path as the optional argument to `--verify`.
+replaces the file after both manifests describe the same release and build,
+at version 1.5.30 or later, and both downloads match Google's SHA-512 values.
+It computes SHA-256 from the verified archives. `--verify` downloads both
+pinned archives, checks SHA-512 and any recorded SHA-256, and exits nonzero
+on download or checksum failure. To check a candidate pin, pass its path as
+the optional argument to `--verify`.
+
+For a direct probe on an x64 Linux host, run:
+
+```bash
+scripts/agy-linux-probe.sh --host
+```
+
+The host probe detects the host's libc, verifies the matching archive, and
+runs agy from a temporary directory with an empty home and a cleared
+environment. It uses the host network. Leave the sign-in prompt unattended
+so agy can reach its own timeout. The report omits the generated sign-in URL.
 
 On a Docker-capable host, run the probe against the final `FROM` images in
 `runner/Dockerfile` and `deploy/work-container/Dockerfile` and the KORI
