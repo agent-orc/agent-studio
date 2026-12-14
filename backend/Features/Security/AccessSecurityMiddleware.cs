@@ -2010,6 +2010,11 @@ public sealed class AccessSecurityMiddleware
             return false;
         var tail = segments.Length - chatIndex - 1;
         if (tail == 0) return true;
+        // CH-6 follow-up queue: `/follow-ups`, `/follow-ups/{id}` and
+        // `/follow-ups/{id}/send-now`.
+        if (segments[chatIndex + 1].Equals("follow-ups", StringComparison.OrdinalIgnoreCase))
+            return tail is 1 or 2
+                || tail == 3 && segments[chatIndex + 3].Equals("send-now", StringComparison.OrdinalIgnoreCase);
         if (!segments[chatIndex + 1].Equals("turns", StringComparison.OrdinalIgnoreCase)) return false;
         return tail == 1
             || tail == 3 && (segments[chatIndex + 3].Equals("events", StringComparison.OrdinalIgnoreCase)

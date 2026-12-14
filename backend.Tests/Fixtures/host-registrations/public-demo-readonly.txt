@@ -574,6 +574,7 @@ AgentStudio.Runner.OperatorSweepService | Singleton | AgentStudio.Runner.Operato
 AgentStudio.Runner.OrchestrationEngineReadiness | Singleton | AgentStudio.Runner.OrchestrationEngineReadiness
 AgentStudio.Runner.OrchestrationRolloutStore | Singleton | AgentStudio.Runner.OrchestrationRolloutStore
 AgentStudio.Runner.OrchestratorChat | Singleton | AgentStudio.Runner.OrchestratorChat
+AgentStudio.Runner.OrchestratorChatFollowUpStore | Singleton | AgentStudio.Runner.OrchestratorChatFollowUpStore
 AgentStudio.Runner.OrchestratorChatLog | Singleton | AgentStudio.Runner.OrchestratorChatLog
 AgentStudio.Runner.OrchestratorChatService | Singleton | AgentStudio.Runner.OrchestratorChatService
 AgentStudio.Runner.OrchestratorChatTurnGate | Singleton | factory -> AgentStudio.Runner.OrchestratorChatTurnGate
