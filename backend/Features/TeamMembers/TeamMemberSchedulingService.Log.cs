@@ -42,6 +42,12 @@ public sealed partial class TeamMemberSchedulingService
         RespectNullableAnnotations = true,
     };
 
+    // Entry digests of existing chains were computed over the earlier field names (AGT-4986).
+    private static readonly JsonSerializerOptions LogDigestJson = new(LogJson)
+    {
+        TypeInfoResolver = TeamMemberDataNames.HashResolver,
+    };
+
     internal TeamMemberLogPageV1 ReadLog(string scope, string instanceId, long? before, int limit)
     {
         lock (_gate)
@@ -205,7 +211,7 @@ public sealed partial class TeamMemberSchedulingService
 
     private static string Digest(TeamMemberLogEntryV1 entry)
         => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
-            entry with { Digest = "" }, LogJson)));
+            entry with { Digest = "" }, LogDigestJson)));
 
     // The receipt and its appended entries are committed by the same atomic store replacement.
     private static State AppendRunEvent(State state, TeamMemberOccurrenceReceipt row, string kind, DateTime at,

@@ -317,6 +317,8 @@ public sealed partial class TeamMemberOccurrenceService
         _security = security;
         _backups = backups; _posture = posture; _opsSnapshots = opsSnapshots; _issues = issues; _quota = quota;
         _root = configuration["TaskRepository"];
+        if (!string.IsNullOrWhiteSpace(_root))
+            TeamMemberStorageFolders.Migrate(Path.Combine(_root, ".metadata", GroundsFolder));
         _selection = selection;
         _configuration = configuration;
         _httpClients = httpClients;
@@ -1400,9 +1402,11 @@ public sealed partial class TeamMemberOccurrenceService
     internal static string GroundsDigest(TeamMemberGroundsV1 grounds)
         => "sha256:" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(grounds, GroundsStorageJson)));
 
+    private const string GroundsFolder = "team-member-grounds";
+
     internal void SaveGrounds(string token, TeamMemberGroundsV1 grounds)
     {
-        var path = Path.Combine(_root!, ".metadata", "persona-grounds", token + ".json");
+        var path = Path.Combine(_root!, ".metadata", GroundsFolder, token + ".json");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, JsonSerializer.Serialize(grounds, GroundsStorageJson));
     }
@@ -1410,7 +1414,7 @@ public sealed partial class TeamMemberOccurrenceService
     internal static TeamMemberGroundsV1? LoadGrounds(string? rootDirectory, string token, string? expectedDigest)
     {
         if (rootDirectory is null || !Guid.TryParseExact(token, "N", out _) || expectedDigest is null) return null;
-        var path = TeamMemberDataNames.ReadPath(Path.Combine(rootDirectory, ".metadata", "persona-grounds", token + ".json"));
+        var path = TeamMemberDataNames.ReadPath(Path.Combine(rootDirectory, ".metadata", GroundsFolder, token + ".json"));
         if (!File.Exists(path)) return null;
 
         var bytes = File.ReadAllBytes(path);

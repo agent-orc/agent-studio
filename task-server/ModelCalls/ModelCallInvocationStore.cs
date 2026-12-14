@@ -89,7 +89,7 @@ internal sealed partial class ModelCallStore
             throw new KeyNotFoundException("The invocation card was not found.");
 
         var source = new OneShotCallSource(delivery.Id, delivery.Runner, delivery.Host, delivery.Cli,
-            delivery.Model ?? "unknown", delivery.Thinking, TeamMemberDataNames.LegacyToken(context.Kind), null, context.Actor ?? principal,
+            delivery.Model ?? "unknown", delivery.Thinking, TeamMemberDataNames.CurrentToken(context.Kind), null, context.Actor ?? principal,
             delivery.PromptHash ?? "", null, null, usage.Outcome, Invocation: context, Truncated: usage.Truncated,
             DecisionTrigger: context.DecisionId is null ? null
                 : new(ModelCallCause.DecisionMaking, context.DecisionId, Decider: context.Decider));

@@ -59,13 +59,14 @@ internal sealed partial class ModelCallStore
             foreach (var supplied in batch.Facts)
             {
                 ct.ThrowIfCancellationRequested();
-                var fact = supplied with { Source = TeamMemberDataNames.LegacyToken(supplied.Source) };
+                var fact = supplied with { Source = TeamMemberDataNames.CurrentToken(supplied.Source) };
                 if (fact.AtMs < cutoff)
                 {
                     expired++;
                     continue;
                 }
-                var hash = Digest(fact);
+                // Payload hashes recorded before AGT-4986 cover the earlier source name.
+                var hash = Digest(fact with { Source = TeamMemberDataNames.LegacyToken(fact.Source) });
                 Set("$source", fact.Source);
                 Set("$key", fact.SourceKey);
                 Set("$at", fact.AtMs);
