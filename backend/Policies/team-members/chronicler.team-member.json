@@ -19,7 +19,7 @@
     "thoroughness": 2,
     "signalThreshold": 40
   },
-  "operations": ["observe", "team-member.decision.request"],
+  "operations": ["observe", "team-member.report.publish", "team-member.decision.request"],
   "model": { "thinking": "low" },
   "cadence": { "report": "P7D", "window": "P7D" },
   "triggers": ["release.published", "concept.approved", "goal.reached"],

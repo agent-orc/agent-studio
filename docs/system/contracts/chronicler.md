@@ -11,10 +11,10 @@ The descriptor is `backend/Policies/team-members/chronicler.team-member.json`, i
 | `kind`, `aspect` | `team-member`, `presentation` |
 | `places`, `maxPerPlace` | `["project"]`, 1: one Chronicler per project. |
 | `triggers` | `release.published`, `concept.approved`, `goal.reached` |
-| `operations` | `observe`, `team-member.decision.request` |
+| `operations` | `observe`, `team-member.report.publish`, `team-member.decision.request` |
 | `attributes.autonomy` | `A1` |
 | `model.thinking` | `low` |
-| `report` | `chronicler-v1`, at most 150 words. |
+| `report` | `chronicler-v1`, at most 150 words. `team-member.report.publish` lets a report in this template pass the output check. |
 
 Like the Card steward, the Chronicler runs outside the base rhythm. The occurrence scheduler gives it no wake, and its budget fields are 0. Its model calls appear in the call ledger with the source `chronicler-story` or `chronicler-milestone-decision`.
 
