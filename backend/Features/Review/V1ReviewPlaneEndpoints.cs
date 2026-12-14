@@ -11,6 +11,7 @@ using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.Tasks;
 using Microsoft.Extensions.Hosting;
+using FromServices = Microsoft.AspNetCore.Mvc.FromServicesAttribute;
 using Contract = AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Review;
@@ -34,7 +35,7 @@ internal static class ReviewRestartOutcomePolicy
 public static class V1ReviewPlaneEndpoints
 {
     private static readonly object PlanSkewPreparationGate = new();
-    private const string LoggerName = "AgentStudio.Runner.V1ReviewPlaneEndpoints";
+    internal const string LoggerName = "AgentStudio.Runner.V1ReviewPlaneEndpoints";
     internal static int CountPriorAutomaticReissues(string? workspace, string project, string taskId)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspace);
@@ -50,319 +51,40 @@ public static class V1ReviewPlaneEndpoints
     {
         var api = app.MapGroup("/api/v1");
 
-        api.MapGet("/protocol", () => Results.Ok(Protocol()));
-        api.MapPost("/protocol/compatibility", (Contract.ProtocolCompatibilityRequest request) =>
-        {
-            var supported = Contract.TaskServerProtocol.Supports(request.ProtocolVersion)
-                            && request.ClientKind is "runner" or "review-runner" or Contract.TaskServerProtocol.EngineClientKind;
-            var response = new Contract.ProtocolCompatibilityResponse(
-                supported,
-                Protocol(),
-                supported
-                    ? null
-                    : $"{request.ClientKind} protocol {request.ProtocolVersion} is not supported.");
-            return supported
-                ? Results.Ok(response)
-                : Results.Json(response, statusCode: StatusCodes.Status426UpgradeRequired);
-        });
+        api.MapGet("/protocol", ([FromServices] GetReviewProtocolHandler handler) => handler.Handle());
+        api.MapPost("/protocol/compatibility", (
+            [FromServices] CheckReviewProtocolCompatibilityHandler handler,
+            Contract.ProtocolCompatibilityRequest request) => handler.Handle(request));
 
-        api.MapPut("/runners/{runnerId}", async (
+        api.MapPut("/runners/{runnerId}", (
+            [FromServices] RegisterReviewRunnerHandler handler,
             HttpContext context,
             string runnerId,
             Contract.RegisterRunnerRequest request,
-            V1ReviewExecutorRegistry registry,
-            AgentStudio.Clients.ClientIdentityStore clients,
-            AttemptAuthorityService authority,
-            TaskScannerService scanner,
-            OrchestratorChatLog chat,
-            ILoggerFactory loggerFactory,
-            AgentStudio.Cli.CombinedOneShotJobs oneShotJobs,
-            CancellationToken ct) =>
-        {
-            if (!RunnerMatches(context, runnerId))
-                return Results.Unauthorized();
-            try
-            {
-                var logger = loggerFactory.CreateLogger(LoggerName);
-                var registration = registry.RegisterWithRestartObservation(runnerId, request);
-                var registered = registration.Runner;
-                await oneShotJobs.RegisterAsync(runnerId, request, ct);
-                clients.RecordSeen(runnerId);
-                var adoptions = authority.ReAdoptRunnerAttempts(
-                    runnerId,
-                    request.HostId,
-                    request.InstanceId,
-                    request.ActiveAttempts,
-                    request.AttemptLeaseTtlSeconds);
-                if (registration.ReviewRestartedAt is { } restartedAt)
-                {
-                    var reportedReviewAttemptIds = (request.ActiveAttempts ?? [])
-                        .Where(item => string.Equals(
-                            item.Kind,
-                            Contract.RunnerAttemptKinds.Review,
-                            StringComparison.Ordinal))
-                        .Select(item => item.AttemptId)
-                        .ToHashSet(StringComparer.Ordinal);
-                    var restartObservations = adoptions
-                        .Concat(authority.ListReviewAttemptsOwnedByExecutorHost(
-                                runnerId,
-                                request.HostId)
-                            .Where(review => !reportedReviewAttemptIds.Contains(review.AttemptId))
-                            .Select(review => new Contract.RunnerAttemptAdoption(
-                                Contract.RunnerAttemptKinds.Review,
-                                review.AttemptId,
-                                review.TaskKey,
-                                "worker-not-reported",
-                                Message: $"Persisted ReviewAttempt worker for lease instance "
-                                         + $"'{review.Lease?.ClientId ?? "unknown"}' was absent from "
-                                         + "replacement ActiveAttempts.")))
-                        .ToArray();
-                    logger.LogWarning(
-                        "review-daemon-restarted runner={RunnerId} instance={InstanceId} restartedAt={RestartedAt} reportedAttempts={ReportedAttempts}",
-                        runnerId,
-                        request.InstanceId,
-                        restartedAt,
-                        restartObservations.Count(item => string.Equals(
-                            item.Kind,
-                            Contract.RunnerAttemptKinds.Review,
-                            StringComparison.Ordinal)));
-                    registry.RecordReviewRestartOutcome(
-                        runnerId,
-                        request.InstanceId,
-                        restartedAt,
-                        restartObservations);
-                    var lostReviews = restartObservations
-                        .Where(ReviewRestartOutcomePolicy.IsDefinitiveLoss)
-                        .Select(item => new Contract.ReviewRestartLostAttemptDto(
-                            item.AttemptId, item.TaskKey, item.Status))
-                        .ToArray();
-                    authority.RecordReviewDaemonRestart(
-                        runnerId,
-                        request.HostId,
-                        request.InstanceId,
-                        restartedAt,
-                        lostReviews.Length,
-                        lostReviews);
-                    AppendReviewRestartAdvisories(
-                        runnerId,
-                        request.InstanceId,
-                        restartedAt,
-                        restartObservations,
-                        scanner,
-                        chat,
-                        logger);
-                }
-                if (authority.GetReviewDaemonRestart(runnerId, request.InstanceId) is { } durableRestart)
-                {
-                    registry.RestoreReviewRestartOutcome(
-                        runnerId,
-                        request.InstanceId,
-                        durableRestart.RestartedAt,
-                        durableRestart.ReviewsLost);
-                }
-                if (request.ActiveAttempts is { Count: > 0 })
-                {
-                    registry.RecordReAdoptedSlots(
-                        runnerId,
-                        request.InstanceId,
-                        adoptions.Count(item => string.Equals(
-                            item.Status, "adopted", StringComparison.Ordinal)));
-                }
-                if (adoptions.Count > 0)
-                {
-                    logger.LogInformation(
-                        "runner-attempt-re-adoption runner={RunnerId} instance={InstanceId} reported={Reported} adopted={Adopted} rejected={Rejected}",
-                        runnerId,
-                        request.InstanceId,
-                        adoptions.Count,
-                        adoptions.Count(item => string.Equals(item.Status, "adopted", StringComparison.Ordinal)),
-                        adoptions.Count(item => !string.Equals(item.Status, "adopted", StringComparison.Ordinal)));
-                }
-                return Results.Ok(registered with { AttemptAdoptions = adoptions });
-            }
-            catch (ArgumentException exception)
-            {
-                return Results.BadRequest(new Contract.ApiError("invalid-request", exception.Message));
-            }
-            catch (InvalidOperationException exception)
-            {
-                return Results.Conflict(new Contract.ApiError("runner-role-conflict", exception.Message));
-            }
-        });
+            CancellationToken ct) => handler.HandleAsync(context, runnerId, request, ct));
 
         api.MapPut("/runners/{runnerId}/checkout-read-probe", (
-            HttpContext context, string runnerId, Contract.CheckoutReadProbeRequest request,
-            V1ReviewExecutorRegistry registry) =>
-        {
-            if (!RunnerMatches(context, runnerId)) return Results.Unauthorized();
-            var token = registry.RenewCheckoutReadProbe(runnerId, request.InstanceId);
-            return token is not null
-                ? Results.Ok(new Contract.CheckoutReadProbeResponse(token))
-                : Results.Conflict(new Contract.ApiError("review-executor-not-registered",
-                    "Register this review executor instance before requesting a checkout-read probe."));
-        });
+            [FromServices] ReportCheckoutReadProbeHandler handler,
+            HttpContext context, string runnerId, Contract.CheckoutReadProbeRequest request)
+            => handler.Handle(context, runnerId, request));
 
         api.MapPost("/runners/{runnerId}/quota/claim", (
-            HttpContext context, string runnerId, Contract.HostQuotaClaimRequest request,
-            V1ReviewExecutorRegistry registry, Contract.HostQuotaCoordinator quota) =>
-        {
-            if (!RunnerMatches(context, runnerId)) return Results.Unauthorized();
-            var healthy = registry.HealthyQuotaHosts(request.Provider);
-            var canProbe = registry.HoldsQuotaCapability(runnerId, request.InstanceId,
-                request.Provider, healthyOnly: true);
-            return Results.Ok(quota.Claim(runnerId, request, DateTime.UtcNow, canProbe, healthy));
-        });
+            [FromServices] ClaimHostQuotaHandler handler,
+            HttpContext context, string runnerId, Contract.HostQuotaClaimRequest request)
+            => handler.Handle(context, runnerId, request));
 
         api.MapPut("/runners/{runnerId}/quota/report", (
-            HttpContext context, string runnerId, Contract.HostQuotaReportRequest request,
-            V1ReviewExecutorRegistry registry, Contract.HostQuotaCoordinator quota,
-            QuotaService quotaService) =>
-        {
-            if (!RunnerMatches(context, runnerId)) return Results.Unauthorized();
-            var holds = registry.HoldsQuotaCapability(runnerId, request.InstanceId,
-                request.Provider, healthyOnly: false);
-            if (!quota.Report(runnerId, request, DateTime.UtcNow, holds))
-                return Results.Conflict(new Contract.ApiError("quota-report-rejected",
-                    "Quota probe lease or provider capability is invalid."));
-            var reading = quota.Readings().FirstOrDefault(item => item.Provider == request.Provider
-                && item.SubscriptionKey == request.SubscriptionKey);
-            if (reading is not null) quotaService.IngestHostReading(reading);
-            return Results.Ok(new { recorded = true });
-        });
+            [FromServices] ReportHostQuotaHandler handler,
+            HttpContext context, string runnerId, Contract.HostQuotaReportRequest request)
+            => handler.Handle(context, runnerId, request));
 
-        api.MapMethods("/runners/{runnerId}/capabilities", new[] { "POST", "PUT" }, async (
+        // POST and PUT are one registration, so both verbs reach the same handler.
+        api.MapMethods("/runners/{runnerId}/capabilities", new[] { "POST", "PUT" }, (
+            [FromServices] ReportRunnerCapabilitiesHandler handler,
             HttpContext context,
             string runnerId,
             Contract.CapabilityAdvertisementRequest request,
-            V1ReviewExecutorRegistry registry,
-            AdaptiveReviewParallelismAdvisor reviewParallelism,
-            AgentStudio.Clients.ClientIdentityStore clients,
-            AgentStudio.Clients.HostTelemetryStore telemetryStore,
-            CliQuotaFallbackService quotaRoutes,
-            IModelEquivalenceCatalog equivalenceCatalogue,
-            AttemptAuthorityService authority,
-            TaskScannerService scanner,
-            RemoteDispatchRejectionStore dispatchRejections,
-            IConfiguration configuration,
-            AgentStudio.Cli.CombinedOneShotJobs oneShotJobs,
-            CancellationToken ct) =>
-        {
-            if (!RunnerMatches(context, runnerId))
-                return Results.Unauthorized();
-            if (!string.Equals(runnerId, request.RunnerId, StringComparison.Ordinal))
-                return Results.BadRequest(new Contract.ApiError(
-                    "runner-id-mismatch",
-                    "Route and capability runner ids differ."));
-            try
-            {
-                request = Contract.HeartbeatPeer.Stamp(request, context.Connection.RemoteIpAddress,
-                    context.Request.Scheme, DateTime.UtcNow);
-                var codingTasks = request.Capabilities.Any(capability => capability.Key == Contract.CapabilityProtocol.CodingExecutor)
-                    ? scanner.ScanAllAutomationJobs() : [];
-                var snapshot = registry.AdvertiseCapabilities(runnerId, request) with
-                {
-                    ConfiguredModelRoutes = (request.Capabilities.Any(capability =>
-                            capability.Key == Contract.ReviewCapabilities.ReviewExecutor)
-                        ? ReviewConfiguredModelRoutes(authority.ListPendingReviewAttempts(), configuration,
-                            quotaRoutes.GetAll().Values)
-                        : CodingConfiguredModelRoutes(quotaRoutes.GetAll().Values,
-                            codingTasks))
-                        .Concat(equivalenceCatalogue.Routes.Select(pair =>
-                            new Contract.ConfiguredModelRouteDto(pair.ToCliType, pair.ToModel)))
-                        .Distinct().ToArray(),
-                };
-                dispatchRejections.RefreshModelWaits(codingTasks, runnerId, request.InstanceId, registry);
-                // The monolith may already have a provider rejection or a
-                // health drain for this model. Mirror its accepted effective
-                // status, not the runner's unfiltered claim of readiness.
-                var effectiveCapabilities = request.Capabilities.Select(capability =>
-                {
-                    var effective = snapshot.Capabilities.FirstOrDefault(item =>
-                        string.Equals(item.Key, capability.Key, StringComparison.OrdinalIgnoreCase));
-                    return effective is null ? capability : capability with
-                    {
-                        Status = effective.HealthState == Contract.CapabilityHealthStates.Healthy
-                            ? effective.AdvertisedStatus : "unavailable",
-                        Detail = effective.Detail ?? capability.Detail,
-                    };
-                }).ToArray();
-                var queueSnapshot = await oneShotJobs.AdvertiseAsync(
-                    request with { Capabilities = effectiveCapabilities }, ct);
-                snapshot = snapshot with
-                {
-                    ConfiguredModelRoutes = (snapshot.ConfiguredModelRoutes ?? [])
-                        .Concat(queueSnapshot.ConfiguredModelRoutes ?? [])
-                        .Distinct()
-                        .ToArray(),
-                };
-                clients.RecordSeen(runnerId);
-                if (request.Telemetry is { } hostTelemetry)
-                {
-                    try
-                    {
-                        telemetryStore.Append(runnerId, new AgentStudio.TaskServer.Contracts.RunnerWire.HostTelemetrySample(
-                            hostTelemetry.ObservedAt, hostTelemetry.CpuPercent,
-                            hostTelemetry.Load1, hostTelemetry.Load5, hostTelemetry.Load15,
-                            hostTelemetry.MemoryUsedBytes, hostTelemetry.MemoryTotalBytes,
-                            hostTelemetry.SwapInBytesPerSecond, hostTelemetry.SwapOutBytesPerSecond,
-                            hostTelemetry.CpuStealPercent, hostTelemetry.IoWaitPercent,
-                            hostTelemetry.CpuCores, hostTelemetry.ActiveSlots,
-                            Filesystems: hostTelemetry.Filesystems,
-                            SwapUsedBytes: hostTelemetry.SwapUsedBytes, SwapTotalBytes: hostTelemetry.SwapTotalBytes,
-                            MemoryAvailableBytes: hostTelemetry.MemoryAvailableBytes,
-                            CpuPressureAvg10: hostTelemetry.CpuPressureAvg10,
-                            MemoryPressureAvg10: hostTelemetry.MemoryPressureAvg10,
-                            IoPressureAvg10: hostTelemetry.IoPressureAvg10));
-                    }
-                    catch (IOException error) when (AgentStudio.Tasks.HostDiskWriteFailure.IsDiskFull(error))
-                    {
-                        System.Diagnostics.Trace.TraceWarning(
-                            $"host-disk-telemetry-write-failed runner={runnerId}: {error.Message}");
-                    }
-                }
-                // AGT-2820: the review plane's parallelism recommendation used to
-                // be an unread number on a diagnostics endpoint - it answered
-                // "2" while four reviews deadlocked the host. It now rides the
-                // minutely capability advertisement as the role ceiling, the way
-                // the coding runner already adopts its central capacity.
-                // AGT-2848: the recommendation is clamped to this executor's own
-                // registered RUNNER_MAX_PARALLELISM bootstrap (already carried by
-                // `snapshot.RoleMaxParallelism` from registration) - a host's
-                // bootstrap is the operator's declared safe ceiling for that
-                // specific machine, so a recommendation must never advertise more
-                // capacity than the host itself claims to have.
-                // AGT-4653: the recommendation is this executor's own, evaluated
-                // from its host snapshot, no longer one fleet-wide number.
-                if (registry.TryGetReviewExecutor(runnerId, request.InstanceId, out _)
-                    && reviewParallelism.RecommendationFor(runnerId) is { } own)
-                {
-                    var recommended = own.RecommendedParallelism;
-                    var bootstrap = snapshot.RoleMaxParallelism ?? recommended;
-                    snapshot = snapshot with
-                    {
-                        RoleMaxParallelism = Math.Min(recommended, bootstrap),
-                    };
-                }
-                // AGT-4781: the runner record's claim load threshold rides the
-                // minutely advertisement answer of every role, so a review host
-                // and a gated coding host adopt a change without a restart.
-                snapshot = snapshot with
-                {
-                    ClaimLoadThreshold = new(clients.Find(runnerId)?.RunnerClaimMaxLoadPerCore),
-                };
-                return Results.Ok(snapshot);
-            }
-            catch (ArgumentException exception)
-            {
-                return Results.BadRequest(new Contract.ApiError("invalid-request", exception.Message));
-            }
-            catch (InvalidOperationException exception)
-            {
-                return Results.Conflict(new Contract.ApiError(
-                    "capability-advertisement-conflict",
-                    exception.Message));
-            }
-        });
+            CancellationToken ct) => handler.HandleAsync(context, runnerId, request, ct));
 
         // Capability failure reports are the runner's health telemetry for the
         // review plane. The monolith mount keeps the reference semantics that
@@ -373,48 +95,10 @@ public static class V1ReviewPlaneEndpoints
         // (the review daemon re-advertises every minute) or by cooldown expiry,
         // so a transient failure can never strand the Review Unit.
         api.MapPost("/runners/{runnerId}/capability-failures", (
+            [FromServices] ReportRunnerCapabilityFailureHandler handler,
             HttpContext context,
             string runnerId,
-            Contract.CapabilityFailureRequest request,
-            V1ReviewExecutorRegistry registry,
-            ILoggerFactory loggerFactory) =>
-        {
-            if (!RunnerMatches(context, runnerId))
-                return Results.Unauthorized();
-            if (!string.Equals(runnerId, request.RunnerId, StringComparison.Ordinal))
-                return Results.BadRequest(new Contract.ApiError(
-                    "runner-id-mismatch",
-                    "Route and capability runner ids differ."));
-            var logger = loggerFactory.CreateLogger(LoggerName);
-            try
-            {
-                var response = registry.ReportCapabilityFailure(runnerId, request);
-                logger.LogWarning(
-                    "v1 capability failure runner={RunnerId} capability={Capability} "
-                    + "classification={Classification} state={HealthState} cooldownUntil={CooldownUntil} "
-                    + "wholeHost={WholeHost} claim={ClaimKind}:{ClaimId} reason={Reason}",
-                    runnerId,
-                    response.CapabilityKey,
-                    request.Classification,
-                    response.HealthState,
-                    response.CooldownUntil,
-                    response.WholeHostDraining,
-                    request.ClaimKind ?? "none",
-                    request.ClaimId ?? "none",
-                    request.Reason);
-                return Results.Ok(response);
-            }
-            catch (ArgumentException exception)
-            {
-                return Results.BadRequest(new Contract.ApiError("invalid-request", exception.Message));
-            }
-            catch (InvalidOperationException exception)
-            {
-                return Results.Conflict(new Contract.ApiError(
-                    "capability-failure-conflict",
-                    exception.Message));
-            }
-        });
+            Contract.CapabilityFailureRequest request) => handler.Handle(context, runnerId, request));
 
         // Outbox status is pure diagnosis: it tells the server how much of the
         // runner's durable handoff is still unacknowledged. The monolith accepts
@@ -423,40 +107,10 @@ public static class V1ReviewPlaneEndpoints
         // handoff itself travels through the completion and result-handoff
         // routes, so nothing here needs to be durable.
         api.MapPut("/runners/{runnerId}/outbox-status", (
+            [FromServices] ReportRunnerOutboxStatusHandler handler,
             HttpContext context,
             string runnerId,
-            Contract.RunnerOutboxStatusRequest request,
-            V1ReviewExecutorRegistry registry,
-            ILoggerFactory loggerFactory) =>
-        {
-            if (!RunnerMatches(context, runnerId))
-                return Results.Unauthorized();
-            var logger = loggerFactory.CreateLogger(LoggerName);
-            try
-            {
-                var status = registry.RecordOutboxStatus(runnerId, request);
-                logger.LogInformation(
-                    "v1 runner outbox status runner={RunnerId} instance={InstanceId} run={RunId} "
-                    + "sequence={LastSequence} acknowledged={AcknowledgedSequence} backlog={Backlog} "
-                    + "handoff={HandoffState}",
-                    status.RunnerId,
-                    status.InstanceId,
-                    status.RunId,
-                    status.LastSequence,
-                    status.LastAcknowledgedSequence,
-                    status.BacklogCount,
-                    status.FinalHandoffState);
-                return Results.Ok(status);
-            }
-            catch (ArgumentException exception)
-            {
-                return Results.BadRequest(new Contract.ApiError("invalid-request", exception.Message));
-            }
-            catch (InvalidOperationException exception)
-            {
-                return Results.Conflict(new Contract.ApiError("stale-outbox-status", exception.Message));
-            }
-        });
+            Contract.RunnerOutboxStatusRequest request) => handler.Handle(context, runnerId, request));
 
         api.MapPost("/runners/{runnerId}/review-claims", async (
             HttpContext context,
@@ -1152,63 +806,16 @@ public static class V1ReviewPlaneEndpoints
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim).WithReviewClaimReprobes();
 
         api.MapGet("/reviews/attempts/{attemptId}", (
+            [FromServices] GetReviewAttemptHandler handler,
             HttpContext context,
-            string attemptId,
-            AttemptAuthorityService authority,
-            TaskScannerService scanner,
-            ProjectRegistry projects) =>
-        {
-            var review = authority.GetReview(attemptId);
-            if (review is null)
-                return Results.NotFound(new Contract.ApiError("not-found", "ReviewAttempt was not found."));
-            // SM-9: a runner reads only the review attempt it claimed.
-            if (RunnerProjectBinding.Runner(context) is { } reader
-                && !string.Equals(review.Lease?.ExecutorId, reader.RunnerId, StringComparison.Ordinal))
-                return Results.Json(new Contract.ApiError("runner-not-claimant",
-                    "A runner may act on a review attempt only when it holds that claim."), statusCode: StatusCodes.Status403Forbidden);
-            if (context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
-                && !access.Allows(IamPermissions.ProjectRead, PermissionTarget.WorkspaceWide))
-            {
-                var project = ReviewAttemptProject(review.TaskKey, projects, scanner);
-                if (project is null || !ProjectAccessAuthorization.AllowsTasks(
-                        context, [project], IamPermissions.ProjectRead, projects))
-                    return Results.NotFound(new Contract.ApiError("not-found", "ReviewAttempt was not found."));
-            }
-            return Results.Ok(ToAttempt(review));
-        });
+            string attemptId) => handler.Handle(context, attemptId));
 
         api.MapPost("/reviews/attempts/{attemptId}/lease/renew", (
+            [FromServices] RenewReviewLeaseHandler handler,
             HttpContext context,
             string attemptId,
-            Contract.ReviewLeaseRenewRequest request,
-            AttemptAuthorityService authority) =>
-        {
-            if (!RunnerMatches(context, request.ExecutorId))
-                return Results.Unauthorized();
-            if (!TryValidateLease(
-                    authority,
-                    attemptId,
-                    request.ExecutorId,
-                    request.InstanceId,
-                    request.LeaseId,
-                    request.Fence,
-                    request.AuthorityEpoch,
-                    out var review,
-                    out var error))
-                return error!;
-
-            var renewed = authority.RenewReview(
-                new AttemptWriteReference(
-                    attemptId,
-                    request.Fence,
-                    request.AuthorityEpoch,
-                    request.IdempotencyKey),
-                request.ExecutorId,
-                request.RequestedTtlSeconds);
-            return renewed.Accepted && renewed.ReviewAttempt is not null
-                ? Results.Ok(ToLease(authority, renewed.ReviewAttempt))
-                : AttemptError(renewed);
-        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
+            Contract.ReviewLeaseRenewRequest request) => handler.Handle(context, attemptId, request))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
 
         // Planned-restart takeover. The adopting daemon proved its detached
         // worker alive but had the handed-off lease refused; re-fencing here is
@@ -1217,81 +824,11 @@ public static class V1ReviewPlaneEndpoints
         // one attempt whose recorded authority is the caller's own handed-off
         // lease.
         api.MapPost("/reviews/attempts/{attemptId}/reclaim", (
+            [FromServices] ReclaimReviewLeaseHandler handler,
             HttpContext context,
             string attemptId,
-            Contract.ReviewReClaimRequest request,
-            V1ReviewExecutorRegistry registry,
-            AttemptAuthorityService authority,
-            ILoggerFactory loggerFactory) =>
-        {
-            if (string.IsNullOrWhiteSpace(attemptId)
-                || string.IsNullOrWhiteSpace(request.ExecutorId)
-                || string.IsNullOrWhiteSpace(request.InstanceId)
-                || string.IsNullOrWhiteSpace(request.PreviousLeaseId)
-                || request.PreviousFence <= 0
-                || string.IsNullOrWhiteSpace(request.IdempotencyKey))
-            {
-                return Results.BadRequest(new Contract.ApiError(
-                    "invalid-request",
-                    "AttemptId, ExecutorId, InstanceId, previous lease identity, and IdempotencyKey are required."));
-            }
-            if (!RunnerMatches(context, request.ExecutorId))
-                return Results.Unauthorized();
-
-            // Authentication remains the outer boundary, but an exact
-            // committed response belongs to the executor across daemon
-            // generations. Resolve only that replay before requiring the old
-            // request instance to still be the current registry generation.
-            var replay = authority.LookupReviewReClaimReplay(
-                attemptId,
-                request.ExecutorId,
-                request.InstanceId,
-                request.PreviousLeaseId,
-                request.PreviousFence,
-                request.IdempotencyKey,
-                request.RequestedTtlSeconds);
-            if (replay.Status == ReviewReClaimReplayStatus.Conflict)
-            {
-                return Results.Conflict(new Contract.ApiError(
-                    "idempotency-conflict",
-                    replay.Message ?? "Review reclaim idempotency payload does not match."));
-            }
-            if (replay.Status == ReviewReClaimReplayStatus.Replayed)
-                return Results.Ok(ToReClaimResponse(replay));
-
-            if (!registry.TryGetReviewExecutor(request.ExecutorId, request.InstanceId, out var executor))
-                return Results.Conflict(new Contract.ApiError(
-                    "review-executor-not-registered",
-                    "Register this identity with the review-executor capability before re-claiming."));
-
-            var reclaimed = authority.ReClaimReview(
-                attemptId,
-                request.ExecutorId,
-                executor.HostId,
-                request.InstanceId,
-                request.PreviousLeaseId,
-                request.PreviousFence,
-                request.RequestedTtlSeconds,
-                request.IdempotencyKey);
-            if (!reclaimed.Accepted || reclaimed.ReviewAttempt is null)
-                return AttemptError(reclaimed);
-
-            loggerFactory.CreateLogger(LoggerName).LogWarning(
-                "review-lease-re-claimed attempt={AttemptId} executor={ExecutorId} instance={InstanceId} "
-                + "previousFence={PreviousFence} fence={Fence}",
-                attemptId,
-                request.ExecutorId,
-                request.InstanceId,
-                request.PreviousFence,
-                reclaimed.ReviewAttempt.LastFence);
-            // The immutable subject is deliberately absent: the running worker
-            // already materialized it, and handing back a rebuilt plan would
-            // invite a mid-flight plan swap.
-            return Results.Ok(new Contract.ReviewClaimResponse(
-                "claimed",
-                ToAttempt(reclaimed.ReviewAttempt),
-                Lease: ToLease(authority, reclaimed.ReviewAttempt)));
-        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
+            Contract.ReviewReClaimRequest request) => handler.Handle(context, attemptId, request))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
 
         api.MapPost("/reviews/attempts/{attemptId}/report", async (
             HttpContext context,
@@ -3031,54 +2568,15 @@ public static class V1ReviewPlaneEndpoints
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Review);
 
         api.MapPost("/reviews/attempts/{attemptId}/cleanup", (
+            [FromServices] CleanupReviewAttemptHandler handler,
             HttpContext context,
             string attemptId,
-            Contract.ReviewCleanupRequest request,
-            AttemptAuthorityService authority) =>
-        {
-            if (!RunnerMatches(context, request.ExecutorId))
-                return Results.Unauthorized();
-            if (!TryValidateLease(
-                    authority,
-                    attemptId,
-                    request.ExecutorId,
-                    request.InstanceId,
-                    request.LeaseId,
-                    request.Fence,
-                    request.AuthorityEpoch,
-                    out var review,
-                    out var error,
-                    allowTerminal: true))
-                return error!;
-            return Results.Ok(new Contract.ReviewCleanupResponse(
-                request.WorkspaceRemoved ? "cleaned" : "cleanup-failed",
-                attemptId,
-                DateTime.UtcNow,
-                !request.WorkspaceRemoved
-                && review!.Outcome == ReviewTerminalOutcome.InfrastructureFailure));
-        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.PostStep);
+            Contract.ReviewCleanupRequest request) => handler.Handle(context, attemptId, request))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.PostStep);
 
         api.MapGet("/runs/{runId}/result-handoff", (
-            string runId,
-            AttemptAuthorityService authority) =>
-            authority.GetResultHandoff(runId) is { } handoff
-                ? Results.Ok(handoff)
-                : Results.NotFound(new Contract.ApiError(
-                    "result-envelope-not-found",
-                    "This run has no persisted immutable result envelope.")));
-    }
-
-    private static Contract.ProtocolRangeDto Protocol()
-    {
-        var version = typeof(V1ReviewPlaneEndpoints).Assembly.GetName().Version?.ToString(3) ?? "unknown";
-        return new Contract.ProtocolRangeDto(
-            Contract.TaskServerProtocol.Current,
-            Contract.TaskServerProtocol.MinimumSupported,
-            Contract.TaskServerProtocol.MaximumSupported,
-            version,
-            "orchestrator-monolith",
-            ["runner", "review-runner", Contract.TaskServerProtocol.EngineClientKind],
-            ["review-plane", "capability-advertisement", "orchestration-plane"]);
+            [FromServices] GetRunResultHandoffHandler handler,
+            string runId) => handler.Handle(runId));
     }
 
     private static RemoteDeliverySettlementRecord? AdvanceDeliverySettlement(
@@ -4032,7 +3530,7 @@ public static class V1ReviewPlaneEndpoints
         return diagnosis;
     }
 
-    private static Contract.ReviewAttemptDto ToAttempt(ReviewAttemptDto review)
+    internal static Contract.ReviewAttemptDto ToAttempt(ReviewAttemptDto review)
     {
         var attemptNumber = 1;
         if (!string.IsNullOrWhiteSpace(review.SourceReviewAttemptId)) attemptNumber = 2;
@@ -4052,7 +3550,7 @@ public static class V1ReviewPlaneEndpoints
             review.FailureClassification);
     }
 
-    private static Contract.ReviewLeaseDto ToLease(
+    internal static Contract.ReviewLeaseDto ToLease(
         AttemptAuthorityService authority,
         ReviewAttemptDto review)
     {
@@ -4064,7 +3562,7 @@ public static class V1ReviewPlaneEndpoints
         return ToLease(review, isolation);
     }
 
-    private static Contract.ReviewClaimResponse ToReClaimResponse(
+    internal static Contract.ReviewClaimResponse ToReClaimResponse(
         ReviewReClaimReplayLookup replay)
     {
         var review = replay.ReviewAttempt
@@ -4484,7 +3982,7 @@ public static class V1ReviewPlaneEndpoints
         return Enum.IsDefined(outcome);
     }
 
-    private static IResult AttemptError(AttemptWriteResult result)
+    internal static IResult AttemptError(AttemptWriteResult result)
     {
         var error = new Contract.ApiError(
             result.Status.ToString(),
@@ -4535,76 +4033,6 @@ public static class V1ReviewPlaneEndpoints
         }
         TaskIndexWork.IdentityRows(inspected);
         return null;
-    }
-
-    private static void AppendReviewRestartAdvisories(
-        string runnerId,
-        string instanceId,
-        DateTime restartedAt,
-        IReadOnlyList<Contract.RunnerAttemptAdoption> adoptions,
-        TaskScannerService scanner,
-        OrchestratorChatLog chat,
-        ILogger logger)
-    {
-        var reviewAdoptions = adoptions
-            .Where(item => string.Equals(
-                item.Kind,
-                Contract.RunnerAttemptKinds.Review,
-                StringComparison.Ordinal))
-            .ToArray();
-        foreach (var adoption in reviewAdoptions.Where(ReviewRestartOutcomePolicy.IsDefinitiveLoss))
-        {
-            logger.LogWarning(
-                "review-attempt-lost-on-restart runner={RunnerId} instance={InstanceId} attempt={AttemptId} card={TaskKey} status={Status} cause={Cause}",
-                runnerId,
-                instanceId,
-                adoption.AttemptId,
-                adoption.TaskKey,
-                adoption.Status,
-                adoption.Message ?? "no server detail");
-        }
-        foreach (var card in reviewAdoptions.GroupBy(item => item.TaskKey, StringComparer.OrdinalIgnoreCase))
-        {
-            var task = FindTask(scanner, card.Key);
-            if (task is null)
-            {
-                logger.LogWarning(
-                    "review-daemon-restart-advisory-unroutable runner={RunnerId} instance={InstanceId} card={TaskKey} attempts={Attempts}",
-                    runnerId,
-                    instanceId,
-                    card.Key,
-                    string.Join(',', card.Select(item => item.AttemptId)));
-                continue;
-            }
-
-            var adopted = card.Count(item => string.Equals(
-                item.Status,
-                "adopted",
-                StringComparison.Ordinal));
-            var lost = card.Count(ReviewRestartOutcomePolicy.IsDefinitiveLoss);
-            var recoveryPending = card.Count() - adopted - lost;
-            var attempts = string.Join(
-                ", ",
-                card.Select(item => $"{item.AttemptId}:{item.Status}"));
-            chat.AppendSupervisor(
-                task,
-                "review-daemon-restart",
-                $"Review daemon '{runnerId}' restarted at {restartedAt:O} as instance "
-                 + $"'{instanceId}' while review work for card {card.Key} was active. "
-                + $"Attempts={attempts}; adopted={adopted}, recoveryPending={recoveryPending}, lost={lost}; "
-                + "cause=runner instance generation changed.");
-
-            foreach (var adoption in card.Where(ReviewRestartOutcomePolicy.IsDefinitiveLoss))
-            {
-                var cause = (adoption.Message ?? "no server detail").Trim().TrimEnd('.');
-                chat.AppendSupervisor(
-                    task,
-                    "review-lost-on-restart",
-                    $"Review attempt {adoption.AttemptId} for card {adoption.TaskKey} was lost "
-                    + $"during daemon restart. status={adoption.Status}; "
-                    + $"cause={cause}.");
-            }
-        }
     }
 
     /// <summary>Named primary and fallback models a host must probe before admission.</summary>

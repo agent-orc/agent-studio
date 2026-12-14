@@ -49,6 +49,7 @@
     <None Include="Fixtures\batch-policy\*.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\workload-identity\*.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\naming-baseline\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Fixtures\v1-review-plane-routes\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
