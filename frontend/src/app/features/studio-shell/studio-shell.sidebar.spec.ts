@@ -106,7 +106,7 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
     expect(tabs.activeTab()).toMatchObject({ kind: 'hub', projectName: 'Alpha', section: 'wiki' });
 
     click(root, 'studio-nav-delivery');
-    expect(tabs.activeTab()).toEqual({ kind: 'deployment-dashboard' });
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'delivery', view: 'environments' });
 
     click(root, 'studio-nav-instructions');
     expect(tabs.activeTab()).toEqual({ kind: 'workspace-settings' });
@@ -159,6 +159,12 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
   it('switches between the views of an area from the view bar', async () => {
     const { fixture, root, tabs } = await mount();
     click(root, 'studio-nav-operations');
+    fixture.detectChanges();
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'operations', view: 'overview' });
+    expect(root.querySelector('[data-testid="studio-view-tab-overview"]')?.getAttribute('aria-selected')).toBe('true');
+
+    // AGT-5023: Topology is the Structure view; its own route stays.
+    click(root, 'studio-view-tab-structure');
     fixture.detectChanges();
     expect(tabs.activeTab()).toEqual({ kind: 'structure' });
     expect(root.querySelector('[data-testid="studio-view-tab-structure"]')?.getAttribute('aria-selected')).toBe('true');

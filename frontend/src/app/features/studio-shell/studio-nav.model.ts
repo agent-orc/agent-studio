@@ -1,4 +1,4 @@
-import type { DecisionsView, StudioTab } from '../../core/navigation/studio-tab';
+import type { DecisionsView, RunPageTab, StudioTab } from '../../core/navigation/studio-tab';
 import { WORKSPACE_SETTINGS_PAGE_TITLES, workspaceSettingsPage, type WorkspaceSettingsSection } from '../../core/workspace/workspace-overlays.service';
 
 /**
@@ -8,7 +8,10 @@ import { WORKSPACE_SETTINGS_PAGE_TITLES, workspaceSettingsPage, type WorkspaceSe
  * area card replaces it (AGT-5020 to AGT-5023). AGT-5020 replaced the Work
  * group: Overview across all projects, the Taskboard in Plan / Run / Decide,
  * the Projects list and one Decisions area with a tab per hash route.
- * AGT-5026 added Progress & Story after Decisions (owner decision E7). An area with more than one
+ * AGT-5026 added Progress & Story after Decisions (owner decision E7).
+ * AGT-5023 replaced the first views of Development, Delivery and Operations
+ * with the Increment 3 Run pages; the views they opened before follow as
+ * further tabs. An area with more than one
  * view shows the others as view tabs in the view bar, so every view the
  * retired activity bar, Explorer tree, tab strip and More menu reached stays
  * reachable from the sidebar.
@@ -29,6 +32,7 @@ export type StudioNavTarget =
   | { kind: 'projects' }
   | { kind: 'decisions'; view: DecisionsView }
   | { kind: 'progress' }
+  | { kind: 'run'; tab: RunPageTab }
   | { kind: 'chat' }
   | { kind: 'documents' }
   | { kind: 'wiki' }
@@ -115,15 +119,25 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
   {
     id: 'run', label: 'Run', items: [
       operatorItem('development', 'Development',
+        view('overview', 'Overview', { kind: 'run', tab: { kind: 'welcome', page: 'development', view: 'overview' } }),
+        view('completed', 'Completed', { kind: 'run', tab: { kind: 'welcome', page: 'development', view: 'completed' } }),
+        view('hosts', 'Hosts & slots', { kind: 'run', tab: { kind: 'welcome', page: 'development', view: 'hosts' } }),
+        view('usage', 'Usage', { kind: 'run', tab: { kind: 'welcome', page: 'development', view: 'usage' } }),
         view('integration', 'Integration', { kind: 'hub', section: 'integration' }),
         view('git', 'Git', { kind: 'hub', section: 'git' }),
         view('urls', 'Project URLs', { kind: 'hub', section: 'project-urls' })),
       operatorItem('delivery', 'Delivery',
-        view('deployments', 'Deployments', { kind: 'deployment-dashboard' }),
-        view('deploy', 'Project deploy', { kind: 'hub', section: 'deploy' }),
-        view('releases', 'Releases', { kind: 'hub', section: 'releases' })),
+        view('environments', 'Environments', { kind: 'run', tab: { kind: 'welcome', page: 'delivery', view: 'environments' } }),
+        view('flow', 'Deploy flow', { kind: 'run', tab: { kind: 'welcome', page: 'delivery', view: 'flow' } }),
+        view('history', 'Deploy history', { kind: 'run', tab: { kind: 'welcome', page: 'delivery', view: 'history' } }),
+        view('releases', 'Releases', { kind: 'hub', section: 'releases' }),
+        view('deployments', 'Deployment matrix', { kind: 'deployment-dashboard' }),
+        view('deploy', 'Project deploy', { kind: 'hub', section: 'deploy' })),
       operatorItem('operations', 'Operations',
-        view('structure', 'Structure', { kind: 'structure' }),
+        view('overview', 'Overview', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'overview' } }),
+        view('structure', 'Topology', { kind: 'structure' }),
+        view('monitoring', 'Monitoring', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'monitoring' } }),
+        view('backups', 'Backups', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'backups' } }),
         view('hosts', 'Remote hosts', { kind: 'settings', section: 'remote-hosts' }),
         view('project-operations', 'Project operations', { kind: 'hub', section: 'operations' }),
         view('environment', 'Environment', { kind: 'environment' })),
@@ -203,6 +217,8 @@ export function resolveStudioNav(tab: StudioTab | null, settingsSection: string,
     case 'welcome':
       if (tab.page === 'projects') return { item: 'projects', view: 'projects' };
       if (tab.page === 'progress') return { item: 'progress', view: 'progress' };
+      if (tab.page === 'development' || tab.page === 'delivery' || tab.page === 'operations')
+        return { item: tab.page, view: tab.view };
       return { item: 'overview', view: tab.page === 'chats' ? 'chats' : 'overview' };
     case 'feed': return { item: 'overview', view: 'feed' };
     case 'magazine': return { item: 'overview', view: 'magazine' };

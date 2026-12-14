@@ -290,6 +290,10 @@
           }
         } @placeholder { <p>Loading structure…</p> }
       }
+      @if (runPage(); as run) {
+        @defer (on immediate) { <app-run-area [tab]="run" [allowed]="headerCockpit.shellAccess.operator()"
+                                         [usage]="headerCockpit.usage.snapshot()" [usageFailed]="headerCockpit.usage.readFailed()" /> }
+      }
       @if (progressVisible()) {
         @defer (on immediate) { <app-progress-story [allowed]="headerCockpit.shellAccess.operator()" /> }
       }

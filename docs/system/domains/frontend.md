@@ -106,6 +106,16 @@ The legacy header's Dev tools menu is the System tools menu in the Workspace
 settings view bar. `docs/design/README.md` ("Shell mapping") lists what each
 sidebar item opens.
 
+The Run items Development, Delivery and Operations open the Increment 3 Run
+pages of `features/run-area` (AGT-5023): one view per area with a tab per hash
+route, `#/development[/completed|/hosts|/usage]`,
+`#/delivery[/flow|/history]` and `#/operations[/monitoring|/backups]`. The
+views these items opened before (project Integration, Git and URLs, Releases,
+the Deployment dashboard, project Deploy and Operations, Structure as
+Topology, Remote hosts and Environment) follow as further view tabs and keep
+their routes. The Run pages read existing APIs only; `docs/design/README.md`
+("Run area") lists the sources and what is left out.
+
 ## Runtime token sets and foreground roles
 
 `ThemeService` owns two independent choices. `atp.studio.theme` remains the

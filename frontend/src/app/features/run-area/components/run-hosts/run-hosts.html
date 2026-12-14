@@ -1,0 +1,87 @@
+<section class="run-page" data-testid="run-hosts">
+  <header class="run-head">
+    <h2 class="run-head__title">Hosts &amp; slots</h2>
+    <p class="run-head__meta">Where agents run, how many slots each executor offers and what holds them</p>
+  </header>
+
+  <section class="run-panel run-panel--flush" data-testid="run-hosts-pools">
+    <header class="run-panel__head">
+      <h3 class="run-panel__title">Slot pools</h3>
+      <p class="run-panel__sub">Occupied of capacity, from the usage snapshot</p>
+    </header>
+    @if (pools(); as list) {
+      <div class="run-table-wrap">
+        <table class="run-table">
+          <thead><tr><th scope="col">Pool</th><th scope="col" class="run-num">Occupied</th><th scope="col" class="run-num">Capacity</th><th scope="col">Source</th></tr></thead>
+          <tbody>
+            @for (pool of list; track pool.name) {
+              <tr data-testid="run-pool-row">
+                <td class="run-strong">{{ poolLabel(pool.name) }}</td>
+                <td class="run-num">{{ pool.occupied ?? '—' }}</td>
+                <td class="run-num">{{ pool.capacity ?? '—' }}</td>
+                <td class="run-dim">{{ pool.availability.status }}</td>
+              </tr>
+            } @empty {
+              <tr><td colspan="4" class="run-dim">The usage snapshot lists no slot pool.</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else if (usageFailed()) {
+      <p class="run-empty" role="alert">The usage snapshot could not be read (GET /api/usage/cockpit).</p>
+    } @else {
+      <p class="run-empty" role="status">Loading slot pools…</p>
+    }
+  </section>
+
+  <section class="run-panel run-panel--flush" data-testid="run-hosts-list">
+    <header class="run-panel__head">
+      <div>
+        <h3 class="run-panel__title">Hosts<span class="run-count">{{ hosts().length }}</span></h3>
+        @if (sampledAt(); as at) { <p class="run-panel__sub">Execution sample {{ utc(at) }}</p> }
+      </div>
+      <a class="run-link" href="#/workspace/settings/remote-hosts">Manage hosts →</a>
+    </header>
+    @switch (execution().state) {
+      @case ('loading') { <p class="run-empty" role="status">Loading hosts…</p> }
+      @case ('failed') { <p class="run-empty" role="alert">The execution snapshot could not be read (GET /api/v1/operations/structure/execution).</p> }
+      @default {
+        @if (hosts().length) {
+          <div class="run-table-wrap">
+            <table class="run-table">
+              <thead><tr><th scope="col">Host and executor</th><th scope="col">Role</th><th scope="col" class="run-num">Busy / slots</th><th scope="col">Holds</th><th scope="col" class="run-num">Host CPU</th></tr></thead>
+              @for (host of hosts(); track host.hostId) {
+                <tbody data-testid="run-host">
+                  <tr class="host-row" data-testid="run-host-row">
+                    <td><span class="run-mono run-strong">{{ host.hostId }}</span>@if (host.kind) { <span class="run-dim"> · {{ host.kind }}</span> }</td>
+                    <td class="run-dim">{{ host.executors.length }} executors</td>
+                    <td class="run-num run-strong">{{ host.occupied }} / {{ host.advertised }}</td>
+                    <td></td>
+                    <td class="run-num">
+                      @if (host.cpuPercent !== null) { {{ host.cpuPercent }} % } @else { — }
+                      @if (host.cores !== null) { <span class="run-dim">of {{ host.cores }} cores</span> }
+                    </td>
+                  </tr>
+                  @for (executor of host.executors; track executor.executorId) {
+                    <tr data-testid="run-executor-row">
+                      <td class="executor-name"><span class="run-mono">{{ executor.name }}</span>@if (executor.container && executor.container !== executor.name) { <div class="run-dim run-mono">{{ executor.container }}</div> }</td>
+                      <td>{{ executor.role }}</td>
+                      <td class="run-num">{{ executor.occupied ?? '—' }} / {{ executor.advertised ?? '—' }}</td>
+                      <td>
+                        @for (card of executor.cards; track card) { <a class="run-key" [href]="'#/tasks/' + card">{{ card }}</a>{{ $last ? '' : ', ' }} }
+                        @empty { <span class="run-dim">Idle</span> }
+                      </td>
+                      <td></td>
+                    </tr>
+                  }
+                </tbody>
+              }
+            </table>
+          </div>
+        } @else {
+          <p class="run-empty">The execution snapshot reports no host yet.</p>
+        }
+      }
+    }
+  </section>
+</section>

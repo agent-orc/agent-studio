@@ -8,6 +8,9 @@
     "acceptance-readiness": [
       "features/acceptance-readiness/index.ts"
     ],
+    "backups": [
+      "features/backups/index.ts"
+    ],
     "access": [
       "features/access/index.ts"
     ],
@@ -136,6 +139,9 @@
     ],
     "watcher": [
       "features/watcher/index.ts"
+    ],
+    "run-area": [
+      "features/run-area/index.ts"
     ],
     "work-area": [
       "features/work-area/index.ts"

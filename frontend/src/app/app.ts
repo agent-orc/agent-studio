@@ -1946,6 +1946,13 @@ export class App implements OnInit, OnDestroy {
         this.studioTabState.open({ kind: 'welcome', page: 'chats' });
         break;
       case 'welcome':
+        if (route.page === 'development' || route.page === 'delivery' || route.page === 'operations') {
+          // AGT-5023: `#/<area>` names the first tab; write it without a history entry.
+          const canonical = studioRouteForTab(route);
+          if (canonical) replaceStudioRoute(canonical);
+          this.studioTabState.open(route);
+          break;
+        }
         this.studioTabState.open(route.page ? { kind: 'welcome', page: route.page } : { kind: 'welcome' });
         break;
       case 'graph': {

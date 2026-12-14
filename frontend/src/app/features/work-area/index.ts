@@ -5,3 +5,4 @@
  */
 export { WorkOverviewComponent } from './work-overview/work-overview';
 export { WorkProjectsComponent } from './work-projects/work-projects';
+export { taskReference } from './models/task-reference';

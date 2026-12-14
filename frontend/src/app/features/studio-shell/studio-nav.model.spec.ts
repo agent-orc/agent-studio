@@ -44,13 +44,24 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     expect(first('goals')).toEqual({ kind: 'goals' });
     expect(first('team')).toEqual({ kind: 'team' });
     expect(first('instructions')).toEqual({ kind: 'instructions' });
-    expect(first('development')).toEqual({ kind: 'hub', section: 'integration' });
-    expect(first('delivery')).toEqual({ kind: 'deployment-dashboard' });
-    expect(first('operations')).toEqual({ kind: 'structure' });
+    expect(first('development')).toEqual({ kind: 'run', tab: { kind: 'welcome', page: 'development', view: 'overview' } });
+    expect(first('delivery')).toEqual({ kind: 'run', tab: { kind: 'welcome', page: 'delivery', view: 'environments' } });
+    expect(first('operations')).toEqual({ kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'overview' } });
     expect(first('insights')).toEqual({ kind: 'hub', section: 'cycle-time' });
     expect(first('users')).toEqual({ kind: 'settings', section: 'access' });
     expect(first('installation')).toEqual({ kind: 'settings', section: 'first-run' });
     expect(first('settings')).toEqual({ kind: 'settings', section: 'overview' });
+  });
+
+  it('opens the Increment 3 Run pages first and keeps the views they replaced as later tabs (AGT-5023)', () => {
+    const views = (id: Parameters<typeof studioNavItem>[0]) => studioNavItem(id).views.map(view => view.label);
+    expect(views('development')).toEqual(['Overview', 'Completed', 'Hosts & slots', 'Usage', 'Integration', 'Git', 'Project URLs']);
+    expect(views('delivery')).toEqual(['Environments', 'Deploy flow', 'Deploy history', 'Releases', 'Deployment matrix', 'Project deploy']);
+    expect(views('operations')).toEqual(['Overview', 'Topology', 'Monitoring', 'Backups', 'Remote hosts', 'Project operations', 'Environment']);
+    expect(studioNavItem('operations').views[1].target).toEqual({ kind: 'structure' });
+    for (const [page, view] of [['development', 'hosts'], ['delivery', 'history'], ['operations', 'backups']] as const) {
+      expect(resolveStudioNav({ kind: 'welcome', page, view } as never, 'overview')).toEqual({ item: page, view });
+    }
   });
 
   it('links Style system to the component catalogue instead of a view (AGT-5022)', () => {
