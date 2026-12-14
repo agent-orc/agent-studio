@@ -1312,6 +1312,21 @@ affected region. If a frontend template or style changed without a readable
 screenshot, or only before screenshots, the executor guarantees a `concerns`
 verdict naming the missing after evidence. Nonvisual changes skip this aspect.
 
+Both the local aspect runner and the remote review add the soft rules of
+`docs/quality/design/studio-design-rules.md` (id and statement, read from its
+`design-rules` block) as a checklist, and the Increment 3 reference image of
+each delivered after screenshot whose view is mapped in
+`docs/design/reference/routes.json`, in the screenshot's theme (AGT-5041). The
+local runner reads both from the project checkout and attaches references
+inline within its eight-image cap: after screenshots first, references next,
+before screenshots in the remaining slots. The remote review reads them from
+the Result-SHA checkout and lists absolute reference paths while the copied
+screenshots leave room under its twelve-image cap. The reviewer starts the
+summary of each soft-rule concern with the rule id (`DR-<n>: ...`) and reports
+a difference from a reference only when a soft rule covers it. Matching and
+regeneration are described in
+[docs/design/reference/README.md](../../design/reference/README.md).
+
 `runner/RemoteReviewWorkspace.cs` materializes the immutable delivery
 Result-SHA in a disposable candidate checkout. Before the first semantic aspect
 runs, it fetches the frozen plan's integration ref and resolves its merge base

@@ -2505,6 +2505,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         {
             ResultsInventory = resultsInventory,
             ChangedPaths = changedPaths,
+            RepositoryPath = string.IsNullOrWhiteSpace(entry.RepositoryPath) ? entry.RootPath : entry.RepositoryPath,
             CardMode = cardMode,
             AcceptanceScope = RequirementAcceptanceScope.Describe(
                 current.AcceptanceScope,
