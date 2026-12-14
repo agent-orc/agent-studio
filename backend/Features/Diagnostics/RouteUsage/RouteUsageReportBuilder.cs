@@ -98,6 +98,7 @@ public static class RouteUsageMarks
         ("GET", "/api/dossiers/kinds"),
         ("GET", "/api/workbenches"),
         ("GET", "/api/projects/p1/dossiers/d1"),
+        ("DELETE", "/api/projects/p1/dossiers/d1"),
         ("POST", "/api/projects/p1/dossiers"),
         ("PUT", "/api/projects/p1/dossiers/d1/page"),
         ("PUT", "/api/projects/p1/dossiers/d1/fields"),
