@@ -7,7 +7,15 @@ internal sealed record TeamChangeIntent(StudioTeamChange Change, string Actor, s
     string Question, string Reason);
 
 internal sealed record TeamDecisionEntry(string Id, string Question, string Kind, DateTime AtUtc, bool Pinned,
-    decimal WeeklyCostChangeUsd, StudioTeamHireApproval? Approval);
+    decimal WeeklyCostChangeUsd, StudioTeamHireApproval? Approval)
+{
+    /// <summary>The status of a revert proposal (AGT-4980); absent on team changes and hire approvals.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Status { get; init; }
+    /// <summary><c>owner</c> or <c>team-member</c>: whom a revert proposal is addressed to.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? AddresseeKind { get; init; }
+}
 
 public sealed record TeamChangeStory(string Id, string Title, DateTime AtUtc, decimal WeeklyCostChangeUsd,
     string? ProjectId)
@@ -24,6 +32,10 @@ public sealed record TeamChangeStory(string Id, string Title, DateTime AtUtc, de
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioChangeEffectSummary? Effect { get; init; }
 
+    /// <summary>The Organisation department's verdict after the window (AGT-4980), when it wrote one.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioVerdictSummary? Verdict { get; init; }
+
     /// <summary>An entry for a change whose effect window closed in the period, made in an earlier one.</summary>
     public const string EffectKind = "effect";
 
@@ -36,8 +48,16 @@ public sealed record TeamChangeStory(string Id, string Title, DateTime AtUtc, de
             EffectKind => "",
             _ => FormattableString.Invariant($"USD {WeeklyCostChangeUsd:0.######} per week."),
         };
-        return Effect is { } effect ? (line + " " + EffectLine(effect)).Trim() : line;
+        if (Effect is { } effect) line = (line + " " + EffectLine(effect)).Trim();
+        return Verdict is { } verdict ? (line + " " + VerdictLine(verdict)).Trim() : line;
     }
+
+    internal static string VerdictLine(StudioVerdictSummary verdict) => verdict.Recommendation switch
+    {
+        StudioChangeRecommendations.Revert => "Organisation verdict: revert proposed.",
+        StudioChangeRecommendations.WatchLonger => "Organisation verdict: watch longer.",
+        _ => "Organisation verdict: keep.",
+    };
 
     internal static string EffectLine(StudioChangeEffectSummary effect) => effect.Outcome switch
     {
@@ -149,7 +169,7 @@ public sealed partial class StudioDecisionStore
                     Effect = effects.GetValueOrDefault(newest.DecisionId),
                 };
             });
-        var listed = team.Concat(changes).ToArray();
+        var listed = team.Concat(changes).Select(WithVerdict).ToArray();
         // AGT-4978: a change made earlier whose window closed in this period reports its outcome here.
         var closed = ClosedEffects(after, through)
             .Where(effect => listed.All(story => story.Id != effect.DecisionId))
@@ -162,9 +182,18 @@ public sealed partial class StudioDecisionStore
             {
                 Kind = TeamChangeStory.EffectKind, ObjectKind = item.Effect.Area.ObjectKind, ObjectId = item.Effect.Area.ObjectId,
                 Effect = effects.GetValueOrDefault(item.Effect.DecisionId),
+                Verdict = VerdictOf(item.Record),
             });
         return listed.Concat(closed).OrderByDescending(entry => entry.AtUtc).ToArray();
+
+        TeamChangeStory WithVerdict(TeamChangeStory story) =>
+            Read(story.Id) is { } record && VerdictOf(record) is { } verdict ? story with { Verdict = verdict } : story;
     }
+
+    /// <summary>The newest verdict on a change record; teams that share a change each write their own.</summary>
+    private static StudioVerdictSummary? VerdictOf(StudioDecisionRecord record) =>
+        record.Timeline.LastOrDefault(step => step.Verdict is not null)?.Verdict is { } verdict
+            ? new(verdict.Recommendation, verdict.Reason, verdict.RevertProposalId) : null;
 
     private bool InWorkspace(StudioChange change, string? workspace, Func<string, bool>? member)
     {

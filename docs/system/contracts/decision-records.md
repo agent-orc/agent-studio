@@ -253,6 +253,9 @@ The Decision Desk links to that page from its queue, receipts and journal.
   `overridden` status. Earlier choices and reasons stay in the timeline.
   Retrying the same Owner, expected step count, choice and reason returns
   the current record without writing another step or lesson.
+  A revert proposal of the Organisation department is refused with 400
+  `revert-proposal-route`; its addressee answers it through
+  `POST /api/decision-records/{id}/revert` ([change watch](change-watch.md)).
 - The override and its lesson recipients commit in a single transaction in
   the installation decision database. Each distinct deciding team member
   receives one Lesson note per override. Shadow verdicts do not get a lesson.

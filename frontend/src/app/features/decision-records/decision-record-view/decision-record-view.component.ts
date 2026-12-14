@@ -13,13 +13,15 @@ import { decisionChoice, decisionRecordUrl, sourceRows, teamFlow, type DecisionC
 import { ChangeConsequencesComponent } from '../../change-impact/change-consequences/change-consequences.component';
 import { ChangeEffectComponent } from '../change-effect/change-effect.component';
 import { TeamDecisionFlowComponent } from '../team-decision-flow/team-decision-flow.component';
+import { RevertProposalComponent } from '../revert-proposal/revert-proposal.component';
+import { ChangeWatchStepComponent } from '../change-watch-step/change-watch-step.component';
 
 @Component({
   selector: 'app-decision-record-view',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [DatePipe, TitleCasePipe, DecimalPipe, CurrencyPipe, JsonPipe, NgTemplateOutlet,
     LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, OwnerStepUpComponent, DecisionVersionsComponent,
-    ChangeConsequencesComponent, ChangeEffectComponent, TeamDecisionFlowComponent],
+    ChangeConsequencesComponent, ChangeEffectComponent, TeamDecisionFlowComponent, RevertProposalComponent, ChangeWatchStepComponent],
   templateUrl: './decision-record-view.component.html',
   styleUrl: './decision-record-view.component.scss',
 })
@@ -50,11 +52,14 @@ export class DecisionRecordViewComponent {
   protected readonly teamChange = computed(() => this.record()?.timeline[0]?.teamChange);
   protected readonly teamApproval = computed(() => this.record()?.timeline[0]?.teamHireApproval);
   protected readonly consequences = computed(() => this.record()?.timeline[0]?.consequencesShown ?? null);
+  /** AGT-4980: an open revert proposal of the Organisation department, answered by its addressee. */
+  protected readonly revertProposal = computed(() => this.record()?.timeline[0]?.revertProposal ?? null);
+
   /** AGT-4978: change and team-change records measure their effect before and after. */
   protected readonly isChange = computed(() => ['change', 'team-change'].includes(this.record()?.timeline[0]?.kind ?? ''));
   protected readonly alternatives = computed(() => this.record()?.options.filter(option => option.id !== this.record()?.choice) ?? []);
   protected readonly showOverride = computed(() => this.context()?.canOverride && this.record()?.status !== 'open'
-    && !this.teamApproval() && (!this.teamChange() || this.record()?.status === 'decided')
+    && !this.teamApproval() && !this.revertProposal() && (!this.teamChange() || this.record()?.status === 'decided')
     && (this.alternatives().length > 0 || !this.record()?.options.length));
   protected readonly visiblePlaces = computed(() => {
     const record = this.record();
