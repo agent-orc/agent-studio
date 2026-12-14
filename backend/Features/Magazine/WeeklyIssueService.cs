@@ -1,6 +1,8 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Text.Json;
 using AgentStudio.Cli;
-using AgentStudio.Personas;
+using AgentStudio.DecisionRecords;
+using AgentStudio.TeamMembers;
 using AgentStudio.Quota;
 using AgentStudio.Registry;
 using AgentStudio.Tasks;
@@ -12,7 +14,10 @@ namespace AgentStudio.Magazine;
 /// <summary>One immutable file per workspace issue. Publication is idempotent across restarts.</summary>
 public sealed class WeeklyIssueStore
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        TypeInfoResolver = TeamMemberDataNames.StorageResolver,
+        WriteIndented = true };
     private readonly string? _root;
     private readonly object _gate = new();
     private readonly Dictionary<string, WeeklyIssue> _memory = new(StringComparer.Ordinal);
@@ -74,7 +79,7 @@ public sealed class WeeklyIssueStore
 
     private string? Folder(string workspaceId)
     {
-        if (!PersonaDescriptorValidator.Slug().IsMatch(workspaceId)) throw new ArgumentException("Invalid workspace id.");
+        if (!TeamMemberSlug.Pattern().IsMatch(workspaceId)) throw new ArgumentException("Invalid workspace id.");
         return _root is null ? null : Path.Combine(_root, workspaceId);
     }
 
@@ -92,7 +97,7 @@ public sealed record WeeklyIssueEdit(string Text, long Tokens);
 
 public class WeeklyIssueEditor(CliOneShotRegistry oneShots, IConfiguration configuration)
 {
-    public virtual async Task<WeeklyIssueEdit?> WriteAsync(WeeklyIssue issue, IReadOnlyList<PersonaItemV1> items,
+    public virtual async Task<WeeklyIssueEdit?> WriteAsync(WeeklyIssue issue, IReadOnlyList<TeamMemberItemV1> items,
         CancellationToken ct)
     {
         var sectionLeads = issue.Sections.Select(s => s.Stories.FirstOrDefault()?.Id).ToHashSet(StringComparer.Ordinal);
@@ -123,12 +128,13 @@ public class WeeklyIssueEditor(CliOneShotRegistry oneShots, IConfiguration confi
 
 /// <summary>Workspace-time publication after Monday 07:00, with deterministic input selection.</summary>
 public sealed class WeeklyIssueService(
-    WeeklyIssueStore store, PersonaItemStore items, PersonaReportStore reports,
-    PersonaActivationStore activations, PersonaSchedulingService scheduling,
+    WeeklyIssueStore store, TeamMemberItemStore items, TeamMemberReportStore reports,
+    TeamMemberActivationStore activations, TeamMemberSchedulingService scheduling,
     WorkspaceQuotaService quota, OpsPostureSnapshotStore watch,
     WorkspaceSettingsService settings, WorkspaceRegistry workspaces,
-    MagazineStore magazine, WeeklyIssueEditor editor, PersonaReportRatingStore ratings,
-    TaskScannerService scanner, ITokenPricing pricing, DailyLeadArticle dailyLead, ILogger<WeeklyIssueService> logger)
+    MagazineStore magazine, WeeklyIssueEditor editor, TeamMemberReportRatingStore ratings,
+    TaskScannerService scanner, ITokenPricing pricing, DailyLeadArticle dailyLead, ILogger<WeeklyIssueService> logger,
+    StudioDecisionStore decisions)
 {
     public static DateOnly PreviousCalendarMonth(DateOnly issueDate)
         => new DateOnly(issueDate.Year, issueDate.Month, 1).AddMonths(-1);
@@ -157,12 +163,11 @@ public sealed class WeeklyIssueService(
         if (localDate == date && local.TimeOfDay < TimeSpan.FromHours(7)) return null;
         var id = WeeklyIssueComposer.Id(date, daily);
         if (store.Get(workspaceId, id) is { } prior) return prior;
-        var entries = activations.List(workspaceId).Personas.Where(p => p.Activation is not null)
-            .Select(p => new IssuePersona(p.Id, p.Title, p.Activation!.RoleId ?? p.Id,
-                p.Activation.State == PersonaStates.Active)).ToArray();
+        var active = activations.Instances(workspaceId);
+        var entries = active.Select(instance => new IssueTeamMember(instance.TeamMemberId,
+            instance.DisplayName ?? instance.Descriptor.Title, instance.RoleId ?? instance.Descriptor.Id,
+            instance.State == TeamMemberStates.Active)).ToArray();
         var sourceItems = items.List(workspaceId);
-        var active = activations.List(workspaceId).Personas.Select(p => p.Activation)
-            .Where(a => a is not null).Cast<PersonaActivationV1>().ToArray();
         var budget = scheduling.Budget(workspaceId, nowUtc,
             quota.Snapshot(workspaceId).Limits?.ModelTokensPerWeek, active);
         var scope = new MagazineScope(MagazineScopeKind.Workspace, workspaceId);
@@ -171,7 +176,13 @@ public sealed class WeeklyIssueService(
             WeeklyIssueComposer.Cutoff(date.AddDays(-7), zone), WeeklyIssueComposer.Cutoff(date, zone));
         var issue = WeeklyIssueComposer.Compose(workspaceId, date, daily, sourceItems, reports.List(workspaceId),
             entries, watch.Get(workspaceId), zone, scheduling.Receipts(workspaceId), budget.PoolTokens, reportArticles)
-            with { PoolTokensSnapshot = budget.PoolTokens };
+            with
+            {
+                PoolTokensSnapshot = budget.PoolTokens,
+                TeamChanges = decisions.TeamChangeStories(workspaceId,
+                    WeeklyIssueComposer.Cutoff(date.AddDays(daily ? -1 : -7), zone), WeeklyIssueComposer.Cutoff(date, zone),
+                    instance => activations.FindInstance(workspaceId, instance) is not null),
+            };
         if (daily)
         {
             var article = await dailyLead.PublishAsync(scope, date, zone, ct);
@@ -192,11 +203,11 @@ public sealed class WeeklyIssueService(
                 reviewMonth.AddMonths(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified), zone);
             issue = issue with { ReviewMonth = reviewMonth.ToString("yyyy-MM"),
                 MonthlyReview = active.OrderBy(a => a.RoleId ?? a.Descriptor.Id, StringComparer.Ordinal)
-                    .ThenBy(a => a.PersonaId, StringComparer.Ordinal)
-                    .Select(a => new IssueMonthlyReview(a.PersonaId,
-                        entries.First(e => e.Id == a.PersonaId).Name, a.RoleId ?? a.Descriptor.Id,
-                        PersonaValueProjection.Build(workspaceId, a, active, sourceItems, receipts,
-                            recorded, cards, issue.PublishedAtUtc, monthStart, monthEnd, pricing))).ToArray() };
+                    .ThenBy(a => a.TeamMemberId, StringComparer.Ordinal)
+                    .Select(a => new IssueMonthlyReview(a.TeamMemberId,
+                        entries.First(e => e.Id == a.TeamMemberId).Name, a.RoleId ?? a.Descriptor.Id,
+                        TeamMemberValueProjection.Build(workspaceId, a, active, sourceItems, receipts,
+                            recorded, cards, issue.PublishedAtUtc, monthStart, monthEnd, pricing, activations.ProjectName(a)))).ToArray() };
         }
         // Other workspace articles stay cited at the revision current at publication, by that revision's author.
         var reported = reportArticles.Select(article => article.Slug).ToHashSet(StringComparer.Ordinal);
@@ -208,19 +219,19 @@ public sealed class WeeklyIssueService(
             if (revisions.LastOrDefault(revision => revision.At <= published) is not { } revision) continue;
             var author = revision.Author;
             cited.Add(new IssueArticle(head.Scope, head.Slug, revision.Revision, revision.Title, revision.Summary,
-                author.Persona ?? author.Principal, author.PersonaId, author.RoleId ?? "Unassigned role")
+                author.TeamMember ?? author.Principal, author.TeamMemberId, author.RoleId ?? "Unassigned role")
             {
                 Reference = head.Scope + "/" + head.Slug + "@" + revision.Revision,
                 RoleId = author.RoleId, PublishedAtUtc = revision.At,
             });
         }
         issue = issue with { CitedArticles = cited };
-        var presenter = active.FirstOrDefault(a => a.Descriptor.Kind == PersonaKinds.Presenter
-            && a.State == PersonaStates.Active);
+        var presenter = active.FirstOrDefault(a => a.Descriptor.Kind == TeamMemberKinds.Presenter
+            && a.State == TeamMemberStates.Active);
         var priorEditorTokens = store.List(workspaceId).Where(previous => previous.PeriodStart == issue.PeriodStart)
             .Sum(previous => previous.EditorTokens);
         if (issue.Lead is not null && presenter is not null &&
-            budget.Personas.TryGetValue(presenter.PersonaId, out var allowance) &&
+            budget.TeamMembers.TryGetValue(presenter.TeamMemberId, out var allowance) &&
             allowance.UsedTokens + priorEditorTokens < allowance.AllowanceTokens &&
             budget.UsedTokens + priorEditorTokens < budget.PoolTokens)
         {

@@ -707,8 +707,12 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
             .Where(endpoint => endpoint.RoutePattern.RawText?.StartsWith("/api/v1", StringComparison.Ordinal) == true)
             // Both protocol handshakes are POSTs that change no state; the
             // Studio attach only needs a readable, authenticated principal.
+            // The savings scenario and the decision-cost report are read-only
+            // ledger queries that carry their filter in the request body.
             .Where(endpoint => endpoint.RoutePattern.RawText is not "/api/v1/protocol/compatibility"
-                               and not "/api/v1/protocol/attach")
+                               and not "/api/v1/protocol/attach"
+                               and not "/api/v1/projects/{project}/model-calls/what-if"
+                               and not "/api/v1/model-calls/decision-cost")
             .Where(endpoint => endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods
                 .Any(method => !HttpMethods.IsGet(method)) == true)
             .Where(endpoint => endpoint.Metadata.GetOrderedMetadata<TaskServerScopeMetadata>()
@@ -854,8 +858,15 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
         return client;
     }
 
+    // A constrained parameter needs a matching value, or the route never matches and answers 404.
     private static string Materialize(string route)
-        => Regex.Replace(route, "\\{[^}]+\\}", "test-id");
+        => Regex.Replace(route, "\\{[^}]+\\}", parameter => parameter.Value switch
+        {
+            var value when value.EndsWith(":guid}", StringComparison.Ordinal) => Guid.Empty.ToString(),
+            var value when value.EndsWith(":int}", StringComparison.Ordinal)
+                || value.EndsWith(":long}", StringComparison.Ordinal) => "1",
+            _ => "test-id",
+        });
 
     private sealed class PrincipalFactory(
         string dataDirectory,

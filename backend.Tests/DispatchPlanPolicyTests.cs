@@ -6,7 +6,7 @@ namespace AgentStudio.Tests;
 // clock-independent: the pure policy receives an explicit now; fixture instants meet only each other.
 
 /// <summary>
-/// DS-3 (Dossier docs/dispatcher-personas): the five starter strategies of
+/// DS-3 (Dossier docs/dispatcher-team-members): the five starter strategies of
 /// <see cref="DispatchPlanPolicy"/> on small fixtures, and the hard
 /// constraints every strategy keeps: pins and urgent first within a priority
 /// class, dependsOn, exclusive runs, the slot count and the hold bounds.
@@ -263,7 +263,7 @@ public sealed class DispatchPlanPolicyTests
         Assert.Empty(plan.Holds);
         Assert.Empty(plan.DependenciesToAdd);
         Assert.Empty(plan.ExclusiveMarks);
-        Assert.Equal("queue-keeper", plan.Persona);
+        Assert.Equal("queue-keeper", plan.TeamMember);
     }
 
     [Fact]
@@ -459,7 +459,7 @@ public sealed class DispatchPlanPolicyTests
         var ledger = new DispatchLedgerSummary([], [],
             [new DispatchSourceHistory("playthrough", 18.8), new DispatchSourceHistory("review-findings", 1.3)]);
 
-        var plan = Plan(DispatchStrategies.LedgerLearned, Facts(cards, freeSlots: 0, ledger: ledger, persona: "historian-1"));
+        var plan = Plan(DispatchStrategies.LedgerLearned, Facts(cards, freeSlots: 0, ledger: ledger, teamMember: "historian-1"));
         Assert.Equal(new DispatchDependencyEdge("AGT-3", "AGT-2", "dispatch:historian-1", DispatchReasonCodes.ChainDenseSource),
             Assert.Single(plan.DependenciesToAdd));
     }
@@ -527,7 +527,7 @@ public sealed class DispatchPlanPolicyTests
         Assert.Equal(
             [("lane-entry-v1", "queue-keeper"), ("one-per-area-v1", "area-warden"), ("file-overlap-v1", "surveyor"),
              ("ledger-learned-v1", "historian"), ("package-then-chain-v1", "packer")],
-            DispatchStrategies.Catalogue.Select(definition => (definition.Id, definition.Persona)));
+            DispatchStrategies.Catalogue.Select(definition => (definition.Id, definition.TeamMember)));
         foreach (var definition in DispatchStrategies.Catalogue)
         {
             var strategy = DispatchStrategies.Starter(definition.Id);
@@ -613,7 +613,7 @@ public sealed class DispatchPlanPolicyTests
     private static DispatchFacts Facts(IReadOnlyList<DispatchReadyCard> ready, int freeSlots,
         DispatchInFlightCard[]? inFlight = null, DispatchLedgerSummary? ledger = null,
         DispatchOverlapWindow window = DispatchOverlapWindow.InFlight, DispatchHold[]? activeHolds = null,
-        string[]? activeMarks = null, string[]? decisionRequested = null, string? persona = null)
+        string[]? activeMarks = null, string[]? decisionRequested = null, string? teamMember = null)
         => new("agent-studio", Now, ready, inFlight ?? [], freeSlots, ledger ?? DispatchLedgerSummary.Empty, [Hub],
-            window, activeHolds, activeMarks, decisionRequested, persona);
+            window, activeHolds, activeMarks, decisionRequested, teamMember);
 }

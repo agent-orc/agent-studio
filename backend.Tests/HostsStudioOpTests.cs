@@ -18,7 +18,7 @@ using Contract = AgentStudio.TaskServer.Contracts;
 using RClient = Runner::AgentRunner.TaskServerClient;
 using RDaemon = Runner::AgentRunner.RemoteRunnerDaemon;
 using ROptions = Runner::AgentRunner.RunnerOptions;
-using RTelemetry = Runner::AgentRunner.HostTelemetrySample;
+using RTelemetry = AgentStudio.TaskServer.Contracts.RunnerWire.HostTelemetrySample;
 
 namespace AgentStudio.Tests;
 
@@ -83,7 +83,7 @@ public sealed class HostsStudioOpTests(ITestOutputHelper output) : IDisposable
         try
         {
             await WaitAsync(() => logs.Count(line => line.Contains("claim-load-gate threshold=9.00 source=bootstrap", StringComparison.Ordinal)) > 0
-                && (factory.Services.GetRequiredService<AgentStudio.Runner.V1ReviewExecutorRegistry>().ListCapabilitySnapshots()
+                && (factory.Services.GetRequiredService<AgentStudio.Review.V1ReviewExecutorRegistry>().ListCapabilitySnapshots()
                     .Any(snapshot => snapshot.RunnerId == "kori-coding" && snapshot.Telemetry?.ClaimLoadGate is not null)),
                 logs, "kori-coding registered and advertised its gate");
 
@@ -113,7 +113,7 @@ public sealed class HostsStudioOpTests(ITestOutputHelper output) : IDisposable
                 output.WriteLine(line);
 
             // The closing transition re-advertises at once, so hosts shows the new gate.
-            await WaitAsync(() => factory.Services.GetRequiredService<AgentStudio.Runner.V1ReviewExecutorRegistry>()
+            await WaitAsync(() => factory.Services.GetRequiredService<AgentStudio.Review.V1ReviewExecutorRegistry>()
                     .ListCapabilitySnapshots().Single(snapshot => snapshot.RunnerId == "kori-coding")
                     .Telemetry?.ClaimLoadGate is { State: "closed", ThresholdSource: "central" },
                 logs, "the closed gate in the heartbeat");
@@ -121,6 +121,15 @@ public sealed class HostsStudioOpTests(ITestOutputHelper output) : IDisposable
             output.WriteLine("$ studio-op hosts");
             output.WriteLine(after.Stdout);
             Assert.Contains("4.51 per core, threshold 2.00 (central)", after.Stdout, StringComparison.Ordinal);
+
+            var status = await StudioOpAsync(node!, url, "host", "status", "kori-coding");
+            Assert.True(status.Exit == 0, status.Stdout + status.Stderr);
+            Assert.Contains("kori-coding (kori-coding): held", status.Stdout, StringComparison.Ordinal);
+            Assert.Contains("claim hold host-load-gate since", status.Stdout, StringComparison.Ordinal);
+
+            var capacity = await StudioOpAsync(node!, url, "capacity");
+            Assert.True(capacity.Exit == 0, capacity.Stdout + capacity.Stderr);
+            Assert.Contains("claim hold kori-coding host-load-gate since", capacity.Stdout, StringComparison.Ordinal);
         }
         finally
         {

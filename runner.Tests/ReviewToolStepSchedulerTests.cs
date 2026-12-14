@@ -170,7 +170,7 @@ public sealed class ReviewToolStepSchedulerTests
         var filter = ReviewRequiredTestPolicy.Filter(combined.Arguments);
         Assert.Equal(
             "((Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard|Category=ReviewBase))|" +
-            "(((Category!=MachineBound)&(FullyQualifiedName~PersonaEndpointsTests))&(Category!=Guard&FullyQualifiedName!~.Architecture.&Category!=ReviewBase))",
+            "(((Category!=MachineBound)&(FullyQualifiedName~TeamMemberEndpointsTests))&(Category!=Guard&FullyQualifiedName!~.Architecture.&Category!=ReviewBase))",
             filter);
         Assert.Equal(filter, combined.RequiredTests!.Filter);
         Assert.Contains("backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter", combined.Arguments[1]);

@@ -45,34 +45,9 @@ export { sanitizeProjectionLines, INTERNAL_EVENT_MARKER, isInternalEventLine } f
  * models stay exactly in sync with what the builder returns.
  */
 export type ConversationTurn = ReturnType<typeof buildConversationTurns>[number];
-export type ConversationTurnKind = ConversationTurn['kind'];
 export type ToolBurstSummary = NonNullable<ConversationTurn['toolSummary']>;
 
 export type ActivityLogFilters = Record<ActivityLogKind, boolean>;
-
-export const activityLogKinds: ActivityLogKind[] = ['read', 'search', 'command', 'edit', 'task', 'todo', 'error', 'message', 'orchestrator', 'supervisor', 'other'];
-
-export const defaultActivityLogFilters: ActivityLogFilters = {
-  read: true,
-  search: true,
-  command: true,
-  edit: true,
-  task: true,
-  todo: true,
-  error: true,
-  message: true,
-  orchestrator: true,
-  supervisor: true,
-  other: true
-};
-
-export function filterActivityGroups(groups: ActivityLogGroup[], filters: ActivityLogFilters): ActivityLogGroup[] {
-  return groups.filter((group) => filters[group.kind]);
-}
-
-export function flattenActivityLines(groups: ActivityLogGroup[]): CliOutputLine[] {
-  return groups.flatMap((group) => group.lines);
-}
 
 export type ChatRole = 'agent' | 'tool' | 'system' | 'user' | 'orchestrator' | 'supervisor';
 

@@ -1,4 +1,4 @@
-using AgentStudio.Proposals;
+using AgentStudio.Design;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;

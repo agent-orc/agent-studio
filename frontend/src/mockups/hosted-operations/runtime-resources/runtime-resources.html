@@ -1,0 +1,57 @@
+@if (review.route().record === 'search-02' ? review.hotReplica() : undefined; as replica) {
+  <section class="deck-panel">
+    <div class="section-head">
+      <div><a [href]="review.href('resources')">Runtime resources</a><h2>search-02</h2><p>Search replica · runtime-b · Web Platform</p></div>
+      <a class="button primary" [href]="review.href('release', '2.7.4', 'delivery')">Release 2.7.4 marker <span aria-hidden="true">↗</span></a>
+    </div>
+    <p>{{ replica.used }} / {{ replica.available }} CPU cores ({{ replica.used / replica.available * 100 | number:'1.0-0' }}%) · {{ replica.traffic }}% of ingress traffic · {{ replica.used / review.cpu() * 100 | number:'1.1-1' }}% of CPU · {{ replica.memory }} / {{ replica.memoryLimit }} GiB memory · {{ replica.storage }} GiB storage.</p>
+    <p class="muted">Example runtime collector and request attribution · 13:50–13:55 UTC · refreshed 14:00 UTC.</p>
+    <p><a [href]="review.href('incidents', 'search-latency')">Inspect search incident and trace tr-274-19</a></p>
+  </section>
+}
+<section>
+  <div class="section-head">
+    <div><h2>Runtime resources</h2><p class="muted">{{ review.replicas().length ? 'Example runtime collector and request attribution · 13:50–13:55 UTC · refreshed 14:00 UTC' : 'No runtime collector source connected' }}</p></div>
+  </div>
+  @if (review.replicas().length) {
+    <div class="deck-panel">
+      <h3>{{ review.cpu() | number:'1.2-2' }} / {{ review.available() }} CPU cores used</h3>
+      <p class="muted">Traffic share attributes incoming requests to the handling service. CPU share includes background and unattributed load.</p>
+      <div class="resource-table" role="table" aria-label="Service and replica allocation">
+        <div class="resource-row row-head" role="row"><span role="columnheader">Service / replica</span><span role="columnheader">CPU cores</span><span role="columnheader">Traffic / CPU share</span><span role="columnheader">Memory (GiB)</span><span role="columnheader">Storage (GiB)</span></div>
+        @for (service of review.services(); track service.id) {
+          <div class="resource-row service" role="row">
+            <strong role="rowheader">{{ service.id }}</strong>
+            <span role="cell">{{ service.used | number:'1.2-2' }} / {{ service.available }}</span>
+            <span role="cell">{{ service.traffic }}% / {{ service.used / review.cpu() * 100 | number:'1.1-1' }}%</span>
+            <span role="cell"></span><span role="cell"></span>
+          </div>
+          @for (row of service.rows; track row.id) {
+            <div class="resource-row" role="row">
+              <span role="rowheader">
+                @if (row.id === 'search-02') { <a [href]="review.href('resources', row.id)">{{ row.id }}</a> }
+                @else { {{ row.id }} }
+                <small>{{ row.host }}</small>
+              </span>
+              <span role="cell">{{ row.used | number:'1.2-2' }} / {{ row.available }} <meter min="0" [max]="row.available" [value]="row.used" [attr.aria-label]="row.id + ' cores used'"></meter></span>
+              <span role="cell">{{ row.traffic }}% / {{ row.used / review.cpu() * 100 | number:'1.1-1' }}%</span>
+              <span role="cell">{{ row.memory }} / {{ row.memoryLimit }}</span>
+              <span role="cell">{{ row.storage === null ? 'No source' : row.storage }}</span>
+            </div>
+          }
+        }
+      </div>
+    </div>
+    <section class="deck-panel">
+      <h3>Host distribution</h3>
+      <p class="muted">Application allocations on each runtime host.</p>
+      <dl class="facts">
+        @for (host of review.hosts(); track host.id) {
+          <div><dt>{{ host.id }}</dt><dd>{{ host.used | number:'1.2-2' }} / {{ host.available }} allocated cores · {{ host.rows.length }} rows</dd></div>
+        }
+      </dl>
+    </section>
+  } @else {
+    <p class="deck-panel empty">CPU, memory and storage measurements are unavailable.</p>
+  }
+</section>

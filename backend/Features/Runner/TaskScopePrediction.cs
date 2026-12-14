@@ -19,8 +19,24 @@ public static class TaskScopePrediction
         new(@"\b((?:backend(?:\.Tests)?|frontend|src|docs|tools|runner(?:\.Tests)?|task-server(?:\.Tests)?|orchestrator-engine(?:\.Tests)?|orchestration-decisions|contracts|scripts|results)/[A-Za-z0-9_./-]+)",
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
-    /// <summary>Predict from the card's title and its <c>prompt.md</c>, read best-effort.</summary>
+    /// <summary>
+    /// Predict from the card's title and its <c>prompt.md</c>, read best-effort.
+    /// The operator's exclusive mark (AGT-5029) makes the result exclusive.
+    /// </summary>
     public static TaskParallelism Predict(TaskInfo info)
+        => HonourExclusiveMark(info, PredictScope(info));
+
+    /// <summary>
+    /// AGT-5029: the card's operator exclusive mark makes
+    /// <paramref name="parallelism"/> exclusive. Another source (a dispatcher
+    /// plan mark) stays exclusive without one. A read-only card writes no
+    /// files and is never exclusive.
+    /// </summary>
+    public static TaskParallelism HonourExclusiveMark(TaskInfo card, TaskParallelism parallelism)
+        => card.Exclusive is null || parallelism.Exclusive || parallelism.ReadOnly
+            ? parallelism : parallelism with { Exclusive = true };
+
+    private static TaskParallelism PredictScope(TaskInfo info)
     {
         if (TaskModes.IsReportOnly(info.Mode)) return TaskParallelism.ReadOnlyTask;
         var text = info.Title ?? string.Empty;

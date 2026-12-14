@@ -75,6 +75,7 @@ public sealed class RemoteReviewDaemon
             shutdown,
             idleWatchdog.AbortToken);
         shutdown = daemonStop.Token;
+        using var claimAcknowledgement = new DaemonClaimAcknowledgement(shutdown, _log);
         CodexReviewSandboxProbe? codexReviewSandbox = null;
         string? probedCheckoutReadToken = null;
         long lastCheckoutReadProbe = 0;
@@ -335,7 +336,8 @@ public sealed class RemoteReviewDaemon
                 // its credential answered a real ls-remote. The probe bounds
                 // each proof by its own timeout, outside the request deadline.
                 await ReviewRepositoryReadProbe.Shared.RefreshDueAsync(
-                    _options.ReviewGitCredentialsFile, _log, operation.Token, _options.StateDir);
+                    _options.ReviewGitCredentialsFile, _log, operation.Token, _options.StateDir,
+                    _options.EnrolledRepositoryIdentity);
                 // The App can gain a repository while this daemon runs. Claim
                 // admission reads the keys named at registration.
                 var repositoryKeys = RunnerCapabilityProbe.ReviewRepositoryReadCapabilities(_options);
@@ -479,7 +481,7 @@ public sealed class RemoteReviewDaemon
 
             var capabilityGeneration = DateTime.UtcNow.Ticks;
             await AdvertiseCapabilitiesWithControlAsync(capabilityGeneration, shutdown);
-            if (!string.IsNullOrWhiteSpace(_options.AuthToken))
+            if (_options.HasServiceCredential)
                 quotaPoll = new HostQuotaPoller(_client, _options, _log).PollAsync(auxiliaryStop.Token);
             modelProbes.Start();
 
@@ -728,15 +730,13 @@ public sealed class RemoteReviewDaemon
                         // observation. Persisted continuations above do not pass
                         // through this gate and never lose completed test time.
                         shutdown.ThrowIfCancellationRequested();
-                        var claim = await _client.ClaimReviewAsync(
+                        var claim = await claimAcknowledgement.WaitAsync("review claim", ct => _client.ClaimReviewAsync(
                             new ReviewClaimRequest(
                                 _options.RunnerId,
                                 _client.RunnerInstanceId,
                                 _options.TtlSeconds,
                                 AvailableSlots: 1),
-                            // A claim is an atomic authority mutation. Once sent,
-                            // shutdown must not hide a successfully minted fence.
-                            CancellationToken.None);
+                            ct));
                         observedServer = true;
                         if (emptyClaimWarning.Next(claim, DateTime.UtcNow) is { } warning)
                             _log(warning);

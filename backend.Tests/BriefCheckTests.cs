@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Text.Json;
 using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
@@ -16,14 +17,16 @@ namespace AgentStudio.Tests;
 /// an unchanged brief makes no second call, and "run anyway" and "skip" are
 /// recorded.
 /// </summary>
-public sealed class BriefCheckTests : IDisposable
+public sealed partial class BriefCheckTests : IDisposable
 {
     private const string ProjectName = "brief-check";
     private const string PassReply = """{"verdict":"pass","findings":[]}""";
     private const string FindingsReply = """
         {"verdict":"findings","findings":[
           {"item":"3","quote":"Follow the concept.","proposal":"Write the concept's requirements into the brief."},
-          {"item":"4","quote":"A follow-up card handles the rest.","proposal":"Name the follow-up card by key."}]}
+          {"item":"4","quote":"A follow-up card handles the rest.","proposal":"Name the follow-up card by key."}],
+          "citations":[{"ref":"card","weight":"decisive","quote":"Follow the concept."},
+            {"ref":"missing","weight":"cited","quote":"Reference was absent."}]}
         """;
     private const string Brief = "## Goal\n\nAdd the export button.\n\n## Why\n\nOperators asked.\n\n## Do\n\n1. Add the button.\n\n## Not in this card\n\nNothing.\n\n## Acceptance\n\n- A test clicks the button.";
 
@@ -207,6 +210,24 @@ public sealed class BriefCheckTests : IDisposable
             (move.Details![LaneChangeCauses.DetailKey], move.Details[LaneChangeCauses.DetailQualifierKey]));
     }
 
+    [Fact]
+    public async Task An_edited_card_promoted_by_a_service_account_records_why_it_was_not_rechecked()
+    {
+        var h = Build(FindingsReply);
+        var id = h.CreateInPreparation();
+        h.Move(id, TaskStates.Ready);
+        await h.TickAsync();
+        Assert.True(h.Mutations.UpdateJobFile(id, "prompt.md", Brief + "\n- Export as CSV.", WatchPath));
+
+        h.Move(id, TaskStates.Ready, TimelineActors.ServiceAccount("automation"));
+        await h.TickAsync();
+
+        Assert.Equal((TaskStates.Preparation, 1), (h.Card(id).State, h.Model.Calls));
+        var promotion = h.Timeline(id).Last(item => item.Kind == TimelineEventKinds.LaneChanged
+            && item.Details?["to"] == TaskStates.Ready);
+        Assert.Equal(BriefCheckEntry.IneligibleActorDetail, promotion.Details![LaneChangeCauses.DetailQualifierKey]);
+    }
+
     [Theory]
     [InlineData("error", BriefCheckUnavailableReasons.ModelError)]
     [InlineData("garbage", BriefCheckUnavailableReasons.UnparseableVerdict)]
@@ -278,6 +299,18 @@ public sealed class BriefCheckTests : IDisposable
         h.Move(id, TaskStates.Ready);
         await h.TickAsync();
 
+        var heldCard = h.Card(id);
+        var hold = Assert.Single(h.Records.List("card", heldCard.Key ?? heldCard.Id));
+        Assert.Equal(heldCard.BriefCheck!.DecisionId, hold.Id);
+        Assert.Equal("open", hold.Status);
+        Assert.Equal("model-requested", hold.Timeline[0].Kind);
+        Assert.Equal(hold.Id, h.Model.DecisionId);
+        var check = Assert.Single(hold.Deciders);
+        Assert.Equal("findings", check.Verdict);
+        Assert.Equal(heldCard.BriefCheck.Hash, Assert.Single(check.ReadSources!, source => source.Ref == "card").Revision);
+        Assert.Equal("decisive", Assert.Single(check.Citations!, citation => !citation.MissingFromReadList).Weight);
+        Assert.Equal("missing", Assert.Single(check.Citations!, citation => citation.MissingFromReadList).Ref);
+
         var result = h.Service.RunAnyway(h.Card(id), "human:owner", "The concept is attached as a file.");
 
         Assert.True(result.Ok, result.Error);
@@ -286,6 +319,10 @@ public sealed class BriefCheckTests : IDisposable
         Assert.Equal(BriefCheckStatuses.Released, card.BriefCheck!.Status);
         Assert.Equal(("human:owner", "The concept is attached as a file."), (card.BriefCheck.Actor, card.BriefCheck.ActorReason));
         Assert.Equal(2, card.BriefCheck.Findings.Count);
+        var decision = Assert.Single(h.Records.List("card", card.Key ?? card.Id));
+        Assert.Equal((hold.Id, hold.Id, "decided", 3),
+            (decision.Id, card.BriefCheck.DecisionId, decision.Status, decision.Timeline.Count));
+        Assert.Equal(["engine", "owner"], decision.Deciders.Select(decider => decider.Kind));
         Assert.False(BriefCheckGate.Holds(card));
         var released = Assert.Single(h.Timeline(id), item => item.Kind == TimelineEventKinds.BriefCheckReleased);
         Assert.Equal(("human:owner", "The concept is attached as a file."), (released.Actor, released.Details!["reason"]));
@@ -293,6 +330,36 @@ public sealed class BriefCheckTests : IDisposable
         Assert.Equal(1, h.Model.Calls);
 
         Assert.False(h.Service.RunAnyway(h.Card(id), "human:owner", null).Ok);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Skip_or_a_passing_revision_closes_the_same_hold(bool skip)
+    {
+        var h = Build(FindingsReply);
+        var id = h.CreateInPreparation();
+        h.Move(id, TaskStates.Ready);
+        await h.TickAsync();
+        var held = h.Card(id);
+        var decisionId = Assert.IsType<string>(held.BriefCheck!.DecisionId);
+
+        if (skip)
+            Assert.True(h.Service.Skip(held, "human:owner", "Exempt this card.").Ok);
+        else
+        {
+            h.Model.Reply = PassReply;
+            Assert.True(h.Mutations.UpdateJobFile(id, "prompt.md", Brief + "\n- Name the follow-up card.", WatchPath));
+            Assert.Equal(MoveJobStatus.Success, h.Move(id, TaskStates.Ready, TimelineActors.Human("owner")).Status);
+            Assert.Equal(BriefCheckStatuses.Pending, h.Card(id).BriefCheck!.Status);
+            await h.TickAsync();
+        }
+
+        var card = h.Card(id);
+        Assert.Equal(decisionId, card.BriefCheck!.DecisionId);
+        var decision = Assert.Single(h.Records.List("card", card.Key ?? card.Id));
+        Assert.Equal((decisionId, "decided", 3), (decision.Id, decision.Status, decision.Timeline.Count));
+        Assert.Equal(skip ? "skipped" : "pass", decision.Choice);
     }
 
     [Fact]
@@ -425,6 +492,13 @@ public sealed class BriefCheckTests : IDisposable
         Assert.Equal(TaskStates.Ready, h.Card(id).State);
         await effect.ApplyAsync(Application(id, payload, decision), CancellationToken.None);
         Assert.Equal(TaskStates.Preparation, h.Card(id).State);
+
+        Assert.True(h.Mutations.UpdateJobFile(id, "prompt.md", Brief + "\n- Export as CSV.", WatchPath));
+        Assert.Equal(MoveJobStatus.Success, h.Move(id, TaskStates.Ready, TimelineActors.Human("owner")).Status);
+        BriefCheckService.ReturnToPreparation(h.States, h.Card(id) with { BriefCheck = record }, facts,
+            NullLogger<BriefCheckService>.Instance);
+        var edited = h.Card(id);
+        Assert.Equal((TaskStates.Ready, BriefCheckStatuses.Pending), (edited.State, edited.BriefCheck!.Status));
     }
 
     [Fact]
@@ -539,14 +613,15 @@ public sealed class BriefCheckTests : IDisposable
             new RuntimePromptService(config, NullLogger<RuntimePromptService>.Instance), settings,
             NullLogger<BriefCheckRunner>.Instance) { Timeout = timeout ?? BriefCheckGate.CallTimeout };
         var feed = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, config);
+        var records = new StudioDecisionStore(config, new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance));
         var service = new BriefCheckService(scanner, states, entry, runner, AiOperatorDecisionGateway.ForTestHost(config),
-            NullLogger<BriefCheckService>.Instance, timeline, feed);
-        return new Harness(this, scanner, states, mutations, settings, entry, runner, service, model, timeline, feed);
+            NullLogger<BriefCheckService>.Instance, records, timeline, feed);
+        return new Harness(this, scanner, states, mutations, settings, entry, runner, service, model, timeline, feed, records);
     }
 
     private sealed record Harness(BriefCheckTests Test, TaskScannerService Scanner, TaskStateMachine States,
         TaskMutationService Mutations, ProjectSettingsService Settings, BriefCheckEntry Entry, BriefCheckRunner Runner,
-        BriefCheckService Service, FakeModel Model, TimelineLog Log, OrchestratorLog Feed)
+        BriefCheckService Service, FakeModel Model, TimelineLog Log, OrchestratorLog Feed, StudioDecisionStore Records)
     {
         private int _cards;
 
@@ -594,14 +669,17 @@ public sealed class BriefCheckTests : IDisposable
     private sealed class FakeModel(string cli, string reply) : ICliOneShot
     {
         public string CliType => cli;
+        public string Reply { get; set; } = reply;
         public int Calls;
         public CliOneShotRequest? Last;
+        public string? DecisionId;
 
         public async Task<CliOneShotResult> RunAsync(CliOneShotRequest request, CancellationToken ct = default)
         {
             Interlocked.Increment(ref Calls);
             Last = request;
-            switch (reply)
+            DecisionId = ModelInvocationPublisher.Current?.DecisionId;
+            switch (Reply)
             {
                 case "timeout":
                     await Task.Delay(Timeout.Infinite, ct);
@@ -610,7 +688,7 @@ public sealed class BriefCheckTests : IDisposable
                     return new CliOneShotResult(false, 1, "", "provider error", TimeSpan.Zero, "", null, null, new(null, null),
                         "provider error");
             }
-            return new CliOneShotResult(true, 0, reply, "", TimeSpan.Zero, reply,
+            return new CliOneShotResult(true, 0, Reply, "", TimeSpan.Zero, Reply,
                 new OrchestratorTokenUsage { Model = request.Model, InputTokens = 25, OutputTokens = 7 }, null,
                 new(null, null), null);
         }

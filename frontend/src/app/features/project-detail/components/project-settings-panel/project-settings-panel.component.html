@@ -19,6 +19,7 @@
   </section>
   <app-quality-studio-connection-settings />
   <app-incident-webhook-settings [projectName]="projectName()" />
+  <app-workload-trust-settings [projectName]="projectName()" />
   <app-batch-settings [project]="projectName()" />
   @if (workspaceId() && projectId()) {
     @defer { <app-workspace-quota [workspaceId]="workspaceId()!" [projectId]="projectId()" /> }

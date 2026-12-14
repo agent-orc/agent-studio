@@ -169,66 +169,161 @@ public sealed class CodexOutputRenderer : ICliOutputRenderer
 
     private static IEnumerable<CliOutputLine> RenderItem(CliOutputLine raw, JsonElement root)
     {
-        if (!root.TryGetProperty("item", out var item) || item.ValueKind != JsonValueKind.Object)
+        var item = ReadItem(root)!;
+        switch (item.Kind)
         {
-            yield return raw with { Text = "● item" };
-            yield break;
-        }
-
-        var itemType = item.TryGetProperty("type", out var ity) ? ity.GetString() : null;
-        switch (itemType)
-        {
-            case "agent_message":
-            {
-                var text = item.TryGetProperty("text", out var tx) ? tx.GetString() ?? "" : "";
+            case CodexItemKinds.AgentMessage:
                 // Multi-line model text: split so the parser groups it as
                 // continuation lines on the same MESSAGES group (mirrors Claude).
-                foreach (var line in CliMarkerFormat.SplitLines(text))
+                foreach (var line in CliMarkerFormat.SplitLines(item.Text ?? ""))
                     yield return raw with { Text = line };
                 yield break;
-            }
-            case "reasoning":
+            case CodexItemKinds.Reasoning:
                 // Skip Codex reasoning blocks in the visible buffer - the
                 // marker-line twin of Claude's suppressed "thinking" parts.
                 yield break;
-            case "command_execution":
-            case "command_call":
-            case "local_shell_call":
-            {
-                var cmd = ItemString(item, "command");
-                var isError = item.TryGetProperty("exit_code", out var ec)
-                           && ec.ValueKind == JsonValueKind.Number
-                           && ec.TryGetInt64(out var code) && code != 0;
-                yield return raw with
-                {
-                    Text = $"● Run {CliMarkerFormat.TrimSingleLine(cmd)}".TrimEnd(),
-                    Stream = isError ? "stderr" : raw.Stream
-                };
-                yield break;
-            }
-            case "file_change":
-            {
-                yield return raw with { Text = $"● Edit {FileChangePath(item)}".TrimEnd() };
-                yield break;
-            }
-            case "web_search":
-            {
-                yield return raw with { Text = $"● Search web {ItemString(item, "query")}".TrimEnd() };
-                yield break;
-            }
-            case "update_plan":
-            case "todo":
+            case CodexItemKinds.Plan when item.ItemType is "update_plan" or "todo":
                 // The typed PlanUpdated event owns the readable checklist.
                 // Suppress the legacy marker so repeated snapshots do not add
                 // one Activity row per update. Raw bytes remain in RunLogStore.
                 yield break;
-            case null:
-                yield return raw with { Text = "● item" };
+            case CodexItemKinds.Command or CodexItemKinds.Read or CodexItemKinds.Search
+                or CodexItemKinds.FileChange or CodexItemKinds.WebSearch:
+                yield return raw with
+                {
+                    Text = $"● {item.Label}".TrimEnd(),
+                    Stream = item.Failed ? "stderr" : raw.Stream
+                };
                 yield break;
             default:
-                yield return raw with { Text = $"● {itemType}" };
+                yield return raw with { Text = $"● {item.ItemType ?? "item"}" };
                 yield break;
         }
+    }
+
+    /// <summary>
+    /// The one Codex item mapping. Activity-log markers (<see cref="Render"/>)
+    /// and the streamed chat step events both read it, so a Codex frame gets
+    /// the same kind and label wherever it is shown. Returns null for frames
+    /// that are not <c>item.started</c>, <c>item.updated</c> or
+    /// <c>item.completed</c>.
+    /// </summary>
+    public static CodexItem? ReadItem(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object) return null;
+        var phase = (root.TryGetProperty("type", out var t) ? t.GetString() : null) switch
+        {
+            "item.started" => "started",
+            "item.updated" => "updated",
+            "item.completed" => "completed",
+            _ => null,
+        };
+        if (phase is null) return null;
+        if (!root.TryGetProperty("item", out var item) || item.ValueKind != JsonValueKind.Object)
+            return new CodexItem(phase, null, null, CodexItemKinds.Other, "item", "item", null, false);
+
+        var id = item.TryGetProperty("id", out var idElement) && idElement.ValueKind == JsonValueKind.String
+            ? idElement.GetString()
+            : null;
+        var itemType = item.TryGetProperty("type", out var ity) ? ity.GetString() : null;
+        switch (itemType)
+        {
+            case "agent_message":
+                return new CodexItem(phase, id, itemType, CodexItemKinds.AgentMessage, "Answer", "Answer",
+                    ItemString(item, "text"), false);
+            case "reasoning":
+                return new CodexItem(phase, id, itemType, CodexItemKinds.Reasoning, "Reasoning", "Reasoning",
+                    ItemString(item, "text"), false);
+            case "command_execution":
+            case "command_call":
+            case "local_shell_call":
+            {
+                var command = ItemString(item, "command");
+                var failed = item.TryGetProperty("exit_code", out var ec)
+                             && ec.ValueKind == JsonValueKind.Number
+                             && ec.TryGetInt64(out var code) && code != 0;
+                var label = $"Run {CliMarkerFormat.TrimSingleLine(command)}".TrimEnd();
+                var (kind, stepLabel) = CommandStep(command);
+                return new CodexItem(phase, id, itemType, kind, label, stepLabel, null, failed);
+            }
+            case "file_change":
+            {
+                var label = $"Edit {FileChangePath(item)}".TrimEnd();
+                return new CodexItem(phase, id, itemType, CodexItemKinds.FileChange, label, label, null, false);
+            }
+            case "web_search":
+            {
+                var label = $"Search web {ItemString(item, "query")}".TrimEnd();
+                return new CodexItem(phase, id, itemType, CodexItemKinds.WebSearch, label, label, null, false);
+            }
+            case "mcp_tool_call":
+            {
+                var tool = string.Join('.', new[] { ItemString(item, "server"), ItemString(item, "tool") }
+                    .Where(part => part.Length > 0));
+                var failed = item.TryGetProperty("error", out var error)
+                             && error.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined);
+                return new CodexItem(phase, id, itemType, CodexItemKinds.ToolCall, itemType,
+                    $"Tool {tool}".TrimEnd(), null, failed);
+            }
+            case "update_plan":
+            case "todo":
+            case "todo_list":
+                return new CodexItem(phase, id, itemType, CodexItemKinds.Plan, itemType, "Plan update", null, false);
+            case "error":
+                return new CodexItem(phase, id, itemType, CodexItemKinds.Error, itemType,
+                    $"Error {CliMarkerFormat.TrimSingleLine(ItemString(item, "message"), StepLabelLength)}".TrimEnd(),
+                    null, true);
+            case null:
+                return new CodexItem(phase, id, null, CodexItemKinds.Other, "item", "item", null, false);
+            default:
+                return new CodexItem(phase, id, itemType, CodexItemKinds.Other, itemType, itemType, null, false);
+        }
+    }
+
+    private const int StepLabelLength = 120;
+    private static readonly string[] ShellWrappers = ["bash", "sh", "zsh"];
+    private static readonly HashSet<string> ReadCommands = new(StringComparer.Ordinal)
+        { "cat", "sed", "head", "tail", "nl", "less", "more", "bat", "Get-Content" };
+    private static readonly HashSet<string> SearchCommands = new(StringComparer.Ordinal)
+        { "rg", "grep", "find", "fd", "ls", "tree", "Select-String", "Get-ChildItem" };
+
+    /// <summary>
+    /// Codex reports file reads and searches as shell commands. Classify the
+    /// unwrapped command by its program so a chat step can say "Read" or
+    /// "Search" instead of repeating the shell wrapper.
+    /// </summary>
+    private static (string Kind, string Label) CommandStep(string command)
+    {
+        var inner = UnwrapShell(command);
+        var words = inner.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var program = words.Length == 0 ? "" : Path.GetFileName(words[0]);
+        if (ReadCommands.Contains(program))
+        {
+            var target = words.Skip(1).LastOrDefault(word => !word.StartsWith('-'))?.Trim('\'', '"');
+            if (!string.IsNullOrEmpty(target))
+                return (CodexItemKinds.Read, $"Read {CliMarkerFormat.TrimSingleLine(target, StepLabelLength)}");
+        }
+        if (SearchCommands.Contains(program))
+            return (CodexItemKinds.Search, $"Search {CliMarkerFormat.TrimSingleLine(inner, StepLabelLength)}");
+        return (CodexItemKinds.Command, $"Run {CliMarkerFormat.TrimSingleLine(inner, StepLabelLength)}".TrimEnd());
+    }
+
+    private static string UnwrapShell(string command)
+    {
+        var text = command.Trim();
+        foreach (var shell in ShellWrappers)
+        {
+            foreach (var prefix in new[] { $"/bin/{shell} -lc ", $"/bin/{shell} -c ", $"/usr/bin/{shell} -lc ",
+                         $"/usr/bin/{shell} -c ", $"{shell} -lc ", $"{shell} -c " })
+            {
+                if (!text.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                var inner = text[prefix.Length..].Trim();
+                if (inner.Length >= 2 && (inner[0] == '"' || inner[0] == '\'') && inner[^1] == inner[0])
+                    inner = inner[1..^1];
+                return inner;
+            }
+        }
+        return text;
     }
 
     private static bool IsTodoList(JsonElement root)
@@ -292,3 +387,35 @@ public sealed class CodexOutputRenderer : ICliOutputRenderer
         return null;
     }
 }
+
+/// <summary>Kinds of a Codex item, shared by activity markers and chat step events.</summary>
+public static class CodexItemKinds
+{
+    public const string Command = "command";
+    public const string Read = "read";
+    public const string Search = "search";
+    public const string FileChange = "file_change";
+    public const string WebSearch = "web_search";
+    public const string ToolCall = "tool_call";
+    public const string Reasoning = "reasoning";
+    public const string AgentMessage = "agent_message";
+    public const string Plan = "plan";
+    public const string Error = "error";
+    public const string Other = "other";
+}
+
+/// <summary>
+/// One Codex <c>item.*</c> frame in typed form. <see cref="Label"/> is the
+/// activity marker text without the bullet; <see cref="StepLabel"/> is the
+/// short label a chat step shows. <see cref="Text"/> carries agent message
+/// and reasoning summary text.
+/// </summary>
+public sealed record CodexItem(
+    string Phase,
+    string? Id,
+    string? ItemType,
+    string Kind,
+    string Label,
+    string StepLabel,
+    string? Text,
+    bool Failed);

@@ -1,0 +1,15 @@
+<section [attr.aria-label]="title()">
+  <h2>{{ title() }}</h2>
+  @if (failed()) {
+    <p role="alert">Team changes could not be loaded.</p>
+  } @else {
+    @for (entry of entries(); track entry.id) {
+      <article>
+        <app-status-indicator [tone]="entry.kind === 'team-change' ? 'neutral' : 'info'"
+          [label]="entry.kind === 'team-change' ? 'Team change' : 'Hiring approval'" />
+        @if (entry.pinned) { <span> · {{ entry.kind === 'team-change' ? 'Pinned' : 'Owner decision needed' }}</span> }
+        <h3><a [href]="'#/decisions/' + entry.id">{{ entry.question }}</a></h3>
+      </article>
+    } @empty { <p role="status">No team changes recorded.</p> }
+  }
+</section>

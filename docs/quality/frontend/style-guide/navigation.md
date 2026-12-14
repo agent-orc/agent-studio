@@ -8,9 +8,9 @@ destinations, and active state is a filled row against the sidebar surface.
 
 | Need | Use | Notes |
 |---|---|---|
-| Sidebar group heading | [`<app-section-header>`](../../../../frontend/src/app/components/section-header/section-header.component.ts) | Static or collapsible uppercase group header, optional count, optional divider. |
-| Sidebar destination row | [`<app-tree-row>`](../../../../frontend/src/app/components/tree-row/tree-row.component.ts) | Icon or glyph, label, optional chevron, active state, meta, count, and projected trailing content. |
-| Flat non-tree row | [`<app-row>`](../../../../frontend/src/app/components/row/row.component.ts) | Use for content lists, not left-rail navigation. |
+| Sidebar group heading | [`<app-section-header>`](../../../../frontend/projects/studio-ui/src/components/section-header/section-header.component.ts) | Static or collapsible uppercase group header, optional count, optional divider. |
+| Sidebar destination row | [`<app-tree-row>`](../../../../frontend/projects/studio-ui/src/components/tree-row/tree-row.component.ts) | Icon or glyph, label, optional chevron, active state, meta, count, and projected trailing content. |
+| Flat non-tree row | [`<app-row>`](../../../../frontend/projects/studio-ui/src/components/row/row.component.ts) | Use for content lists, not left-rail navigation. |
 
 ## Rail Recipe
 

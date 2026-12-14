@@ -7,6 +7,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { TaskCardComponent } from './task-card.component';
 import { TaskService } from '../../../../services/task.service';
 import type { ProjectRunnerStatus, TaskInfo } from '../../../../models/task.model';
+import { WORKSPACE_DIRECTORY_PROVIDER } from '../../../../services/workspace-directory.provider';
 
 /**
  * AGT-3587: every Ready card used to carry a "Next" control, so the board
@@ -19,6 +20,7 @@ describe('TaskCardComponent Ready queue marker (AGT-3587)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),

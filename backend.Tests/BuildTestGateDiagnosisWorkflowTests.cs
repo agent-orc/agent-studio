@@ -36,7 +36,7 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
                 Command = "dotnet test backend.Tests/OrchestratorApi.Tests.csproj",
                 ExitCode = 1,
                 TestReport = new GateTestReport(GateTestCounts.None,
-                    ["PersonaEndpointsTests.Activation_needs_a_step_up"]),
+                    ["TeamMemberEndpointsTests.Activation_needs_a_step_up"]),
             }],
         };
 

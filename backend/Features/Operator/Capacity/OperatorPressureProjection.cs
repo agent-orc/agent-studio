@@ -12,7 +12,8 @@ public sealed record CapacityReadyWork(string Class, string Source, int? Count, 
     double? OldestAgeSeconds);
 
 public sealed record CapacityDiskPressure(string Purpose, long FreeBytes, long TotalBytes, double FreePercent);
-public sealed record CapacityClaimHold(string Code, string Reason, DateTime ObservedAt, string Source);
+public sealed record CapacityClaimHold(string Code, string Reason, DateTime ObservedAt, string Source,
+    DateTime? Since = null);
 
 public sealed record CapacityHostPressure(string HostId, string ExecutorId, string Role, string Source,
     DateTime? HeartbeatAt, DateTime? ObservedAt, string TelemetryState, DateTime? SlotsObservedAt,
@@ -69,6 +70,8 @@ internal static class OperatorPressureProjection
         var diskLevel = disk is null || disk.Level == HostDiskPressureLevel.Healthy && disks!.Length != filesystems!.Count
             ? "unknown" : disk.Level.ToString().ToLowerInvariant();
         var loadGate = sample?.ClaimLoadGate;
+        if (reading?.ClaimHold is { } reportedHold && reportedHold.IsFresh(now))
+            claimHold = new(reportedHold.Code, reportedHold.Reason, reportedHold.ObservedAt, "runner-heartbeat", reportedHold.Since);
         if (claimHold is { Code: "host-disk-pressure" } recorded && string.IsNullOrWhiteSpace(recorded.Reason))
             claimHold = recorded with { Reason = disk?.Level == HostDiskPressureLevel.Critical ? disk.Reason : "Disk pressure held claims." };
         claimHold ??= disk?.Level == HostDiskPressureLevel.Critical && observed is { } diskAt

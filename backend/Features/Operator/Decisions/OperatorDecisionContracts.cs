@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using AgentStudio.Tasks;
 
 namespace AgentStudio.Operator;
@@ -147,6 +148,9 @@ public sealed record OperatorDecisionFact(
     IReadOnlyList<OperatorOwnerOption>? OwnerOptions = null)
 {
     public string? BatchId { get; init; }
+    internal string? DecisionId { get; init; }
+    internal string? DecisionSource { get; init; }
+    internal IReadOnlyList<StudioDecisionOption>? DecisionOptions { get; init; }
     internal bool RequiresPersonalApproval { get; init; }
     public AcceptanceCandidate? AcceptanceCandidate { get; init; }
 }
@@ -172,6 +176,7 @@ public sealed record OperatorDecisionEvent(
     DateTime ObservedAt)
 {
     public AcceptanceCandidate? AcceptanceCandidate { get; init; }
+    public string? DecisionId { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore]
     public long Sequence => long.TryParse(Cursor, System.Globalization.NumberStyles.None,

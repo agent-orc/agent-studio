@@ -4,13 +4,13 @@ import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import { HttpClient } from '@angular/common/http';
 import { OnboardProjectDialogComponent } from './onboard-project-dialog.component';
-import { WorkspaceManagerService } from '../../state/workspace-manager.service';
+import { WorkspaceManagerService } from '../../../../core/workspace/workspace-manager.service';
 import { TaskService } from '../../../../services/task.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { CliCatalogStore } from '../../../cli';
 import { RemoteHostsService, seedRemoteHosts, type RemoteHost } from '../../../remote-hosts';
 import type { CreateRegistryProjectRequest } from '../../../../models/task.model';
-import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { ServerCheckoutStore } from '../../../server-checkout';
 
 describe('OnboardProjectDialogComponent', () => {

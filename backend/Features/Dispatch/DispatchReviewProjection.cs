@@ -2,29 +2,8 @@ using AgentStudio.OrchestrationDecisions;
 
 namespace AgentStudio.Dispatch;
 
-public sealed record DispatchWeightRevision(string Id, string Author, DateTimeOffset At, string? Reason,
-    IReadOnlyDictionary<string, int> Weights, double Gate)
-{
-    public const string Setting = "dispatch.review.weights";
-    public static DispatchWeightRevision Default => new("w1", "platform", DateTimeOffset.UnixEpoch,
-        "DS-D7 B optimistic defaults", new Dictionary<string, int>
-        {
-            ["conflicts"] = 30, ["tokens"] = 25, ["rework"] = 10, ["forecast"] = 10,
-            ["parallelism"] = 10, ["lead"] = 5, ["ownCost"] = 5, ["explanation"] = 5,
-        }, 0.8);
-
-    public static void Validate(IReadOnlyDictionary<string, int>? weights, double gate)
-    {
-        if (weights is null || weights.Count != Default.Weights.Count
-            || Default.Weights.Keys.Any(key => !weights.ContainsKey(key))
-            || weights.Values.Any(value => value is < 0 or > 100) || weights.Values.Sum() != 100
-            || !double.IsFinite(gate) || gate is < 0.5 or > 1)
-            throw new ArgumentException("Use all eight non-negative weights adding to 100 and a gate from 0.5 to 1.");
-    }
-}
-
 /// <summary>Stored observations, independent of any weight revision. Null means no evidence.</summary>
-public sealed record DispatchReviewRaw(string Persona, string Strategy, string Mode, int IntegratedCards,
+public sealed record DispatchReviewRaw(string TeamMember, string Strategy, string Mode, int IntegratedCards,
     IReadOnlyList<string> Cards, IReadOnlyDictionary<string, double?> Criteria, double? FileF1,
     bool TokensEstimated, IReadOnlyList<string> Warnings)
 {
@@ -35,16 +14,16 @@ public sealed record DispatchReviewRaw(string Persona, string Strategy, string M
 public sealed record DispatchReviewWindow(string Project, DateTimeOffset From, DateTimeOffset To,
     IReadOnlyList<DispatchReviewRaw> Raw)
 {
-    public IReadOnlyList<DispatchReviewRaw> ObservedPersonas { get; init; } = [];
+    public IReadOnlyList<DispatchReviewRaw> ObservedTeamMembers { get; init; } = [];
 }
 public sealed record DispatchReviewRow(DispatchReviewRaw Raw, IReadOnlyDictionary<string, double?> Scores,
     double? PlainValue, double? Value, double? GateMultiplier, string Status);
 public sealed record DispatchReviewProjection(string Project, DateTimeOffset From, DateTimeOffset To,
-    DispatchWeightRevision Weights, IReadOnlyList<DispatchReviewRow> Personas,
+    DispatchWeightRevision Weights, IReadOnlyList<DispatchReviewRow> TeamMembers,
     IReadOnlyList<DispatchWeightRevision> WeightRevisions)
 {
     public DispatchLeaseV1? Lease { get; init; }
-    public IReadOnlyList<DispatchReviewRaw> ObservedPersonas { get; init; } = [];
+    public IReadOnlyList<DispatchReviewRaw> ObservedTeamMembers { get; init; } = [];
     public IReadOnlyList<DispatchReviewCompetition> Competition { get; init; } = [];
 }
 
@@ -66,7 +45,7 @@ public static class DispatchReviewScoring
             throw new ArgumentException("The comparison must include the Queue keeper baseline.");
         var cohort = window.Raw[0].Cards.Order(StringComparer.Ordinal).ToArray();
         if (window.Raw.Any(row => !row.Cards.Order(StringComparer.Ordinal).SequenceEqual(cohort)))
-            throw new ArgumentException("Compare personas on the same cards.");
+            throw new ArgumentException("Compare team members on the same cards.");
         var rows = window.Raw.Select(raw =>
         {
             var scores = new Dictionary<string, double?>();
@@ -84,7 +63,7 @@ public static class DispatchReviewScoring
                         ? 100 * (value - low) / (high - low) : 100 * (high - value) / (high - low);
                 }
             }
-            // A missing criterion is not a zero-cost observation. Exclude it for every persona
+            // A missing criterion is not a zero-cost observation. Exclude it for every team member
             // so each value in the comparison has the same denominator.
             var measured = revision.Weights.Keys.Where(key => window.Raw.All(row => row.Criteria.GetValueOrDefault(key).HasValue)).ToArray();
             var denominator = measured.Sum(key => revision.Weights[key]);
@@ -93,7 +72,7 @@ public static class DispatchReviewScoring
                 ? measured.Sum(key => scores[key]!.Value * revision.Weights[key]) / denominator : (double?)null;
             return new DispatchReviewRow(raw, scores, plain, plain * gate, gate,
                 raw.IntegratedCards < 40 ? "too few cards" : gate is null ? "missing parallelism evidence" : denominator == 0 ? "unmeasured" : "scored");
-        }).OrderByDescending(row => row.Value).ThenBy(row => row.Raw.Persona, StringComparer.Ordinal).ToArray();
-        return new(window.Project, window.From, window.To, revision, rows, revisions) { ObservedPersonas = window.ObservedPersonas };
+        }).OrderByDescending(row => row.Value).ThenBy(row => row.Raw.TeamMember, StringComparer.Ordinal).ToArray();
+        return new(window.Project, window.From, window.To, revision, rows, revisions) { ObservedTeamMembers = window.ObservedTeamMembers };
     }
 }

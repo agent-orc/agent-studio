@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { TaskService } from '../../../../services/task.service';
-import { TaskStatusCardComponent } from '../../../../components/task-status-card';
+import { TaskStatusCardComponent } from '../../../../components/task-status-card/task-status-card.component';
 import type { TaskInfo } from '../../../../models/task.model';
 
 /**

@@ -22,11 +22,11 @@ changes it only after an operator approves the exact proposal.
 
 | Concern | Owner |
 |---|---|
-| Product-default areas, facet lists, id grammar, stability rules | `backend/Features/Areas/AreaTaxonomy.cs` (pure) |
-| Glossary page format (render and parse) | `backend/Features/Areas/AreaGlossaryDocument.cs` (pure) |
-| Area / tag filter semantics | `backend/Features/Areas/TagFilter.cs` (pure) |
-| Per-project areas registry and the closed tag list | `backend/Features/Areas/AreaRegistryService.cs` |
-| Glossary page read and write | `backend/Features/Areas/AreaGlossaryService.cs` |
+| Product-default areas, facet lists, id grammar, stability rules | `backend/Features/Tags/AreaTaxonomy.cs` (pure) |
+| Glossary page format (render and parse) | `backend/Features/Tags/AreaGlossaryDocument.cs` (pure) |
+| Area / tag filter semantics | `backend/Features/Tags/TagFilter.cs` (pure) |
+| Per-project areas registry and the closed tag list | `backend/Features/Tags/AreaRegistryService.cs` |
+| Glossary page read and write | `backend/Features/Tags/AreaGlossaryService.cs` |
 | Workspace tag registry (`tags.json`) | `backend/Features/Tags/TagRegistryService.cs` |
 | Dossier `tags[]` write boundary | `backend/Features/Docs/WorkbenchTagService.cs` |
 | Periodic usage review and durable per-project reports | `backend/Features/Tags/Maintenance/TagMaintenanceService.cs` |
@@ -94,7 +94,7 @@ the write path lives in one place and the wiki-path guard covers it.
 
 The same folder holds the area's Guide, `docs/areas/<area-id>/guide.md`
 (Owner decision E18, AGT-4789): what the product does today in the area,
-written by hand and owned by the area persona named in
+written by hand and owned by the area team member named in
 `docs/app/wiki-page-rules.json`. See [area guides](../../areas/README.md).
 
 ## Where tags live
@@ -378,9 +378,14 @@ object with these fields:
 | Field | Schema |
 |---|---|
 | `runs[]` | `id`, `startedAt`, `status` (`running`, `reported`, or `failed`), `model`, `thinkingLevel`, `itemsReviewed`, `eligibleItems`, `textOffset`, `excerptLimit`, `globalUsage` (tag-id to count), `usageComplete`, `unreadable[]` (`project`, `kind` (`checkout`, `dossier`, `dossier-inventory`, `wiki`, or `wiki-inventory`), `id` (empty for a checkout or an inventory), `error`), `projectsWithoutCheckout[]`; these three are null when the run failed before the inventory capture finished; `retireProposalsSuppressed`, nullable `synthesisSkipped`, nullable `error`, `decisions[]` (decision ids), and `goldenSet` |
-| `decisions[]` | `id`, `cardId`, `proposal`, exact `changes[]` (`kind`, `project`, `id`, serialized `before`, serialized `after`), `status` (`pending`, `applying`, `partial`, `applied`, or `rejected`), and nullable `error` |
+| `decisions[]` | `id`, `cardId`, `proposal`, exact `changes[]` (`kind`, `project`, `id`, serialized `before`, serialized `after`), `status` (`pending`, `applying`, `partial`, `applied`, or `rejected`), nullable `error`, and the optional installation `decisionId` |
 | `itemsReviewedTotal` | Nullable rotation offset over eligible items, kept so that trimming `runs[]` does not reset the sample rotation |
 | `audit[]` | `at`, `decisionId`, `actor`, `outcome`, and `detail`; approval is written before mutations, every completed write is recorded, and partial/application outcomes are appended |
+
+An operator choice written through the maintenance decision route adds the
+[installation decision record](../contracts/decision-records.md) ID as
+`decisionId`. The report and decision response expose the same ID. The audit
+array's existing `decisionId` still refers to the maintenance report entry ID.
 
 Within a decision, `proposal` contains `kind`, `source`, `target`, `label`,
 `reason`, `evidence[]`, `area`, and `terms[]`; each term contains `term`,

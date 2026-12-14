@@ -474,7 +474,22 @@ public sealed class StudioBackupService
                 fingerprints.Add(material => new KeyEncryptionKey(material, "backup-probe").Id == secretKeyId);
             var storage = StorageLocations?.Invoke() ?? _projects?.List().Select(project => project.StorageLocation)
                 .OfType<string>().Where(path => path.Length > 0).ToArray() ?? [];
-            var request = new BackupCollectRequest(id, started, options, key, secretKeyId, fingerprints, storage, StudioVersion());
+            var securityRoot = Path.Combine(options.Sources.Single(source => source.Name == BackupOptions.WorkspaceSource).Path, ".security");
+            var backupEscrow = ReadEscrow("backup-key-metadata.json", key.Id);
+            var secretEscrow = secretKeyId is null ? null : ReadEscrow("secret-key-metadata.json", secretKeyId);
+            var request = new BackupCollectRequest(id, started, options, key, secretKeyId, fingerprints, storage,
+                StudioVersion(), backupEscrow, secretEscrow);
+
+            DateTimeOffset? ReadEscrow(string file, string fingerprint)
+            {
+                var metadata = new AgentStudio.TaskServer.RootKeys.RootKeyMetadata(Path.Combine(securityRoot, file));
+                try { return metadata.Confirmation(fingerprint, metadata.GenerationAt(fingerprint)); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+                {
+                    _logger?.LogWarning("backup-escrow-metadata-unavailable {FailureType}", ex.GetType().Name);
+                    return null;
+                }
+            }
             var collector = new BackupCollector(catalog, _pause) { AfterCapture = AfterCapture };
             var record = await Task.Run(() => collector.CreateAsync(request, cancellationToken), cancellationToken).ConfigureAwait(false);
             IBackupTarget? target = null;

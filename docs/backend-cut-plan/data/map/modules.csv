@@ -20,13 +20,13 @@ backend/Features/Operator/Admission/OperatorAdmissionEndpoints.cs,Operator,132,M
 backend/Features/Operator/Admission/OperatorAdmissionEndpoints.cs,Operator,133,MapEffect,Operator,Microsoft.AspNetCore.Routing.RouteGroupBuilder
 backend/Features/Operator/OperatorEndpoints.cs,Operator,40,MapDecisionDeskReadEndpoints,Operator,Microsoft.AspNetCore.Routing.RouteGroupBuilder
 backend/Features/Operator/OperatorEndpoints.cs,Operator,41,MapDecisionDeskActionEndpoints,Operator,Microsoft.AspNetCore.Routing.RouteGroupBuilder
-backend/Features/Personas/PersonaEndpoints.cs,Personas,27,Map,Personas,Microsoft.AspNetCore.Routing.RouteGroupBuilder
-backend/Features/Personas/PersonaEndpoints.cs,Personas,28,Map,Personas,Microsoft.AspNetCore.Routing.RouteGroupBuilder
-backend/Features/Personas/PersonaEndpoints.cs,Personas,242,MapChange,Personas,Microsoft.AspNetCore.Routing.RouteGroupBuilder
-backend/Features/Personas/PersonaEndpoints.cs,Personas,243,MapChange,Personas,Microsoft.AspNetCore.Routing.RouteGroupBuilder
-backend/Features/Personas/PersonaEndpoints.cs,Personas,244,MapChange,Personas,Microsoft.AspNetCore.Routing.RouteGroupBuilder
-backend/Features/Personas/PersonaEndpoints.cs,Personas,245,MapChange,Personas,Microsoft.AspNetCore.Routing.RouteGroupBuilder
-backend/Features/Personas/PersonaEndpoints.cs,Personas,246,MapChange,Personas,Microsoft.AspNetCore.Routing.RouteGroupBuilder
+backend/Features/TeamMembers/TeamMemberEndpoints.cs,Team members,27,Map,Team members,Microsoft.AspNetCore.Routing.RouteGroupBuilder
+backend/Features/TeamMembers/TeamMemberEndpoints.cs,Team members,28,Map,Team members,Microsoft.AspNetCore.Routing.RouteGroupBuilder
+backend/Features/TeamMembers/TeamMemberEndpoints.cs,Team members,242,MapChange,Team members,Microsoft.AspNetCore.Routing.RouteGroupBuilder
+backend/Features/TeamMembers/TeamMemberEndpoints.cs,Team members,243,MapChange,Team members,Microsoft.AspNetCore.Routing.RouteGroupBuilder
+backend/Features/TeamMembers/TeamMemberEndpoints.cs,Team members,244,MapChange,Team members,Microsoft.AspNetCore.Routing.RouteGroupBuilder
+backend/Features/TeamMembers/TeamMemberEndpoints.cs,Team members,245,MapChange,Team members,Microsoft.AspNetCore.Routing.RouteGroupBuilder
+backend/Features/TeamMembers/TeamMemberEndpoints.cs,Team members,246,MapChange,Team members,Microsoft.AspNetCore.Routing.RouteGroupBuilder
 backend/Features/Projects/ProjectOperatorDashboardEndpoints.cs,Projects,40,MapProjectIntegrationConflictEndpoints,Projects,Microsoft.AspNetCore.Builder.WebApplication
 backend/Features/Projects/ProjectSettingsEndpoints.cs,Projects,129,MapReviewCapabilityBlockerRoutes,Runner,Microsoft.AspNetCore.Builder.WebApplication
 backend/Features/Secrets/SecretEndpoints.cs,Secrets,97,MapScope,Secrets,Microsoft.AspNetCore.Routing.RouteGroupBuilder
@@ -138,11 +138,11 @@ backend/Host/EndpointMapping.cs,Host,122,MapProjectServerCheckoutEndpoints,Regis
 backend/Host/EndpointMapping.cs,Host,124,MapWorkspaceEndpoints,Projects,Microsoft.AspNetCore.Builder.WebApplication
 backend/Host/EndpointMapping.cs,Host,125,MapWorkspaceSettingsEndpoints,Registry,Microsoft.AspNetCore.Builder.WebApplication
 backend/Host/EndpointMapping.cs,Host,126,MapWorkspaceQuotaEndpoints,Quota,Microsoft.AspNetCore.Builder.WebApplication
-backend/Host/EndpointMapping.cs,Host,127,MapPersonaEndpoints,Personas,Microsoft.AspNetCore.Builder.WebApplication
-backend/Host/EndpointMapping.cs,Host,128,Map,Personas,Microsoft.AspNetCore.Builder.WebApplication
-backend/Host/EndpointMapping.cs,Host,129,Map,Personas,Microsoft.AspNetCore.Builder.WebApplication
-backend/Host/EndpointMapping.cs,Host,130,Map,Personas,Microsoft.AspNetCore.Builder.WebApplication
-backend/Host/EndpointMapping.cs,Host,131,Map,Personas,Microsoft.AspNetCore.Builder.WebApplication
+backend/Host/EndpointMapping.cs,Host,127,MapTeamMemberEndpoints,Team members,Microsoft.AspNetCore.Builder.WebApplication
+backend/Host/EndpointMapping.cs,Host,128,Map,Team members,Microsoft.AspNetCore.Builder.WebApplication
+backend/Host/EndpointMapping.cs,Host,129,Map,Team members,Microsoft.AspNetCore.Builder.WebApplication
+backend/Host/EndpointMapping.cs,Host,130,Map,Team members,Microsoft.AspNetCore.Builder.WebApplication
+backend/Host/EndpointMapping.cs,Host,131,Map,Team members,Microsoft.AspNetCore.Builder.WebApplication
 backend/Host/EndpointMapping.cs,Host,132,MapProjectSettingsEndpoints,Projects,Microsoft.AspNetCore.Builder.WebApplication
 backend/Host/EndpointMapping.cs,Host,133,MapDispatchEndpoints,Dispatch,Microsoft.AspNetCore.Builder.WebApplication
 backend/Host/EndpointMapping.cs,Host,134,MapOperatorBatchTriageEndpoints,Operator,Microsoft.AspNetCore.Builder.WebApplication
@@ -167,7 +167,7 @@ backend/Host/EndpointMapping.cs,Host,152,MapPipelineHealthEndpoints,Pipeline,Mic
 backend/Host/EndpointMapping.cs,Host,153,MapGateEconomicsEndpoints,Pipeline,Microsoft.AspNetCore.Builder.WebApplication
 backend/Host/EndpointMapping.cs,Host,154,MapPostMergeRunEndpoints,Pipeline,Microsoft.AspNetCore.Builder.WebApplication
 backend/Host/EndpointMapping.cs,Host,155,MapTestQuarantineEndpoints,Pipeline,Microsoft.AspNetCore.Builder.WebApplication
-backend/Host/EndpointMapping.cs,Host,156,MapLineGuardianEndpoints,Personas,Microsoft.AspNetCore.Builder.WebApplication
+backend/Host/EndpointMapping.cs,Host,156,MapLineGuardianEndpoints,Team members,Microsoft.AspNetCore.Builder.WebApplication
 backend/Host/EndpointMapping.cs,Host,157,MapOperatorSweepEndpoints,Runner,Microsoft.AspNetCore.Builder.WebApplication
 backend/Host/EndpointMapping.cs,Host,158,MapPostWorkEndpoints,Runner,Microsoft.AspNetCore.Builder.WebApplication
 backend/Host/EndpointMapping.cs,Host,159,MapFailureInterventionEndpoints,Pipeline,Microsoft.AspNetCore.Builder.WebApplication

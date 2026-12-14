@@ -10,6 +10,18 @@
 //
 // Themes (this file) overwrite Tier 2; primitives (Tier 1) stay frozen.
 //
+// Values: prototype Increment 3 (AGT-5019, owner decision E1 of 13 December
+// 2026). The canvas, surface, border, text, accent, chart, state and lane
+// values of both themes come from `docs/design/prototype-inc3/styles.css`
+// (`:root` = light there, `[data-theme="dark"]` = dark there); the token
+// names stay, so components follow without edits. Preparation and Auto review
+// have no Increment 3 lane token: their dots come from
+// `docs/design/prototype-inc3/inc3-core.js` (light) and the backlog / review
+// dots (dark), and they wear the backlog / review tint. `--studio-fg-muted`
+// keeps the Increment 3 `--fg-dim` value because `--fg-faint` fails WCAG AA
+// for text; the fainter tone is `--studio-fg-faint`. The mapping table lives
+// in `docs/design/README.md` under "Shell mapping".
+//
 // Two blocks below:
 //   1. :root  — dark theme, the daily driver.
 //   2. [data-studio-theme='light']  — light theme override.
@@ -73,21 +85,21 @@
   // ---------------------------------------------------------------------------
   // Surfaces
   // ---------------------------------------------------------------------------
-  --studio-bg-titlebar:     var(--color-mocha-mantle);    // surface-1
-  --studio-bg-activitybar:  var(--color-mocha-mantle);    // surface-1
-  --studio-bg-sidebar:      var(--color-mocha-mantle);    // surface-1
-  --studio-bg-editor:       var(--color-mocha-base-0);    // surface-0 — body
-  --studio-bg-elevated:     var(--color-mocha-base);      // surface-2
-  --studio-bg-tab-active:   var(--color-mocha-base);      // surface-2
-  --studio-bg-tab-inactive: var(--color-mocha-mantle);    // surface-1
-  --studio-bg-hover:        var(--alpha-white-04);
-  --studio-bg-selected:     var(--color-mocha-base-3);    // surface-3
+  --studio-bg-titlebar:     #181825;    // Inc3 --bg-surface
+  --studio-bg-activitybar:  #181825;    // Inc3 --bg-surface
+  --studio-bg-sidebar:      #181825;    // Inc3 --bg-surface
+  --studio-bg-editor:       #0f0f1a;    // Inc3 --bg-canvas (body)
+  --studio-bg-elevated:     #1e1e2e;    // Inc3 --bg-subtle
+  --studio-bg-tab-active:   #181825;    // Inc3 --bg-surface
+  --studio-bg-tab-inactive: #1e1e2e;    // Inc3 --bg-subtle
+  --studio-bg-hover:        rgba(205, 214, 244, 0.055);
+  --studio-bg-selected:     rgba(217, 119, 87, 0.16);
   // Clean "surface" for chrome-less detail / pane backgrounds: pure
-  // white on light, the same cleanest body tone as the editor on dark.
-  // Components that previously read --studio-bg-editor for their host
+  // white on light, the Increment 3 surface one step above the canvas on
+  // dark. Components that previously read --studio-bg-editor for their host
   // surface should switch to this so light-theme shells render as
-  // paper-white instead of grey-50.
-  --studio-bg-surface:      var(--color-mocha-base-0);    // surface-0 (dark)
+  // paper-white instead of the canvas grey.
+  --studio-bg-surface:      #181825;    // Inc3 --bg-surface
   --studio-surface:         var(--studio-bg-elevated);
   --studio-surface-muted:   color-mix(in srgb, var(--studio-fg-dim) 7%, var(--studio-bg-elevated));
 
@@ -129,9 +141,9 @@
   // ---------------------------------------------------------------------------
   // Borders
   // ---------------------------------------------------------------------------
-  --studio-border:        var(--alpha-white-06);
-  --studio-border-strong: var(--alpha-white-10);
-  --studio-border-muted:  color-mix(in srgb, var(--studio-fg-dim) 18%, transparent);
+  --studio-border:        #2a2b3d;
+  --studio-border-strong: #3b3d54;
+  --studio-border-muted:  #212233;
   // AGT-2034 — ring around the tab project-colour dot. On dark surfaces the
   // 72%-lightness pastel already clears 5.7:1 against the tab, so the ring is
   // just a subtle separator (--studio-border). The light block below overrides
@@ -160,10 +172,10 @@
   // ---------------------------------------------------------------------------
   // Foreground (text)
   // ---------------------------------------------------------------------------
-  --studio-fg:        var(--color-slate-200);
-  --studio-fg-strong: var(--color-slate-50);
-  --studio-fg-dim:    var(--color-slate-400);
-  --studio-fg-muted:  var(--color-slate-450);
+  --studio-fg:        #cdd6f4;
+  --studio-fg-strong: #f1f5f9;
+  --studio-fg-dim:    #9aa3bd;
+  --studio-fg-muted:  #9aa3bd;
   --studio-text-primary:   var(--studio-fg-strong);
   --studio-text-secondary: var(--studio-fg);
   --studio-text-muted:     var(--studio-fg-dim);
@@ -171,13 +183,13 @@
   // ---------------------------------------------------------------------------
   // Accents (brand + semantic)
   // ---------------------------------------------------------------------------
-  --studio-accent:         var(--color-orange-500);   // brand orange
+  --studio-accent:         #e08263;   // brand terracotta
   --studio-accent-2:       var(--color-green-vscode); // teal — legacy success alias
-  --studio-accent-3:       var(--color-blue-400);     // info
+  --studio-accent-3:       #89b4fa;   // info
   --studio-accent-4:       var(--color-purple-vscode);
-  --studio-accent-warn:    var(--color-yellow-vscode);
-  --studio-accent-success: var(--color-green-600);
-  --studio-accent-6:       var(--color-red-500);
+  --studio-accent-warn:    #fab387;
+  --studio-accent-success: #a6e3a1;
+  --studio-accent-6:       #f38ba8;
   --studio-success:        var(--studio-accent-success-strong);
   --studio-warn:           var(--studio-accent-warn-strong);
   --studio-error:          var(--studio-accent-6-strong);
@@ -225,12 +237,12 @@
   // (e.g. running/active/failed pills) so the pigment stays WCAG-AA legible
   // on the theme's surface. Dark theme picks lighter shades so text reads
   // on Mocha base; the light-theme block below flips them to darker shades.
-  --studio-accent-strong:         var(--color-orange-300);
-  --studio-accent-3-strong:       var(--color-blue-300);
+  --studio-accent-strong:         #ed9b7f;
+  --studio-accent-3-strong:       #89b4fa;
   --studio-accent-4-strong:       var(--color-violet-300);
-  --studio-accent-success-strong: var(--color-green-300);
-  --studio-accent-warn-strong:    var(--color-yellow-300);
-  --studio-accent-6-strong:       var(--color-red-300);
+  --studio-accent-success-strong: #a6e3a1;
+  --studio-accent-warn-strong:    #fab387;
+  --studio-accent-6-strong:       #f38ba8;
 
   // Teal status pigment — used by "info / fixture / retry / watch / resolved"
   // chips & status text that sit on a low-alpha teal tint. No severity alias
@@ -321,7 +333,7 @@
 
   // Text to use ON an accent fill (a brand-orange button etc.). Tuned for dark
   // text on the saturated accent in both themes.
-  --studio-on-accent: var(--color-grey-950);
+  --studio-on-accent: #11111b;
   // Tab counters use a deliberately darker brand fill so white numerals clear
   // WCAG AA in both themes. This is separate from button on-accent contrast.
   --studio-tab-count-active-bg: var(--color-orange-700);
@@ -342,30 +354,30 @@
   // settings rails, Wiki + Agent-Docs trees, Open-tabs list, activity bar)
   // consumes them so the concept stays identical and future-proof. The bar is
   // painted by consumers via `inset <n>px 0 0 0 var(--studio-nav-active-bar)`.
-  --studio-nav-active-bg:       color-mix(in srgb, var(--studio-accent) 30%, var(--studio-bg-selected));
-  --studio-nav-active-bg-hover: color-mix(in srgb, var(--studio-accent) 38%, var(--studio-bg-selected));
-  --studio-nav-active-fg:       var(--studio-fg-strong);
+  --studio-nav-active-bg:       rgba(217, 119, 87, 0.16);
+  --studio-nav-active-bg-hover: rgba(217, 119, 87, 0.24);
+  --studio-nav-active-fg:       var(--studio-accent-strong);
   --studio-nav-active-bar:      var(--studio-accent);
 
   // ---------------------------------------------------------------------------
   // Severity — pass / warn / high / info / pending verdict colours
   // ---------------------------------------------------------------------------
-  --severity-pass:    var(--color-green-400);
-  --severity-warn:    var(--color-yellow-200);
-  --severity-high:    var(--color-mocha-red);
-  --severity-info:    var(--color-mocha-blue);
+  --severity-pass:    #a6e3a1;
+  --severity-warn:    #fab387;
+  --severity-high:    #f38ba8;
+  --severity-info:    #89b4fa;
   --severity-pending: var(--color-violet-300);
 
   // ---------------------------------------------------------------------------
   // Lane palette — kanban / board states
   // ---------------------------------------------------------------------------
-  --lane-backlog:      #9d9d9d;
-  --lane-prep:         #d1bfa5;
-  --lane-ready:        var(--color-green-vscode);
-  --lane-progress:     var(--studio-accent-warn-strong);
-  --lane-auto-review:  var(--color-yellow-200);
-  --lane-human-review: var(--color-purple-vscode);
-  --lane-escalated:    var(--studio-accent-6);
+  --lane-backlog:      #94a3b8;
+  --lane-prep:         #94a3b8;
+  --lane-ready:        #a6e3a1;
+  --lane-progress:     #fab387;
+  --lane-auto-review:  #89b4fa;
+  --lane-human-review: #89b4fa;
+  --lane-escalated:    #f38ba8;
   --lane-completed:    #5fbf80;
   --lane-archive:      var(--studio-fg-muted);
   --lane-failed:       var(--color-mocha-red);
@@ -374,6 +386,39 @@
   // itself on (header chip, Result header dot, board column header). Derived
   // from the palette directly above, so the hue is still written once.
   // See styles/_lane-tone.scss and models/lane-presentation.ts (AGT-2715).
+
+  // ---------------------------------------------------------------------------
+  // Increment 3 additions (AGT-5019): tones the prototype names that had no
+  // Studio token yet. State triplets pair the pigment with its soft
+  // background and border tint; lane tints are the prototype's lane fills.
+  // ---------------------------------------------------------------------------
+  --studio-bg-muted:        #252537;
+  --studio-fg-faint:        #6f7791;
+  --studio-accent-soft:     rgba(224, 130, 99, 0.15);
+  --studio-accent-border:   rgba(224, 130, 99, 0.34);
+  --studio-chart-primary:   #7ca7ff;
+  --studio-chart-soft:      rgba(124, 167, 255, 0.18);
+  --studio-state-danger:        var(--studio-accent-6);
+  --studio-state-danger-bg:     rgba(243, 139, 168, 0.13);
+  --studio-state-danger-border: rgba(243, 139, 168, 0.32);
+  --studio-state-warn:          var(--studio-accent-warn);
+  --studio-state-warn-bg:       rgba(250, 179, 135, 0.13);
+  --studio-state-warn-border:   rgba(250, 179, 135, 0.30);
+  --studio-state-ok:            var(--studio-accent-success);
+  --studio-state-ok-bg:         rgba(166, 227, 161, 0.12);
+  --studio-state-ok-border:     rgba(166, 227, 161, 0.28);
+  --studio-state-info:          var(--studio-accent-3);
+  --studio-state-info-bg:       rgba(137, 180, 250, 0.12);
+  --studio-state-info-border:   rgba(137, 180, 250, 0.28);
+  --studio-state-neutral-bg:    #252537;
+  --lane-backlog-bg:   rgba(148, 163, 184, 0.08);
+  --lane-ready-bg:     rgba(166, 227, 161, 0.09);
+  --lane-progress-bg:  rgba(250, 179, 135, 0.10);
+  --lane-review-bg:    rgba(137, 180, 250, 0.10);
+  --lane-escalated-bg: rgba(243, 139, 168, 0.10);
+  --studio-shadow-drawer: -12px 0 36px rgba(0, 0, 0, 0.45);
+  --studio-shadow-pop:    0 16px 40px rgba(0, 0, 0, 0.55);
+
   @include lane-tone.tokens(12%, 24%);
 
   // Board nav lane counters. Subtle, titlebar/sidebar-grade pigments distinct
@@ -596,6 +641,25 @@
   --studio-header-phone-h:      48px;
   --studio-target-coarse-min:   44px;
   --studio-tabbar-h:      36px;
+  // Increment 3 shell (AGT-5019): sidebar, its collapsed rail, header and
+  // footer heights, and the prototype's control radii.
+  --studio-nav-width:        212px;
+  --studio-nav-rail-width:   56px;
+  --studio-topbar-h:         48px;
+  --studio-footer-h:         30px;
+  --studio-shell-radius-sm:  6px;
+  --studio-shell-radius-md:  8px;
+  --studio-shell-radius-lg:  10px;
+  --studio-shell-control-h:  30px;
+  --studio-shell-icon-btn:   30px;
+  --studio-shell-nav-icon:   15px;
+  // Increment 3 shell type sizes (prototype-inc3/styles.css).
+  --studio-shell-group-size:  10px;
+  --studio-shell-count-size:  11px;
+  --studio-shell-footer-size: 11.5px;
+  --studio-shell-search-size: 12.5px;
+  --studio-shell-nav-size:    13px;
+  --studio-shell-brand-size:  14px;
 
   // ---------------------------------------------------------------------------
   // Rail items — collapsed lane-rail + activity-bar share the same vertical
@@ -711,15 +775,15 @@
 // =============================================================================
 [data-studio-theme='light'] {
   // Surfaces
-  --studio-bg-titlebar:     var(--color-grey-150);
-  --studio-bg-activitybar:  var(--color-grey-200);
-  --studio-bg-sidebar:      var(--color-grey-100);
-  --studio-bg-editor:       var(--color-grey-50);
-  --studio-bg-elevated:     var(--color-grey-200);
-  --studio-bg-tab-active:   var(--color-grey-50);
-  --studio-bg-tab-inactive: var(--color-grey-200);
-  --studio-bg-hover:        var(--alpha-black-05);
-  --studio-bg-selected:     rgba(217, 119, 87, 0.15);
+  --studio-bg-titlebar:     #ffffff;
+  --studio-bg-activitybar:  #ffffff;
+  --studio-bg-sidebar:      #ffffff;
+  --studio-bg-editor:       #f8f8f9;
+  --studio-bg-elevated:     #f3f4f6;
+  --studio-bg-tab-active:   #ffffff;
+  --studio-bg-tab-inactive: #f3f4f6;
+  --studio-bg-hover:        rgba(15, 23, 42, 0.045);
+  --studio-bg-selected:     rgba(182, 95, 68, 0.11);
   // Pure-white paper surface for the task-detail host on light theme.
   // Sub-panes stay transparent so the white reads through; active tabs
   // and elevated chrome use --studio-bg-elevated for contrast.
@@ -761,9 +825,9 @@
   --studio-wiki-source-disabled-border: var(--studio-border-muted);
 
   // Borders
-  --studio-border:        var(--color-grey-400);
-  --studio-border-strong: var(--color-grey-500);
-  --studio-border-muted:  color-mix(in srgb, var(--studio-fg-muted) 22%, transparent);
+  --studio-border:        #e4e6ec;
+  --studio-border-strong: #d1d5df;
+  --studio-border-muted:  #edf0f5;
   // AGT-2034 — a defined dark edge so the pastel dot stays perceivable on the
   // white/grey-200 tab surfaces. rgba(0,0,0,0.50) measures 3.95:1 against #fff
   // and 3.84:1 against #ececec, clearing WCAG 1.4.11 (3:1 for non-text objects)
@@ -775,29 +839,31 @@
   --studio-scrim-soft:    var(--alpha-black-20);
 
   // Foreground
-  --studio-fg:        var(--color-grey-900);
-  --studio-fg-strong: var(--color-grey-950);
-  --studio-fg-dim:    var(--color-grey-800);
-  --studio-fg-muted:  var(--color-grey-750);
+  --studio-fg:        #2c3444;
+  --studio-fg-strong: #111827;
+  --studio-fg-dim:    #5e687a;
+  --studio-fg-muted:  #5e687a;
   --studio-text-primary:   var(--studio-fg-strong);
   --studio-text-secondary: var(--studio-fg);
   --studio-text-muted:     var(--studio-fg-dim);
 
-  // Accents — slightly darker on light so tinted-low-alpha pills stay legible.
-  --studio-accent-warn:    var(--color-yellow-700);
-  --studio-accent-success: var(--color-green-700);
-  --studio-accent-6:       var(--color-red-700);
+  // Accents — Increment 3 light pigments (darker so tinted pills stay legible).
+  --studio-accent-warn:    #b05c0d;
+  --studio-accent-success: #1d7a46;
+  --studio-accent-6:       #c6362b;
+  --studio-accent:         #b65f44;
+  --studio-accent-3:       #2e59c7;
+  --studio-on-accent:      #ffffff;
 
-  // F39: strong-pigment variants flip to the darker 700-shade so text on a
-  // tinted-on-white pill clears WCAG-AA. The accent base (--studio-accent-3)
-  // intentionally stays single-value across themes; the strong variant is
-  // the one components reach for when they need readable text.
-  --studio-accent-strong:         var(--color-orange-700);
-  --studio-accent-3-strong:       var(--color-blue-700);
+  // F39: strong-pigment variants carry the Increment 3 light state pigments so
+  // text on a tinted-on-white pill clears WCAG-AA. Increment 3 uses one
+  // pigment per state, so base and strong share the value on light.
+  --studio-accent-strong:         #9b4b33;
+  --studio-accent-3-strong:       #2e59c7;
   --studio-accent-4-strong:       var(--color-violet-700);
-  --studio-accent-success-strong: var(--color-green-700);
-  --studio-accent-warn-strong:    var(--color-amber-900);
-  --studio-accent-6-strong:       var(--color-red-700);
+  --studio-accent-success-strong: #1d7a46;
+  --studio-accent-warn-strong:    #b05c0d;
+  --studio-accent-6-strong:       #c6362b;
   --studio-success:               var(--studio-accent-success-strong);
   --studio-warn:                  var(--studio-accent-warn-strong);
   --studio-error:                 var(--studio-accent-6-strong);
@@ -832,13 +898,10 @@
   --studio-hold-muted-fg: var(--studio-fg-muted);
   --studio-hold-mechanism-bg: color-mix(in srgb, var(--studio-fg-dim) 10%, transparent);
 
-  // Navigation active-item fill on the white shell. Mixed over the opaque
-  // elevated grey (not the translucent orange bg-selected) so the band stays a
-  // predictable, clearly-warm orange tint that reads against the near-white
-  // sidebar; fg + bar inherit the :root definitions (fg-strong flips to near
-  // black, the bar stays brand orange).
-  --studio-nav-active-bg:       color-mix(in srgb, var(--studio-accent) 26%, var(--studio-bg-elevated));
-  --studio-nav-active-bg-hover: color-mix(in srgb, var(--studio-accent) 34%, var(--studio-bg-elevated));
+  // Navigation active-item fill on the white shell: the Increment 3
+  // `--bg-selected` tint; fg (accent-strong) and bar (accent) follow :root.
+  --studio-nav-active-bg:       rgba(182, 95, 68, 0.11);
+  --studio-nav-active-bg-hover: rgba(182, 95, 68, 0.17);
 
   // Teal status pigment — darker teal so teal-on-tint stays legible on white.
   --studio-accent-teal:           var(--color-teal-700);
@@ -892,26 +955,59 @@
   --studio-commit-muted-fg: var(--studio-fg-dim);
 
   // Severity — darker variants for readable pills + verdict-banner stripe.
-  --severity-pass:    var(--color-green-800);
-  --severity-warn:    var(--color-amber-900);
-  --severity-high:    var(--color-red-800);
-  --severity-info:    var(--color-blue-700);
+  --severity-pass:    #1d7a46;
+  --severity-warn:    #b05c0d;
+  --severity-high:    #c6362b;
+  --severity-info:    #2e59c7;
   --severity-pending: var(--color-violet-700);
 
-  // Lane palette — desaturated for the white shell.
-  --lane-backlog:      #6e6e6e;
-  --lane-prep:         var(--color-brown-800);
-  --lane-ready:        var(--color-green-700);
-  --lane-progress:     var(--studio-accent-warn-strong);
-  --lane-auto-review:  var(--color-amber-900);
-  --lane-human-review: var(--color-violet-700);
-  --lane-escalated:    var(--color-red-700);
+  // Lane palette — Increment 3 light lane dots.
+  --lane-backlog:      #64748b;
+  --lane-prep:         #94a3b8;
+  --lane-ready:        #1d7a46;
+  --lane-progress:     #b05c0d;
+  --lane-auto-review:  #7c9ae8;
+  --lane-human-review: #2e59c7;
+  --lane-escalated:    #c6362b;
   --lane-completed:    var(--color-green-700);
   --lane-archive:      var(--color-grey-850);
   --lane-failed:       var(--color-red-700);
 
   // Same lane tone contract on white; the mixes run weaker so a soft fill
   // stays legible against the light shell.
+
+  // ---------------------------------------------------------------------------
+  // Increment 3 additions (AGT-5019): tones the prototype names that had no
+  // Studio token yet. State triplets pair the pigment with its soft
+  // background and border tint; lane tints are the prototype's lane fills.
+  // ---------------------------------------------------------------------------
+  --studio-bg-muted:        #eceef2;
+  --studio-fg-faint:        #848e9f;
+  --studio-accent-soft:     rgba(182, 95, 68, 0.10);
+  --studio-accent-border:   rgba(182, 95, 68, 0.30);
+  --studio-chart-primary:   #3b63d6;
+  --studio-chart-soft:      rgba(59, 99, 214, 0.14);
+  --studio-state-danger:        var(--studio-accent-6);
+  --studio-state-danger-bg:     rgba(198, 54, 43, 0.09);
+  --studio-state-danger-border: rgba(198, 54, 43, 0.24);
+  --studio-state-warn:          var(--studio-accent-warn);
+  --studio-state-warn-bg:       rgba(176, 92, 13, 0.10);
+  --studio-state-warn-border:   rgba(176, 92, 13, 0.26);
+  --studio-state-ok:            var(--studio-accent-success);
+  --studio-state-ok-bg:         rgba(29, 122, 70, 0.10);
+  --studio-state-ok-border:     rgba(29, 122, 70, 0.24);
+  --studio-state-info:          var(--studio-accent-3);
+  --studio-state-info-bg:       rgba(46, 89, 199, 0.09);
+  --studio-state-info-border:   rgba(46, 89, 199, 0.24);
+  --studio-state-neutral-bg:    #eef0f4;
+  --lane-backlog-bg:   rgba(100, 116, 139, 0.07);
+  --lane-ready-bg:     rgba(29, 122, 70, 0.08);
+  --lane-progress-bg:  rgba(176, 92, 13, 0.09);
+  --lane-review-bg:    rgba(46, 89, 199, 0.08);
+  --lane-escalated-bg: rgba(198, 54, 43, 0.08);
+  --studio-shadow-drawer: -12px 0 32px rgba(15, 23, 42, 0.12);
+  --studio-shadow-pop:    0 12px 32px rgba(15, 23, 42, 0.16);
+
   @include lane-tone.tokens(10%, 22%);
 
   --studio-board-nav-lane-ready-fg:        var(--color-slate-600);

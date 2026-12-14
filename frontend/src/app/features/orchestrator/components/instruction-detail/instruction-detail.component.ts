@@ -4,16 +4,17 @@ import {
   InstructionDetail,
 } from '../../../../services/instruction-catalog.service';
 import { InstructionReleaseHistoryComponent } from '../instruction-release-history/instruction-release-history.component';
+import { VersionHistoryComponent } from '../../../decision-records/version-history/version-history.component';
 
 /**
- * Read-only detail of a skill, agent doc or persona charter (AGT-4787):
+ * Read-only detail of a skill, agent doc or team member charter (AGT-4787):
  * owner, history by release and content. Runtime prompts open the prompt
  * detail instead, which embeds the same release history.
  */
 @Component({
   selector: 'app-instruction-detail',
   standalone: true,
-  imports: [InstructionReleaseHistoryComponent],
+  imports: [InstructionReleaseHistoryComponent, VersionHistoryComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './instruction-detail.component.html',
   styleUrl: './instruction-detail.component.scss',

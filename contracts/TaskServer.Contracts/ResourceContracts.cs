@@ -89,7 +89,9 @@ public sealed record RunDto(
     string? ResultSha = null,
     string? RepositoryId = null,
     string? BriefVersion = null,
-    StatusCommandSummary? StatusCommands = null);
+    StatusCommandSummary? StatusCommands = null,
+    // AGT-5038: executor and capability choice recorded before launch; absent on older runs.
+    AttemptExecutionRecord? Execution = null);
 
 public sealed record OlderBriefDeliveryDto(
     string RunId, string BriefVersion, string CurrentBriefVersion,
@@ -208,7 +210,13 @@ public sealed record ArtifactTransferLimitsResponse(
     long MaxRequestBodyBytes,
     long MaxFileBytes,
     long MaxTotalBytes,
-    long? MaxChunkedFileBytes = null);
+    long? MaxChunkedFileBytes = null)
+{
+    [JsonIgnore]
+    public long TransferFileLimitBytes => MaxChunkedFileBytes is > 0
+        ? MaxChunkedFileBytes.Value
+        : MaxFileBytes;
+}
 
 /// <summary>
 /// One immutable identity needed to reconstruct a coding result. Git submodules

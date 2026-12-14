@@ -7,8 +7,9 @@ import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 
 // The playthrough: the task detail route showed an empty band under the top bar.
 // Before the card resolves, the tab-action strip had no actions but still took
-// its own row on a phone (and an empty slot in the tab bar on a desktop),
-// because the projected `[studioTabActions]` wrapper is always present.
+// its own row on a phone (and an empty slot in the bar on a desktop),
+// because the projected `[studioTabActions]` wrapper is always present. The
+// actions now sit in the Increment 3 view bar (AGT-5019).
 const results = process.env.JOB_RESULTS_DIR ?? path.resolve(__dirname, '..', '..', 'test-results', 'task-route-no-empty-band');
 
 declare global {
@@ -70,11 +71,11 @@ test('the task detail route has no empty band under the top bar at 1280 and 390 
     expect(frames.empty, `frames with an empty action strip at ${width} px`).toBe(0);
 
     const gap = await page.evaluate(() => {
-      const tabbar = document.querySelector('[data-testid="studio-tabbar"]')!.getBoundingClientRect();
+      const viewbar = document.querySelector('[data-testid="studio-viewbar"]')!.getBoundingClientRect();
       const main = document.querySelector('[data-testid="studio-task"]')!.getBoundingClientRect();
-      return Math.round(main.top - tabbar.bottom);
+      return Math.round(main.top - viewbar.bottom);
     });
-    expect(gap, `space between the tab bar and the task at ${width} px`).toBeLessThanOrEqual(1);
+    expect(gap, `space between the view bar and the task at ${width} px`).toBeLessThanOrEqual(1);
 
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);

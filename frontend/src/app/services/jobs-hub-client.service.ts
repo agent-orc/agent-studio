@@ -36,12 +36,6 @@ export interface JobsHubHandlers {
   reconnected?: () => void;
 }
 
-export interface OrchestratorContextChangedEvent {
-  contextKey: string;
-  projectName: string;
-  updatedAt: string;
-}
-
 /** Answer of the hub's `SubscribeToStructure`: the scope as deltas name it and the server's revision. */
 export interface StructureSubscription {
   scope: string;

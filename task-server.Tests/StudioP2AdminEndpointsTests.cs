@@ -172,12 +172,12 @@ public sealed class StudioP2AdminEndpointsTests
         Assert.Contains("Make this task clearer", enhanceOperation!.RequestJson);
 
         var title = await client.PostAsJsonAsync(
-            "/api/v1/studio/title/generate", new GenerateTitleRequest("Fix the login redirect bug"));
+            "/api/v1/studio/title/generate", new GenerateTitleRequest("Fix the login redirect bug") { Prompt = "Legacy prompt" });
         Assert.Equal(HttpStatusCode.Accepted, title.StatusCode);
         var titleResponse = await title.Content.ReadFromJsonAsync<StudioOperationAcceptedResponse>();
         Assert.Equal(StudioOperationKinds.TitleGenerate, titleResponse!.Kind);
         var titleOperation = await store.GetStudioOperationAsync(titleResponse.OperationId, default);
-        Assert.Contains("Fix the login redirect bug", titleOperation!.RequestJson);
+        Assert.Equal("""{"Context":"Fix the login redirect bug"}""", titleOperation!.RequestJson);
     }
 
     private static HttpClient Client(WebApplicationFactory<Program> factory)

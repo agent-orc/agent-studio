@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using AgentStudio.Docs;
 using AgentStudio.Pipeline;
 using AgentStudio.Projects;
 using AgentStudio.TaskServer.Contracts;

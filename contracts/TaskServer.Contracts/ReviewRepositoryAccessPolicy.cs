@@ -128,7 +128,7 @@ public static class ReviewRepositoryAccessPolicy
     /// <summary>The claim-refusal sentence an operator reads on the empty claim.</summary>
     public static string RefusalMessage(string capability)
         => "The review executor holds no read credential for private repository "
-           + $"'{capability[ReadCapabilityPrefix.Length..]}'. Add a read-only credential scoped to it "
-           + "to RUNNER_REVIEW_GIT_CREDENTIALS_FILE on a review host (see the Remote Review "
+           + $"'{capability[ReadCapabilityPrefix.Length..]}'. Check GitHub App coverage and the enrolled review host's project binding "
+           + "(see the Remote Review "
            + "Executor section of docs/operations/setup/linux-runner-host.md).";
 }

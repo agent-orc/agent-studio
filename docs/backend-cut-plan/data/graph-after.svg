@@ -34,8 +34,8 @@
 <text x="751.3" y="128" text-anchor="middle" font-size="12" font-weight="650" fill="var(--article-ink)">Orchestrator</text>
 <text x="751.3" y="146" text-anchor="middle" font-size="12" fill="var(--article-muted)">3.1k lines</text>
 </g>
-<g><title>AgentStudio.Personas: 10,814 lines</title><rect x="807.1" y="104" width="120.9" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
-<text x="867.6" y="128" text-anchor="middle" font-size="12" font-weight="650" fill="var(--article-ink)">Personas</text>
+<g><title>AgentStudio.TeamMembers: 10,814 lines</title><rect x="807.1" y="104" width="120.9" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="867.6" y="128" text-anchor="middle" font-size="12" font-weight="650" fill="var(--article-ink)">Team members</text>
 <text x="867.6" y="146" text-anchor="middle" font-size="12" fill="var(--article-muted)">10.8k lines</text>
 </g>
 <path d="M480 173 v13" stroke="var(--article-link)" stroke-width="2"/><path d="M475 185 h10 l-5 6 z" fill="var(--article-link)"/>

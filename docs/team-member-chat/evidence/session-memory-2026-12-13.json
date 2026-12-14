@@ -1,0 +1,52 @@
+{
+ "capturedAt": "2026-12-13T20:00:19.552200+00:00",
+ "n": 4,
+ "sharedProcess": [
+  {
+   "threads": 0,
+   "rssMb": 306.0
+  },
+  {
+   "threads": 1,
+   "rssMb": 497.8,
+   "finalSeconds": 3.76
+  },
+  {
+   "threads": 2,
+   "rssMb": 528.8,
+   "finalSeconds": 1.81
+  },
+  {
+   "threads": 3,
+   "rssMb": 553.4,
+   "finalSeconds": 2.13
+  },
+  {
+   "threads": 4,
+   "rssMb": 555.8,
+   "finalSeconds": 2.43
+  }
+ ],
+ "processPerSession": [
+  {
+   "processes": 1,
+   "rssMb": 485.2,
+   "finalSeconds": 2.87
+  },
+  {
+   "processes": 2,
+   "rssMb": 952.4,
+   "finalSeconds": 3.23
+  },
+  {
+   "processes": 3,
+   "rssMb": 1424.4,
+   "finalSeconds": 3.3
+  },
+  {
+   "processes": 4,
+   "rssMb": 1914.2,
+   "finalSeconds": 3.99
+  }
+ ]
+}

@@ -26,7 +26,8 @@ internal sealed record DetachedReviewSpec(
     // AGT-4654: null (spec written by an older daemon) falls back to the
     // worker's environment, like the aspect parallelism above.
     int? ReviewToolStepParallelism = null,
-    string? CommandCgroupParent = null);
+    string? CommandCgroupParent = null,
+    bool? EnrolledRepositoryIdentity = null);
 
 internal sealed record DetachedReviewIdentity(
     int ProcessId,
@@ -436,10 +437,11 @@ internal sealed class DurableReviewProcess
             options.ClaudeCliBin,
             options.CommandSilenceWatchdogSeconds,
             options.ReviewNoCpuProgressSeconds,
-            options.ReviewGitCredentialsFile,
+            options.EnrolledRepositoryIdentity ? null : options.ReviewGitCredentialsFile,
             options.StateDir,
             options.ReviewAspectParallelism,
-            options.ReviewToolStepParallelism);
+            options.ReviewToolStepParallelism,
+            EnrolledRepositoryIdentity: options.EnrolledRepositoryIdentity);
 
     /// <summary>
     /// Options for the detached worker. Everything the workspace needs comes
@@ -460,7 +462,9 @@ internal sealed class DurableReviewProcess
             ReviewWorkDir = spec.ReviewWorkDir,
             StateDir = spec.StateDir ?? "",
             ReviewCredentialEnvironment = spec.ReviewCredentialEnvironment,
-            ReviewGitCredentialsFile = spec.ReviewGitCredentialsFile,
+            // Older durable specs did not distinguish local and enrolled roles.
+            EnrolledRepositoryIdentity = spec.EnrolledRepositoryIdentity ?? true,
+            ReviewGitCredentialsFile = spec.EnrolledRepositoryIdentity == false ? spec.ReviewGitCredentialsFile : null,
             BaseBranch = "main",
             CliType = spec.CliType ?? CliSelection.ClaudeCli,
             CodexCliBin = spec.CodexCliBin ?? "codex",

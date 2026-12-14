@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Diagnostics;
 using AgentStudio.Git;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;

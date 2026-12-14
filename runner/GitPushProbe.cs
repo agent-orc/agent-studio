@@ -40,11 +40,15 @@ public static class GitPushProbe
 
         var probePath = Path.Combine(options.WorkDir, $"{ClonePrefix}{Guid.NewGuid():N}");
         var cloneMarker = probePath + CloneMarkerSuffix;
-        var pushRemote = string.IsNullOrWhiteSpace(options.GitPushRemote) ? options.GitRemote : options.GitPushRemote;
+        var fetchRemote = RepositoryCredentialRouting.RepositoryUrl(options.GitRemote, options.EnrolledRepositoryIdentity);
+        var pushRemote = string.IsNullOrWhiteSpace(options.GitPushRemote) ? fetchRemote
+            : RepositoryCredentialRouting.RepositoryUrl(options.GitPushRemote, options.EnrolledRepositoryIdentity);
+        var configuredPushRemote = string.IsNullOrWhiteSpace(options.GitPushRemote) ? options.GitRemote : options.GitPushRemote;
         var probes = new PendingGitProbeCleanup(options.WorkDir, pushRemote,
             $"refs/heads/runner-capability-probe/{GitWorkspace.SafeSegment(options.RunnerId)}/workflow-",
             deadlines, (args, token, onTerminationPending) =>
-                deadlines.RunAsync(args, probePath, token, onTerminationPending: onTerminationPending));
+                deadlines.RunAsync(args, probePath, token, onTerminationPending: onTerminationPending),
+            configuredPushRemote);
         PendingGitProbeCleanup.ProbeLease? pendingProbe = null;
         var deleteAttempted = false;
         CancellationTokenSource? cleanup = null;
@@ -53,14 +57,14 @@ public static class GitPushProbe
         {
             // Create the ownership record before clone can populate the directory.
             cloneLease = File.Open(cloneMarker, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
-            log($"runner-git-push-probe-started fetchRemote={options.GitRemote} pushRemote={(options.GitPushRemote ?? "same-as-fetch")}");
+            log($"runner-git-push-probe-started fetchRemote={fetchRemote} pushRemote={pushRemote}");
             var clone = await deadlines.RunAsync(
-                ["clone", "--no-checkout", "--depth", "1", options.GitRemote, probePath], options.WorkDir, ct);
+                ["clone", "--no-checkout", "--depth", "1", fetchRemote, probePath], options.WorkDir, ct);
             if (!clone.Success) return Failed("fetch", clone);
             if (!string.IsNullOrWhiteSpace(options.GitPushRemote))
             {
                 var pushUrl = await deadlines.RunAsync(
-                    ["remote", "set-url", "--push", "origin", options.GitPushRemote], probePath, ct);
+                    ["remote", "set-url", "--push", "origin", pushRemote], probePath, ct);
                 if (!pushUrl.Success) return Failed("pushurl", pushUrl);
             }
 
@@ -114,7 +118,7 @@ public static class GitPushProbe
                     return new(
                         ReadyNoWorkflowScope,
                         WorkflowScopeFix(
-                            $"contents push dry-run succeeded; workflow probe was rejected: {OneLine(workflowPush.StdErr)}"));
+                            $"contents push dry-run succeeded; workflow probe was rejected: {FailureEvidence(workflowPush, 600)}"));
                 }
                 return Failed("workflow-push", workflowPush);
             }
@@ -202,7 +206,73 @@ public static class GitPushProbe
     }
 
     private static GitPushProbeResult Failed(string stage, ProcessResult result)
-        => new(ReadOnly, $"{stage} failed ({result.ExitCode}): {OneLine(result.StdErr)}");
+        => new(ReadOnly, FormatFailure(stage, result));
+
+    internal static string FormatFailure(string stage, ProcessResult result)
+    {
+        var prefix = $"{stage} failed ({result.ExitCode}): ";
+        return prefix + FailureEvidence(result, 600 - prefix.Length);
+    }
+
+    private static string FailureEvidence(ProcessResult result, int budget)
+    {
+        var stderr = GitWorkspace.RedactGitOutput(result.StdErr);
+        var stdout = GitWorkspace.RedactGitOutput(result.StdOut);
+        var lines = (stderr + "\n" + stdout).Split(['\r', '\n'],
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(NormalizePushStatus).ToArray();
+        var error = lines.LastOrDefault(line => line.StartsWith("error:", StringComparison.Ordinal));
+        var evidence = lines.Where(line => IsRejection(line) || line.StartsWith("remote:", StringComparison.Ordinal))
+            .ToArray();
+        if (evidence.Length == 0)
+        {
+            var fallback = OneLine(string.IsNullOrWhiteSpace(stderr) ? stdout : stderr);
+            return fallback.Length <= budget ? fallback : Cut(error ?? fallback, budget);
+        }
+        var full = string.Join(' ', evidence);
+        if (error is not null) full += " " + error;
+        if (full.Length <= budget) return full;
+
+        // Reserve room for the first rejection and the final error before taking
+        // progress or other rejections. Emit the selected lines in source order.
+        var firstRejection = Array.FindIndex(evidence, IsRejection);
+        var reserved = firstRejection >= 0 ? firstRejection : 0;
+        var errorBudget = error is null ? 0 : Math.Min(error.Length,
+            Math.Max(budget - evidence[reserved].Length - 1, budget / 2));
+        if (error is not null) error = Cut(error, errorBudget);
+        var remaining = budget - (error is null ? 0 : error.Length + 1);
+        evidence[reserved] = Cut(evidence[reserved], remaining);
+        remaining -= evidence[reserved].Length;
+        var selected = new List<string>();
+        for (var index = 0; index < evidence.Length; index++)
+        {
+            var line = evidence[index];
+            if (index != reserved)
+            {
+                if (line.Length + 1 > remaining) continue;
+                remaining -= line.Length + 1;
+            }
+            selected.Add(line);
+        }
+        if (error is not null) selected.Add(error);
+        return string.Join(' ', selected);
+    }
+
+    private static bool IsRejection(string line)
+        => line.StartsWith("! [rejected]", StringComparison.Ordinal)
+            || line.StartsWith("! [remote rejected]", StringComparison.Ordinal);
+
+    private static string NormalizePushStatus(string line)
+    {
+        if (!line.StartsWith("!\t", StringComparison.Ordinal)) return line;
+        var fields = line.Split('\t', 3);
+        if (fields.Length != 3) return line;
+        var endOfStatus = fields[2].IndexOf(']') + 1;
+        return endOfStatus == 0 ? line : $"! {fields[2][..endOfStatus]} {fields[1]}{fields[2][endOfStatus..]}";
+    }
+
+    private static string Cut(string value, int budget)
+        => value.Length <= budget ? value : value[..(budget - 1)] + "…";
 
     public static bool IsWorkflowScopeFailure(ProcessResult result)
         => result.ExitCode != 0 && IsWorkflowScopeFailure($"{result.StdErr}\n{result.StdOut}");
@@ -227,9 +297,9 @@ public static class GitPushProbe
     public static string WorkflowScopeFix(string? prefix = null)
     {
         const string fix =
-            "GitHub token can push repository contents but cannot modify .github/workflows. " +
-            "Grant fine-grained Contents: Read and write plus Workflows: Read and write, " +
-            "or classic repo plus workflow, update both credential URL forms, then restart the runner. " +
+            "The repository token has the expected contents-only scope. " +
+            "For a workflow delivery, mark the card changing-ci and have a human review the retained attempt " +
+            "for publication by the platform. " +
             $"See {TokenRequirementsPath}.";
         return string.IsNullOrWhiteSpace(prefix) ? fix : $"{prefix.Trim()} {fix}";
     }
@@ -247,10 +317,11 @@ public sealed record GitPushProbeResult(string Status, string Detail)
 /// <summary>Records a probe ref before publication so an interrupted push can be cleaned up later.</summary>
 internal sealed class PendingGitProbeCleanup(
     string directory, string pushRemote, string refPrefix, RunnerGitDeadlines deadlines,
-    Func<IReadOnlyList<string>, CancellationToken, Action<Task>?, Task<ProcessResult>> git)
+    Func<IReadOnlyList<string>, CancellationToken, Action<Task>?, Task<ProcessResult>> git,
+    string? markerRemote = null)
 {
     private readonly string _pending = Path.Combine(directory, ".git-probe-cleanup",
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{pushRemote}\n{refPrefix}"))));
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{markerRemote ?? pushRemote}\n{refPrefix}"))));
 
     public ProbeLease Track()
     {

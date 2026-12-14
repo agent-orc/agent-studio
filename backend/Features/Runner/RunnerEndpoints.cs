@@ -62,7 +62,8 @@ public static class RunnerEndpoints
                 AgentStudio.Watcher.WatcherActivityProjector? watcherActivity,
                 AgentStudio.Pipeline.PipelineHealthService health,
                 AgentStudio.Magazine.MagazineStore magazine,
-                AgentStudio.Registry.WorkspaceRegistry workspaces) =>
+                AgentStudio.Registry.WorkspaceRegistry workspaces,
+                AgentStudio.DecisionRecords.StudioDecisionStore decisions, AccessSecurityStore security) =>
             {
                 var perProject = scanner.GetWatchPaths()
                     .Where(project => context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
@@ -127,7 +128,7 @@ public static class RunnerEndpoints
                             : group.latest.fact.Reason),
                         JobId = (string?)group.latest.task.Id,
                         ParticipantId = (string?)null,
-                        TokenUsage = (AgentStudio.Shared.OrchestratorTokenUsage?)null,
+                        TokenUsage = (AgentStudio.TaskServer.Contracts.RunnerWire.OrchestratorTokenUsage?)null,
                         UserOverride = (OrchestratorIntervention?)null,
                         TestingUndoSequence = (long?)null,
                         commandId = group.latest.fact.CommandId,
@@ -181,7 +182,17 @@ public static class RunnerEndpoints
                 // and the row cap applies after that check.
                 var magazineEntries = AgentStudio.Magazine.MagazineOwnerAttentionFeed.Read(
                     context, magazine, projects, workspaces);
-                return Results.Ok(new { entries, ownerEntries, magazineEntries });
+                var teamEntries = AgentStudio.DecisionRecords.StudioDecisionContext.Owner(context, security) is null
+                    ? [] : decisions.TeamDecisions()
+                        .Where(record => AgentStudio.DecisionRecords.StudioDecisionEndpoints.IsTopChange(record)
+                            && AgentStudio.DecisionRecords.StudioDecisionEndpoints.CanReadProject(context, record.Project, projects))
+                        .Select(record => new
+                        {
+                            project = record.Project is { } id ? projects.FindById(id)?.DisplayName : null,
+                            ts = record.Timeline[0].AtUtc, kind = "decision", topic = "Team change",
+                            summary = record.Question, reasoning = record.Timeline[0].Reasons, decisionId = record.Id,
+                        }).Take(FeedLimit).ToArray();
+                return Results.Ok(new { entries, ownerEntries, magazineEntries, teamEntries });
             });
 
         runnerGroup.MapPut("/{projectName}/mode", (string projectName, SetRunnerModeRequest req, TaskRunnerService runner, TaskScannerService scanner) =>
@@ -345,7 +356,7 @@ public static class RunnerEndpoints
         // continuable state, routes the new direction through the existing
         // Continue path so the override actually takes effect on the agent.
         runnerGroup.MapPost("/{projectName}/orchestrator-log/override",
-            async (string projectName, OrchestratorOverrideRequest req, TaskScannerService scanner, OrchestratorLog log, TaskRunnerService runner, AgentStudio.Pipeline.BatchIsolationGuard isolation, CancellationToken ct) =>
+            async (string projectName, OrchestratorOverrideRequest req, TaskScannerService scanner, OrchestratorLog log, TaskRunnerService runner, AgentStudio.Gates.BatchIsolationGuard isolation, CancellationToken ct) =>
             {
                 if (string.IsNullOrWhiteSpace(req?.NewDirection))
                     return Results.BadRequest(new { error = "newDirection is required" });
@@ -357,7 +368,7 @@ public static class RunnerEndpoints
                 if (!string.IsNullOrWhiteSpace(req.JobId)
                     && scanner.FindJob(req.JobId, watchEntry.Path) is { } steered
                     && isolation.Find(steered) is { } isolating)
-                    return Results.Json(AgentStudio.Pipeline.BatchIsolationGuardPolicy.Body(isolating),
+                    return Results.Json(AgentStudio.Gates.BatchIsolationGuardPolicy.Body(isolating),
                         statusCode: StatusCodes.Status409Conflict);
 
                 // Always record the intervention in the feed, regardless of
@@ -523,6 +534,93 @@ public static class RunnerEndpoints
         runnerGroup.MapPost("/task:{projectId}/{taskKey}/orchestrator-chat",
             (string projectId, string taskKey, SendOrchestratorChatRequest req, HttpContext ctx, TaskScannerService scanner, OrchestratorChatService chatService, CancellationToken ct) =>
                 SendContextChat($"task:{projectId}/{taskKey}", req, ctx, scanner, chatService, ct))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+
+        // Streamed chat turns (CH-1, decision CH-D1 option A). The POST
+        // accepts a turn with the same admission and envelope validation as
+        // the synchronous POST above and returns 202 before the model
+        // finishes. Step and text events go to the project's TaskHub group as
+        // `orchestratorChatTurnEvent`; the events route replays a turn's
+        // bounded in-memory log after a sequence number, and stop cancels the
+        // turn and kills the CLI process tree. Turns are not kept across a
+        // backend restart, so an earlier turn id answers 404, never running.
+        static IResult StartContextTurn(
+            string rawContextKey, SendOrchestratorChatRequest req, HttpContext ctx,
+            TaskScannerService scanner, OrchestratorChatTurnService turns)
+        {
+            if (req == null || string.IsNullOrWhiteSpace(req.Text))
+                return Results.BadRequest(new { error = "text is required" });
+            if (!OrchestratorContextKey.TryParse(rawContextKey, out var key))
+                return Results.BadRequest(new { error = "Invalid orchestrator context key." });
+            var entry = scanner.GetWatchPaths().FirstOrDefault(e => e.Name == key.ProjectId);
+            if (entry == null) return Results.NotFound(new { error = $"Unknown project '{key.ProjectId}'" });
+            try
+            {
+                var accepted = turns.Start(key.ProjectId!, entry.Path, req, ctx.Items["ClientId"] as string, key);
+                return Results.Accepted(value: new { contextKey = accepted.ContextKey, turnId = accepted.TurnId, status = accepted.Status });
+            }
+            catch (OrchestratorContextEnvelopeException exception)
+            {
+                return Results.BadRequest(new { code = exception.Code, error = exception.Message });
+            }
+        }
+
+        static IResult ReadContextTurnEvents(
+            string rawContextKey, string turnId, long? after, OrchestratorChatTurnService turns)
+        {
+            if (!OrchestratorContextKey.TryParse(rawContextKey, out var key))
+                return Results.BadRequest(new { error = "Invalid orchestrator context key." });
+            var page = turns.Events(key.Value, turnId, after ?? 0);
+            return page is null
+                ? Results.NotFound(new { error = "Unknown chat turn. Turns are not kept across a backend restart." })
+                : Results.Ok(page);
+        }
+
+        static async Task<IResult> StopContextTurn(
+            string rawContextKey, string turnId, OrchestratorChatTurnService turns)
+        {
+            if (!OrchestratorContextKey.TryParse(rawContextKey, out var key))
+                return Results.BadRequest(new { error = "Invalid orchestrator context key." });
+            var stopped = await turns.StopAsync(key.Value, turnId, TimeSpan.FromSeconds(5));
+            return stopped is null
+                ? Results.NotFound(new { error = "Unknown chat turn. Turns are not kept across a backend restart." })
+                : Results.Ok(new { contextKey = stopped.ContextKey, turnId = stopped.TurnId, status = stopped.Status });
+        }
+
+        runnerGroup.MapPost("/project:{projectId}/orchestrator-chat/turns",
+            (string projectId, SendOrchestratorChatRequest req, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns) =>
+                StartContextTurn($"project:{projectId}", req, ctx, scanner, turns))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+        runnerGroup.MapPost("/workbench:{projectId}/{workbenchKey}/orchestrator-chat/turns",
+            (string projectId, string workbenchKey, SendOrchestratorChatRequest req, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns) =>
+                StartContextTurn($"workbench:{projectId}/{workbenchKey}", req, ctx, scanner, turns))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+        runnerGroup.MapPost("/task:{projectId}/{taskKey}/orchestrator-chat/turns",
+            (string projectId, string taskKey, SendOrchestratorChatRequest req, HttpContext ctx, TaskScannerService scanner, OrchestratorChatTurnService turns) =>
+                StartContextTurn($"task:{projectId}/{taskKey}", req, ctx, scanner, turns))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+
+        runnerGroup.MapGet("/project:{projectId}/orchestrator-chat/turns/{turnId}/events",
+            (string projectId, string turnId, long? after, OrchestratorChatTurnService turns) =>
+                ReadContextTurnEvents($"project:{projectId}", turnId, after, turns));
+        runnerGroup.MapGet("/workbench:{projectId}/{workbenchKey}/orchestrator-chat/turns/{turnId}/events",
+            (string projectId, string workbenchKey, string turnId, long? after, OrchestratorChatTurnService turns) =>
+                ReadContextTurnEvents($"workbench:{projectId}/{workbenchKey}", turnId, after, turns));
+        runnerGroup.MapGet("/task:{projectId}/{taskKey}/orchestrator-chat/turns/{turnId}/events",
+            (string projectId, string taskKey, string turnId, long? after, OrchestratorChatTurnService turns) =>
+                ReadContextTurnEvents($"task:{projectId}/{taskKey}", turnId, after, turns));
+
+        runnerGroup.MapPost("/project:{projectId}/orchestrator-chat/turns/{turnId}/stop",
+            (string projectId, string turnId, OrchestratorChatTurnService turns) =>
+                StopContextTurn($"project:{projectId}", turnId, turns))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+        runnerGroup.MapPost("/workbench:{projectId}/{workbenchKey}/orchestrator-chat/turns/{turnId}/stop",
+            (string projectId, string workbenchKey, string turnId, OrchestratorChatTurnService turns) =>
+                StopContextTurn($"workbench:{projectId}/{workbenchKey}", turnId, turns))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+        runnerGroup.MapPost("/task:{projectId}/{taskKey}/orchestrator-chat/turns/{turnId}/stop",
+            (string projectId, string taskKey, string turnId, OrchestratorChatTurnService turns) =>
+                StopContextTurn($"task:{projectId}/{taskKey}", turnId, turns))
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
 
         // Image upload + serving for the orchestrator chat composer.

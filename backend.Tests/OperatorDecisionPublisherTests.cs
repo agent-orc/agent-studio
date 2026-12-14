@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Threading.Channels;
 using AgentStudio.Operator;
 using AgentStudio.Pipeline;
@@ -28,6 +29,34 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
         TimeSpan.FromSeconds(5), TimeSpan.FromHours(24), TimeSpan.FromSeconds(90), TimeSpan.FromSeconds(15));
     private TaskInfo[]? _tasks = [];
     private ReviewInfrastructureRetryDue[] _scheduledRetries = [];
+
+    [Fact]
+    public async Task Published_request_is_resolved_on_the_same_record_after_restart()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build();
+        var records = new StudioDecisionStore(config,
+            new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance));
+        var folder = Path.Combine(_root, "operator");
+        var log = new OperatorDecisionLog(folder, _options.Retention, _clock, decisions: records);
+        var source = new OperatorTaskFactSource(() => _tasks, _ => null);
+        OperatorDecisionPublisher Publisher(OperatorDecisionLog sink) =>
+            new(sink, [source], _options, _clock, NullLogger<OperatorDecisionPublisher>.Instance);
+
+        _tasks = [Card("A-1", TaskStates.HumanReview, _clock.GetUtcNow().UtcDateTime)];
+        using var publisher = Publisher(log);
+        var item = Assert.Single(await publisher.SweepOnceAsync());
+        Assert.NotNull(item.DecisionId);
+        Assert.Equal(StudioDecisionStatuses.Open, records.Read(item.DecisionId)!.Status);
+
+        _tasks = [];
+        var restarted = new OperatorDecisionLog(folder, _options.Retention, _clock, decisions: records);
+        using var resumed = Publisher(restarted);
+        Assert.Empty(await resumed.SweepOnceAsync());
+        var record = records.Read(item.DecisionId)!;
+        Assert.Equal(StudioDecisionStatuses.Decided, record.Status);
+        Assert.Equal(["requested", "resolved"], record.Timeline.Select(step => step.Kind));
+    }
 
     [Fact]
     public async Task Each_event_type_follows_its_fact_within_ten_seconds_and_only_once()

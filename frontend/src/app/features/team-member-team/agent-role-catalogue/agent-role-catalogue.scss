@@ -1,0 +1,18 @@
+@use '../team-controls' as team;
+
+:host { display: block; }
+
+.team-catalogue {
+  @include team.panel;
+  margin-top: var(--studio-compat-space-8);
+  padding: var(--studio-compat-space-8);
+}
+
+h2 { @include team.section-heading; }
+.team-row { @include team.panel; @include team.row; }
+.team-row small { display: block; color: var(--studio-text-muted); font-size: var(--studio-font-size-sm); }
+.team-actions { @include team.actions; }
+.team-actions label { @include team.action-label; }
+button, select { @include team.control; }
+button:disabled { cursor: default; opacity: .5; }
+.team-primary { background: var(--studio-accent); color: var(--studio-on-accent); border-color: transparent; }

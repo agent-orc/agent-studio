@@ -1,10 +1,14 @@
+using System.Diagnostics;
 using System.Net;
+using System.Security.Cryptography;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.Bus;
 using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.Shared;
+using AgentStudio.Tasks;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tokens;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -166,7 +170,215 @@ public sealed class UsageCockpitEndpointTests : IDisposable
             (await anonymous.SendAsync(scopedRequest)).StatusCode);
     }
 
-    private WebApplicationFactory<Program> BuildFactory(bool networked = false)
+    [Fact]
+    public async Task Unchanged_projects_skip_merging_until_the_week_rolls_over()
+    {
+        var clock = new FixtureClock(new DateTime(2026, 12, 13, 23, 59, 0, DateTimeKind.Utc));
+        var merges = new Dictionary<string, int>();
+        using var factory = BuildFactory(clock: clock, cache: CountingCache(merges));
+        using var client = CreateLocalClient(factory);
+        var firstProject = CreateProject(factory, "First");
+        var secondProject = CreateProject(factory, "Second");
+        var store = factory.Services.GetRequiredService<AgentMessageBusStore>();
+        await store.AppendAsync(_root, TokenMessage(1, clock.Now.AddMinutes(2), tags: ["project:" + firstProject.Id]));
+        await store.AppendAsync(_root, TokenMessage(2, clock.Now.AddMinutes(2), tags: ["project:" + secondProject.Id]));
+
+        var first = await client.GetByteArrayAsync("/api/usage/cockpit");
+        Assert.All(merges, pair => Assert.Equal(1, pair.Value));
+        Assert.Equal(2, merges.Count);
+        var repeat = await client.GetByteArrayAsync("/api/usage/cockpit");
+        Assert.True(first.AsSpan().SequenceEqual(repeat));
+        Assert.All(merges, pair => Assert.Equal(1, pair.Value));
+
+        clock.Now = clock.Now.AddMinutes(2);
+        var rolled = await client.GetFromJsonAsync<JsonElement>("/api/usage/cockpit");
+        Assert.Equal(clock.Now.Date, rolled.GetProperty("calendar").GetProperty("weekStartUtc").GetDateTime());
+        Assert.Equal(clock.Now, rolled.GetProperty("cost").GetProperty("coverage").GetProperty("observedAt").GetDateTime());
+        Assert.All(merges, pair => Assert.Equal(2, pair.Value));
+    }
+
+    [Fact]
+    public Task Project_ledger_append_rebuilds_only_the_affected_project() => CheckWrite("ledger");
+
+    [Fact]
+    public Task New_receipt_rebuilds_only_the_affected_project() => CheckWrite("receipt");
+
+    [Fact]
+    public Task Changed_receipt_rebuilds_only_the_affected_project() => CheckWrite("receipt-update");
+
+    [Fact]
+    public Task Workspace_bus_append_rebuilds_only_the_affected_project() => CheckWrite("bus");
+
+    private async Task CheckWrite(string kind)
+    {
+        var now = new DateTime(2026, 12, 10, 19, 39, 0, DateTimeKind.Utc);
+        var merges = new Dictionary<string, int>();
+        using var factory = BuildFactory(clock: new FixtureClock(now), cache: CountingCache(merges));
+        using var client = CreateLocalClient(factory);
+        var project = CreateProject(factory, "Changed");
+        var other = CreateProject(factory, "Unchanged");
+        var store = factory.Services.GetRequiredService<AgentMessageBusStore>();
+        await store.AppendAsync(_root, TokenMessage(1, now.AddMinutes(-3), tags: ["project:" + project.Id]));
+        await store.AppendAsync(_root, TokenMessage(2, now.AddMinutes(-3), tags: ["project:" + other.Id]));
+        var folder = Path.Combine(project.StorageLocation, TaskStates.Archive, "receipt-task");
+        Directory.CreateDirectory(folder);
+        await File.WriteAllTextAsync(Path.Combine(folder, "task.json"), """{"id":"receipt-task"}""");
+        var mutations = factory.Services.GetRequiredService<TaskMutationService>();
+
+        void WriteReceipt(int input, DateTime at)
+        {
+            Assert.True(mutations.SetTokenReceiptEntriesOnFolder(folder, "agent:codex",
+                [new TaskTokenCall
+                {
+                    Ts = at, InputTokens = input, OutputTokens = 20, Model = "gpt-5.6-sol",
+                    InputIncludesCached = false, UsageNormalization = "openai-input-includes-cached-v1",
+                }]));
+        }
+
+        if (kind == "receipt-update") WriteReceipt(100, now.AddMinutes(-2));
+        var first = await client.GetFromJsonAsync<JsonElement>("/api/usage/cockpit");
+        if (kind == "ledger")
+        {
+            await File.WriteAllTextAsync(Path.Combine(folder, "task.json"), """{"id":"receipt-task","title":"Edited"}""");
+            var metadataOnly = await client.GetFromJsonAsync<JsonElement>("/api/usage/cockpit");
+            Assert.Equal(first.GetRawText(), metadataOnly.GetRawText());
+            Assert.Equal(1, merges[project.Id]);
+        }
+        var at = now.AddMinutes(-1);
+        switch (kind)
+        {
+            case "ledger":
+                await store.AppendAsync(_root, TokenMessage(3, at, project.DisplayName));
+                break;
+            case "bus":
+                await store.AppendAsync(_root, TokenMessage(3, at, tags: ["project:" + project.Id]));
+                break;
+            default:
+                WriteReceipt(1000, at);
+                break;
+        }
+
+        var second = await client.GetFromJsonAsync<JsonElement>("/api/usage/cockpit");
+        var changed = ProjectCost(second, project.Id);
+        var prices = TokenTestServices.Pricing();
+        var delta = prices.Estimate("gpt-5.6-sol", 1000, 20, 0, 0, at).Total;
+        if (kind == "receipt-update")
+            delta -= prices.Estimate("gpt-5.6-sol", 100, 20, 0, 0, now.AddMinutes(-2)).Total;
+        Assert.Equal(ProjectCost(first, project.Id).GetProperty("weekUsd").GetDecimal() + delta,
+            changed.GetProperty("weekUsd").GetDecimal());
+        if (kind is "receipt" or "receipt-update")
+            Assert.Equal(at, changed.GetProperty("latestReceiptAt").GetDateTime());
+        Assert.Equal(ProjectCost(first, other.Id).GetRawText(), ProjectCost(second, other.Id).GetRawText());
+        Assert.Equal(kind == "bus" ? 3 : 2, merges[project.Id]);
+        Assert.Equal(1, merges[other.Id]);
+    }
+
+    private static JsonElement ProjectCost(JsonElement response, string projectId)
+        => response.GetProperty("cost").GetProperty("projects").EnumerateArray()
+            .Single(child => child.GetProperty("projectId").GetString() == projectId);
+
+    private static UsageCostInputCache CountingCache(Dictionary<string, int> merges)
+        => new((bus, project, entries) =>
+        {
+            // MergeInto calls WithoutDuplicates once per attributed workspace row.
+            merges[project] = merges.GetValueOrDefault(project) + (bus.ByProject.GetValueOrDefault(project)?.Count ?? 0);
+            return bus.MergeInto(project, entries);
+        });
+
+    [Fact]
+    public async Task Large_ledger_returns_the_same_cockpit_bytes_on_repeat()
+    {
+        const int historicalCount = 25_000;
+        const int workspaceCount = 24;
+        var now = new DateTime(2026, 12, 10, 19, 39, 0, DateTimeKind.Utc);
+        Directory.CreateDirectory(_root);
+        using var factory = BuildFactory(clock: new FixtureClock(now));
+        using var client = CreateLocalClient(factory);
+        var project = CreateProject(factory, "Agent Studio");
+        var store = factory.Services.GetRequiredService<AgentMessageBusStore>();
+        var historicalDay = now.Date.AddDays(-28);
+        var path = AgentMessageBusPaths.DayFile(_root, project.DisplayName, historicalDay);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await using (var file = File.CreateText(path))
+        {
+            for (var index = 0; index < historicalCount; index++)
+                await file.WriteLineAsync(JsonSerializer.Serialize(
+                    TokenMessage(index, historicalDay.AddSeconds(index), project.DisplayName), AgentMessageBusStore.SerializerOptions));
+        }
+        for (var index = 0; index < workspaceCount; index++)
+            await store.AppendAsync(_root, TokenMessage(index, now.AddMinutes(-index - 1), tags: ["project:" + project.Id]));
+        await store.AppendAsync(_root, TokenMessage(workspaceCount, now.AddMinutes(-1)));
+        var snapshot = factory.Services.GetRequiredService<ProjectTokenLedger>()
+            .LoadSnapshot(project.DisplayName, project.StorageLocation);
+        Assert.Equal(historicalCount, snapshot.Entries.Count);
+        Assert.Equal(workspaceCount + 1, store.Query(_root, AgentMessageBusPaths.WorkspaceScope,
+            new AgentMessageQuery(Kind: "token-usage", Since: now.Date.AddDays(-3))).Count);
+
+        var first = await client.GetByteArrayAsync("/api/usage/cockpit");
+        Assert.Equal("fa07247bef6b7bbe4af139633892364313f9812c9e8557aac74bcf66acba8fa9",
+            Convert.ToHexStringLower(SHA256.HashData(first)));
+        var output = Environment.GetEnvironmentVariable("COCKPIT_MEASUREMENT_DIR");
+        var measurements = new List<string>();
+        for (var index = 0; index < (output is null ? 1 : 15); index++)
+        {
+            var startBytes = GC.GetTotalAllocatedBytes(precise: true);
+            var timer = Stopwatch.StartNew();
+            var repeat = await client.GetByteArrayAsync("/api/usage/cockpit");
+            timer.Stop();
+            var bytes = GC.GetTotalAllocatedBytes(precise: true) - startBytes;
+            Assert.True(first.AsSpan().SequenceEqual(repeat));
+            measurements.Add(FormattableString.Invariant($"{timer.Elapsed.TotalMilliseconds:F3} ms, {bytes} bytes"));
+        }
+
+        if (output is not null)
+        {
+            Directory.CreateDirectory(output);
+            await File.WriteAllBytesAsync(Path.Combine(output, "cockpit.json"), first);
+            await File.WriteAllLinesAsync(Path.Combine(output, "requests.txt"), measurements);
+            await File.WriteAllTextAsync(Path.Combine(output, "sha256.txt"),
+                Convert.ToHexStringLower(SHA256.HashData(first)));
+        }
+    }
+
+    private HttpClient CreateLocalClient(WebApplicationFactory<Program> factory)
+    {
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test") });
+        client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        return client;
+    }
+
+    private ProjectRecord CreateProject(WebApplicationFactory<Program> factory, string name)
+    {
+        var path = Path.Combine(_root, name);
+        Directory.CreateDirectory(path);
+        return factory.Services.GetRequiredService<ProjectRegistry>().EnsureProjectForStorage(path, name, DefaultWorkspace.Id);
+    }
+
+    private static AgentMessage TokenMessage(int index, DateTime at, string? project = null, string[]? tags = null)
+        => new()
+        {
+            Id = Guid.CreateVersion7(new DateTimeOffset(at)).ToString(),
+            CreatedAt = at,
+            Project = project,
+            JobId = $"usage-{index}",
+            ParticipantId = "agent-codex",
+            Role = "evidence",
+            Kind = "token-usage",
+            Topic = "task-token-receipt",
+            Summary = "Recorded token usage",
+            Tags = tags,
+            Tokens = new AgentMessageTokens(Input: 1000, Output: 20, Model: "gpt-5.6-sol",
+                InputIncludesCached: false, UsageNormalization: "openai-input-includes-cached-v1")
+        };
+
+    private sealed class FixtureClock(DateTime now) : TimeProvider
+    {
+        public DateTime Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private WebApplicationFactory<Program> BuildFactory(bool networked = false, TimeProvider? clock = null,
+        UsageCostInputCache? cache = null)
         => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
@@ -178,7 +390,12 @@ public sealed class UsageCockpitEndpointTests : IDisposable
                     ["AllowedHosts"] = "studio.test",
                     ["Logging:BackendFile:LogDirectory"] = Path.Combine(_root, "logs")
                 }));
-            builder.ConfigureTestServices(services => services.RemoveAll<IHostedService>());
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IHostedService>();
+                if (clock is not null) services.AddSingleton(clock);
+                if (cache is not null) services.AddSingleton(cache);
+            });
         });
 
     public void Dispose()

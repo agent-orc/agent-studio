@@ -71,7 +71,7 @@ const RUN_BASE_ORIGINS: Readonly<Record<string, string>> = {
 };
 
 const HIDDEN_DETAILS = new Set([
-  'gap', 'reason', 'findings', 'attempt', 'maxAttempts', 'followUpPrompt',
+  'gap', 'reason', 'findings', 'attempt', 'maxAttempts', 'followUpPrompt', 'decisionId',
 ]);
 
 const HIDDEN_BY_KIND: Readonly<Record<string, ReadonlySet<string>>> = {

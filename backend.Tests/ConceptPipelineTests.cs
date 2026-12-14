@@ -1,6 +1,5 @@
 using System.Text.Json;
 using AgentStudio.Git;
-using AgentStudio.Docs;
 
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;

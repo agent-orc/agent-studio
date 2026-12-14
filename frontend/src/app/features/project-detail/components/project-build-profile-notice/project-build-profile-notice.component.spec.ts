@@ -1,9 +1,10 @@
 import { TestBed } from '@angular/core/testing';
 import { ProjectBuildProfileNoticeComponent } from './project-build-profile-notice.component';
+import { WORKSPACE_DIRECTORY_PROVIDER } from '../../../../services/workspace-directory.provider';
 
 describe('ProjectBuildProfileNoticeComponent', () => {
   it('links to the checkout path when the repository is unavailable', async () => {
-    await TestBed.configureTestingModule({ imports: [ProjectBuildProfileNoticeComponent] }).compileComponents();
+    await TestBed.configureTestingModule({ imports: [ProjectBuildProfileNoticeComponent], providers: [WORKSPACE_DIRECTORY_PROVIDER] }).compileComponents();
     const fixture = TestBed.createComponent(ProjectBuildProfileNoticeComponent);
     fixture.componentRef.setInput('summary', {
       profile: null,
@@ -38,7 +39,7 @@ describe('ProjectBuildProfileNoticeComponent', () => {
     [null, 'No BuildProfile is declared and no verify commands can be derived.'],
     [{ status: 'declared' }, 'The declared BuildProfile and repository layout provide no verify commands.'],
   ])('explains the empty verify plan for profile %j', async (profile, expectedCopy) => {
-    await TestBed.configureTestingModule({ imports: [ProjectBuildProfileNoticeComponent] }).compileComponents();
+    await TestBed.configureTestingModule({ imports: [ProjectBuildProfileNoticeComponent], providers: [WORKSPACE_DIRECTORY_PROVIDER] }).compileComponents();
     const fixture = TestBed.createComponent(ProjectBuildProfileNoticeComponent);
     fixture.componentRef.setInput('summary', {
       profile,
@@ -56,7 +57,7 @@ describe('ProjectBuildProfileNoticeComponent', () => {
   });
 
   it('names the missing project definition and shows its example', async () => {
-    await TestBed.configureTestingModule({ imports: [ProjectBuildProfileNoticeComponent] }).compileComponents();
+    await TestBed.configureTestingModule({ imports: [ProjectBuildProfileNoticeComponent], providers: [WORKSPACE_DIRECTORY_PROVIDER] }).compileComponents();
     const fixture = TestBed.createComponent(ProjectBuildProfileNoticeComponent);
     fixture.componentRef.setInput('summary', {
       profile: null,

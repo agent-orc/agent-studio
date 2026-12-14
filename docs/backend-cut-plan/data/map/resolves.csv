@@ -43,15 +43,15 @@ backend/Features/Operator/Decisions/DecisionDeskActionEndpoints.cs,Operator,233,
 backend/Features/Operator/OperatorLogEndpoints.cs,Operator,141,GetRequiredService,AgentStudio.Registry.ProjectRegistry,Registry
 backend/Features/Operator/OperatorLogEndpoints.cs,Operator,155,GetRequiredService,AgentStudio.Operator.OperatorCoordinationStore,Operator
 backend/Features/Orchestrator/OrchestratorSessionEndpoints.cs,Orchestrator,82,GetService,AgentStudio.Host.OrchestratorContextHubBroadcaster,Host
-backend/Features/Personas/PersonaResearchCard.cs,Personas,76,GetRequiredService,AgentStudio.Tasks.TaskMutationService,Tasks
-backend/Features/Personas/PersonaResearchCard.cs,Personas,77,GetRequiredService,AgentStudio.Areas.AreaRegistryService,Areas
-backend/Features/Personas/PersonaResearchCard.cs,Personas,77,GetRequiredService,AgentStudio.Registry.ComponentRoutingService,Registry
-backend/Features/Personas/PersonaResearchCard.cs,Personas,78,GetRequiredService,AgentStudio.Pipeline.ModelRoutingPolicyRegistry,Pipeline
-backend/Features/Personas/PersonaResearchCard.cs,Personas,79,GetRequiredService,AgentStudio.Cli.CliRouter,Cli
-backend/Features/Personas/PersonaResearchCard.cs,Personas,79,GetRequiredService,AgentStudio.Pipeline.IModelRoutingModeProvider,Pipeline
-backend/Features/Personas/PersonaResearchCard.cs,Personas,80,GetRequiredService,AgentStudio.Tags.AutoTagCreationWorker,Tags
-backend/Features/Personas/PersonaResearchCard.cs,Personas,80,GetRequiredService,AgentStudio.Cli.QuotaAdmissionService,Cli
-backend/Features/Personas/PersonaResearchCard.cs,Personas,81,GetRequiredService,Microsoft.Extensions.Configuration.IConfiguration,(external)
+backend/Features/TeamMembers/TeamMemberResearchCard.cs,Team members,76,GetRequiredService,AgentStudio.Tasks.TaskMutationService,Tasks
+backend/Features/TeamMembers/TeamMemberResearchCard.cs,Team members,77,GetRequiredService,AgentStudio.Areas.AreaRegistryService,Areas
+backend/Features/TeamMembers/TeamMemberResearchCard.cs,Team members,77,GetRequiredService,AgentStudio.Registry.ComponentRoutingService,Registry
+backend/Features/TeamMembers/TeamMemberResearchCard.cs,Team members,78,GetRequiredService,AgentStudio.Pipeline.ModelRoutingPolicyRegistry,Pipeline
+backend/Features/TeamMembers/TeamMemberResearchCard.cs,Team members,79,GetRequiredService,AgentStudio.Cli.CliRouter,Cli
+backend/Features/TeamMembers/TeamMemberResearchCard.cs,Team members,79,GetRequiredService,AgentStudio.Pipeline.IModelRoutingModeProvider,Pipeline
+backend/Features/TeamMembers/TeamMemberResearchCard.cs,Team members,80,GetRequiredService,AgentStudio.Tags.AutoTagCreationWorker,Tags
+backend/Features/TeamMembers/TeamMemberResearchCard.cs,Team members,80,GetRequiredService,AgentStudio.Cli.QuotaAdmissionService,Cli
+backend/Features/TeamMembers/TeamMemberResearchCard.cs,Team members,81,GetRequiredService,Microsoft.Extensions.Configuration.IConfiguration,(external)
 backend/Features/Pipeline/BatchGate/BatchGatePilotService.IsolationFindings.cs,Pipeline,141,GetService,AgentStudio.Dispatch.DispatchStore,Dispatch
 backend/Features/Pipeline/BatchGate/BatchGatePilotService.Shutdown.cs,Pipeline,66,GetService,T,Pipeline
 backend/Features/Pipeline/BatchGate/BatchGatePilotService.cs,Pipeline,144,GetService,AgentStudio.Pipeline.GateHostOutageMonitor,Pipeline
@@ -200,7 +200,7 @@ backend/Features/Tasks/TaskCrudEndpoints.cs,Tasks,1681,GetRequiredService,AgentS
 backend/Features/Tasks/TaskCrudEndpoints.cs,Tasks,1696,GetRequiredService,AgentStudio.Pipeline.BatchGateStore,Pipeline
 backend/Features/Tasks/TaskCrudEndpoints.cs,Tasks,1721,GetService,AgentStudio.Pipeline.FailureInterventionService,Pipeline
 backend/Features/Tasks/TaskCrudEndpoints.cs,Tasks,2076,GetRequiredService,AgentStudio.Registry.WorkspaceRegistry,Registry
-backend/Features/Tasks/TaskCrudEndpoints.cs,Tasks,2077,GetRequiredService,AgentStudio.Personas.PersonaCatalogue,Personas
+backend/Features/Tasks/TaskCrudEndpoints.cs,Tasks,2077,GetRequiredService,AgentStudio.TeamMembers.TeamMemberCatalogue,Team members
 backend/Features/Tasks/TaskDetailResources.cs,Tasks,266,GetRequiredService,Microsoft.Extensions.Options.IOptions<TOptions>,(external)
 backend/Features/Tasks/TaskPipelineEndpoints.cs,Tasks,27,GetRequiredService,AgentStudio.Tokens.ITokenPricing,(external)
 backend/Features/Tasks/TaskRunnerEndpoints.cs,Tasks,20,GetRequiredService,AgentStudio.Tokens.ITokenPricing,(external)
@@ -217,9 +217,9 @@ backend/Host/Program.cs,Host,178,GetRequiredService,Microsoft.Extensions.Configu
 backend/Host/Program.cs,Host,179,GetRequiredService,System.Net.Http.IHttpClientFactory,(external)
 backend/Host/Program.cs,Host,182,GetRequiredService,AgentStudio.Review.ReviewPackageStore,Review
 backend/Host/Program.cs,Host,213,GetRequiredService,AgentStudio.Security.AccessSecurityStore,Security
-backend/Host/Program.cs,Host,213,GetRequiredService,AgentStudio.Personas.InstallationModelWatch,Personas
+backend/Host/Program.cs,Host,213,GetRequiredService,AgentStudio.TeamMembers.InstallationModelWatch,Team members
 backend/Host/Program.cs,Host,214,GetRequiredService,AgentStudio.Operator.DecisionDeskReadModel,Operator
-backend/Host/Program.cs,Host,214,GetRequiredService,AgentStudio.Personas.PersonaSchedulingService,Personas
+backend/Host/Program.cs,Host,214,GetRequiredService,AgentStudio.TeamMembers.TeamMemberSchedulingService,Team members
 backend/Host/Program.cs,Host,215,GetRequiredService,AgentStudio.Operator.OperatorCoordinationStore,Operator
 backend/Host/Program.cs,Host,215,GetRequiredService,AgentStudio.Operator.DecisionDeskJournal,Operator
 backend/Host/Program.cs,Host,216,GetRequiredService,AgentStudio.Magazine.MagazineStore,Magazine
@@ -389,7 +389,7 @@ backend/Host/Program.cs,Host,1342,GetRequiredService,Microsoft.Extensions.Config
 backend/Host/Program.cs,Host,1343,GetRequiredService,System.Net.Http.IHttpClientFactory,(external)
 backend/Host/Program.cs,Host,1352,GetRequiredService,AgentStudio.Pipeline.PostMergeRunStore,Pipeline
 backend/Host/Program.cs,Host,1359,GetRequiredService,AgentStudio.Pipeline.PostMergeRunStore,Pipeline
-backend/Host/Program.cs,Host,1360,GetRequiredService,AgentStudio.Personas.ILineGuardianClassifier,Personas
+backend/Host/Program.cs,Host,1360,GetRequiredService,AgentStudio.TeamMembers.ILineGuardianClassifier,Team members
 backend/Host/Program.cs,Host,1375,GetRequiredService,System.TimeProvider,(external)
 backend/Host/Program.cs,Host,1387,GetRequiredService,System.Net.Http.IHttpClientFactory,(external)
 backend/Host/Program.cs,Host,1388,GetRequiredService,Microsoft.Extensions.Configuration.IConfiguration,(external)
@@ -479,7 +479,7 @@ backend/Host/Program.cs,Host,1776,GetRequiredService,AgentStudio.Registry.Projec
 backend/Host/Program.cs,Host,1778,GetRequiredService,AgentStudio.Pipeline.PostMergeRunStore,Pipeline
 backend/Host/Program.cs,Host,1779,GetRequiredService,AgentStudio.Tasks.TaskScannerService,Tasks
 backend/Host/Program.cs,Host,1783,GetRequiredService,AgentStudio.Registry.ProjectRegistry,Registry
-backend/Host/Program.cs,Host,1784,GetRequiredService,AgentStudio.Personas.LineGuardianStore,Personas
+backend/Host/Program.cs,Host,1784,GetRequiredService,AgentStudio.TeamMembers.LineGuardianStore,Team members
 backend/Host/Program.cs,Host,1785,GetRequiredService,AgentStudio.Tasks.TaskScannerService,Tasks
 backend/Host/Program.cs,Host,1789,GetRequiredService,AgentStudio.Projects.HealthCheckStore,Projects
 backend/Host/Program.cs,Host,1790,GetRequiredService,AgentStudio.Tasks.TaskScannerService,Tasks
@@ -587,4 +587,4 @@ backend/Host/TaskServerPlaneProxy.cs,Host,248,GetRequiredService,System.Net.Http
 backend/Host/TaskServerPlaneProxy.cs,Host,367,GetRequiredService,Microsoft.Extensions.Logging.ILogger<TCategoryName>,(external)
 backend/Host/TaskServerPlaneProxy.cs,Host,434,GetService,AgentStudio.Tags.AutoTaggingService,Tags
 backend/Host/TaskServerPlaneProxy.cs,Host,443,GetRequiredService,AgentStudio.Registry.ProjectRegistry,Registry
-backend/Host/TaskServerPlaneProxy.cs,Host,520,GetRequiredService,AgentStudio.Personas.PersonaCatalogue,Personas
+backend/Host/TaskServerPlaneProxy.cs,Host,520,GetRequiredService,AgentStudio.TeamMembers.TeamMemberCatalogue,Team members

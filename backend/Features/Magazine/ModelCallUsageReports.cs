@@ -1,6 +1,6 @@
 using System.Text.Json;
 using AgentStudio.Host;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Registry;
 using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;

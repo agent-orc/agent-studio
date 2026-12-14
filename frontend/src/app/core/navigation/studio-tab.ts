@@ -1,0 +1,206 @@
+import type { GraphOptions } from './graph-route-options';
+
+/**
+ * Studio view taxonomy. Navigation owns it since frontend layering F02 so
+ * routing and persisted view state work without mounting the shell.
+ *
+ * The Increment 3 shell (AGT-5019) shows one view at a time beside the
+ * sidebar. Each view ("tab" for historical reasons) has a `kind`; the state
+ * service keeps recently opened views so closing one returns to the previous
+ * view. Each view type carries the minimum
+ * identifiers it needs; the renderer maps the kind to an existing feature
+ * component (board, job-detail, etc.).
+ */
+
+/** Board tab - one per project; key `board:<projectName>` or `board:__all__`. */
+export interface BoardTab { kind: 'board'; projectName: string; }
+
+/** Workspace-wide orchestrator Feed; singleton key `feed`. */
+interface FeedTab { kind: 'feed'; }
+interface DecisionDeskTab { kind: 'decision-desk' }
+export interface DecisionRecordTab { kind: 'decision-record'; id: string; }
+
+export interface IssueLocation { workspaceId: string; issueId: string }
+
+export interface MagazineLocation {
+  scope: string;
+  slug?: string;
+  revision?: number;
+  /** Return to the Project Hub's Magazine list for an article opened there. */
+  fromProjectHub?: true;
+  fromIssue?: IssueLocation;
+}
+
+/** One editor tab per scope, showing its list or an article. */
+export interface MagazineTab extends MagazineLocation { kind: 'magazine'; label?: string }
+
+/**
+ * Which project scope a task tab was opened in (AGT-2692).
+ *
+ * Stamped from the tab that was active at open time, never from the task's
+ * own project. The detail view always loads its data through the owning
+ * project's handle; this type only answers "which project is the app scoped
+ * to while this tab is active", so a task opened from the cross-project board
+ * keeps the shell in "All projects".
+ */
+export type TaskTabScope =
+  | { kind: 'all-projects' }
+  | { kind: 'project'; projectName: string };
+
+/** Task-detail tab — one per opened job; key `task:<taskKey>`. */
+export interface TaskTab { kind: 'task'; taskKey: string; scope?: TaskTabScope; }
+
+/**
+ * Stable target inside a project's Wiki. The document or folder path belongs
+ * to the shell-tab identity. Viewer modes such as Doc, Report, Source, and Edit
+ * remain local substate of that tab.
+ */
+export type WikiTabTarget =
+  | { kind: 'overview' }
+  | { kind: 'page'; relPath: string; title?: string }
+  | { kind: 'folder'; relPath: string; title?: string };
+
+/** Caller-owned intent for opening an editor target. */
+export type StudioTabReusePolicy = 'replace-current' | 'new';
+
+/** One address in the Wiki/Dossier document-family navigation stack. */
+export type DocumentTabTarget =
+  | { kind: 'wiki'; projectName: string; wikiTarget: WikiTabTarget }
+  | {
+      kind: 'workbench';
+      projectName: string;
+      projectId?: string;
+      workbenchId: string;
+      objectFocus?: string;
+      title?: string;
+      key?: string;
+    };
+
+/** Persisted, bounded browser-like history owned by one document tab. */
+export interface DocumentTabHistory {
+  entries: DocumentTabTarget[];
+  index: number;
+}
+
+/**
+ * Deck tab. Project rails share `hub:<projectName>` and adopt a newly requested
+ * section in place. Wiki targets are first-class internal destinations, keyed
+ * by project plus exact page or folder path.
+ */
+interface HubTab {
+  kind: 'hub';
+  projectName: string;
+  section?: string;
+  wikiTarget?: WikiTabTarget;
+  /** Optional exact row target when a task post-step links into Project Pipeline. */
+  pipelineStepId?: string;
+  /** AGT-3580: the `data-setting-key` field a remedy link focuses on the Settings rail. */
+  settingKey?: string;
+  /** Present only while this tab belongs to the Wiki/Dossier family. */
+  documentHistory?: DocumentTabHistory;
+  /** Stable identity of an explicitly reusable Wiki/Dossier editor tab. */
+  documentId?: string;
+}
+
+/** Shared overview, workspace-wide or filtered to one project. */
+interface GraphTab { kind: 'graph'; projectName: string | null; options: GraphOptions; }
+
+interface WorkbenchesTab { kind: 'workbenches'; projectName: string | null; }
+
+/** Isolated read-only Dossier viewer, one tab per project + Dossier id. */
+interface WorkbenchTab {
+  kind: 'workbench';
+  projectName: string;
+  /** Immutable registry id used by the canonical Project Hub URL. */
+  projectId?: string;
+  workbenchId: string;
+  objectFocus?: string;
+  title?: string;
+  /** Stable short reference shown by compact context surfaces when available. */
+  key?: string;
+  documentHistory?: DocumentTabHistory;
+  documentId?: string;
+}
+
+export interface WikiTabNavigationRequest {
+  target: WikiTabTarget;
+  reuse: StudioTabReusePolicy;
+}
+
+/** Full-screen diff tab; key `diff:<commitSha>`. */
+interface DiffTab { kind: 'diff'; commitSha: string; }
+
+/** Full-screen activity tab; key `activity:<taskKey>`. */
+interface ActivityTab { kind: 'activity'; taskKey: string; }
+
+/**
+ * Embedded Project-URL preview tab (AGT-2067) — one per configured URL;
+ * key `url-preview:<projectName>:<urlId>`. Renders the URL inside a
+ * sandboxed iframe (split-view beside the Orchestrator side sheet) instead
+ * of jumping to an external browser tab.
+ */
+interface UrlPreviewTab { kind: 'url-preview'; projectName: string; urlId: string; }
+
+/** Workspace settings tab — global settings surface opened from the ActivityBar gear. */
+interface WorkspaceSettingsTab { kind: 'workspace-settings'; }
+
+/** Workspace deployment matrix, independent of the selected project. */
+interface DeploymentDashboardTab { kind: 'deployment-dashboard'; }
+interface StructureTab { kind: 'structure'; projectName?: string; }
+export interface TeamTab {
+  kind: 'team';
+  teamMemberId: string | null;
+  workspaceId?: string;
+  issueId?: string;
+  goalKey?: string;
+  reportId?: string;
+}
+
+/**
+ * Workspace pages that need no project (AGT-5019): the project directory
+ * (every workspace with its projects and their destinations) and the
+ * orchestrator chat sessions, whose rows open in the orchestrator side sheet.
+ */
+export type WorkspacePage = 'projects' | 'chats';
+
+/** Workspace overview (welcome), or one of the workspace pages. */
+interface WelcomeTab { kind: 'welcome'; page?: WorkspacePage; }
+
+export type StudioTab = BoardTab | FeedTab | DecisionDeskTab | DecisionRecordTab | MagazineTab | TaskTab | HubTab | WorkbenchesTab | GraphTab | WorkbenchTab | DiffTab | ActivityTab | UrlPreviewTab | WorkspaceSettingsTab | DeploymentDashboardTab | StructureTab | TeamTab | WelcomeTab;
+
+/**
+ * Build the stable target identity for a tab. Replaceable substate is omitted:
+ * task pane tabs, Deck rails, and pipeline-row focus all
+ * update the existing destination instead of creating duplicate shell tabs.
+ */
+export function studioTabKey(tab: StudioTab): string {
+  switch (tab.kind) {
+    case 'board':    return `board:${tab.projectName}`;
+    case 'feed':     return 'feed';
+    case 'decision-desk': return 'decision-desk';
+    case 'decision-record': return `decision-record:${tab.id}`;
+    case 'magazine': return `magazine:${tab.scope}`;
+    case 'task':     return `task:${tab.taskKey}`;
+    case 'hub': {
+      if (tab.documentId) return `document:${tab.documentId}`;
+      if (tab.section !== 'wiki') return `hub:${tab.projectName}`;
+      const target = tab.wikiTarget;
+      if (!target || target.kind === 'overview') return `hub:${tab.projectName}:wiki`;
+      const path = target.relPath.trim().replace(/^docs\//i, '');
+      return `hub:${tab.projectName}:wiki:${target.kind}:${encodeURIComponent(path)}`;
+    }
+    case 'graph': return 'graph';
+    case 'workbenches': return `workbenches:${tab.projectName ?? '__all__'}`;
+    case 'workbench': return tab.documentId
+      ? `document:${tab.documentId}`
+      : `workbench:${tab.projectName}:${tab.workbenchId}`;
+    case 'diff':     return `diff:${tab.commitSha}`;
+    case 'activity': return `activity:${tab.taskKey}`;
+    case 'url-preview': return `url-preview:${tab.projectName}:${tab.urlId}`;
+    case 'workspace-settings': return 'workspace-settings';
+    case 'deployment-dashboard': return 'deployment-dashboard';
+    case 'structure': return `structure:${tab.projectName ?? 'workspace'}`;
+    case 'team': return `team:${tab.teamMemberId ?? 'all'}`;
+    case 'welcome':  return tab.page ? `welcome:${tab.page}` : 'welcome';
+  }
+}

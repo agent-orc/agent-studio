@@ -70,3 +70,6 @@ member InstanceStartupMeasurementCollection BatchGateHostStartupCostTests
 
 collection InstanceRetentionCollection sweeps the process-wide suite state and temporarily replaces its ancestors with links; concurrent host fixtures must not access that state
 member InstanceRetentionCollection HostInstanceRetentionTests
+
+collection HostServiceRegistrationSnapshotCollection observes the process-wide host build events and restores the static bootstrap logger after the captured build.
+member HostServiceRegistrationSnapshotCollection HostServiceRegistrationSnapshotTests

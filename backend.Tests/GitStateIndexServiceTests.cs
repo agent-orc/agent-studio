@@ -319,7 +319,7 @@ public sealed class GitStateIndexServiceTests(ITestOutputHelper output) : IDispo
             new Dictionary<string, TaskIntegrationStatus>(StringComparer.Ordinal),
             new Dictionary<string, TaskPublishSignal>(StringComparer.Ordinal),
             new Dictionary<string, TaskTestRunEvidence>(StringComparer.Ordinal),
-            new Dictionary<string, AgentStudio.Review.ReviewProjectionView>(StringComparer.Ordinal)),
+            new Dictionary<string, AgentStudio.Shared.ReviewProjectionView>(StringComparer.Ordinal)),
             DateTimeOffset.UtcNow.AddMinutes(-1));
 
         var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

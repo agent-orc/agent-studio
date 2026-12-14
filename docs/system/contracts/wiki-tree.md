@@ -253,7 +253,7 @@ The page kinds are `design`, `concept`, `exploration`, `workbench`, and
 passes its due date, `DecisionReminderSweep` gives its ADR-style record under
 `operations/decisions/<KEY>.md` the frontmatter `pageKind: decision` and
 `lifecycleState: review-requested`, so the workbench inbox lists it. Deciding the
-card rewrites the record without the frontmatter, and the page leaves the inbox.
+card replaces the reminder with a link to its [installation decision record](decision-records.md), and the page leaves the inbox.
 See [the task domain](../domains/tasks.md) for the reminder rule.
 `editedBy` and `editedAt` describe the lifecycle edit, not an inferred Git
 author. Every transition appends a history entry and updates the current state,
@@ -286,8 +286,8 @@ node and folder row:
 | Field | Meaning |
 |---|---|
 | `kind` | `plan`, `decision`, `research`, `guide` or `story` (the document board's kinds); `null` when unset. A Guide is a page with kind `guide` and an owner. |
-| `owner` | Owner persona id; `ownerTitle` is its persona title when the Studio knows the persona. |
-| `contributors` | Further persona ids. |
+| `owner` | Owner team member id; `ownerTitle` is its team member title when the Studio knows the team member. |
+| `contributors` | Further team member ids. |
 | `kindSource`, `ownerSource` | `dossier`, `sidecar`, `folder-rule` or `default` (owner only). |
 
 Resolution order, first value wins:

@@ -133,7 +133,7 @@ public sealed class BatchGateFormationIntentTests : BatchGatePilotServiceTests
             try { await planner.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None); }
             catch (IOException ex) when (ex.Message == "flight held by the test")
             {
-                AgentStudio.Diagnostics.SilentCatch.Note(ex, "The held flight ended");
+                AgentStudio.Shared.SilentCatch.Note(ex, "The held flight ended");
             }
         }
 

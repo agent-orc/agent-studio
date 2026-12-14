@@ -817,6 +817,93 @@ public sealed class ProjectEnvironmentServiceTests : IDisposable
         Assert.Equal("stage", service.Claim("stage-host")!.EnvironmentId);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Federated_target_requires_runner_capability_and_keeps_its_mode_on_reclaim(bool schemaTwo)
+    {
+        var config = SecretConfig();
+        const string prefix = "WorkloadIdentity:Targets:cluster:";
+        config["WorkloadIdentity:IssuerUrl"] = "https://issuer.test/oidc";
+        config[prefix + "CredentialMode"] = "federated";
+        config[prefix + "Kind"] = "kubernetes";
+        config[prefix + "Project"] = "demo";
+        config[prefix + "Environment"] = "stage";
+        config[prefix + "Audiences:0"] = "stage-deploy";
+        config[prefix + "ClusterUrl"] = "https://cluster.test";
+        config[prefix + "Namespace"] = "apps";
+        config[prefix + "Deployment"] = "workload";
+        config[prefix + "Container"] = "app";
+        var scanner = Scanner(config);
+        var service = new ProjectEnvironmentService(config, scanner,
+            new GitService(NullLogger<GitService>.Instance, scanner, config),
+            new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config), _clock);
+        var directory = Directory.CreateDirectory(Path.Combine(config["TaskRepository"]!, "deployments"));
+        var job = new DeployJob("cloud-job", "demo", "stage", "stage-host", _artifact,
+            schemaTwo ? "ssh-v2" : "container", "8181", null, [], 8080, null, "queued",
+            _clock.GetUtcNow().UtcDateTime, EnvironmentKind: "stage")
+        {
+            SshSteps = schemaTwo
+                ? [new ProjectDeployStep("container", "app", "stage-host", null, null, null, [], ["staging"])]
+                : []
+        };
+        config["DeploySsh:Targets:stage-host:CredentialMode"] = "certificate";
+        File.WriteAllText(Path.Combine(directory.FullName, "demo.json"),
+            JsonSerializer.Serialize(new { jobs = new[] { job } }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+
+        Assert.Null(service.Claim(job.HostId));
+        var first = service.Claim(job.HostId, federatedDeployCapability: FederatedDeployCredentials.Capability)!;
+        Assert.Equal("federated", first.CredentialMode);
+        Assert.Equal("short-lived", first.CredentialLifetime);
+        Assert.Null(first.SshCredentialMode);
+        Assert.Null(first.SshCredentialLifetime);
+        Assert.Equal("stage-deploy", first.FederationTarget!.Audience);
+
+        config[prefix + "CredentialMode"] = "stored-secret";
+        _clock.Advance(ProjectEnvironmentService.LeaseDuration);
+        Assert.Null(service.Claim(job.HostId));
+        var reclaimed = service.Claim(job.HostId, federatedDeployCapability: FederatedDeployCredentials.Capability)!;
+        Assert.Equal(first.FederationTarget, reclaimed.FederationTarget);
+        Assert.NotEqual(first.LeaseToken, reclaimed.LeaseToken);
+        Assert.False(service.Report("demo", job.Id, new(first.LeaseToken!, false, "federation-token-refused")));
+        Assert.True(service.Report("demo", job.Id, new(reclaimed.LeaseToken!, false, "federation-token-refused")));
+        using var persisted = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory.FullName, "demo.json")));
+        var settled = Assert.Single(persisted.RootElement.GetProperty("jobs").EnumerateArray());
+        Assert.Equal("federation-token-refused", settled.GetProperty("evidence").GetString());
+    }
+
+    [Fact]
+    public void Certificate_target_requires_runner_capability_and_keeps_its_mode_on_reclaim()
+    {
+        var config = SecretConfig();
+        config["DeploySsh:Targets:stage-host:CredentialMode"] = "certificate";
+        var scanner = Scanner(config);
+        var service = new ProjectEnvironmentService(config, scanner,
+            new GitService(NullLogger<GitService>.Instance, scanner, config),
+            new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config), _clock);
+        var directory = Directory.CreateDirectory(Path.Combine(config["TaskRepository"]!, "deployments"));
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var job = new DeployJob("ssh-job", "demo", "stage", "stage-host", _artifact, "ssh-v2", "fixture", null,
+            [], 0, null, "queued", now, EnvironmentKind: "stage")
+        {
+            SshSteps = [new ProjectDeployStep("container", "app", "stage-host", null, null, null, [], ["staging"])],
+        };
+        File.WriteAllText(Path.Combine(directory.FullName, "demo.json"),
+            JsonSerializer.Serialize(new { jobs = new[] { job } }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+
+        Assert.Null(service.Claim(job.HostId));
+        var first = service.Claim(job.HostId, sshCredentialCapability: SshDeployCredentials.CertificateCapability)!;
+        Assert.Equal("certificate", first.SshCredentialMode);
+        Assert.Equal("short-lived", first.SshCredentialLifetime);
+
+        config["DeploySsh:Targets:stage-host:CredentialMode"] = "stored-key";
+        _clock.Advance(ProjectEnvironmentService.LeaseDuration);
+        Assert.Null(service.Claim(job.HostId));
+        var reclaimed = service.Claim(job.HostId, sshCredentialCapability: SshDeployCredentials.CertificateCapability)!;
+        Assert.Equal("certificate", reclaimed.SshCredentialMode);
+        Assert.NotEqual(first.LeaseToken, reclaimed.LeaseToken);
+    }
+
     [Fact]
     public void HostMove_RoutesClaimAndSshTargetToCurrentHostWithSnapshotPaths()
     {
@@ -839,6 +926,8 @@ public sealed class ProjectEnvironmentServiceTests : IDisposable
         Assert.Null(service.Claim("stage-host"));
         var claimed = service.Claim("new-host");
         Assert.Equal("new-host", Assert.Single(claimed!.SshSteps).Target);
+        Assert.Equal("stored-key", claimed.SshCredentialMode);
+        Assert.Equal("long-lived", claimed.SshCredentialLifetime);
     }
 
     [Fact]
@@ -1102,10 +1191,10 @@ public sealed class ProjectEnvironmentServiceTests : IDisposable
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
                 TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.RemoveAll<AgentStudio.Pipeline.PostMergeRunStore>();
-                services.AddSingleton(new AgentStudio.Pipeline.PostMergeRunStore(Path.Combine(_root, "post-merge")));
-                services.RemoveAll<AgentStudio.Pipeline.TestQuarantineStore>();
-                services.AddSingleton(new AgentStudio.Pipeline.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
+                services.RemoveAll<AgentStudio.Integration.PostMergeRunStore>();
+                services.AddSingleton(new AgentStudio.Integration.PostMergeRunStore(Path.Combine(_root, "post-merge")));
+                services.RemoveAll<AgentStudio.Gates.TestQuarantineStore>();
+                services.AddSingleton(new AgentStudio.Gates.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
             });
         });
         using var client = factory.CreateClient();

@@ -43,7 +43,7 @@ shared,move down,AgentStudio.TestRuns.TaskTestEvidenceSource,TestRuns,record,dat
 shared,move down,AgentStudio.TestRuns.TaskTestRunEvidence,TestRuns,record,data,15,OrchestratorApi,AgentStudio.Shared,backend/Features/TestRuns/TestRunModels.cs
 shared,move down,AgentStudio.Dispatch.DispatchWeightRevision,Dispatch,record,data,20,OrchestratorApi,AgentStudio.Shared,backend/Features/Dispatch/DispatchReviewProjection.cs
 shared,interface,AgentStudio.Operator.CapacityTrialRecord,Operator,record,data,30,OrchestratorApi,AgentStudio.Shared,backend/Features/Operator/Capacity/CapacityTrialModels.cs
-shared,interface,AgentStudio.Personas.PersonaDescriptorValidator,Personas,static class,helper,141,OrchestratorApi,AgentStudio.Shared,backend/Features/Personas/PersonaDescriptor.cs
+shared,interface,AgentStudio.TeamMembers.TeamMemberDescriptorValidator,Team members,static class,helper,141,OrchestratorApi,AgentStudio.Shared,backend/Features/TeamMembers/TeamMemberDescriptor.cs
 host,move down,AgentStudio.Host.TaskServerPlaneProxy,Host,static class,helper,619,OrchestratorApi (Host),AgentStudio.Features,backend/Host/TaskServerPlaneProxy.cs
 host,move down,AgentStudio.Host.TaskServerPlaneProxyEndpoint,Host,class,data,6,OrchestratorApi (Host),AgentStudio.Features,backend/Host/TaskServerPlaneProxy.cs
 host,move down,AgentStudio.Host.EndpointMapping,Host,static class,helper,197,OrchestratorApi (Host),AgentStudio.Features,backend/Host/EndpointMapping.cs
@@ -319,15 +319,15 @@ core-security,move down,AgentStudio.Dispatch.DispatcherRoleV1,Dispatch,record,da
 core-security,move down,AgentStudio.Runner.MonolithTransitionAdapter,Runner,static class,helper,780,AgentStudio.Features,AgentStudio.Security,backend/Features/Runner/MonolithTransitionAdapter.cs
 core-security,move down,AgentStudio.Runner.OrchestratorDecisionAction,Runner,enum,data,6,AgentStudio.Features,AgentStudio.Security,backend/Features/Runner/ReviewDecisionParsing.cs
 core-security,move down,AgentStudio.Runner.OrchestratorDecisionVerdict,Runner,record,data,1,AgentStudio.Features,AgentStudio.Security,backend/Features/Runner/ReviewDecisionParsing.cs
-core-security,move down,AgentStudio.Personas.PersonaAttributesV1,Personas,record,data,6,AgentStudio.Features,AgentStudio.Security,backend/Features/Personas/PersonaDescriptor.cs
-core-security,move down,AgentStudio.Personas.PersonaBudgetV1,Personas,record,data,7,AgentStudio.Features,AgentStudio.Security,backend/Features/Personas/PersonaDescriptor.cs
-core-security,move down,AgentStudio.Personas.PersonaCadenceV1,Personas,record,data,7,AgentStudio.Features,AgentStudio.Security,backend/Features/Personas/PersonaDescriptor.cs
-core-security,move down,AgentStudio.Personas.PersonaDescriptorV1,Personas,record,data,25,AgentStudio.Features,AgentStudio.Security,backend/Features/Personas/PersonaDescriptor.cs
-core-security,move down,AgentStudio.Personas.PersonaDispatchStrategyV1,Personas,record,data,1,AgentStudio.Features,AgentStudio.Security,backend/Features/Personas/PersonaDescriptor.cs
-core-security,move down,AgentStudio.Personas.PersonaDispatchV1,Personas,record,data,2,AgentStudio.Features,AgentStudio.Security,backend/Features/Personas/PersonaDescriptor.cs
-core-security,move down,AgentStudio.Personas.PersonaModelV1,Personas,record,data,1,AgentStudio.Features,AgentStudio.Security,backend/Features/Personas/PersonaDescriptor.cs
-core-security,move down,AgentStudio.Personas.PersonaReportV1,Personas,record,data,5,AgentStudio.Features,AgentStudio.Security,backend/Features/Personas/PersonaDescriptor.cs
-core-security,move down,AgentStudio.Personas.PersonaScopeV1,Personas,record,data,5,AgentStudio.Features,AgentStudio.Security,backend/Features/Personas/PersonaDescriptor.cs
+core-security,move down,AgentStudio.TeamMembers.TeamMemberAttributesV1,Team members,record,data,6,AgentStudio.Features,AgentStudio.Security,backend/Features/TeamMembers/TeamMemberDescriptor.cs
+core-security,move down,AgentStudio.TeamMembers.TeamMemberBudgetV1,Team members,record,data,7,AgentStudio.Features,AgentStudio.Security,backend/Features/TeamMembers/TeamMemberDescriptor.cs
+core-security,move down,AgentStudio.TeamMembers.TeamMemberCadenceV1,Team members,record,data,7,AgentStudio.Features,AgentStudio.Security,backend/Features/TeamMembers/TeamMemberDescriptor.cs
+core-security,move down,AgentStudio.TeamMembers.TeamMemberDescriptorV1,Team members,record,data,25,AgentStudio.Features,AgentStudio.Security,backend/Features/TeamMembers/TeamMemberDescriptor.cs
+core-security,move down,AgentStudio.TeamMembers.TeamMemberDispatchStrategyV1,Team members,record,data,1,AgentStudio.Features,AgentStudio.Security,backend/Features/TeamMembers/TeamMemberDescriptor.cs
+core-security,move down,AgentStudio.TeamMembers.TeamMemberDispatchV1,Team members,record,data,2,AgentStudio.Features,AgentStudio.Security,backend/Features/TeamMembers/TeamMemberDescriptor.cs
+core-security,move down,AgentStudio.TeamMembers.TeamMemberModelV1,Team members,record,data,1,AgentStudio.Features,AgentStudio.Security,backend/Features/TeamMembers/TeamMemberDescriptor.cs
+core-security,move down,AgentStudio.TeamMembers.TeamMemberReportV1,Team members,record,data,5,AgentStudio.Features,AgentStudio.Security,backend/Features/TeamMembers/TeamMemberDescriptor.cs
+core-security,move down,AgentStudio.TeamMembers.TeamMemberScopeV1,Team members,record,data,5,AgentStudio.Features,AgentStudio.Security,backend/Features/TeamMembers/TeamMemberDescriptor.cs
 core-security,move down,AgentStudio.Operator.IOperatorDecisionFactSource,Operator,interface,data,8,AgentStudio.Features,AgentStudio.Security,backend/Features/Operator/Decisions/OperatorDecisionFactSources.cs
 core-security,move down,AgentStudio.Operator.OperatorDecisionFact,Operator,record,data,16,AgentStudio.Features,AgentStudio.Security,backend/Features/Operator/Decisions/OperatorDecisionContracts.cs
 core-security,move down,AgentStudio.Operator.OperatorEvidenceLink,Operator,record,data,1,AgentStudio.Features,AgentStudio.Security,backend/Features/Operator/Decisions/OperatorDecisionContracts.cs
@@ -368,12 +368,12 @@ core-security,interface,AgentStudio.Tasks.TaskCrudEndpoints,Tasks,static class,h
 core-security,interface,AgentStudio.Tasks.TaskIndexCache,Tasks,class,service,1942,AgentStudio.Features,AgentStudio.Security,backend/Features/Tasks/TaskIndexCache.cs
 core-security,interface,AgentStudio.Tasks.TaskScannerService,Tasks,class,service,2692,AgentStudio.Features,AgentStudio.Security,backend/Features/Tasks/TaskScannerService.cs
 core-security,interface,AgentStudio.Tasks.TimelineLog,Tasks,class,service,161,AgentStudio.Features,AgentStudio.Security,backend/Features/Tasks/TimelineLog.cs
-core-security,interface,AgentStudio.Personas.AssignmentPublicationGuard,Personas,class,service,28,AgentStudio.Features,AgentStudio.Security,backend/Features/Personas/Installation/AssignmentPublicationGuard.cs
-core-security,interface,AgentStudio.Personas.FleetOperatorPolicy,Personas,static class,helper,47,AgentStudio.Features,AgentStudio.Security,backend/Features/Personas/FleetOperatorPolicy.cs
-core-security,interface,AgentStudio.Personas.InstallationAssignments,Personas,class,service,513,AgentStudio.Features,AgentStudio.Security,backend/Features/Personas/Installation/InstallationAssignments.Execution.cs
-core-security,interface,AgentStudio.Personas.InstallationMeasurements,Personas,static class,helper,72,AgentStudio.Features,AgentStudio.Security,backend/Features/Personas/Installation/InstallationMeasurements.cs
-core-security,interface,AgentStudio.Personas.InstallationModelWatch,Personas,class,service,337,AgentStudio.Features,AgentStudio.Security,backend/Features/Personas/ModelWatch/InstallationModelWatch.cs
-core-security,interface,AgentStudio.Personas.PersonaActivationV1,Personas,record,data,23,AgentStudio.Features,AgentStudio.Security,backend/Features/Personas/PersonaActivationStore.cs
+core-security,interface,AgentStudio.TeamMembers.AssignmentPublicationGuard,Team members,class,service,28,AgentStudio.Features,AgentStudio.Security,backend/Features/TeamMembers/Installation/AssignmentPublicationGuard.cs
+core-security,interface,AgentStudio.TeamMembers.FleetOperatorPolicy,Team members,static class,helper,47,AgentStudio.Features,AgentStudio.Security,backend/Features/TeamMembers/FleetOperatorPolicy.cs
+core-security,interface,AgentStudio.TeamMembers.InstallationAssignments,Team members,class,service,513,AgentStudio.Features,AgentStudio.Security,backend/Features/TeamMembers/Installation/InstallationAssignments.Execution.cs
+core-security,interface,AgentStudio.TeamMembers.InstallationMeasurements,Team members,static class,helper,72,AgentStudio.Features,AgentStudio.Security,backend/Features/TeamMembers/Installation/InstallationMeasurements.cs
+core-security,interface,AgentStudio.TeamMembers.InstallationModelWatch,Team members,class,service,337,AgentStudio.Features,AgentStudio.Security,backend/Features/TeamMembers/ModelWatch/InstallationModelWatch.cs
+core-security,interface,AgentStudio.TeamMembers.TeamMemberActivationV1,Team members,record,data,23,AgentStudio.Features,AgentStudio.Security,backend/Features/TeamMembers/TeamMemberActivationStore.cs
 core-security,interface,AgentStudio.Magazine.MagazineEndpoints,Magazine,static class,helper,326,AgentStudio.Features,AgentStudio.Security,backend/Features/Magazine/MagazineEndpoints.cs
 core-security,interface,AgentStudio.Operator.OperatorCoordinationStore,Operator,class,service,245,AgentStudio.Features,AgentStudio.Security,backend/Features/Operator/OperatorCoordinationStore.cs
 core-security,interface,AgentStudio.Pipeline.BatchIsolationGuard,Pipeline,class,service,42,AgentStudio.Features,AgentStudio.Security,backend/Features/Pipeline/BatchGate/BatchIsolationGuard.cs
@@ -761,7 +761,7 @@ core-tasks,interface,AgentStudio.Docs.DecisionRecordService,Docs,class,service,2
 core-tasks,interface,AgentStudio.Operator.OperatorCoordinationStore,Operator,class,service,245,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Operator/OperatorCoordinationStore.cs
 core-tasks,interface,AgentStudio.Pipeline.BatchBaseRedPolicy,Pipeline,static class,helper,25,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Pipeline/BatchGate/BatchBaseRedPolicy.cs
 core-tasks,interface,AgentStudio.Pipeline.BuildTestGateResult,Pipeline,record,data,133,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Pipeline/BuildTestGateRunner.cs
-core-tasks,interface,AgentStudio.Personas.InstallationAssignmentRunner,Personas,class,service,160,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Personas/Installation/InstallationAssignmentRunner.cs
+core-tasks,interface,AgentStudio.TeamMembers.InstallationAssignmentRunner,Team members,class,service,160,AgentStudio.Features,AgentStudio.Tasks,backend/Features/TeamMembers/Installation/InstallationAssignmentRunner.cs
 core-tasks,interface,AgentStudio.Pipeline.WorkspaceArtifactCommitService,Pipeline,class,service,1598,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Pipeline/WorkspaceArtifactCommitService.cs
 core-tasks,interface,AgentStudio.Docs.DossierMaintenanceService,Docs,class,service,191,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Docs/DossierMaintenanceService.cs
 core-tasks,interface,AgentStudio.Pipeline.IntegrationConflictOwnership,Pipeline,class,service,429,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Pipeline/IntegrationConflictOwnership.cs
@@ -799,7 +799,7 @@ core-tasks,interface,AgentStudio.Tokens.TaskTokenSummaryFold,Tokens,static class
 core-tasks,interface,AgentStudio.Magazine.AcceptedResearchArticlePublisher,Magazine,class,service,452,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Magazine/AcceptedResearchArticlePublisher.cs
 core-tasks,interface,AgentStudio.Magazine.MagazineAccess,Magazine,static class,helper,69,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Magazine/MagazineEndpoints.cs
 core-tasks,interface,AgentStudio.Operator.OperatorEndpoints,Operator,static class,helper,205,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Operator/OperatorEndpoints.cs
-core-tasks,interface,AgentStudio.Personas.PersonaCatalogue,Personas,class,service,47,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Personas/PersonaCatalogue.cs
+core-tasks,interface,AgentStudio.TeamMembers.TeamMemberCatalogue,Team members,class,service,47,AgentStudio.Features,AgentStudio.Tasks,backend/Features/TeamMembers/TeamMemberCatalogue.cs
 core-tasks,interface,AgentStudio.GeneratedFiles.FileGenerationIndex,GeneratedFiles,class,service,183,AgentStudio.Features,AgentStudio.Tasks,backend/Features/GeneratedFiles/FileGenerationIndex.cs
 core-tasks,interface,AgentStudio.Areas.AreaRegistryService,Areas,class,service,100,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Areas/AreaRegistryService.cs
 core-tasks,interface,AgentStudio.Dispatch.DispatchRecutArchivePermit,Dispatch,class,service,6,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Dispatch/DispatchRecutArchivePermit.cs
@@ -833,7 +833,7 @@ core-tasks,interface,AgentStudio.Runner.AutoReviewDeliveryResumeService,Runner,c
 core-tasks,interface,AgentStudio.Runner.ReviewClaimUnclaimableLog,Runner,class,service,100,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Runner/ReviewClaimStagnation.cs
 core-tasks,interface,AgentStudio.Runner.ReviewInfrastructureRetryScheduler,Runner,class,service,470,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Runner/ReviewInfrastructureRetryScheduler.cs
 core-tasks,interface,AgentStudio.Runner.UiTaskPipelineRouter,Runner,static class,helper,23,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Runner/UiTaskPipelineRouter.cs
-core-tasks,interface,AgentStudio.Personas.LineGuardianStore,Personas,class,service,199,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Personas/LineGuardianStore.cs
+core-tasks,interface,AgentStudio.TeamMembers.LineGuardianStore,Team members,class,service,199,AgentStudio.Features,AgentStudio.Tasks,backend/Features/TeamMembers/LineGuardianStore.cs
 core-tasks,interface,AgentStudio.Pipeline.ModelMigrationPolicy,Pipeline,static class,helper,50,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Pipeline/ModelMigrationCatalogRegistry.cs
 core-tasks,interface,AgentStudio.Runner.PickupLockFile,Runner,class,service,285,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Runner/PickupLockFile.cs
 core-tasks,interface,AgentStudio.Tokens.TokenParticipants,Tokens,static class,helper,26,AgentStudio.Features,AgentStudio.Tasks,backend/Features/Tokens/Identity/TokenParticipants.cs
@@ -884,19 +884,19 @@ core-pipeline,move down,AgentStudio.Runner.RunnerPickupPause,Runner,record,data,
 core-pipeline,move down,AgentStudio.Runner.TaskServerCpuIncident,Runner,record,data,1,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Runner/TaskServerCpuMonitor.cs
 core-pipeline,move down,AgentStudio.Runner.TaskServerCpuStatus,Runner,record,data,3,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Runner/TaskServerCpuMonitor.cs
 core-pipeline,move down,AgentStudio.Runner.ReviewAspectModelChoice,Runner,record,data,1,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Runner/ReviewAspectModels/ReviewAspectModelPolicy.cs
-core-pipeline,move down,AgentStudio.Personas.GuardianOwnerItem,Personas,record,data,2,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Personas/LineGuardianStore.cs
-core-pipeline,move down,AgentStudio.Personas.GuardianClassification,Personas,record,data,1,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Personas/LineGuardianClassifier.cs
-core-pipeline,move down,AgentStudio.Personas.GuardianCriterion,Personas,record,data,3,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Personas/GuardianReview.cs
-core-pipeline,move down,AgentStudio.Personas.GuardianDisagreement,Personas,record,data,2,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Personas/GuardianReview.cs
-core-pipeline,move down,AgentStudio.Personas.GuardianMeasurements,Personas,record,data,2,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Personas/GuardianReview.cs
-core-pipeline,move down,AgentStudio.Personas.GuardianModelAttempt,Personas,record,data,5,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Personas/LineGuardianStore.cs
-core-pipeline,move down,AgentStudio.Personas.GuardianProjectState,Personas,record,data,9,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Personas/LineGuardianStore.cs
-core-pipeline,move down,AgentStudio.Personas.GuardianRecoveryHandoff,Personas,record,data,2,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Personas/LineGuardianStore.cs
-core-pipeline,move down,AgentStudio.Personas.GuardianReview,Personas,record,data,4,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Personas/GuardianReview.cs
-core-pipeline,move down,AgentStudio.Personas.GuardianReviewEvidence,Personas,record,data,3,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Personas/GuardianReview.cs
-core-pipeline,move down,AgentStudio.Personas.GuardianReviewProjection,Personas,static class,helper,59,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Personas/GuardianReview.cs
-core-pipeline,move down,AgentStudio.Personas.GuardianShadowRecord,Personas,record,data,2,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Personas/LineGuardianStore.cs
-core-pipeline,move down,AgentStudio.Personas.GuardianUsage,Personas,record,data,1,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Personas/LineGuardianStore.cs
+core-pipeline,move down,AgentStudio.TeamMembers.GuardianOwnerItem,Team members,record,data,2,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/TeamMembers/LineGuardianStore.cs
+core-pipeline,move down,AgentStudio.TeamMembers.GuardianClassification,Team members,record,data,1,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/TeamMembers/LineGuardianClassifier.cs
+core-pipeline,move down,AgentStudio.TeamMembers.GuardianCriterion,Team members,record,data,3,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/TeamMembers/GuardianReview.cs
+core-pipeline,move down,AgentStudio.TeamMembers.GuardianDisagreement,Team members,record,data,2,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/TeamMembers/GuardianReview.cs
+core-pipeline,move down,AgentStudio.TeamMembers.GuardianMeasurements,Team members,record,data,2,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/TeamMembers/GuardianReview.cs
+core-pipeline,move down,AgentStudio.TeamMembers.GuardianModelAttempt,Team members,record,data,5,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/TeamMembers/LineGuardianStore.cs
+core-pipeline,move down,AgentStudio.TeamMembers.GuardianProjectState,Team members,record,data,9,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/TeamMembers/LineGuardianStore.cs
+core-pipeline,move down,AgentStudio.TeamMembers.GuardianRecoveryHandoff,Team members,record,data,2,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/TeamMembers/LineGuardianStore.cs
+core-pipeline,move down,AgentStudio.TeamMembers.GuardianReview,Team members,record,data,4,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/TeamMembers/GuardianReview.cs
+core-pipeline,move down,AgentStudio.TeamMembers.GuardianReviewEvidence,Team members,record,data,3,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/TeamMembers/GuardianReview.cs
+core-pipeline,move down,AgentStudio.TeamMembers.GuardianReviewProjection,Team members,static class,helper,59,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/TeamMembers/GuardianReview.cs
+core-pipeline,move down,AgentStudio.TeamMembers.GuardianShadowRecord,Team members,record,data,2,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/TeamMembers/LineGuardianStore.cs
+core-pipeline,move down,AgentStudio.TeamMembers.GuardianUsage,Team members,record,data,1,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/TeamMembers/LineGuardianStore.cs
 core-pipeline,move down,AgentStudio.Tokens.ProjectTokenDataFreshness,Tokens,record,data,45,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Tokens/Aggregation/ProjectTokenUsageModels.cs
 core-pipeline,move down,AgentStudio.Tokens.ReviewMetric,Tokens,record,data,2,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Tokens/Aggregation/ReviewStatisticsFold.cs
 core-pipeline,move down,AgentStudio.Tokens.ReviewStatistics,Tokens,record,data,18,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Tokens/Aggregation/ReviewStatisticsFold.cs
@@ -942,7 +942,7 @@ core-pipeline,interface,AgentStudio.Runner.RemoteQueueStarvationWatchdog,Runner,
 core-pipeline,interface,AgentStudio.Runner.V1ReviewPlaneEndpoints,Runner,static class,helper,4419,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Runner/V1ReviewPlaneEndpoints.cs
 core-pipeline,interface,AgentStudio.Runner.UiIterationGate,Runner,static class,helper,170,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Runner/UiIterationGate.cs
 core-pipeline,interface,AgentStudio.Runner.ReviewAspectModelPolicy,Runner,static class,helper,116,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Runner/ReviewAspectModels/ReviewAspectModelPolicy.cs
-core-pipeline,interface,AgentStudio.Personas.LineGuardianStore,Personas,class,service,199,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Personas/LineGuardianStore.cs
+core-pipeline,interface,AgentStudio.TeamMembers.LineGuardianStore,Team members,class,service,199,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/TeamMembers/LineGuardianStore.cs
 core-pipeline,interface,AgentStudio.Runner.V1ReviewExecutorRegistry,Runner,class,service,1825,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Runner/V1ReviewPlaneEndpoints.cs
 core-pipeline,interface,AgentStudio.Git.BranchReclaimTriggerService,Git,class,service,188,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Git/BranchReclaimTriggerService.cs
 core-pipeline,interface,AgentStudio.Runner.AutoReviewStrandingWatchdog,Runner,class,service,1220,AgentStudio.Features,AgentStudio.Pipeline,backend/Features/Runner/AutoReviewStrandingWatchdog.cs
@@ -1009,8 +1009,8 @@ apps-rest,interface,AgentStudio.ProjectChat.ProjectChatStore,ProjectChat,class,s
 consumer-analysis,interface,AgentStudio.Analysis.AnalysisReport,Analysis,record,data,17,AgentStudio.Analysis,AgentStudio.Drift,backend/Features/Analysis/AnalysisReportContract.cs
 consumer-analysis,interface,AgentStudio.Analysis.AnalysisReportStore,Analysis,class,service,86,AgentStudio.Analysis,AgentStudio.Drift,backend/Features/Analysis/AnalysisReportStore.cs
 consumer-analysis,interface,AgentStudio.Analysis.AnalysisReportEndpoints,Analysis,static class,helper,590,AgentStudio.Analysis,AgentStudio.Features,backend/Features/Analysis/AnalysisReportEndpoints.cs
-consumer-dispatch,move down,AgentStudio.Dispatch.DispatchLeaseV1,Dispatch,record,data,7,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Dispatch/DispatchStore.Personas.cs
-consumer-dispatch,move down,AgentStudio.Dispatch.DispatchShadowRecordV1,Dispatch,record,data,5,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Dispatch/DispatchStore.Personas.cs
+consumer-dispatch,move down,AgentStudio.Dispatch.DispatchLeaseV1,Dispatch,record,data,7,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Dispatch/DispatchStore.TeamMembers.cs
+consumer-dispatch,move down,AgentStudio.Dispatch.DispatchShadowRecordV1,Dispatch,record,data,5,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Dispatch/DispatchStore.TeamMembers.cs
 consumer-dispatch,interface,AgentStudio.Dispatch.DispatchRegistration,Dispatch,static class,helper,130,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Dispatch/DispatchRegistration.cs
 consumer-dispatch,interface,AgentStudio.Dispatch.DispatcherShadowService,Dispatch,class,service,258,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Dispatch/DispatcherShadowService.cs
 consumer-orchestrator,move down,AgentStudio.Orchestrator.OrchestratorSessionHistoryEntry,Orchestrator,record,data,13,AgentStudio.Orchestrator,AgentStudio.Features,backend/Features/Orchestrator/OrchestratorSessionRegistry.cs
@@ -1039,102 +1039,102 @@ consumer-orchestrator,interface,AgentStudio.Orchestrator.OrchestratorContextDige
 consumer-orchestrator,interface,AgentStudio.Orchestrator.OrchestratorContextEnvelopePolicy,Orchestrator,static class,helper,136,AgentStudio.Orchestrator,AgentStudio.Features,backend/Features/Orchestrator/OrchestratorContextEnvelope.cs
 consumer-orchestrator,interface,AgentStudio.Orchestrator.OrchestratorTaskPromptContextComposer,Orchestrator,class,service,177,AgentStudio.Orchestrator,AgentStudio.Features,backend/Features/Orchestrator/OrchestratorTaskPromptContextComposer.cs
 consumer-orchestrator,interface,AgentStudio.Orchestrator.OrchestratorWorkbenchPromptContextComposer,Orchestrator,class,service,113,AgentStudio.Orchestrator,AgentStudio.Features,backend/Features/Orchestrator/OrchestratorWorkbenchPromptContextComposer.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaActivationEventV1,Personas,record,data,3,AgentStudio.Personas,AgentStudio.Dispatch,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaActivationSettingsV1,Personas,record,data,4,AgentStudio.Personas,AgentStudio.Dispatch,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaActivationV1,Personas,record,data,23,AgentStudio.Personas,AgentStudio.Dispatch,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaAllowanceOverrideV1,Personas,record,data,7,AgentStudio.Personas,AgentStudio.Dispatch,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaAttributesOverrideV1,Personas,record,data,6,AgentStudio.Personas,AgentStudio.Dispatch,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaScopeNarrowingV1,Personas,record,data,5,AgentStudio.Personas,AgentStudio.Dispatch,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaEntryV1,Personas,record,data,3,AgentStudio.Personas,AgentStudio.Dispatch,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaEvidenceV1,Personas,record,data,1,AgentStudio.Personas,AgentStudio.Dispatch,backend/Features/Personas/PersonaItems.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaItemDraftV1,Personas,record,data,9,AgentStudio.Personas,AgentStudio.Dispatch,backend/Features/Personas/PersonaItems.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaItemKinds,Personas,static class,helper,9,AgentStudio.Personas,AgentStudio.Dispatch,backend/Features/Personas/PersonaItems.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaItemChangeV1,Personas,record,data,5,AgentStudio.Personas,AgentStudio.Dispatch,backend/Features/Personas/PersonaItems.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaItemV1,Personas,record,data,14,AgentStudio.Personas,AgentStudio.Dispatch,backend/Features/Personas/PersonaItems.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaKinds,Personas,static class,helper,7,AgentStudio.Personas,AgentStudio.Dispatch,backend/Features/Personas/PersonaDescriptor.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaListResponse,Personas,record,data,1,AgentStudio.Personas,AgentStudio.Dispatch,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaStates,Personas,static class,helper,12,AgentStudio.Personas,AgentStudio.Dispatch,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaCatalogueEntry,Personas,record,data,1,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaCatalogue.cs
-consumer-personas,move down,AgentStudio.Personas.MeasurementCadence,Personas,enum,data,1,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/Installation/InstallationMeasurements.cs
-consumer-personas,move down,AgentStudio.Personas.MeasurementPeriod,Personas,record,data,36,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/Installation/InstallationMeasurements.cs
-consumer-personas,move down,AgentStudio.Personas.InstallationDecision,Personas,record,data,12,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/Installation/InstallationDecisions.cs
-consumer-personas,move down,AgentStudio.Personas.InstallationDecisionExit,Personas,record,data,1,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/Installation/InstallationDecisions.cs
-consumer-personas,move down,AgentStudio.Personas.InstallationDecisions,Personas,record,data,35,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/Installation/InstallationDecisions.cs
-consumer-personas,move down,AgentStudio.Personas.InstallationRecordedDecision,Personas,record,data,2,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/Installation/InstallationChiefOfStaff.cs
-consumer-personas,move down,AgentStudio.Personas.InstallationTeamGoal,Personas,record,data,2,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/Installation/InstallationTeam.cs
-consumer-personas,move down,AgentStudio.Personas.MeasurementComparator,Personas,enum,data,1,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/Installation/InstallationMeasurements.cs
-consumer-personas,move down,AgentStudio.Personas.MeasurementReducer,Personas,enum,data,1,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/Installation/InstallationMeasurements.cs
-consumer-personas,move down,AgentStudio.Personas.MeasurementRule,Personas,record,data,3,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/Installation/InstallationMeasurements.cs
-consumer-personas,move down,AgentStudio.Personas.MeasurementSnapshot,Personas,record,data,3,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/Installation/InstallationMeasurements.cs
-consumer-personas,move down,AgentStudio.Personas.ModelWatchAcceptance,Personas,record,data,1,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/ModelWatch/ModelWatchSources.cs
-consumer-personas,move down,AgentStudio.Personas.ModelWatchCoverage,Personas,record,data,2,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/ModelWatch/InstallationModelWatch.cs
-consumer-personas,move down,AgentStudio.Personas.ModelWatchFinding,Personas,record,data,2,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/ModelWatch/InstallationModelWatch.cs
-consumer-personas,move down,AgentStudio.Personas.ModelWatchHost,Personas,record,data,3,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/ModelWatch/ModelWatchSources.cs
-consumer-personas,move down,AgentStudio.Personas.ModelWatchObservation,Personas,record,data,9,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/ModelWatch/InstallationModelWatch.cs
-consumer-personas,move down,AgentStudio.Personas.ModelWatchPrice,Personas,record,data,2,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/ModelWatch/ModelWatchSources.cs
-consumer-personas,move down,AgentStudio.Personas.ModelWatchRelease,Personas,record,data,2,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/ModelWatch/ModelWatchSources.cs
-consumer-personas,move down,AgentStudio.Personas.ModelWatchRoute,Personas,record,data,4,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/ModelWatch/ModelWatchInventory.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaMissV1,Personas,record,data,2,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaValue.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaPromotionV1,Personas,record,data,1,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaValue.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaSuggestionV1,Personas,record,data,1,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaValue.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaValueV1,Personas,record,data,5,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaValue.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaActivationEventV1,Personas,record,data,3,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaActivationSettingsV1,Personas,record,data,4,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaActivationV1,Personas,record,data,23,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaAllowanceOverrideV1,Personas,record,data,7,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaAttributesOverrideV1,Personas,record,data,6,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaScopeNarrowingV1,Personas,record,data,5,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaBudgetPersona,Personas,record,data,2,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaSchedulingService.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaBudgetWeek,Personas,record,data,2,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaSchedulingService.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaEntryV1,Personas,record,data,3,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaKinds,Personas,static class,helper,7,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Personas/PersonaDescriptor.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaListResponse,Personas,record,data,1,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaStates,Personas,static class,helper,12,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaAutonomy,Personas,static class,helper,35,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaDescriptor.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaDescriptorValidator,Personas,static class,helper,141,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaDescriptor.cs
-consumer-personas,move down,AgentStudio.Personas.OpsPostureFactV1,Personas,record,data,2,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/OpsPosture.cs
-consumer-personas,move down,AgentStudio.Personas.OpsPostureFactsV1,Personas,record,data,1,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/OpsPosture.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaEvidenceV1,Personas,record,data,1,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Personas/PersonaItems.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaFingerprint,Personas,static class,helper,19,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaItems.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaGroundsSourceV1,Personas,record,data,6,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaOccurrence.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaGroundsV1,Personas,record,data,11,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaOccurrence.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaItemChangeV1,Personas,record,data,5,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Personas/PersonaItems.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaItemDraftV1,Personas,record,data,9,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Personas/PersonaItems.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaItemKinds,Personas,static class,helper,9,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Personas/PersonaItems.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaItemV1,Personas,record,data,14,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/Personas/PersonaItems.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaManagerGroundItemV1,Personas,record,data,3,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaOccurrence.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaImportanceService,Personas,static class,helper,43,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaItems.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaItemStates,Personas,static class,helper,4,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaItems.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaReportItemV1,Personas,record,data,4,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaReports.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaReportRecordV1,Personas,record,data,11,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaReports.cs
-consumer-personas,move down,AgentStudio.Personas.FleetOperatorPolicy,Personas,static class,helper,47,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/FleetOperatorPolicy.cs
-consumer-personas,move down,AgentStudio.Personas.PersonaGroundsPolicy,Personas,static class,helper,86,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaGroundsPolicy.cs
-consumer-personas,interface,AgentStudio.Personas.PersonaActivationStore,Personas,class,service,545,AgentStudio.Personas,AgentStudio.Dispatch,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,interface,AgentStudio.Personas.PersonaItemStore,Personas,class,service,257,AgentStudio.Personas,AgentStudio.Dispatch,backend/Features/Personas/PersonaItems.cs
-consumer-personas,interface,AgentStudio.Personas.PersonaSchedulingService,Personas,class,service,669,AgentStudio.Personas,AgentStudio.Dispatch,backend/Features/Personas/PersonaSchedulingService.cs
-consumer-personas,interface,AgentStudio.Personas.PersonaOccurrenceReceipt,Personas,record,data,32,AgentStudio.Personas,AgentStudio.Dispatch,backend/Features/Personas/PersonaSchedulingService.cs
-consumer-personas,interface,AgentStudio.Personas.InstallationAssignmentEndpoints,Personas,static class,helper,33,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/Installation/InstallationAssignmentEndpoints.cs
-consumer-personas,interface,AgentStudio.Personas.InstallationDutyEndpoints,Personas,static class,helper,33,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/Installation/InstallationDutyEndpoints.cs
-consumer-personas,interface,AgentStudio.Personas.InstallationModelWatchEndpoints,Personas,static class,helper,23,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/ModelWatch/InstallationModelWatchEndpoints.cs
-consumer-personas,interface,AgentStudio.Personas.InstallationTeamEndpoints,Personas,static class,helper,40,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/Installation/InstallationTeamEndpoints.cs
-consumer-personas,interface,AgentStudio.Personas.LineGuardianEndpoints,Personas,static class,helper,67,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/LineGuardianEndpoints.cs
-consumer-personas,interface,AgentStudio.Personas.PersonaEndpoints,Personas,static class,helper,279,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaEndpoints.cs
-consumer-personas,interface,AgentStudio.Personas.PersonaCatalogue,Personas,class,service,47,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaCatalogue.cs
-consumer-personas,interface,AgentStudio.Personas.InstallationAssignments,Personas,class,service,513,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/Installation/InstallationAssignments.Execution.cs
-consumer-personas,interface,AgentStudio.Personas.InstallationChiefOfStaff,Personas,class,service,168,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/Installation/InstallationChiefOfStaff.cs
-consumer-personas,interface,AgentStudio.Personas.InstallationDutySnapshot,Personas,record,data,13,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/Installation/InstallationDuties.cs
-consumer-personas,interface,AgentStudio.Personas.InstallationModelWatch,Personas,class,service,337,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/ModelWatch/InstallationModelWatch.cs
-consumer-personas,interface,AgentStudio.Personas.InstallationTeam,Personas,class,service,255,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/Installation/InstallationTeam.cs
-consumer-personas,interface,AgentStudio.Personas.PersonaOccurrenceReceipt,Personas,record,data,32,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaSchedulingService.cs
-consumer-personas,interface,AgentStudio.Personas.PersonaActivationStore,Personas,class,service,545,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaActivationStore.cs
-consumer-personas,interface,AgentStudio.Personas.PersonaSchedulingService,Personas,class,service,669,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaSchedulingService.cs
-consumer-personas,interface,AgentStudio.Personas.OpsPostureSnapshotStore,Personas,class,service,37,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/OpsPostureSnapshotStore.cs
-consumer-personas,interface,AgentStudio.Personas.PersonaItemStore,Personas,class,service,257,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaItems.cs
-consumer-personas,interface,AgentStudio.Personas.PersonaReportRatingStore,Personas,class,service,47,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaValue.cs
-consumer-personas,interface,AgentStudio.Personas.PersonaReportStore,Personas,class,service,184,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaReports.cs
-consumer-personas,interface,AgentStudio.Personas.PersonaValueProjection,Personas,static class,helper,143,AgentStudio.Personas,AgentStudio.Features,backend/Features/Personas/PersonaValue.cs
-consumer-personas,interface,AgentStudio.Personas.InstallationChiefOfStaff,Personas,class,service,168,AgentStudio.Personas,AgentStudio.Watcher,backend/Features/Personas/Installation/InstallationChiefOfStaff.cs
-consumer-personas,interface,AgentStudio.Personas.InstallationDuties,Personas,class,service,299,AgentStudio.Personas,AgentStudio.Watcher,backend/Features/Personas/Installation/InstallationDuties.cs
-consumer-personas,interface,AgentStudio.Personas.InstallationModelWatch,Personas,class,service,337,AgentStudio.Personas,AgentStudio.Watcher,backend/Features/Personas/ModelWatch/InstallationModelWatch.cs
-consumer-personas,interface,AgentStudio.Personas.PersonaOccurrenceService,Personas,class,service,886,AgentStudio.Personas,AgentStudio.Watcher,backend/Features/Personas/PersonaOccurrence.cs
-consumer-personas,interface,AgentStudio.Personas.PersonaSweepCoordinator,Personas,class,service,230,AgentStudio.Personas,AgentStudio.Watcher,backend/Features/Personas/PersonaSweepCoordinator.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberActivationEventV1,Team members,record,data,3,AgentStudio.TeamMembers,AgentStudio.Dispatch,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberActivationSettingsV1,Team members,record,data,4,AgentStudio.TeamMembers,AgentStudio.Dispatch,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberActivationV1,Team members,record,data,23,AgentStudio.TeamMembers,AgentStudio.Dispatch,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberAllowanceOverrideV1,Team members,record,data,7,AgentStudio.TeamMembers,AgentStudio.Dispatch,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberAttributesOverrideV1,Team members,record,data,6,AgentStudio.TeamMembers,AgentStudio.Dispatch,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberScopeNarrowingV1,Team members,record,data,5,AgentStudio.TeamMembers,AgentStudio.Dispatch,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberEntryV1,Team members,record,data,3,AgentStudio.TeamMembers,AgentStudio.Dispatch,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberEvidenceV1,Team members,record,data,1,AgentStudio.TeamMembers,AgentStudio.Dispatch,backend/Features/TeamMembers/TeamMemberItems.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberItemDraftV1,Team members,record,data,9,AgentStudio.TeamMembers,AgentStudio.Dispatch,backend/Features/TeamMembers/TeamMemberItems.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberItemKinds,Team members,static class,helper,9,AgentStudio.TeamMembers,AgentStudio.Dispatch,backend/Features/TeamMembers/TeamMemberItems.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberItemChangeV1,Team members,record,data,5,AgentStudio.TeamMembers,AgentStudio.Dispatch,backend/Features/TeamMembers/TeamMemberItems.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberItemV1,Team members,record,data,14,AgentStudio.TeamMembers,AgentStudio.Dispatch,backend/Features/TeamMembers/TeamMemberItems.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberKinds,Team members,static class,helper,7,AgentStudio.TeamMembers,AgentStudio.Dispatch,backend/Features/TeamMembers/TeamMemberDescriptor.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberListResponse,Team members,record,data,1,AgentStudio.TeamMembers,AgentStudio.Dispatch,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberStates,Team members,static class,helper,12,AgentStudio.TeamMembers,AgentStudio.Dispatch,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberCatalogueEntry,Team members,record,data,1,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberCatalogue.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.MeasurementCadence,Team members,enum,data,1,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/Installation/InstallationMeasurements.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.MeasurementPeriod,Team members,record,data,36,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/Installation/InstallationMeasurements.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.InstallationDecision,Team members,record,data,12,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/Installation/InstallationDecisions.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.InstallationDecisionExit,Team members,record,data,1,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/Installation/InstallationDecisions.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.InstallationDecisions,Team members,record,data,35,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/Installation/InstallationDecisions.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.InstallationRecordedDecision,Team members,record,data,2,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/Installation/InstallationChiefOfStaff.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.InstallationTeamGoal,Team members,record,data,2,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/Installation/InstallationTeam.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.MeasurementComparator,Team members,enum,data,1,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/Installation/InstallationMeasurements.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.MeasurementReducer,Team members,enum,data,1,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/Installation/InstallationMeasurements.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.MeasurementRule,Team members,record,data,3,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/Installation/InstallationMeasurements.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.MeasurementSnapshot,Team members,record,data,3,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/Installation/InstallationMeasurements.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.ModelWatchAcceptance,Team members,record,data,1,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/ModelWatch/ModelWatchSources.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.ModelWatchCoverage,Team members,record,data,2,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/ModelWatch/InstallationModelWatch.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.ModelWatchFinding,Team members,record,data,2,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/ModelWatch/InstallationModelWatch.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.ModelWatchHost,Team members,record,data,3,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/ModelWatch/ModelWatchSources.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.ModelWatchObservation,Team members,record,data,9,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/ModelWatch/InstallationModelWatch.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.ModelWatchPrice,Team members,record,data,2,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/ModelWatch/ModelWatchSources.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.ModelWatchRelease,Team members,record,data,2,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/ModelWatch/ModelWatchSources.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.ModelWatchRoute,Team members,record,data,4,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/ModelWatch/ModelWatchInventory.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberMissV1,Team members,record,data,2,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberValue.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberPromotionV1,Team members,record,data,1,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberValue.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberSuggestionV1,Team members,record,data,1,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberValue.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberValueV1,Team members,record,data,5,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberValue.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberActivationEventV1,Team members,record,data,3,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberActivationSettingsV1,Team members,record,data,4,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberActivationV1,Team members,record,data,23,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberAllowanceOverrideV1,Team members,record,data,7,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberAttributesOverrideV1,Team members,record,data,6,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberScopeNarrowingV1,Team members,record,data,5,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberBudgetTeamMember,Team members,record,data,2,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberSchedulingService.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberBudgetWeek,Team members,record,data,2,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberSchedulingService.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberEntryV1,Team members,record,data,3,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberKinds,Team members,static class,helper,7,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberDescriptor.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberListResponse,Team members,record,data,1,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberStates,Team members,static class,helper,12,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberAutonomy,Team members,static class,helper,35,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberDescriptor.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberDescriptorValidator,Team members,static class,helper,141,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberDescriptor.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.OpsPostureFactV1,Team members,record,data,2,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/OpsPosture.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.OpsPostureFactsV1,Team members,record,data,1,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/OpsPosture.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberEvidenceV1,Team members,record,data,1,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberItems.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberFingerprint,Team members,static class,helper,19,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberItems.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberGroundsSourceV1,Team members,record,data,6,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberOccurrence.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberGroundsV1,Team members,record,data,11,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberOccurrence.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberItemChangeV1,Team members,record,data,5,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberItems.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberItemDraftV1,Team members,record,data,9,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberItems.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberItemKinds,Team members,static class,helper,9,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberItems.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberItemV1,Team members,record,data,14,AgentStudio.Dispatch,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberItems.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberManagerGroundItemV1,Team members,record,data,3,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberOccurrence.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberImportanceService,Team members,static class,helper,43,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberItems.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberItemStates,Team members,static class,helper,4,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberItems.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberReportItemV1,Team members,record,data,4,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberReports.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberReportRecordV1,Team members,record,data,11,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberReports.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.FleetOperatorPolicy,Team members,static class,helper,47,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/FleetOperatorPolicy.cs
+consumer-team-members,move down,AgentStudio.TeamMembers.TeamMemberGroundsPolicy,Team members,static class,helper,86,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberGroundsPolicy.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.TeamMemberActivationStore,Team members,class,service,545,AgentStudio.TeamMembers,AgentStudio.Dispatch,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.TeamMemberItemStore,Team members,class,service,257,AgentStudio.TeamMembers,AgentStudio.Dispatch,backend/Features/TeamMembers/TeamMemberItems.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.TeamMemberSchedulingService,Team members,class,service,669,AgentStudio.TeamMembers,AgentStudio.Dispatch,backend/Features/TeamMembers/TeamMemberSchedulingService.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.TeamMemberOccurrenceReceipt,Team members,record,data,32,AgentStudio.TeamMembers,AgentStudio.Dispatch,backend/Features/TeamMembers/TeamMemberSchedulingService.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.InstallationAssignmentEndpoints,Team members,static class,helper,33,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/Installation/InstallationAssignmentEndpoints.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.InstallationDutyEndpoints,Team members,static class,helper,33,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/Installation/InstallationDutyEndpoints.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.InstallationModelWatchEndpoints,Team members,static class,helper,23,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/ModelWatch/InstallationModelWatchEndpoints.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.InstallationTeamEndpoints,Team members,static class,helper,40,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/Installation/InstallationTeamEndpoints.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.LineGuardianEndpoints,Team members,static class,helper,67,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/LineGuardianEndpoints.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.TeamMemberEndpoints,Team members,static class,helper,279,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberEndpoints.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.TeamMemberCatalogue,Team members,class,service,47,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberCatalogue.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.InstallationAssignments,Team members,class,service,513,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/Installation/InstallationAssignments.Execution.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.InstallationChiefOfStaff,Team members,class,service,168,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/Installation/InstallationChiefOfStaff.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.InstallationDutySnapshot,Team members,record,data,13,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/Installation/InstallationDuties.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.InstallationModelWatch,Team members,class,service,337,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/ModelWatch/InstallationModelWatch.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.InstallationTeam,Team members,class,service,255,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/Installation/InstallationTeam.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.TeamMemberOccurrenceReceipt,Team members,record,data,32,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberSchedulingService.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.TeamMemberActivationStore,Team members,class,service,545,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberActivationStore.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.TeamMemberSchedulingService,Team members,class,service,669,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberSchedulingService.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.OpsPostureSnapshotStore,Team members,class,service,37,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/OpsPostureSnapshotStore.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.TeamMemberItemStore,Team members,class,service,257,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberItems.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.TeamMemberReportRatingStore,Team members,class,service,47,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberValue.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.TeamMemberReportStore,Team members,class,service,184,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberReports.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.TeamMemberValueProjection,Team members,static class,helper,143,AgentStudio.TeamMembers,AgentStudio.Features,backend/Features/TeamMembers/TeamMemberValue.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.InstallationChiefOfStaff,Team members,class,service,168,AgentStudio.TeamMembers,AgentStudio.Watcher,backend/Features/TeamMembers/Installation/InstallationChiefOfStaff.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.InstallationDuties,Team members,class,service,299,AgentStudio.TeamMembers,AgentStudio.Watcher,backend/Features/TeamMembers/Installation/InstallationDuties.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.InstallationModelWatch,Team members,class,service,337,AgentStudio.TeamMembers,AgentStudio.Watcher,backend/Features/TeamMembers/ModelWatch/InstallationModelWatch.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.TeamMemberOccurrenceService,Team members,class,service,886,AgentStudio.TeamMembers,AgentStudio.Watcher,backend/Features/TeamMembers/TeamMemberOccurrence.cs
+consumer-team-members,interface,AgentStudio.TeamMembers.TeamMemberSweepCoordinator,Team members,class,service,230,AgentStudio.TeamMembers,AgentStudio.Watcher,backend/Features/TeamMembers/TeamMemberSweepCoordinator.cs

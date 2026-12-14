@@ -147,7 +147,7 @@ test.describe('wait on nearby quota reset', () => {
 
     await page.goto('/');
     await hideRecoveryOverlay(page);
-    await page.getByTestId('studio-titlebar-settings').click();
+    await page.getByTestId('studio-nav-settings').click();
     await page.getByTestId('workspace-settings-rail-caps').click();
 
     const panel = page.getByTestId('cli-admin-panel');
@@ -164,9 +164,9 @@ test.describe('wait on nearby quota reset', () => {
       });
     }
 
-    const settingsTab = page.getByRole('tab', { name: /Workspace settings/ });
-    await page.getByTestId('studio-tab-close-workspace-settings').click();
-    await expect(settingsTab).not.toBeVisible();
+    // Leave Workspace settings through the sidebar before opening the project settings.
+    await page.getByTestId('studio-nav-taskboard').click();
+    await expect(page.getByTestId('workspace-settings-inline')).toHaveCount(0);
 
     const [project] = await api<WatchPath[]>(devBackend.baseUrl, '/api/watch-paths');
     await page.goto(`/#/projects/${slugFor(project.name)}/settings`);

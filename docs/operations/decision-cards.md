@@ -52,7 +52,7 @@ so a new cycle can be reminded.
 |---|---|
 | Read cards and details | `GET /api/tasks/grouped` and `GET /api/tasks/{id}` |
 | Create | `POST /api/tasks` with `kind: "decision"` and a `decision` object |
-| Decide | `POST /api/tasks/{id}/decision` with `optionId` and `rationale` |
+| Decide | `POST /api/tasks/{id}/decision` with `optionId`, `rationale` and optional [`readSources`](../system/contracts/decision-records.md#sources-and-citations) |
 | Reopen | `POST /api/tasks/{id}/decision/reopen` with `note` |
 | Migrate active prose | `POST /api/tasks/{id}/decision/migrate` with `expectedPromptSha256` and `decision` |
 

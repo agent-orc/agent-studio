@@ -15,8 +15,8 @@ public sealed class PostMergeCoveringFoldersTests
     {
         var index = Index(new()
         {
-            ["backend/Features/Pipeline/PostMerge/PostMergeRunStore.cs"] = "",
-            ["backend/Features/Pipeline/PostMerge/PostMergeIncidentService.cs"] = "",
+            ["backend/Features/Integration/PostMerge/PostMergeRunStore.cs"] = "",
+            ["backend/Features/Integration/PostMerge/PostMergeIncidentService.cs"] = "",
             ["contracts/TaskServer.Contracts/PostMergeRun.cs"] = "",
             ["backend/Features/Tasks/TaskStates.cs"] = "",
             ["backend/Features/Shared/Duplicate.cs"] = "",
@@ -39,7 +39,7 @@ public sealed class PostMergeCoveringFoldersTests
         Assert.Equal("backend.Tests/PostMerge/StoreTests.cs", result.TestFile);
         // Hub types (TaskStates), types in more than two folders (Duplicate), identifiers
         // under eight characters (Short), build output and the test project's own helpers are ignored.
-        Assert.Equal(["backend/Features/Pipeline/PostMerge", "contracts/TaskServer.Contracts"], result.Folders);
+        Assert.Equal(["backend/Features/Integration/PostMerge", "contracts/TaskServer.Contracts"], result.Folders);
         Assert.False(result.Fallback);
     }
 

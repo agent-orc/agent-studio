@@ -18,6 +18,8 @@ import { boardStudio } from './board-studio.mjs';
 import { routingStudio } from './routing-studio.mjs';
 import { card, fakeToken, reviewProjection, startFakeStudio } from './fake-studio.mjs';
 import { dossierRoutes } from './dossier-fake.mjs';
+import { roleRoutes } from './roles-studio.mjs';
+import { teamMemberStudio } from './team-members-studio.mjs';
 
 const bin = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'studio-op.mjs');
 const RUNNER = 'runner_0123456789abcdef0123456789abcdef';
@@ -179,9 +181,29 @@ function cases({ prompt, file, article: articleFile }) {
     'routing apply': { studio: 'board', success: ['preview-1', '--project', 'Demo', '--approval', 'approval-1'], failure: ['preview-1', '--project', 'Demo'] },
     'routing extend': { studio: 'board', success: ['preview-1', '--project', 'Demo', '--attempt', 'review-1', '--approval', 'approval-1'], failure: ['preview-1', '--project', 'Demo'] },
     'routing undo': { studio: 'board', success: ['preview-1', '--project', 'Demo', '--approval', 'approval-1'], failure: ['preview-1', '--project', 'Demo'] },
+    'role list': { studio: 'fake', success: [], failure: ['extra'] },
+    ...Object.fromEntries(['activate', 'pause', 'resume', 'deactivate', 'set'].map(command => {
+      const args = ['cost-controller', ...(command === 'set' ? ['signalThreshold=35'] : [])];
+      return [`role ${command}`, { studio: 'fake', success: [...args, '--wait'], failure: args }];
+    })),
+    ...Object.fromEntries(Object.entries({
+      list: ['--project', 'Agent Studio'],
+      show: ['@quality-agt'],
+      create: ['--role', 'quality-lead', '--project', 'Website'],
+      rename: ['@quality-agt', '--name', 'Quality lead'],
+      pause: ['@quality-agt'],
+      resume: ['@quality-agt'],
+      retire: ['@quality-agt'],
+      memory: ['@quality-agt'],
+      'memory forget': ['@quality-agt', 'N-1', '--reason', 'Superseded'],
+      'memory promote': ['@quality-agt', 'N-2'],
+      decisions: ['@quality-agt'],
+      log: ['@quality-agt'],
+    }).map(([command, success]) => [`member ${command}`, { studio: 'team-member', success, failure: ['--frobnicate'] }])),
     'post-merge lift-stop': { studio: 'fake', success: ['--project', 'Demo App', '--reason', 'Envelope gone on the host', '--approval', 'approval-1'], failure: ['--project', 'Demo App', '--reason', 'Envelope gone on the host'] },
     'post-merge run-again': { studio: 'fake', success: ['--project', 'Demo App', '--reason', 'Measure again'], failure: ['--project', 'Demo App'] },
     preflight: { studio: 'fake', success: ['restart'], failure: ['reboot'] },
+    'deploy integration-switch-window': { studio: 'fake', success: ['--until', '2026-12-10T00:00:00Z'], failure: [] },
     'deploy plan': { studio: 'fake', success: ['--target-version', '1.2.3'], failure: [] },
     hosts: { studio: 'fake', success: [], failure: ['extra'] },
     'host drain': { studio: 'fake', success: ['demo-coding'], failure: ['nobody'] },
@@ -192,6 +214,15 @@ function cases({ prompt, file, article: articleFile }) {
     log: { studio: 'fake', success: ['--project', 'Demo App'], failure: ['--project', 'Demo App', '--frobnicate'] },
     'log append': { studio: 'fake', success: ['--project', 'Demo App', '--kind', 'did', '--text', 'Moved DEMO-4.', '--card', 'DEMO-4'], failure: ['--project', 'Demo App', '--kind', 'guessed', '--text', 'x'] },
     'magazine publish': { studio: 'fake', success: [articleFile], failure: [articleFile, '--scope', 'project:FOREIGN'] },
+    // AGT-4768: goals and the goals a Dossier serves.
+    'goal list': { studio: 'fake', success: ['--project', 'Demo App'], failure: ['--project', 'Demo App', '--type', 'banana'] },
+    'goal show': { studio: 'fake', success: ['DEMO-G1'], failure: ['DEMO-G404'] },
+    'goal new': { studio: 'fake', success: ['--project', 'Demo App', '--type', 'outcome', '--title', 'Docs are current', '--owner', 'documentation-editor'],
+      failure: ['--project', 'Demo App', '--type', 'outcome', '--title', 'Docs are current', '--owner', 'documentation-editor', '--rank', '3'] },
+    'goal set': { studio: 'fake', success: ['DEMO-G3', '--health', 'at-risk'], failure: ['DEMO-G404', '--title', 'Gone'] },
+    'goal move': { studio: 'fake', success: ['DEMO-G3', '--to', 'achieved', '--reason', 'Target met'], failure: ['DEMO-G3', '--to', 'closed'] },
+    'goal continue': { studio: 'fake', success: ['DEMO-G2', '--check', 'restore test age', '--frequency', 'weekly', '--threshold', 'under 30 days',
+      '--consequence', 'Plan a restore drill', '--rank', '9', '--reason', 'Keep it held'], failure: ['DEMO-G1', '--rank', '9'] },
     snap: { studio: 'board', success: [], failure: ['--frobnicate'] },
     card: { studio: 'board', success: ['DEMO-1'], failure: ['DEMO-404'] },
     ready: { studio: 'board', success: [], failure: ['--project'] },
@@ -214,6 +245,7 @@ function cases({ prompt, file, article: articleFile }) {
     summary: { studio: 'fake', success: ['DEMO-4', 'Holds the review finding.'], failure: ['DEMO-4'] },
     park: { studio: 'fake', success: ['DEMO-4', '--reason', 'Wait for the release window.'], failure: ['DEMO-4'] },
     unpark: { studio: 'fake', success: ['DEMO-4'], failure: ['DEMO-404'] },
+    exclusive: { studio: 'fake', success: ['DEMO-4', 'on', '--reason', 'Migration touches every module.'], failure: ['DEMO-4', 'on'] },
     delete: { studio: 'fake', success: ['DEMO-12', '--yes'], failure: ['DEMO-12'] },
     // AGT-4761: the Dossier commands against test/dossier-fake.mjs.
     'doc new': { studio: 'fake', success: [...demo, '--title', 'JSON draft'], failure: [...demo, '--title', 'X', '--area', 'nowhere'] },
@@ -231,6 +263,7 @@ function cases({ prompt, file, article: articleFile }) {
 test('every command prints exactly one JSON document on its success and failure path', { timeout: 120_000 }, async t => {
   const board = await boardStudio(t);
   const routing = await routingStudio(t);
+  const teamMember = await teamMemberStudio(t);
   const studio = await startFakeStudio({
     cards: {
       'DEMO-1': { card: card('DEMO-1'), projection: reviewProjection() },
@@ -240,6 +273,7 @@ test('every command prints exactly one JSON document on its success and failure 
       'DEMO-12': { card: card('DEMO-12', { state: '0-backlog' }) },
     },
     hosts: hostsScenario(),
+    roles: roleRoutes(),
     dispatch: { now: '2026-12-07T00:00:00Z', ready: [], capacity: hostsScenario().capacity, decisions: [] },
     dossiers: dossierRoutes([{ project: 'Demo App', id: 'seeded', key: 'DEMO-W1', title: 'Seeded', status: 'decision-pending',
       decisionEntries: [{ id: 'D1', status: 'open' }, { id: 'D2', status: 'assumed', assumedOption: 'A' }] }]),
@@ -261,6 +295,7 @@ test('every command prints exactly one JSON document on its success and failure 
     if (row.studio === 'board') return board.run(argv);
     if (row.studio === 'routing') return routing.run(argv);
     if (row.studio === 'fake') return inProcess(argv, fake);
+    if (row.studio === 'team-member') return teamMember.run(argv.slice(1));
     if (row.studio === 'drill') {
       const answer = args === row.failure && row.failing ? { ...drill, passed: false } : drill;
       t.mock.method(globalThis, 'fetch', async () => Response.json(answer));

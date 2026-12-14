@@ -81,16 +81,16 @@ export interface InstructionDetail {
   historyStatus: InstructionHistoryStatus;
 }
 
-export interface PersonaInstructionRead {
+interface TeamMemberInstructionRead {
   item: InstructionItem;
   reason: string;
 }
 
-export interface PersonaInstructions {
-  personaId: string;
+export interface TeamMemberInstructions {
+  teamMemberId: string;
   title: string;
   owned: InstructionItem[];
-  reads: PersonaInstructionRead[];
+  reads: TeamMemberInstructionRead[];
   history: InstructionHistoryStatus;
 }
 
@@ -115,9 +115,9 @@ export class InstructionCatalogService {
     return firstValueFrom(this.http.get<InstructionDetail>(`${this.base}/detail`, { params: { id } }));
   }
 
-  persona(personaId: string): Promise<PersonaInstructions> {
-    return firstValueFrom(this.http.get<PersonaInstructions>(
-      `${this.base}/personas/${encodeURIComponent(personaId)}`));
+  teamMember(teamMemberId: string): Promise<TeamMemberInstructions> {
+    return firstValueFrom(this.http.get<TeamMemberInstructions>(
+      `${this.base}/team-members/${encodeURIComponent(teamMemberId)}`));
   }
 }
 

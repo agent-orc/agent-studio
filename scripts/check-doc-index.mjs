@@ -71,7 +71,8 @@ function unlistedPaths() {
   const targets = new Set(entries.map((path) => path.replace(/\/$/, '')));
   const documents = entries.filter((path) => markdownName.test(path));
   const folders = new Set(entries.filter((path) => /^docs\/[^/]+\/$/.test(path)));
-  const listed = new Set();
+  // Use the descriptor that WorkbenchCatalogueService uses to discover Dossiers.
+  const listed = new Set([...folders].filter((folder) => entries.includes(`${folder}workbench.json`)));
   for (const index of ['README.md', ...entries.filter((path) => indexName.test(basename(path)) && !path.endsWith('/'))]) {
     const source = readFileSync(join(root, index), 'utf8');
     for (const destination of linkDestinations(source, markdownName.test(index))) {

@@ -13,7 +13,7 @@ namespace AgentStudio.Tests;
 
 /// <summary>
 /// The card-writing guide (AGT-4726): one rule block for authoring task
-/// launches, persona and one-shot author prompts and the read endpoint, with an
+/// launches, team member and one-shot author prompts and the read endpoint, with an
 /// optional project addition appended after the platform default.
 /// </summary>
 public sealed class CardWritingGuideTests : IDisposable
@@ -65,7 +65,7 @@ public sealed class CardWritingGuideTests : IDisposable
     [Fact]
     public void Read_returns_the_default_alone_and_with_the_addition_and_tracks_changes()
     {
-        var platform = CardWritingGuide.Read(PromptRuleCatalogue.Default, Repository);
+        var platform = CardWritingGuide.Read(PromptRuleCatalogue.Default, PromptRuleCatalogue.ReadCheckout(Repository));
         Assert.Equal(("1.0.0", "1.0.0", null, null),
             (platform.Version, platform.PlatformVersion, platform.ProjectVersion, platform.ProjectSourcePath));
         Assert.Equal("Writing a card", platform.Heading);
@@ -75,18 +75,18 @@ public sealed class CardWritingGuideTests : IDisposable
         Assert.Matches("^[a-f0-9]{64}$", platform.Hash);
 
         WriteAddition("1.0.0", "Name the Studio area of every slice.");
-        var first = CardWritingGuide.Read(PromptRuleCatalogue.Default, Repository);
+        var first = CardWritingGuide.Read(PromptRuleCatalogue.Default, PromptRuleCatalogue.ReadCheckout(Repository));
         Assert.Equal(("1.0.0+project.1.0.0", "1.0.0", ".agent-studio/prompt-rules/card-writing-guide.md"),
             (first.Version, first.ProjectVersion, first.ProjectSourcePath));
         Assert.StartsWith(platform.Markdown, first.Markdown, StringComparison.Ordinal);
         Assert.EndsWith("Name the Studio area of every slice.", first.Markdown, StringComparison.Ordinal);
         Assert.NotEqual(platform.Hash, first.Hash);
 
-        WriteAddition("1.1.0", "Name the Studio area and the owning persona of every slice.");
-        var second = CardWritingGuide.Read(PromptRuleCatalogue.Default, Repository);
+        WriteAddition("1.1.0", "Name the Studio area and the owning team member of every slice.");
+        var second = CardWritingGuide.Read(PromptRuleCatalogue.Default, PromptRuleCatalogue.ReadCheckout(Repository));
         Assert.Equal("1.0.0+project.1.1.0", second.Version);
         Assert.NotEqual(first.Hash, second.Hash);
-        Assert.Equal(second.Hash, CardWritingGuide.Read(PromptRuleCatalogue.Default, Repository).Hash);
+        Assert.Equal(second.Hash, CardWritingGuide.Read(PromptRuleCatalogue.Default, PromptRuleCatalogue.ReadCheckout(Repository)).Hash);
     }
 
     [Fact]
@@ -97,7 +97,7 @@ public sealed class CardWritingGuideTests : IDisposable
         File.WriteAllText(Path.Combine(folder.FullName, "card-writing-guide.md"),
             "---\n{\"schemaVersion\":1,\"id\":\"card-writing-guide\",\"version\":\"1.0.0\",\"heading\":\"Replace\"}\n---\nReplaced.\n");
 
-        var guide = CardWritingGuide.Read(PromptRuleCatalogue.Default, Repository);
+        var guide = CardWritingGuide.Read(PromptRuleCatalogue.Default, PromptRuleCatalogue.ReadCheckout(Repository));
         Assert.Equal("1.0.0", guide.Version);
         Assert.DoesNotContain("Replaced.", guide.Markdown);
         Assert.Contains(guide.Warnings, warning => warning.Code == "invalid-project-rule");
@@ -129,7 +129,7 @@ public sealed class CardWritingGuideTests : IDisposable
     {
         Assert.Equal(1, Count(CardWritingGuide.Render(PromptRuleCatalogue.Default, null), Heading));
         WriteAddition("1.0.0", "Name the Studio area of every slice.");
-        var rendered = CardWritingGuide.Render(PromptRuleCatalogue.Default, Repository);
+        var rendered = CardWritingGuide.Render(PromptRuleCatalogue.Default, PromptRuleCatalogue.ReadCheckout(Repository));
         Assert.Equal(1, Count(rendered, Heading));
         Assert.Contains("Name the Studio area of every slice.", rendered);
         // Coding-only and launch-only rules do not declare the author role.

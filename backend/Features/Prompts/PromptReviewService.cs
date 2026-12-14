@@ -411,7 +411,7 @@ public sealed class PromptSourceRevision
 
 public sealed class PromptReviewMetadata
 {
-    /// <summary>Owner persona id of the prompt (Instructions family, AGT-4787).</summary>
+    /// <summary>Owner team member id of the prompt (Instructions family, AGT-4787).</summary>
     public string? Owner { get; set; }
     public DateTimeOffset LastReviewedAt { get; set; }
     public string ReviewedBy { get; set; } = "";

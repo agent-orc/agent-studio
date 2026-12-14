@@ -1,5 +1,7 @@
 extern alias TaskServerAssembly;
 
+using AgentStudio.DecisionRecords;
+
 using System.Net;
 using System.Net.Http.Json;
 using AgentStudio.Magazine;
@@ -59,7 +61,12 @@ public sealed partial class DecisionDeskActionTests
                 operatorClient.DefaultRequestHeaders.Remove("X-Client-Id");
                 operatorClient.DefaultRequestHeaders.Add("X-Client-Id", TimelineActors.Human(ownerId));
                 var detail = await Detail(operatorClient, OtherCard);
+                var request = new OperatorDecisionFact(OperatorDecisionTypes.HumanReviewReady, detail.OccurrenceId,
+                    Project, OtherCard, "Review the delivery.", _fixture._clock.GetUtcNow().UtcDateTime, []);
+                var published = Assert.Single(host.Services.GetRequiredService<OperatorDecisionLog>().Append([request]));
+                Assert.NotNull(published.DecisionId);
                 delegated = await Receipt(Command(operatorClient, "send-back", detail, instruction: Prompt, card: OtherCard), HttpStatusCode.OK);
+                Assert.Contains(published.DecisionId, delegated.SourceDecisionIds);
                 Assert.Equal(delegated.Id, (await Receipt(Command(operatorClient, "send-back", detail, instruction: Prompt, card: OtherCard), HttpStatusCode.OK)).Id);
                 Assert.Equal(2, (await Journal(ownerClient)).Length);
                 Assert.All(await Journal(ownerClient), entry => Assert.Null(entry.Article));
@@ -89,6 +96,13 @@ public sealed partial class DecisionDeskActionTests
             Assert.Equal(delegated.Id, row.Decision.NextRoundId);
             Assert.Contains(OtherCard, row.Decision.Timeline);
             Assert.Single(row.AuditIds);
+            Assert.NotNull(delegated.DecisionId);
+            Assert.Equal(delegated.DecisionId, row.Decision.DecisionId);
+            Assert.Equal(delegated.DecisionId, row.DecisionId);
+            Assert.Equal(delegated.SourceDecisionIds, row.Decision.SourceDecisionIds);
+            var records = restarted.Services.GetRequiredService<StudioDecisionStore>();
+            Assert.Equal(StudioDecisionStatuses.Decided, records.Read(delegated.DecisionId)!.Status);
+            Assert.All(delegated.SourceDecisionIds, id => Assert.NotNull(records.Read(id)));
 
             var receiptIds = new[] { direct.Id, delegated.Id };
             using (var absent = await Attach(reader, 1, receiptIds))
@@ -136,6 +150,11 @@ public sealed partial class DecisionDeskActionTests
             var legacy = Assert.Single(await Journal(writer));
             Assert.Null(legacy.Decision);
             Assert.Null(legacy.Article);
+            var postedEntry = (await posted.Content.ReadFromJsonAsync<OperatorLogEntry>())!;
+            Assert.NotNull(postedEntry.DecisionId);
+            Assert.Equal(postedEntry.DecisionId, legacy.DecisionId);
+            var manual = host.Services.GetRequiredService<StudioDecisionStore>().Read(postedEntry.DecisionId)!;
+            Assert.Equal(legacy.Text, manual.Question);
 
             var beta = registry.FindByIdOrDisplayName("beta")!;
             var betaArticle = $"/api/magazine/project:{beta.Id}/outside-project";

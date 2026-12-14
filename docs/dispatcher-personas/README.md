@@ -1,7 +1,7 @@
-# Dispatcher personas (AGT-3974)
+# Dispatcher team members (AGT-3974)
 
 Concept Dossier. Start at [index.html](index.html), the decision page with the
-scope, the role, the starter personas, the replay, the alternatives, the
+scope, the role, the starter team members, the replay, the alternatives, the
 recommendation, the evidence and the open decisions. Decisions and slices are in
 [workbench.json](workbench.json). The replay data, script and transcripts are in
 [replay/](replay/README.md).

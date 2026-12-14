@@ -12,13 +12,13 @@ public sealed class ModelInvocationProtocolTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Hosted_jobs_checkpoint_protocol_evidence_and_replay_after_delivery_failure(bool persona)
+    public async Task Hosted_jobs_checkpoint_protocol_evidence_and_replay_after_delivery_failure(bool teamMember)
     {
         if (OperatingSystem.IsWindows()) return;
         var directory = Directory.CreateTempSubdirectory("model-usage-probe-");
         try
         {
-            var binary = CarStubCli.Write(directory.FullName, persona ? """
+            var binary = CarStubCli.Write(directory.FullName, teamMember ? """
                 cat >/dev/null
                 printf '%s\n' '{"type":"assistant","message":{"id":"msg_fixture_private","model":"claude-sonnet-4-5","content":[{"type":"text","text":"private-output"}],"usage":{"input_tokens":10,"output_tokens":2,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}'
                 printf '%s\n' '{"type":"result","result":"private-output","usage":{"input_tokens":10,"output_tokens":2,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}'
@@ -37,9 +37,9 @@ public sealed class ModelInvocationProtocolTests
             using var http = new HttpClient(handler) { BaseAddress = new Uri(options.ServerUrl) };
             using var client = new TaskServerClient(http, options.RunnerId);
             var prompt = "private-prompt-" + Guid.NewGuid().ToString("N");
-            if (persona)
-                await new PersonaLeaseRunner(options, client, _ => { }).RunAsync(new("occurrence", "claim", "workspace",
-                    "persona", "role", prompt, "claude-sonnet-4-5", "low", 30, 1000, 100, false, null, null,
+            if (teamMember)
+                await new TeamMemberLeaseRunner(options, client, _ => { }).RunAsync(new("occurrence", "claim", "workspace",
+                    "team-member", "role", prompt, "claude-sonnet-4-5", "low", 30, 1000, 100, false, null, null,
                     UsageGrant: "fixture-grant"), default);
             else
             {
@@ -65,8 +65,8 @@ public sealed class ModelInvocationProtocolTests
             Assert.DoesNotContain("msg_fixture_private", payload);
             var invocation = JsonSerializer.Deserialize<ClaimedModelInvocation>(payload, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
             Assert.Equal("completed", invocation.Usage.Outcome);
-            Assert.Equal(persona ? 10 : 11, invocation.Usage.Receipt!.PromptTokens);
-            Assert.Equal(persona ? 1 : 0, invocation.Usage.Responses.Count);
+            Assert.Equal(teamMember ? 10 : 11, invocation.Usage.Receipt!.PromptTokens);
+            Assert.Equal(teamMember ? 1 : 0, invocation.Usage.Responses.Count);
         }
         finally { directory.Delete(recursive: true); }
     }

@@ -12,7 +12,7 @@
 		reverse_proxy {$STUDIO_BFF_UPSTREAM:studio-bff:5072}
 	}
 
-	@api path /api /api/* /healthz /readyz
+	@api path /api /api/* /healthz /readyz {$STUDIO_WORKLOAD_ISSUER_PATH:}/.well-known/openid-configuration {$STUDIO_WORKLOAD_ISSUER_PATH:}/jwks.json
 	handle @api {
 		reverse_proxy {$STUDIO_API_UPSTREAM:orchestrator-api:5031}
 	}

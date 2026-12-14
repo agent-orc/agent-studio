@@ -13,7 +13,7 @@
     "defaultOwner": {
       "type": "string",
       "minLength": 1,
-      "description": "Owner persona id of every page no owner rule matches."
+      "description": "Owner team member id of every page no owner rule matches."
     },
     "owners": {
       "type": "array",
@@ -23,7 +23,7 @@
         "additionalProperties": false,
         "properties": {
           "path": { "$ref": "#/$defs/path" },
-          "owner": { "type": "string", "minLength": 1, "description": "Persona id." }
+          "owner": { "type": "string", "minLength": 1, "description": "Team member id." }
         }
       }
     },

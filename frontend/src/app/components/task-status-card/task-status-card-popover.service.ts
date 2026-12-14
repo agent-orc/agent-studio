@@ -6,7 +6,7 @@ import {
   createComponent,
   inject,
 } from '@angular/core';
-import { TaskStatusCardComponent } from './task-status-card.component';
+import type { TaskStatusCardComponent } from './task-status-card.component';
 import type { TaskInfo } from '../../models/task.model';
 import { OverlayPortalRef, OverlayPortalService } from '@studio/ui/services/overlay-portal.service';
 
@@ -34,12 +34,32 @@ export class TaskStatusCardPopover {
   private host: HTMLDivElement | null = null;
   private portalRef: OverlayPortalRef | null = null;
   private cardRef: ComponentRef<TaskStatusCardComponent> | null = null;
+  private cardComponent: typeof TaskStatusCardComponent | null = null;
+  private pendingShow: { anchor: HTMLElement } | null = null;
   private currentAnchor: HTMLElement | null = null;
   private hoverIntent = false;
 
   show(anchor: HTMLElement, job: TaskInfo): void {
+    if (this.cardComponent) {
+      this.render(anchor, job, this.cardComponent);
+      return;
+    }
+
+    const request = { anchor };
+    this.pendingShow = request;
+    void import('./task-status-card.component').then(({ TaskStatusCardComponent }) => {
+      this.cardComponent = TaskStatusCardComponent;
+      if (this.pendingShow !== request) return;
+      this.pendingShow = null;
+      if (anchor.isConnected) this.render(anchor, job, TaskStatusCardComponent);
+    }, () => {
+      if (this.pendingShow === request) this.pendingShow = null;
+    });
+  }
+
+  private render(anchor: HTMLElement, job: TaskInfo, component: typeof TaskStatusCardComponent): void {
     const host = this.ensureHost();
-    const card = this.ensureCard();
+    const card = this.ensureCard(component);
     this.currentAnchor = anchor;
     card.setInput('job', job);
     card.setInput('variant', 'popover');
@@ -72,6 +92,7 @@ export class TaskStatusCardPopover {
   }
 
   hide(anchor: HTMLElement | null): void {
+    if (!anchor || this.pendingShow?.anchor === anchor) this.pendingShow = null;
     if (anchor && this.currentAnchor && anchor !== this.currentAnchor) return;
     this.hoverIntent = false;
     if (!this.host) return;
@@ -95,6 +116,7 @@ export class TaskStatusCardPopover {
       this.hide(anchor);
       return;
     }
+    if (!anchor || this.pendingShow?.anchor === anchor) this.pendingShow = null;
     this.hoverIntent = false;
     // Defer hide so a quick re-enter (mouse moved between trigger and card)
     // does not cause a flash. The directive handles the 0ms / 80ms timing.
@@ -115,11 +137,11 @@ export class TaskStatusCardPopover {
     return host;
   }
 
-  private ensureCard(): ComponentRef<TaskStatusCardComponent> {
+  private ensureCard(component: typeof TaskStatusCardComponent): ComponentRef<TaskStatusCardComponent> {
     if (this.cardRef && this.host && this.cardRef.location.nativeElement.isConnected) {
       return this.cardRef;
     }
-    const ref = createComponent(TaskStatusCardComponent, {
+    const ref = createComponent(component, {
       environmentInjector: this.envInjector,
       hostElement: this.host!,
     });

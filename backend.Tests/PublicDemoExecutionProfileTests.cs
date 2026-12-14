@@ -224,7 +224,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // AGT-3670 adds accept (Start) and send back (Continue) decisions.
         // AGT-3652 adds the content-only re-review against the current brief
         // (Review): it runs a model call public demo denies.
-        // PT-4 adds persona lease claim and completion. Both execute a persona
+        // PT-4 adds team member lease claim and completion. Both execute a team member
         // occurrence and must receive the same typed public-demo denial.
         // AGT-3762 adds combined one-shot create, claim, and completion. All
         // three execute model work through runner hosts and receive that denial.
@@ -255,7 +255,10 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // The review verify receipt routes (fd44f424) add two runner routes on Continue.
         // AGT-4727 adds the brief check evaluation on Preview: one model call,
         // like title generation and prompt enhancement.
-        Assert.Equal(184, routes.Count);
+        // AGT-4919 adds the lease-scoped team member history route on Continue.
+        // AGT-5004 adds the streamed chat turn start and stop for the project,
+        // task and workbench contexts on Chat; reading turn events stays unmarked.
+        Assert.Equal(191, routes.Count);
         foreach (var (method, admissionPath) in new[]
         {
             ("GET", ExecutionAdmissionPath.Preview),
@@ -341,10 +344,11 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/workspaces/{workspaceId}/decision-rules/versions/{versionId}/rollback", ExecutionAdmissionPath.Continue),
             ("/api/v1/orchestration/host-decisions", ExecutionAdmissionPath.Start),
             ("/api/v1/orchestration/decision-jobs", ExecutionAdmissionPath.Start),
-            ("/api/workspaces/{id}/personas/{personaId}/research-card", ExecutionAdmissionPath.Start),
+            ("/api/workspaces/{id}/team-members/{teamMemberId}/research-card", ExecutionAdmissionPath.Start),
             ("/api/runner/model-calls/invocations", ExecutionAdmissionPath.Continue),
-            ("/api/runner/personas/claim", ExecutionAdmissionPath.Claim),
-            ("/api/runner/personas/complete", ExecutionAdmissionPath.Continue),
+            ("/api/runner/team-members/claim", ExecutionAdmissionPath.Claim),
+            ("/api/runner/team-members/complete", ExecutionAdmissionPath.Continue),
+            ("/api/runner/team-members/history", ExecutionAdmissionPath.Continue),
             ("/api/v1/one-shot-jobs", ExecutionAdmissionPath.Start),
             ("/api/v1/one-shot-jobs/claim", ExecutionAdmissionPath.Claim),
             ("/api/v1/one-shot-jobs/complete", ExecutionAdmissionPath.Continue)
@@ -397,9 +401,9 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             {
                 [ExecutionAdmissionPath.Claim] = 15,
                 [ExecutionAdmissionPath.Start] = 45,
-                [ExecutionAdmissionPath.Continue] = 43,
+                [ExecutionAdmissionPath.Continue] = 44,
                 [ExecutionAdmissionPath.Review] = 11,
-                [ExecutionAdmissionPath.Chat] = 9,
+                [ExecutionAdmissionPath.Chat] = 15,
                 [ExecutionAdmissionPath.Preview] = 34,
                 [ExecutionAdmissionPath.PostStep] = 27,
             },

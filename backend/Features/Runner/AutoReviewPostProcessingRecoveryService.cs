@@ -112,7 +112,7 @@ public sealed class AutoReviewPostProcessingRecoveryService : BackgroundService
         }
         catch (OperationCanceledException __ex)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(__ex, "AutoReviewPostProcessingRecoveryService: graceful shutdown before/at the one-shot boot scan.");
+            AgentStudio.Shared.SilentCatch.Note(__ex, "AutoReviewPostProcessingRecoveryService: graceful shutdown before/at the one-shot boot scan.");
         }
         catch (Exception ex)
         {
@@ -273,7 +273,7 @@ public sealed class AutoReviewPostProcessingRecoveryService : BackgroundService
             catch (Exception __ex)
             {
                 // Tolerate a torn last line from a crash mid-append.
-                AgentStudio.Diagnostics.SilentCatch.Note(__ex, "AutoReviewPostProcessingRecoveryService: skipping torn post-processing-outcomes.jsonl row.");
+                AgentStudio.Shared.SilentCatch.Note(__ex, "AutoReviewPostProcessingRecoveryService: skipping torn post-processing-outcomes.jsonl row.");
             }
         }
         return records;

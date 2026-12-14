@@ -104,8 +104,9 @@ public sealed class RunnerProjectRepositoryProbe(
             return;
         _placementProofs.Remove(projectId);
         var origin = status.Registration.RepositoryUrl;
-        var keyPath = RunnerFirstRunGitCredentials.Key(options.StateDir, origin);
-        var helperPath = keyPath is null
+        var enrolled = options.EnrolledRepositoryIdentity || client.UsesEnrolledRepositoryIdentity;
+        var keyPath = enrolled ? null : RunnerFirstRunGitCredentials.Key(options.StateDir, origin);
+        var helperPath = !enrolled && keyPath is null
             ? RunnerFirstRunGitCredentials.Helper(options.StateDir, origin) : null;
         IRepositoryGitProof? firstRunGit = keyPath is null && helperPath is null ? null
             : new PlatformRepositoryGitProof(_ => keyPath, options.StateDir,
@@ -116,7 +117,7 @@ public sealed class RunnerProjectRepositoryProbe(
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(TimeSpan.FromSeconds(45));
             proof = await (firstRunGit ?? git).ProveAsync(
-                new RepositoryAccessBinding("workspace", origin, requiresPush,
+                new RepositoryAccessBinding("workspace", RepositoryCredentialRouting.RepositoryUrl(origin, enrolled), requiresPush,
                     Ref: observePlacement ? status.Registration.IntegrationRef : null, RequireExactRemote: true),
                 firstRunGit is null ? null : "first-run",
                 deadline.Token);

@@ -105,7 +105,7 @@ public sealed partial class BatchGatePilotRecoveryTests : BatchGatePilotServiceT
     public BatchGatePilotRecoveryTests()
     {
         // Transition failures reopen real files; none simulates kernel or power loss.
-        AgentStudio.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
+        AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
     }
 }
 

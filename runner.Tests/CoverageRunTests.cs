@@ -307,6 +307,25 @@ public sealed class CoverageRunTests : IDisposable
     }
 
     [SkippableFact]
+    public async Task Run_initializes_an_empty_dedicated_checkout_from_the_configured_origin()
+    {
+        Skip.IfNot(OperatingSystem.IsLinux(), "The run uses nice, sh and setsid.");
+        var (existing, tip) = await CreateCheckoutAsync();
+        var origin = (await Git(existing, "remote", "get-url", "origin")).Trim();
+        var checkout = Path.Combine(_root, "first-coverage");
+        var history = Path.Combine(_root, "first-history.jsonl");
+        var output = new StringWriter();
+        var options = Options(checkout, history) with { RepositoryUrl = origin };
+
+        var exit = await new CoverageRunCommand(options, output, new SteppingClock(), () => new(0.1, 0))
+            .ExecuteAsync(default);
+
+        Assert.True(exit == 0, output.ToString());
+        Assert.Equal(tip, (await Git(checkout, "rev-parse", "HEAD")).Trim());
+        Assert.Equal(tip, Assert.Single(ReadHistory(history)).Commit);
+    }
+
+    [SkippableFact]
     public async Task Busy_host_skips_without_touching_the_checkout()
     {
         Skip.IfNot(OperatingSystem.IsLinux(), "The fixture uses a POSIX shell.");

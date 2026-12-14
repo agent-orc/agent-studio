@@ -44,7 +44,7 @@ public sealed class AccessSecurityMiddleware
     private readonly AgentStudio.Registry.ProjectRegistry? _projects;
     private readonly TimelineLog? _timeline;
     private readonly TimeProvider _clock;
-    private readonly AgentStudio.Registry.ProjectUrlPreviewAccess _previewAccess;
+    private readonly AgentStudio.ProjectPreview.ProjectUrlPreviewAccess _previewAccess;
     private readonly AgentStudio.Projects.ProjectEnvironmentService? _environments;
     private readonly ILogger<AccessSecurityMiddleware>? _logger;
 
@@ -57,7 +57,7 @@ public sealed class AccessSecurityMiddleware
         AgentStudio.Registry.ProjectRegistry? projects = null,
         TimelineLog? timeline = null,
         TimeProvider? clock = null,
-        AgentStudio.Registry.ProjectUrlPreviewAccess? previewAccess = null,
+        AgentStudio.ProjectPreview.ProjectUrlPreviewAccess? previewAccess = null,
         AgentStudio.Projects.ProjectEnvironmentService? environments = null,
         ILogger<AccessSecurityMiddleware>? logger = null,
         TaskIndexCache? taskIndex = null)
@@ -71,7 +71,7 @@ public sealed class AccessSecurityMiddleware
         _projects = projects;
         _timeline = timeline;
         _clock = clock ?? TimeProvider.System;
-        _previewAccess = previewAccess ?? new AgentStudio.Registry.ProjectUrlPreviewAccess(TimeProvider.System);
+        _previewAccess = previewAccess ?? new AgentStudio.ProjectPreview.ProjectUrlPreviewAccess(TimeProvider.System);
         _environments = environments;
         _logger = logger;
     }
@@ -123,7 +123,8 @@ public sealed class AccessSecurityMiddleware
         {
             if (await HandleTaskServerModelRoutingAsync(context, path)) return;
             if (HttpMethods.IsPost(context.Request.Method)
-                && path.Equals(RoutePermissionCatalog.ModelSelectionEventsPath, StringComparison.OrdinalIgnoreCase))
+                && (path.Equals(RoutePermissionCatalog.ModelSelectionEventsPath, StringComparison.OrdinalIgnoreCase)
+                    || IsRunnerCleanContextLookup(path)))
             {
                 var localBearer = ReadBearer(context.Request.Headers.Authorization.FirstOrDefault());
                 if (_store.AuthenticateRunner(localBearer) is { } localRunner)
@@ -149,7 +150,7 @@ public sealed class AccessSecurityMiddleware
             }
             context.Items[AccessSecurityStore.ProofThumbprintItem] = thumbprint;
         }
-        if (IsHealth(path)) { await _next(context); return; }
+        if (IsHealth(path) || WorkloadIdentityEndpoints.OwnsAccess(context)) { await _next(context); return; }
         if (!context.Request.IsHttps)
         {
             await Reject(context, 426, "https-required", "HTTPS is required for the networked profile.");
@@ -253,7 +254,15 @@ public sealed class AccessSecurityMiddleware
         var human = _store.AuthenticateSession(sessionToken);
         var bearer = presentedBearer;
         if (await HandleTaskServerModelRoutingAsync(context, path)) return;
-        var runner = _store.AuthenticateRunner(bearer, IsRunnerRenewal(context.Request.Method, path));
+        var certificateAuthority = StudioHostIdentity.PresentedAuthority(context);
+        var runner = certificateAuthority is null
+            ? _store.AuthenticateRunner(bearer, IsRunnerRenewal(context.Request.Method, path))
+            : StudioHostIdentity.Authenticate(context, _store, certificateAuthority);
+        if (certificateAuthority is not null && runner is null)
+        {
+            await Reject(context, 401, "runner-authentication-required", "A valid host certificate is required.");
+            return;
+        }
         var serviceAccount = human is null && runner is null ? _store.AuthenticateServiceAccount(bearer, recordOperatorUse: false) : null;
         if (HttpMethods.IsGet(context.Request.Method)
             && path.StartsWith("/api/quota/admission/", StringComparison.OrdinalIgnoreCase))
@@ -352,7 +361,7 @@ public sealed class AccessSecurityMiddleware
             while (await timer.WaitForNextTickAsync(stop))
                 if (_store.AuthenticateOperatorSession(bearer, recordUse: false) is null) { context.Abort(); return; }
         }
-        catch (OperationCanceledException error) when (stop.IsCancellationRequested) { AgentStudio.Diagnostics.SilentCatch.Note(error, "Operator stream completed"); }
+        catch (OperationCanceledException error) when (stop.IsCancellationRequested) { AgentStudio.Shared.SilentCatch.Note(error, "Operator stream completed"); }
     }
 
     private async Task<bool> HandleTaskServerModelRoutingAsync(HttpContext context, string path)
@@ -566,7 +575,8 @@ public sealed class AccessSecurityMiddleware
         }
 
         if (runner is not null && (IsRunnerSelfRead(context.Request.Method, path, runner.RunnerId)
-            || IsRunnerRenewal(context.Request.Method, path)))
+            || IsRunnerRenewal(context.Request.Method, path)
+            || HttpMethods.IsPost(context.Request.Method) && path == HostCertificateProtocol.Path))
         {
             await _next(context);
             return;
@@ -823,6 +833,8 @@ public sealed class AccessSecurityMiddleware
             await Reject(context, 403, "steering-route-denied", "Steering uses server-side scoped admission.");
             return;
         }
+        var teamDelegation = account.Origin == ServiceAccountOrigins.TeamMember
+            ? context.GetEndpoint()?.Metadata.GetMetadata<AgentStudio.TeamMembers.TeamDelegation>() : null;
         // SM-4: the policy step is the only way from an operator session to an
         // effect. A request outside the catalogue ends here, before any
         // binding is read; T1 waits for its grant below. A T2 request waits
@@ -834,7 +846,8 @@ public sealed class AccessSecurityMiddleware
         if (account.Operator is not null && (IsTokenDeniedRoute(path)
             || context.GetEndpoint() is { } hardEndpoint
                 && RoutePermissionCatalog.Resolve(hardEndpoint, context.Request.Method) is { } hardPermission
-                && OperatorDeniedPermission(hardPermission.Permission)))
+                && OperatorDeniedPermission(hardPermission.Permission)
+                && !(teamDelegation is not null && hardPermission.Permission == IamPermissions.WorkspaceAdminister)))
         {
             await Reject(context, 403, IsTokenDeniedRoute(path) ? "token-route-denied" : "operator-route-denied",
                 "Operator sessions cannot reach this reserved operation.");
@@ -846,59 +859,65 @@ public sealed class AccessSecurityMiddleware
             ? _store.ActiveBreakGlassWindow(emergencyActor.SessionId) : null;
         // AGT-4747 (Owner decision 06.12.2026): an operator API token and an
         // operator agent session ask by the Owner's confirmation level of the
-        // catalogued operation; a persona keeps the tier path. The role still
+        // catalogued operation; a team member keeps the tier path. The role still
         // decides what is possible: the level only decides what is asked.
         var levelGated = LevelGated(account);
         string? level = null;
         var awaitsOwner = false;
         if (account.Operator is not null || (levelGated && !IsTokenDeniedRoute(path)))
         {
-            operation = await OperatorRequestClassifier.ClassifyAsync(context, IsSafe(context.Request.Method, path),
+            // These two handlers enforce the current Git-backed team grant after
+            // the occurrence, instruction source and project floors below.
+            operation = teamDelegation is { } delegation
+                ? new OperatorOperation(delegation.Right, OperatorTier.T0, OperatorScopeKinds.Project, delegation.Right)
+                : await OperatorRequestClassifier.ClassifyAsync(context, IsSafe(context.Request.Method, path),
                 context.RequestServices?.GetService<IOperatorGateEvidence>(), OperatorEnvironmentKind,
                 key => RouteValue(context, path, context.GetEndpoint(), key));
+            if (operation?.Id == OperatorOperationIds.TeamMemberChangeRequest)
+                breakGlass = null; // Only an exact Owner approval can authorize this workspace change.
             if (account.Operator is not null && operation is not null && OperatorHardRefusals.Operations.Contains(operation.Id))
             {
                 await Reject(context, 403, "operator-route-denied", "Operator sessions cannot reach this reserved operation.");
                 return;
             }
-            if (operation is not null && OperatorOperationIds.PersonaAll.Contains(operation.Id)
-                && account.Origin != ServiceAccountOrigins.Persona)
+            if (operation is not null && OperatorOperationIds.TeamMemberAll.Contains(operation.Id)
+                && account.Origin != ServiceAccountOrigins.TeamMember)
             {
-                await Reject(context, 403, "persona-principal-required", "This operation requires a persona principal.");
+                await Reject(context, 403, "team-member-principal-required", "This operation requires a team member principal.");
                 return;
             }
-            if (account.Origin == ServiceAccountOrigins.Persona)
+            if (account.Origin == ServiceAccountOrigins.TeamMember)
             {
-                var occurrence = context.Request.Headers["X-Persona-Occurrence-Id"].ToString();
+                var occurrence = context.Request.Headers["X-TeamMember-Occurrence-Id"].ToString();
                 if (string.IsNullOrWhiteSpace(account.OccurrenceId) || occurrence != account.OccurrenceId)
                 {
-                    await Reject(context, 403, "occurrence-required", "This persona session is bound to one occurrence.");
+                    await Reject(context, 403, "occurrence-required", "This team member session is bound to one occurrence.");
                     return;
                 }
-                var workspaceId = RouteValue(context, path, context.GetEndpoint(), "id");
-                var personaId = RouteValue(context, path, context.GetEndpoint(), "personaId");
+                var workspaceId = RouteValue(context, path, context.GetEndpoint(), teamDelegation is null ? "id" : "workspaceId");
+                var teamMemberId = RouteValue(context, path, context.GetEndpoint(), "teamMemberId");
                 if ((path.StartsWith("/api/workspaces/", StringComparison.OrdinalIgnoreCase)
-                        && workspaceId != account.PersonaWorkspaceId)
-                    || (personaId is not null && personaId != account.PersonaId))
+                        && workspaceId != account.TeamMemberWorkspaceId)
+                    || (teamMemberId is not null && teamMemberId != account.TeamMemberId))
                 {
-                    await Reject(context, 403, "persona-scope-denied", "This persona session does not cover this workspace or persona.");
+                    await Reject(context, 403, "team-member-scope-denied", "This team member session does not cover this workspace or team member.");
                     return;
                 }
                 var statedSource = context.Request.Headers[OperatorApprovalHeaders.InstructionSource].ToString();
                 var source = OperatorInstructionSources.Normalize(statedSource);
                 if ((source is OperatorInstructionSources.Card or OperatorInstructionSources.RepositoryFile or OperatorInstructionSources.Log
-                        && (operation is null || !OperatorOperationIds.PersonaPublish.Contains(operation.Id)))
+                        && (operation is null || !OperatorOperationIds.TeamMemberPublish.Contains(operation.Id)))
                     || source == OperatorInstructionSources.WebPage
                     || (!string.IsNullOrWhiteSpace(statedSource) && source == OperatorInstructionSources.Unstated))
                 {
                     await Reject(context, 403, "instruction-source-denied",
-                        "Untrusted instruction sources may only publish persona items, reports, drafts, or decision requests.");
+                        "Untrusted instruction sources may only publish team member items, reports, drafts, or decision requests.");
                     return;
                 }
                 if (operation is { Tier: OperatorTier.T2 })
                 {
                     await Reject(context, 403, OperatorPolicyReasons.GrantRequired,
-                        "A persona principal cannot request a high-risk operation.");
+                        "A team member principal cannot request a high-risk operation.");
                     return;
                 }
             }
@@ -983,7 +1002,8 @@ public sealed class AccessSecurityMiddleware
         // An operator session never administers access, reads or writes the
         // audit trail, takes Owner-reserved installation changes, or resolves
         // a secret value, whatever its bindings say.
-        if (account.Operator is not null && OperatorDeniedPermission(required.Permission))
+        if (account.Operator is not null && OperatorDeniedPermission(required.Permission)
+            && !(teamDelegation is not null && required.Permission == IamPermissions.WorkspaceAdminister))
         {
             await Reject(context, 403, "operator-route-denied",
                 "An operator agent session cannot administer access, change the audit trail, or resolve secrets.");
@@ -1000,10 +1020,10 @@ public sealed class AccessSecurityMiddleware
             && WorkspaceBindingsDecide(subject, bindings);
         var target = await TargetAsync(context, path, required, safeMethod);
         context.Items[AuditTargetItem] = target;
-        if (account.Origin == ServiceAccountOrigins.Persona && target.Projects.Count > 0
-            && !_store.PersonaProjectsCover(account.AccountId, target.Projects, SameProject))
+        if (account.Origin == ServiceAccountOrigins.TeamMember && target.Projects.Count > 0
+            && !_store.TeamMemberProjectsCover(account.AccountId, target.Projects, SameProject))
         {
-            await Reject(context, 403, "persona-scope-denied", "This persona's scope does not cover the project.");
+            await Reject(context, 403, "team-member-scope-denied", "This team member's scope does not cover the project.");
             return;
         }
         // ES-1: only this catalogued operator operation may request a settings
@@ -1017,10 +1037,13 @@ public sealed class AccessSecurityMiddleware
                 ? IamPermissions.ProjectRead : required.Permission;
         if (deskCommand is not null && (account.Operator is not null || account.Origin == ServiceAccountOrigins.ApiToken))
             bindingPermission = deskCommand.OperatorPermission;
+        if (teamDelegation is not null)
+            bindingPermission = target.Projects.Count > 0 ? IamPermissions.ProjectRead : IamPermissions.WorkspaceRead;
         // A workspace operator API token may report observations on the two deploy-record
         // writes. It gains no permission to change reserve settings or perform a deploy.
         var tokenReport = required.OperatorTokenReport && account.Origin == ServiceAccountOrigins.ApiToken
             && target.Scope == ProjectRouteScope.WorkspaceWide;
+        var workspaceTeamMemberApproval = awaitsOwner && operation?.Id == OperatorOperationIds.TeamMemberChangeRequest;
         if (tokenReport) bindingPermission = IamPermissions.WorkspaceOperate;
         var decision = PermissionEvaluator.Evaluate(bindingPermission, subject, bindings, target, SameProject);
         var projected = PermissionEvaluator.Project(bindingPermission, subject, bindings, target, SameProject);
@@ -1035,18 +1058,15 @@ public sealed class AccessSecurityMiddleware
             await Reject(context, 403, "role-denied", "Viewer role is read-only.");
             return;
         }
-        // The operator agent role keeps installation operation read-only: its
-        // writes address projects, whatever principal holds it (OP-1).
-        if (!safeMethod && !tokenReport && projected.Role == IamRoles.OperatorAgent && account.Origin != ServiceAccountOrigins.Persona
+        // Operator agent and API token writes normally need a project address.
+        // Both workspace exceptions still need a workspace binding.
+        if (!safeMethod && !tokenReport && !workspaceTeamMemberApproval && projected.Role == IamRoles.OperatorAgent && account.Origin != ServiceAccountOrigins.TeamMember
             && target.Scope is not (ProjectRouteScope.Addressed or ProjectRouteScope.DeferredToHandler))
         {
             await Reject(context, 403, "project-scope-denied", "The operator agent role cannot make installation-wide changes.");
             return;
         }
-        // An API token (AGT-3186) writes only project-addressed routes, even
-        // with a workspace binding; an Access-area service account may hold
-        // installation-wide writes through its own bindings.
-        if (!safeMethod && !tokenReport && account.Origin == ServiceAccountOrigins.ApiToken
+        if (!safeMethod && !tokenReport && !workspaceTeamMemberApproval && account.Origin == ServiceAccountOrigins.ApiToken
             && target.Scope is not (ProjectRouteScope.Addressed or ProjectRouteScope.DeferredToHandler))
         {
             await Reject(context, 403, "project-scope-denied", "An API token cannot mutate installation-wide settings.");
@@ -1079,9 +1099,15 @@ public sealed class AccessSecurityMiddleware
             await deskResponse.ExecuteAsync(context);
             return;
         }
-        // A persona's T1 request runs under its standing grant (SM-4); an operator
-        // token or session at level free needs none (AGT-4747).
-        if (breakGlass is null && !levelGated && operation is { Tier: OperatorTier.T1 })
+        // A team member's T1 request runs under its standing grant (SM-4); an operator
+        // token or session at level free needs none (AGT-4747). AGT-5016: neither does
+        // a team member's plain archive at level free; the move handler applies the
+        // archive reason and delivery rules of OperatorArchivePolicy.
+        if (breakGlass is null && !levelGated && operation is { Id: OperatorOperationIds.CardArchive }
+            && AgentStudio.Tasks.OperatorArchivePolicy.AdmitsTeamMemberArchive(account, operation.Id,
+                _store.OperatorConfirmationLevel(operation.Id)))
+            context.Items[OperatorPolicyItem] = OperatorPolicyDecision.AdmitFree(operation);
+        else if (breakGlass is null && !levelGated && operation is { Tier: OperatorTier.T1 })
         {
             var granted = _store.AdmitOperatorGrant(account.AccountId, operation,
                 OperatorRequestClassifier.GrantTarget(operation, target, key => key == "project"
@@ -1099,7 +1125,7 @@ public sealed class AccessSecurityMiddleware
         if (asksOwner)
         {
             // An elevated class the Owner armed for a session (ES) still admits its operations until the class ends.
-            var elevated = submission?.RequiresExactApproval == true || account.Operator is null ? null
+            var elevated = workspaceTeamMemberApproval || submission?.RequiresExactApproval == true || account.Operator is null ? null
                 : _store.AdmitOperatorElevation(account.AccountId, account.Operator.SessionId, operation!,
                 target.Projects is [{ Length: > 0 } elevationProject]
                     ? (_projects?.FindByIdOrDisplayName(elevationProject) ?? _projects?.FindByShortCode(elevationProject))?.Id ?? elevationProject : null,
@@ -1208,7 +1234,7 @@ public sealed class AccessSecurityMiddleware
 
     /// <summary>
     /// AGT-4747: an operator API token or an operator agent session asks by
-    /// confirmation level. Personas and other service accounts do not.
+    /// confirmation level. Team members and other service accounts do not.
     /// </summary>
     private static bool LevelGated(ServiceAccountPrincipal account)
         => account.Origin is ServiceAccountOrigins.ApiToken or ServiceAccountOrigins.OperatorAgent;
@@ -1447,6 +1473,10 @@ public sealed class AccessSecurityMiddleware
                || path.Equals("/api/runner/integration-lease/heartbeat", StringComparison.OrdinalIgnoreCase)
                || path.Equals("/api/runner/integration-lease/release", StringComparison.OrdinalIgnoreCase));
 
+    private static bool IsRunnerCleanContextLookup(string path)
+        => path.StartsWith("/api/v1/runners/", StringComparison.OrdinalIgnoreCase)
+           && path.EndsWith("/clean-context/terminal", StringComparison.OrdinalIgnoreCase);
+
     private static string? RequiredRunnerScope(string method, string path)
     {
         if (IsIntegrationLeaseWrite(method, path)) return RunnerScopes.Lease;
@@ -1489,10 +1519,12 @@ public sealed class AccessSecurityMiddleware
                 || path.EndsWith("/review-claims", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/review-package-claims", StringComparison.OrdinalIgnoreCase))) return RunnerScopes.Claim;
             if (HttpMethods.IsPost(method) && path.EndsWith("/repository-credentials", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
+            if (HttpMethods.IsPost(method) && IsRunnerCleanContextLookup(path)) return RunnerScopes.Claim;
             if (HttpMethods.IsPost(method) && path.EndsWith("/reports", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
             if (HttpMethods.IsPost(method) && path.EndsWith("/capability-failures", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
             if (HttpMethods.IsPost(method) && path.EndsWith("/cli-update/result", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
             if (HttpMethods.IsPost(method) && path.Contains("/provider-canary/", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
+            if (HttpMethods.IsPost(method) && path.Contains("/live-probe/", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
             if (HttpMethods.IsPost(method) && path.EndsWith("/quota/claim", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
             if (HttpMethods.IsPut(method) && path.EndsWith("/quota/report", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
             if (HttpMethods.IsGet(method) && (path.EndsWith("/cli-update", StringComparison.OrdinalIgnoreCase)
@@ -1562,9 +1594,10 @@ public sealed class AccessSecurityMiddleware
         if (path.StartsWith("/api/runner/lease", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Lease;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/orchestrator-decisions/claim", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/orchestrator-decisions/complete", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
-        if (HttpMethods.IsPost(method) && path.Equals("/api/runner/personas/claim", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
+        if (HttpMethods.IsPost(method) && path.Equals("/api/runner/team-members/claim", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/model-calls/invocations", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
-        if (HttpMethods.IsPost(method) && path.Equals("/api/runner/personas/complete", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
+        if (HttpMethods.IsPost(method) && path.Equals(AgentStudio.TaskServer.Contracts.TeamMemberHistoryOperation.RunnerPath, StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
+        if (HttpMethods.IsPost(method) && path.Equals("/api/runner/team-members/complete", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/logs", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Logs;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/events", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
         if (HttpMethods.IsPost(method) && path.Equals(RoutePermissionCatalog.ModelSelectionEventsPath, StringComparison.OrdinalIgnoreCase))
@@ -1686,6 +1719,8 @@ public sealed class AccessSecurityMiddleware
                || path.Equals(AgentStudio.Operator.DecisionDeskReadEndpoints.ReadPath, StringComparison.OrdinalIgnoreCase)
                || path.Equals("/api/operator" + DecisionDeskActionEndpoints.AcceptanceDispositionPath, StringComparison.OrdinalIgnoreCase)
                || path.Equals("/api/operator/deploy/plan", StringComparison.OrdinalIgnoreCase)
+               || AgentStudio.TeamMembers.TeamDefinitionEndpoints.IsProjectResolution(path)
+               || AgentStudio.TeamMembers.TeamDefinitionEndpoints.IsWorkspaceResolution(path)
                || IsProjectionPost(method, path));
 
     // Keep this list narrow: a declared read permission alone never makes a
@@ -1823,6 +1858,8 @@ public sealed class AccessSecurityMiddleware
             return ProjectRouteAddress.WorkspaceWide;
         if (path.StartsWith("/api/runner/global", StringComparison.OrdinalIgnoreCase))
             return ProjectRouteAddress.WorkspaceWide;
+        if (AgentStudio.TeamMembers.TeamDefinitionEndpoints.IsWorkspaceResolution(path))
+            return ProjectRouteAddress.WorkspaceWide;
         if (path.StartsWith("/api/tasks/", StringComparison.OrdinalIgnoreCase)
             && path.EndsWith("/core", StringComparison.OrdinalIgnoreCase))
         {
@@ -1888,6 +1925,11 @@ public sealed class AccessSecurityMiddleware
                     return ProjectRouteAddress.Addressed(Uri.UnescapeDataString(contextKey[prefix.Length..].Split('/', 2)[0]));
             return ProjectRouteAddress.WorkspaceWide;
         }
+        // A decision record resolves its project in the store, including on list reads.
+        if (AgentStudio.DecisionRecords.StudioDecisionEndpoints.Owns(path)
+            || AgentStudio.DecisionRecords.StudioVersionEndpoints.Owns(path))
+            return ProjectRouteAddress.DeferredToHandler;
+
         if (path.Equals("/api/workspace/model-calls/reports", StringComparison.OrdinalIgnoreCase))
             return ProjectRouteAddress.DeferredToHandler;
 
@@ -1961,18 +2003,31 @@ public sealed class AccessSecurityMiddleware
         return ProjectRouteAddress.Unaddressed;
     }
 
+    private static bool IsContextChatRoute(string[] segments, int chatIndex)
+    {
+        if (segments.Length <= chatIndex
+            || !segments[chatIndex].Equals("orchestrator-chat", StringComparison.OrdinalIgnoreCase))
+            return false;
+        var tail = segments.Length - chatIndex - 1;
+        if (tail == 0) return true;
+        if (!segments[chatIndex + 1].Equals("turns", StringComparison.OrdinalIgnoreCase)) return false;
+        return tail == 1
+            || tail == 3 && (segments[chatIndex + 3].Equals("events", StringComparison.OrdinalIgnoreCase)
+                || segments[chatIndex + 3].Equals("stop", StringComparison.OrdinalIgnoreCase));
+    }
+
     private static string ContextRouteProject(string path, string candidate)
     {
         // Only the concrete context-chat routes interpret these prefixes.
         // Other runner routes may address a project whose literal name starts
         // with the same text and must keep checking that full name.
+        // CH-1 streamed turns extend the same context routes with
+        // `/turns`, `/turns/{turnId}/events` and `/turns/{turnId}/stop`.
         var segments = path["/api/runner/".Length..].Split('/');
-        if (segments.Length == 2
-            && segments[1].Equals("orchestrator-chat", StringComparison.OrdinalIgnoreCase)
+        if (IsContextChatRoute(segments, 1)
             && candidate.StartsWith("project:", StringComparison.OrdinalIgnoreCase))
             return candidate["project:".Length..];
-        if (segments.Length == 3
-            && segments[2].Equals("orchestrator-chat", StringComparison.OrdinalIgnoreCase))
+        if (IsContextChatRoute(segments, 2))
         {
             if (candidate.StartsWith("task:", StringComparison.OrdinalIgnoreCase))
                 return candidate["task:".Length..];

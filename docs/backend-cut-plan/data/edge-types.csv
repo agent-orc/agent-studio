@@ -497,23 +497,23 @@ Dispatch,Diagnostics,AgentStudio.Diagnostics.SilentCatch,static class,helper,21,
 Dispatch,Git,AgentStudio.Git.GitProcessBoundary,static class,helper,157,2,4,2,4,static access
 Dispatch,Git,AgentStudio.Git.GitProcessResult,record,data,8,2,5,3,5,member
 Dispatch,Git,AgentStudio.Git.GitService,class,service,11478,2,6,4,0,member
-Dispatch,Personas,AgentStudio.Personas.PersonaActivationStore,class,service,545,4,10,3,1,member
-Dispatch,Personas,AgentStudio.Personas.PersonaActivationV1,record,data,23,4,38,6,0,member
-Dispatch,Personas,AgentStudio.Personas.PersonaEntryV1,record,data,3,4,5,1,0,member
-Dispatch,Personas,AgentStudio.Personas.PersonaListResponse,record,data,1,4,6,2,0,member
-Dispatch,Personas,AgentStudio.Personas.PersonaDescriptorV1,record,data,25,3,13,5,0,member
-Dispatch,Personas,AgentStudio.Personas.PersonaScopeV1,record,data,5,3,12,1,0,member
-Dispatch,Personas,AgentStudio.Personas.PersonaStates,static class,helper,12,3,12,3,0,static access
-Dispatch,Personas,AgentStudio.Personas.PersonaEvidenceV1,record,data,1,2,4,3,0,new
-Dispatch,Personas,AgentStudio.Personas.PersonaItemDraftV1,record,data,9,2,2,2,0,new
-Dispatch,Personas,AgentStudio.Personas.PersonaItemKinds,static class,helper,9,2,4,3,0,static access
-Dispatch,Personas,AgentStudio.Personas.PersonaItemStore,class,service,257,2,5,3,0,member
-Dispatch,Personas,AgentStudio.Personas.PersonaItemV1,record,data,14,2,2,2,0,member
-Dispatch,Personas,AgentStudio.Personas.PersonaKinds,static class,helper,7,2,6,2,0,static access
-Dispatch,Personas,AgentStudio.Personas.PersonaSchedulingService,class,service,669,2,6,4,0,member
-Dispatch,Personas,AgentStudio.Personas.PersonaDispatchStrategyV1,record,data,1,1,4,2,0,member
-Dispatch,Personas,AgentStudio.Personas.PersonaDispatchV1,record,data,2,1,6,2,0,member
-Dispatch,Personas,AgentStudio.Personas.PersonaOccurrenceReceipt,record,data,32,1,6,4,0,member
+Dispatch,Team members,AgentStudio.TeamMembers.TeamMemberActivationStore,class,service,545,4,10,3,1,member
+Dispatch,Team members,AgentStudio.TeamMembers.TeamMemberActivationV1,record,data,23,4,38,6,0,member
+Dispatch,Team members,AgentStudio.TeamMembers.TeamMemberEntryV1,record,data,3,4,5,1,0,member
+Dispatch,Team members,AgentStudio.TeamMembers.TeamMemberListResponse,record,data,1,4,6,2,0,member
+Dispatch,Team members,AgentStudio.TeamMembers.TeamMemberDescriptorV1,record,data,25,3,13,5,0,member
+Dispatch,Team members,AgentStudio.TeamMembers.TeamMemberScopeV1,record,data,5,3,12,1,0,member
+Dispatch,Team members,AgentStudio.TeamMembers.TeamMemberStates,static class,helper,12,3,12,3,0,static access
+Dispatch,Team members,AgentStudio.TeamMembers.TeamMemberEvidenceV1,record,data,1,2,4,3,0,new
+Dispatch,Team members,AgentStudio.TeamMembers.TeamMemberItemDraftV1,record,data,9,2,2,2,0,new
+Dispatch,Team members,AgentStudio.TeamMembers.TeamMemberItemKinds,static class,helper,9,2,4,3,0,static access
+Dispatch,Team members,AgentStudio.TeamMembers.TeamMemberItemStore,class,service,257,2,5,3,0,member
+Dispatch,Team members,AgentStudio.TeamMembers.TeamMemberItemV1,record,data,14,2,2,2,0,member
+Dispatch,Team members,AgentStudio.TeamMembers.TeamMemberKinds,static class,helper,7,2,6,2,0,static access
+Dispatch,Team members,AgentStudio.TeamMembers.TeamMemberSchedulingService,class,service,669,2,6,4,0,member
+Dispatch,Team members,AgentStudio.TeamMembers.TeamMemberDispatchStrategyV1,record,data,1,1,4,2,0,member
+Dispatch,Team members,AgentStudio.TeamMembers.TeamMemberDispatchV1,record,data,2,1,6,2,0,member
+Dispatch,Team members,AgentStudio.TeamMembers.TeamMemberOccurrenceReceipt,record,data,32,1,6,4,0,member
 Dispatch,Pipeline,AgentStudio.Pipeline.ReviewSubjectRecord,record,data,33,1,11,3,0,member
 Dispatch,Pipeline,AgentStudio.Pipeline.ReviewSubjectStore,static class,helper,219,1,6,3,0,static access
 Dispatch,Projects,AgentStudio.Projects.ProjectSettingsService,class,service,2322,7,32,4,0,member
@@ -1267,48 +1267,48 @@ Host,Persistence,AgentStudio.Persistence.AtomicJsonFileWriter,class,service,275,
 Host,Persistence,AgentStudio.Persistence.IAtomicJsonFileWriter,interface,data,37,1,1,1,0,body
 Host,Persistence,AgentStudio.Persistence.IJsonlAppender,interface,data,14,1,1,1,0,body
 Host,Persistence,AgentStudio.Persistence.JsonlAppender,class,service,49,1,1,1,0,body
-Host,Personas,AgentStudio.Personas.PersonaCatalogue,class,service,47,2,4,2,0,body
-Host,Personas,AgentStudio.Personas.FleetDiagnosisGrounds,class,service,30,1,1,1,0,body
-Host,Personas,AgentStudio.Personas.FleetOperatorFacts,class,service,226,1,1,1,1,body
-Host,Personas,AgentStudio.Personas.FleetOperatorJournal,class,service,171,1,1,1,1,body
-Host,Personas,AgentStudio.Personas.FleetOperatorScope,class,service,34,1,1,1,1,body
-Host,Personas,AgentStudio.Personas.FleetOperatorSubscriber,class,service,113,1,1,1,1,body
-Host,Personas,AgentStudio.Personas.IFleetOperatorFacts,interface,data,5,1,1,1,1,body
-Host,Personas,AgentStudio.Personas.ILineGuardianClassifier,interface,data,4,1,2,1,0,body
-Host,Personas,AgentStudio.Personas.InstallationAssignmentEndpoints,static class,helper,33,1,2,2,2,body
-Host,Personas,AgentStudio.Personas.InstallationAssignmentFacts,class,service,75,1,1,1,1,body
-Host,Personas,AgentStudio.Personas.InstallationAssignmentModel,class,service,71,1,3,2,3,body
-Host,Personas,AgentStudio.Personas.InstallationAssignmentRunner,class,service,160,1,1,1,1,body
-Host,Personas,AgentStudio.Personas.InstallationAssignments,class,service,513,1,1,1,0,body
-Host,Personas,AgentStudio.Personas.InstallationChiefOfStaff,class,service,168,1,2,1,0,body
-Host,Personas,AgentStudio.Personas.InstallationDuties,class,service,299,1,1,1,0,body
-Host,Personas,AgentStudio.Personas.InstallationDutyEndpoints,static class,helper,33,1,2,2,2,body
-Host,Personas,AgentStudio.Personas.InstallationModelWatch,class,service,337,1,2,1,0,body
-Host,Personas,AgentStudio.Personas.InstallationModelWatchEndpoints,static class,helper,23,1,2,2,2,body
-Host,Personas,AgentStudio.Personas.InstallationOperationsDuty,class,service,307,1,1,1,0,body
-Host,Personas,AgentStudio.Personas.InstallationOperationsSources,class,service,187,1,1,1,0,body
-Host,Personas,AgentStudio.Personas.InstallationQualitySources,class,service,128,1,1,1,0,body
-Host,Personas,AgentStudio.Personas.InstallationResearchCards,class,service,244,1,1,1,0,body
-Host,Personas,AgentStudio.Personas.InstallationSpendSources,class,service,187,1,1,1,0,body
-Host,Personas,AgentStudio.Personas.InstallationTeam,class,service,255,1,1,1,1,body
-Host,Personas,AgentStudio.Personas.InstallationTeamEndpoints,static class,helper,40,1,2,2,2,body
-Host,Personas,AgentStudio.Personas.InstallationWardenHandoffs,class,service,34,1,1,1,1,body
-Host,Personas,AgentStudio.Personas.LineGuardianClassifier,class,service,47,1,1,1,0,body
-Host,Personas,AgentStudio.Personas.LineGuardianEndpoints,static class,helper,67,1,2,2,0,body
-Host,Personas,AgentStudio.Personas.LineGuardianStore,class,service,199,1,3,2,0,body
-Host,Personas,AgentStudio.Personas.ModelWatchInventory,class,service,113,1,1,1,0,body
-Host,Personas,AgentStudio.Personas.ModelWatchSources,class,service,84,1,3,2,1,body
-Host,Personas,AgentStudio.Personas.OpsPostureSnapshotStore,class,service,37,1,1,1,0,body
-Host,Personas,AgentStudio.Personas.PersonaActivationStore,class,service,545,1,1,1,0,body
-Host,Personas,AgentStudio.Personas.PersonaEndpoints,static class,helper,279,1,2,2,0,body
-Host,Personas,AgentStudio.Personas.PersonaItemStore,class,service,257,1,1,1,0,body
-Host,Personas,AgentStudio.Personas.PersonaManagerService,class,service,423,1,1,1,0,body
-Host,Personas,AgentStudio.Personas.PersonaOccurrenceService,class,service,886,1,1,1,0,body
-Host,Personas,AgentStudio.Personas.PersonaProposalLifecycle,class,service,98,1,1,1,0,body
-Host,Personas,AgentStudio.Personas.PersonaReportRatingStore,class,service,47,1,1,1,0,body
-Host,Personas,AgentStudio.Personas.PersonaReportStore,class,service,184,1,1,1,0,body
-Host,Personas,AgentStudio.Personas.PersonaSchedulingService,class,service,669,1,2,1,0,body
-Host,Personas,AgentStudio.Personas.PersonaSweepCoordinator,class,service,230,1,1,1,0,body
+Host,Team members,AgentStudio.TeamMembers.TeamMemberCatalogue,class,service,47,2,4,2,0,body
+Host,Team members,AgentStudio.TeamMembers.FleetDiagnosisGrounds,class,service,30,1,1,1,0,body
+Host,Team members,AgentStudio.TeamMembers.FleetOperatorFacts,class,service,226,1,1,1,1,body
+Host,Team members,AgentStudio.TeamMembers.FleetOperatorJournal,class,service,171,1,1,1,1,body
+Host,Team members,AgentStudio.TeamMembers.FleetOperatorScope,class,service,34,1,1,1,1,body
+Host,Team members,AgentStudio.TeamMembers.FleetOperatorSubscriber,class,service,113,1,1,1,1,body
+Host,Team members,AgentStudio.TeamMembers.IFleetOperatorFacts,interface,data,5,1,1,1,1,body
+Host,Team members,AgentStudio.TeamMembers.ILineGuardianClassifier,interface,data,4,1,2,1,0,body
+Host,Team members,AgentStudio.TeamMembers.InstallationAssignmentEndpoints,static class,helper,33,1,2,2,2,body
+Host,Team members,AgentStudio.TeamMembers.InstallationAssignmentFacts,class,service,75,1,1,1,1,body
+Host,Team members,AgentStudio.TeamMembers.InstallationAssignmentModel,class,service,71,1,3,2,3,body
+Host,Team members,AgentStudio.TeamMembers.InstallationAssignmentRunner,class,service,160,1,1,1,1,body
+Host,Team members,AgentStudio.TeamMembers.InstallationAssignments,class,service,513,1,1,1,0,body
+Host,Team members,AgentStudio.TeamMembers.InstallationChiefOfStaff,class,service,168,1,2,1,0,body
+Host,Team members,AgentStudio.TeamMembers.InstallationDuties,class,service,299,1,1,1,0,body
+Host,Team members,AgentStudio.TeamMembers.InstallationDutyEndpoints,static class,helper,33,1,2,2,2,body
+Host,Team members,AgentStudio.TeamMembers.InstallationModelWatch,class,service,337,1,2,1,0,body
+Host,Team members,AgentStudio.TeamMembers.InstallationModelWatchEndpoints,static class,helper,23,1,2,2,2,body
+Host,Team members,AgentStudio.TeamMembers.InstallationOperationsDuty,class,service,307,1,1,1,0,body
+Host,Team members,AgentStudio.TeamMembers.InstallationOperationsSources,class,service,187,1,1,1,0,body
+Host,Team members,AgentStudio.TeamMembers.InstallationQualitySources,class,service,128,1,1,1,0,body
+Host,Team members,AgentStudio.TeamMembers.InstallationResearchCards,class,service,244,1,1,1,0,body
+Host,Team members,AgentStudio.TeamMembers.InstallationSpendSources,class,service,187,1,1,1,0,body
+Host,Team members,AgentStudio.TeamMembers.InstallationTeam,class,service,255,1,1,1,1,body
+Host,Team members,AgentStudio.TeamMembers.InstallationTeamEndpoints,static class,helper,40,1,2,2,2,body
+Host,Team members,AgentStudio.TeamMembers.InstallationWardenHandoffs,class,service,34,1,1,1,1,body
+Host,Team members,AgentStudio.TeamMembers.LineGuardianClassifier,class,service,47,1,1,1,0,body
+Host,Team members,AgentStudio.TeamMembers.LineGuardianEndpoints,static class,helper,67,1,2,2,0,body
+Host,Team members,AgentStudio.TeamMembers.LineGuardianStore,class,service,199,1,3,2,0,body
+Host,Team members,AgentStudio.TeamMembers.ModelWatchInventory,class,service,113,1,1,1,0,body
+Host,Team members,AgentStudio.TeamMembers.ModelWatchSources,class,service,84,1,3,2,1,body
+Host,Team members,AgentStudio.TeamMembers.OpsPostureSnapshotStore,class,service,37,1,1,1,0,body
+Host,Team members,AgentStudio.TeamMembers.TeamMemberActivationStore,class,service,545,1,1,1,0,body
+Host,Team members,AgentStudio.TeamMembers.TeamMemberEndpoints,static class,helper,279,1,2,2,0,body
+Host,Team members,AgentStudio.TeamMembers.TeamMemberItemStore,class,service,257,1,1,1,0,body
+Host,Team members,AgentStudio.TeamMembers.TeamMemberManagerService,class,service,423,1,1,1,0,body
+Host,Team members,AgentStudio.TeamMembers.TeamMemberOccurrenceService,class,service,886,1,1,1,0,body
+Host,Team members,AgentStudio.TeamMembers.TeamMemberProposalLifecycle,class,service,98,1,1,1,0,body
+Host,Team members,AgentStudio.TeamMembers.TeamMemberReportRatingStore,class,service,47,1,1,1,0,body
+Host,Team members,AgentStudio.TeamMembers.TeamMemberReportStore,class,service,184,1,1,1,0,body
+Host,Team members,AgentStudio.TeamMembers.TeamMemberSchedulingService,class,service,669,1,2,1,0,body
+Host,Team members,AgentStudio.TeamMembers.TeamMemberSweepCoordinator,class,service,230,1,1,1,0,body
 Host,Pipeline,AgentStudio.Pipeline.GateCapacitySettings,class,service,74,2,5,3,0,body
 Host,Pipeline,AgentStudio.Pipeline.GateSlotUsageTracker,class,service,232,2,8,6,0,member
 Host,Pipeline,AgentStudio.Pipeline.MergeIntoDevelopRunner,class,service,5306,2,3,2,0,body
@@ -2052,50 +2052,50 @@ Magazine,Operator,AgentStudio.Operator.OperatorEvidenceLink,record,data,1,1,2,2,
 Magazine,Operator,AgentStudio.Operator.OperatorLogEntry,record,data,7,1,28,12,0,member
 Magazine,Persistence,AgentStudio.Persistence.IAtomicJsonFileWriter,interface,data,37,5,22,2,0,member
 Magazine,Persistence,AgentStudio.Persistence.AtomicJsonFileWriter,class,service,275,3,5,2,2,static access
-Magazine,Personas,AgentStudio.Personas.PersonaDescriptorV1,record,data,25,3,8,3,0,member
-Magazine,Personas,AgentStudio.Personas.PersonaActivationStore,class,service,545,2,5,2,0,member
-Magazine,Personas,AgentStudio.Personas.PersonaActivationV1,record,data,23,2,21,5,0,member
-Magazine,Personas,AgentStudio.Personas.PersonaBudgetPersona,record,data,2,2,4,2,0,member
-Magazine,Personas,AgentStudio.Personas.PersonaBudgetWeek,record,data,2,2,14,5,0,member
-Magazine,Personas,AgentStudio.Personas.PersonaDescriptorValidator,static class,helper,141,2,4,2,0,static access
-Magazine,Personas,AgentStudio.Personas.PersonaEntryV1,record,data,3,2,8,3,0,member
-Magazine,Personas,AgentStudio.Personas.PersonaItemV1,record,data,14,2,52,15,0,member
-Magazine,Personas,AgentStudio.Personas.PersonaKinds,static class,helper,7,2,4,2,0,static access
-Magazine,Personas,AgentStudio.Personas.PersonaListResponse,record,data,1,2,3,1,0,member
-Magazine,Personas,AgentStudio.Personas.PersonaOccurrenceReceipt,record,data,32,2,43,10,0,member
-Magazine,Personas,AgentStudio.Personas.PersonaSchedulingService,class,service,669,2,6,3,0,member
-Magazine,Personas,AgentStudio.Personas.PersonaStates,static class,helper,12,2,6,2,0,static access
-Magazine,Personas,AgentStudio.Personas.PersonaValueV1,record,data,5,2,9,8,0,member
-Magazine,Personas,AgentStudio.Personas.InstallationAssignments,class,service,513,1,2,2,1,static access
-Magazine,Personas,AgentStudio.Personas.InstallationChiefOfStaff,class,service,168,1,4,2,2,static access
-Magazine,Personas,AgentStudio.Personas.InstallationDecision,record,data,12,1,11,8,2,member
-Magazine,Personas,AgentStudio.Personas.InstallationDecisions,record,data,35,1,1,1,0,member
-Magazine,Personas,AgentStudio.Personas.InstallationDutySnapshot,record,data,13,1,5,3,0,member
-Magazine,Personas,AgentStudio.Personas.InstallationModelWatch,class,service,337,1,4,3,2,static access
-Magazine,Personas,AgentStudio.Personas.InstallationRecordedDecision,record,data,2,1,18,9,18,member
-Magazine,Personas,AgentStudio.Personas.InstallationTeam,class,service,255,1,18,5,18,static access
-Magazine,Personas,AgentStudio.Personas.InstallationTeamGoal,record,data,2,1,38,7,38,member
-Magazine,Personas,AgentStudio.Personas.MeasurementCadence,enum,data,1,1,4,3,0,static access
-Magazine,Personas,AgentStudio.Personas.MeasurementPeriod,record,data,36,1,26,9,5,member
-Magazine,Personas,AgentStudio.Personas.MeasurementRule,record,data,3,1,15,7,0,member
-Magazine,Personas,AgentStudio.Personas.MeasurementSnapshot,record,data,3,1,27,8,0,member
-Magazine,Personas,AgentStudio.Personas.ModelWatchObservation,record,data,9,1,2,2,0,member
-Magazine,Personas,AgentStudio.Personas.OpsPostureFactV1,record,data,2,1,13,5,0,member
-Magazine,Personas,AgentStudio.Personas.OpsPostureFactsV1,record,data,1,1,4,2,0,signature
-Magazine,Personas,AgentStudio.Personas.OpsPostureSnapshotStore,class,service,37,1,2,2,0,constructor parameter
-Magazine,Personas,AgentStudio.Personas.PersonaCatalogue,class,service,47,1,3,2,0,member
-Magazine,Personas,AgentStudio.Personas.PersonaCatalogueEntry,record,data,1,1,1,1,0,member
-Magazine,Personas,AgentStudio.Personas.PersonaFingerprint,static class,helper,19,1,2,2,1,static access
-Magazine,Personas,AgentStudio.Personas.PersonaImportanceService,static class,helper,43,1,2,2,0,static access
-Magazine,Personas,AgentStudio.Personas.PersonaItemKinds,static class,helper,9,1,6,3,0,static access
-Magazine,Personas,AgentStudio.Personas.PersonaItemStates,static class,helper,4,1,6,2,0,static access
-Magazine,Personas,AgentStudio.Personas.PersonaItemStore,class,service,257,1,2,2,0,constructor parameter
-Magazine,Personas,AgentStudio.Personas.PersonaMissV1,record,data,2,1,2,2,0,member
-Magazine,Personas,AgentStudio.Personas.PersonaReportRatingStore,class,service,47,1,2,2,0,constructor parameter
-Magazine,Personas,AgentStudio.Personas.PersonaReportRecordV1,record,data,11,1,20,7,1,member
-Magazine,Personas,AgentStudio.Personas.PersonaReportStore,class,service,184,1,2,2,0,constructor parameter
-Magazine,Personas,AgentStudio.Personas.PersonaSuggestionV1,record,data,1,1,1,1,0,member
-Magazine,Personas,AgentStudio.Personas.PersonaValueProjection,static class,helper,143,1,2,2,0,static access
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberDescriptorV1,record,data,25,3,8,3,0,member
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberActivationStore,class,service,545,2,5,2,0,member
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberActivationV1,record,data,23,2,21,5,0,member
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberBudgetTeamMember,record,data,2,2,4,2,0,member
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberBudgetWeek,record,data,2,2,14,5,0,member
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberDescriptorValidator,static class,helper,141,2,4,2,0,static access
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberEntryV1,record,data,3,2,8,3,0,member
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberItemV1,record,data,14,2,52,15,0,member
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberKinds,static class,helper,7,2,4,2,0,static access
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberListResponse,record,data,1,2,3,1,0,member
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberOccurrenceReceipt,record,data,32,2,43,10,0,member
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberSchedulingService,class,service,669,2,6,3,0,member
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberStates,static class,helper,12,2,6,2,0,static access
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberValueV1,record,data,5,2,9,8,0,member
+Magazine,Team members,AgentStudio.TeamMembers.InstallationAssignments,class,service,513,1,2,2,1,static access
+Magazine,Team members,AgentStudio.TeamMembers.InstallationChiefOfStaff,class,service,168,1,4,2,2,static access
+Magazine,Team members,AgentStudio.TeamMembers.InstallationDecision,record,data,12,1,11,8,2,member
+Magazine,Team members,AgentStudio.TeamMembers.InstallationDecisions,record,data,35,1,1,1,0,member
+Magazine,Team members,AgentStudio.TeamMembers.InstallationDutySnapshot,record,data,13,1,5,3,0,member
+Magazine,Team members,AgentStudio.TeamMembers.InstallationModelWatch,class,service,337,1,4,3,2,static access
+Magazine,Team members,AgentStudio.TeamMembers.InstallationRecordedDecision,record,data,2,1,18,9,18,member
+Magazine,Team members,AgentStudio.TeamMembers.InstallationTeam,class,service,255,1,18,5,18,static access
+Magazine,Team members,AgentStudio.TeamMembers.InstallationTeamGoal,record,data,2,1,38,7,38,member
+Magazine,Team members,AgentStudio.TeamMembers.MeasurementCadence,enum,data,1,1,4,3,0,static access
+Magazine,Team members,AgentStudio.TeamMembers.MeasurementPeriod,record,data,36,1,26,9,5,member
+Magazine,Team members,AgentStudio.TeamMembers.MeasurementRule,record,data,3,1,15,7,0,member
+Magazine,Team members,AgentStudio.TeamMembers.MeasurementSnapshot,record,data,3,1,27,8,0,member
+Magazine,Team members,AgentStudio.TeamMembers.ModelWatchObservation,record,data,9,1,2,2,0,member
+Magazine,Team members,AgentStudio.TeamMembers.OpsPostureFactV1,record,data,2,1,13,5,0,member
+Magazine,Team members,AgentStudio.TeamMembers.OpsPostureFactsV1,record,data,1,1,4,2,0,signature
+Magazine,Team members,AgentStudio.TeamMembers.OpsPostureSnapshotStore,class,service,37,1,2,2,0,constructor parameter
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberCatalogue,class,service,47,1,3,2,0,member
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberCatalogueEntry,record,data,1,1,1,1,0,member
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberFingerprint,static class,helper,19,1,2,2,1,static access
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberImportanceService,static class,helper,43,1,2,2,0,static access
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberItemKinds,static class,helper,9,1,6,3,0,static access
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberItemStates,static class,helper,4,1,6,2,0,static access
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberItemStore,class,service,257,1,2,2,0,constructor parameter
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberMissV1,record,data,2,1,2,2,0,member
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberReportRatingStore,class,service,47,1,2,2,0,constructor parameter
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberReportRecordV1,record,data,11,1,20,7,1,member
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberReportStore,class,service,184,1,2,2,0,constructor parameter
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberSuggestionV1,record,data,1,1,1,1,0,member
+Magazine,Team members,AgentStudio.TeamMembers.TeamMemberValueProjection,static class,helper,143,1,2,2,0,static access
 Magazine,Pipeline,AgentStudio.Pipeline.ReviewSubjectRecord,record,data,33,1,3,3,0,member
 Magazine,Pipeline,AgentStudio.Pipeline.ReviewSubjectStore,static class,helper,219,1,2,2,0,static access
 Magazine,Quota,AgentStudio.Quota.QuotaLimits,record,data,1,2,2,1,0,member
@@ -2334,17 +2334,17 @@ Operator,Magazine,AgentStudio.Magazine.MagazineScopeKind,enum,data,6,1,4,3,0,sta
 Operator,Magazine,AgentStudio.Magazine.MagazineStore,class,service,598,1,2,2,0,signature
 Operator,Persistence,AgentStudio.Persistence.IAtomicJsonFileWriter,interface,data,37,4,9,2,0,member
 Operator,Persistence,AgentStudio.Persistence.AtomicJsonFileWriter,class,service,275,3,8,2,4,static access
-Operator,Personas,AgentStudio.Personas.InstallationChiefOfStaff,class,service,168,2,4,3,2,body
-Operator,Personas,AgentStudio.Personas.GuardianOwnerItem,record,data,2,1,11,6,0,member
-Operator,Personas,AgentStudio.Personas.GuardianProjectState,record,data,9,1,3,3,0,member
-Operator,Personas,AgentStudio.Personas.GuardianRecoveryHandoff,record,data,2,1,6,2,0,member
-Operator,Personas,AgentStudio.Personas.InstallationDecision,record,data,12,1,12,7,2,member
-Operator,Personas,AgentStudio.Personas.InstallationDecisions,record,data,35,1,4,2,1,signature
-Operator,Personas,AgentStudio.Personas.PersonaActivationStore,class,service,545,1,2,2,0,constructor parameter
-Operator,Personas,AgentStudio.Personas.PersonaActivationV1,record,data,23,1,3,1,0,member
-Operator,Personas,AgentStudio.Personas.PersonaEntryV1,record,data,3,1,7,4,0,member
-Operator,Personas,AgentStudio.Personas.PersonaListResponse,record,data,1,1,1,1,0,member
-Operator,Personas,AgentStudio.Personas.PersonaStates,static class,helper,12,1,8,5,0,static access
+Operator,Team members,AgentStudio.TeamMembers.InstallationChiefOfStaff,class,service,168,2,4,3,2,body
+Operator,Team members,AgentStudio.TeamMembers.GuardianOwnerItem,record,data,2,1,11,6,0,member
+Operator,Team members,AgentStudio.TeamMembers.GuardianProjectState,record,data,9,1,3,3,0,member
+Operator,Team members,AgentStudio.TeamMembers.GuardianRecoveryHandoff,record,data,2,1,6,2,0,member
+Operator,Team members,AgentStudio.TeamMembers.InstallationDecision,record,data,12,1,12,7,2,member
+Operator,Team members,AgentStudio.TeamMembers.InstallationDecisions,record,data,35,1,4,2,1,signature
+Operator,Team members,AgentStudio.TeamMembers.TeamMemberActivationStore,class,service,545,1,2,2,0,constructor parameter
+Operator,Team members,AgentStudio.TeamMembers.TeamMemberActivationV1,record,data,23,1,3,1,0,member
+Operator,Team members,AgentStudio.TeamMembers.TeamMemberEntryV1,record,data,3,1,7,4,0,member
+Operator,Team members,AgentStudio.TeamMembers.TeamMemberListResponse,record,data,1,1,1,1,0,member
+Operator,Team members,AgentStudio.TeamMembers.TeamMemberStates,static class,helper,12,1,8,5,0,static access
 Operator,Pipeline,AgentStudio.Pipeline.BatchIsolationGuard,class,service,42,4,8,2,0,constructor parameter
 Operator,Pipeline,AgentStudio.Pipeline.ActiveBatchMemberGuard,class,service,65,3,5,2,0,constructor parameter
 Operator,Pipeline,AgentStudio.Pipeline.BatchIntegrationReservationService,class,service,456,3,7,5,1,member
@@ -2720,274 +2720,274 @@ Orchestrator,Tasks,AgentStudio.Tasks.TaskWatcherHealthSnapshot,record,data,7,1,1
 Orchestrator,Tasks,AgentStudio.Tasks.TaskWatcherService,class,service,434,1,3,2,0,constructor parameter
 Orchestrator,Tasks,AgentStudio.Tasks.TimelineLog,class,service,161,1,3,2,0,constructor parameter
 Orchestrator,Tokens,AgentStudio.Tokens.ModelInvocationPublisher,class,service,175,1,2,2,1,static access
-Personas,Areas,AgentStudio.Areas.AreaRegistryService,class,service,100,1,1,1,0,body
-Personas,Bus,AgentStudio.Bus.AgentMessageBusStore,class,service,409,3,16,4,0,member
-Personas,Cli,AgentStudio.Cli.IModelSelectionService,interface,data,8,4,9,2,0,constructor parameter
-Personas,Cli,AgentStudio.Cli.CodexExecutionModelCatalogue,static class,helper,128,3,8,3,8,static access
-Personas,Cli,AgentStudio.Cli.ConsumerModelPolicy,record,data,7,2,4,3,0,member
-Personas,Cli,AgentStudio.Cli.ConsumerPolicyRoute,record,data,4,2,4,3,0,member
-Personas,Cli,AgentStudio.Cli.ModelSelectionCall,record,data,48,2,2,1,0,new
-Personas,Cli,AgentStudio.Cli.ModelSelectionDecision,record,data,6,2,2,1,0,member
-Personas,Cli,AgentStudio.Cli.ModelSelectionPolicy,record,data,60,2,4,4,1,member
-Personas,Cli,AgentStudio.Cli.ModelSelectionPolicyStore,class,service,179,2,4,2,0,constructor parameter
-Personas,Cli,AgentStudio.Cli.CliOneShotRegistry,class,service,262,1,2,2,0,constructor parameter
-Personas,Cli,AgentStudio.Cli.CliOneShotRequest,record,data,100,1,5,5,0,member
-Personas,Cli,AgentStudio.Cli.CliOneShotResult,record,data,43,1,3,3,0,member
-Personas,Cli,AgentStudio.Cli.CliQuotaFallbackService,class,service,174,1,2,2,0,constructor parameter
-Personas,Cli,AgentStudio.Cli.CliRouter,class,service,52,1,1,1,0,body
-Personas,Cli,AgentStudio.Cli.CodexModelDiscovery,class,service,501,1,2,2,0,static access
-Personas,Cli,AgentStudio.Cli.ConsumerFallbacks,record,data,5,1,1,1,0,member
-Personas,Cli,AgentStudio.Cli.ICliOneShot,interface,data,14,1,1,1,0,member
-Personas,Cli,AgentStudio.Cli.ModelSelectionEvent,record,data,33,1,11,6,0,member
-Personas,Cli,AgentStudio.Cli.ModelSelectionEventPage,record,data,1,1,2,2,0,member
-Personas,Cli,AgentStudio.Cli.ModelSelectionLedger,class,service,360,1,2,2,0,constructor parameter
-Personas,Cli,AgentStudio.Cli.ModelSelectionRoute,record,data,1,1,2,2,0,member
-Personas,Cli,AgentStudio.Cli.QuotaAdmissionService,class,service,27,1,1,1,0,body
-Personas,Cli,AgentStudio.Cli.QuotaService,class,service,517,1,2,2,0,constructor parameter
-Personas,Clients,AgentStudio.Clients.ClientIdentityStore,class,service,930,3,7,2,0,constructor parameter
-Personas,Clients,AgentStudio.Clients.HostTelemetryStore,class,service,190,2,4,3,1,constructor parameter
-Personas,Clients,AgentStudio.Clients.HostTelemetryResponse,record,data,2,1,1,1,0,member
-Personas,Clients,AgentStudio.Clients.HostTelemetrySample,record,data,9,1,6,4,0,member
-Personas,Diagnostics,AgentStudio.Diagnostics.SilentCatch,static class,helper,21,5,22,3,0,member
-Personas,Dispatch,AgentStudio.Dispatch.DispatcherCapabilities,static class,helper,15,1,2,2,0,body
-Personas,Host,AgentStudio.Host.TaskServerPlaneProxy,static class,helper,619,2,4,3,1,static access
-Personas,Magazine,AgentStudio.Magazine.MagazineStore,class,service,598,6,19,7,2,member
-Personas,Magazine,AgentStudio.Magazine.MagazineScope,record,data,46,5,22,4,0,member
-Personas,Magazine,AgentStudio.Magazine.MagazineAccess,static class,helper,69,3,8,4,0,member
-Personas,Magazine,AgentStudio.Magazine.MagazineArticle,record,data,26,3,12,7,0,member
-Personas,Magazine,AgentStudio.Magazine.MagazineSource,record,data,1,3,6,4,0,member
-Personas,Magazine,AgentStudio.Magazine.WeeklyIssue,record,data,22,3,9,6,1,member
-Personas,Magazine,AgentStudio.Magazine.MagazineArticleSummary,record,data,22,2,5,4,0,member
-Personas,Magazine,AgentStudio.Magazine.MagazineException,class,data,7,2,8,4,0,member
-Personas,Magazine,AgentStudio.Magazine.MagazineUpsertRequest,record,data,11,2,3,2,0,new
-Personas,Magazine,AgentStudio.Magazine.WeeklyIssueStore,class,service,76,2,6,2,0,constructor parameter
-Personas,Magazine,AgentStudio.Magazine.DailyLeadContribution,record,data,21,1,3,2,0,new
-Personas,Magazine,AgentStudio.Magazine.InstallationEdition,record,data,41,1,15,7,15,member
-Personas,Magazine,AgentStudio.Magazine.InstallationIssue,record,data,185,1,2,2,2,static access
-Personas,Magazine,AgentStudio.Magazine.IssueArticle,record,data,13,1,3,3,0,member
-Personas,Magazine,AgentStudio.Magazine.IssueStory,record,data,12,1,1,1,0,member
-Personas,Magazine,AgentStudio.Magazine.MagazineArticleHead,record,data,35,1,1,1,0,member
-Personas,Magazine,AgentStudio.Magazine.MagazineEndpoints,static class,helper,326,1,4,2,2,static access
-Personas,Magazine,AgentStudio.Magazine.MagazineLimits,static class,helper,17,1,2,2,0,static access
-Personas,Magazine,AgentStudio.Magazine.MagazineScopeKind,enum,data,6,1,2,2,0,static access
-Personas,Magazine,AgentStudio.Magazine.PresenterDeck,record,data,6,1,1,1,0,member
-Personas,Magazine,AgentStudio.Magazine.PresenterDeckAudience,static class,helper,29,1,2,2,0,static access
-Personas,Magazine,AgentStudio.Magazine.PresenterDeckExport,static class,helper,90,1,4,3,0,static access
-Personas,Magazine,AgentStudio.Magazine.PresenterDeckService,class,service,85,1,6,3,0,body
-Personas,Magazine,AgentStudio.Magazine.WeeklyIssueHtml,static class,helper,144,1,2,2,0,static access
-Personas,Magazine,AgentStudio.Magazine.WeeklyIssueService,class,service,141,1,8,4,0,body
-Personas,Management,AgentStudio.Management.BackupOverview,record,data,22,3,15,9,0,member
-Personas,Management,AgentStudio.Management.StudioBackupService,class,service,701,3,8,3,1,constructor parameter
-Personas,Management,AgentStudio.Management.BackupAssuranceEvidence,record,data,4,1,8,4,0,member
-Personas,Management,AgentStudio.Management.BackupAssuranceProof,record,data,2,1,10,7,0,member
-Personas,Management,AgentStudio.Management.BackupException,class,data,4,1,1,1,0,body
-Personas,Management,AgentStudio.Management.BackupOffHostOverview,record,data,3,1,4,2,0,member
-Personas,Management,AgentStudio.Management.BackupVerificationOverview,record,data,3,1,2,2,0,member
-Personas,Management,AgentStudio.Management.BackupWarning,record,data,1,1,2,1,0,member
-Personas,Management,AgentStudio.Management.StructureDataLocation,record,data,3,1,4,3,0,member
-Personas,Management,AgentStudio.Management.StructureNode,record,data,6,1,1,1,0,member
-Personas,Management,AgentStudio.Management.StructureNodeFacts,record,data,18,1,1,1,0,member
-Personas,Management,AgentStudio.Management.StructureRead,record,data,1,1,1,1,0,member
-Personas,Management,AgentStudio.Management.StructureResponse,record,data,10,1,2,2,0,signature
-Personas,Management,AgentStudio.Management.StructureSnapshotService,class,service,303,1,2,2,0,constructor parameter
-Personas,Operator,AgentStudio.Operator.OperatorCoordinationStore,class,service,245,5,25,7,3,member
-Personas,Operator,AgentStudio.Operator.OperatorDecisionLog,class,service,282,3,10,6,2,member
-Personas,Operator,AgentStudio.Operator.OperatorDecisionTypes,static class,helper,53,3,68,28,0,static access
-Personas,Operator,AgentStudio.Operator.CapacityHostPressure,record,data,7,2,31,15,0,member
-Personas,Operator,AgentStudio.Operator.OperatorDecisionEvent,record,data,20,2,11,5,0,member
-Personas,Operator,AgentStudio.Operator.OperatorDecisionFact,record,data,16,2,24,8,0,member
-Personas,Operator,AgentStudio.Operator.OperatorDecisionPage,record,data,2,2,7,4,0,member
-Personas,Operator,AgentStudio.Operator.OperatorPressureReader,class,service,215,2,6,5,4,member
-Personas,Operator,AgentStudio.Operator.CapacityChainHead,record,data,1,1,5,3,0,member
-Personas,Operator,AgentStudio.Operator.CapacityClaimHold,record,data,1,1,1,1,0,member
-Personas,Operator,AgentStudio.Operator.CapacityCodingAdmission,record,data,2,1,14,8,0,member
-Personas,Operator,AgentStudio.Operator.CapacityDeliveryWait,record,data,4,1,14,8,0,member
-Personas,Operator,AgentStudio.Operator.CapacityDiskPressure,record,data,1,1,3,3,0,member
-Personas,Operator,AgentStudio.Operator.CapacityPressureSnapshot,record,data,3,1,8,5,0,member
-Personas,Operator,AgentStudio.Operator.CapacityProjectWait,record,data,7,1,10,8,0,member
-Personas,Operator,AgentStudio.Operator.CapacityQuotaPressure,record,data,6,1,1,1,0,member
-Personas,Operator,AgentStudio.Operator.CapacityWaitHolder,record,data,2,1,2,1,0,member
-Personas,Operator,AgentStudio.Operator.CapacityWaitLease,record,data,1,1,1,1,0,member
-Personas,Operator,AgentStudio.Operator.CapacityWaitOwner,record,data,1,1,2,1,0,member
-Personas,Operator,AgentStudio.Operator.CapacityWaitPlan,record,data,1,1,2,2,0,member
-Personas,Operator,AgentStudio.Operator.CapacityWaitSources,record,data,3,1,1,1,0,member
-Personas,Operator,AgentStudio.Operator.CardAttentionLease,record,data,1,1,1,1,0,member
-Personas,Operator,AgentStudio.Operator.CodingCapacityFact,record,data,11,1,4,3,0,member
-Personas,Operator,AgentStudio.Operator.CodingCapacityProjection,static class,helper,192,1,4,2,0,static access
-Personas,Operator,AgentStudio.Operator.CodingCapacityResponse,record,data,2,1,1,1,0,member
-Personas,Operator,AgentStudio.Operator.CodingCapacityService,class,service,253,1,2,2,0,constructor parameter
-Personas,Operator,AgentStudio.Operator.DecisionDeskJournal,class,service,72,1,3,2,3,constructor parameter
-Personas,Operator,AgentStudio.Operator.DecisionDeskReadModel,class,service,615,1,3,2,3,constructor parameter
-Personas,Operator,AgentStudio.Operator.IOperatorDecisionFactSource,interface,data,8,1,1,1,0,inherit
-Personas,Operator,AgentStudio.Operator.OperatorAttentionItem,record,data,22,1,4,3,0,member
-Personas,Operator,AgentStudio.Operator.OperatorAttentionResponse,record,data,5,1,5,3,0,member
-Personas,Operator,AgentStudio.Operator.OperatorCapacityEndpoints,static class,helper,203,1,2,2,1,static access
-Personas,Operator,AgentStudio.Operator.OperatorDecisionPublisher,class,service,144,1,8,4,7,member
-Personas,Operator,AgentStudio.Operator.OperatorEvidenceLink,record,data,1,1,3,1,0,new
-Personas,Operator,AgentStudio.Operator.OperatorLogEntry,record,data,7,1,9,6,0,member
-Personas,Persistence,AgentStudio.Persistence.AtomicJsonFileWriter,class,service,275,1,2,2,0,new
-Personas,Pipeline,AgentStudio.Pipeline.PipelineExecutionLog,class,service,644,3,5,2,0,constructor parameter
-Personas,Pipeline,AgentStudio.Pipeline.PostMergeRunStore,class,service,476,3,5,2,0,constructor parameter
-Personas,Pipeline,AgentStudio.Pipeline.ModelRoutingPolicyRegistry,class,service,344,2,3,2,0,constructor parameter
-Personas,Pipeline,AgentStudio.Pipeline.TestQuarantineStore,class,service,139,2,3,2,0,constructor parameter
-Personas,Pipeline,AgentStudio.Pipeline.BatchGateExecutionFact,record,data,7,1,15,4,0,member
-Personas,Pipeline,AgentStudio.Pipeline.BatchGateManifest,record,data,12,1,2,2,0,member
-Personas,Pipeline,AgentStudio.Pipeline.BatchGateRunVerdict,record,data,6,1,4,2,0,member
-Personas,Pipeline,AgentStudio.Pipeline.BatchGateScope,record,data,3,1,1,1,0,member
-Personas,Pipeline,AgentStudio.Pipeline.BatchGateStore,class,service,2590,1,5,5,0,member
-Personas,Pipeline,AgentStudio.Pipeline.ConceptPromotionService,class,service,539,1,3,2,0,constructor parameter
-Personas,Pipeline,AgentStudio.Pipeline.IDevelopCoverageGit,interface,data,12,1,2,2,0,constructor parameter
-Personas,Pipeline,AgentStudio.Pipeline.IModelRoutingModeProvider,interface,data,4,1,1,1,0,body
-Personas,Pipeline,AgentStudio.Pipeline.IntegrationVerificationProjection,static class,helper,255,1,4,2,0,static access
-Personas,Pipeline,AgentStudio.Pipeline.IntegrationVerificationRecord,record,data,55,1,6,3,0,member
-Personas,Pipeline,AgentStudio.Pipeline.ModelMigrationCatalogDocument,record,data,6,1,2,2,0,signature
-Personas,Pipeline,AgentStudio.Pipeline.ModelMigrationCatalogRegistry,class,service,44,1,2,2,0,constructor parameter
-Personas,Pipeline,AgentStudio.Pipeline.ModelMigrationEntry,record,data,11,1,3,2,0,member
-Personas,Pipeline,AgentStudio.Pipeline.ModelRoutingPolicyStateStore,class,service,70,1,2,2,0,constructor parameter
-Personas,Pipeline,AgentStudio.Pipeline.ModelRoutingRecommendation,record,data,15,1,3,3,0,member
-Personas,Pipeline,AgentStudio.Pipeline.PipelineCatalogue,static class,helper,1221,1,2,2,0,static access
-Personas,Pipeline,AgentStudio.Pipeline.PipelineStepConfigResolver,static class,helper,340,1,9,6,0,member
-Personas,Pipeline,AgentStudio.Pipeline.PipelineTypeSettings,static class,helper,33,1,2,2,0,static access
-Personas,Pipeline,AgentStudio.Pipeline.PostMergeCoveragePolicy,static class,helper,74,1,2,2,0,static access
-Personas,Pipeline,AgentStudio.Pipeline.PostMergeIncidentService,class,service,987,1,2,2,0,body
-Personas,Pipeline,AgentStudio.Pipeline.TestQuarantineEndpoints,static class,helper,118,1,6,2,3,static access
-Personas,Pipeline,AgentStudio.Pipeline.TestQuarantineProjectStore,record,data,4,1,5,2,0,member
-Personas,Projects,AgentStudio.Projects.ProjectSettingsService,class,service,2322,3,6,2,0,constructor parameter
-Personas,Quota,AgentStudio.Quota.QuotaLimits,record,data,1,4,15,5,0,member
-Personas,Quota,AgentStudio.Quota.QuotaSnapshot,record,data,5,4,22,6,0,member
-Personas,Quota,AgentStudio.Quota.WorkspaceQuotaService,class,service,982,4,14,2,0,member
-Personas,Quota,AgentStudio.Quota.WorkspaceQuotaPolicy,static class,helper,111,3,12,4,0,static access
-Personas,Quota,AgentStudio.Quota.QuotaConsumer,record,data,1,1,5,4,0,member
-Personas,Quota,AgentStudio.Quota.QuotaUsage,record,data,2,1,1,1,0,member
-Personas,Registry,AgentStudio.Registry.ProjectRegistry,class,service,1289,14,62,5,0,member
-Personas,Registry,AgentStudio.Registry.WorkspaceRegistry,class,service,376,8,21,3,0,member
-Personas,Registry,AgentStudio.Registry.ComponentRoutingService,class,service,151,1,1,1,0,body
-Personas,Registry,AgentStudio.Registry.WorkspaceSettingsService,class,service,229,1,3,2,0,constructor parameter
-Personas,Review,AgentStudio.Review.ReviewObservationStore,class,service,208,2,8,4,1,static access
-Personas,Review,AgentStudio.Review.ReviewObservation,record,data,8,1,9,7,0,member
-Personas,Runner,AgentStudio.Runner.MonolithTransitionAdapter,static class,helper,780,3,18,7,1,member
-Personas,Runner,AgentStudio.Runner.V1ReviewExecutorRegistry,class,service,1825,3,5,1,0,constructor parameter
-Personas,Runner,AgentStudio.Runner.AttemptAuthorityService,class,service,5313,1,3,3,1,member
-Personas,Runner,AgentStudio.Runner.BoardAuthoritySnapshot,record,data,10,1,1,1,1,member
-Personas,Runner,AgentStudio.Runner.BoardRunActivity,record struct,data,6,1,2,2,2,member
-Personas,Runner,AgentStudio.Runner.OrchestratorLogEntry,record,data,70,1,9,4,0,member
-Personas,Runner,AgentStudio.Runner.RunLeaseService,class,service,297,1,4,2,0,member
-Personas,Security,AgentStudio.Security.AccessSecurityStore,class,service,5636,19,120,20,17,member
-Personas,Security,AgentStudio.Security.IamPermissions,static class,helper,98,9,100,8,0,static access
-Personas,Security,AgentStudio.Security.RoutePermissionEndpointExtensions,static class,helper,21,8,45,1,0,member
-Personas,Security,AgentStudio.Security.SecurityOperationException,class,data,5,8,38,4,0,new
-Personas,Security,AgentStudio.Security.AccessSecurityEndpoints,static class,helper,639,7,100,3,50,static access
-Personas,Security,AgentStudio.Security.HumanPrincipal,record,data,1,6,41,2,0,member
-Personas,Security,AgentStudio.Security.StudioUser,record,data,19,4,24,1,0,member
-Personas,Security,AgentStudio.Security.AccessSecurityMiddleware,class,service,2014,3,14,5,0,static access
-Personas,Security,AgentStudio.Security.OperatorOperationIds,static class,helper,63,3,22,6,0,static access
-Personas,Security,AgentStudio.Security.SecurityPostureResponse,record,data,10,3,22,7,0,member
-Personas,Security,AgentStudio.Security.ServiceAccount,record,data,27,3,4,1,0,member
-Personas,Security,AgentStudio.Security.ServiceAccountPrincipal,record,data,13,3,13,6,0,member
-Personas,Security,AgentStudio.Security.StandingGrant,record,data,22,3,19,5,0,member
-Personas,Security,AgentStudio.Security.ControlPlaneAuditIntegrityStates,static class,helper,6,2,4,2,0,static access
-Personas,Security,AgentStudio.Security.SecurityPostureCredentials,record,data,6,2,7,3,0,member
-Personas,Security,AgentStudio.Security.SecurityPostureFinding,record,data,11,2,11,5,0,member
-Personas,Security,AgentStudio.Security.SecurityPostureInventoryItem,record,data,10,2,4,2,0,member
-Personas,Security,AgentStudio.Security.SecurityPostureService,class,service,164,2,5,2,0,constructor parameter
-Personas,Security,AgentStudio.Security.SecurityPostureSources,static class,helper,6,2,8,2,0,static access
-Personas,Security,AgentStudio.Security.SecurityPostureToken,record,data,10,2,5,2,0,member
-Personas,Security,AgentStudio.Security.SecurityPostureVersions,record,data,5,2,2,1,0,member
-Personas,Security,AgentStudio.Security.ControlPlaneAuditIntegrity,record,data,10,1,1,1,0,member
-Personas,Security,AgentStudio.Security.ControlPlaneAuditMonitor,class,service,106,1,3,2,0,constructor parameter
-Personas,Security,AgentStudio.Security.OperatorAgentSession,record,data,39,1,2,1,0,member
-Personas,Security,AgentStudio.Security.ProjectAccessAuthorization,static class,helper,166,1,2,2,0,static access
-Personas,Security,AgentStudio.Security.PublicDemoExecutionEndpointExtensions,static class,helper,15,1,3,1,0,member
-Personas,Security,AgentStudio.Security.RequestAccess,class,service,78,1,2,2,0,body
-Personas,Security,AgentStudio.Security.RequiredPermissionMetadata,record,data,7,1,1,1,0,new
-Personas,Security,AgentStudio.Security.RunnerPrincipal,record,data,7,1,5,2,0,body
-Personas,Security,AgentStudio.Security.SecurityPostureAreas,static class,helper,9,1,6,4,0,static access
-Personas,Security,AgentStudio.Security.SecurityPostureAudit,record,data,13,1,4,3,0,member
-Personas,Security,AgentStudio.Security.SecurityPostureEndpoints,static class,helper,18,1,14,2,0,static access
-Personas,Security,AgentStudio.Security.SecurityPostureSecondFactor,record,data,2,1,1,1,0,member
-Personas,Security,AgentStudio.Security.SecurityPostureUser,record,data,11,1,3,3,0,member
-Personas,Security,AgentStudio.Security.ServiceAccountOrigins,static class,helper,18,1,2,2,0,static access
-Personas,Shared,AgentStudio.Shared.TaskInfo,record,data,600,19,230,26,0,member
-Personas,Shared,AgentStudio.Shared.ProjectRecord,record,data,78,17,183,7,0,member
-Personas,Shared,AgentStudio.Shared.WatchPathComparison,static class,helper,42,7,14,2,0,static access
-Personas,Shared,AgentStudio.Shared.TaskModes,static class,helper,37,5,10,4,0,static access
-Personas,Shared,AgentStudio.Shared.ModelMetadataRegistry,static class,helper,577,4,10,4,0,static access
-Personas,Shared,AgentStudio.Shared.WorkspaceRecord,record,data,16,4,30,1,0,member
-Personas,Shared,AgentStudio.Shared.ClientIdentity,record,data,106,3,32,13,0,member
-Personas,Shared,AgentStudio.Shared.CreateTaskRequest,record,data,108,3,50,20,0,member
-Personas,Shared,AgentStudio.Shared.ProjectSettings,record,data,513,3,3,3,0,member
-Personas,Shared,AgentStudio.Shared.AgentMessage,record,data,65,2,64,12,0,member
-Personas,Shared,AgentStudio.Shared.AgentParticipant,record,data,23,2,16,4,0,member
-Personas,Shared,AgentStudio.Shared.ClientIdentityKind,enum,data,8,2,6,3,0,static access
-Personas,Shared,AgentStudio.Shared.ModelFamilies,static class,helper,8,2,4,3,0,static access
-Personas,Shared,AgentStudio.Shared.ModelFamilyResolver,static class,helper,49,2,4,2,0,static access
-Personas,Shared,AgentStudio.Shared.OrchestratorTokenUsage,record,data,36,2,11,6,0,member
-Personas,Shared,AgentStudio.Shared.PipelineExecutionRecord,record,data,30,2,5,3,0,member
-Personas,Shared,AgentStudio.Shared.TimelineActors,static class,helper,75,2,6,2,0,static access
-Personas,Shared,AgentStudio.Shared.TimelineEvent,record,data,46,2,20,4,0,member
-Personas,Shared,AgentStudio.Shared.WatchPathEntry,record,data,7,2,3,2,0,member
-Personas,Shared,AgentStudio.Shared.AgentMessageQuery,record,data,13,1,1,1,0,new
-Personas,Shared,AgentStudio.Shared.AttemptLeaseDto,record,data,14,1,7,4,0,member
-Personas,Shared,AgentStudio.Shared.AttemptLifecycleState,enum,data,9,1,2,2,0,static access
-Personas,Shared,AgentStudio.Shared.ConceptImplementationTask,record,data,34,1,6,6,0,member
-Personas,Shared,AgentStudio.Shared.ExternalCompletionInfo,record,data,9,1,2,1,0,member
-Personas,Shared,AgentStudio.Shared.ExternalCompletionOutcome,record,data,6,1,1,1,0,member
-Personas,Shared,AgentStudio.Shared.ExternalCompletionStatus,enum,data,18,1,2,2,0,static access
-Personas,Shared,AgentStudio.Shared.IntegrationVerificationStates,static class,helper,13,1,2,2,0,static access
-Personas,Shared,AgentStudio.Shared.MoveJobOutcome,record,data,8,1,6,3,0,member
-Personas,Shared,AgentStudio.Shared.MoveJobStatus,enum,data,14,1,10,3,0,static access
-Personas,Shared,AgentStudio.Shared.PipelineStep,record,data,73,1,7,3,0,member
-Personas,Shared,AgentStudio.Shared.PipelineStepExecution,record,data,151,1,11,10,0,member
-Personas,Shared,AgentStudio.Shared.PipelineStepRunSummary,record,data,28,1,8,8,0,member
-Personas,Shared,AgentStudio.Shared.PipelineStepSetting,record,data,88,1,1,1,0,member
-Personas,Shared,AgentStudio.Shared.PipelineTypes,static class,helper,42,1,6,4,0,static access
-Personas,Shared,AgentStudio.Shared.PromotedConceptTask,record,data,10,1,2,2,0,member
-Personas,Shared,AgentStudio.Shared.ReviewAttemptDto,record,data,22,1,4,1,0,member
-Personas,Shared,AgentStudio.Shared.RunLeaseResponse,record,data,8,1,2,1,0,member
-Personas,Shared,AgentStudio.Shared.RunTriggers,static class,helper,19,1,2,2,0,static access
-Personas,Shared,AgentStudio.Shared.RunnerProjectPreflight,record,data,16,1,4,2,0,member
-Personas,Shared,AgentStudio.Shared.SessionEvent,record,data,113,1,5,3,0,member
-Personas,Shared,AgentStudio.Shared.TaskIntegrationVerification,record,data,33,1,3,3,0,member
-Personas,Shared,AgentStudio.Shared.TaskPipeline,record,data,13,1,1,1,0,member
-Personas,Shared,AgentStudio.Shared.WorkspaceSettings,record,data,50,1,1,1,0,member
-Personas,Supervisor,AgentStudio.Supervisor.HardCheckThresholds,record,data,23,1,3,3,0,member
-Personas,Tags,AgentStudio.Tags.AutoTagCreationWorker,class,service,56,1,1,1,0,body
-Personas,Tasks,AgentStudio.Tasks.TaskScannerService,class,service,2692,14,55,12,1,member
-Personas,Tasks,AgentStudio.Tasks.TimelineLog,class,service,161,4,10,4,1,member
-Personas,Tasks,AgentStudio.Tasks.TaskMutationService,class,service,3985,3,5,2,2,constructor parameter
-Personas,Tasks,AgentStudio.Tasks.AcceptanceCandidate,record,data,47,1,21,18,0,member
-Personas,Tasks,AgentStudio.Tasks.AcceptanceEvidenceRequest,record,data,1,1,5,4,0,member
-Personas,Tasks,AgentStudio.Tasks.AcceptanceReadinessService,class,service,218,1,2,2,1,static access
-Personas,Tasks,AgentStudio.Tasks.ExternalCompletionService,class,service,746,1,2,2,1,constructor parameter
-Personas,Tasks,AgentStudio.Tasks.LeaseEndpoints,static class,helper,4161,1,4,2,2,static access
-Personas,Tasks,AgentStudio.Tasks.ResearchMagazineDeliverable,static class,helper,80,1,4,3,4,static access
-Personas,Tasks,AgentStudio.Tasks.TaskCrudEndpoints,static class,helper,2142,1,2,2,1,static access
-Personas,Tasks,AgentStudio.Tasks.TaskFileHistoryService,class,service,1057,1,2,2,1,constructor parameter
-Personas,Tasks,AgentStudio.Tasks.TaskIndexPublication,class,service,93,1,1,1,0,member
-Personas,Tasks,AgentStudio.Tasks.TaskIntegrationStatusService,class,service,2062,1,2,2,1,constructor parameter
-Personas,Tasks,AgentStudio.Tasks.TaskJsonFile,static class,helper,243,1,2,2,2,static access
-Personas,Tasks,AgentStudio.Tasks.TaskSessionLog,class,service,418,1,2,2,1,static access
-Personas,Tasks,AgentStudio.Tasks.TaskStateMachine,class,service,1735,1,4,2,0,member
-Personas,Tasks,AgentStudio.Tasks.TaskTransitionService,class,service,3411,1,5,2,0,member
-Personas,TestRuns,AgentStudio.TestRuns.TaskScopedTestEvidenceReader,static class,helper,528,1,2,2,2,static access
-Personas,TestRuns,AgentStudio.TestRuns.TaskTestEvidenceSource,record,data,19,1,3,3,1,member
-Personas,Tokens,AgentStudio.Tokens.ModelInvocationPublisher,class,service,175,3,6,4,3,member
-Personas,Tokens,AgentStudio.Tokens.ModelIdentity,static class,helper,87,1,4,2,0,static access
-Personas,Tokens,AgentStudio.Tokens.ProjectTokenDataFreshness,record,data,45,1,1,1,0,member
-Personas,Tokens,AgentStudio.Tokens.ProjectTokenLedger,class,service,125,1,1,1,0,constructor parameter
-Personas,Tokens,AgentStudio.Tokens.ReceiptTokenPricing,static class,helper,36,1,1,1,0,member
-Personas,Tokens,AgentStudio.Tokens.TokenUsageHost,static class,helper,21,1,2,2,0,static access
-Personas,Tokens,AgentStudio.Tokens.UsageCostInput,record,data,3,1,5,3,0,member
-Personas,Tokens,AgentStudio.Tokens.UsageCostInputReader,static class,helper,56,1,2,2,2,static access
-Personas,Watcher,AgentStudio.Watcher.WatcherFingerprint,static class,helper,22,2,8,2,0,member
-Personas,Watcher,AgentStudio.Watcher.WatcherOptions,record,data,38,2,6,4,0,member
-Personas,Watcher,AgentStudio.Watcher.OperationalStallThresholds,record,data,6,1,8,5,0,member
-Personas,Watcher,AgentStudio.Watcher.WatcherCase,record,data,34,1,14,6,0,member
-Personas,Watcher,AgentStudio.Watcher.WatcherCaseStore,class,service,91,1,3,2,0,constructor parameter
-Personas,Watcher,AgentStudio.Watcher.WatcherProposal,record,data,23,1,4,4,0,member
-Personas,Watcher,AgentStudio.Watcher.WatcherProposalStore,class,service,86,1,3,2,0,constructor parameter
-Personas,Watcher,AgentStudio.Watcher.WatcherSignalObservation,record,data,20,1,9,5,0,member
-Personas,Watcher,AgentStudio.Watcher.WatcherSuppressionStore,class,service,79,1,3,2,0,constructor parameter
+Team members,Areas,AgentStudio.Areas.AreaRegistryService,class,service,100,1,1,1,0,body
+Team members,Bus,AgentStudio.Bus.AgentMessageBusStore,class,service,409,3,16,4,0,member
+Team members,Cli,AgentStudio.Cli.IModelSelectionService,interface,data,8,4,9,2,0,constructor parameter
+Team members,Cli,AgentStudio.Cli.CodexExecutionModelCatalogue,static class,helper,128,3,8,3,8,static access
+Team members,Cli,AgentStudio.Cli.ConsumerModelPolicy,record,data,7,2,4,3,0,member
+Team members,Cli,AgentStudio.Cli.ConsumerPolicyRoute,record,data,4,2,4,3,0,member
+Team members,Cli,AgentStudio.Cli.ModelSelectionCall,record,data,48,2,2,1,0,new
+Team members,Cli,AgentStudio.Cli.ModelSelectionDecision,record,data,6,2,2,1,0,member
+Team members,Cli,AgentStudio.Cli.ModelSelectionPolicy,record,data,60,2,4,4,1,member
+Team members,Cli,AgentStudio.Cli.ModelSelectionPolicyStore,class,service,179,2,4,2,0,constructor parameter
+Team members,Cli,AgentStudio.Cli.CliOneShotRegistry,class,service,262,1,2,2,0,constructor parameter
+Team members,Cli,AgentStudio.Cli.CliOneShotRequest,record,data,100,1,5,5,0,member
+Team members,Cli,AgentStudio.Cli.CliOneShotResult,record,data,43,1,3,3,0,member
+Team members,Cli,AgentStudio.Cli.CliQuotaFallbackService,class,service,174,1,2,2,0,constructor parameter
+Team members,Cli,AgentStudio.Cli.CliRouter,class,service,52,1,1,1,0,body
+Team members,Cli,AgentStudio.Cli.CodexModelDiscovery,class,service,501,1,2,2,0,static access
+Team members,Cli,AgentStudio.Cli.ConsumerFallbacks,record,data,5,1,1,1,0,member
+Team members,Cli,AgentStudio.Cli.ICliOneShot,interface,data,14,1,1,1,0,member
+Team members,Cli,AgentStudio.Cli.ModelSelectionEvent,record,data,33,1,11,6,0,member
+Team members,Cli,AgentStudio.Cli.ModelSelectionEventPage,record,data,1,1,2,2,0,member
+Team members,Cli,AgentStudio.Cli.ModelSelectionLedger,class,service,360,1,2,2,0,constructor parameter
+Team members,Cli,AgentStudio.Cli.ModelSelectionRoute,record,data,1,1,2,2,0,member
+Team members,Cli,AgentStudio.Cli.QuotaAdmissionService,class,service,27,1,1,1,0,body
+Team members,Cli,AgentStudio.Cli.QuotaService,class,service,517,1,2,2,0,constructor parameter
+Team members,Clients,AgentStudio.Clients.ClientIdentityStore,class,service,930,3,7,2,0,constructor parameter
+Team members,Clients,AgentStudio.Clients.HostTelemetryStore,class,service,190,2,4,3,1,constructor parameter
+Team members,Clients,AgentStudio.Clients.HostTelemetryResponse,record,data,2,1,1,1,0,member
+Team members,Clients,AgentStudio.Clients.HostTelemetrySample,record,data,9,1,6,4,0,member
+Team members,Diagnostics,AgentStudio.Diagnostics.SilentCatch,static class,helper,21,5,22,3,0,member
+Team members,Dispatch,AgentStudio.Dispatch.DispatcherCapabilities,static class,helper,15,1,2,2,0,body
+Team members,Host,AgentStudio.Host.TaskServerPlaneProxy,static class,helper,619,2,4,3,1,static access
+Team members,Magazine,AgentStudio.Magazine.MagazineStore,class,service,598,6,19,7,2,member
+Team members,Magazine,AgentStudio.Magazine.MagazineScope,record,data,46,5,22,4,0,member
+Team members,Magazine,AgentStudio.Magazine.MagazineAccess,static class,helper,69,3,8,4,0,member
+Team members,Magazine,AgentStudio.Magazine.MagazineArticle,record,data,26,3,12,7,0,member
+Team members,Magazine,AgentStudio.Magazine.MagazineSource,record,data,1,3,6,4,0,member
+Team members,Magazine,AgentStudio.Magazine.WeeklyIssue,record,data,22,3,9,6,1,member
+Team members,Magazine,AgentStudio.Magazine.MagazineArticleSummary,record,data,22,2,5,4,0,member
+Team members,Magazine,AgentStudio.Magazine.MagazineException,class,data,7,2,8,4,0,member
+Team members,Magazine,AgentStudio.Magazine.MagazineUpsertRequest,record,data,11,2,3,2,0,new
+Team members,Magazine,AgentStudio.Magazine.WeeklyIssueStore,class,service,76,2,6,2,0,constructor parameter
+Team members,Magazine,AgentStudio.Magazine.DailyLeadContribution,record,data,21,1,3,2,0,new
+Team members,Magazine,AgentStudio.Magazine.InstallationEdition,record,data,41,1,15,7,15,member
+Team members,Magazine,AgentStudio.Magazine.InstallationIssue,record,data,185,1,2,2,2,static access
+Team members,Magazine,AgentStudio.Magazine.IssueArticle,record,data,13,1,3,3,0,member
+Team members,Magazine,AgentStudio.Magazine.IssueStory,record,data,12,1,1,1,0,member
+Team members,Magazine,AgentStudio.Magazine.MagazineArticleHead,record,data,35,1,1,1,0,member
+Team members,Magazine,AgentStudio.Magazine.MagazineEndpoints,static class,helper,326,1,4,2,2,static access
+Team members,Magazine,AgentStudio.Magazine.MagazineLimits,static class,helper,17,1,2,2,0,static access
+Team members,Magazine,AgentStudio.Magazine.MagazineScopeKind,enum,data,6,1,2,2,0,static access
+Team members,Magazine,AgentStudio.Magazine.PresenterDeck,record,data,6,1,1,1,0,member
+Team members,Magazine,AgentStudio.Magazine.PresenterDeckAudience,static class,helper,29,1,2,2,0,static access
+Team members,Magazine,AgentStudio.Magazine.PresenterDeckExport,static class,helper,90,1,4,3,0,static access
+Team members,Magazine,AgentStudio.Magazine.PresenterDeckService,class,service,85,1,6,3,0,body
+Team members,Magazine,AgentStudio.Magazine.WeeklyIssueHtml,static class,helper,144,1,2,2,0,static access
+Team members,Magazine,AgentStudio.Magazine.WeeklyIssueService,class,service,141,1,8,4,0,body
+Team members,Management,AgentStudio.Management.BackupOverview,record,data,22,3,15,9,0,member
+Team members,Management,AgentStudio.Management.StudioBackupService,class,service,701,3,8,3,1,constructor parameter
+Team members,Management,AgentStudio.Management.BackupAssuranceEvidence,record,data,4,1,8,4,0,member
+Team members,Management,AgentStudio.Management.BackupAssuranceProof,record,data,2,1,10,7,0,member
+Team members,Management,AgentStudio.Management.BackupException,class,data,4,1,1,1,0,body
+Team members,Management,AgentStudio.Management.BackupOffHostOverview,record,data,3,1,4,2,0,member
+Team members,Management,AgentStudio.Management.BackupVerificationOverview,record,data,3,1,2,2,0,member
+Team members,Management,AgentStudio.Management.BackupWarning,record,data,1,1,2,1,0,member
+Team members,Management,AgentStudio.Management.StructureDataLocation,record,data,3,1,4,3,0,member
+Team members,Management,AgentStudio.Management.StructureNode,record,data,6,1,1,1,0,member
+Team members,Management,AgentStudio.Management.StructureNodeFacts,record,data,18,1,1,1,0,member
+Team members,Management,AgentStudio.Management.StructureRead,record,data,1,1,1,1,0,member
+Team members,Management,AgentStudio.Management.StructureResponse,record,data,10,1,2,2,0,signature
+Team members,Management,AgentStudio.Management.StructureSnapshotService,class,service,303,1,2,2,0,constructor parameter
+Team members,Operator,AgentStudio.Operator.OperatorCoordinationStore,class,service,245,5,25,7,3,member
+Team members,Operator,AgentStudio.Operator.OperatorDecisionLog,class,service,282,3,10,6,2,member
+Team members,Operator,AgentStudio.Operator.OperatorDecisionTypes,static class,helper,53,3,68,28,0,static access
+Team members,Operator,AgentStudio.Operator.CapacityHostPressure,record,data,7,2,31,15,0,member
+Team members,Operator,AgentStudio.Operator.OperatorDecisionEvent,record,data,20,2,11,5,0,member
+Team members,Operator,AgentStudio.Operator.OperatorDecisionFact,record,data,16,2,24,8,0,member
+Team members,Operator,AgentStudio.Operator.OperatorDecisionPage,record,data,2,2,7,4,0,member
+Team members,Operator,AgentStudio.Operator.OperatorPressureReader,class,service,215,2,6,5,4,member
+Team members,Operator,AgentStudio.Operator.CapacityChainHead,record,data,1,1,5,3,0,member
+Team members,Operator,AgentStudio.Operator.CapacityClaimHold,record,data,1,1,1,1,0,member
+Team members,Operator,AgentStudio.Operator.CapacityCodingAdmission,record,data,2,1,14,8,0,member
+Team members,Operator,AgentStudio.Operator.CapacityDeliveryWait,record,data,4,1,14,8,0,member
+Team members,Operator,AgentStudio.Operator.CapacityDiskPressure,record,data,1,1,3,3,0,member
+Team members,Operator,AgentStudio.Operator.CapacityPressureSnapshot,record,data,3,1,8,5,0,member
+Team members,Operator,AgentStudio.Operator.CapacityProjectWait,record,data,7,1,10,8,0,member
+Team members,Operator,AgentStudio.Operator.CapacityQuotaPressure,record,data,6,1,1,1,0,member
+Team members,Operator,AgentStudio.Operator.CapacityWaitHolder,record,data,2,1,2,1,0,member
+Team members,Operator,AgentStudio.Operator.CapacityWaitLease,record,data,1,1,1,1,0,member
+Team members,Operator,AgentStudio.Operator.CapacityWaitOwner,record,data,1,1,2,1,0,member
+Team members,Operator,AgentStudio.Operator.CapacityWaitPlan,record,data,1,1,2,2,0,member
+Team members,Operator,AgentStudio.Operator.CapacityWaitSources,record,data,3,1,1,1,0,member
+Team members,Operator,AgentStudio.Operator.CardAttentionLease,record,data,1,1,1,1,0,member
+Team members,Operator,AgentStudio.Operator.CodingCapacityFact,record,data,11,1,4,3,0,member
+Team members,Operator,AgentStudio.Operator.CodingCapacityProjection,static class,helper,192,1,4,2,0,static access
+Team members,Operator,AgentStudio.Operator.CodingCapacityResponse,record,data,2,1,1,1,0,member
+Team members,Operator,AgentStudio.Operator.CodingCapacityService,class,service,253,1,2,2,0,constructor parameter
+Team members,Operator,AgentStudio.Operator.DecisionDeskJournal,class,service,72,1,3,2,3,constructor parameter
+Team members,Operator,AgentStudio.Operator.DecisionDeskReadModel,class,service,615,1,3,2,3,constructor parameter
+Team members,Operator,AgentStudio.Operator.IOperatorDecisionFactSource,interface,data,8,1,1,1,0,inherit
+Team members,Operator,AgentStudio.Operator.OperatorAttentionItem,record,data,22,1,4,3,0,member
+Team members,Operator,AgentStudio.Operator.OperatorAttentionResponse,record,data,5,1,5,3,0,member
+Team members,Operator,AgentStudio.Operator.OperatorCapacityEndpoints,static class,helper,203,1,2,2,1,static access
+Team members,Operator,AgentStudio.Operator.OperatorDecisionPublisher,class,service,144,1,8,4,7,member
+Team members,Operator,AgentStudio.Operator.OperatorEvidenceLink,record,data,1,1,3,1,0,new
+Team members,Operator,AgentStudio.Operator.OperatorLogEntry,record,data,7,1,9,6,0,member
+Team members,Persistence,AgentStudio.Persistence.AtomicJsonFileWriter,class,service,275,1,2,2,0,new
+Team members,Pipeline,AgentStudio.Pipeline.PipelineExecutionLog,class,service,644,3,5,2,0,constructor parameter
+Team members,Pipeline,AgentStudio.Pipeline.PostMergeRunStore,class,service,476,3,5,2,0,constructor parameter
+Team members,Pipeline,AgentStudio.Pipeline.ModelRoutingPolicyRegistry,class,service,344,2,3,2,0,constructor parameter
+Team members,Pipeline,AgentStudio.Pipeline.TestQuarantineStore,class,service,139,2,3,2,0,constructor parameter
+Team members,Pipeline,AgentStudio.Pipeline.BatchGateExecutionFact,record,data,7,1,15,4,0,member
+Team members,Pipeline,AgentStudio.Pipeline.BatchGateManifest,record,data,12,1,2,2,0,member
+Team members,Pipeline,AgentStudio.Pipeline.BatchGateRunVerdict,record,data,6,1,4,2,0,member
+Team members,Pipeline,AgentStudio.Pipeline.BatchGateScope,record,data,3,1,1,1,0,member
+Team members,Pipeline,AgentStudio.Pipeline.BatchGateStore,class,service,2590,1,5,5,0,member
+Team members,Pipeline,AgentStudio.Pipeline.ConceptPromotionService,class,service,539,1,3,2,0,constructor parameter
+Team members,Pipeline,AgentStudio.Pipeline.IDevelopCoverageGit,interface,data,12,1,2,2,0,constructor parameter
+Team members,Pipeline,AgentStudio.Pipeline.IModelRoutingModeProvider,interface,data,4,1,1,1,0,body
+Team members,Pipeline,AgentStudio.Pipeline.IntegrationVerificationProjection,static class,helper,255,1,4,2,0,static access
+Team members,Pipeline,AgentStudio.Pipeline.IntegrationVerificationRecord,record,data,55,1,6,3,0,member
+Team members,Pipeline,AgentStudio.Pipeline.ModelMigrationCatalogDocument,record,data,6,1,2,2,0,signature
+Team members,Pipeline,AgentStudio.Pipeline.ModelMigrationCatalogRegistry,class,service,44,1,2,2,0,constructor parameter
+Team members,Pipeline,AgentStudio.Pipeline.ModelMigrationEntry,record,data,11,1,3,2,0,member
+Team members,Pipeline,AgentStudio.Pipeline.ModelRoutingPolicyStateStore,class,service,70,1,2,2,0,constructor parameter
+Team members,Pipeline,AgentStudio.Pipeline.ModelRoutingRecommendation,record,data,15,1,3,3,0,member
+Team members,Pipeline,AgentStudio.Pipeline.PipelineCatalogue,static class,helper,1221,1,2,2,0,static access
+Team members,Pipeline,AgentStudio.Pipeline.PipelineStepConfigResolver,static class,helper,340,1,9,6,0,member
+Team members,Pipeline,AgentStudio.Pipeline.PipelineTypeSettings,static class,helper,33,1,2,2,0,static access
+Team members,Pipeline,AgentStudio.Pipeline.PostMergeCoveragePolicy,static class,helper,74,1,2,2,0,static access
+Team members,Pipeline,AgentStudio.Pipeline.PostMergeIncidentService,class,service,987,1,2,2,0,body
+Team members,Pipeline,AgentStudio.Pipeline.TestQuarantineEndpoints,static class,helper,118,1,6,2,3,static access
+Team members,Pipeline,AgentStudio.Pipeline.TestQuarantineProjectStore,record,data,4,1,5,2,0,member
+Team members,Projects,AgentStudio.Projects.ProjectSettingsService,class,service,2322,3,6,2,0,constructor parameter
+Team members,Quota,AgentStudio.Quota.QuotaLimits,record,data,1,4,15,5,0,member
+Team members,Quota,AgentStudio.Quota.QuotaSnapshot,record,data,5,4,22,6,0,member
+Team members,Quota,AgentStudio.Quota.WorkspaceQuotaService,class,service,982,4,14,2,0,member
+Team members,Quota,AgentStudio.Quota.WorkspaceQuotaPolicy,static class,helper,111,3,12,4,0,static access
+Team members,Quota,AgentStudio.Quota.QuotaConsumer,record,data,1,1,5,4,0,member
+Team members,Quota,AgentStudio.Quota.QuotaUsage,record,data,2,1,1,1,0,member
+Team members,Registry,AgentStudio.Registry.ProjectRegistry,class,service,1289,14,62,5,0,member
+Team members,Registry,AgentStudio.Registry.WorkspaceRegistry,class,service,376,8,21,3,0,member
+Team members,Registry,AgentStudio.Registry.ComponentRoutingService,class,service,151,1,1,1,0,body
+Team members,Registry,AgentStudio.Registry.WorkspaceSettingsService,class,service,229,1,3,2,0,constructor parameter
+Team members,Review,AgentStudio.Review.ReviewObservationStore,class,service,208,2,8,4,1,static access
+Team members,Review,AgentStudio.Review.ReviewObservation,record,data,8,1,9,7,0,member
+Team members,Runner,AgentStudio.Runner.MonolithTransitionAdapter,static class,helper,780,3,18,7,1,member
+Team members,Runner,AgentStudio.Runner.V1ReviewExecutorRegistry,class,service,1825,3,5,1,0,constructor parameter
+Team members,Runner,AgentStudio.Runner.AttemptAuthorityService,class,service,5313,1,3,3,1,member
+Team members,Runner,AgentStudio.Runner.BoardAuthoritySnapshot,record,data,10,1,1,1,1,member
+Team members,Runner,AgentStudio.Runner.BoardRunActivity,record struct,data,6,1,2,2,2,member
+Team members,Runner,AgentStudio.Runner.OrchestratorLogEntry,record,data,70,1,9,4,0,member
+Team members,Runner,AgentStudio.Runner.RunLeaseService,class,service,297,1,4,2,0,member
+Team members,Security,AgentStudio.Security.AccessSecurityStore,class,service,5636,19,120,20,17,member
+Team members,Security,AgentStudio.Security.IamPermissions,static class,helper,98,9,100,8,0,static access
+Team members,Security,AgentStudio.Security.RoutePermissionEndpointExtensions,static class,helper,21,8,45,1,0,member
+Team members,Security,AgentStudio.Security.SecurityOperationException,class,data,5,8,38,4,0,new
+Team members,Security,AgentStudio.Security.AccessSecurityEndpoints,static class,helper,639,7,100,3,50,static access
+Team members,Security,AgentStudio.Security.HumanPrincipal,record,data,1,6,41,2,0,member
+Team members,Security,AgentStudio.Security.StudioUser,record,data,19,4,24,1,0,member
+Team members,Security,AgentStudio.Security.AccessSecurityMiddleware,class,service,2014,3,14,5,0,static access
+Team members,Security,AgentStudio.Security.OperatorOperationIds,static class,helper,63,3,22,6,0,static access
+Team members,Security,AgentStudio.Security.SecurityPostureResponse,record,data,10,3,22,7,0,member
+Team members,Security,AgentStudio.Security.ServiceAccount,record,data,27,3,4,1,0,member
+Team members,Security,AgentStudio.Security.ServiceAccountPrincipal,record,data,13,3,13,6,0,member
+Team members,Security,AgentStudio.Security.StandingGrant,record,data,22,3,19,5,0,member
+Team members,Security,AgentStudio.Security.ControlPlaneAuditIntegrityStates,static class,helper,6,2,4,2,0,static access
+Team members,Security,AgentStudio.Security.SecurityPostureCredentials,record,data,6,2,7,3,0,member
+Team members,Security,AgentStudio.Security.SecurityPostureFinding,record,data,11,2,11,5,0,member
+Team members,Security,AgentStudio.Security.SecurityPostureInventoryItem,record,data,10,2,4,2,0,member
+Team members,Security,AgentStudio.Security.SecurityPostureService,class,service,164,2,5,2,0,constructor parameter
+Team members,Security,AgentStudio.Security.SecurityPostureSources,static class,helper,6,2,8,2,0,static access
+Team members,Security,AgentStudio.Security.SecurityPostureToken,record,data,10,2,5,2,0,member
+Team members,Security,AgentStudio.Security.SecurityPostureVersions,record,data,5,2,2,1,0,member
+Team members,Security,AgentStudio.Security.ControlPlaneAuditIntegrity,record,data,10,1,1,1,0,member
+Team members,Security,AgentStudio.Security.ControlPlaneAuditMonitor,class,service,106,1,3,2,0,constructor parameter
+Team members,Security,AgentStudio.Security.OperatorAgentSession,record,data,39,1,2,1,0,member
+Team members,Security,AgentStudio.Security.ProjectAccessAuthorization,static class,helper,166,1,2,2,0,static access
+Team members,Security,AgentStudio.Security.PublicDemoExecutionEndpointExtensions,static class,helper,15,1,3,1,0,member
+Team members,Security,AgentStudio.Security.RequestAccess,class,service,78,1,2,2,0,body
+Team members,Security,AgentStudio.Security.RequiredPermissionMetadata,record,data,7,1,1,1,0,new
+Team members,Security,AgentStudio.Security.RunnerPrincipal,record,data,7,1,5,2,0,body
+Team members,Security,AgentStudio.Security.SecurityPostureAreas,static class,helper,9,1,6,4,0,static access
+Team members,Security,AgentStudio.Security.SecurityPostureAudit,record,data,13,1,4,3,0,member
+Team members,Security,AgentStudio.Security.SecurityPostureEndpoints,static class,helper,18,1,14,2,0,static access
+Team members,Security,AgentStudio.Security.SecurityPostureSecondFactor,record,data,2,1,1,1,0,member
+Team members,Security,AgentStudio.Security.SecurityPostureUser,record,data,11,1,3,3,0,member
+Team members,Security,AgentStudio.Security.ServiceAccountOrigins,static class,helper,18,1,2,2,0,static access
+Team members,Shared,AgentStudio.Shared.TaskInfo,record,data,600,19,230,26,0,member
+Team members,Shared,AgentStudio.Shared.ProjectRecord,record,data,78,17,183,7,0,member
+Team members,Shared,AgentStudio.Shared.WatchPathComparison,static class,helper,42,7,14,2,0,static access
+Team members,Shared,AgentStudio.Shared.TaskModes,static class,helper,37,5,10,4,0,static access
+Team members,Shared,AgentStudio.Shared.ModelMetadataRegistry,static class,helper,577,4,10,4,0,static access
+Team members,Shared,AgentStudio.Shared.WorkspaceRecord,record,data,16,4,30,1,0,member
+Team members,Shared,AgentStudio.Shared.ClientIdentity,record,data,106,3,32,13,0,member
+Team members,Shared,AgentStudio.Shared.CreateTaskRequest,record,data,108,3,50,20,0,member
+Team members,Shared,AgentStudio.Shared.ProjectSettings,record,data,513,3,3,3,0,member
+Team members,Shared,AgentStudio.Shared.AgentMessage,record,data,65,2,64,12,0,member
+Team members,Shared,AgentStudio.Shared.AgentParticipant,record,data,23,2,16,4,0,member
+Team members,Shared,AgentStudio.Shared.ClientIdentityKind,enum,data,8,2,6,3,0,static access
+Team members,Shared,AgentStudio.Shared.ModelFamilies,static class,helper,8,2,4,3,0,static access
+Team members,Shared,AgentStudio.Shared.ModelFamilyResolver,static class,helper,49,2,4,2,0,static access
+Team members,Shared,AgentStudio.Shared.OrchestratorTokenUsage,record,data,36,2,11,6,0,member
+Team members,Shared,AgentStudio.Shared.PipelineExecutionRecord,record,data,30,2,5,3,0,member
+Team members,Shared,AgentStudio.Shared.TimelineActors,static class,helper,75,2,6,2,0,static access
+Team members,Shared,AgentStudio.Shared.TimelineEvent,record,data,46,2,20,4,0,member
+Team members,Shared,AgentStudio.Shared.WatchPathEntry,record,data,7,2,3,2,0,member
+Team members,Shared,AgentStudio.Shared.AgentMessageQuery,record,data,13,1,1,1,0,new
+Team members,Shared,AgentStudio.Shared.AttemptLeaseDto,record,data,14,1,7,4,0,member
+Team members,Shared,AgentStudio.Shared.AttemptLifecycleState,enum,data,9,1,2,2,0,static access
+Team members,Shared,AgentStudio.Shared.ConceptImplementationTask,record,data,34,1,6,6,0,member
+Team members,Shared,AgentStudio.Shared.ExternalCompletionInfo,record,data,9,1,2,1,0,member
+Team members,Shared,AgentStudio.Shared.ExternalCompletionOutcome,record,data,6,1,1,1,0,member
+Team members,Shared,AgentStudio.Shared.ExternalCompletionStatus,enum,data,18,1,2,2,0,static access
+Team members,Shared,AgentStudio.Shared.IntegrationVerificationStates,static class,helper,13,1,2,2,0,static access
+Team members,Shared,AgentStudio.Shared.MoveJobOutcome,record,data,8,1,6,3,0,member
+Team members,Shared,AgentStudio.Shared.MoveJobStatus,enum,data,14,1,10,3,0,static access
+Team members,Shared,AgentStudio.Shared.PipelineStep,record,data,73,1,7,3,0,member
+Team members,Shared,AgentStudio.Shared.PipelineStepExecution,record,data,151,1,11,10,0,member
+Team members,Shared,AgentStudio.Shared.PipelineStepRunSummary,record,data,28,1,8,8,0,member
+Team members,Shared,AgentStudio.Shared.PipelineStepSetting,record,data,88,1,1,1,0,member
+Team members,Shared,AgentStudio.Shared.PipelineTypes,static class,helper,42,1,6,4,0,static access
+Team members,Shared,AgentStudio.Shared.PromotedConceptTask,record,data,10,1,2,2,0,member
+Team members,Shared,AgentStudio.Shared.ReviewAttemptDto,record,data,22,1,4,1,0,member
+Team members,Shared,AgentStudio.Shared.RunLeaseResponse,record,data,8,1,2,1,0,member
+Team members,Shared,AgentStudio.Shared.RunTriggers,static class,helper,19,1,2,2,0,static access
+Team members,Shared,AgentStudio.Shared.RunnerProjectPreflight,record,data,16,1,4,2,0,member
+Team members,Shared,AgentStudio.Shared.SessionEvent,record,data,113,1,5,3,0,member
+Team members,Shared,AgentStudio.Shared.TaskIntegrationVerification,record,data,33,1,3,3,0,member
+Team members,Shared,AgentStudio.Shared.TaskPipeline,record,data,13,1,1,1,0,member
+Team members,Shared,AgentStudio.Shared.WorkspaceSettings,record,data,50,1,1,1,0,member
+Team members,Supervisor,AgentStudio.Supervisor.HardCheckThresholds,record,data,23,1,3,3,0,member
+Team members,Tags,AgentStudio.Tags.AutoTagCreationWorker,class,service,56,1,1,1,0,body
+Team members,Tasks,AgentStudio.Tasks.TaskScannerService,class,service,2692,14,55,12,1,member
+Team members,Tasks,AgentStudio.Tasks.TimelineLog,class,service,161,4,10,4,1,member
+Team members,Tasks,AgentStudio.Tasks.TaskMutationService,class,service,3985,3,5,2,2,constructor parameter
+Team members,Tasks,AgentStudio.Tasks.AcceptanceCandidate,record,data,47,1,21,18,0,member
+Team members,Tasks,AgentStudio.Tasks.AcceptanceEvidenceRequest,record,data,1,1,5,4,0,member
+Team members,Tasks,AgentStudio.Tasks.AcceptanceReadinessService,class,service,218,1,2,2,1,static access
+Team members,Tasks,AgentStudio.Tasks.ExternalCompletionService,class,service,746,1,2,2,1,constructor parameter
+Team members,Tasks,AgentStudio.Tasks.LeaseEndpoints,static class,helper,4161,1,4,2,2,static access
+Team members,Tasks,AgentStudio.Tasks.ResearchMagazineDeliverable,static class,helper,80,1,4,3,4,static access
+Team members,Tasks,AgentStudio.Tasks.TaskCrudEndpoints,static class,helper,2142,1,2,2,1,static access
+Team members,Tasks,AgentStudio.Tasks.TaskFileHistoryService,class,service,1057,1,2,2,1,constructor parameter
+Team members,Tasks,AgentStudio.Tasks.TaskIndexPublication,class,service,93,1,1,1,0,member
+Team members,Tasks,AgentStudio.Tasks.TaskIntegrationStatusService,class,service,2062,1,2,2,1,constructor parameter
+Team members,Tasks,AgentStudio.Tasks.TaskJsonFile,static class,helper,243,1,2,2,2,static access
+Team members,Tasks,AgentStudio.Tasks.TaskSessionLog,class,service,418,1,2,2,1,static access
+Team members,Tasks,AgentStudio.Tasks.TaskStateMachine,class,service,1735,1,4,2,0,member
+Team members,Tasks,AgentStudio.Tasks.TaskTransitionService,class,service,3411,1,5,2,0,member
+Team members,TestRuns,AgentStudio.TestRuns.TaskScopedTestEvidenceReader,static class,helper,528,1,2,2,2,static access
+Team members,TestRuns,AgentStudio.TestRuns.TaskTestEvidenceSource,record,data,19,1,3,3,1,member
+Team members,Tokens,AgentStudio.Tokens.ModelInvocationPublisher,class,service,175,3,6,4,3,member
+Team members,Tokens,AgentStudio.Tokens.ModelIdentity,static class,helper,87,1,4,2,0,static access
+Team members,Tokens,AgentStudio.Tokens.ProjectTokenDataFreshness,record,data,45,1,1,1,0,member
+Team members,Tokens,AgentStudio.Tokens.ProjectTokenLedger,class,service,125,1,1,1,0,constructor parameter
+Team members,Tokens,AgentStudio.Tokens.ReceiptTokenPricing,static class,helper,36,1,1,1,0,member
+Team members,Tokens,AgentStudio.Tokens.TokenUsageHost,static class,helper,21,1,2,2,0,static access
+Team members,Tokens,AgentStudio.Tokens.UsageCostInput,record,data,3,1,5,3,0,member
+Team members,Tokens,AgentStudio.Tokens.UsageCostInputReader,static class,helper,56,1,2,2,2,static access
+Team members,Watcher,AgentStudio.Watcher.WatcherFingerprint,static class,helper,22,2,8,2,0,member
+Team members,Watcher,AgentStudio.Watcher.WatcherOptions,record,data,38,2,6,4,0,member
+Team members,Watcher,AgentStudio.Watcher.OperationalStallThresholds,record,data,6,1,8,5,0,member
+Team members,Watcher,AgentStudio.Watcher.WatcherCase,record,data,34,1,14,6,0,member
+Team members,Watcher,AgentStudio.Watcher.WatcherCaseStore,class,service,91,1,3,2,0,constructor parameter
+Team members,Watcher,AgentStudio.Watcher.WatcherProposal,record,data,23,1,4,4,0,member
+Team members,Watcher,AgentStudio.Watcher.WatcherProposalStore,class,service,86,1,3,2,0,constructor parameter
+Team members,Watcher,AgentStudio.Watcher.WatcherSignalObservation,record,data,20,1,9,5,0,member
+Team members,Watcher,AgentStudio.Watcher.WatcherSuppressionStore,class,service,79,1,3,2,0,constructor parameter
 Pipeline,Bus,AgentStudio.Bus.AgentMessageBusBridge,class,service,1493,9,26,8,0,member
 Pipeline,Cli,AgentStudio.Cli.CliOneShotRegistry,class,service,262,3,9,2,0,constructor parameter
 Pipeline,Cli,AgentStudio.Cli.CliOneShotRequest,record,data,100,3,29,12,0,member
@@ -3085,11 +3085,11 @@ Pipeline,Operator,AgentStudio.Operator.OperatorEndpoints,static class,helper,205
 Pipeline,Persistence,AgentStudio.Persistence.AtomicJsonFileWriter,class,service,275,6,13,3,0,member
 Pipeline,Persistence,AgentStudio.Persistence.IJsonlAppender,interface,data,14,2,7,2,0,member
 Pipeline,Persistence,AgentStudio.Persistence.DurableJsonlProjection,static class,helper,45,1,2,2,2,static access
-Pipeline,Personas,AgentStudio.Personas.LineGuardianStore,class,service,199,2,20,9,5,member
-Pipeline,Personas,AgentStudio.Personas.GuardianOwnerItem,record,data,2,1,1,1,0,signature
-Pipeline,Personas,AgentStudio.Personas.GuardianProjectState,record,data,9,1,4,2,0,member
-Pipeline,Personas,AgentStudio.Personas.GuardianRecoveryHandoff,record,data,2,1,10,5,0,member
-Pipeline,Personas,AgentStudio.Personas.GuardianShadowRecord,record,data,2,1,6,4,0,member
+Pipeline,Team members,AgentStudio.TeamMembers.LineGuardianStore,class,service,199,2,20,9,5,member
+Pipeline,Team members,AgentStudio.TeamMembers.GuardianOwnerItem,record,data,2,1,1,1,0,signature
+Pipeline,Team members,AgentStudio.TeamMembers.GuardianProjectState,record,data,9,1,4,2,0,member
+Pipeline,Team members,AgentStudio.TeamMembers.GuardianRecoveryHandoff,record,data,2,1,10,5,0,member
+Pipeline,Team members,AgentStudio.TeamMembers.GuardianShadowRecord,record,data,2,1,6,4,0,member
 Pipeline,Projects,AgentStudio.Projects.ProjectSettingsService,class,service,2322,33,122,5,0,member
 Pipeline,Prompts,AgentStudio.Prompts.PromptCallContext,record,data,4,3,3,1,0,new
 Pipeline,Prompts,AgentStudio.Prompts.RuntimePromptService,class,service,454,3,9,2,0,constructor parameter
@@ -4978,19 +4978,19 @@ Security,Operator,AgentStudio.Operator.DecisionDeskActionEndpoints,static class,
 Security,Operator,AgentStudio.Operator.DecisionDeskActions,class,service,559,1,7,5,7,member
 Security,Operator,AgentStudio.Operator.DecisionDeskReadEndpoints,static class,helper,29,1,2,2,2,body
 Security,Operator,AgentStudio.Operator.OperatorFamilyScope,record,data,1,1,13,3,13,member
-Security,Personas,AgentStudio.Personas.FleetOperatorPolicy,static class,helper,47,2,10,3,10,static access
-Security,Personas,AgentStudio.Personas.PersonaActivationV1,record,data,23,2,17,6,0,member
-Security,Personas,AgentStudio.Personas.AssignmentPublicationGuard,class,service,28,1,2,2,2,static access
-Security,Personas,AgentStudio.Personas.InstallationAssignments,class,service,513,1,2,2,1,static access
-Security,Personas,AgentStudio.Personas.InstallationMeasurements,static class,helper,72,1,2,2,2,static access
-Security,Personas,AgentStudio.Personas.InstallationModelWatch,class,service,337,1,8,3,4,static access
-Security,Personas,AgentStudio.Personas.PersonaActivationStore,class,service,545,1,2,2,0,constructor parameter
-Security,Personas,AgentStudio.Personas.PersonaDescriptorV1,record,data,25,1,6,3,0,member
-Security,Personas,AgentStudio.Personas.PersonaEntryV1,record,data,3,1,2,2,0,member
-Security,Personas,AgentStudio.Personas.PersonaGroundsPolicy,static class,helper,86,1,10,4,5,static access
-Security,Personas,AgentStudio.Personas.PersonaListResponse,record,data,1,1,1,1,0,member
-Security,Personas,AgentStudio.Personas.PersonaScopeV1,record,data,5,1,3,1,0,member
-Security,Personas,AgentStudio.Personas.PersonaStates,static class,helper,12,1,2,2,0,static access
+Security,Team members,AgentStudio.TeamMembers.FleetOperatorPolicy,static class,helper,47,2,10,3,10,static access
+Security,Team members,AgentStudio.TeamMembers.TeamMemberActivationV1,record,data,23,2,17,6,0,member
+Security,Team members,AgentStudio.TeamMembers.AssignmentPublicationGuard,class,service,28,1,2,2,2,static access
+Security,Team members,AgentStudio.TeamMembers.InstallationAssignments,class,service,513,1,2,2,1,static access
+Security,Team members,AgentStudio.TeamMembers.InstallationMeasurements,static class,helper,72,1,2,2,2,static access
+Security,Team members,AgentStudio.TeamMembers.InstallationModelWatch,class,service,337,1,8,3,4,static access
+Security,Team members,AgentStudio.TeamMembers.TeamMemberActivationStore,class,service,545,1,2,2,0,constructor parameter
+Security,Team members,AgentStudio.TeamMembers.TeamMemberDescriptorV1,record,data,25,1,6,3,0,member
+Security,Team members,AgentStudio.TeamMembers.TeamMemberEntryV1,record,data,3,1,2,2,0,member
+Security,Team members,AgentStudio.TeamMembers.TeamMemberGroundsPolicy,static class,helper,86,1,10,4,5,static access
+Security,Team members,AgentStudio.TeamMembers.TeamMemberListResponse,record,data,1,1,1,1,0,member
+Security,Team members,AgentStudio.TeamMembers.TeamMemberScopeV1,record,data,5,1,3,1,0,member
+Security,Team members,AgentStudio.TeamMembers.TeamMemberStates,static class,helper,12,1,2,2,0,static access
 Security,Pipeline,AgentStudio.Pipeline.BatchIsolationGuard,class,service,42,1,1,1,0,constructor parameter
 Security,Pipeline,AgentStudio.Pipeline.PostMergeRunStore,class,service,476,1,2,2,0,constructor parameter
 Security,Projects,AgentStudio.Projects.EnvironmentDeclaration,record,data,41,1,3,3,0,member
@@ -5056,7 +5056,7 @@ Shared,Dispatch,AgentStudio.Dispatch.DispatchWeightRevision,record,data,20,1,1,1
 Shared,Dispatch,AgentStudio.Dispatch.TouchForecastV1,record,data,11,1,1,1,0,signature
 Shared,Git,AgentStudio.Git.IntegrationConflictReport,record,data,56,2,2,1,0,signature
 Shared,Operator,AgentStudio.Operator.CapacityTrialRecord,record,data,30,1,1,1,1,signature
-Shared,Personas,AgentStudio.Personas.PersonaDescriptorValidator,static class,helper,141,1,2,2,0,body
+Shared,Team members,AgentStudio.TeamMembers.TeamMemberDescriptorValidator,static class,helper,141,1,2,2,0,body
 Shared,Pipeline,AgentStudio.Pipeline.ActiveBatchMembership,record,data,5,1,1,1,0,signature
 Shared,Pipeline,AgentStudio.Pipeline.BatchGateFormationOptions,record,data,40,1,2,2,0,signature
 Shared,Pipeline,AgentStudio.Pipeline.GateVerdictSource,enum,data,6,1,1,1,0,signature
@@ -5384,9 +5384,9 @@ Tasks,Persistence,AgentStudio.Persistence.AtomicJsonFileWriter,class,service,275
 Tasks,Persistence,AgentStudio.Persistence.IAtomicJsonFileWriter,interface,data,37,3,21,3,0,signature
 Tasks,Persistence,AgentStudio.Persistence.DirectoryDurabilityException,class,data,19,2,2,1,0,body
 Tasks,Persistence,AgentStudio.Persistence.DurableJsonlProjection,static class,helper,45,1,2,2,2,static access
-Tasks,Personas,AgentStudio.Personas.PersonaCatalogue,class,service,47,2,6,2,0,body
-Tasks,Personas,AgentStudio.Personas.InstallationAssignmentRunner,class,service,160,1,4,2,4,body
-Tasks,Personas,AgentStudio.Personas.LineGuardianStore,class,service,199,1,2,2,0,body
+Tasks,Team members,AgentStudio.TeamMembers.TeamMemberCatalogue,class,service,47,2,6,2,0,body
+Tasks,Team members,AgentStudio.TeamMembers.InstallationAssignmentRunner,class,service,160,1,4,2,4,body
+Tasks,Team members,AgentStudio.TeamMembers.LineGuardianStore,class,service,199,1,2,2,0,body
 Tasks,Pipeline,AgentStudio.Pipeline.ReviewSubjectStore,static class,helper,219,19,144,9,0,member
 Tasks,Pipeline,AgentStudio.Pipeline.ReviewSubjectRecord,record,data,33,17,244,15,0,member
 Tasks,Pipeline,AgentStudio.Pipeline.PipelineCatalogue,static class,helper,1221,8,28,10,0,member
@@ -6130,8 +6130,8 @@ Tokens,Cli,AgentStudio.Cli.QuotaWindowKind,enum,data,6,1,2,2,0,static access
 Tokens,Clients,AgentStudio.Clients.ClientIdentityStore,class,service,930,1,2,2,0,body
 Tokens,Diagnostics,AgentStudio.Diagnostics.SilentCatch,static class,helper,21,2,4,2,0,static access
 Tokens,Host,AgentStudio.Host.TaskServerPlaneProxy,static class,helper,619,1,6,2,3,static access
-Tokens,Personas,AgentStudio.Personas.PersonaOccurrenceReceipt,record,data,32,1,7,7,0,member
-Tokens,Personas,AgentStudio.Personas.PersonaSchedulingService,class,service,669,1,3,2,0,constructor parameter
+Tokens,Team members,AgentStudio.TeamMembers.TeamMemberOccurrenceReceipt,record,data,32,1,7,7,0,member
+Tokens,Team members,AgentStudio.TeamMembers.TeamMemberSchedulingService,class,service,669,1,3,2,0,constructor parameter
 Tokens,Pipeline,AgentStudio.Pipeline.ModelRoutingPolicyRegistry,class,service,344,2,6,4,0,member
 Tokens,Pipeline,AgentStudio.Pipeline.ProjectPipelineCostService,class,service,476,2,11,6,4,body
 Tokens,Pipeline,AgentStudio.Pipeline.ModelRoutingRecommendation,record,data,15,1,1,1,0,member
@@ -6230,11 +6230,11 @@ Watcher,Docs,AgentStudio.Docs.WorkbenchCatalogueService,class,service,1447,1,4,3
 Watcher,Docs,AgentStudio.Docs.WorkbenchListItem,record,data,39,1,10,6,0,member
 Watcher,Magazine,AgentStudio.Magazine.PresenterDeckService,class,service,85,1,3,2,0,constructor parameter
 Watcher,Magazine,AgentStudio.Magazine.WeeklyIssueService,class,service,141,1,3,2,0,constructor parameter
-Watcher,Personas,AgentStudio.Personas.InstallationChiefOfStaff,class,service,168,1,3,2,1,constructor parameter
-Watcher,Personas,AgentStudio.Personas.InstallationDuties,class,service,299,1,3,2,1,constructor parameter
-Watcher,Personas,AgentStudio.Personas.InstallationModelWatch,class,service,337,1,3,2,1,constructor parameter
-Watcher,Personas,AgentStudio.Personas.PersonaOccurrenceService,class,service,886,1,6,5,1,member
-Watcher,Personas,AgentStudio.Personas.PersonaSweepCoordinator,class,service,230,1,3,2,0,constructor parameter
+Watcher,Team members,AgentStudio.TeamMembers.InstallationChiefOfStaff,class,service,168,1,3,2,1,constructor parameter
+Watcher,Team members,AgentStudio.TeamMembers.InstallationDuties,class,service,299,1,3,2,1,constructor parameter
+Watcher,Team members,AgentStudio.TeamMembers.InstallationModelWatch,class,service,337,1,3,2,1,constructor parameter
+Watcher,Team members,AgentStudio.TeamMembers.TeamMemberOccurrenceService,class,service,886,1,6,5,1,member
+Watcher,Team members,AgentStudio.TeamMembers.TeamMemberSweepCoordinator,class,service,230,1,3,2,0,constructor parameter
 Watcher,Pipeline,AgentStudio.Pipeline.BatchGateManifest,record,data,12,2,7,2,0,member
 Watcher,Pipeline,AgentStudio.Pipeline.BatchGatePendingRecord,record,data,4,2,21,3,0,member
 Watcher,Pipeline,AgentStudio.Pipeline.BatchGateScope,record,data,3,2,2,1,0,member

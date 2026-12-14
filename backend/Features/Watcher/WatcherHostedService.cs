@@ -1,5 +1,5 @@
 using AgentStudio.Tasks;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 
 namespace AgentStudio.Watcher;
 
@@ -46,8 +46,8 @@ public sealed class WatcherHostedService : BackgroundService
     private readonly IConfiguration _configuration;
     private readonly ILogger<WatcherHostedService> _logger;
     private readonly TimeProvider _time;
-    private readonly PersonaSweepCoordinator? _personas;
-    private readonly PersonaOccurrenceService? _occurrences;
+    private readonly TeamMemberSweepCoordinator? _teamMembers;
+    private readonly TeamMemberOccurrenceService? _occurrences;
     private readonly InstallationModelWatch? _modelWatch;
     private readonly InstallationChiefOfStaff? _chiefOfStaff;
     private readonly InstallationDuties? _installationDuties;
@@ -69,7 +69,7 @@ public sealed class WatcherHostedService : BackgroundService
         IConfiguration configuration,
         ILogger<WatcherHostedService> logger,
         TimeProvider? time = null,
-        PersonaSweepCoordinator? personas = null, PersonaOccurrenceService? occurrences = null,
+        TeamMemberSweepCoordinator? teamMembers = null, TeamMemberOccurrenceService? occurrences = null,
         AgentStudio.Magazine.WeeklyIssueService? weeklyIssues = null,
         AgentStudio.Magazine.PresenterDeckService? presenterDecks = null, InstallationModelWatch? modelWatch = null,
         InstallationDuties? installationDuties = null, InstallationChiefOfStaff? chiefOfStaff = null)
@@ -86,7 +86,7 @@ public sealed class WatcherHostedService : BackgroundService
         _configuration = configuration;
         _logger = logger;
         _time = time ?? TimeProvider.System;
-        _personas = personas;
+        _teamMembers = teamMembers;
         _modelWatch = modelWatch;
         _installationDuties = installationDuties;
         _chiefOfStaff = chiefOfStaff;
@@ -154,12 +154,12 @@ public sealed class WatcherHostedService : BackgroundService
             }
         }
 
-        // Persona admission is part of the same Watcher sweep. It only writes
+        // Team member admission is part of the same Watcher sweep. It only writes
         // occurrence receipts; PT-4 owns the model call and publication.
-        if (_personas is not null)
+        if (_teamMembers is not null)
             try
             {
-                var receipts = await _personas.SweepAsync(nowUtc, observations, ct);
+                var receipts = await _teamMembers.SweepAsync(nowUtc, observations, ct);
                 if (_occurrences is not null)
                 {
                     await _occurrences.PublishRefusalsAsync(receipts, nowUtc, ct);
@@ -169,7 +169,7 @@ public sealed class WatcherHostedService : BackgroundService
                 }
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
-            { _logger.LogWarning(ex, "Persona admission sweep failed"); }
+            { _logger.LogWarning(ex, "Team member admission sweep failed"); }
 
         if (_modelWatch is not null)
             try { await _modelWatch.SweepAsync(nowUtc, ct); }

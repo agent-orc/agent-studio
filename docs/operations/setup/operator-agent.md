@@ -28,7 +28,7 @@ decision D11 option A; see the
 | Operator session | One `oas.*` bearer in the agent user's protected file, bound to its resident key | Chosen at confirmation, limited by role, agent and binding; hourly key renewal by the device. Unbound Settings sessions remain 1 to 8 hours |
 | Known device | The key thumbprint of a terminal whose sign-in you confirmed | Until you forget the device |
 | Confirmation level | For each catalogued operation: `free`, `click`, or `second-factor`; the same for tokens and sessions | Until you change it with a second factor |
-| Standing grant | Kept until removed; no longer needed for an operation at `free` (persona principals still use them) | 7 days by default, at most 30, renewed only by you |
+| Standing grant | Kept until removed; no longer needed for an operation at `free` (team member principals still use them) | 7 days by default, at most 30, renewed only by you |
 | Approval | One exact request at `click` (approved with a click) or `second-factor` (approved after a second factor) | Used once, within 15 minutes of your decision |
 | You, the Owner | Creating the agent, confirming terminal sign-ins with your second factor, starting and ending sessions, managing grants and session limits; the kill switch | |
 
@@ -245,7 +245,7 @@ The session row explicitly says **Unbound**. Treat these files as bearer secrets
 
 > Since 06.12.2026 (AGT-4747) an operation at level `free` needs no standing
 > grant, for a session or a token. Grants keep working until they are removed
-> and still serve persona principals; the steps below stay for them. To make a
+> and still serve team member principals; the steps below stay for them. To make a
 > routine operation wait for you, raise its confirmation level instead in
 > **Settings > Access > Confirmation levels** (one second factor per save).
 

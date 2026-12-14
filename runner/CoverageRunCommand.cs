@@ -22,6 +22,7 @@ public sealed record CoverageRunOptions(
     bool Force)
 {
     public bool LegacyQualityStudioRepositoryId { get; init; }
+    public string? RepositoryUrl { get; init; }
     public const string DefaultBranch = "develop";
     public const string DefaultHistoryPath = "/var/lib/agent-runner/coverage-runs.jsonl";
     public const double DefaultMaxLoadPerCore = 0.5;
@@ -88,6 +89,7 @@ public sealed record CoverageRunOptions(
             force)
         {
             LegacyQualityStudioRepositoryId = mappedRepositoryId is null && Env("QUALITY_STUDIO_REPO_ID") is not null,
+            RepositoryUrl = Env("COVERAGE_RUN_REPOSITORY_URL"),
         };
     }
 
@@ -194,6 +196,9 @@ public sealed class CoverageRunCommand
                 .Cast<System.Collections.DictionaryEntry>()
                 .ToDictionary(entry => (string)entry.Key, entry => (string?)entry.Value, StringComparer.Ordinal);
             options = CoverageRunOptions.Parse(args, environment);
+            if (!options.DryRun)
+                RepositoryCredentialRouting.ConfigureScheduled(environment.GetValueOrDefault("RUNNER_STATE_DIR"),
+                    environment.GetValueOrDefault("RUNNER_ROLE"));
         }
         catch (ArgumentException ex)
         {
@@ -216,13 +221,29 @@ public sealed class CoverageRunCommand
             return Finish(Record("skipped-busy", null, startedAt, host.Reason, [], 0, "not-run"), exitCode: 0);
 
         if (!Directory.Exists(Path.Combine(_options.Checkout, ".git")) && !File.Exists(Path.Combine(_options.Checkout, ".git")))
-            return Finish(Record("checkout-missing", null, startedAt, $"{_options.Checkout} is not a git checkout", [], 0, "not-run"), 1);
+        {
+            if (_options.RepositoryUrl is null)
+                return Finish(Record("checkout-missing", null, startedAt, $"{_options.Checkout} is not a git checkout", [], 0, "not-run"), 1);
+            Directory.CreateDirectory(_options.Checkout);
+            if (Directory.EnumerateFileSystemEntries(_options.Checkout).Any())
+                return Finish(Record("checkout-dirty", null, startedAt, "a new coverage checkout must be empty", [], 0, "not-run"), 1);
+            var init = await GitAsync(ct, "init", "--quiet");
+            if (!init.Success)
+                return Finish(Record("checkout-failed", null, startedAt, FirstLine(init.StdErr), [], 0, "not-run"), 1);
+        }
         // The checkout is dedicated to this run. Tracked changes mean someone works in it; never discard them.
         var dirty = await GitAsync(ct, "status", "--porcelain", "--untracked-files=no");
         if (!dirty.Success || dirty.StdOut.Trim().Length > 0)
             return Finish(Record("checkout-dirty", null, startedAt, "the coverage checkout has tracked changes", [], 0, "not-run"), 1);
 
-        var fetch = await GitAsync(ct, "fetch", "--quiet", _options.Remote, _options.Branch);
+        if (_options.RepositoryUrl is { } repository)
+        {
+            var configured = await GitAsync(ct, "config", "--replace-all", $"remote.{_options.Remote}.url",
+                RepositoryCredentialRouting.RepositoryUrl(repository));
+            if (!configured.Success)
+                return Finish(Record("checkout-failed", null, startedAt, FirstLine(configured.StdErr), [], 0, "not-run"), 1);
+        }
+        var fetch = await RepositoryCredentialRouting.FetchScheduledAsync(_options.Checkout, _options.Remote, _options.Branch, ct);
         var resolved = fetch.Success ? await GitAsync(ct, "rev-parse", "--verify", "FETCH_HEAD^{commit}") : fetch;
         if (!resolved.Success)
             return Finish(Record("fetch-failed", null, startedAt, FirstLine(resolved.StdErr), [], 0, "not-run"), 1);

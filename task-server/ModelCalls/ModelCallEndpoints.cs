@@ -6,6 +6,7 @@ internal static partial class ModelCallEndpoints
 {
     internal static void MapModelCallEndpoints(this WebApplication app)
     {
+        MapDecisionCostEndpoint(app);
         app.MapPost("/api/v1/model-calls/invocations",
             async (HttpContext http, ModelInvocationDelivery delivery, TaskServerStore tasks,
                 ModelCallStore ledger, CancellationToken ct) =>

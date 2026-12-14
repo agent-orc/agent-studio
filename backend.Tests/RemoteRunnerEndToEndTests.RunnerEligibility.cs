@@ -21,32 +21,28 @@ using Microsoft.Extensions.Time.Testing;
 
 using Xunit;
 
-// The standalone runner's wire types, aliased so its re-declared WireModels
-// (RunLeaseAcquireRequest, LogIngestRequest, ArtifactIngestRequest, ...) never
-// collide with the backend's own same-named server records, which this test
-// project imports globally. The whole point of the test is that these two
-// independently-declared shapes are wire-compatible.
+// Exercise the real runner client against the monolith lease and ingestion routes.
 using Contract = AgentStudio.TaskServer.Contracts;
 using RClient = Runner::AgentRunner.TaskServerClient;
-using RAcquire = Runner::AgentRunner.RunLeaseAcquireRequest;
-using RHeartbeat = Runner::AgentRunner.RunLeaseHeartbeatRequest;
-using RRelease = Runner::AgentRunner.RunLeaseReleaseRequest;
-using RClaim = Runner::AgentRunner.RunnerClaimRequest;
-using RTelemetry = Runner::AgentRunner.HostTelemetrySample;
-using RClaimStatus = Runner::AgentRunner.RunnerClaimStatus;
+using RAcquire = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseAcquireRequest;
+using RHeartbeat = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseHeartbeatRequest;
+using RRelease = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseReleaseRequest;
+using RClaim = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimRequest;
+using RTelemetry = AgentStudio.TaskServer.Contracts.RunnerWire.HostTelemetrySample;
+using RClaimStatus = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimStatus;
 using RGitCapability = Runner::AgentRunner.RunnerGitCapabilityRequest;
-using RLogIngest = Runner::AgentRunner.LogIngestRequest;
+using RLogIngest = AgentStudio.TaskServer.Contracts.RunnerWire.LogIngestRequest;
 using RResultPushOutbox = Runner::AgentRunner.MonolithResultPushOutbox;
-using RCliLine = Runner::AgentRunner.CliOutputLine;
-using RArtifactIngest = Runner::AgentRunner.ArtifactIngestRequest;
-using RArtifact = Runner::AgentRunner.RunnerArtifactUpload;
-using RArtifactIssue = Runner::AgentRunner.ArtifactTransferIssue;
-using RArtifactReport = Runner::AgentRunner.ArtifactTransferReportRequest;
-using RRemoteComplete = Runner::AgentRunner.RemoteRunCompletionRequest;
+using RCliLine = AgentStudio.TaskServer.Contracts.RunnerWire.CliOutputLine;
+using RArtifactIngest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
+using RArtifact = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerArtifactUpload;
+using RArtifactIssue = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactTransferIssue;
+using RArtifactReport = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactTransferReportRequest;
+using RRemoteComplete = AgentStudio.TaskServer.Contracts.RunnerWire.RemoteRunCompletionRequest;
 using ROptions = Runner::AgentRunner.RunnerOptions;
 using RTaskRunner = Runner::AgentRunner.RemoteTaskRunner;
 using RDurableAgentProcess = Runner::AgentRunner.DurableAgentProcess;
-using RRemoteCompletionResponse = Runner::AgentRunner.RemoteRunCompletionResponse;
+using RRemoteCompletionResponse = AgentStudio.TaskServer.Contracts.RunnerWire.RemoteRunCompletionResponse;
 using RReviewDaemon = Runner::AgentRunner.RemoteReviewDaemon;
 using RReviewStateStore = Runner::AgentRunner.ReviewStateStore;
 using RReviewWorkspace = Runner::AgentRunner.RemoteReviewWorkspace;
@@ -766,16 +762,21 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal(RClaimStatus.PreflightRequired, offered.Status);
         Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, TaskKey)));
 
+        const string githubReason = "Unable to determine if workflow can be created or updated due to timeout; `workflows` scope may be required";
+        const string gitError = "error: failed to push some refs to 'https://github.com/o/r.git'";
+        var result = Runner::AgentRunner.GitWorkspace.Failed("write probe", new Runner::AgentRunner.ProcessResult(
+                1, "", $"To https://github.com/o/r.git\n ! [remote rejected] runner/x -> runner/x ({githubReason}) \n{gitError}"),
+            offered.RepositoryUrl!, offered.RepositoryUrl!);
         var refused = await client.ClaimAsync(request with
         {
-            ProjectPreflight = new Runner::AgentRunner.RunnerProjectPreflightReport(
+            ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
                 offered.ProjectId!, offered.RegistrationFingerprint!, false,
-                "write probe failed (128): permission denied",
+                result.Detail,
                 DateTime.UtcNow, offered.RepositoryUrl!, offered.RepositoryUrl!),
         }, CancellationToken.None);
 
         Assert.Equal(RClaimStatus.PreflightFailed, refused.Status);
-        Assert.Contains("permission denied", refused.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(githubReason, refused.Message);
         Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, TaskKey)));
         Assert.False(Directory.Exists(Path.Combine(_watchPath, TaskStates.Progress, TaskKey)));
         using (var taskJson = JsonDocument.Parse(File.ReadAllText(
@@ -788,7 +789,8 @@ public sealed partial class RemoteRunnerEndToEndTests
         var host = Assert.Single(identities!, identity => identity.Id == client.ClientId);
         var failure = Assert.Single(host.RunnerProjectPreflights);
         Assert.Equal("failed", failure.Status);
-        Assert.Contains("permission denied", failure.Detail, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(githubReason, failure.Detail);
+        Assert.EndsWith(gitError, failure.Detail);
     }
 
     [Fact]
@@ -812,7 +814,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal(RClaimStatus.PreflightRequired, offered.Status);
         var refused = await client.ClaimAsync(request with
         {
-            ProjectPreflight = new Runner::AgentRunner.RunnerProjectPreflightReport(
+            ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
                 offered.ProjectId!, offered.RegistrationFingerprint!, false,
                 "write probe failed (128): The requested URL returned error: 403",
                 reportedAt, offered.RepositoryUrl!, offered.RepositoryUrl!),
@@ -822,12 +824,31 @@ public sealed partial class RemoteRunnerEndToEndTests
         var unchanged = await client.ClaimAsync(request, CancellationToken.None);
         Assert.Equal(RClaimStatus.PreflightFailed, unchanged.Status);
 
+        var identities = factory.Services.GetRequiredService<AgentStudio.Clients.ClientIdentityStore>();
+        var firstFailure = identities.FindRunnerProjectPreflight(client.ClientId!, offered.ProjectId!);
+        Assert.NotNull(firstFailure?.FirstFailedAt);
+
+        var stillDenied = request with { RepositoryCredentialGeneration = "generation-still-denied" };
+        var secondOffer = await client.ClaimAsync(stillDenied, CancellationToken.None);
+        Assert.Equal(RClaimStatus.PreflightRequired, secondOffer.Status);
+        var refusedAgain = await client.ClaimAsync(stillDenied with
+        {
+            ProjectPreflight = new Contract.RunnerWire.RunnerProjectPreflightReport(
+                secondOffer.ProjectId!, secondOffer.RegistrationFingerprint!, false,
+                "write probe failed (1): ! [remote rejected] runner/new (permission denied)",
+                reportedAt, secondOffer.RepositoryUrl!, secondOffer.RepositoryUrl!),
+        }, CancellationToken.None);
+        Assert.Equal(RClaimStatus.PreflightFailed, refusedAgain.Status);
+        var secondFailure = identities.FindRunnerProjectPreflight(client.ClientId!, offered.ProjectId!);
+        Assert.Equal(firstFailure!.FirstFailedAt, secondFailure?.FirstFailedAt);
+        Assert.Contains("runner/new", secondFailure!.Detail);
+
         var repaired = request with { RepositoryCredentialGeneration = "generation-write" };
         var reprobe = await client.ClaimAsync(repaired, CancellationToken.None);
         Assert.Equal(RClaimStatus.PreflightRequired, reprobe.Status);
         var admitted = await client.ClaimAsync(repaired with
         {
-            ProjectPreflight = new Runner::AgentRunner.RunnerProjectPreflightReport(
+            ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
                 reprobe.ProjectId!, reprobe.RegistrationFingerprint!, true,
                 "clone/fetch URLs match registration; target branch exists; write probe succeeded",
                 reportedAt, reprobe.RepositoryUrl!, reprobe.RepositoryUrl!),
@@ -877,7 +898,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal(RClaimStatus.PreflightRequired, blockedOffer.Status);
         var blocked = await client.ClaimAsync(request with
         {
-            ProjectPreflight = new Runner::AgentRunner.RunnerProjectPreflightReport(
+            ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
                 blockedOffer.ProjectId!, blockedOffer.RegistrationFingerprint!, false,
                 "write probe failed (128): repository-specific permission denied",
                 DateTime.UtcNow, blockedOffer.RepositoryUrl!, blockedOffer.RepositoryUrl!),
@@ -890,7 +911,7 @@ public sealed partial class RemoteRunnerEndToEndTests
 
         var admitted = await client.ClaimAsync(request with
         {
-            ProjectPreflight = new Runner::AgentRunner.RunnerProjectPreflightReport(
+            ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
                 deliverableOffer.ProjectId!, deliverableOffer.RegistrationFingerprint!, true,
                 "clone/fetch URLs match registration; target branch exists; write probe succeeded",
                 DateTime.UtcNow, deliverableOffer.RepositoryUrl!, deliverableOffer.RepositoryUrl!),
@@ -1088,7 +1109,7 @@ public sealed partial class RemoteRunnerEndToEndTests
 
         var afterBranchChange = await client.ClaimAsync(request with
         {
-            ProjectPreflight = new Runner::AgentRunner.RunnerProjectPreflightReport(
+            ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
                 branchInvalidated.ProjectId!, branchInvalidated.RegistrationFingerprint!, true,
                 "clone/fetch URLs match registration; write probe succeeded",
                 DateTime.UtcNow, branchInvalidated.RepositoryUrl!, branchInvalidated.RepositoryUrl!),

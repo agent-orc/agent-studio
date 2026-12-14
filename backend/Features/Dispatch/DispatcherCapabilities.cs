@@ -23,7 +23,7 @@ public static class DispatcherCapabilities
     private static T Load<T>(string name)
     {
         using var stream = typeof(DispatcherCapabilities).Assembly
-            .GetManifestResourceStream($"Policies.personas.dispatcher.{name}.v1.json")!;
+            .GetManifestResourceStream($"Policies.team-members.dispatcher.{name}.v1.json")!;
         return JsonSerializer.Deserialize<T>(stream, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
     }
 }

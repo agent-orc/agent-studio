@@ -59,7 +59,7 @@ test('Answered reloads scoped decisions and opens the attached Magazine revision
     ].filter(row => row.cursor > after).slice(0, 2);
     return route.fulfill({ json: { entries: rows, cursor: rows.at(-1)?.cursor ?? after } });
   });
-  const author = { principal: OPERATOR, persona: null };
+  const author = { principal: OPERATOR, teamMember: null };
   await context.route('**/api/magazine/installation/review-decisions*', route => {
     const revision = new URL(route.request().url()).searchParams.get('revision');
     articleRequests.push(revision ?? '');

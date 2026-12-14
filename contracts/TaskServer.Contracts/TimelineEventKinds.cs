@@ -56,6 +56,8 @@ public static class TimelineEventKinds
     /// bounded retry count.
     /// </summary>
     public const string WorktreePreparationFailed = "worktree_preparation_failed";
+    /// <summary>A coding host exhausted the repository preparation retries for this card.</summary>
+    public const string CodingPreparationHeld = "coding_preparation_held";
     /// <summary>
     /// ADR-0052 multi-system follow-up: the Task Server granted, rejected, or
     /// released the fenced integration lease that serializes direct merges into
@@ -296,6 +298,14 @@ public static class TimelineEventKinds
     /// the lane and the reason.
     /// </summary>
     public const string OperatorParked = "operator_parked";
+
+    /// <summary>
+    /// AGT-5029: an operator marked the card to run alone in its project, or
+    /// cleared the mark. The event actor is the operator;
+    /// <see cref="TimelineEvent.Details"/> carries <c>exclusive</c>, the lane,
+    /// the reason and the previous reason.
+    /// </summary>
+    public const string ExclusiveMarkChanged = "exclusive_mark_changed";
 
     /// <summary>A repository package release containing this card was pushed.</summary>
     public const string PackageReleased = "package_released";

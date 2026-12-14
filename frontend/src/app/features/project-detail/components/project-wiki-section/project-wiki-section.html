@@ -372,6 +372,7 @@
                 </div>
                 <app-wiki-page-stewardship [stewardship]="openedNode()?.stewardship" [productState]="pageStates.stateOf(rel)" testId="project-wiki-page-stewardship" />
                 <code class="pwiki__path" data-testid="project-wiki-viewer-path">{{ rel }}</code>
+                <app-source-citations kind="document" [sourceKey]="'docs/' + rel" [project]="projectName()" />
                 <app-wiki-page-actions
                   [projectName]="projectName()"
                   [relPath]="rel"
@@ -381,7 +382,6 @@
                   [registeredWorkbenchPaths]="registeredWorkbenchPaths()"
                   (archiveCompleted)="refresh({ soft: true })" />
               </header>
-
               @if (pageUpdated()) {
                 <div class="pwiki__update-banner"
                      role="status"

@@ -413,7 +413,7 @@ public class TaskReferencesTests : IDisposable
             Assert.Throws<AgentStudio.Security.SecurityOperationException>(() =>
                 mutations.SetTaskReferences("a", new TaskReferences(), _watchPath));
             Assert.Throws<AgentStudio.Security.SecurityOperationException>(() =>
-                mutations.EditTaskWaitsOn("a", [], [key], "Remove foreign edge", "persona", _watchPath));
+                mutations.EditTaskWaitsOn("a", [], [key], "Remove foreign edge", "team-member", _watchPath));
             Assert.Throws<AgentStudio.Security.SecurityOperationException>(() => mutations.SetTaskReferences("a",
                 new TaskReferences { DependsOn = [new(key, origin: "dispatch:surveyor")] }, _watchPath));
         }

@@ -48,7 +48,7 @@ services:
     logging: *logs
 
   studio:
-    image: node:22.16.0-alpine
+    image: node:22.16.0-alpine@sha256:41e4389f3d988d2ed55392df4db1420ad048ae53324a8e2b7c6d19508288107e
     user: "10001:10001"
     restart: unless-stopped
     # The existing prebuilt server binds loopback and accepts a loopback API.

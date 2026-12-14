@@ -40,6 +40,7 @@ public sealed class StudioV1LegacyRouteAliasTests : IDisposable
     [InlineData("POST", "/api/v1/studio/auth/logout", "/api/auth/logout", null)]
     [InlineData("POST", "/api/v1/studio/auth/change-password", "/api/auth/change-password", null)]
     [InlineData("GET", "/api/v1/studio/board", "/api/tasks/grouped", null)]
+    [InlineData("GET", "/api/v1/runner/tasks/AGT-1/attachments/a.png", "/api/tasks/AGT-1/attachments/a.png", null)]
     [InlineData("POST", "/api/v1/studio/tasks", "/api/tasks", null)]
     [InlineData("PUT", "/api/v1/projects/-/tasks/AGT-1/magazine-deliverable", "/api/tasks/AGT-1/magazine-deliverable", null)]
     [InlineData("POST", "/api/v1/projects/-/tasks/AGT-1/magazine-deliverable/preview", "/api/tasks/AGT-1/magazine-deliverable/preview", null)]
@@ -115,6 +116,7 @@ public sealed class StudioV1LegacyRouteAliasTests : IDisposable
         => Assert.Null(StudioV1LegacyRouteAlias.Resolve(method, path));
 
     [Theory]
+    [InlineData("GET", "/api/v1/runner/tasks/AGT-1/attachments/a.png")]
     [InlineData("GET", "/api/v1/studio/auth/status")]
     [InlineData("GET", "/api/v1/studio/board")]
     [InlineData("GET", "/api/v1/projects")]

@@ -1,6 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 using Xunit;
@@ -46,28 +46,28 @@ public sealed class RuntimeAssetRequirementTests
     }
 
     [Fact]
-    public void Existing_personas_round_trip_through_workspace_json_without_new_fields()
+    public void Existing_teamMembers_round_trip_through_workspace_json_without_new_fields()
     {
-        var installed = new PersonaCatalogue().Find("operations-warden")!;
+        var installed = new TeamMemberCatalogue().Find("operations-warden")!;
         var json = JsonSerializer.Serialize(installed.Descriptor, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         using var written = JsonDocument.Parse(json);
         Assert.False(written.RootElement.TryGetProperty("requiredCapabilities", out _));
         Assert.False(written.RootElement.TryGetProperty("extensions", out _));
-        Assert.Equal(installed.Digest, PersonaDescriptorDigest.Compute(PersonaDescriptorJson.Parse(json)));
+        Assert.Equal(installed.Digest, TeamMemberDescriptorDigest.Compute(TeamMemberDescriptorJson.Parse(json)));
     }
 
     [Fact]
-    public void Unknown_persona_authority_stops_catalogue_admission()
+    public void Unknown_teamMember_authority_stops_catalogue_admission()
     {
         var json = JsonNode.Parse(File.ReadAllText(Path.Combine(RepositoryRoot.Find(),
-            "backend.Tests/Fixtures/runtime-assets/operations-warden.persona.json")))!.AsObject();
+            "backend.Tests/Fixtures/runtime-assets/operations-warden.team-member.json")))!.AsObject();
         json["requiredCapabilities"] = new JsonArray("future.grant");
-        var error = Assert.Throws<InvalidOperationException>(() => new PersonaCatalogue([PersonaDescriptorJson.Parse(json.ToJsonString())]));
+        var error = Assert.Throws<InvalidOperationException>(() => new TeamMemberCatalogue([TeamMemberDescriptorJson.Parse(json.ToJsonString())]));
         Assert.Contains("requiredCapabilities[0]", error.Message);
         Assert.Contains("future.grant", error.Message);
         Assert.Contains("operations-warden", error.Message);
 
         json["requiredCapabilities"] = null;
-        Assert.Throws<JsonException>(() => PersonaDescriptorJson.Parse(json.ToJsonString()));
+        Assert.Throws<JsonException>(() => TeamMemberDescriptorJson.Parse(json.ToJsonString()));
     }
 }

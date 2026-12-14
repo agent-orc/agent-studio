@@ -89,7 +89,7 @@ cp "$repo_root/testsupport/scenario/scenario-coding-agent.sh" "$install_root/sce
 cat >"$install_root/codex" <<'CODEX'
 #!/usr/bin/env sh
 case "$*" in
-  --version) printf 'codex-cli 0.172.0\n' ;;
+  --version) printf 'codex-cli 0.177.4\n' ;;
   'login status') printf 'Scenario login active\n' ;;
   'debug models') printf '{"models":[{"slug":"gpt-6.2-sol","visibility":"list"}]}\n' ;;
   *) exec /scenario/scenario-coding-agent.sh "$@" ;;

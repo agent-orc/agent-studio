@@ -46,7 +46,7 @@ Each shipped prompt may have an adjacent
 }
 ```
 
-`owner` is the owner persona of the prompt (Instructions family, see
+`owner` is the owner team member of the prompt (Instructions family, see
 [instructions.md](instructions.md)); a review keeps it.
 `status` is one of `current`, `needs-review`, or `stale`. Each finding contains
 `code`, `severity`, and `message`, plus optional `projectName` and `stepId`
@@ -79,8 +79,8 @@ Both review mutations accept an optional `reviewedBy` value and persist their
 result in the companion files.
 
 `PUT /api/admin/prompts/{name}` saves an application-wide override from
-`content` and accepts an optional `owner`, a persona id recorded in the
-override sidecar as the override's own owner; an unknown persona answers `400`
+`content` and accepts an optional `owner`, a team member id recorded in the
+override sidecar as the override's own owner; an unknown team member answers `400`
 and an omitted owner keeps the recorded one. `GET /api/admin/prompts/{name}`
 returns `owner` (from the companion) and `overrideOwner`. Owners, release
 history and the other instruction types are served by the Instructions

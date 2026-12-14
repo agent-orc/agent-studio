@@ -67,6 +67,18 @@ public sealed class NetworkedCutoverContractTests
             File.ReadAllText(Path.Combine(stack, "compose.yaml")));
     }
 
+    [Theory]
+    [InlineData("Caddyfile.public")]
+    [InlineData("Caddyfile.cloudflare")]
+    public void Public_edge_forwards_only_the_configured_metadata_paths_without_interactive_auth(string file)
+    {
+        var edge = File.ReadAllText(Path.Combine(FindRepositoryRoot(), "deploy", "compose", "monolith-networked", file));
+        Assert.Contains("forward_auth @studio_session", edge);
+        Assert.Contains("method GET HEAD", edge);
+        Assert.Contains("path {$STUDIO_WORKLOAD_ISSUER_PATH:}/.well-known/openid-configuration {$STUDIO_WORKLOAD_ISSUER_PATH:}/jwks.json", edge);
+        Assert.Contains("/.well-known/agent-studio/* {$STUDIO_WORKLOAD_ISSUER_PATH:}/.well-known/openid-configuration {$STUDIO_WORKLOAD_ISSUER_PATH:}/jwks.json", edge);
+    }
+
     private static int CountOf(string text, string value) =>
         (text.Length - text.Replace(value, "", StringComparison.Ordinal).Length) / value.Length;
 
@@ -129,6 +141,21 @@ public sealed class NetworkedCutoverContractTests
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Security:TrustedProxyAddresses"] = "172.30.83.3,172.30.83.2"
+        }).Build();
+        Assert.Equal(expected, NetworkedLoginAddressHealth.IsInvalid(System.Net.IPAddress.Parse(raw), configuration));
+    }
+
+    [Theory]
+    [InlineData("10.42.3.9", true)]
+    [InlineData("198.51.100.7", true)]
+    [InlineData("203.0.113.15", false)]
+    [InlineData("2001:db8:5::1", true)]
+    [InlineData("2001:db8:6::1", false)]
+    public void Login_address_diagnostic_treats_addresses_in_a_trusted_range_as_proxies(string raw, bool expected)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Security:TrustedProxyAddresses"] = "10.42.0.0/16, 198.51.100.0/24, 2001:db8:5::/48"
         }).Build();
         Assert.Equal(expected, NetworkedLoginAddressHealth.IsInvalid(System.Net.IPAddress.Parse(raw), configuration));
     }

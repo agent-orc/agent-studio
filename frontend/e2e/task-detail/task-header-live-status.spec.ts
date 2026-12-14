@@ -1,6 +1,7 @@
 import { expect, Page, test } from '@playwright/test';
 import * as path from 'path';
 import { setTheme } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT = 'fixture';
 const WATCH_PATH = 'C:/fixtures/task-header-live-status';
@@ -85,6 +86,7 @@ async function installRoutes(page: Page, detail = taskDetail()): Promise<void> {
   }).catch(() => {
     // A more specific route may already have completed this request.
   }));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -313,7 +315,7 @@ test.describe('Task-header live status', () => {
       return { x: box.x, width: box.width };
     });
     const edges = await Promise.all([
-      page.getByTestId('studio-tabbar').boundingBox(),
+      page.getByTestId('studio-viewbar').boundingBox(),
       status.boundingBox(),
       taskSurface.getByTestId('pane-prompt-header').boundingBox(),
     ]);

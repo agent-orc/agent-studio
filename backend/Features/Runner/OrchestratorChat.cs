@@ -499,10 +499,11 @@ public class OrchestratorChatService
     private readonly bool _networked;
 
     /// <summary>
-    /// Serializes local session resumes. Remote turns use independent host
-    /// checkouts and bypass this gate.
+    /// Admits local turns serially per chat context and up to the global
+    /// <c>Orchestrator:ChatMaxConcurrentTurns</c> limit (CH-4). Remote turns use
+    /// independent host checkouts and bypass this gate.
     /// </summary>
-    private static readonly SemaphoreSlim SessionGate = new(1, 1);
+    private readonly OrchestratorChatTurnGate _turnGate;
 
     public OrchestratorChatService(ITokenPricing pricing,
         OrchestratorChat chat,
@@ -529,9 +530,11 @@ public class OrchestratorChatService
         AdHocUsageRecorder? chatUsage = null,
         LocalChatUsageTracker? localChatUsage = null,
         V1ReviewExecutorRegistry? remoteHosts = null,
-        AgentStudio.Operator.OperatorCoordinationStore? operatorLog = null)
+        AgentStudio.Operator.OperatorCoordinationStore? operatorLog = null,
+        OrchestratorChatTurnGate? turnGate = null)
     {
         _pricing = pricing;
+        _turnGate = turnGate ?? new OrchestratorChatTurnGate(config);
         _chat = chat;
         _runner = runner;
         _bootstrap = bootstrap;
@@ -597,42 +600,69 @@ public class OrchestratorChatService
     /// resolves the canonical
     /// <c>project:&lt;projectName&gt;</c> context.
     /// </summary>
-    public async Task<OrchestratorChatTurn> SendAsync(
+    public Task<OrchestratorChatTurn> SendAsync(
         string projectName,
         string watchPath,
         SendOrchestratorChatRequest req,
         string? clientId,
         OrchestratorContextKey? context,
         CancellationToken ct)
+        => SendAsync(projectName, watchPath, req, clientId, context, stream: null, ct);
+
+    /// <summary>
+    /// Admission and envelope checks that run before any transcript mutation.
+    /// The asynchronous turns route calls this before it accepts a turn, so
+    /// both routes refuse the same sends.
+    /// </summary>
+    public void ValidateSend(
+        string projectName,
+        SendOrchestratorChatRequest req,
+        OrchestratorContextKey? context,
+        DateTime capturedAt)
     {
         _executionAdmission?.Demand(ExecutionAdmissionPath.Chat);
+        // The full resolver repeats this snapshot under the execution gate and
+        // also validates repository paths before the user turn is persisted.
+        _ = OrchestratorContextEnvelopePolicy.Snapshot(projectName, context, req, capturedAt);
+    }
+
+    /// <summary>
+    /// <see cref="SendAsync(string, string, SendOrchestratorChatRequest, string?, OrchestratorContextKey?, CancellationToken)"/>
+    /// for a streamed turn (CH-1). A local Codex run reports its JSON lines to
+    /// <paramref name="stream"/>. When the stream's stop is requested and the
+    /// run did not finish, the answer text seen so far is stored as the reply
+    /// the same way a finished answer is stored.
+    /// </summary>
+    public async Task<OrchestratorChatTurn> SendAsync(
+        string projectName,
+        string watchPath,
+        SendOrchestratorChatRequest req,
+        string? clientId,
+        OrchestratorContextKey? context,
+        OrchestratorChatTurnStream? stream,
+        CancellationToken ct)
+    {
         var userTurn = new OrchestratorChatTurn
         {
             Role = OrchestratorChatRoles.User,
             Text = req.Text,
             Attachments = req.Attachments
         };
-        // Boundary validation runs before any transcript mutation. The full
-        // resolver repeats this snapshot under the execution gate and also
-        // validates repository paths before the user turn is persisted.
-        _ = OrchestratorContextEnvelopePolicy.Snapshot(
-            projectName, context, req, userTurn.Ts);
+        ValidateSend(projectName, req, context, userTurn.Ts);
+        using var streamScope = stream is null ? null : OrchestratorChatTurnStream.Attach(stream);
+        // A stop that arrives after the model answered must not drop the
+        // answer: streamed turns store their reply without the stop token.
+        var persistCt = stream is null ? ct : CancellationToken.None;
 
         var remoteRoute = _remoteWork is null ? null : ResolveRemoteRoute(projectName, watchPath);
         var contextRoute = remoteRoute is null ? null : remoteRoute with { ContextKey = context?.Value };
-        var holdsSessionGate = remoteRoute is null && !_networked;
+        var gateKey = OrchestratorChatTurnGate.ContextKeyFor(projectName, context?.Value);
         var queuedAt = DateTime.UtcNow;
         var localStarted = false;
         OrchestratorChatTurn? localOutcome = null;
-        if (holdsSessionGate)
-            await SessionGate.WaitAsync(ct);
-        var queueWaitMs = (DateTime.UtcNow - queuedAt).TotalMilliseconds;
-        if (queueWaitMs > 250)
-        {
-            _logger.LogInformation(
-                "[orchestrator-chat] queued {WaitMs:F0}ms behind another in-flight chat for project {Project}",
-                queueWaitMs, projectName);
-        }
+        using var turnLease = remoteRoute is null && !_networked
+            ? await EnterTurnGateAsync(gateKey, queuedAt, ct).ConfigureAwait(false)
+            : null;
         try
         {
             var promptComposition = await BuildPromptAsync(
@@ -742,8 +772,8 @@ public class OrchestratorChatService
                             }
                             else
                             {
-                                await SessionGate.WaitAsync(ct);
-                                try
+                                using (await EnterTurnGateAsync(gateKey, fallbackQueuedAt ?? queuedAt, ct)
+                                           .ConfigureAwait(false))
                                 {
                                     startedAt = DateTime.UtcNow;
                                     _localChatUsage?.Start(userTurn.Id, projectName,
@@ -754,10 +784,6 @@ public class OrchestratorChatService
                                     result = await RunLocalPlannedRouteAsync(
                                         _runner, effectiveCli, effectiveModel, effectiveThinking,
                                         fullPrompt, workingDirectory, projectName, watchPath, ct);
-                                }
-                                finally
-                                {
-                                    SessionGate.Release();
                                 }
                                 executionNote = $"Ran on the workstation because {remoteRoute.RunnerId} was unreachable.";
                                 if (result.Success)
@@ -786,6 +812,16 @@ public class OrchestratorChatService
                                 watchPath, projectName, plan, "remote-project-chat"));
                     }
                 }
+            }
+            catch (Exception ex) when (stream?.StopRequested == true)
+            {
+                _logger.LogInformation(
+                    "[orchestrator-chat] turn {TurnId} stopped for project {Project} ({ExceptionType})",
+                    stream!.TurnId, projectName, ex.GetType().Name);
+                localOutcome = await StoreStoppedReplyAsync(projectName, watchPath, context, stream,
+                    requestedModel, thinkingLevel, remoteResult?.QueuedAt ?? fallbackQueuedAt ?? queuedAt,
+                    startedAt, contextReceipt).ConfigureAwait(false);
+                return localOutcome;
             }
             catch (Exception ex)
             {
@@ -822,9 +858,18 @@ public class OrchestratorChatService
                     await RecordChatUsageAsync(projectName, result,
                         remoteResult is null ? TokenUsageHost.Local : remoteRoute?.RunnerId ?? TokenUsageHost.UnrecordedRemote,
                         remoteResult?.ThinkingLevel ?? thinkingLevel, failure.FinishedAt ?? DateTime.UtcNow, failure.Id).ConfigureAwait(false);
-                await AppendTurnAsync(projectName, watchPath, context, failure, ct).ConfigureAwait(false);
+                await AppendTurnAsync(projectName, watchPath, context, failure, persistCt).ConfigureAwait(false);
                 localOutcome = failure;
                 return failure;
+            }
+
+            if (!result.Success && stream?.StopRequested == true)
+            {
+                localOutcome = await StoreStoppedReplyAsync(projectName, watchPath, context, stream,
+                    result.Model, remoteResult?.ThinkingLevel ?? thinkingLevel,
+                    remoteResult?.QueuedAt ?? fallbackQueuedAt ?? queuedAt,
+                    remoteResult?.StartedAt ?? startedAt, contextReceipt).ConfigureAwait(false);
+                return localOutcome;
             }
 
             if (!result.Success)
@@ -861,7 +906,7 @@ public class OrchestratorChatService
                 await RecordChatUsageAsync(projectName, result,
                     remoteResult is null ? TokenUsageHost.Local : remoteRoute?.RunnerId ?? TokenUsageHost.UnrecordedRemote,
                     remoteResult?.ThinkingLevel ?? thinkingLevel, failure.FinishedAt ?? DateTime.UtcNow, failure.Id).ConfigureAwait(false);
-                await AppendTurnAsync(projectName, watchPath, context, failure, ct).ConfigureAwait(false);
+                await AppendTurnAsync(projectName, watchPath, context, failure, persistCt).ConfigureAwait(false);
                 localOutcome = failure;
                 return failure;
             }
@@ -891,7 +936,7 @@ public class OrchestratorChatService
             await RecordChatUsageAsync(projectName, result,
                 remoteResult is null ? TokenUsageHost.Local : remoteRoute?.RunnerId ?? TokenUsageHost.UnrecordedRemote,
                 remoteResult?.ThinkingLevel ?? thinkingLevel, reply.FinishedAt ?? DateTime.UtcNow, reply.Id).ConfigureAwait(false);
-            await AppendTurnAsync(projectName, watchPath, context, reply, ct).ConfigureAwait(false);
+            await AppendTurnAsync(projectName, watchPath, context, reply, persistCt).ConfigureAwait(false);
             localOutcome = reply;
             return reply;
         }
@@ -900,9 +945,63 @@ public class OrchestratorChatService
             if (localStarted)
                 _localChatUsage?.Complete(userTurn.Id, localOutcome?.TokenUsage,
                     localOutcome?.Model, localOutcome?.FinishedAt ?? DateTime.UtcNow);
-            if (holdsSessionGate)
-                SessionGate.Release();
         }
+    }
+
+    /// <summary>
+    /// Wait for the per-context gate and a global slot. The wait is logged
+    /// with its context and the configured limit when it is noticeable.
+    /// </summary>
+    private async Task<IDisposable> EnterTurnGateAsync(string gateKey, DateTime queuedAt, CancellationToken ct)
+    {
+        var lease = await _turnGate.EnterAsync(gateKey, queuedAt, ct).ConfigureAwait(false);
+        var queueWaitMs = (DateTime.UtcNow - queuedAt).TotalMilliseconds;
+        if (queueWaitMs > 250)
+        {
+            _logger.LogInformation(
+                "[orchestrator-chat] queued {WaitMs:F0}ms for context {ContextKey} (serial per context, at most {Limit} local turns at once)",
+                queueWaitMs, gateKey, _turnGate.MaxConcurrentTurns);
+        }
+        return lease;
+    }
+
+    /// <summary>Shown when a turn is stopped before the model wrote any answer text.</summary>
+    internal const string StoppedBeforeAnswerMessage = "Stopped before the model answered.";
+
+    /// <summary>
+    /// Persist the answer text of a stopped turn through the normal transcript
+    /// path. The stop already cancelled the request token, so the write uses
+    /// its own token and is not lost to the cancellation.
+    /// </summary>
+    private async Task<OrchestratorChatTurn> StoreStoppedReplyAsync(
+        string projectName,
+        string watchPath,
+        OrchestratorContextKey? context,
+        OrchestratorChatTurnStream stream,
+        string model,
+        string? thinkingLevel,
+        DateTime queuedAt,
+        DateTime startedAt,
+        OrchestratorContextReceipt contextReceipt)
+    {
+        var finishedAt = DateTime.UtcNow;
+        var partial = stream.PartialText;
+        var stopped = new OrchestratorChatTurn
+        {
+            Role = OrchestratorChatRoles.Orchestrator,
+            Text = partial,
+            Model = model,
+            Metadata = ChatTurnMetadata.Create(_pricing, model, thinkingLevel, null,
+                Environment.MachineName, queuedAt, startedAt, finishedAt, null, CliTypes.Codex),
+            ErrorMessage = partial.Length == 0 ? StoppedBeforeAnswerMessage : null,
+            QueuedAt = queuedAt,
+            StartedAt = startedAt,
+            FinishedAt = finishedAt,
+            ContextReceipt = contextReceipt
+        };
+        await AppendTurnAsync(projectName, watchPath, context, stopped, CancellationToken.None).ConfigureAwait(false);
+        stream.MarkStoppedReplyStored();
+        return stopped;
     }
 
     /// <summary>Preserve the planner's CLI when an unreachable remote chat runs locally.</summary>

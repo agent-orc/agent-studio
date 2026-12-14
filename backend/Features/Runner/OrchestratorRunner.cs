@@ -188,6 +188,8 @@ public class OrchestratorRunner
                 : projectName,
             WatchPath = watchPath,
             RecordUsage = false,
+            // A streamed chat turn (CH-1) receives each JSONL line as it arrives.
+            OutputLineObserver = OrchestratorChatTurnStream.Current is { } stream ? stream.ObserveCodexLine : null,
         }, ct).ConfigureAwait(false);
 
         if (!result.Ok)

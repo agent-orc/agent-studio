@@ -64,6 +64,35 @@ public sealed partial class DeployServiceTests
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
+    public void Federated_claim_keeps_the_verified_release_and_records_safe_refusal()
+    {
+        var (deploy, environments, store) = Build();
+        const string prefix = "WorkloadIdentity:Targets:cluster:";
+        var configuration = _configuration!;
+        configuration[prefix + "CredentialMode"] = "federated";
+        configuration[prefix + "Kind"] = "kubernetes";
+        configuration[prefix + "Project"] = "demo";
+        configuration[prefix + "Environment"] = "stage";
+        configuration[prefix + "Audiences:0"] = "stage-deploy";
+        configuration[prefix + "ClusterUrl"] = "https://cluster.test";
+        configuration[prefix + "Namespace"] = "apps";
+        configuration[prefix + "Deployment"] = "workload";
+        configuration[prefix + "Container"] = "web";
+
+        var release = CreateRelease(deploy, Artifact('a'), Head());
+        Assert.Null(environments.Claim("stage-host", requireVerifiedRelease: true));
+        var job = environments.Claim("stage-host", requireVerifiedRelease: true,
+            federatedDeployCapability: FederatedDeployCredentials.Capability)!;
+        Assert.Equal((release.Id, Artifact('a'), "cluster"), (job.ReleaseId, job.Artifact, job.FederationTarget?.Id));
+        Assert.True(environments.Report("demo", job.Id, new(job.LeaseToken!, false, "federation-token-refused"),
+            requireVerifiedRelease: true));
+        deploy.SyncAfterHostCall("demo");
+        var failed = Assert.Single(store.ReadDeployments("demo"), item => item.EnvironmentId == "stage");
+        Assert.Equal("federation-token-refused", failed.Evidence);
+    }
+
+    [Fact]
     public void RunHostClaim_SkipsJobsOfProjectsTheHostIsNotBoundTo()
     {
         var (deploy, environments, _) = Build();

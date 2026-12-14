@@ -1,6 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
+import { openProjectDirectory } from '../helpers/studio-nav';
 
 /**
  * F46 Step 2: inline-rename of a workspace folder header in the Explorer tree.
@@ -34,6 +35,8 @@ async function gotoStudio(page: Page): Promise<void> {
   await page.reload();
   await page.waitForLoadState('domcontentloaded');
   await expect(page.getByTestId('studio-sidebar')).toBeVisible({ timeout: 10_000 });
+  // The former Explorer tree is the Projects page (AGT-5019).
+  await openProjectDirectory(page);
 }
 
 /** First registry workspace that is a real folder (synthetic groups use a

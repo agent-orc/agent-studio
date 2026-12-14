@@ -1,3 +1,8 @@
+import { SourceCitationsComponent } from '../../../decision-records/source-citations/source-citations.component';
+import { DecisionSummaryComponent } from '../../../decision-records/decision-summary/decision-summary.component';
+import { DecisionRecordsService } from '../../../../services/decision-records.service';
+import { RelatedLayoutComponent } from '../../../focus-graph/related-layout/related-layout';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { initialDecisionResponses, reworkRevisionSettled } from './workbench-viewer-decisions';
 import { DocumentDecisionsComponent } from '../document-decisions/document-decisions.component';
 import {
@@ -52,12 +57,13 @@ import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
 @Component({
   selector: 'app-workbench-viewer',
   standalone: true,
-  imports: [
+  imports: [SourceCitationsComponent, RelatedLayoutComponent,
     PendingButtonDirective,
     StudioIconComponent,
     WorkbenchViewerHeaderComponent,
     WorkbenchDecisionPanelComponent,
     DocumentDecisionsComponent,
+    DecisionSummaryComponent,
     DossierCardListComponent,
     ConceptPromotionComponent,
     DossierPromotionNoticeComponent, DossierFrameAnchorsDirective, MarkdownViewComponent,
@@ -70,6 +76,12 @@ import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
 })
 export class WorkbenchViewerComponent implements OnDestroy {
   readonly projectName = input.required<string>();
+  readonly objectFocus = input<string>();
+  readonly decisionFocus = computed(() => {
+    const prefix = `decision:${this.workbenchId()}:`;
+    const focus = this.objectFocus();
+    return focus?.startsWith(prefix) ? focus.slice(prefix.length) : null;
+  });
   readonly workbenchId = input.required<string>();
   readonly openWiki = output<{ relPath: string; reuse: 'replace-current' | 'new' }>();
   /**
@@ -81,6 +93,7 @@ export class WorkbenchViewerComponent implements OnDestroy {
    */
   readonly documentResolved = output<WorkbenchDocument>();
   private readonly docs = inject(ProjectDocsService);
+  private readonly tabs = inject(StudioTabStateService);
   private readonly http = inject(HttpClient);
   private readonly hub = inject(JobsHubClient);
   private readonly decisionDrafts = inject(WorkbenchDecisionDraftStore);
@@ -101,6 +114,15 @@ export class WorkbenchViewerComponent implements OnDestroy {
     const workbench = this.document()?.workbench;
     return workbench ? [{ workbench, projectName: this.projectName() }] : [];
   });
+  readonly gateRecord = inject(DecisionRecordsService).dossierGate(this.document, this.projectName);
+  showDocument(): void {
+    this.tabs.open({ kind: 'workbench', projectName: this.projectName(), workbenchId: this.workbenchId() }, 'replace-current');
+  }
+
+  showInGraph(id: string): void {
+    this.tabs.open({ kind: 'graph', projectName: this.projectName(), options: { focus: `document:${id}` } });
+  }
+
   readonly decisionResponses = signal<WorkbenchDecisionResponse[]>([]);
   readonly documenting = signal(false);
   readonly documentationError = signal<string | null>(null);

@@ -18,6 +18,8 @@ commands:
     - dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter Category!=MachineBound
     - dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound
     - bash scripts/npm-frontend.sh run test:ci
+    # AGT-5030: release image record and both k8s overlays (pinned kustomize and kubeconform).
+    - bash deploy/k8s/tests/k8s-package.test.sh
   lint:
     - bash scripts/npm-frontend.sh run lint
     - node scripts/lint-repository.mjs
@@ -43,6 +45,10 @@ testSuites:
     category: routine
     expectedDurationSeconds: 30
     command: node tools/studio-op/tools-contract.mjs
+  - id: k8s-package
+    category: routine
+    expectedDurationSeconds: 60
+    command: bash deploy/k8s/tests/k8s-package.test.sh
   - id: backend-routine
     category: routine
     expectedDurationSeconds: 1440
@@ -83,6 +89,15 @@ testSuites:
     category: routine
     expectedDurationSeconds: 360
     command: bash scripts/npm-frontend.sh run test:ci
+  # Readers of the Studio checkout's execution definition. Selected by merge-window-checks.json.
+  - id: backend-project-definition
+    category: merge-window
+    expectedDurationSeconds: 30
+    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "(Category!=MachineBound)&(FullyQualifiedName~GateHostMemoryTests|FullyQualifiedName~GeneratedTestProjectMapTests|FullyQualifiedName~ProjectExecutionStageTests|FullyQualifiedName~ProjectPreparationTests|FullyQualifiedName~ProjectDefinitionSchemaTwoTests|FullyQualifiedName~ProjectEnvironmentServiceTests|FullyQualifiedName~ReleaseCandidateGateTests|FullyQualifiedName~ProjectTestSelectionGuardTests|FullyQualifiedName~VerifyCommandPlannerTests)"
+  - id: runner-project-definition
+    category: merge-window
+    expectedDurationSeconds: 20
+    command: dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter "(Category!=MachineBound)&FullyQualifiedName~CoverageRunTests"
   # Writes coverage/frontend/lcov.info for the scheduled coverage run (AGT-3074).
   - id: frontend-coverage
     category: release
@@ -174,6 +189,10 @@ stages:
   - id: frontend-tests
     kind: test
     command: bash scripts/npm-frontend.sh run test:ci
+    memory: 1 GiB
+  - id: k8s-package-tests
+    kind: test
+    command: bash deploy/k8s/tests/k8s-package.test.sh
     memory: 1 GiB
   - id: frontend-lint
     kind: lint

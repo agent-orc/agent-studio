@@ -3,7 +3,7 @@ import type { TaskInfo } from '../../models/task.model';
 import type { StudioIconName } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { pageTypeIcon, pageTypeLabel, type PageContext } from '../../models/page-context.model';
 import { projectRailLabel } from '../project-detail/components/project-shell/project-shell.config';
-import type { StudioTab } from '../studio-shell';
+import type { StudioTab } from '../../core/navigation/studio-tab';
 import type { OrchestratorContextSourceOption } from './models/orchestrator-context-source.model';
 
 /**
@@ -158,6 +158,8 @@ export function buildComposerLocationContext(
       return { project: tab.projectName === '__all__' ? null : tab.projectName, surface: 'Board' };
     case 'feed':
       return { project: null, surface: 'Feed' };
+    case 'decision-record':
+      return { project: null, surface: 'Decision', detail: tab.id };
     case 'decision-desk':
       return { project: null, surface: 'Decision Desk' };
     case 'magazine':
@@ -173,6 +175,8 @@ export function buildComposerLocationContext(
       };
     case 'workbenches':
       return { project: tab.projectName, surface: 'Dossiers' };
+    case 'graph':
+      return { project: tab.projectName, surface: 'Graph' };
     case 'activity':
       return taskContext('Activity', tab.taskKey, tasks);
     case 'hub':
@@ -191,7 +195,7 @@ export function buildComposerLocationContext(
     case 'structure':
       return { project: null, surface: 'Structure' };
     case 'team':
-      return { project: null, surface: 'Team', ...(tab.personaId ? { detail: tab.personaId, referenceKey: `persona:${tab.personaId}` } : {}) };
+      return { project: null, surface: 'Team', ...(tab.teamMemberId ? { detail: tab.teamMemberId, referenceKey: `team-member:${tab.teamMemberId}` } : {}) };
     case 'welcome':
       return { project: null, surface: 'Welcome' };
   }
@@ -203,6 +207,7 @@ function composerSurfaceIcon(surface: string): StudioIconName {
     case 'dossier':
     case 'dossiers': return 'eye';
     case 'wiki': return 'book';
+    case 'graph': return 'branch';
     case 'url preview': return 'eye';
     case 'project overview': return 'grid';
     default: return 'file';

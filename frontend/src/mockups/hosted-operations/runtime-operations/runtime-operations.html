@@ -1,0 +1,183 @@
+<div class="workbench">
+  <aside class="outline">
+    <h2>Environment outline</h2>
+    <nav aria-label="Environment outline">
+      @for (section of review.sections; track section.id) {
+        <a [href]="review.href(section.id)" [attr.aria-current]="review.route().view === section.id ? 'page' : null">
+          <strong>{{ section.label }}</strong>
+          <span>
+            @switch (section.id) {
+              @case ('traffic') { {{ review.traffic().length ? review.traffic().length + ' journeys' : 'No source' }} }
+              @case ('resources') { {{ review.replicas().length ? (review.cpu() | number:'1.2-2') + ' cores used' : 'No source' }} }
+              @case ('incidents') { {{ review.memo() ? review.projection().incidents.length + ' incidents in capture' : 'No source' }} }
+              @case ('recovery') { {{ review.memo() ? 'Restore check failed' : 'No source' }} }
+            }
+          </span>
+        </a>
+      }
+    </nav>
+    @if (review.latest(); as current) {
+      <div class="serving">
+        <span>Serving version</span>
+        <a [href]="review.href('release', current.serving, 'delivery')">{{ current.serving }} <span aria-hidden="true">↗</span></a>
+        @if (review.lastSuccess(); as success) {
+          <a [href]="review.href('deployment', success.id, 'delivery')">Last successful deploy · {{ success.time }}</a>
+        }
+        <a [href]="review.href('deployment', current.id, 'delivery')">Latest attempt · {{ current.time }}</a>
+      </div>
+    }
+  </aside>
+
+  <div class="detail">
+    @if (review.route().view === 'connect') {
+      <section class="deck-panel empty">
+        <h2>Connect an environment</h2>
+        <p>Register a runtime environment for {{ review.project().name }} with its deployment target and telemetry source. Add the backup and restore evidence source from Recovery.</p>
+        <p class="muted">Connection preview · changes are disabled in this review.</p>
+        <a [href]="review.href('traffic')">Back to Operations</a>
+      </section>
+    } @else if (!review.route().environment) {
+      <section class="deck-panel empty">
+        <div class="section-head">
+          <div><h2>No environment connected</h2><p>Connect an environment to see application traffic, resource demand and recovery evidence.</p></div>
+          <a class="button primary" [href]="review.href('connect')">Connect environment</a>
+        </div>
+      </section>
+    } @else {
+      @switch (review.route().view) {
+        @case ('traffic') {
+          @if (review.searchIncident(); as search) {
+            <section class="deck-panel incident-strip" [class.active-incident]="!search.resolved">
+              <div>
+                <app-status-indicator [compact]="true" [tone]="search.resolved ? 'neutral' : 'warning'" [label]="search.resolved ? 'Recovered at 13:57 UTC' : 'Open incident'" />
+                <h2>Search errors rose after release 2.7.4</h2>
+                <p>Reads stayed within baseline. Traces show queue wait on <a [href]="review.href('resources', 'search-02')">search-02</a>. Cause remains unverified.</p>
+              </div>
+              <a class="button primary" [href]="review.href('incidents', 'search-latency')">Inspect incident <span aria-hidden="true">→</span></a>
+            </section>
+          }
+          <section aria-labelledby="traffic-heading">
+            <div class="section-head">
+              <div>
+                <h2 id="traffic-heading">Traffic and journeys</h2>
+                <p class="muted">{{ review.window().start }}–{{ review.window().end }} UTC · {{ review.traffic().length ? 'Example proxy logs and application traces, sampled through 14:00 UTC' : 'No telemetry source connected' }}</p>
+              </div>
+            </div>
+            <div class="deck-panel deck-panel--flush">
+              @if (review.traffic().length) {
+                <div class="journey-table" role="table" aria-label="Journey traffic, errors and latency">
+                  <div class="journey-row row-head" role="row">
+                    <span role="columnheader">Journey</span><span role="columnheader">Requests</span><span role="columnheader">Error rate</span><span role="columnheader">p95 latency</span>
+                  </div>
+                  @for (journey of review.traffic(); track journey.name) {
+                    <div class="journey-row" role="row">
+                      <strong role="rowheader">{{ journey.name }}</strong>
+                      <span role="cell">{{ journey.requests | number }}</span>
+                      <span role="cell" [class.warn-ink]="journey.name === 'Searches' && !review.searchIncident()?.resolved">
+                        {{ journey.errors / journey.requests * 100 | number:'1.2-2' }}% <small>({{ journey.errors | number }})</small>
+                      </span>
+                      <strong role="cell">{{ journey.p95 | number }} ms</strong>
+                    </div>
+                  }
+                </div>
+                <figure class="chart">
+                  <figcaption class="section-head">
+                    <div><strong>Journey latency · p95 (ms)</strong><p class="muted">Sampled p95 by journey · UTC</p></div>
+                    <div class="chart-legend">
+                      @for (journey of review.traffic(); track journey.name) {
+                        <span><i [attr.data-series]="journey.name"></i>{{ journey.name }}</span>
+                      }
+                    </div>
+                  </figcaption>
+                  <div class="chart-body">
+                    <div class="scale" aria-hidden="true"><span>2,400</span><span>1,200</span><span>0</span></div>
+                    <div>
+                      <div class="plot">
+                        <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img"
+                          [attr.aria-label]="review.searchIncident()?.resolved ? 'Search latency rises after release 2.7.4 and returns to baseline by 14:00 UTC.' : review.memo() ? 'Search latency rises after release 2.7.4. Read latency stays steady.' : 'Page view latency remains steady.'">
+                          @for (level of [0, 50, 100]; track level) {
+                            <line x1="0" x2="100" [attr.y1]="level" [attr.y2]="level" class="grid-line" />
+                          }
+                          @if (review.memo()) {
+                            <line [attr.x1]="review.x(review.releaseMinute)" [attr.x2]="review.x(review.releaseMinute)" y1="0" y2="100" class="release-line" />
+                          }
+                          @for (journey of review.traffic(); track journey.name) {
+                            <polyline [attr.data-series]="journey.name" [attr.points]="review.line(journey.trend, journey.name)" />
+                          }
+                        </svg>
+                        @if (review.memo()) {
+                          <a class="release-marker" [style.left.%]="review.x(review.releaseMinute)" [href]="review.href('release', '2.7.4', 'delivery')">
+                            2.7.4 · {{ review.releaseTime }} UTC
+                          </a>
+                        }
+                      </div>
+                      <div class="time-axis" aria-hidden="true">
+                        @for (tick of review.chartTicks(); track tick[0]) {
+                          <span [style.left.%]="review.x(tick[1])">{{ tick[0] }}</span>
+                        }
+                      </div>
+                    </div>
+                  </div>
+                </figure>
+              } @else {
+                <p class="empty">Requests, errors and latency are unavailable for this environment.</p>
+              }
+            </div>
+          </section>
+          @if (review.replicas().length) {
+            <div class="summary-pair">
+              <a class="deck-panel summary-link" [href]="review.href('resources')">
+                <span>Runtime CPU</span><strong>{{ review.cpu() | number:'1.2-2' }} / {{ review.available() }} cores <span aria-hidden="true">→</span></strong>
+                <small>Example runtime collector · 13:50–13:55 UTC · refreshed 14:00 UTC</small>
+              </a>
+              <a class="deck-panel summary-link" [href]="review.href('recovery')">
+                <span>Recovery</span><strong>{{ review.memo() ? '8 min recovery point age' : 'No backup source' }} <span aria-hidden="true">→</span></strong>
+                <small>{{ review.memo() ? 'Example backup catalog · 14:00 UTC · Restore check failed' : 'No recovery evidence for this environment' }}</small>
+              </a>
+            </div>
+          }
+        }
+        @case ('resources') { <mockup-runtime-resources /> }
+        @case ('recovery') {
+          <section>
+            <div class="section-head"><div><h2>Recovery</h2><p class="muted">{{ review.memo() ? 'Example backup catalog and restore verifier · refreshed 14:00 UTC' : 'No backup or restore source connected' }}</p></div></div>
+            @if (review.memo()) {
+              <div class="summary-pair">
+                <section class="deck-panel">
+                  <app-status-indicator [compact]="true" tone="success" label="Backup completed" />
+                  <h3>Recovery point · 13:52 UTC</h3>
+                  <dl class="facts">
+                    <div><dt>Age at capture</dt><dd>8 min · within 15 min RPO (acceptable data loss)</dd></div>
+                    <div><dt>Backup record</dt><dd>mw-bkp-221 · completed 13:55 UTC</dd></div>
+                    <div><dt>Off-host copy</dt><dd>vault-eu-02 · object and checksum verified 13:56 UTC · copy-221-eu02</dd></div>
+                  </dl>
+                </section>
+                <section class="deck-panel">
+                  <app-status-indicator [compact]="true" tone="warning" label="Restore verification failed" />
+                  <h3>Isolated restore · 13:57 UTC</h3>
+                  <dl class="facts">
+                    <div><dt>Test</dt><dd>restore-221 · isolated namespace mw-restore-221</dd></div>
+                    <div><dt>Application read check</dt><dd>Wiki page readable. Attachment read failed because the restore identity lacked object access.</dd></div>
+                    <div><dt>Measured recovery time / RTO</dt><dd>Unavailable · 38 min measured on the last passing test (9 Dec) · 60 min target unverified for this point</dd></div>
+                  </dl>
+                </section>
+              </div>
+              <section class="deck-panel">
+                <h3>Backup coverage</h3>
+                <dl class="facts">
+                  @for (item of review.backupScope; track item.id) {
+                    <div><dt>{{ item.name }}</dt><dd>{{ item.detail }} · {{ item.size }} · {{ item.id }}</dd></div>
+                  }
+                </dl>
+                <p><a href="https://docs.aws.amazon.com/wellarchitected/2024-06-27/framework/rel_backing_up_data_periodic_recovery_testing_data.html">AWS restoration testing pattern <span aria-hidden="true">↗</span></a></p>
+              </section>
+            } @else {
+              <p class="deck-panel empty">Backup completion, off-host copy, recovery targets and restore verification are unavailable.</p>
+            }
+          </section>
+        }
+        @case ('incidents') { <mockup-incident-evidence /> }
+      }
+    }
+  </div>
+</div>

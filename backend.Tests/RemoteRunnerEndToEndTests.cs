@@ -21,32 +21,28 @@ using Microsoft.Extensions.Time.Testing;
 
 using Xunit;
 
-// The standalone runner's wire types, aliased so its re-declared WireModels
-// (RunLeaseAcquireRequest, LogIngestRequest, ArtifactIngestRequest, ...) never
-// collide with the backend's own same-named server records, which this test
-// project imports globally. The whole point of the test is that these two
-// independently-declared shapes are wire-compatible.
+// Exercise the real runner client against the monolith lease and ingestion routes.
 using Contract = AgentStudio.TaskServer.Contracts;
 using RClient = Runner::AgentRunner.TaskServerClient;
-using RAcquire = Runner::AgentRunner.RunLeaseAcquireRequest;
-using RHeartbeat = Runner::AgentRunner.RunLeaseHeartbeatRequest;
-using RRelease = Runner::AgentRunner.RunLeaseReleaseRequest;
-using RClaim = Runner::AgentRunner.RunnerClaimRequest;
-using RTelemetry = Runner::AgentRunner.HostTelemetrySample;
-using RClaimStatus = Runner::AgentRunner.RunnerClaimStatus;
+using RAcquire = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseAcquireRequest;
+using RHeartbeat = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseHeartbeatRequest;
+using RRelease = AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseReleaseRequest;
+using RClaim = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimRequest;
+using RTelemetry = AgentStudio.TaskServer.Contracts.RunnerWire.HostTelemetrySample;
+using RClaimStatus = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimStatus;
 using RGitCapability = Runner::AgentRunner.RunnerGitCapabilityRequest;
-using RLogIngest = Runner::AgentRunner.LogIngestRequest;
+using RLogIngest = AgentStudio.TaskServer.Contracts.RunnerWire.LogIngestRequest;
 using RResultPushOutbox = Runner::AgentRunner.MonolithResultPushOutbox;
-using RCliLine = Runner::AgentRunner.CliOutputLine;
-using RArtifactIngest = Runner::AgentRunner.ArtifactIngestRequest;
-using RArtifact = Runner::AgentRunner.RunnerArtifactUpload;
-using RArtifactIssue = Runner::AgentRunner.ArtifactTransferIssue;
-using RArtifactReport = Runner::AgentRunner.ArtifactTransferReportRequest;
-using RRemoteComplete = Runner::AgentRunner.RemoteRunCompletionRequest;
+using RCliLine = AgentStudio.TaskServer.Contracts.RunnerWire.CliOutputLine;
+using RArtifactIngest = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactIngestRequest;
+using RArtifact = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerArtifactUpload;
+using RArtifactIssue = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactTransferIssue;
+using RArtifactReport = AgentStudio.TaskServer.Contracts.RunnerWire.ArtifactTransferReportRequest;
+using RRemoteComplete = AgentStudio.TaskServer.Contracts.RunnerWire.RemoteRunCompletionRequest;
 using ROptions = Runner::AgentRunner.RunnerOptions;
 using RTaskRunner = Runner::AgentRunner.RemoteTaskRunner;
 using RDurableAgentProcess = Runner::AgentRunner.DurableAgentProcess;
-using RRemoteCompletionResponse = Runner::AgentRunner.RemoteRunCompletionResponse;
+using RRemoteCompletionResponse = AgentStudio.TaskServer.Contracts.RunnerWire.RemoteRunCompletionResponse;
 using RReviewDaemon = Runner::AgentRunner.RemoteReviewDaemon;
 using RReviewStateStore = Runner::AgentRunner.ReviewStateStore;
 using RReviewWorkspace = Runner::AgentRunner.RemoteReviewWorkspace;
@@ -62,9 +58,9 @@ namespace AgentStudio.Tests;
 ///
 /// <para>
 /// This closes the gap the code review flagged: the transport hinges on the
-/// RM-3/RM-4 endpoints and record shapes matching <c>runner/WireModels.cs</c>,
+/// RM-3/RM-4 endpoints and record shapes in <c>TaskServer.Contracts</c>,
 /// which unit tests on either side cannot prove alone. Here the runner's own
-/// HTTP client + its independently-declared wire records round-trip through the
+/// HTTP client sends the shared wire records through the
 /// server's serialization and endpoint logic, and the task physically re-enters
 /// the board in <c>5-human-review</c> with the runner's logs and evidence — the
 /// acceptance shape ("result + logs appear in the local board"), minus only the
@@ -561,7 +557,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             claim.Lease.AuthorityEpoch);
     }
 
-    private static async Task<Runner::AgentRunner.RunnerClaimResponse> ClaimWithSuccessfulPreflightAsync(
+    private static async Task<AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimResponse> ClaimWithSuccessfulPreflightAsync(
         RClient client,
         RClaim request)
     {

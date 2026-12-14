@@ -13,8 +13,8 @@
  *
  * Examples that PASS:
  *   src/app/components/tooltip/tooltip.directive.ts          (utility, no @Component)
- *   src/app/features/cli/components/cli-console/cli-console.ts
- *   src/app/features/cli/components/cli-console/cli-console.component.ts
+ *   src/app/features/cli/components/cli-usage/cli-usage.ts
+ *   src/app/features/cli/components/cli-usage/cli-usage.component.ts
  *
  * Example that FAILS:
  *   src/app/features/cli/components/multi/a.component.ts

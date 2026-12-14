@@ -160,7 +160,7 @@ review projects automatically. For deploy setup, **Execution Hosts > Add host
 The command validates HTTPS with the host system trust store, then writes a
 private `~/.config/agent-host/runner.token` and `installation.env` (mode 0600,
 directory mode 0700). Install a private CA in the host trust store before
-enrollment. Copy the four `RUNNER_*` entries from `installation.env` into that
+enrollment. Copy the `RUNNER_*` entries from `installation.env` into that
 service's `runner.env`, preserving the credential-file path. The enrolled
 `runner_<id>` is the execution identity; `RUNNER_NAME` keeps the existing board
 display name. Enrollment registers that id as a service client, so assign each
@@ -209,6 +209,68 @@ using the credential ID shown in the detail.
 For API clients, see the [networked monolith repository credential errors](github-app.md#networked-monolith-api-errors)
 for the distinction between a credential that fails runner authentication and
 a runner credential that needs a repository grant.
+
+### Host identity with mutual TLS (WI-7)
+
+Use an existing SM-9 enrolment and a current bearer for the first
+certificate. For a standalone Task Server, register the runner and verify
+its host project policy before switching it.
+
+1. Give the Studio or Task Server process a direct HTTPS endpoint. In
+   Kestrel configuration, set `Kestrel:Endpoints:HostIdentity:Url` to the
+   HTTPS address on the private runner network and configure that endpoint's
+   `Certificate:Path` and `Certificate:KeyPath` for its server certificate
+   and PEM private key. Preserve any other listeners by declaring those
+   endpoints in Kestrel as well. If a proxy sits on the path from the host,
+   configure TLS passthrough. The HTTP proxy and browser endpoint can
+   continue to use their existing bearer and session flows. Add the
+   listener's hostname to the server's `AllowedHosts` as needed.
+2. Set `HostCertificates__AuthorityFile` on that server process to an
+   absolute, canonical path outside its workspace or Task Server data
+   directory. Use a private service directory. On first issuance the
+   server creates its CA there with owner-only permissions and reuses it
+   after restart. Include this file in the service's protected key backup.
+   Configure the [WI-2 trust domain](../security/overview.md#workload-identity-issuer-wi-2)
+   for Studio. Task Server can use its installation ID without a public
+   address. Restart the server after changing the listener or issuer
+   settings.
+3. On the host service, set `RUNNER_SERVER_URL` to the direct HTTPS origin
+   and `RUNNER_HOST_CERTIFICATE_FILE` to a new absolute PEM path in its
+   private configuration directory, outside work and state directories.
+   Choose a location the service can write, such as a private subdirectory
+   of its service home. On Linux systems with generated role environment
+   files, put these settings in a systemd drop-in for that role.
+   Use one path per enrolled principal and server origin. Leave the bearer
+   file available for this first start. The runner validates the server
+   certificate with the system trust store or the configured
+   `RUNNER_TLS_CERTIFICATE_SHA256` pin. For a new Studio enrollment, set the
+   certificate path before running the enrollment command to include it in
+   `installation.env`.
+4. Start the host and verify a normal authenticated request, such as a
+   host registration or heartbeat. The server's runner/principal listing
+   reports `authenticationMode: certificate`. The host's PEM now contains
+   its certificate and private key. Remove the bootstrap bearer from the
+   host environment and filesystem once the certificate has been proven.
+   Restart the host to confirm it can load the PEM and resume without the
+   bearer. The host uses its certificate to renew from 12 hours. A
+   separate `RUNNER_POST_MERGE_STATE_URL`, if configured, must have the
+   same HTTPS origin in certificate mode.
+
+**Revocation and recovery.** Revoke a lost host with
+`DELETE /api/auth/runners/{id}` on Studio or
+`POST /api/v1/management/principals/{principalId}/revoke` on Task Server.
+The affected leaf and later renewal requests lose access immediately.
+Revoking the bearer credential chain that issued a Studio certificate also
+ends that certificate's access. For a missed renewal, stop the host, move
+the expired PEM aside and configure a current enrolled bearer, or
+re-enrol if the principal has been revoked. Restarting then bootstraps a
+fresh key and certificate. To roll back a healthy migration, remove the
+certificate-mode setting and restart with a current bearer. Replacing the
+server's CA file and restarting invalidates all certificates from the
+old authority, so plan to reissue each host's certificate.
+
+See the [request, response and refusal contract](../security/overview.md#host-identity-with-mutual-tls-wi-7)
+for API clients.
 
 ### Automatic credential renewal
 

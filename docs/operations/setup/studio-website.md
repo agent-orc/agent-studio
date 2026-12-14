@@ -32,7 +32,7 @@ own scoped Operations Server principal. See the
 In Settings > Access, the Owner verifies a second factor before revoking a user's sessions. Each verification permits one revocation action within five minutes. A user can revoke their own sessions from the Sessions control.
 Authenticator codes are accepted once per user. Sign-in, step-up, and offline break-glass verification require a code from a later 30-second step than the last accepted code, including enrollment confirmation. A reused sign-in code counts toward the login throttle.
 
-The API and frontend have no published ports. Caddy is the only public listener. `AllowedHosts` is the configured hostname. The frontend and edge containers have fixed addresses `172.30.83.3` and `172.30.83.2`. The API trusts forwarded addresses only from these two proxies, and the frontend trusts only the edge. The edge passes its resolved client address through `X-Forwarded-For`, so the installer-code rule, login throttling, and API logs see the visitor address. Do not connect untrusted containers to the Compose network. For a different subnet, change both proxy addresses in `Security__TrustedProxyAddresses` and the frontend Caddyfile. The Update Service is not part of this stack and Studio does not poll port 5039 on HTTPS unless explicitly configured.
+The API and frontend have no published ports. Caddy is the only public listener. `AllowedHosts` is the configured hostname. The frontend and edge containers have fixed addresses `172.30.83.3` and `172.30.83.2`. The API trusts forwarded addresses only from these two proxies, and the frontend trusts only the edge. The edge passes its resolved client address through `X-Forwarded-For`, so the installer-code rule, login throttling, and API logs see the visitor address. Do not connect untrusted containers to the Compose network. For a different subnet, change both proxy addresses in `Security__TrustedProxyAddresses` and the frontend Caddyfile. Entries are single addresses or CIDR ranges; the k3s package trusts the pod network range because the ingress controller has no fixed address ([k3s installation](k3s-install.md)). The Update Service is not part of this stack and Studio does not poll port 5039 on HTTPS unless explicitly configured.
 
 Every container runs as UID 10001 with a read-only root file system, drops all Linux capabilities, uses `no-new-privileges`, and has explicit writable mounts for state and scratch paths. The edge binds its ports through an unprivileged-port sysctl. Release images are selected by digest. The API retains its process and memory limits; `STUDIO_API_MEMORY_LIMIT` defaults to `20g`. Its local state is mounted at `/data/home/.local/share`.
 
@@ -50,6 +50,50 @@ sudo install -d -o 10001 -g 10001 -m 700 /srv/agent-studio/quality/data /srv/age
 ```
 
 Start with `docker compose --profile quality up -d`. The profile adds a container at `172.30.83.5` on the existing bridge and mounts `QUALITY_REPOSITORY_ROOT` read-only at the same path. Its data and registry live under `/srv/agent-studio/quality` and are optional sources in the scheduled encrypted installation backup. Check the archive content list after enabling the profile; recovery also needs the escrowed keys, Quality Studio image and repository checkouts. Only Caddy publishes a host port. The profile sets Quality Studio's federation issuer, audience, public key URL and Studio public URL from `STUDIO_DOMAIN`. The container sets Git `safe.directory` for repositories below that root so it can read checkouts owned by the runner UID. Without the profile, `docker compose up -d` starts the Studio services alone. The Owner saves the connection to generate Studio's Ed25519 signing key in the secret provider, then maps each project to a Quality Studio repository ID in the Deck Quality Studio panel. Repository registration remains an Owner action until automatic registration ships.
+
+### Release security posture in Quality Studio
+
+Configure the [repository rules and platform identity](github-app.md#protected-repository-publication-sm-10)
+and the [tag signing allowlist](../develop-main-promotion.md#release-git-authority).
+Set the GitHub repository variables `PLATFORM_APP_ID`, `AGENT_APP_ID`, and
+`STUDIO_PUBLIC_URL`. The latter is the canonical HTTPS page, which must return
+a successful page response with its production security headers. The check
+requires a trusted TLS connection with TLS 1.2 or newer and at least 21 days
+remaining on the leaf certificate. Configure `REPOSITORY_RULES_READ_TOKEN` as a secret when the ruleset details require it.
+
+Use a dedicated Quality Studio repository registration for the published
+product checkout. Enable its existing `sarif` sensor with configuration
+`{"reportPath": ".quality/security/security-posture.sarif"}`. Keep the checkout
+under the allowed repository root on the Quality Studio host. Give the
+publisher write access to this checkout and give Quality Studio read access to
+it. Quality Studio persists the analyzer result in its writable data root.
+
+Install a Linux Actions runner with label `studio-quality-publisher` on that
+host or a host sharing the dedicated checkout. Use a runner group restricted
+to the trusted release and nightly posture workflows on protected refs.
+The runner needs Python 3, Git, read access to the repository origin and write
+access to the dedicated checkout. Use a clean full clone with a regular
+`.git` directory and the product's public HTTPS origin. The publisher advances
+this clone to the exact reported commit.
+
+Set these GitHub repository variables:
+
+| Variable | Value |
+|---|---|
+| `QUALITY_STUDIO_POSTURE_CHECKOUT` | Absolute path to the dedicated clone on the Actions runner |
+| `QUALITY_STUDIO_POSTURE_URL` | HTTPS Quality Studio URL reachable by the runner |
+| `QUALITY_STUDIO_POSTURE_REPOSITORY_ID` | ID of the registration with the SARIF sensor enabled |
+| `QUALITY_STUDIO_POSTURE_CLIENT_ID` | ID of a service client scoped to this Quality Studio repository |
+
+Store that client's bearer credential as `QUALITY_STUDIO_POSTURE_TOKEN`. Use a
+client without registration rights. On release and nightly runs, the publisher
+writes the SARIF atomically and calls
+`POST /api/repos/{repositoryId}/sensors/sarif/scan` with that bearer credential
+and the matching `X-Client-Id`. It requires an available response with the
+expected commit, run and attempt in the SARIF producer provenance. The
+analyzer report contains the per-check status even on a failed scan.
+The Actions run also exposes the complete route inventory, posture JSON and
+SARIF in its `security-posture-<commit>` artifact.
 
 ## Cloudflare mode
 

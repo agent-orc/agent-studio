@@ -139,6 +139,9 @@ export class IntegrationStatusBadgeComponent {
   private readonly statusLabel = computed(() => {
     const value = this.integration();
     if (!value) return '';
+    if (value.failure?.code === 'runtime-catalog-waiting' || value.failure?.code === 'runtime-catalog-timeout') {
+      return value.failure.label;
+    }
     if (value.repositoryLabel) return value.repositoryLabel;
     if (value.repositories?.length) {
       return value.repositories.map((repository) => this.repositoryLine(repository)).join(' · ');
@@ -276,6 +279,8 @@ export class IntegrationStatusBadgeComponent {
           this.notifications.success(
             `Integration retried without a new review: merged into ${response.integrationBranch}.`,
           );
+        } else if (response.status === 'queued') {
+          this.notifications.success(response.reason);
         } else {
           this.notifications.error(
             `The integration retry failed again: ${response.reason}`,

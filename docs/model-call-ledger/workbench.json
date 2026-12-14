@@ -376,7 +376,7 @@
     },
     {
       "id": "MC-6",
-      "title": "Chat, personas, decisions and remaining CLI adapters",
+      "title": "Chat, team members, decisions and remaining CLI adapters",
       "dependsOn": [
         "MC-5"
       ],
@@ -384,11 +384,11 @@
         "deliveryMode": "bounded-slice",
         "slice": "MC-6",
         "criteria": [
-          "List each supported call site and its telemetry granularity. Fixture coverage exercises workspace and card chat, persona, decision, fallback and opaque CLI usage.",
+          "List each supported call site and its telemetry granularity. Fixture coverage exercises workspace and card chat, team member, decision, fallback and opaque CLI usage.",
           "Live or representative protocol probes verify response granularity per supported adapter with no prompt leakage."
         ]
       },
-      "promptMarkdown": "# Chat, personas, decisions and remaining CLI adapters\n\nRead AGENTS.md, docs/model-call-ledger/index.html and docs/system/domains/tokens.md and token-pricing.md. Apply the Dossier recommendations for delivery and cost unless a recorded owner decision selects another option. Record the option implemented in the card results.\n\n## Scope\nChat/orchestrator and provider invocation adapters.\n\nInventory the remaining invocation boundaries and instrument orchestrator and chat sessions, personas, live/shadow decision jobs, and remaining supported coding/research CLI adapters. Reuse the shared call envelope and outbox. Record genuine receipt granularity when the provider lacks individual usage. Wire sanitized prompt manifest IDs/revisions where produced. Keep pure decision-library steps out of the ledger.\n\n## Acceptance\n- List each supported call site and its telemetry granularity. Fixture coverage exercises workspace and card chat, persona, decision, fallback and opaque CLI usage.\n- Live or representative protocol probes verify response granularity per supported adapter with no prompt leakage."
+      "promptMarkdown": "# Chat, team members, decisions and remaining CLI adapters\n\nRead AGENTS.md, docs/model-call-ledger/index.html and docs/system/domains/tokens.md and token-pricing.md. Apply the Dossier recommendations for delivery and cost unless a recorded owner decision selects another option. Record the option implemented in the card results.\n\n## Scope\nChat/orchestrator and provider invocation adapters.\n\nInventory the remaining invocation boundaries and instrument orchestrator and chat sessions, team members, live/shadow decision jobs, and remaining supported coding/research CLI adapters. Reuse the shared call envelope and outbox. Record genuine receipt granularity when the provider lacks individual usage. Wire sanitized prompt manifest IDs/revisions where produced. Keep pure decision-library steps out of the ledger.\n\n## Acceptance\n- List each supported call site and its telemetry granularity. Fixture coverage exercises workspace and card chat, team member, decision, fallback and opaque CLI usage.\n- Live or representative protocol probes verify response granularity per supported adapter with no prompt leakage."
     },
     {
       "id": "MC-7",
@@ -405,7 +405,7 @@
           "Verify retention and 180-day query resource targets on the one-machine profile."
         ]
       },
-      "promptMarkdown": "# Reconciliation, retention and 30-day backfill\n\nRead AGENTS.md, docs/model-call-ledger/index.html and docs/system/domains/tokens.md and token-pricing.md. Apply the Dossier recommendations for retention and backfill unless a recorded owner decision selects another option. Record the option implemented in the card results.\n\n## Scope\nLedger projections and migration tooling.\n\nAdd restartable ingestion of bus, card/persona/one-shot/chat receipts, review settlements, selection evidence and retained sessions. Audit exact joins and coverage, partition ownership, residual accounting, price corrections and deduplication. Implement detail expiry, durable rollups and restore/erasure procedures. Compare to existing reports before any switch to budget or legacy readers.\n\n## Acceptance\n- Replay the 30-day window twice with unchanged totals, source watermarks, per-model price gaps and explicit unknowns.\n- Prove that expiry with replay does not resurrect details or double-count rollups and that late price revisions are auditable.\n- Verify retention and 180-day query resource targets on the one-machine profile."
+      "promptMarkdown": "# Reconciliation, retention and 30-day backfill\n\nRead AGENTS.md, docs/model-call-ledger/index.html and docs/system/domains/tokens.md and token-pricing.md. Apply the Dossier recommendations for retention and backfill unless a recorded owner decision selects another option. Record the option implemented in the card results.\n\n## Scope\nLedger projections and migration tooling.\n\nAdd restartable ingestion of bus, card/team-member/one-shot/chat receipts, review settlements, selection evidence and retained sessions. Audit exact joins and coverage, partition ownership, residual accounting, price corrections and deduplication. Implement detail expiry, durable rollups and restore/erasure procedures. Compare to existing reports before any switch to budget or legacy readers.\n\n## Acceptance\n- Replay the 30-day window twice with unchanged totals, source watermarks, per-model price gaps and explicit unknowns.\n- Prove that expiry with replay does not resurrect details or double-count rollups and that late price revisions are auditable.\n- Verify retention and 180-day query resource targets on the one-machine profile."
     },
     {
       "id": "MC-8",

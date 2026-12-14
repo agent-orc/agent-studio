@@ -14,8 +14,6 @@ export function buildIsolatedHtmlCsp(extraImgOrigin?: string): string {
     "form-action 'none'; base-uri 'none'";
 }
 
-export const ISOLATED_HTML_CSP = buildIsolatedHtmlCsp();
-
 export const ISOLATED_HTML_LINK_MESSAGE = 'agent-studio:isolated-html-link';
 export const ISOLATED_HTML_ANCHORS_READY_MESSAGE = 'agent-studio:isolated-html-anchors-ready';
 export const ISOLATED_HTML_ACTIVE_ANCHOR_MESSAGE = 'agent-studio:isolated-html-active-anchor';

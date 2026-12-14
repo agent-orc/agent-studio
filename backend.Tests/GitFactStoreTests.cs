@@ -288,7 +288,7 @@ public sealed class GitFactStoreTests : IDisposable
                 Failure = new TaskIntegrationFailure { Code = "c" } } },
             new Dictionary<string, TaskPublishSignal> { ["good"] = new() { TargetIds = ["t1"], Labels = ["L"] } },
             new Dictionary<string, TaskTestRunEvidence> { ["good"] = new() { RunId = "run", Sources = [new() { Kind = "k", Id = "i" }] } },
-            new Dictionary<string, AgentStudio.Review.ReviewProjectionView>
+            new Dictionary<string, AgentStudio.Shared.ReviewProjectionView>
             {
                 ["good"] = new() { Rounds = 2, LatestOutcome = "pass", RoundBudget = new(1, 3, null),
                     BlockingAspects = [new() { Aspect = "a", Reason = "r" }] },

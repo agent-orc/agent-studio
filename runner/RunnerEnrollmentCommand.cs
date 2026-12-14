@@ -142,6 +142,12 @@ internal static class RunnerEnrollmentCommand
             error.WriteLine("RUNNER_ENROLLMENT_CONFIG_DIR must be an absolute path.");
             return 2;
         }
+        var certificatePath = Environment.GetEnvironmentVariable("RUNNER_HOST_CERTIFICATE_FILE")?.Trim();
+        if (!string.IsNullOrEmpty(certificatePath) && !Path.IsPathFullyQualified(certificatePath))
+        {
+            error.WriteLine("RUNNER_HOST_CERTIFICATE_FILE must be an absolute path.");
+            return 2;
+        }
         var credentialPath = Path.Combine(directory, "runner.token");
         var environmentPath = Path.Combine(directory, "installation.env");
         if (File.Exists(credentialPath) || File.Exists(environmentPath))
@@ -159,6 +165,8 @@ internal static class RunnerEnrollmentCommand
             Directory.CreateDirectory(directory);
             if (!OperatingSystem.IsWindows())
                 File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            var certificateSetting = string.IsNullOrEmpty(certificatePath) ? ""
+                : $"RUNNER_HOST_CERTIFICATE_FILE={EscapeEnvironmentValue(certificatePath)}\n";
             var enrolled = await exchange(client ?? ownedClient!, uri, ct);
             if (string.IsNullOrWhiteSpace(enrolled.RunnerId)
                 || !enrolled.RunnerId.StartsWith("runner_", StringComparison.Ordinal)
@@ -174,7 +182,8 @@ internal static class RunnerEnrollmentCommand
                     $"RUNNER_SERVER_URL={uri.GetLeftPart(UriPartial.Path).TrimEnd('/')}\n"
                     + $"RUNNER_ID={enrolled.RunnerId}\n"
                     + $"RUNNER_NAME={displayName}\n"
-                    + $"RUNNER_AUTH_TOKEN_FILE={credentialPath}\n", ct);
+                    + $"RUNNER_AUTH_TOKEN_FILE={credentialPath}\n"
+                    + certificateSetting, ct);
             }
             catch
             {

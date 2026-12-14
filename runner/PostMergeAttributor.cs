@@ -45,7 +45,7 @@ public static partial class PostMergeAttributor
 
     public static bool SameTest(string reported, string test) => string.Equals(reported, test, StringComparison.Ordinal);
 
-    [GeneratedRegex(@"^(?<file>[A-Za-z0-9_./@-]+\.(?:spec|test)\.(?:ts|tsx|js|mjs|cjs))(?:\s+>|$)")]
+    [GeneratedRegex(@"^(?:\|[^|\r\n]+\|[ \t]+)?(?<file>[A-Za-z0-9_./@-]+\.(?:spec|test)\.(?:ts|tsx|js|mjs|cjs))(?:\s+>|$)")]
     private static partial Regex VitestTestFile();
     [GeneratedRegex(@"\bdotnet\s+test\s+(?<project>['""]?[^\s'""]+\.csproj['""]?)(?<rest>.*)$", RegexOptions.IgnoreCase)]
     private static partial Regex DotnetTestProject();

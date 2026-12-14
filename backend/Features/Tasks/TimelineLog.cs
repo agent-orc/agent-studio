@@ -1,7 +1,7 @@
 using Microsoft.Extensions.Caching.Memory;
 using System.Text;
 using System.Text.Json;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Tasks;
 
@@ -171,7 +171,53 @@ public sealed class TimelineLog : IDisposable
         => ReadRecent(jobFolderPath, BoundedFileRead.LedgerBytes);
 
     internal List<TimelineEvent> ReadRecent(string jobFolderPath, int maxBytes)
+        => ReadRecent(jobFolderPath, maxBytes, out _);
+
+    internal IEnumerable<TimelineEvent> ReadLaneHistory(string jobFolderPath) =>
+        ReadHistory(jobFolderPath, row => row.Kind is TimelineEventKinds.PromptCreated or TimelineEventKinds.LaneChanged);
+
+    internal IEnumerable<TimelineEvent> ReadHistory(string jobFolderPath, Func<TimelineEvent, bool> matches)
     {
+
+        try
+        {
+            var recent = ReadRecent(jobFolderPath, BoundedFileRead.LedgerBytes, out var truncated);
+            return truncated ? ReadFullHistory() : recent.Where(matches);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // A concurrent lane move can remove the indexed path while the report reads it.
+            return [];
+        }
+
+        IEnumerable<TimelineEvent> ReadFullHistory()
+        {
+            using var stream = OpenTimeline();
+            if (stream is null) yield break;
+            using var reader = new StreamReader(stream);
+            while (reader.ReadLine() is { } line)
+                if (ParseEvent(line) is { } row && matches(row))
+                    yield return row;
+        }
+
+        FileStream? OpenTimeline()
+        {
+            try
+            {
+                return new FileStream(TaskPaths.TimelineLog(jobFolderPath), FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // A concurrent lane move can remove the indexed path while the report reads it.
+                return null;
+            }
+        }
+    }
+
+    private List<TimelineEvent> ReadRecent(string jobFolderPath, int maxBytes, out bool truncated)
+    {
+        truncated = false;
         if (string.IsNullOrWhiteSpace(jobFolderPath)) return [];
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
         var path = TaskPaths.TimelineLog(jobFolderPath);
@@ -182,7 +228,8 @@ public sealed class TimelineLog : IDisposable
             return [];
         }
         var read = _logCache.Read(key, [new LogPart(path)], maxBytes, ParseEvent);
-        if (read.Truncated && maxBytes == BoundedFileRead.LedgerBytes)
+        truncated = read.Truncated;
+        if (truncated && maxBytes == BoundedFileRead.LedgerBytes)
             _logger.LogWarning(
                 "TimelineLog: {Path} exceeds {MaxBytes} bytes; reading the newest events only",
                 path, BoundedFileRead.LedgerBytes);

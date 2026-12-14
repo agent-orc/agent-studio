@@ -1,5 +1,3 @@
-using AgentStudio.Registry;
-
 namespace AgentStudio.Shared;
 
 /// <summary>
@@ -197,7 +195,7 @@ public record OperatorReissueInstructions
 }
 
 /// <summary>
-/// Result of a <see cref="AgentStudio.Tasks.TaskStateMachine.MoveJob"/>
+/// Result of a <c>TaskStateMachine.MoveJob</c>
 /// call. <paramref name="NewFolderPath"/> is populated only on
 /// <see cref="MoveJobStatus.Success"/> and carries the absolute path of the
 /// post-move job folder. Callers that want to write into the moved folder
@@ -208,9 +206,9 @@ public record OperatorReissueInstructions
 public record MoveJobOutcome(MoveJobStatus Status, string? Message = null, string? NewFolderPath = null)
 {
     /// <summary>The batch named by an <see cref="MoveJobStatus.ActiveBatchMember"/> refusal.</summary>
-    public AgentStudio.Pipeline.ActiveBatchMembership? ActiveBatch { get; init; }
+    public AgentStudio.Shared.ActiveBatchMembership? ActiveBatch { get; init; }
     /// <summary>The exact content evidence that refused completion, including concern provenance.</summary>
-    public AgentStudio.Tasks.CompletionContentFacts? ContentReview { get; init; }
+    public AgentStudio.Shared.CompletionContentFacts? ContentReview { get; init; }
     public string? UncoveredPublication { get; init; }
 }
 
@@ -322,6 +320,8 @@ public record BatchMoveItemResult
 
 public record CreateTaskRequest
 {
+    public string? TriggeredBy { get; init; }
+
     // One-version compatibility for clients that still send removed fields.
     [System.Text.Json.Serialization.JsonExtensionData]
     public Dictionary<string, System.Text.Json.JsonElement>? CompatibilityFields { get; init; }
@@ -537,8 +537,12 @@ public record SetJobTagsRequest
 /// Body for <c>POST /api/tasks/{id}/decision</c> (AGT-2795): the decider's
 /// chosen option and optional rationale.
 /// </summary>
+public sealed record DecisionCardSourceInput(string Kind, string Ref, string Revision, long? TokenCount = null);
+
 public record DecideCardRequest
 {
+    public IReadOnlyList<DecisionCardSourceInput>? ReadSources { get; init; }
+
     public string? OptionId { get; init; }
     public string? Rationale { get; init; }
 }
@@ -667,11 +671,6 @@ public record CommitWithheldCandidatesRequest
     public IReadOnlyList<string>? Paths { get; init; }
 }
 
-public record SetAutoCommitRequest
-{
-    public bool Enabled { get; init; }
-}
-
 /// <summary>
 /// Body for <c>PUT /api/projects/{name}/build-profile</c> (Slice P / ASS-1663).
 /// Declares or edits the project's build profile. A first declaration starts in
@@ -695,23 +694,6 @@ public record SetExecutionDefinitionOverrideRequest
 {
     public string Definition { get; init; } = "";
     public string Justification { get; init; } = "";
-}
-
-/// <summary>
-/// Body for <c>PUT /api/projects/{name}/max-parallelism</c> (ADR-0052). The
-/// value is clamped to <c>&gt;= 1</c> server-side; <c>1</c> means sequential.
-///
-/// <para>
-/// DEPRECATED for remote execution (AGT-2302 / AGT-2376): a remotely executed
-/// project takes its concurrency from the host ceiling. The setting still
-/// governs the local <c>ProjectRunner</c> (<c>ParallelSlotPolicy</c>), which is
-/// why the route exists at all. Remove after 2026-10-01, when the CAR rework of
-/// local execution replaces it.
-/// </para>
-/// </summary>
-public record SetMaxParallelismRequest
-{
-    public int MaxParallelism { get; init; } = 1;
 }
 
 /// <summary>Body for the server-owned remote runner assignment.</summary>
@@ -752,41 +734,6 @@ public record SetIntegrationStrategyRequest
     public string Strategy { get; init; } = IntegrationStrategies.DirectMerge;
 }
 
-public record SetAutoPushStrategyRequest
-{
-    public string Strategy { get; init; } = AutoPushStrategies.AlwaysImmediate;
-}
-
-/// <summary>
-/// Body for <c>PUT /api/projects/{name}/cli-mode</c>. Sets the per-project
-/// permission mode for one CLI. A null / empty <see cref="Mode"/> clears the
-/// override so the CLI reverts to the platform default (YOLO) / global config.
-/// </summary>
-public record SetCliModeRequest
-{
-    public string CliType { get; init; } = "";
-    public string? Mode { get; init; }
-}
-
-/// <summary>
-/// Body for <c>PUT /api/projects/{name}/cli-context-mode</c>. Sets the
-/// per-project context mode for one CLI (T1b / ASS-1742). A null / empty
-/// <see cref="Mode"/> clears the override so the CLI reverts to the platform
-/// default (CLEAN).
-/// </summary>
-public record SetCliContextModeRequest
-{
-    public string CliType { get; init; } = "";
-    public string? Mode { get; init; }
-}
-
-public record SetOrchestratorModelRequest
-{
-    public string? Model { get; init; }
-    public string? ThinkingLevel { get; init; }
-    public string? Prompt { get; init; }
-}
-
 /// <summary>
 /// Body for <c>PUT /api/projects/{name}/autonomy</c>. The integer level is
 /// clamped to <c>0..4</c> server-side. See ADR-0026.
@@ -805,17 +752,6 @@ public record SetDispatchOverlapWindowRequest
 {
     public string? Window { get; init; }
     public int? StarvationMinutes { get; init; }
-}
-
-/// <summary>
-/// Body for <c>PUT /api/projects/{name}/lane-sort-strategy</c> (F35). When
-/// <see cref="Strategy"/> is null or empty, the explicit override is cleared
-/// and the lane reverts to its default.
-/// </summary>
-public record SetLaneSortStrategyRequest
-{
-    public string Lane { get; init; } = "";
-    public string? Strategy { get; init; }
 }
 
 /// <summary>
@@ -907,6 +843,12 @@ public record SetJobRouteRequest
 public sealed record AppendPromptSectionRequest(string? Section);
 
 public sealed record SetJobSummaryRequest(string? Summary);
+/// <summary>
+/// Body for <c>PUT /api/tasks/{id}/exclusive</c> (AGT-5029): <c>true</c> with a
+/// one-line reason marks the card to run alone in its project, <c>false</c>
+/// clears the mark.
+/// </summary>
+public sealed record SetExclusiveMarkRequest(bool? Exclusive, string? Reason);
 /// <summary>AGT-4782: why an operator takes a card out of dispatch; one line.</summary>
 public sealed record OperatorParkRequest(string? Reason);
 

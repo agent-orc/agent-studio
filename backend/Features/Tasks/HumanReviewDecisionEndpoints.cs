@@ -55,7 +55,7 @@ public static class HumanReviewDecisionEndpoints
             new MoveJobRequest { TargetState = TaskStates.Completed, Reason = string.IsNullOrEmpty(note) ? null : note },
             context, services.GetRequiredService<TaskTransitionService>(), scanner,
             services.GetRequiredService<RunLeaseService>(), services.GetRequiredService<AttemptAuthorityService>(),
-            timeline, services.GetRequiredService<AgentStudio.Pipeline.BatchIsolationGuard>(), ct,
+            timeline, services.GetRequiredService<AgentStudio.Gates.BatchIsolationGuard>(), ct,
             expectedState: TaskStates.HumanReview, beforeMove: beforeMove, operationId: operationId);
         if (moved is not IStatusCodeHttpResult { StatusCode: StatusCodes.Status200OK }) return moved;
 
@@ -70,7 +70,8 @@ public static class HumanReviewDecisionEndpoints
 
     internal static async Task<IResult> SendBackAsync(string jobId, string? watchPath, string? note,
         HttpContext context, CancellationToken ct, Func<TaskInfo, Task<IResult?>>? beforeContinue = null,
-        string? operationId = null, Func<TaskInfo, HumanReviewDecisionResponse, Task>? afterContinue = null)
+        string? operationId = null, Func<TaskInfo, HumanReviewDecisionResponse, Task>? afterContinue = null,
+        Func<string?>? triggeringDecision = null)
     {
         note = note?.Trim();
         if (string.IsNullOrEmpty(note))
@@ -89,8 +90,8 @@ public static class HumanReviewDecisionEndpoints
             if (card is null) return Results.NotFound();
             if (beforeContinue is not null && await beforeContinue(card) is { } refusal) return refusal;
             if (card.State != TaskStates.HumanReview) return NotInHumanReview(card.State);
-            if (services.GetRequiredService<AgentStudio.Pipeline.BatchIsolationGuard>().Find(card) is { } isolating)
-                return Results.Json(AgentStudio.Pipeline.BatchIsolationGuardPolicy.Body(isolating),
+            if (services.GetRequiredService<AgentStudio.Gates.BatchIsolationGuard>().Find(card) is { } isolating)
+                return Results.Json(AgentStudio.Gates.BatchIsolationGuardPolicy.Body(isolating),
                     statusCode: StatusCodes.Status409Conflict);
             var openDecisions = orchestration.OpenLaneDecisionIds(card.ProjectName, card.Id);
             ContinueJobResponse queued;
@@ -99,7 +100,7 @@ public static class HumanReviewDecisionEndpoints
                 queued = await services.GetRequiredService<TaskRunnerService>().ContinueJobAsync(jobId,
                     FollowUpPrompt(reviewer.Name, note), watchPath, mode: ContinueModes.Continue,
                     author: reviewer.TimelineActor, ct: ct, reason: SendBackReason, triggeredBy: reviewer.Id,
-                    operationId: operationId);
+                    operationId: operationId, decisionId: triggeringDecision?.Invoke());
             }
             catch (TaskOperationException ex)
             {

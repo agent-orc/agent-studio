@@ -392,4 +392,25 @@ public sealed class VisualReviewScreenshotTests
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
+
+    [Fact]
+    public void Visual_prompt_prefers_the_studio_design_rules_file()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"visual-rules-{Guid.NewGuid():N}");
+        try
+        {
+            var design = Path.Combine(root, "docs/quality/design");
+            Directory.CreateDirectory(design);
+            File.WriteAllText(Path.Combine(design, "studio-design-rules.md"), "### DR-13: Full-bleed views use the viewport");
+            File.WriteAllText(Path.Combine(design, "style-guide-hard-rules.md"), "Moved to studio-design-rules.md.");
+
+            var prompt = VisualReviewScreenshotBundle.PromptSection(
+                "- bars/after.png: /review/visual-evidence/image-01.png", root);
+
+            Assert.Contains("(docs/quality/design/studio-design-rules.md)", prompt);
+            Assert.Contains("DR-13: Full-bleed views", prompt);
+            Assert.DoesNotContain("Moved to studio-design-rules.md.", prompt);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
 }

@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { request } from '@playwright/test';
 
+/** @public Loaded by Playwright through the globalSetup path. */
 export default async function globalSetup(): Promise<void> {
   const root = resolve(__dirname, '..', '..');
   const sha = execFileSync('bash', ['scripts/e2e-source-fingerprint.sh'], { cwd: root, encoding: 'utf8' }).trim();
@@ -19,7 +20,7 @@ export default async function globalSetup(): Promise<void> {
   }
   const response = await fetch(`${process.env.PW_BACKEND_URL}/healthz`);
   if (!response.ok) throw new Error(`Prebuilt backend health returned ${response.status}`);
-  if (['networked-monolith', 'operator-cli', 'networked-checkout', 'networked-https-demo'].includes(process.env.PW_E2E_PROFILE ?? '')) {
+  if (['networked-monolith', 'operator-cli', 'networked-checkout', 'networked-https-demo', 'team-editor'].includes(process.env.PW_E2E_PROFILE ?? '')) {
     // networked-https and networked-https-demo sit behind the self-signed HTTPS test proxy.
     const authRequest = await request.newContext({ ignoreHTTPSErrors: true });
     const auth = await authRequest.get(`${process.env.PW_BASE_URL}/api/auth/status`);

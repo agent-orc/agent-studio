@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
-using GateFailureClasses = AgentStudio.Pipeline.GateFailureClasses;
+using GateFailureClasses = AgentStudio.Gates.GateFailureClasses;
 using AgentStudio.Pipeline;
 using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
@@ -108,7 +108,7 @@ public sealed class SteeringFrontendPilotTests : IDisposable
         Assert.Contains("Angular kept waiting", stopped.StandardOutput);
         Assert.False(File.Exists(Path.Combine(_root, "proposed", "descendant-survived")));
 
-        // Like an ordinary Angular compiler error, the exit names no failing item; the marker tells them apart.
+        // A stopped esbuild service names no compiler diagnostic.
         var triage = Triage("proposed", result);
         Assert.Equal(GateFailureClasses.Undecidable, triage.Class);
         Assert.Empty(triage.FailingItems);
@@ -150,7 +150,10 @@ public sealed class SteeringFrontendPilotTests : IDisposable
                 Assert.Equal(1, process.ExitCode);
                 Assert.Equal(GateStageOutcome.Failed, process.Stage?.Outcome);
                 Assert.Contains("TS2322: Type 'string' is not assignable", process.StandardError);
-                Assert.Equal(GateFailureClasses.Undecidable, Triage(scenario, result).Class);
+                var triage = Triage(scenario, result);
+                Assert.Equal(GateFailureClasses.Product, triage.Class);
+                Assert.Equal(["TS2322: Type 'string' is not assignable to type 'number'. [plugin angular-compiler]"],
+                    triage.FailingItems);
                 break;
             case "success":
                 Assert.Equal(BuildTestGateVerdict.Ok, result.Verdict);

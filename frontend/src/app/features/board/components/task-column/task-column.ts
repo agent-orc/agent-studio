@@ -83,6 +83,7 @@ export class TaskColumnComponent implements OnInit, OnChanges, OnDestroy {
   readonly state = input.required<string>();
   readonly jobs = input.required<TaskInfo[]>();
   readonly allBoardJobs = input<readonly TaskInfo[]>([]);
+  readonly hasDecisionBacklog = computed(() => this.jobs().some(task => (task.transitiveWaiters?.count ?? 0) > 0));
   readonly reorderDisabled = input<boolean>(false);
   readonly mutationsBlocked = input<boolean>(false);
   /** Resolved lane sort strategy; `mixed` means visible projects disagree. */

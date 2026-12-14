@@ -133,22 +133,6 @@ export interface FullBackupSummary {
   warnings: string[];
 }
 
-export interface ListFullBackupsResponse {
-  backups: FullBackupSummary[];
-}
-
-export interface VerifyFullBackupResult {
-  backupId: string;
-  verified: boolean;
-  summary: FullBackupSummary;
-}
-
-export interface RestoreFullBackupResult {
-  backupId: string;
-  restored: boolean;
-  message: string;
-}
-
 export const MIB = 1024 * 1024;
 
 export const PLATFORM_RETENTION_RULES: readonly RetentionRule[] = [

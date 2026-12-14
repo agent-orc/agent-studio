@@ -260,7 +260,7 @@ public sealed partial class AttemptAuthorityServiceTests
     public async Task Subject_migration_and_sixty_renewals_stay_within_disk_and_board_budgets()
     {
         // Atomic writes remain; this test measures snapshot/journal shape, not power-loss durability.
-        AgentStudio.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
+        AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
         var now = new DateTime(2026, 10, 15, 10, 0, 0, DateTimeKind.Utc);
         var path = Path.Combine(_root, AttemptAuthorityService.RelativePath);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

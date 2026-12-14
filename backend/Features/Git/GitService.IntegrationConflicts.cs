@@ -93,7 +93,7 @@ public partial class GitService
                     try { if (File.Exists(file)) File.Delete(file); }
                     catch (IOException ex)
                     {
-                        AgentStudio.Diagnostics.SilentCatch.Note(ex, "Union-resolution stage file could not be removed.");
+                        AgentStudio.Shared.SilentCatch.Note(ex, "Union-resolution stage file could not be removed.");
                     }
             }
         }

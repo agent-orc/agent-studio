@@ -13,8 +13,9 @@ namespace AgentStudio.Tests;
 ///   (Services/, Models/, Endpoints/, ...) must never reappear under
 ///   <c>backend/Features/</c> at any depth.</item>
 ///   <item>Namespace follows folder: every file under <c>Features/&lt;X&gt;/**</c>
-///   declares <c>AgentStudio.&lt;X&gt;</c>; <c>Host/**</c> = AgentStudio.Host;
-///   <c>Shared/**</c> = AgentStudio.Shared.</item>
+///   declares <c>AgentStudio.&lt;X&gt;</c> or a namespace matching a subdomain
+///   folder. Host and Shared use their root namespaces, and Infrastructure
+///   uses a namespace per area.</item>
 ///   <item>The legacy <c>OrchestratorApi</c> namespace is fully retired from
 ///   source (the ASSEMBLY name stays <c>OrchestratorApi</c> on purpose —
 ///   start/stop/watchdog scripts match the process name).</item>
@@ -62,15 +63,23 @@ public class FeatureFolderBoundaryTests
         {
             var rel = Path.GetRelativePath(backend, f).Replace('\\', '/');
             string? expected = null;
-            if (rel.StartsWith("Features/")) expected = "AgentStudio." + rel.Split('/')[1];
+            var isFeature = rel.StartsWith("Features/", StringComparison.Ordinal);
+            if (isFeature) expected = "AgentStudio." + rel.Split('/')[1];
+            else if (rel.StartsWith("Infrastructure/")) expected = "AgentStudio.Infrastructure." + rel.Split('/')[1];
             else if (rel.StartsWith("Host/")) expected = "AgentStudio.Host";
             else if (rel.StartsWith("Shared/")) expected = "AgentStudio.Shared";
             if (expected == null) continue;
 
             var m = nsDecl.Match(File.ReadAllText(f));
             if (!m.Success) continue; // top-level statements (Program.cs)
-            if (m.Groups[1].Value != expected)
-                violations.Add($"{rel}: namespace {m.Groups[1].Value} (expected {expected})");
+            var actual = m.Groups[1].Value;
+            if (actual == expected) continue;
+            if (isFeature && actual.StartsWith(expected + ".", StringComparison.Ordinal))
+            {
+                var folderNamespace = "AgentStudio." + string.Join('.', rel.Split('/')[1..^1]) + ".";
+                if (folderNamespace.StartsWith(actual + ".", StringComparison.Ordinal)) continue;
+            }
+            violations.Add($"{rel}: namespace {actual} (expected {expected})");
         }
 
         Assert.True(violations.Count == 0,

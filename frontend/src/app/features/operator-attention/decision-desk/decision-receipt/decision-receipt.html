@@ -32,6 +32,9 @@
     <p>Uncovered publication <code>{{ sha }}</code>. Check the review card for current readiness.</p>
   }
   <div class="receipt-links">
+    @if (receipt().decisionId; as decisionId) {
+      <a [href]="'#/decisions/' + decisionId">Decision trail · {{ decisionId }}</a>
+    }
     <a [href]="reopenUrl()" target="_blank" rel="noopener">Reopen receipt</a>
     <a [href]="apiUrl()" target="_blank" rel="noopener">Receipt data</a>
     @if (receipt().gap; as gap) {

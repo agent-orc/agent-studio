@@ -16,7 +16,7 @@ import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components
 import { TaskService } from '../../../../services/task.service';
 import { clearVisibleInterval, setVisibleInterval, type VisibleIntervalHandle } from '../../../../utils/visible-interval';
 import { CliCatalogStore } from '../../../cli/catalog';
-import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import type { OrchestratorContextSession } from '../../models/orchestrator.model';
 import {
   buildChatSessionGroups,

@@ -367,23 +367,12 @@
     // a 390 px card, so it overlapped the title. Long chips truncate instead.
     .task-card__subtask-chip {
       display: block;
-      box-sizing: border-box;
       width: fit-content;
       max-width: 100%;
-      min-height: var(--studio-card-pill-height);
-      margin: var(--studio-spacing-0) var(--studio-spacing-0) var(--studio-spacing-1);
-      padding: var(--studio-spacing-0) var(--studio-card-pill-padding-x);
-      overflow: hidden;
-      border-radius: var(--studio-card-pill-radius);
+      margin-block-end: var(--studio-spacing-1);
       font-size: var(--studio-card-meta-size);
       font-weight: 600;
       line-height: calc(var(--studio-card-pill-height) - 2px);
-      color: var(--studio-fg-muted);
-      background: transparent;
-      border: 1px dashed var(--studio-border);
-      text-overflow: ellipsis;
-      user-select: none;
-      white-space: nowrap;
     }
     .task-card__badges {
       display: flex;
@@ -1482,4 +1471,10 @@
   color: var(--studio-fg-strong);
   font-size: var(--studio-font-size-sm);
   line-height: 1.4;
+}
+
+.task-card[data-document-highlight='dimmed']:not(:hover, :focus-within) { opacity: 0.45; }
+.task-card[data-document-highlight='match'] {
+  outline: 1px solid var(--studio-accent);
+  outline-offset: -1px;
 }

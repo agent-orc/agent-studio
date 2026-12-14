@@ -342,7 +342,7 @@ public sealed class IntegrationPreparationFixtureTests : IDisposable
             "schemaVersion: 1\ncommands:\n  prepare: bash .agent-studio/build.sh\n");
         File.WriteAllText(Path.Combine(configDir, "build.sh"), "touch build-started\n");
         Assert.Null(await Runner::AgentRunner.RemoteTaskRunner.RunProjectPreparationAsync(
-            workspace, preparation, false, _root, null, _ => { }, default));
+            workspace, false, _root, null, _ => { }, default));
         Assert.False(File.Exists(Path.Combine(workspace.RepoPath, "build-started")));
         Directory.Delete(configDir, recursive: true);
 

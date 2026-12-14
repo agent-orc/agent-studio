@@ -1,4 +1,4 @@
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Pipeline;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;

@@ -38,6 +38,92 @@ public sealed class RunnerClaimLoadGateTests
     }
 
     [Theory]
+    [InlineData(5, 7)]
+    [InlineData(12, 0)]
+    public async Task Coding_heartbeat_reports_an_exhausted_envelope_while_a_clamped_host_keeps_capacity(
+        int reviewSlots, int expectedFree)
+    {
+        using var root = new AdmissionDirectory();
+        var options = root.Options("coding", hostMaxParallelism: 10, hostCodingSlots: 10, hostReviewSlots: reviewSlots);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 9, 14, 0, 0, TimeSpan.Zero));
+        var start = clock.GetUtcNow().UtcDateTime;
+        var heartbeats = new List<JsonElement>();
+        var reports = new List<HostReportRequest>();
+        using var handler = new AdmissionTransport(async (request, ct) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/capabilities", StringComparison.Ordinal))
+            {
+                var payload = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+                heartbeats.Add(payload.GetProperty("telemetry"));
+            }
+            if (path.EndsWith("/reports", StringComparison.Ordinal))
+            {
+                var report = (await request.Content!.ReadFromJsonAsync<HostReportRequest>(ct))!;
+                reports.Add(report);
+                if (expectedFree > 0 || reports.Count == 5)
+                    stop.Cancel();
+                else if (reports.Count <= 2)
+                    clock.Advance(reports.Count == 1 ? TimeSpan.FromSeconds(299) : TimeSpan.FromSeconds(1));
+                return Json(new HostReportResponse("accepted", report.Sequence,
+                    new HostContractRangeDto(HostOrchestratorContract.Current, HostOrchestratorContract.Current),
+                    1, "active", [], []));
+            }
+            return DefaultResponse(request, options);
+        });
+        using var http = new HttpClient(handler) { BaseAddress = new Uri(options.ServerUrl) };
+        using var client = new TaskServerClient(http, options.RunnerId, options: options,
+            usesDurableTaskServer: true, runnerInstanceId: "instance-admission", supportsHostOrchestrator: true);
+        var logs = new List<(DateTime At, string Line)>();
+        var daemon = new RemoteRunnerDaemon(options, client, line =>
+        {
+            if (line.StartsWith("coding slot admission ", StringComparison.Ordinal))
+                logs.Add((clock.GetUtcNow().UtcDateTime, line));
+        }, telemetryProbe: (active, _) => Sample(clock.GetUtcNow().UtcDateTime, 0, active) with
+        {
+            CpuCores = expectedFree == 0 && reports.Count >= 3 ? 13 : 12,
+        })
+        {
+            AdmissionClock = clock,
+            AdmissionRoleQuotaProbe = () => 12,
+            AdmissionDiskProbe = () => Disk(false),
+            AdmissionEnvelopeProbe = () => WorkerResourceEnvelope.Compute(expectedFree == 0 ? 13 : 12, 10, reviewSlots),
+        };
+
+        await daemon.RunAsync(stop.Token);
+
+        var heartbeat = heartbeats[0];
+        Assert.Equal("open", heartbeat.GetProperty("claimLoadGate").GetProperty("state").GetString());
+        if (expectedFree == 0)
+        {
+            var hold = heartbeat.GetProperty("claimHold");
+            Assert.Equal("envelope-budget-exhausted", hold.GetProperty("code").GetString());
+            Assert.Contains("12 declared review slots", hold.GetProperty("reason").GetString());
+            Assert.Equal(start, hold.GetProperty("since").GetDateTime());
+            Assert.Equal([0, 0, 0, 1, 1], reports.Select(report => report.Capacity.Free));
+            Assert.Equal(2, heartbeats.Count);
+            Assert.False(HasClaimHold(heartbeats[1]));
+            Assert.Equal([start, start.AddMinutes(5)],
+                logs.Where(entry => entry.Line.StartsWith("coding slot admission closed", StringComparison.Ordinal))
+                    .Select(entry => entry.At));
+        }
+        else
+        {
+            Assert.Equal(expectedFree, Assert.Single(reports).Capacity.Free);
+            Assert.False(HasClaimHold(Assert.Single(heartbeats)));
+            Assert.Contains("envelope budget clamped", Assert.Single(logs).Line);
+            if (Environment.GetEnvironmentVariable("JOB_RESULTS_DIR") is { Length: > 0 } results)
+                File.WriteAllText(Path.Combine(results, "coding-admission-heartbeat.json"), JsonSerializer.Serialize(
+                    new { telemetry = heartbeat, hostReportCapacity = reports[0].Capacity, admission = logs[0].Line },
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
+        }
+
+        static bool HasClaimHold(JsonElement heartbeat)
+            => heartbeat.TryGetProperty("claimHold", out var hold) && hold.ValueKind != JsonValueKind.Null;
+    }
+
+    [Theory]
     [InlineData("load")]
     [InlineData("quota")]
     [InlineData("disk")]
@@ -239,7 +325,8 @@ public sealed class RunnerClaimLoadGateTests
     {
         private readonly string _root = Path.Combine(Path.GetTempPath(), $"host-admission-{Guid.NewGuid():N}");
 
-        public RunnerOptions Options(string role) => new()
+        public RunnerOptions Options(string role, int hostMaxParallelism = 4, int hostCodingSlots = 1,
+            int hostReviewSlots = 1) => new()
         {
             ServerUrl = "http://task-server",
             RunnerId = "admission-runner",
@@ -253,9 +340,9 @@ public sealed class RunnerClaimLoadGateTests
             ClaudeCliBin = Path.Combine(_root, "unused-claude"),
             CodexCliBin = Path.Combine(_root, "unused-codex"),
             BaseBranch = "main",
-            HostMaxParallelism = 4,
-            HostCodingSlots = 1,
-            HostReviewSlots = 1,
+            HostMaxParallelism = hostMaxParallelism,
+            HostCodingSlots = hostCodingSlots,
+            HostReviewSlots = hostReviewSlots,
             PostMergeEnabled = false,
             PollSeconds = 1,
             HeartbeatSeconds = 5,

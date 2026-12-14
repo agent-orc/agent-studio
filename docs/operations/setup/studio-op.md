@@ -178,6 +178,19 @@ routing, green acceptance and archives run at once.
    a relative `tokenFile` resolves beside that config file. Without a `url`,
    `studio-op` uses the local stable backend on IPv4 loopback, port 5031.
 
+   **Installation profiles** (AGT-5031): a config with a `profile` key (for
+   example `agt-dev` or `agt-prod`, lowercase letters, digits and hyphens) is
+   one explicit installation profile. It must name its own `url` (HTTPS; a
+   loopback address is allowed for tests), `clientId` (not `local-default`) and
+   `tokenFile` or `credential`; otherwise it is refused with `config-invalid`.
+   It refuses `STUDIO_OP_TOKEN`, `AGENT_STUDIO_API_TOKEN`, `STUDIO_OP_URL` and
+   `--token-file` with `profile-ambient-override` (exit 3) before any request,
+   so nothing in the environment can send another installation's token or
+   reach another origin. `auth status` prints `Profile:` with the profile name,
+   client id and config file, and `--json` returns them under `profile`
+   (`name` is `null` without a profile). The AGT-DEV and AGT-PROD setup is in
+   [Separate AGT-DEV and AGT-PROD identities](dev-prod-identities.md#3-two-studio-op-profiles-owner).
+
    The config `url` is the origin a credential belongs to. A token file or
    token variable is sent only to that origin, and an `operator-session` only
    to the origin `studio-op login` recorded for it. `--url` and
@@ -226,13 +239,12 @@ Add `--wait` to any command to keep it waiting: after your approval,
 `studio-op` repeats the exact request with the approval and prints its
 result; a rejection exits 4, a lapse after 15 minutes exits 12. Without
 `--wait`, repeat the same command once you approved it; commands with an
-`--approval` option (`routing apply`, `post-merge lift-stop`) redeem the id
-directly. Every refusal that names a level also names the switch that
-changes it: **Settings > Access > Confirmation levels**. There you flip any
-operation's level and save all changes with one second factor; a token can
-never change one. Waiting requests are listed in **Settings > Access >
-Waiting requests**, where you confirm or deny several at once with one
-second factor.
+`--approval` option (`routing apply`, `post-merge lift-stop`, role changes)
+redeem the id directly. Refusals that name a level point to **Settings >
+Access > Confirmation levels**, where the Owner can save changes to
+configurable levels with one second factor. Find pending approvals in
+**Settings > Access > Waiting requests** and confirm or deny several at once
+with one second factor.
 
 ### Refusals
 
@@ -255,7 +267,9 @@ In `auth status --json`, `credential.ownerOnly` reports the file permissions
 and `credential.ownedByUser` reports ownership, including on an ownership or
 permissions refusal. On Windows, `credential.mode` is null and both checks
 use the ACL. If the ACL cannot be read, the check results are null and
-selecting that credential file fails with `token-file-permissions`.
+selecting that credential file fails with `token-file-permissions`. If the
+Windows ACL check reports an error, the message includes its first line and
+the `icacls` command for inspecting the ACL.
 
 A prompt, title or log text that contains a token-shaped value is refused with
 `token-in-content` (exit 2). Every line `studio-op` writes, including Studio
@@ -291,8 +305,8 @@ named cards at the head of Ready.
 
 | Command | Behavior |
 |---|---|
-| `snap` | Counts every lane (Archive uses the paged endpoint's total), Progress with CLI, escalations with date and first reason line, Human Review with an `accept` verdict, gate slots and pending work per project, open batches. |
-| `card KEY... [--project NAME]` | Lane, CLI, model, reasoning level, parked reason (an operator park from `studio-op park`, else a decision-lane park), review verdict and integration state. |
+| `snap [--timing]` | Counts every lane (Archive uses the paged endpoint's total), Progress with CLI, escalations with date and first reason line, Human Review with an `accept` verdict, gate slots and pending work per project, open batches. `--timing` writes one line per HTTP request to stderr as it finishes, with the method, API path and elapsed milliseconds. Timing is off by default and stdout keeps the same format, including with `--json`. |
+| `card KEY... [--project NAME]` | Lane, CLI, model, reasoning level, parked reason (an operator park from `studio-op park`, else a decision-lane park), review verdict and integration state. A card marked to run alone ends its line with `exclusive=<reason> (by <actor> at <time>)`; `--json` carries the mark as `exclusive` or `null`. |
 | `ready [--project NAME]` | Ready in the order the remote claim scan offers it, from [`GET /api/tasks/ready-queue`](../operator-api.md#ready-queue-order). Each line reads `POSITION KEY PROJECT MODEL LEVEL`. Within a project this is the dispatch order. Across projects the cards interleave by rank, so each project's head comes before any second card. This order is not the board list, which shows one project after the other. The claim skips cards that the asking runner cannot take, such as cards with an open dependency, and those cards keep their place. |
 | `deps [LANE...]` | Edges of open cards and each predecessor's current lane, including archived predecessors; missing targets say `not-found`. |
 | `continue KEY FILE [LEVEL] [CLI] [MODEL]` | Read the file and submit a round. Also accepts the existing `--prompt-file`, `--thinking`, `--cli` and `--model` options. Reports the actual server status: queued to Ready, started, or saved. |
@@ -445,11 +459,31 @@ If the card exists and its review evidence is red or missing, `accept` prints
 the reason to stderr and exits 7. A missing card returns exit 5.
 
 - **Read the card before using `top`.** Use `studio-op card <key>` and limit
-  `studio-op top` to cards still in `2-ready`. It moves cards from other
-  lanes to Ready and can interrupt a live run or review. After a re-offer or
-  dependency change, allow a claim poll before reordering (measured
-  08.12.2026: about three minutes). Measured 07.12.2026, one bulk call
+  routine reordering to cards still in `2-ready`. Use the default `top`
+  checks because `--force` can move a card out of a live run or review.
+  After a re-offer or dependency change, allow a claim poll before reordering
+  (about three minutes in the 08.12.2026 measurement). On 07.12.2026, one bulk call
   moved 15 cards and interrupted a run and a review.
+
+### Recognise a held publication
+
+Run `studio-op card <card-key>`. A runtime compatibility hold appears in
+`parked=` (or `parkedReason` with `--json`) as a status and its detail. The board
+shows a Parked badge, and card detail shows **Publication held for runtime
+compatibility**. Look for `runtime-compatibility-unavailable`,
+`runtime-compatibility-incompatible` or `runtime-compatibility-changed`.
+
+For unavailable or changed evidence, check the deployed reader records with
+`studio-op get /api/operator/runtime-compatibility/readers`. If Studio reports
+that it needs an absolute artifact directory, follow the
+[runtime catalog runbook](networked-deploy.md#runtime-compatibility-catalog).
+Reviewed deliveries waiting for a catalog resume through the integration queue
+once their readers resolve. A wait that reaches six hours is escalated and can
+be retried with **Retry integration** after the evidence is restored. Deferred
+pushes on Accepted cards are retried by the push backstop. While the catalog
+file is missing, it spaces publication attempts with a delay that doubles
+from 30 seconds to 10 minutes. The backstop checks these cards every 15 seconds,
+and a catalog that appears bypasses the delay on the next check.
 
 ### Current API limits
 
@@ -522,13 +556,23 @@ The existing advanced operator commands remain available:
 | `attempts <card> [--project <p>]` | `GET /api/attempts/tasks/{card}`; for a legacy card without attempts under its key, the same route with its task key or id | Current (`*`) and earlier run and review attempts: state, outcome, runner, start, lease expiry, pending completion and since when, result branch, terminal reason. See [Single-card operations](#single-card-operations). Needs `workspace.operate`. |
 | `park <card> --reason <text> [--stop]` | `GET /api/attempts/tasks/{card}`, `.../attention`, `POST /api/tasks/{card}/park`; with `--stop` and a live run first `POST /api/tasks/{card}/stop` | Holds the card out of dispatch in its lane. `run-live` (6) with a live run and no `--stop`. Operation `card.requeue`. |
 | `unpark <card>` | `.../attention`, `POST /api/tasks/{card}/unpark` | Returns the card to dispatch; says so when it was not parked. Operation `card.requeue`. |
+| `exclusive <card> on --reason <text>` / `exclusive <card> off` | `.../attention`, `PUT /api/tasks/{card}/exclusive` | `on` marks the card to run alone in its project with a one-line reason (8 to 500 characters); `off` clears the mark and says so when there was none. Operation `card.exclusive`. See [Single-card operations](#single-card-operations). |
 | `brief <card> [--file <f>]` | `GET /api/tasks/{card}`; with `--file` also `GET /api/attempts/tasks/{card}`, `.../attention`, `PUT /api/tasks/{card}/files/prompt.md` | Prints the brief; `--file` replaces it (up to 256 KB) and prints a short diff. `run-live` (6) while a run is live. |
 | `delete <card> --yes [--reason <text>]` | `GET /api/tasks/{card}`, `GET /api/attempts/tasks/{card}`, `.../attention`, `DELETE /api/tasks/{card}` | Drafts that never started only. `data.delete`, `second-factor` by default: prints the confirmation link and exits 12; with `--wait` it waits for the Owner and repeats the request. |
 | `summary <card> <text>` | `.../attention`, `PUT /api/tasks/{card}/summary` | The short summary, at most 1,000 characters; Studio refuses it while a run is live (`task-running`, 6). |
-| `capacity` | `GET /api/operator/capacity` | |
+| `capacity` | `GET /api/operator/capacity` | Includes current claim holds with executor, code, reason and start time for readers with workspace-wide access. |
 | `backups` | `GET /api/operator/backups` | Installation backup state and warnings (AGT-3574); the off-host target and key fingerprints are shown only with installation-wide operate permission, and host paths in error text read `<path>` without it (AGT-3737). |
 | `security [--soon]` | `GET /api/security/posture` | Read only. The installation security view ranked by severity; `--soon` lists only what needs action within 14 days, in the text and the `--json` findings (`soonOnly: true`; the summary keeps the installation-wide counts). Needs `security.posture.read`, which the `operator-agent` role holds. |
 | `routing` | `GET /api/model-selection/policy`, `GET /api/operator/capacity` | Central model selection policy and pins. |
+| `role list [--workspace ID]` | Role catalogue and reports | Lists every role in the selected workspace. See [Roles](#roles). |
+| `role activate ROLE [--workspace ID] [--reason TEXT] [--approval ID]` | Role change request | Starts the role in shadow after approval in [Needs you](#roles). |
+| `role pause ROLE [--workspace ID] [--reason TEXT] [--approval ID]` | Role change request | Pauses scheduling after approval in [Needs you](#roles). |
+| `role resume ROLE [--workspace ID] [--reason TEXT] [--approval ID]` | Role change request | Resumes scheduling after approval in [Needs you](#roles). |
+| `role deactivate ROLE [--workspace ID] [--reason TEXT] [--approval ID]` | Role change request | Revokes grants and keeps history after approval in [Needs you](#roles). |
+| `role set ROLE ATTRIBUTE=VALUE [--workspace ID] [--reason TEXT] [--approval ID]` | Role change request | Changes one attribute after Owner approval. See [Roles](#roles). |
+| `member list [--project P] [--role R] [--search TEXT]`, `member show @handle` | Instance collections and detail | Reads team member instances. See [Team members](#team-members). |
+| `member create`, `member rename`, `member pause`, `member resume`, `member retire` | Instance create, identity and lifecycle | Uses an active Owner browser session. See [Team members](#team-members). |
+| `member memory`, `member memory forget`, `member memory promote`, `member decisions`, `member log` | Instance notes, decision and log routes | Reads memory, queues a note deletion or drafts a project rule card. See [Team members](#team-members). |
 | `routing drill [--project <p>] [--pipeline-type <type>] [--dry-run]` | `GET /api/model-selection/drill` | Dry run of model switching with fake quotas; invokes no model and writes no receipt. Lists missing Token Economy equivalents and the short-step reserve. Exits 1 when the drill fails. |
 | `routing set-step --project <p> (--step <id>... \| --match <regex>) --cli <cli> --model <model> --thinking <level> [--category <type>]... [--pin-mode <mode>] [--dry-run] [--reason <text>]` | `POST /api/projects/{p}/step-routes`, `POST /api/operator/log` | Set the model of review steps in one project at once and record it in the operator log with its undo id. See [Routing](#routing). |
 | `routing changes --project <p>` | `GET /api/projects/{p}/step-routes` | The project's last 50 step route changes, newest first, with id, time, actor, route, steps and undo state. |
@@ -540,10 +584,11 @@ The existing advanced operator commands remain available:
 | `post-merge lift-stop --project <p> --reason <text> [--run <id>] [--approval <id>]` | `POST /api/projects/{p}/develop-check/lift-environment-stop` | `post-merge.stop-lift` (level at least `click`): without `--approval` it prints the confirmation link and exits 12; repeat the same command with `--approval`, or run it with `--wait`. See [develop stop from an environment fault](../develop-stop-environment-fault.md). |
 | `post-merge run-again --project <p> --reason <text>` | `POST /api/projects/{p}/develop-check/fresh-run` | `gate.rerun` (T1): one fresh post-merge run of the current develop tip, even when it has a receipt. |
 | `preflight restart\|deploy` | `GET /api/operator/preflight/{operation}` | Exit 8 with the named blockers. |
+| `deploy integration-switch-window --until <UTC timestamp>` | `POST /api/operator/deploy/integration-switch-window` | Close speculative integration admission in the outgoing coordinator and report whether integration is still active. The networked deploy uses the approved plan expiry. |
 | `deploy plan --target-version <v> [--window <minutes>] [--operator-request <file.json>]` | `POST /api/operator/deploy/plan` | Ordered, expiring plan: drain, Task Server, readiness, Engine, hosts. An `--operator-request` file that is not valid JSON exits 2 (`invalid-json`) before any request. |
 | `hosts` | `GET /api/clients`, `GET /api/operator/coding-capacity`, [`GET /api/operator/hosts`](../operator-api.md#runner-hosts) | Every runner identity in one block; see [Runner hosts](#runner-hosts). |
 | `host drain <runner>` | `GET /api/clients`, `POST /api/clients/{id}/drain` | `host.drain` (T1): the runner identity claims no new run or review; running work finishes. |
-| `host status <runner>` | `GET /api/clients`, `GET /api/clients/{id}/drain-status` | `draining`, `drained` and the leased attempts it still runs. |
+| `host status <runner>` | `GET /api/clients`, `GET /api/clients/{id}/drain-status` | Shows drain state and active leases. A current claim hold adds its code, reason and start time and shows `held` when the runner is outside a drain. |
 | `host resume <runner>` | `GET /api/clients`, `POST /api/clients/{id}/resume` | `host.resume` (T1): lifts the drain. A drain that ends in retirement stays. |
 | `host set <runner> --load-threshold <x>\|default` | `GET /api/clients`, `PUT /api/clients/{id}/runner-capacity` | The central claim load threshold; see [Runner hosts](#runner-hosts). Needs `workspace.settings.write`, the permission of the slots. |
 | `host reprobe <runner> (--capability <key> \| --cli <name>)` | `GET /api/clients`, `POST /api/clients/{id}/capabilities/reprobe` | `host.inspect` (T0): the runner re-probes one capability on its next claim answer. `--cli claude` means `provider-auth:claude`. |
@@ -558,7 +603,14 @@ The existing advanced operator commands remain available:
 | `doc list [--project <p>] [--kind <k>] [--area <a>] [--tag <t>]... [--status <s>]` | `GET /api/workbenches` | One line per Dossier: key, kind and state (or status), title, tags. |
 | `doc show <id> --project <p> [--page]` | `GET /api/projects/{p}/dossiers/{id}` (with `--page` `?page=true`) | Fields, revision, cards done of total, Open and Assumed counts, decisions and history; `--page` prints the page. |
 | `doc board [--project <p>] [--kind <k>] [--area <a>] [--tag <t>]... [--status <s>]` | `GET /api/dossiers/kinds`, `GET /api/workbenches` | The Dossiers grouped by the five board columns, each with its count, cards done of total and open decisions. |
-| `magazine publish <file.md> [--scope <scope>] [--slug <slug>] [--persona <name>]` | `GET` and `PUT /api/magazine/{scope}/{slug}` | See [Magazine](#magazine). Needs `magazine.write`, which the `operator-agent` role holds. |
+| `magazine publish <file.md> [--scope <scope>] [--slug <slug>] [--team-member <name>]` | `GET` and `PUT /api/magazine/{scope}/{slug}` | See [Magazine](#magazine). Needs `magazine.write`, which the `operator-agent` role holds. |
+| `goal list --project <p> [--type outcome\|guardrail]` | `GET /api/projects/{p}/goals` | Guardrails by rank, then Outcomes: key, type, state, rank and hard limit or health, owner, title; then the goal files that do not parse. See [Goals](#goals). |
+| `goal show <key> [--project <p>]` | `GET /api/projects/{p}/goals/{key}` | Fields, history and the Dossiers that serve the goal. Without `--project` the short code before `-G` names the project. |
+| `goal new --project <p> --type outcome\|guardrail --title <t> --owner <team member> [--contributor <team member>]... [--reason <text>]` | `POST /api/projects/{p}/goals` | Outcome: `[--measure <m>] [--target-date yyyy-MM-dd]`, starts `proposed`. Guardrail: `--check <what> --frequency <f> --threshold <t> --consequence <c> --rank <n> [--hard-limit] [--review-date yyyy-MM-dd]`, starts `defined`. A flag of the other type exits 2. Owner only. |
+| `goal set <key> [--title <t>] [--owner <team member>] [--contributor <team member>]... [--clear-contributors] [--measure <m>] [--target-date <d>] [--health on-track\|at-risk\|off-track] [--check <what>] [--frequency <f>] [--threshold <t>] [--consequence <c>] [--review-date <d>] [--rank <n>] [--hard-limit\|--no-hard-limit] [--confirm-threshold] [--reason <text>]` | `GET /api/projects/{p}/goals/{key}`, `PUT /api/projects/{p}/goals/{key}`, `PUT /api/projects/{p}/goals/{key}/governance` | Owner only. Reads the goal and sends its revision. `--rank`, `--hard-limit`, `--no-hard-limit` and `--confirm-threshold` go to the governance route and need `--reason`. With both kinds the fields go first. A 403 from the governance route exits 4 with `owner-only`. |
+| `goal move <key> --to <state> --reason <text>` | `GET /api/projects/{p}/goals/{key}`, `POST /api/projects/{p}/goals/{key}/move` | The reason is one line of 1 to 500 characters. A move the state machine does not allow exits 6 (`invalid-transition`). |
+| `goal continue <key> --check <what> --frequency <f> --threshold <t> --consequence <c> --rank <n> [--hard-limit] [--title <t>] [--review-date <d>] --reason <text>` | `GET /api/projects/{p}/goals/{key}`, `POST /api/projects/{p}/goals/{key}/continue-as-guardrail` | Owner only. Continues an achieved Outcome as a new Guardrail and prints both keys. |
+| `doc set <dossier> [--project <p>] (--goal <key>... \| --clear-goals)` | `GET /api/projects/{p}/workbenches`, `PUT /api/projects/{p}/workbenches/{id}/goals` | Replaces the goals a Dossier serves. `<dossier>` is the folder id or the key (`AGT-W12`); a key is looked up in the Dossier list and also names the project. Without `--goal` or `--clear-goals`, `doc set` changes the Dossier fields (row above); goal flags and field flags in one call exit 2 (`invalid-option`). |
 
 ### Runner hosts
 
@@ -575,7 +627,7 @@ central-coding runner_example coding, admitting, heartbeat 2026-12-06T23:59:40Z 
 ```
 
 - The first line holds the name, id, kind (`coding`, `review`, `gate`,
-  `integration` or `post`), mode (`admitting`, `drained since`, `retiring`) and
+  `integration` or `post`), mode (`admitting`, `held since`, `drained since`, `retiring`) and
   the last heartbeat of the current instance.
 - `slots` comes from the coding capacity read for coding runners: used and
   configured slots, the bootstrap value (`RUNNER_MAX_PARALLELISM`) and the
@@ -745,7 +797,9 @@ this mode. It:
 1. creates the local lock `~/.config/agent-studio/studio-op-watch.lock`
    (mode 600, holding the process id and lease id); a second watch on the same
    machine exits 9 with `scope: local-lock` without a request, and a lock left
-   by a dead process is replaced;
+   by a dead process is replaced. The lock belongs to the home, not to the
+   selected config file: run one watcher per home, and give the AGT-DEV and
+   AGT-PROD watchers separate OS users when both run at once;
 2. takes the installation's watcher lease; a watcher on another machine gets
    409 `watcher-active` and exits 9 with `scope: server-lease`, the holder, its
    session label and its last heartbeat;
@@ -789,6 +843,25 @@ with `completion-content-gap`, the CLI reports `accept-refused` with reason
 append a `did` entry to the operator log recording the acceptance as the
 operator agent's verdict. The card timeline names the token's own actor.
 
+### Move to Ready
+
+`studio-op move KEY 2-ready` reads the card after Studio accepts the move and
+polls about every two seconds for up to 15 seconds. It reports the observed
+lane when the card reaches `1-preparation` or is in `2-ready` or later with
+no `pending` or `running` brief check. If the card returns to
+`1-preparation` with status `findings`, the command prints each finding's
+item, quote and proposal and exits 16. If the outcome is still unresolved at
+the deadline, it reports the last known lane and the unresolved check, then
+exits 0.
+
+For Ready moves, `--json` reports the last known lane in
+`items[].answer.lane`, the latest brief-check record in
+`items[].answer.briefCheck` (or `null`), and the timeout flag in
+`items[].answer.briefCheckUnresolved`. The original move response remains
+in `items[].answer.answer`. The lane-first form `move 2-ready KEY...` moves
+and checks each card in order and exits 16 if any reported outcome is held
+and all requests succeed.
+
 ### Archive
 
 Archiving is a routine operator operation (Owner decision 06.12.2026,
@@ -822,6 +895,12 @@ These commands replace raw API calls and Studio clicks for one card
 (AGT-4782). They use the advanced exit codes: 2 for local input errors, 5 for
 a missing card, 6 for the refusals below, 12 for an Owner confirmation.
 
+- `studio-op card KEY` prints the lane, route, parked reason, review verdict,
+  integration status, `brief=<status>(<finding count>)` and, for a card marked
+  to run alone, `exclusive=<reason> (by <actor> at <time>)`. Cards without a
+  brief-check record show `brief=-(0)`. Status `findings` lists the item,
+  quote and proposal below the summary. With `--json`, each entry in `cards`
+  includes the original `briefCheck` record or `null`.
 - `studio-op attempts AGT-4745` reads the attempt authority. A line
   `Completion pending: run <id> since <time>` means the earlier run still owns
   its completion and the claim skips the card (AGT-4774); report it to the
@@ -836,6 +915,19 @@ a missing card, 6 for the refusals below, 12 for an Owner confirmation.
   `parked`; the board shows the `operator-park` hold. The park stays across
   lane moves until `studio-op unpark AGT-4745`. Studio refuses a Completed or
   Archived card (`card-terminal`) and a card in run admission (`card-park-busy`).
+- `studio-op exclusive AGT-5029 on --reason "Migration touches every module"`
+  marks the card to run alone in its project (AGT-5029). While it runs, no
+  other card of the project starts, locally or by a remote claim; it starts
+  only when no other card of the project runs. Studio stores the mark as
+  `task.json.exclusive` with `reason`, `by` and `at` and writes an
+  `exclusive_mark_changed` timeline row. A waiting card names the cause in
+  `studio-op why KEY`, for example `admission: exclusive task '<id>' is
+  running` or `admission: exclusive: waits for 2 running task(s) to drain`.
+  `studio-op exclusive AGT-5029 off` clears the mark and writes a timeline
+  row too. Studio refuses a Completed or Archived card (`card-terminal`), a
+  planning or research card (`card-read-only`) and a card in run admission
+  (`card-exclusive-busy`). A running card can be marked; the mark then holds
+  new starts until the run ends.
 - `studio-op brief AGT-4744` prints the brief. `--file brief.md` sends the
   file as the request body, so a large brief never becomes a shell argument.
   It is refused with `run-live` while a run is live: Studio refuses a local CLI
@@ -1080,7 +1172,7 @@ slug: decision-notes
 title: "Decision notes: 10 November"
 summary: 29 cards wait for you; 24 can be accepted, 4 need your decision, 1 gets rework.
 kind: decision-brief
-persona: Editor
+teamMember: Editor
 sources:
   - card:AGT-3714
   - dossier:docs/dossiers/magazine.md
@@ -1095,8 +1187,9 @@ sources:
   `slug`, `title`, `summary` (one paragraph; `summary: >` folds indented
   lines), `kind` (`digest`, `decision-brief`, `report`, `note`), `sources`
   (`card:`, `dossier:` or `batch:` entries, as a `-` list or `[a, b]`) and
-  the optional `persona`.
-- `--scope`, `--slug` and `--persona` override the front matter. An unknown
+  the optional `teamMember`. Existing article files may use `persona` for
+  the same byline. An article file can specify the byline key only once.
+- `--scope`, `--slug` and `--team-member` override the front matter. An unknown
   key is a usage error (`front-matter-invalid`).
 - The rest of the file is the Markdown body, at most 256 KiB
   (`magazine-body-too-large` before any request).
@@ -1107,6 +1200,120 @@ sources:
   of the newer revision.
 - Studio sets the author from the token. The text output names the scope,
   slug and new revision; `--json` adds `created` and `previousRevision`.
+
+### Roles
+
+`studio-op role list [--workspace ID]` is read-only and works with a workspace
+operator token or operator session. With no workspace flag, the CLI uses the
+installation's default workspace or its sole workspace. If neither exists,
+pass `--workspace ID` to resolve `workspace-required`. The output includes
+catalogue and custom roles with their ID, title, state, autonomy, token
+allowance per week, and latest report timestamp in UTC. A role with no
+activation is `inactive` and shows its catalogue defaults. `--json` returns
+`workspaceId` and `roles` with `id`, `title`, `state`, `autonomy`,
+`tokensPerWeek` and `lastReport` (null when there is no report).
+
+```sh
+studio-op role list --workspace ws-test
+studio-op role activate cost-controller --workspace ws-test --reason "Monitor weekly costs"
+studio-op role activate cost-controller --workspace ws-test --reason "Monitor weekly costs" --approval APPROVAL_ID
+studio-op role pause cost-controller --workspace ws-test
+studio-op role resume cost-controller --workspace ws-test
+studio-op role deactivate cost-controller --workspace ws-test
+studio-op role set cost-controller signalThreshold=35 --workspace ws-test
+```
+
+Each change request prints the confirmation link and exits 12
+(`approval-required`). The Owner approves the exact change in **Needs you**
+with a second factor. This confirmation level is fixed for role changes.
+Repeat the same command with the returned approval ID and
+the same workspace, role, attribute and reason, or add `--wait` to the initial
+command. The approval is single-use and expires 15 minutes after the Owner
+approves. A changed request is refused with `approval-digest-mismatch`. After
+success the CLI prints the resulting state and autonomy. `--json` returns
+`id`, `state`, `autonomy` and `tokensPerWeek`. Activation starts in `shadow`.
+
+`role set` accepts `autonomy` (A0, A1 or A2 where the role permits it),
+`riskAppetite` (low, medium or high), `thoroughness` (1 to 5),
+`signalThreshold` (0 to 100), or `focus` as a quoted JSON map of weights summing
+to 100, for example `'focus={"quota":60,"cost-per-card":40}'`. Each command
+updates one attribute on an existing activation and preserves its other
+overrides. Reasons are optional and limited to 500 characters. Steering
+activation previews the configured build scope and binds it to the request.
+If the scope changes before redemption, request a new approval.
+
+See the [Operator API role operations](../../system/contracts/operator-api.md#list-and-change-workspace-team-members)
+for the wire contract.
+
+### Team members
+
+Use `studio-op member` for the commands below. During rollout
+`studio-op persona` forwards to the same commands with the same arguments,
+stdout and exit status, and prints one deprecation line on stderr.
+
+An Agent role is a versioned template. A team member is an instance at one
+installation, workspace or project. Every team member command accepts
+`--owner-session-file FILE` and `--json`.
+
+| Command | Behavior |
+|---|---|
+| `member list [--project P] [--role R] [--search TEXT]` | Prints one row per readable instance, including retired instances. A project filter accepts a project name, ID or short code and selects only instances placed at that project. The role filter takes an Agent role ID. The search matches current and past names and handles. The row includes handle, display name, Agent role and descriptor revision, place kind and ID, state, goals owned, note count, open decision count and budget used. Open decisions include open, draft and deferred records. Goals owned and budget used show `Unavailable` because the instance and memory routes do not supply them. Protected or unavailable note and decision counts also show `Unavailable`. JSON uses `null` for unavailable counts and lists any refused collections under `inaccessibleCollections`. |
+| `member show @handle` | Resolves the current or previous handle across readable collections, reads the instance by its stable ID and shows its identity, settings and history. |
+| `member create --role R (--project P \| --workspace \| --installation) [--name N] [--from @handle]` | Creates at exactly one place. `--workspace` uses the default or sole workspace. Studio uses the team naming strategy unless `--name` supplies an unused name and generates the handle from the name and place. The copy source must be in the destination collection and have the selected Agent role. Studio copies its settings and eligible owner-preference notes. |
+| `member rename @handle [--name N] [--handle @alias]` | Changes the name with `--name`, generates the new handle and retains the old handle. The optional legacy `--handle` flag adds an alias. Studio refuses previously used team names and aliases that already identify another member. |
+| `member pause @handle [--reason R]`, `member resume @handle [--reason R]`, `member retire @handle [--reason R]` | Sends the lifecycle request and shows the state returned by Studio. |
+| `member memory @handle [--kind K]` | Lists project notes with their ID, kind, source, dates and text. Kinds are `owner-preference`, `observation` and `lesson`. |
+| `member memory forget @handle N-<n> --reason R` | Reads the note revision and queues a deletion after Studio accepts it. The CLI requires a reason and returns it in JSON. The deletion route accepts the revision and records the deletion in the team member log. The reason stays in the CLI invocation. |
+| `member memory promote @handle N-<n>` | Sends the current note revision and prints the Backlog project-rule card key. Repeating the proposal for the same revision returns the existing draft. |
+| `member decisions @handle` | Reads decisions and their recorded Owner outcomes, including reasons, actors and links. |
+| `member log @handle [--since ISO-DATE-OR-TIMESTAMP]` | Reads the newest page by default. Output includes name changes with their old and new names. JSON includes `nameHistory`, the run log entries and the `nextBefore` cursor. With `--since`, the CLI follows Studio's cursors and returns entries at or after the given time. A date starts at midnight UTC. A timestamp must include a time zone. |
+
+`studio-op member list --project "Agent Studio"` can run with a credential
+that has workspace read permission. Changes, installation instance reads and
+note, decision and log reads require an active Owner browser session. Studio
+returns its refusal if a service-account token lacks authority. Owner session
+confirmation for these routes takes place in Studio. Creating or copying
+consumes a fresh second-factor confirmation in the same browser session.
+Verify the factor there and rerun the CLI within five minutes.
+
+To send requests as the Owner, sign in at the Studio origin configured in
+`studio-op.json`. In the browser's storage inspector for that origin, find
+the session and CSRF cookie values. Over HTTPS these are
+`__Host-agentstudio-session` and `__Host-agentstudio-csrf`. On local HTTP
+they are `agentstudio-session` and `agentstudio-csrf`. In a private file
+readable and writable only by your user, save a JSON object with `origin`
+(scheme, host and optional port), `session` (session cookie value) and `csrf`
+(CSRF cookie value). Pass only the file path with `--owner-session-file`.
+Keep the file outside the repository and remove it when finished. The CLI
+sends the session cookie and CSRF header only to the recorded origin.
+
+For the API fields and permission rules, see the
+[instance and memory contract](../../system/domains/tasks.md#team-member-catalogue-and-workspace-activation-pt-1),
+the [Owner notes API](../../system/contracts/team-member-notes.md#owner-api) and
+the [Owner's team member decisions](../../persona-team/index.html#team-member-owner-decisions).
+
+### Goals
+
+The `goal` commands read and change the goals of a project; `doc set` links a
+Dossier to the goals it serves. What a goal is, its states, rank, hard limits
+and thresholds: [Goals](../goals.md).
+
+- `goal set`, `goal move` and `goal continue` read the goal first and send
+  its `revision` as `expectedRevision`. Another writer in between makes
+  Studio answer 409 `stale-revision` (exit 6); run the command again. `goal
+  new` and `doc set --goal` send no revision; a write that collides with
+  another one also ends with `stale-revision` (exit 6).
+- `goal set` sends the field changes first and then, with the new revision,
+  the Owner-only fields to the governance route. When Studio refuses that
+  route with 403, the command exits 4 with `owner-only` and says whether the
+  other fields were saved.
+- `goal move`, `goal continue` and the governance flags need `--reason`: one
+  line of 1 to 500 characters, never a token-shaped value. A missing or
+  invalid reason exits 2 before any request.
+- The writes send `actor: Operator`; `--actor <name>` changes it.
+- With `--json`, `goal list` prints `{ project, count, goals, invalid }`,
+  `goal show` and the writes print `goal`, `goal continue` prints `outcome`
+  and `guardrail`, and `doc set` prints `dossier`, `key` and `goals`.
 
 ### Routing
 
@@ -1221,6 +1428,13 @@ stays an installation-wide setting of the Owner.
 
 ### Quota and model diagnostics
 
+- Check `studio-op why <card>` and the latest host capability advertisement
+  if a `model-acceptance:<cli>:<model>` hold persists after quota resets.
+  Fresh usage schedules a model reprobe and a ready advertisement clears the
+  stale rejection (AGT-4373). See
+  [execution-host model acceptance](../../system/domains/runner.md) for the
+  distinction between a quota hold and an account restriction.
+
 - Inspect pacing before changing a route because the Studio can pause new
   starts while usage is at or above the cap multiplied by the elapsed
   fraction of the window, after the first 5 %. A hard pin waits without a
@@ -1262,7 +1476,7 @@ refusals. A script written before that branches on the numbers below now.
 
 | Code | Meaning |
 |---:|---|
-| 0 | Done. `watch --decisions --timeout`: no event in time. The continuous `watch`: Ctrl-C, SIGTERM or `--timeout`. |
+| 0 | Done, or a Ready move whose brief-check outcome is unresolved after 15 seconds. `watch --decisions --timeout`: no event in time. The continuous `watch`: Ctrl-C, SIGTERM or `--timeout`. |
 | 1 | Failure: Studio 5xx, an unexpected error, `top-not-applied`, `reoffer-not-applied`, a failed `routing drill`, `created-key-missing`, `login-credential-not-active`. |
 | 2 | Usage error or invalid input: `unknown-option`, `unknown-command`, `invalid-json`, `invalid-path`, `body-ambiguous`, `body-too-large`, `use-accept`, `archive-reason-required`, `token-in-content`, `login-credential-outranked`, `reason-required`, `page-too-large`; Studio 400 or 422, such as `unknown-area`, `unknown-kind`, `state-not-in-kind`, `remote-resource`. |
 | 3 | Local credential refusal before any request: the [refusals table](#refusals) (`token-file-*`, `token-environment-*`, `token-argument-refused`, `token-requires-https`, `origin-mismatch`, `signer-unavailable`). |
@@ -1278,6 +1492,7 @@ refusals. A script written before that branches on the numbers below now.
 | 13 | `sign-in-denied`: the Owner denied the `login`, or its session ended before collection. |
 | 14 | `sign-in-expired`: the `login` code expired or was already used. |
 | 15 | Studio answered 401: the session ended, or the token was revoked or expired. Run `studio-op login` or replace the token. |
+| 16 | `move` to Ready observed a brief-check hold in `1-preparation` and reported its findings. |
 | 20 | Watch woke on `escalation.opened`. |
 | 21 | Watch woke on `human-review.ready`. |
 | 22 | Watch woke on `decision-card.opened`. |

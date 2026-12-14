@@ -75,6 +75,22 @@ public sealed class CliProtocolNoveltyTests
     }
 
     [Fact]
+    public void Codex_0176_subagent_spawn_and_message_phase_frames_are_known()
+    {
+        // `codex exec --json` shapes added in codex-cli 0.176 (#66223, #65606).
+        var tracker = new CliProtocolNoveltyTracker("codex");
+        foreach (var frameType in new[] { "item.started", "item.completed" })
+        {
+            var raw = "{\"type\":\"" + frameType + "\",\"item\":{\"id\":\"item_3\",\"type\":\"collab_tool_call\","
+                + "\"tool\":\"spawn_agent\",\"sender_thread_id\":\"t-1\",\"receiver_thread_ids\":[\"t-2\"]}}";
+            Assert.False(tracker.TryObserveFrame(raw, out _));
+        }
+        Assert.False(tracker.TryObserveFrame(
+            "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_4\",\"type\":\"agent_message\","
+            + "\"text\":\"done\",\"phase\":\"final_answer\"}}", out _));
+    }
+
+    [Fact]
     public void Codex_error_frame_is_a_known_typed_provider_failure()
     {
         const string raw =

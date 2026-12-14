@@ -1,5 +1,6 @@
 import { submitBatch } from './batches.mjs';
 import fs from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { evaluateAcceptance } from './accept-policy.mjs';
 import { positiveInteger, required, usage } from './args.mjs';
 import { credentialStatus, describeToken, inspectCredential, isTokenShaped } from './credential.mjs';
@@ -109,14 +110,14 @@ const WARMING_DELAY_MS = 500;
  * `task-index-warming` without the card; that answer is never judged, the
  * read is repeated for a bounded time instead.
  */
-export async function readCard(ctx, card, project) {
+export async function readCard(ctx, card, project, { signal } = {}) {
   for (let attempt = 0; ; attempt++) {
-    const answer = await ctx.client.send('GET', cardPath(card), { query: { project } });
+    const answer = await ctx.client.send('GET', cardPath(card), { query: { project }, signal });
     if (answer.status === 202 && answer.body?.reason === 'task-index-warming') {
       if (attempt >= WARMING_RETRIES)
         throw new OperationError('task-index-warming', `Studio is still indexing cards; ${card} could not be read yet.`,
           { exitCode: EXIT.CONFLICT });
-      await new Promise(resolve => setTimeout(resolve, WARMING_DELAY_MS));
+      await delay(WARMING_DELAY_MS, undefined, { signal });
       continue;
     }
     // The detail route wraps the card as `info` beside its prompt and history.
@@ -233,9 +234,11 @@ export const COMMANDS = {
         ? [credential.mode && `mode ${credential.mode}`, permissions,
           credential.ownedByUser === false && 'owned by another user'].filter(Boolean).join(', ')
         : 'missing';
-      const data = { credential, server, session, access, asksOwner: asked, levelSwitch: access?.switch ?? LEVEL_SWITCH,
+      const profile = { name: ctx.config.profile ?? null, clientId: ctx.config.clientId ?? 'local-default', configFile: ctx.configFile };
+      const data = { profile, credential, server, session, access, asksOwner: asked, levelSwitch: access?.switch ?? LEVEL_SWITCH,
         refusedRoutes: REFUSED_ROUTES, ownerKeeps: OWNER_KEEPS, securityModel: 'docs/security-model/index.html' };
       return { exitCode, ok: exitCode === EXIT.OK, data, text: lines(
+        profile.name ? `Profile:     ${profile.name} (client id ${profile.clientId}, ${profile.configFile})` : null,
         `Studio:      ${ctx.url}`,
         `Credential:  ${credential.file} (${fileStatus})`,
         credential.prefix ? `Token:       ${credential.kind}, prefix ${credential.prefix}${credential.id ? `, id ${credential.id}` : ''}, bound to ${credential.origin}` : null,
@@ -443,11 +446,13 @@ export const COMMANDS = {
   },
 
   capacity: {
-    summary: 'Quota per CLI, active fallbacks, cards waiting on quota and routing pins.',
+    summary: 'Claim holds, quota per CLI, active fallbacks, cards waiting on quota and routing pins.',
     spec: {},
     async run(ctx) {
       const capacity = await ctx.client.request('GET', '/api/operator/capacity');
       return { data: capacity, text: lines(
+        (capacity.pressure?.hosts ?? []).filter(host => host.claimHold).map(({ executorId, claimHold }) =>
+          `claim hold ${executorId} ${claimHold.code} since ${claimHold.since ?? claimHold.observedAt}: ${claimHold.reason}`),
         (capacity.quota ?? []).map(item =>
           `quota ${item.cliType}: ${item.exhausted ? 'EXHAUSTED' : 'available'}${item.fresh ? '' : ' (cached, not fresh)'}`),
         (capacity.activeFallbacks ?? []).map(item =>
@@ -611,6 +616,23 @@ export const COMMANDS = {
     },
   },
 
+  'deploy integration-switch-window': {
+    summary: 'Hold speculative integration admission through a coordinator switch and report active integration.',
+    spec: { until: 'string' },
+    async run(ctx, _positionals, options) {
+      const untilUtc = required(options, 'until', 'until');
+      if (!Number.isFinite(Date.parse(untilUtc))) throw usage('invalid-switch-window', 'Provide a UTC timestamp for --until.');
+      const path = '/api/operator/deploy/integration-switch-window';
+      const answer = await ctx.client.send('POST', path, { body: { untilUtc } });
+      if (answer.status === 404)
+        return { data: { supported: false }, text: 'This coordinator uses the existing deploy preflight.' };
+      if (answer.status < 200 || answer.status >= 300 || typeof answer.body?.gateBusy !== 'boolean')
+        throw failure('POST', path, answer);
+      return { data: { supported: true, gateBusy: answer.body.gateBusy },
+        text: answer.body.gateBusy ? 'Waiting for integration to settle.' : 'Integration has settled.' };
+    },
+  },
+
   'deploy plan': {
     summary: 'An ordered, expiring server-first deploy plan: drain, Task Server, readiness, Engine, hosts.',
     spec: { targetVersion: 'string', window: 'string', operatorRequest: 'string' },
@@ -636,7 +658,7 @@ export const COMMANDS = {
   // AGT-3647 drain and resume; AGT-4781 hosts, host set, host reprobe and runner names.
   ...hostCommands,
 
-  // AGT-4782: attempts, park, unpark, brief, delete and summary of one card.
+  // AGT-4782: attempts, park, unpark, brief, delete and summary of one card; AGT-5029: exclusive.
   ...cardCommands,
 
   log: {
@@ -669,7 +691,7 @@ export const COMMANDS = {
 
   'magazine publish': {
     summary: 'Publish or refresh a magazine article from a Markdown file with front matter.',
-    spec: { scope: 'string', slug: 'string', persona: 'string' },
+    spec: { scope: 'string', slug: 'string', teamMember: 'string' },
     async run(ctx, positionals, options) {
       const [file] = positionals;
       if (!file) throw usage('missing-argument', 'Name the article file, for example digest.md.');
@@ -683,7 +705,7 @@ export const COMMANDS = {
       if (!fields.title) throw usage('front-matter-invalid', 'The front matter needs a title.');
       if (!ARTICLE_KINDS.includes(fields.kind)) throw usage('front-matter-invalid', `The kind is ${ARTICLE_KINDS.join(', ')}.`);
       const article = { title: fields.title, summary: fields.summary ?? '', kind: fields.kind, body,
-        persona: options.persona ?? fields.persona ?? null, sources: (fields.sources ?? []).map(parseSource) };
+        teamMember: options.teamMember ?? fields.teamMember ?? null, sources: (fields.sources ?? []).map(parseSource) };
 
       // Read the current revision first and send it, so one call refreshes the
       // article; a writer that came in between makes Studio answer 409.

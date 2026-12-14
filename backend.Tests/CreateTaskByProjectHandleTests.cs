@@ -1,4 +1,9 @@
+using System.Net;
 using System.Net.Http.Json;
+using AgentStudio.DecisionRecords;
+using AgentStudio.Host;
+using AgentStudio.TaskServer.Contracts;
+using CreateTaskRequest = AgentStudio.Shared.CreateTaskRequest;
 using System.Text.Json;
 
 using Microsoft.AspNetCore.Hosting;
@@ -369,6 +374,103 @@ public class CreateTaskByProjectHandleTests : IDisposable
             timeline: null,
             laneMutex: laneMutex);
         return (machine, scanner, mutations, registry);
+    }
+
+    [Fact]
+    public async Task Decision_cost_reads_two_card_timelines_and_charges_a_created_consequence()
+    {
+        using var ledger = new DecisionLedger();
+        using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureTestServices(services =>
+            {
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+                services.AddHttpClient(TaskServerPlaneProxy.ModelCallLedgerClientName)
+                    .ConfigurePrimaryHttpMessageHandler(() => ledger);
+            });
+            builder.ConfigureAppConfiguration((_, settings) => settings.AddConfiguration(BuildConfig())
+                .AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["InstallationTeamMembers:ModelCallLedgerUrl"] = "https://ledger.test/",
+                }));
+        });
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var services = factory.Services;
+        var registry = services.GetRequiredService<ProjectRegistry>();
+        var project = registry.EnsureProjectForStorage(_watchPath, Project, DefaultClientIdentity.Id);
+        registry.SetShortCode(project.Id, "DEMO");
+        services.GetRequiredService<TaskStateMachine>().EnsureStateFoldersAndMigrate();
+        var first = await Create("First held card");
+        var second = await Create("Second held card");
+        var existing = services.GetRequiredService<StudioDecisionStore>();
+        var now = new DateTime(2026, 12, 9, 12, 0, 0, DateTimeKind.Utc);
+        var id = existing.Create("cost-fixture", project.Id, "Release both cards?", [],
+            new StudioDecisionPlaces { CardKeys = [first.Key!, second.Key!] },
+            new("hold", now, StudioDecisionStatuses.Open, null, null, []))!;
+        var consequence = await Create("Triggered card", id.ToLowerInvariant());
+        var timeline = services.GetRequiredService<TimelineLog>();
+        Hold(first, TimeSpan.FromMinutes(3));
+        Hold(second, TimeSpan.FromMinutes(5));
+
+        var result = (await client.GetFromJsonAsync<StudioDecisionCost>($"/api/decision-records/{id}/cost"))!;
+        Assert.True(result.LedgerAvailable);
+        Assert.Equal(2, result.Waiting.AffectedCards);
+        Assert.Equal(480_000, result.Waiting.TotalMilliseconds);
+        Assert.Equal(180_000, result.Waiting.Cards.Single(card => card.Card == first.Key).Milliseconds);
+        Assert.Equal(300_000, result.Waiting.Cards.Single(card => card.Card == second.Key).Milliseconds);
+        Assert.All(result.Waiting.Cards, card => Assert.False(card.Held));
+        var item = Assert.Single(result.Consequences.Items);
+        Assert.Equal(consequence.Key, item.Id);
+        Assert.Equal($"#/tasks/{consequence.Key}", item.Link);
+        Assert.Equal(consequence.Key, Assert.Single(ledger.Request!.Targets).Card);
+        Assert.Equal(250, result.Consequences.Total.Tokens);
+        Assert.Equal(0.01m, item.Usage.ListUsd);
+        using var missing = await client.PostAsJsonAsync("/api/tasks", new
+        {
+            title = "Invalid consequence", project = "DEMO", triggeredBy = "DEC-DEMO-999",
+        });
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+
+        async Task<TaskInfo> Create(string title, string? triggeredBy = null)
+        {
+            using var response = await client.PostAsJsonAsync("/api/tasks", new { title, project = "DEMO", triggeredBy });
+            response.EnsureSuccessStatusCode();
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            return Assert.IsType<TaskInfo>(services.GetRequiredService<TaskScannerService>()
+                .FindJob(body.GetProperty("id").GetString()!, _watchPath));
+        }
+
+        void Hold(TaskInfo card, TimeSpan duration)
+        {
+            var details = new Dictionary<string, string> { ["decisionId"] = id };
+            timeline.Append(card.FolderPath, new TimelineEvent
+            {
+                Kind = TimelineEventKinds.BriefCheckFindings, Ts = now - duration, Details = details,
+            });
+            timeline.Append(card.FolderPath, new TimelineEvent
+            {
+                Kind = TimelineEventKinds.BriefCheckReleased, Ts = now, Details = details,
+            });
+        }
+    }
+
+    private sealed class DecisionLedger : HttpMessageHandler
+    {
+        internal DecisionCostLedgerRequest? Request { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal("/api/v1/model-calls/decision-cost", request.RequestUri!.AbsolutePath);
+            Request = await request.Content!.ReadFromJsonAsync<DecisionCostLedgerRequest>(ct);
+            var target = Assert.Single(Request!.Targets);
+            var usage = new ModelCallTotals(1, 250, 0, 0, 200, 0, 50, 1, 0, 0, 0.01m);
+            return new(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new DecisionCostLedgerResult([], [new("card:" + target.Id, usage)], usage)),
+            };
+        }
     }
 
     private IConfiguration BuildConfig() =>

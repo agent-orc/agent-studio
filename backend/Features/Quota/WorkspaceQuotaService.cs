@@ -539,7 +539,7 @@ public sealed class WorkspaceQuotaService
         }
     }
 
-    /// <summary>Completed deployment facts for the decision stream's persona trigger.</summary>
+    /// <summary>Completed deployment facts for the decision stream's team member trigger.</summary>
     public IReadOnlyList<QuotaDeployExecution> CompletedDeploys(DateTime sinceUtc)
     {
         lock (_gate)

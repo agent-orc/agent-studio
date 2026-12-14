@@ -6,7 +6,7 @@ namespace AgentStudio.TaskServer;
 internal sealed partial class ModelCallStore
 {
     private static readonly string[] BackfillSources =
-        ["bus", "card", "persona", "one-shot", "chat", "review", "selection", "session", "pipeline", "legacy-report"];
+        ["bus", "card", TeamMemberDataNames.LegacyKind, "team-member", "one-shot", "chat", "review", "selection", "session", "pipeline", "legacy-report"];
 
     internal async Task<ModelCallBackfillAck> StageBackfillAsync(
         ProjectDto project, ModelCallBackfillBatch batch, CancellationToken ct)
@@ -56,9 +56,10 @@ internal sealed partial class ModelCallStore
             read.Prepare();
 
             int inserted = 0, replayed = 0, expired = 0;
-            foreach (var fact in batch.Facts)
+            foreach (var supplied in batch.Facts)
             {
                 ct.ThrowIfCancellationRequested();
+                var fact = supplied with { Source = TeamMemberDataNames.LegacyToken(supplied.Source) };
                 if (fact.AtMs < cutoff)
                 {
                     expired++;

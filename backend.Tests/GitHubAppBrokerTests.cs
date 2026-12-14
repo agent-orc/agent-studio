@@ -54,7 +54,7 @@ public sealed class GitHubAppBrokerTests
         Assert.False(json.GetProperty("hook_attributes").GetProperty("active").GetBoolean());
         Assert.Empty(json.GetProperty("default_events").EnumerateArray());
         Assert.Equal(
-            new[] { "contents=write", "metadata=read", "workflows=write" },
+            new[] { "contents=write", "metadata=read" },
             json.GetProperty("default_permissions").EnumerateObject()
                 .Select(item => item.Name + "=" + item.Value.GetString()).Order(StringComparer.Ordinal));
     }
@@ -464,7 +464,7 @@ public sealed class GitHubAppBrokerTests
         Assert.All(_github.TokenRequests, request => Assert.Equal(FakeGitHub.InstallationId, request.InstallationId));
         Assert.All(_github.TokenRequests, request => Assert.Single(request.Repositories));
         Assert.Equal(["contents=read", "metadata=read"], _github.TokenRequests[0].Permissions);
-        Assert.Equal(["contents=write", "metadata=read", "workflows=write"], _github.TokenRequests[2].Permissions);
+        Assert.Equal(["contents=write", "metadata=read"], _github.TokenRequests[2].Permissions);
     }
 
     [Fact]
@@ -502,7 +502,7 @@ public sealed class GitHubAppBrokerTests
         _github.TokenRequests.Clear();
 
         var token = await _broker.IssueDedicatedAsync("https://github.com/owner/core.git", RepositoryAccess.Write,
-            default, contentsOnly: true);
+            default);
 
         Assert.NotNull(token);
         var request = Assert.Single(_github.TokenRequests);

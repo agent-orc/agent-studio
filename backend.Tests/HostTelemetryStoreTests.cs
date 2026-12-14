@@ -1,6 +1,8 @@
 using System.Text.Json;
+using AgentStudio.Operator;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
@@ -18,11 +20,169 @@ public sealed class HostTelemetryStoreTests : IDisposable
     private string SeriesPath => Path.Combine(_root, "telemetry", "runner-01.jsonl");
     private string LegacyPath => Path.Combine(_root, "telemetry", "runner-01.json");
 
-    private HostTelemetryStore Store(TimeProvider? time = null) => new(
+    private HostTelemetryStore Store(TimeProvider? time = null, ILogger<HostTelemetryStore>? logger = null) => new(
         new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build(),
-        NullLogger<HostTelemetryStore>.Instance, time);
+        logger ?? NullLogger<HostTelemetryStore>.Instance, time);
 
     private HostTelemetryStore FixedStore() => Store(new FakeTimeProvider(Start));
+
+    [Fact]
+    public async Task Warm_operator_disk_sweeps_over_eight_clients_read_no_telemetry_bytes()
+    {
+        var clock = new FakeTimeProvider(Start);
+        var now = Start.UtcDateTime;
+        var registry = new V1ReviewExecutorRegistry(clock);
+        var runners = Enumerable.Range(1, 6).Select(i => $"runner-{i:00}").ToArray();
+        foreach (var id in runners)
+            registry.Register(id, new RegisterRunnerRequest(id, id, "instance-1", "fixture",
+                TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor]));
+        var gate = new SshGateHostProbe(new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?>
+            {
+                ["RemoteGate:SshHost"] = "gate-host",
+                ["RemoteGate:Root"] = "/srv/gates",
+                ["RemoteGate:WorkerPath"] = "/opt/gate.dll",
+            }).Build(), (_, _, _, _, _, output) =>
+        {
+            output!("6 246 1073741824");
+            return Task.CompletedTask;
+        });
+        var gateDisk = await gate.ReadDiskAsync(default);
+        var hosts = runners.Append("api-host").Append(gateDisk!.Id).ToArray();
+        var low = Sample(now.AddMinutes(-1)) with { Filesystems = [new("work", "/work", 10L << 30, 200L << 30)] };
+        var previous = Store(clock);
+        foreach (var host in hosts) previous.Append(host, low);
+
+        var restarted = Store(clock);
+        var source = new OperatorHostDiskFactSource(registry, restarted, gate);
+        // The first four hosts report after restart. Their compaction read also warms the sweep.
+        foreach (var host in hosts.Take(4)) restarted.Append(host, low with { Timestamp = now });
+        var compactionBytes = restarted.BytesRead;
+        Assert.True(compactionBytes > 0);
+        Assert.Equal(8, source.Collect(now).Count);
+        var lazyBytes = restarted.BytesRead - compactionBytes;
+        Assert.Equal(compactionBytes, lazyBytes);
+        var warmed = restarted.BytesRead;
+
+        Assert.Equal(8, source.Collect(now).Count);
+        Assert.Equal(warmed, restarted.BytesRead);
+    }
+
+    [Theory]
+    [InlineData("1h")]
+    [InlineData("6h")]
+    public void Short_windows_match_disk_points_and_findings_after_append(string window)
+    {
+        var now = Start.UtcDateTime;
+        var store = FixedStore();
+        foreach (var minutes in new[] { -361, -360, -61, -60, -3, -2, -1 })
+            store.Append("runner-01", Sample(now.AddMinutes(minutes), steal: 8));
+        var sample = Sample(now.AddMinutes(5), steal: 8) with { Filesystems = [new("work", "/work", 2L << 30, 200L << 30)] };
+        store.Append("runner-01", sample);
+        var bytes = store.BytesRead;
+        var since = now.AddHours(window == "1h" ? -1 : -6);
+        var expected = FixedStore().Query("runner-01", "48h", since.AddHours(48));
+        var actual = store.Query("runner-01", window);
+
+        Assert.Equal(JsonSerializer.Serialize(expected.Points, Json),
+            JsonSerializer.Serialize(actual.Points, Json));
+        Assert.Equal(expected.Findings, actual.Findings);
+        Assert.Contains(actual.Findings, f => f.Kind == "vm-throttled" && f.Since == since);
+        Assert.Contains(actual.Findings, f => f.Kind == "disk-pressure");
+        Assert.Equal(sample.Timestamp, store.Latest("runner-01")?.Timestamp);
+        Assert.Equal(bytes, store.BytesRead);
+    }
+
+    [Fact]
+    public void Long_windows_share_a_cache_and_refresh_on_length_or_write_time_change()
+    {
+        var now = Start.UtcDateTime;
+        var store = FixedStore();
+        store.Append("runner-01", Sample(now.AddMinutes(-1), cpu: 20));
+        Assert.Equal(20, Assert.Single(store.Query("runner-01", "48h").Points).CpuPercent);
+        var bytes = store.BytesRead;
+        Assert.Single(store.Query("runner-01", "14d").Points);
+        Assert.Single(store.History("runner-01"));
+        Assert.Equal(bytes, store.BytesRead);
+
+        var originalWrite = File.GetLastWriteTimeUtc(SeriesPath);
+        File.AppendAllText(SeriesPath, JsonSerializer.Serialize(Sample(now, cpu: 30), Json) + "\n");
+        File.SetLastWriteTimeUtc(SeriesPath, originalWrite);
+        Assert.Equal(30, store.Query("runner-01", "14d").Points[^1].CpuPercent);
+        Assert.True(store.BytesRead > bytes);
+        bytes = store.BytesRead;
+        var length = new FileInfo(SeriesPath).Length;
+        var lastWrite = File.GetLastWriteTimeUtc(SeriesPath);
+        File.WriteAllText(SeriesPath, File.ReadAllText(SeriesPath).Replace("\"cpuPercent\":30", "\"cpuPercent\":40",
+            StringComparison.Ordinal));
+        File.SetLastWriteTimeUtc(SeriesPath, lastWrite.AddSeconds(5));
+        Assert.Equal(length, new FileInfo(SeriesPath).Length);
+
+        Assert.Equal(40, store.Query("runner-01", "48h").Points[^1].CpuPercent);
+        Assert.True(store.BytesRead > bytes);
+    }
+
+    [Fact]
+    public async Task Append_can_write_while_the_same_clients_long_window_read_is_open()
+    {
+        var now = Start.UtcDateTime;
+        var logger = new BlockingReadLogger();
+        var store = Store(new FakeTimeProvider(Start), logger);
+        store.Append("runner-01", Sample(now.AddMinutes(-2)));
+        File.AppendAllText(SeriesPath, "invalid line\n");
+        var read = Task.Run(() => store.Query("runner-01", "48h"));
+        var sample = Sample(now.AddMinutes(-1), cpu: 90);
+        var limit = TimeSpan.FromSeconds(10);
+        Task append = Task.CompletedTask;
+        try
+        {
+            await logger.ReadOpened.Task.WaitAsync(limit);
+            append = Task.Run(() => store.Append("runner-01", sample));
+            await append.WaitAsync(limit);
+        }
+        finally
+        {
+            logger.ResumeRead.TrySetResult();
+            await Task.WhenAll(read, append).WaitAsync(limit);
+        }
+        Assert.Equal(sample, store.Latest("runner-01"));
+        Assert.Equal(sample, store.Query("runner-01", "14d").Points[^1]);
+    }
+
+    [Fact]
+    public void Five_second_raw_sampling_and_minute_advertisements_explain_the_size_ratio()
+    {
+        var now = Start.UtcDateTime;
+        List<HostTelemetrySample> RetainedAtCadence(int seconds)
+        {
+            var source = Enumerable.Range(0, 15 * 24 * 3600 / seconds)
+                .Select(i => Sample(now.AddDays(-15).AddSeconds(i * seconds))).ToList();
+            return HostTelemetryStore.Compact(source, now);
+        }
+
+        var coding = RetainedAtCadence(5);
+        var review = RetainedAtCadence(60);
+        var boundary = now.AddHours(-48);
+        Assert.Equal(3456, coding.Count(p => p.Timestamp < boundary));
+        Assert.Equal(3456, review.Count(p => p.Timestamp < boundary));
+        Assert.Equal(6 * review.Count, coding.Count);
+    }
+
+    private sealed class BlockingReadLogger : ILogger<HostTelemetryStore>
+    {
+        public readonly TaskCompletionSource ReadOpened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource ResumeRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (!formatter(state, exception).StartsWith("host-telemetry-lines-skipped", StringComparison.Ordinal)) return;
+            ReadOpened.TrySetResult();
+            ResumeRead.Task.GetAwaiter().GetResult();
+        }
+    }
 
     [Fact]
     public void Append_PersistsAcrossStoreRestart_AndEmitsSustainedFinding()

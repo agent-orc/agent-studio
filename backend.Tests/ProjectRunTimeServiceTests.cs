@@ -311,7 +311,7 @@ public sealed class ProjectRunTimeServiceTests : IDisposable
         var telemetry = new AgentStudio.Clients.HostTelemetryStore(config,
             NullLogger<AgentStudio.Clients.HostTelemetryStore>.Instance, new FixedTime(T0.AddHours(1)));
         foreach (var (minute, load) in new[] { (10, 30.0), (20, 40.0), (40, 90.0) })
-            telemetry.Append("runner-01", new AgentStudio.Clients.HostTelemetrySample(T0.AddMinutes(minute), null, load,
+            telemetry.Append("runner-01", new AgentStudio.TaskServer.Contracts.RunnerWire.HostTelemetrySample(T0.AddMinutes(minute), null, load,
                 null, null, null, null, null, null, null, null, 12, 4));
         var lookup = new RunTimeRecorder.HostLoadLookup(telemetry, T0.AddHours(1));
 

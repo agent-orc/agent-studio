@@ -48,7 +48,7 @@ setup()
     export AGENT_ORCHESTRATOR_SKIP_ROOT_CHECK=1 AGENT_ORCHESTRATOR_CONFIG_ROOT="$SIM/config" \
         AGENT_ORCHESTRATOR_COMPOSE_ROOT="$SIM/compose" COMPOSE_BIN="$SIM/bin/compose" \
         DOCKER_BIN="$SIM/bin/docker" READY_TIMEOUT_SECONDS=2 DRAIN_TIMEOUT_SECONDS=20
-    unset AGENT_ORCHESTRATOR_CANARY_COMMAND
+    unset AGENT_ORCHESTRATOR_CANARY_COMMAND AGENT_ORCHESTRATOR_KEEP_EXTRA_RELEASES
 }
 update() { PATH="$SIM/bin:$PATH" sh "$SCRIPTS/update-docker.sh" "$@" >>"$SIM/log" 2>&1; }
 rollback() { PATH="$SIM/bin:$PATH" sh "$SCRIPTS/rollback-docker.sh" "$@" >>"$SIM/log" 2>&1; }
@@ -58,6 +58,8 @@ host_json()
     printf '{"hostId":"%s","runnerVersion":"r","protocolVersion":%s,"status":"active","lastSeenAt":"%s"}' "$1" "$2" "$3"
 }
 recent() { date -u +%Y-%m-%dT%H:%M:%S.1234567Z; }
+image_row() { printf '2026-12-%s 00:00:00 +0000 UTC\t%s\t%s\tsha256:%s\n' "$1" "$2" "$3" "$4"; }
+removal_attempts() { if [ -f "$SIM/removal-attempts" ]; then cat "$SIM/removal-attempts"; fi; }
 
 echo "# N-1 to N upgrade with active-run drain and canary"
 setup 1.0.0 1.0.0:24:1:2 1.1.0:24:1:2
@@ -88,12 +90,57 @@ check "no container switched" eq "$(cat "$SIM/events" 2>/dev/null)" ""
 
 echo "# health alone is not success"
 setup 1.0.0 1.0.0:24:1:2 1.1.0:24:1:2
+api=ghcr.io/agent-orc/agent-studio-api
+web=ghcr.io/agent-orc/agent-studio-web
+engine=ghcr.io/agent-orc/agent-studio-orchestrator-engine
+{
+    image_row 02 "$api" 1.0.0 rollback
+    image_row 03 "$api" 1.1.0 active
+    image_row 09 "$engine" v0.9.0 newest
+    image_row 05 "$api" v0.9.0 newest-api
+    image_row 07 "$web" sha-abcdef0 second
+    image_row 06 "$web" sha-bad0000 removal-error
+    image_row 05 "$engine" v0.8.0 old
+    image_row 04 "$api" v0.7.0 used
+    image_row 01 "$web" v0.6.0 oldest
+    image_row 09 caddy v0.9.1 other
+    image_row 01 "${api}-canary" v0.9.2 other-canary
+    image_row 01 "$api" latest mutable
+} >"$SIM/image-inventory"
+echo sha256:used >"$SIM/container-images"
 check "update without canary exits 0" update 1.1.0
 check "outcome awaiting-canary" eq "$(m .progress.outcome)" awaiting-canary
+check "cleanup waits for a successful canary" eq "$(removal_attempts)" ""
 AGENT_ORCHESTRATOR_CANARY_COMMAND=true; export AGENT_ORCHESTRATOR_CANARY_COMMAND
 check "rerun with canary completes" update 1.1.0
 check "outcome succeeded after canary" eq "$(m .progress.outcome)" succeeded
 check "only one backup taken" eq "$(cat "$SIM/backup-count")" 1
+check "cleanup keeps active, rollback, two newest tags and stopped-container images" \
+    eq "$(removal_attempts)" "$(printf '%s\n' "$web:sha-bad0000" "$engine:v0.8.0" "$web:v0.6.0")"
+check "removal failure is logged" grep -q "Could not remove release image $web:sha-bad0000" "$SIM/log"
+
+echo "# rollback shares cleanup and can keep zero extra releases"
+AGENT_ORCHESTRATOR_KEEP_EXTRA_RELEASES=0; export AGENT_ORCHESTRATOR_KEEP_EXTRA_RELEASES
+image_row 09 "$web" v0.9.0 newest >"$SIM/image-inventory"
+image_row 03 "$engine" 1.1.0 prior >>"$SIM/image-inventory"
+image_row 02 "$engine" 1.0.0 active >>"$SIM/image-inventory"
+rm -f "$SIM/removal-attempts"
+check "rollback with zero extras exits 0" rollback
+check "rollback cleanup removes the extra release" eq "$(removal_attempts)" "$web:v0.9.0"
+
+echo "# cleanup fails closed when container usage cannot be read"
+touch "$SIM/container-inventory-error"
+rm -f "$SIM/removal-attempts"
+check "update still succeeds" update 1.1.0
+check "cleanup skips removal without container inventory" eq "$(removal_attempts)" ""
+check "container inventory failure is logged" grep -q "Could not list containers" "$SIM/log"
+
+echo "# invalid retention setting skips cleanup"
+rm "$SIM/container-inventory-error"
+AGENT_ORCHESTRATOR_KEEP_EXTRA_RELEASES=-1
+check "rollback with invalid setting still succeeds" rollback
+check "invalid setting causes no removals" eq "$(removal_attempts)" ""
+check "invalid setting is logged" grep -q "must be a non-negative integer" "$SIM/log"
 
 echo "# candidate boot failure"
 setup 1.0.0 1.0.0:24:1:2 1.1.0:24:1:2:fail

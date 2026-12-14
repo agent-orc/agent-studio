@@ -9,13 +9,13 @@ public sealed partial class DispatchStore
     public DispatchLeaseV1? ApplyLeaseDecision(string project, long expectedFence, DispatchLeaseDecision decision,
         DateTimeOffset now, string actor)
     {
-        lock (PersonaGate(project))
+        lock (TeamMemberGate(project))
         {
             var old = ReadLease(project);
             if (!decision.Allowed || (old?.Fence ?? 0) != expectedFence) return null;
-            if (old is not null && old.Persona == decision.Persona && old.Window == decision.Window
+            if (old is not null && old.TeamMember == decision.TeamMember && old.Window == decision.Window
                 && old.ExpiresAt > now.AddHours(1) && old.Rollout == decision.State) return old;
-            var lease = new DispatchLeaseV1(project, decision.Persona, expectedFence + 1, now.AddHours(24))
+            var lease = new DispatchLeaseV1(project, decision.TeamMember, expectedFence + 1, now.AddHours(24))
             { Rollout = decision.State, Actor = actor, Reason = decision.Reason, Window = decision.Window };
             Write(Path.Combine(Project(project), "lease.json"), lease);
             return lease;

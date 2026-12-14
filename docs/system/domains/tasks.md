@@ -238,6 +238,33 @@ Both routes need `project.cards.write`; an operator session uses them as
 `card.requeue`, the authority of the Backlog move they replace. The standalone
 Task Server plane (`/api/v1`) does not read the field.
 
+### Exclusive mark
+
+An operator marks a card to run alone in its project (AGT-5029).
+`PUT /api/tasks/{id}/exclusive?project=<project>` accepts
+`{ "exclusive": true, "reason": "…" }`, a reason of one line of 1 to 500
+characters, or `{ "exclusive": false }` to clear the mark. Setting stores
+`task.json.exclusive` with `reason`, `by` (the operator actor) and `at`;
+clearing removes the field. Each change appends one `exclusive_mark_changed`
+timeline row with the actor, `exclusive`, the lane, the reason and the
+previous reason; a repeated set with the same reason or a clear of an unmarked
+card writes nothing. The answer is `{ key, state, exclusive, changed }`.
+`GET /api/tasks/{id}` and the board cards return `exclusive` or `null`.
+
+The mark is `TaskParallelism.Exclusive` (ADR-0052) for the local pick-gate,
+the remote claim and the coding-capacity snapshot: while a marked card runs no
+other card of its project starts (`exclusive task '<id>' is running`), and a
+marked card starts only when no other card of its project runs (`exclusive:
+waits for N running task(s) to drain`). The reasons reach `studio-op why` as
+`admission` blocks and claim refusals as `parallel-conflict`. A running card
+may be marked; it then holds new starts until it ends. The route refuses with
+HTTP 409 `card-terminal` in Completed or Archive, `card-read-only` for a
+planning or research card, and `card-exclusive-busy` while a claim holds the
+card's admission. A missing `exclusive` is HTTP 400 `exclusive-required`, a
+missing or multi-line reason `exclusive-reason-required`. The route needs
+`project.cards.write`; an operator session uses it as `card.exclusive` (T1,
+like `card.route`).
+
 ### Moving a batch member out of Auto Review
 
 The board move (`POST /api/tasks/{id}/move`) and state update
@@ -447,7 +474,46 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   reference.
 - A delivered concept waits in `5-human-review` with a
   `concept-sight-review` marker. This is a successful delivery state, including
-  when the agent reports `NEEDS_INPUT`; it is not an escalation.
+  when the agent reports `NEEDS_INPUT`; it is not an escalation (owner decision
+  E3, AGT-5018). Open workbench decisions and a concept review result never
+  move a concept to `5e-escalated`:
+  - A Remote completion of a concept that reports `NeedsInput` with a delivered
+    result (valid `resultSha`, attempt chain of the lease) completes as `Done`
+    (`TransitionDecisionPolicy.ConceptCompletionOutcome`); the timeline keeps
+    the report as `reportedStatus`. Without a delivered result it still escalates.
+  - A concept review that read the placed Dossier and found gaps writes the
+    marker with the findings as its question and waits in `5-human-review`,
+    locally and on the Remote path. A missing placement record or an
+    unavailable repository is a real failure and still escalates.
+  - A Remote review whose concept-fit block would escalate at the round limit
+    (`TaskMode` `concept`) returns `HumanReview` instead.
+  - A failed run, a refused Dossier placement (product code changed), or a
+    review infrastructure failure still escalate.
+  `TaskInfo.ConceptReview` (`conceptReview`, `{ question, since }`) marks every
+  concept card in `5-human-review`; the question and wait start come from the
+  sight-review marker when the delivery wrote one. The operator attention
+  stream keeps the `human-review.ready` type for such a card and sets
+  `conceptReview: true` on the item; the decision desk lists it in its own
+  group **Concept review** and leaves it out of the Human review group answer.
+- The task detail of a concept card with a Dossier has a **Concept** tab
+  (route tab `concept`); a card that waits for its concept review opens on it.
+  The tab shows one block per workbench decision (inline decision markup plus
+  the matching `openDecisions` entry: question, options, recommendation and
+  reason), the delivered document as paragraphs that each take a comment, and
+  a summary line with blocks decided and the card's estimated run cost.
+  Deciding a block writes the whole answer set as a `record-only` decision
+  through `POST /api/projects/{project}/workbenches/{id}/decisions/prepare` and
+  `/decisions/confirm` with the actor `Owner`. **Send comments as follow-up
+  round** posts one `POST /api/tasks/{id}/continue` with `modeOverride:
+  concept` whose prompt quotes each comment with its paragraph text.
+  **Approve and create cards** is enabled when every block is decided: it
+  creates the implementation cards through `promote-concept` (idempotent per
+  slice) and then accepts the card through `POST /api/tasks/{id}/human-review/accept`
+  with the block decisions and card keys in the note. The team decision
+  coordinator (AGT-4982) cannot take concept decisions yet, so the owner
+  decides and approves and there are no course corrections on the card; the
+  card to be created is "Route concept decisions through the team decision
+  coordinator".
 - Sight-review acceptance moves the concept to `6-completed`. The concept
   promotion endpoint creates idempotent coding cards in `1-preparation` and
   relates them to the source concept. Each `implementationTasks` entry is one
@@ -485,7 +551,7 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   Dossier proposals, or the `promote-to-coding` form) as buttons (AGT-3700).
   A follow-up that names a Dossier section, decision (`D3`), option, or open
   question is a Dossier edit and is never refused. This is `ContinueModeGuardPolicy`
-  (`backend/Shared/Runner/ContinueModeGuardPolicy.cs`): a card repurposed into
+  (`backend/Features/Runner/ContinueModeGuardPolicy.cs`): a card repurposed into
   a concept card must not silently re-run in concept mode against an
   implementation prompt, do no implementation, and escalate with no useful
   work (AGT-2795). The caller bypasses the guard by echoing the card's current
@@ -951,12 +1017,11 @@ client id or role (for example `role:owner`, with `operator` by default). Decisi
 `1-preparation` and cannot enter a runner lane.
 
 `POST /api/tasks/{id}/decision` records the selected option, optional rationale,
-client identity, and timestamp, then moves the card to `6-completed` and writes
-an ADR-style record in the project wiki under `operations/decisions/`.
-Request, decision, and reopen actions also appear in the project activity feed.
-`DecisionRecordService` supplies the receipt format shared with Dossier decisions;
-`WorkbenchDecisionService` keeps the Dossier lifecycle, while the card service
-binds the same record to card lanes and dependency gates.
+client identity, and timestamp in the [installation decision record](../contracts/decision-records.md).
+It keeps `decisionId` on the card and in its history, writes a link in the
+project wiki under `operations/decisions/`, and moves the card to
+`6-completed`. Request, decision, and reopen actions also appear in the
+project activity feed.
 `POST /api/tasks/{id}/decision/reopen` requires a note, returns the card to
 `1-preparation`, and appends the reopen entry to the same record. A generic lane
 move cannot return a decided card to Preparation; only the reopen lifecycle has
@@ -2303,6 +2368,8 @@ decision status (`proposed`, `approved`, `rejected`, or `spawned`), and the
 spawned task key. `GET /api/projects/{projectName}/proposals` lists the complete
 history. `POST .../{id}/decision` records rejection or creates one coding card
 through `TaskMutationService` and then records its key as `spawnedTask`.
+A new choice adds `decisionId` to the frontmatter and response. The
+[decision record](../contracts/decision-records.md) lives in installation storage.
 
 New generations use `scripts/generate-project-proposals.mjs`. The generator is
 idempotent: an existing proposal document is preserved so a repeated survey run
@@ -2323,7 +2390,8 @@ is the only path that moves it, and only in response to an explicit operator
 decision (`approved`, `edited`, `merged`, or `rejected` - the confirmed and
 recorded outcomes stay in `AgentStudio.Watcher.WatcherProposalStore` under
 `logs/watcher/`, keyed to the durable `WatcherCase` that produced the
-proposal). A fingerprint that recurs against an already-open proposal card
+proposal). New outcomes include the [decision record](../contracts/decision-records.md)
+ID as `proposal.decision.decisionId`. A fingerprint that recurs against an already-open proposal card
 appends a `watcher_case_linked` `TimelineEvent` instead of drafting a second
 card. Rejecting a proposal suppresses its fingerprint for a configurable
 window (`Watcher:SuppressionDays`).
@@ -2344,40 +2412,184 @@ line (observations, cases updated, proposals created, comments appended,
 contingent-blocked count, analysis calls, last-run timestamp), the same shape
 as `acceptance-rail-run`.
 
-## Persona catalogue and workspace activation (PT-1)
+## Team member catalogue and workspace activation (PT-1)
 
-The persona team ([Dossier](../../persona-team/index.html), AGT-3573, decisions
-PT-D1 and PT-D12) starts with a versioned catalogue and an application-owned
-activation per workspace. Nothing runs yet: principals and grants (PT-2) and
-scheduling (PT-3) read these records.
+An Agent role is a versioned template. A Team member is an instance at one
+installation, workspace or project, with its own principal, allowance and
+history. The [team Dossier](../../persona-team/index.html#team-member-owner-decisions)
+records the Owner's decisions for PT-14.
 
-- **Descriptor.** `docs/app/schemas/persona.schema.json` (`PersonaDescriptorV1`):
+- **Instance routes (PT-14).** `GET /api/workspaces/{id}/team-members/instances`
+  lists Team members at the workspace and its projects. The parallel collection
+  `/api/team-members/installation/instances` lists installation Team members for the
+  Owner. Both collections accept an optional `q` for a case-insensitive
+  substring of the current name, a historical name, the current handle or an
+  alias. An absent or blank query lists every readable instance. The detail
+  route resolves the stable `prs_*` instance ID or a current or previous
+  `@handle` in the requested collection. Each instance includes `roleId`,
+  `descriptorRevision`, `descriptorDigest`, `place: { kind, id }`, `name`,
+  the compatible `displayName` field, `handle`, `previousHandles`, `nameHistory`,
+  the effective settings, state and activation history. Follow-up requests may
+  use the returned stable instance ID.
+  The Owner's installation roster at `GET /api/team-members/installation/team`
+  and the `role` object in `GET /api/team-members/installation/team/{role}`
+  include `name` and `handle` for instantiated roles. These fields are null
+  for roles awaiting activation. The returned `instanceId` identifies the
+  instance on the installation identity route.
+- **Team member memory routes (PT-18).** The Owner can read memory under
+  `{collection}/{instanceId}` on either instance collection above, including
+  retired instances. An unknown instance in the requested scope returns 404.
+  `GET .../decisions` returns the instance's `TeamMemberDecisionV1` array, newest
+  by outcome time or creation time. Each record has `id`, `instanceId`, `kind`,
+  `title`, `text`, `links`, `createdAtUtc`, `state`, nullable `ownerDecision`
+  and optional `measuredResult` and `decisionId`. The latter links new
+  accepted or rejected items to their [installation decision record](../contracts/decision-records.md).
+  The outcome object has `outcome`, `reason`,
+  `actor` (nullable for older records) and `atUtc`. A card-shaped proposal has
+  kind `draft-card`. Its links are evidence references, its Dossier and any
+  promoted card. Other decision kinds are `proposal`, `decision-request` and
+  `objection`. The feed projection keeps the original team member item kind.
+  `GET .../log?limit=50&before={sequence}` returns `entries` in descending
+  sequence order and a nullable `nextBefore` to pass as `before` on the next
+  request. Omit `before` for the newest page. A non-positive cursor or limit
+  outside 1 to 100 returns `400 invalid-team-member-log-page`. Each entry includes
+  its schema version, instance ID, sequence, previous digest, event metadata
+  and digest. The newest page also returns `nameHistory` in recorded order.
+  Each entry includes `at`, `actor`, `action` (`rename` or `backfill`),
+  `oldName`, `newName`, `oldHandle` and `newHandle`. Requests with `before`
+  return an empty `nameHistory` array. The run log cursor and verification
+  cover the run log entries. `GET .../log/verify` reports `valid`, `firstBrokenSequence` and
+  `occurrenceKey` from the saved chain. The last two fields are null on a valid
+  chain. If an entry is missing or unreadable its occurrence key may be null.
+  Both views are read-only and use the same instance ID as the instance page.
+- **Team member profile (AGT-4969).** The profile header reads
+  `GET .../{instanceId}/profile` on either instance collection for runs and
+  active days, note and decision counts, weekly development, model history,
+  the last context, session costs and name history. Its permission and
+  projection fields are defined in the [profile API contract](../contracts/operator-api.md#read-a-team-member-profile).
+- **Team member decision writes (PT-18).** The existing Owner operation
+  `POST /api/workspaces/{id}/team-members/items/{itemId}/decision` records the actor,
+  reason and time with the item state. `accepted` still promotes eligible
+  proposals, and `rejected` still records the proposal fingerprint suppression.
+  `deferred` with optional `reviewAtUtc` keeps a proposal open. Decision
+  requests and objections can take `accepted`, `rejected` or `changed` without
+  promoting a card. Legacy `resolved` requests still work and project as
+  `changed`. Findings still take `resolved`. Explicit `changed` is also
+  available for proposals and requires a reason describing the change.
+  Optional `measuredResult` accepts up to 1,200 characters. A missing reason
+  for other outcomes keeps the existing `owner-decision` fallback. Invalid
+  decisions return `400 invalid-team-member-item-decision`. A retired team member or
+  already closed item returns 409. Older accepted, rejected and resolved
+  records project their reason and time from item history.
+- **Create and rename.** `POST {collection}` takes `roleId` and `place`, plus
+  optional `displayName`, `handle`, `attributes`, `allowance`, `scope`,
+  `reason` and `steeringConfirmation`. The workspace route takes its own
+  workspace ID or an unarchived project ID in that workspace. The installation
+  route takes `{ "kind": "installation", "id": "installation-model-watch" }`.
+  Create needs Owner authority and fresh step-up, returns 201 in `shadow`,
+  and returns the instance URL in `Location`. The
+  [team naming strategy](../contracts/team-definition.md#naming-strategy)
+  supplies the name when `displayName` is absent. A name is reserved within
+  its place for the lifetime of the installation, including after rename or
+  retirement. The canonical handle uses `@name-place` in lowercase ASCII.
+  Project handles use the project short code when available. If a name has no
+  letters or digits that reduce to ASCII, its handle uses lowercase Unicode
+  code points prefixed with `u` for the name part. Handle collisions add a
+  number before the place suffix. A role that disallows the kind returns `400 team-member-place-not-allowed`. Production and Review
+  accept only a project place. Cost, Quality, Reliability, Security, Design,
+  Documentation and Product also accept project places. A full place returns
+  `409 team-member-place-limit`. Inactive Team members retain their slot and retired
+  Team members free it. The Owner can send `PUT {collection}/{instanceId}/identity`
+  with `displayName` to rename an instance in any state. A rename returns the
+  updated instance, regenerates the canonical handle, retains the old handle,
+  and records the old and new names in the installation name journal and
+  member log. For callers that still send `handle` on create or rename, Studio
+  registers it as an additional alias. Names use 1 to 200 characters. A name
+  already reserved by this team returns `409 team-member-name-taken`. An
+  installation-wide alias collision returns `409 team-member-handle-taken`.
+  On first runtime read, Studio assigns names to older unnamed instances and
+  retains their previous role-and-place labels and handles. Existing explicit
+  names are preserved when they are unique. The name journal is stored in
+  SQLite under the existing installation activation storage. It replays
+  pending projections after restart. Naming returns
+  `503 team-member-naming-settings-unavailable` when an existing data
+  repository has yet to publish its initial snapshot.
+- **Instance lifecycle.** `POST {collection}/{instanceId}/pause`, `/resume`,
+  `/deactivate` and `/retire` take an optional `reason` and return the updated
+  instance. `POST {collection}/{instanceId}/activate` reactivates an inactive
+  Team member at its saved place with fresh step-up and the saved settings as
+  defaults. Steering always requires the current scoped preview. Workspace
+  sheet, attributes, adopt and run-now routes also accept an instance ID.
+- **Migration and compatibility.** The workspace list still returns
+  `teamMembers` (Agent roles and their compatibility activation) and adds an
+  `instances` array. Existing role IDs resolve to the workspace Team member, or
+  to the Team member at Steering's confirmed project. When a role allows several
+  workspace Team members, the earliest non-retired one supplies the alias.
+  The activation store derives each old activation's ID from its workspace and
+  original key, preserving the snapshot, principal, history and occurrence
+  references. Installation state keeps its existing directory. Historical
+  items, reports and receipts retain their `teamMemberId` and expose
+  `instanceId`. The workspace budget returns the existing `teamMembers` map and
+  an `instances` map keyed by instance ID.
+  The list also returns `modelCategories`, the model categories a Team
+  member's settings can choose (AGT-4977).
+
+- **Descriptor.** `docs/app/schemas/team-member.schema.json` (`TeamMemberDescriptorV1`):
   id, revision (`year.month.sequence`), title, aspect, kind
-  (`persona | presenter | manager`), a charter of at most 600 characters,
+  (`team-member | presenter | manager | dispatcher`), a charter of at most 600 characters,
   scope (projects, areas, excluded paths), owner-set attributes (focus weights
   summing to 100, autonomy A0 to A2, risk appetite, thoroughness, signal
-  threshold), persona operations, model capability class and thinking, cadence,
-  triggers, weekly budget, report template and fact floors.
-  `AgentStudio.Personas.PersonaDescriptorValidator` mirrors the schema in code
+  threshold), team member operations, model capability class and thinking, cadence,
+  triggers, alarms, weekly budget, report template and fact floors.
+  Optional `cadence.minGap` is a positive ISO 8601 time duration (hours, minutes
+  and seconds) with a 30-minute default. `triggers` supply unread events and
+  optional `alarms` supply immediate outage wakes. Both lists use distinct
+  dotted event names. An omitted `alarms` list subscribes to zero alarms.
+  `AgentStudio.TeamMembers.TeamMemberDescriptorValidator` mirrors the schema in code
   and adds what a schema cannot state: focus weights sum to 100, A2 and the
-  manager operations belong to managers only.
-- **Catalogue.** The eleven starter descriptors live in
-  `backend/Policies/personas/<id>.persona.json` and are embedded in the
-  backend (`PersonaCatalogue`). `revisions.lock.json` beside them records the
-  digest of every published revision; `PersonaCatalogueTests` validates every
+  manager operations belong to managers only. `places` accepts a non-empty
+  set of `installation`, `workspace` and `project`, defaulting to
+  `["workspace"]`. `maxPerPlace` is a positive integer and defaults to 1.
+- **Catalogue.** The starter Agent role descriptors live in
+  `backend/Policies/team-members/<id>.team-member.json` and are embedded in the
+  backend (`TeamMemberCatalogue`). `revisions.lock.json` beside them records the
+  digest of every published revision; `TeamMemberCatalogueTests` validates every
   file against the schema and fails when a file changed without a new
   revision. The operations warden and the cost controller carry
   `startsActive: true`; activation still needs the Owner.
-- **Digest.** `PersonaDescriptorDigest`: `sha256:` over the descriptor as
+- **Department reports.** `GET /api/workspaces/{id}/team-members/reports` serves
+  workspace readers, including the Owner and the Team overview. The overview
+  associates the latest report with each Team member using `instanceId`.
+  Completed [department reports](runner.md#department-reports-and-history-reads)
+  include `status`, `statusReason` and `figures` with platform-computed trends.
+  Readers can pass the same `instanceId` to the figure series route below.
+- **Digest.** `TeamMemberDescriptorDigest`: `sha256:` over the descriptor as
   compact JSON with keys sorted ordinally. Formatting never changes it.
-- **Activation store.** `PersonaActivationStore` keeps activations and forks
+- **Activation store.** `TeamMemberActivationStore` keeps activations and forks
   per workspace in `.metadata/personas/<workspace>.json`, written only through
   the routes below. An activation stores a snapshot of the descriptor it runs,
   so a new catalogue revision changes nothing until the Owner adopts it.
-- **Routes.** `GET /api/workspaces/{id}/personas` lists every catalogue entry
-  and custom persona with its activation (state `shadow`, `active`, `paused`
+- **Transition.** Use `/api/team-members/…` for installation routes and
+  `/api/workspaces/{id}/team-members/…` for workspace routes. The previous
+  `/api/personas/…` and `/api/workspaces/{id}/personas/…` routes serve the same
+  operations, authorization, status and IDs. They send the RFC 9745
+  `Deprecation: @1796860800` header and retain legacy JSON names for older clients.
+  The dispatch and instruction catalogue routes follow the same segment change.
+  Installation assignment reads accept the `teamMember` filter and its previous
+  `persona` spelling.
+  Current responses use `teamMember`, `teamMemberId` and `teamMembers` where
+  the corresponding fields existed before. Request binding accepts the former
+  field names during rollout. `instanceId` remains the identifier for follow-up
+  instance, identity, lifecycle and memory requests.
+- **Storage rollout.** Readers accept both record vocabularies. Writes retain
+  existing persisted keys, kinds, IDs and paths, including
+  `.metadata/personas/<workspace>.json`. A separate rollout starts writing the
+  new names when every host has these readers. It removes the aliases and old
+  readers when every host and studio-op installation runs the renamed version.
+- **Routes.** `GET /api/workspaces/{id}/team-members` lists every catalogue entry
+  and custom Agent role with its compatibility activation (state `shadow`, `active`, `paused`
   or `inactive`) and `adoptableRevision` when the catalogue has a newer one.
-  `POST .../personas/{personaId}/activate` takes optional `attributes`,
+  `POST .../team-members/{teamMemberId}/activate` takes optional `attributes`,
   `allowance` and `scope` (narrowing only) and `reason`; it needs an active
   Owner and a fresh, single-use step-up (`403 step-up-required` otherwise),
   records `descriptorRevision`, `descriptorDigest` and the operations its
@@ -2388,12 +2600,14 @@ scheduling (PT-3) read these records.
   then needs a fresh code or passkey. An unused verification expires after
   five minutes.
   `.../pause`, `.../resume` and `.../deactivate` need the Owner and no
-  step-up. `.../fork` copies a catalogue persona into a custom persona
+  step-up. `.../fork` copies a catalogue team member into a custom team member
   (`id`, optional `title`, `charter`, `attributes`, `budget`, `scope`) with its
   own revision chain. `.../adopt` builds the next fork revision from the
   current catalogue revision plus the fork's own changes, or moves a live
   catalogue activation to the current revision; adopting into a live
   activation needs a step-up. Refusals answer `{ error, message }`.
+  An operator token or session uses the separate [team member change request](../contracts/operator-api.md#list-and-change-workspace-team-members)
+  route and applies the change only after the Owner approves that exact request.
 - **Steering build mandate (GP-D8 B).** Team lists Steering as inactive until
   an Owner activates it. Configure one target per workspace in the backend
   configuration under `Steering:Workspaces:<workspaceId>` with `ProjectId`,
@@ -2401,12 +2615,12 @@ scheduling (PT-3) read these records.
   form) and the indexed `AllowedPaths` list. Use a private workspace project.
   A public visibility report, unknown visibility, the public Studio repository,
   an archived or moved project, or a remote mismatch makes the scope unavailable.
-  A legacy custom persona with the `steering` ID keeps its identity and takes
+  A legacy custom team member with the `steering` ID keeps its identity and takes
   precedence in that workspace.
   The allowlist accepts exact paths for `.agent-studio/project.yml` and shell
   scripts in `.agent-studio/build/`.
-  In Team's Persona catalogue, **Preview Steering activation** calls the
-  Owner-only `GET /api/workspaces/{id}/personas/steering/activation-preview`.
+  In Team's Team member catalogue, **Preview Steering activation** calls the
+  Owner-only `GET /api/workspaces/{id}/team-members/steering/activation-preview`.
   It returns the named project and scope, configured paths, weekly allowance,
   policy revisions and evidence coverage, or an `unavailableReason` with
   no scope or confirmation. Coverage counts revision-tagged stages from the
@@ -2417,7 +2631,7 @@ scheduling (PT-3) read these records.
   project (`retained-reports`). A Task Server case store reports
   `linked-after-activation`; the Steering principal reads it.
   **Confirm Steering activation** sends the returned `confirmation` as
-  `steeringConfirmation` to the existing `POST .../personas/steering/activate`.
+  `steeringConfirmation` to the existing `POST .../team-members/steering/activate`.
   The server recalculates the binding before consuming the Owner's fresh,
   single-use step-up. A missing or stale confirmation returns
   `409 steering-preview-required`. Scope, allowance or attribute overrides
@@ -2426,7 +2640,7 @@ scheduling (PT-3) read these records.
   Steering's attribute and adopt routes return `409 steering-reactivation-required`.
   Change the mandate by deactivating it and confirming a fresh preview.
   Steering cannot be forked or commissioned as a one-off research card.
-  `run-now` returns `409 persona-not-running` for this case-driven role.
+  `run-now` returns `409 team-member-not-running` for this case-driven role.
   Scoped observation and redacted findings require the live standing grant.
   Drafts and feedback require active status, current revisions, available
   allowance and approved build-data paths. The authorization is for ordinary
@@ -2448,7 +2662,7 @@ scheduling (PT-3) read these records.
     receipt names the revert target, no other card of the project area is
     open, the weekly draft-card allowance has room, and the live grant
     admits the request at the current integration revision. The card is a
-    Ready coding card with the persona as author. It cites the case and
+    Ready coding card with the team member as author. It cites the case and
     report IDs and states the hypothesis, allowed paths, seven-day baseline,
     canary, GP-D9 B comparison window, stop criteria and revert target.
   - **Steer.** New attempt evidence goes to a linked card through the
@@ -2470,7 +2684,7 @@ scheduling (PT-3) read these records.
   ID and `steering-case:<workspaceId>/<conditionKey>` creation source are
   reserved for the server path; an ordinary create with that source is
   refused. The Owner-only
-  `GET /api/workspaces/{id}/personas/steering/cases` returns the ledger:
+  `GET /api/workspaces/{id}/team-members/steering/cases` returns the ledger:
   cards, updates and the latest decision per condition with sources and
   unknowns.
 
@@ -2493,7 +2707,7 @@ scheduling (PT-3) read these records.
   grant admits them. A revoked, paused or lapsed grant stops measurement and
   every revert effect until the Owner restores it. Standing grants last seven
   days, so a trial window that outlives the grant needs the Owner's renewal
-  (`POST .../personas/renew-grants`).
+  (`POST .../team-members/renew-grants`).
   - **Experiment receipt.** When a Steering card completes with an
     `integrated-delivery` completion claim, the case record gets an
     `experiment` that pins the trial revision (the claim's commit), the
@@ -2548,7 +2762,7 @@ scheduling (PT-3) read these records.
     restoration that someone else integrated and verified closes it as
     `restored-elsewhere`.
   - **Owner reconciliation.** The Owner-only
-    `POST /api/workspaces/{id}/personas/steering/experiments/{experimentId}/reconcile`
+    `POST /api/workspaces/{id}/team-members/steering/experiments/{experimentId}/reconcile`
     takes `{ "resolution": "revert" | "keep", "head": "<current integration sha>" }`
     for a revert held by `intervening-edit`. `keep` closes the experiment as
     `superseded` with the human revision in place. `revert` lets the next
@@ -2559,37 +2773,94 @@ scheduling (PT-3) read these records.
     `400 steering-resolution-invalid` and an unknown experiment returns
     `404 steering-experiment-not-found`. A repeat of an applied resolution
     returns the experiment unchanged. Each call appends
-    `persona.steering.reconcile` to the IAM audit.
-    `GET .../personas/steering/cases` returns each `experiment` with its
+    `team-member.steering.reconcile` to the IAM audit.
+    `GET .../team-members/steering/cases` returns each `experiment` with its
     outcome and revert.
-- **One-off research cards.** In Team’s Persona catalogue, select **Run as
-  research card** for an inactive built-in persona. The project picker
-  (`GET .../personas/research-card-projects`) lists writable projects in the
-  selected workspace. `POST .../personas/{personaId}/research-card` takes
+- **One-off research cards.** In Team’s Team member catalogue, select **Run as
+  research card** for an inactive built-in team member. The project picker
+  (`GET .../team-members/research-card-projects`) lists writable projects in the
+  selected workspace. `POST .../team-members/{teamMemberId}/research-card` takes
   `projectId`, inclusive `start` and `end` dates, and a UUID `requestId`. It
   requires normal card creation and workspace Magazine publication authority.
   The response contains the Ready research card’s `taskKey`. Reuse the request
   ID with the same selection to recover that key after a lost response. A new
   commission uses a new request ID. The card inherits the research pipeline
-  and declares the ED-02 Magazine bundle. Commissioning leaves persona
+  and declares the ED-02 Magazine bundle. Commissioning leaves team member
   activations, grants, and schedules untouched.
-- **Audit.** Every change appends `persona.activate`, `persona.pause`,
-  `persona.resume`, `persona.deactivate`, `persona.fork` or `persona.adopt` to
-  the IAM audit with target `persona:<workspace>/<personaId>`.
-- **Character sheet (PT-7).** `PUT .../personas/{personaId}/attributes` requires
+- **Audit.** Every change appends `team-member.activate`, `team-member.pause`,
+  `team-member.resume`, `team-member.deactivate`, `team-member.fork` or `team-member.adopt` to
+  the IAM audit with target `team member:<workspace>/<teamMemberId>`.
+- **Character sheet (PT-7).** `PUT .../team-members/{teamMemberId}/attributes` requires
   an Owner and fresh step-up, validates focus weights at 100 and A2 only for
   managers, and creates a new activation revision without changing the
   allowance. The Sheet tab states each attribute's effect.
-  `GET .../personas/{personaId}/sheet` projects 30-day, lifetime and
-  activation-revision records from persona items, occurrence receipts and
-  reports. Rates include denominators and hide below five decided items;
+  The request may set `attributes.modelCategory` to an exact Token Economy
+  tier from `GET /api/model-selection`. The activation override takes priority
+  over the descriptor's optional `model.capabilityClass`, followed by the
+  central team member category. Omitting `modelCategory` preserves an existing
+  override. A category-only edit preserves the other attributes. Send
+  `resetModelCategory: true` alongside `attributes` to remove it
+  and resume descriptor or central inheritance. An unknown tier or a
+  simultaneous set and reset returns `invalid-team-member-attributes` before
+  consuming the step-up. Stored descriptors and forks with legacy `balanced`
+  or `frontier` values migrate on load to `Balanced` or `Frontier`, with their
+  activation revisions, grant identities and historical events preserved.
+  `GET .../team-members/{teamMemberId}/sheet` projects 30-day, lifetime and
+  activation-revision records from team member items, occurrence receipts and
+  reports. `nextWake` is null for team members outside the standard workspace
+  scheduler or with no scheduled wake. Otherwise it supplies `atUtc` and
+  `cause` (`base-rhythm`, `self-set` or `alarm`). Due wakes waiting for
+  admission can show a time in the past. Rates include denominators and hide below five decided items;
   priced cost uses the historical token price catalogue and unknown-price
   sessions remain separate. Misses count externally raised Critical items
   with a matching scoped area and incident-tagged cards with an explicit
-  `area:<area>` tag; an earlier item from this persona suppresses a miss.
+  `area:<area>` tag; an earlier item from this team member suppresses a miss.
   Experience uses
   accepted importance with a 90-day half-life. Rank is eligibility for Owner
   review only and never changes grants or allowances.
+
+### Departments overview
+
+Open **Departments** from Team at `#/workspace/team/departments` to see the
+projects across the workspaces you can read. Each project lists its department
+team members. The row opens the latest department report and its figure history.
+The view starts with 90 days of history and offers 30 and 365 days. The view
+reads the existing series API once per figure, with inclusive UTC bounds and
+its default raw granularity. Shadow reports can appear as the latest report.
+The series still contains published samples only.
+
+`GET /api/workspaces/{id}/team-members/departments` requires workspace read access.
+It takes only the workspace ID. An unknown workspace returns 404. The response
+is an array with one row per project team member whose role uses the department
+report template, including team members with no report. A workspace without
+departments returns an empty array. Each row has `projectId` for grouping,
+`instanceId` for the [series request](#team-member-figure-series), and `name` for
+display. `report` is the latest published or shadow report with department
+status and figures, or null. Earlier report formats stay readable through
+the reports feed. When `report` is null, `stubReason` is the reason from the
+most recent admission stub, if present. `lastRunAtUtc` is the most recent
+recorded lease claim time, or null. A stub is a no-call receipt and does not
+count as a run. `nextWake` uses the sheet contract above, including the same
+cause values and null for an unscheduled team member.
+
+### Team member figure series
+
+`GET /api/workspaces/{id}/team-members/instances/{instanceId}/series` requires
+workspace read access and resolves the instance in that workspace. It accepts
+optional `figure` (case-sensitive name, all figures by default), `from` and
+`to` (inclusive ISO 8601 timestamps), and `granularity` (default `raw`).
+`to` defaults to the current time and `from` to seven days before `to`.
+An unknown instance returns 404. An invalid range, figure name or granularity
+returns `400 history-query-invalid`. A valid query without matching points
+returns an empty page.
+
+The response uses the [team member history page contract](runner.md#department-reports-and-history-reads).
+Each point has a UTC publication time `at`, the figure name in `series`,
+and `data` with `name`, `value`, `unit`, `source` and the platform's
+weekly `trend`. Use the figure name from a point as the `figure` query
+parameter to follow that series across reports. The route reads published
+department reports from the same atomic store as the workspace reports feed.
+Legacy reports have no figure points.
 
 ## Dossier links and retired parent fields
 
@@ -2672,8 +2943,8 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   Git ancestry, Remote Review build-tests grades, and deterministic gate logs.
 - [`backend/Features/Tasks/ReviewEvidenceLog.cs`](../../../backend/Features/Tasks/ReviewEvidenceLog.cs) and
   `ScreenshotIndexService.cs`: review evidence and visual proof.
-- `backend/Features/Personas/`: persona descriptor, catalogue, workspace
-  activation store and routes (PT-1); `backend/Policies/personas/` holds the
+- `backend/Features/TeamMembers/`: team member descriptor, catalogue, workspace
+  activation store and routes (PT-1); `backend/Policies/team-members/` holds the
   starter descriptors and `revisions.lock.json`.
 - `backend/Features/Registry/WorkspaceSettingsService.cs` and
   `WorkspaceSettingsEndpoints.cs`: per-workspace default orchestrator settings
@@ -2786,6 +3057,21 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   results and card summaries; unknown or ambiguous ids, ids in code, and a bare
   `D7` outside text that names exactly one Dossier stay plain text. Prompts
   sent to agents are unchanged.
+- The HTML previews of a Dossier are read-only (AGT-5027).
+  `GET /api/projects/{projectName}/workbenches/{id}/previews` returns
+  `{ workbenchId, folder, items }`: every `.html` or `.htm` file below the
+  Dossier folder (the folder named like the Dossier that holds its
+  `workbench.json`, else the entry page's folder), the entry page first, each
+  with `path` (folder-relative), `repoPath` and `bytes`; hidden folders,
+  `node_modules` and links are skipped, at most 200 files. 404 for an unknown
+  Dossier. `GET /api/projects/{projectName}/workbenches/{id}/previews/{**relPath}`
+  serves one file below that folder (HTML plus the CSS, JavaScript, JSON,
+  image and `woff2` files it loads by relative path) with
+  `Content-Security-Policy: sandbox allow-scripts; form-action 'none'; frame-ancestors 'self'`,
+  `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. A path with
+  a `..` or empty segment, a rooted path, a link, Git metadata, another type or
+  a file over 20 MiB is refused with 404. Both read the published Wiki snapshot
+  without Git. The Concept tab frames these files with `sandbox="allow-scripts"`.
 - Dossier relevance is independent of lifecycle. An optional `review` block in
   `workbench.json` records `current`, `partially-superseded`, `superseded`, or
   `historical`, successor Dossier keys, the server-assigned review time,
@@ -3647,10 +3933,10 @@ can answer reads without a blocking refresh wait.
 
 The project-scoped `line-guardian` uses the dispatcher's role-file pattern,
 with kind `guardian` and aspect `delivery`, independently of dispatcher
-strategies and ordinary persona occurrence scheduling. Its charter, exact
-rights tiers and budget are in `backend/Policies/personas/line-guardian.*.v1.json`.
+strategies and ordinary team member occurrence scheduling. Its charter, exact
+rights tiers and budget are in `backend/Policies/team-members/line-guardian.*.v1.json`.
 Authority starts in shadow and changes only through an owner project setting.
-Its principal is `persona:line-guardian:<project-id>`. The receipt journal,
+Its principal is `team member:line-guardian:<project-id>`. The receipt journal,
 budget admission, owner requests and API are documented in
 [pipeline.md](pipeline.md#line-guardian-authority-and-shadow-journal-rt-8-agt-4009).
 
@@ -3680,8 +3966,8 @@ recall sweep or automatically reopen existing operator parks.
 A research card can commission a Magazine article through `POST /api/tasks`.
 Supply `mode: "research"` and a `magazineDeliverable` object with `scope`
 (`installation`, `workspace:<id>`, or `project:<id>`) and an optional `slug`,
-`personaId`, `roleId`, and `reportingWindow`. The reporting window has
-inclusive ISO dates `start` and `end`. Persona and role IDs come from the
+`teamMemberId`, `roleId`, and `reportingWindow`. The reporting window has
+inclusive ISO dates `start` and `end`. Team member and role IDs come from the
 built-in catalogue. Studio resolves the scope to its canonical ID, checks card
 write and `magazine.write` for that audience, and records the authenticated
 author and authorization time. If the author omits the slug, Studio derives
@@ -3689,7 +3975,7 @@ it once from the card key.
 
 The generated brief names acceptance as the authorization to publish and
 requests `results/article.md` (Markdown), `results/article.json` (title,
-summary, kind, persona, and sources), and `results/items.json` (the scored
+summary, kind, team member, and sources), and `results/items.json` (the scored
 item array). The research Result tab continues to use `results/report.html`
 as its primary document. Files under `results/` carry article content. The
 task declaration supplies the destination and its authority.

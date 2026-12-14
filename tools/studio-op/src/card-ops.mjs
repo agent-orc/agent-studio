@@ -1,6 +1,7 @@
 // AGT-4782: single-card operations that needed raw API calls or the Studio UI on 6 December 2026:
 // run and review attempts, an operator park that holds a card out of dispatch in its lane,
 // reading and replacing the brief, deleting an unstarted draft, and the short summary.
+// AGT-5029: the operator mark that lets a card run alone in its project.
 import fs from 'node:fs';
 import { usage } from './args.mjs';
 import { isTokenShaped } from './credential.mjs';
@@ -12,6 +13,7 @@ const enc = encodeURIComponent;
 const MAX_BRIEF_BYTES = 256 * 1024;
 const SUMMARY_MAX = 1000;
 const PARK_REASON = { min: 8, max: 500 };
+const EXCLUSIVE_REASON = { min: 8, max: 500 };
 const STOP_WAIT = { attempts: 30, delayMs: 2000 };
 const DIFF_LINES = 40;
 
@@ -23,6 +25,12 @@ function key1(positionals, usageLine) {
 
 function lines(...parts) {
   return parts.flat().filter(part => part !== null && part !== undefined && part !== '').join('\n');
+}
+
+export function briefFindingLines(briefCheck) {
+  if (briefCheck?.status !== 'findings') return [];
+  return (briefCheck.findings ?? []).flatMap(({ item, quote, proposal }) =>
+    [`  Item: ${item}`, `  Quote: ${quote}`, `  Proposal: ${proposal}`]);
 }
 
 function refused(code, message, body = {}) {
@@ -247,6 +255,32 @@ export const cardCommands = {
       const answer = await cardWrite(ctx, key, options.project, 'POST', '/unpark');
       return { data: { key, wasParked: answer?.wasParked ?? null, answer },
         text: answer?.wasParked === false ? `${key} was not parked.` : `Unparked ${key}; it is offered to dispatch again in ${answer?.state ?? 'its lane'}.` };
+    },
+  },
+
+  // AGT-5029: the operator mark "run alone in this project".
+  exclusive: {
+    summary: 'exclusive KEY on --reason "..." | off: let the card run alone in its project, or allow parallel runs again.',
+    spec: { project: 'string', reason: 'string' },
+    async run(ctx, positionals, options) {
+      const usageLine = 'exclusive KEY on --reason "why" | exclusive KEY off [--project NAME]';
+      const [key, state, ...rest] = positionals;
+      if (!key || !['on', 'off'].includes(state) || rest.length) throw usage('missing-argument', usageLine);
+      if (state === 'off') {
+        if (options.reason !== undefined) throw usage('unexpected-option', 'exclusive KEY off takes no --reason.');
+        const answer = await cardWrite(ctx, key, options.project, 'PUT', '/exclusive', { exclusive: false });
+        return { data: { key, exclusive: null, changed: answer?.changed ?? null, answer },
+          text: answer?.changed === false ? `${key} was not marked to run alone.`
+            : `${key} no longer runs alone; other cards of its project may run beside it.` };
+      }
+      if (options.reason === undefined)
+        throw usage('exclusive-reason-required', 'exclusive KEY on needs --reason; Studio records it on the card and in its timeline.');
+      const reason = oneLine(options.reason, 'reason', EXCLUSIVE_REASON);
+      const answer = await cardWrite(ctx, key, options.project, 'PUT', '/exclusive', { exclusive: true, reason });
+      const mark = answer?.exclusive ?? { reason };
+      return { data: { key, exclusive: mark, changed: answer?.changed ?? null, answer },
+        text: `${key} runs alone in its project: ${mark.reason}. It starts only when no other card of the project runs, `
+          + `and nothing else starts while it runs. Clear it with studio-op exclusive ${key} off.` };
     },
   },
 

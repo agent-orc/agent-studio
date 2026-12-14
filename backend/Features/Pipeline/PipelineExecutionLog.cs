@@ -616,6 +616,7 @@ public sealed class PipelineExecutionLog : IBoundedCacheOwner
                 if (File.Exists(tmp)) File.Delete(tmp);
             }
             _readCache.Remove(NormalizeKey(jobFolderPath));
+            AgentStudio.Tasks.SidecarFileGeneration.MarkFolderChanged(path);
             return true;
         }
         catch (Exception ex)

@@ -62,7 +62,7 @@ public sealed class ReviewProjectionService
 
     private IReadOnlyList<TimelineEvent> ReadTimeline(string folder)
     {
-        var file = new FileInfo(AgentStudio.Tasks.TaskPaths.TimelineLog(folder));
+        var file = new FileInfo(AgentStudio.Shared.TaskPaths.TimelineLog(folder));
         if (!file.Exists) return [];
         // Stat before reading: a write in between leaves a newer file than the
         // remembered stamp, so the next read parses it again.

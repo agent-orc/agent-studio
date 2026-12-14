@@ -233,7 +233,7 @@ public sealed partial class TaskServerStore
     /// reader stays open only until the caller stops at an admissible task.
     /// With <paramref name="requirePolicy"/> a host without a policy serves none.
     /// </summary>
-    private static async IAsyncEnumerable<TaskDto> ReadClaimableTasksAsync(
+    private async IAsyncEnumerable<TaskDto> ReadClaimableTasksAsync(
         SqliteConnection connection,
         SqliteTransaction transaction,
         string hostId,
@@ -264,7 +264,11 @@ public sealed partial class TaskServerStore
             """, transaction, ("$host", hostId), ("$requirePolicy", requirePolicy ? 1 : 0));
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
-            yield return ReadTask(reader);
+        {
+            var task = ReadTask(reader);
+            if (!await CodingPreparationWaitsAsync(connection, transaction, task.TaskId, hostId, ct))
+                yield return task;
+        }
     }
 
     /// <summary>

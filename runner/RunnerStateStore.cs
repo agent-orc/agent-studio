@@ -176,6 +176,7 @@ public sealed class RunnerStateStore
             var path = StatePath(slot.TaskKey);
             if (File.Exists(path)) File.Delete(path);
         }
+        WorkerAttemptTemp.Remove(slot.WorkerDirectory);
         try
         {
             if (Directory.Exists(slot.WorkerDirectory)) Directory.Delete(slot.WorkerDirectory, recursive: true);
@@ -189,6 +190,12 @@ public sealed class RunnerStateStore
 
     /// <summary>All writes are atomic and synchronous, so flush is an explicit lifecycle marker.</summary>
     public void Flush() { }
+
+    // A writer holds the gate through fsync and atomic replacement.
+    internal void WaitForPendingWrites()
+    {
+        lock (_gate) { }
+    }
 
     private string StatePath(string taskKey)
         => Path.Combine(Root, $"{GitWorkspace.SafeSegment(taskKey)}.slot.json");

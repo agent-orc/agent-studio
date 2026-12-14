@@ -74,6 +74,56 @@ public sealed class RouteUsageHostTests : IDisposable
     }
 
     [Fact]
+    public async Task Latency_reports_both_windows_and_uses_the_same_route_inventory_and_permission_as_stalls()
+    {
+        using var factory = BuildFactory();
+        using var client = CreateClient(factory);
+        var resolver = factory.Services.GetRequiredService<RouteTemplateResolver>();
+        Assert.Contains(new RouteDefinition("GET", ApiLatencyEndpoints.Route), resolver.Routes());
+        Assert.Equal(RoutePermissionCatalog.Resolve("GET", ApiStallEndpoints.Route),
+            RoutePermissionCatalog.Resolve("GET", ApiLatencyEndpoints.Route));
+
+        using var first = await client.GetAsync("/api/v1/studio/board");
+        first.EnsureSuccessStatusCode();
+        _clock.Advance(TimeSpan.FromHours(1));
+        using var second = await client.GetAsync("/api/v1/studio/board");
+        second.EnsureSuccessStatusCode();
+        using var unknown = await client.GetAsync("/api/unknown-for-latency/private-id");
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+
+        using var response = await client.GetAsync(ApiLatencyEndpoints.Route);
+        response.EnsureSuccessStatusCode();
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        var report = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(_clock.GetUtcNow(), report.GetProperty("asOfUtc").GetDateTimeOffset());
+        CheckWindow("lastHour", 1);
+        CheckWindow("last24Hours", 2);
+
+        var warnings = report.GetProperty("warnings").EnumerateArray().ToArray();
+        Assert.Equal(2, warnings.Length);
+        Assert.Equal((2000, 10), (warnings[0].GetProperty("thresholdMs").GetInt32(), warnings[0].GetProperty("minimumCount").GetInt32()));
+        Assert.Equal((5000, 3), (warnings[1].GetProperty("thresholdMs").GetInt32(), warnings[1].GetProperty("minimumCount").GetInt32()));
+        Assert.All(warnings, row => Assert.Equal("ok", row.GetProperty("status").GetString()));
+
+        var usage = factory.Services.GetRequiredService<RouteUsageStore>().Snapshot();
+        Assert.Contains(usage.Routes, row => row.Method == "GET" && row.Template == ApiLatencyEndpoints.Route);
+
+        void CheckWindow(string name, int count)
+        {
+            var rows = report.GetProperty(name).EnumerateArray().ToArray();
+            var board = Assert.Single(rows, row => row.GetProperty("route").GetString() == "/api/tasks/grouped");
+            Assert.Equal("GET", board.GetProperty("method").GetString());
+            Assert.Equal(count, board.GetProperty("count").GetInt32());
+            Assert.True(board.GetProperty("maxMs").GetDouble() >= board.GetProperty("p95Ms").GetDouble());
+            Assert.True(board.GetProperty("p95Ms").GetDouble() >= board.GetProperty("p50Ms").GetDouble());
+            Assert.Contains(rows, row => row.GetProperty("route").GetString() == "unmatched");
+            Assert.DoesNotContain(rows, row => row.GetProperty("route").GetString()!.Contains("private-id", StringComparison.Ordinal));
+            var scores = rows.Select(row => row.GetProperty("p95Ms").GetDouble() * row.GetProperty("count").GetInt64()).ToArray();
+            Assert.Equal(scores.OrderDescending(), scores);
+        }
+    }
+
+    [Fact]
     public void The_audit_import_maps_paths_with_ids_to_their_templates()
     {
         using var factory = BuildFactory();

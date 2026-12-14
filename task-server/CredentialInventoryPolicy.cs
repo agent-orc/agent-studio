@@ -53,7 +53,7 @@ public static class CredentialInventoryPolicy
                     result.Add(new($"required:review:{host.Id}:{group.Key}", "repository", host.Id,
                         "review_read_file", "Private repository read access", [key], group.Key, "read", null,
                         null, "missing", true,
-                        "Add a repository-scoped read credential to RUNNER_REVIEW_GIT_CREDENTIALS_FILE and verify the read probe.",
+                        "Check GitHub App coverage and the enrolled review host's project binding, then verify the read probe.",
                         group.Select(review => review.TaskKey).Where(key => key.Length > 0)
                             .Distinct(StringComparer.Ordinal).ToArray()));
                 }

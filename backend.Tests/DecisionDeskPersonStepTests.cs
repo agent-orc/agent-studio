@@ -16,27 +16,27 @@ namespace AgentStudio.Tests;
 public sealed partial class DecisionDeskReadTests
 {
     [Fact]
-    public async Task PersonStep_Persona_activation_is_read_from_Team_after_the_Owner_uses_its_step_up()
+    public async Task PersonStep_TeamMember_activation_is_read_from_Team_after_the_Owner_uses_its_step_up()
     {
         const string key = "ALPHA-21";
         WriteCard(key, TaskStates.Escalated, TaskModes.Research);
         using var factory = Build(networked: true);
-        ConfigurePersonStep(factory.Services, "PersonaActivations", key, ("PersonaId", "cost-controller"));
+        ConfigurePersonStep(factory.Services, "TeamMemberActivations", key, ("TeamMemberId", "cost-controller"));
         var security = factory.Services.GetRequiredService<AccessSecurityStore>();
         var owner = security.Bootstrap(new BootstrapRequest("owner.account", "owner password phrase!", null));
         using var http = SessionClient(factory, owner.SessionToken, owner.CsrfToken);
         var occurrence = await Occurrence(http, key);
         using var response = await Read(http, occurrence, key);
         var step = (await Body(response))["personStep"]!;
-        Assert.Equal("persona-activation", Value(step, "kind"));
+        Assert.Equal("team-member-activation", Value(step, "kind"));
         Assert.Equal("required", Value(step, "status"));
         Assert.Contains("cost-controller", Value(step, "subject"));
         Assert.Equal("/workspace/team", Value(step["surface"]!, "href"));
         Assert.True(step["canAct"]!.GetValue<bool>());
         var path = Value(step, "recheck");
-        Assert.Contains($"/api/workspaces/{DefaultWorkspace.Id}/personas", path);
+        Assert.Contains($"/api/workspaces/{DefaultWorkspace.Id}/team-members", path);
 
-        var activate = $"/api/workspaces/{DefaultWorkspace.Id}/personas/cost-controller/activate";
+        var activate = $"/api/workspaces/{DefaultWorkspace.Id}/team-members/cost-controller/activate";
         using var refusal = await http.PostAsJsonAsync(activate, new { });
         Assert.Equal(HttpStatusCode.Forbidden, refusal.StatusCode);
         StepUp(factory.Services, security, owner.SessionToken);

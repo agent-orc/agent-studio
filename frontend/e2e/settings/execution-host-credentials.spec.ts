@@ -176,7 +176,6 @@ test.describe('Execution Hosts credential view', () => {
     mkdirSync(SHOT_DIR, { recursive: true });
     // Tall enough that the whole Credentials section fits in the evidence screenshots.
     await page.setViewportSize({ width: 1600, height: 2200 });
-    await page.addInitScript(() => { try { localStorage.setItem('atp.flag.vsCodeLayout', '0'); } catch { /* ignore */ } });
     await stubBackgroundApis(page);
   });
 

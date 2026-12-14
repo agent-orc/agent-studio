@@ -473,9 +473,11 @@ dotnet task-server.dll retention restore --store /srv/agent-orchestrator/data --
 `POST /api/v1/management/backups` produces (`snapshot.db`), an explicit JSON
 file for every archive manifest (`manifests/`), every referenced cold archive
 payload (`cold/<project>/<task>/<timestamp>/payload.zip`), an analysis export
-(`export/`), `inventory.json` (schema version 1: `files[]` with
+(`export/`), encrypted attempt roots when present (`attempt-root-secrets/*.enc`),
+`inventory.json` (schema version 2: `files[]` with
 `relativePath`/`size`/`sha256`, `taskCount`, `coldPayloadCount`, `totalBytes`,
-`setSha256`, and `warnings[]`), and `complete.json` written last. The snapshot
+`setSha256`, `warnings[]`, and `attemptWrappingKeyFingerprint` when roots
+are present), and `complete.json` written last. The snapshot
 is the source of truth for manifest enumeration and exports. A missing payload
 or hash mismatch aborts the set before `complete.json` is written.
 `GET /backups/full` lists sets from
@@ -484,9 +486,16 @@ recomputes every file hash and checks the inventory and completion hashes;
 `POST /backups/full/{id}/restore` requires
 `Maintenance` mode, restores the snapshot through the same path as
 `POST /management/restore`, atomically replaces the configured archive tree,
-and rewrites every manifest payload path for that host. A pre-restore database
-snapshot and the old archive tree form the rollback boundary if any later step
-fails. A full set is therefore relocatable to a different `ARCHIVE_PATH`.
+and rewrites every manifest payload path for that host. For schema version 2,
+restore also replaces the attempt root directory. Install the off-host
+`TaskServer:AttemptCredentialWrappingKeyFile` copy matching
+`attemptWrappingKeyFingerprint` outside the attempt root directory before
+restoring a set with roots. Restore checks the fingerprint and authenticates the envelopes before overwriting
+live data. The wrapping key never travels in the set. The Owner records its
+off-host confirmation in [Credentials](studio-backup-restore.md#confirm-an-off-host-copy).
+A pre-restore database snapshot and the old archive and root directories form
+the rollback boundary if a later step fails. Older sets with schema version 1
+remain restorable and leave the installed root directory as it is. A full set is therefore relocatable to a different `ARCHIVE_PATH`.
 The ordinary SQLite backup and restore routes deliberately include only the
 database. They do not copy cold payloads; use a full backup set whenever
 archived artifacts must be recoverable from that backup alone.
@@ -529,6 +538,46 @@ dotnet task-server.dll backup full --TaskServer:DataDirectory /srv/agent-orchest
 dotnet task-server.dll backup verify-full <backup-id> --TaskServer:DataDirectory /srv/agent-orchestrator/data
 dotnet task-server.dll backup restore-full <backup-id> --TaskServer:DataDirectory /srv/agent-orchestrator/data
 ```
+
+Pass `--TaskServer:AttemptCredentialWrappingKeyFile /path/to/escrow-copy`
+to a backup or restore command that needs the key, or configure the same
+file in the environment. `verify-full` checks the inventory and member hashes
+without a key. Take a full set while credential writes are quiescent when
+you need an exact point-in-time capture of both SQLite and attempt roots.
+
+### Rotate the attempt wrapping key
+
+Stop Task Server and any offline commands that write its data directory.
+Set `TASK_DATA_DIR` to its effective data directory and `ACTIVE_KEY_FILE`
+to the file configured by `TaskServer:AttemptCredentialWrappingKeyFile`.
+As the service account, generate a fresh protected file outside the data
+and backup directories, and set `NEXT_KEY_FILE` to that path.
+
+```sh
+(umask 077 && set -C && openssl rand -base64 32 > "$NEXT_KEY_FILE")
+NEXT_FINGERPRINT=$(dotnet task-server.dll root-key fingerprint "$NEXT_KEY_FILE")
+dotnet task-server.dll root-key prepare "$TASK_DATA_DIR" "$ACTIVE_KEY_FILE" "$NEXT_KEY_FILE" "$NEXT_FINGERPRINT"
+```
+
+`prepare` stages replacement wrappers for the data keys, upgrades legacy
+directly encrypted records, and authenticates every staged envelope with
+the replacement. The original files and key remain usable during this
+step. On interruption, repeat `prepare` with the same inputs. A file with
+another fingerprint is refused.
+
+Once verified, point `TaskServer:AttemptCredentialWrappingKeyFile` at
+`NEXT_KEY_FILE` and finish with that file. Keep the service stopped until
+the command returns success. Task Server refuses to start while a verified
+rotation is pending.
+
+```sh
+dotnet task-server.dll root-key finish "$TASK_DATA_DIR" "$NEXT_KEY_FILE" "$NEXT_FINGERPRINT"
+```
+
+If interrupted after changing the key, keep the replacement configured
+and rerun `finish`. Once finished, start the service, confirm the
+off-host copy in Credentials, and take a new full backup. Retain matching
+key copies for earlier full sets in your recovery window.
 
 The authenticated full-backup verify and restore API responses include
 `identitySha256`, a digest of stable authority, principal, human-account,

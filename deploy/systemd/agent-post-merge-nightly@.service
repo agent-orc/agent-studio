@@ -7,6 +7,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory=%h
+# Set RUNNER_STATE_DIR to the enrolled coding service's absolute state directory.
 EnvironmentFile=%h/.config/agent-studio/post-merge-%i.env
 ExecStart=/opt/agent-host/current/agent-host post-merge-run --mode nightly
 Nice=19

@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.Runner;
 
 public sealed record RemoteQueueStarvationItem
@@ -75,6 +77,8 @@ public static class RemoteClaimDurableRefusal
 /// <summary>Pure policy for the ready-queue starvation watchdog.</summary>
 public static class RemoteQueueStarvationPolicy
 {
+    internal const string RunnerClaimHold = "runner-claim-hold";
+
     /// <summary>
     /// AGT-4815: how long an unrefused Ready card may wait beside skipped cards
     /// before it counts as passed over. Runners poll every few seconds.
@@ -90,7 +94,8 @@ public static class RemoteQueueStarvationPolicy
         IEnumerable<ClientIdentity> runners,
         bool allowsLocalCoding = false,
         bool denyAllLocalRuns = false,
-        IReadOnlyDictionary<string, TaskIntegrationStatus>? integration = null)
+        IReadOnlyDictionary<string, TaskIntegrationStatus>? integration = null,
+        Func<string, RunnerClaimHoldDto?>? claimHoldForRunner = null)
     {
         var liveRunners = runners
             .Where(runner => string.Equals(
@@ -101,9 +106,22 @@ public static class RemoteQueueStarvationPolicy
             .Where(runner => runner.LastSeenAt is { } lastSeen
                              && now - lastSeen.ToUniversalTime() <= TimeSpan.FromMinutes(2))
             .ToList();
-        var availableSlots = liveRunners
-            .Where(runner => runner.DrainRequestedAt is null)
-            .Sum(runner => Math.Max(0, runner.RunnerAvailableSlots ?? 0));
+        var admittingRunners = liveRunners.Where(runner => runner.DrainRequestedAt is null)
+            .Select(runner => (Runner: runner, Hold: claimHoldForRunner?.Invoke(runner.Id)))
+            .ToArray();
+        var availableSlots = admittingRunners.Where(entry => entry.Hold is null)
+            .Sum(entry => Math.Max(0, entry.Runner.RunnerAvailableSlots ?? 0));
+        var heldRunners = admittingRunners.Where(entry => entry.Hold is not null).ToArray();
+
+        string? DescribeHostHolds(TaskInfo task)
+        {
+            var settings = projectSettings(task.ProjectName);
+            var held = heldRunners.Where(entry => ProjectExecutionPolicy.IsAssignedRemote(
+                settings, entry.Runner.Id, entry.Runner.DisplayName))
+                .Select(entry => $"{entry.Runner.DisplayName} {entry.Hold!.Code} since {entry.Hold.Since:O}: {entry.Hold.Reason}")
+                .ToArray();
+            return held.Length == 0 ? null : string.Join(", ", held);
+        }
         var lastSuccessfulClaimAt = liveRunners
             .Where(runner => runner.RunnerLastClaimAt is not null)
             .Select(runner => runner.RunnerLastClaimAt!.Value.ToUniversalTime())
@@ -176,25 +194,32 @@ public static class RemoteQueueStarvationPolicy
                            || (claimProgressStalled
                                && now - candidate.Task.EnteredLaneAt.ToUniversalTime() >= threshold))
             .OrderBy(candidate => candidate.Task.EnteredLaneAt)
-            .Select(candidate => new RemoteQueueStarvationItem
+            .Select(candidate =>
             {
-                TaskKey = candidate.Task.Key ?? candidate.Task.TaskKey ?? candidate.Task.Id,
-                TaskId = candidate.Task.Id,
-                ProjectName = candidate.Task.ProjectName,
-                Title = candidate.Task.Title,
-                EnteredLaneAt = candidate.Task.EnteredLaneAt,
-                LastRejection = candidate.Task.RemoteDispatchRejection,
-                BlockReasonCode = candidate.LocalPlacementBlocked ? RemoteExecutionRequirement.Code
-                    : !candidate.Gate.AllowsPickup ? "build-profile-gate"
-                    : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } disk ? disk.Code
-                    : candidate.Task.RemoteDispatchRejection is { IsCompletionPending: true } completion ? completion.Code : null,
-                BlockReason = candidate.LocalPlacementBlocked
-                    ? $"Project {candidate.Task.ProjectName} is placed at local execution, but local agent execution is disabled on this orchestrator."
-                    : !candidate.Gate.AllowsPickup ? candidate.Gate.Reason
-                    : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } pressure ? pressure.Reason
-                    : candidate.Task.RemoteDispatchRejection is { IsCompletionPending: true } pending ? $"{pending.Code}: {pending.Reason}" : null,
-                ClaimSkipped = skippedIds.Contains(candidate.Task.Id),
-                WaitsBehind = claimable.Contains(candidate.Task.Id) ? SkippedIn(candidate.Task.ProjectName) : [],
+                var item = new RemoteQueueStarvationItem
+                {
+                    TaskKey = candidate.Task.Key ?? candidate.Task.TaskKey ?? candidate.Task.Id,
+                    TaskId = candidate.Task.Id,
+                    ProjectName = candidate.Task.ProjectName,
+                    Title = candidate.Task.Title,
+                    EnteredLaneAt = candidate.Task.EnteredLaneAt,
+                    LastRejection = candidate.Task.RemoteDispatchRejection,
+                    BlockReasonCode = candidate.LocalPlacementBlocked ? RemoteExecutionRequirement.Code
+                        : !candidate.Gate.AllowsPickup ? "build-profile-gate"
+                        : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } disk ? disk.Code
+                        : candidate.Task.RemoteDispatchRejection is { IsCompletionPending: true } completion ? completion.Code : null,
+                    BlockReason = candidate.LocalPlacementBlocked
+                        ? $"Project {candidate.Task.ProjectName} is placed at local execution, but local agent execution is disabled on this orchestrator."
+                        : !candidate.Gate.AllowsPickup ? candidate.Gate.Reason
+                        : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } pressure ? pressure.Reason
+                        : candidate.Task.RemoteDispatchRejection is { IsCompletionPending: true } pending ? $"{pending.Code}: {pending.Reason}" : null,
+                    ClaimSkipped = skippedIds.Contains(candidate.Task.Id),
+                    WaitsBehind = claimable.Contains(candidate.Task.Id) ? SkippedIn(candidate.Task.ProjectName) : [],
+                };
+                if (item.BlockReason is null && item.LastRejection is null && item.WaitsBehind.Count == 0
+                    && DescribeHostHolds(candidate.Task) is { } reason)
+                    return item with { BlockReasonCode = RunnerClaimHold, BlockReason = reason };
+                return item;
             })
             .ToList();
         var hasRejections = items.Any(item => item.LastRejection is not null);
@@ -203,7 +228,7 @@ public static class RemoteQueueStarvationPolicy
         {
             Active = items.Count > 0
                      && (availableSlots > 0 || items.Any(item =>
-                         item.BlockReasonCode is "build-profile-gate" or RemoteExecutionRequirement.Code)),
+                         item.BlockReasonCode is "build-profile-gate" or RemoteExecutionRequirement.Code or RunnerClaimHold)),
             WaitingTaskCount = items.Count,
             AvailableSlots = availableSlots,
             ThresholdMinutes = Math.Max(1, (int)Math.Ceiling(threshold.TotalMinutes)),
@@ -387,7 +412,8 @@ public sealed class RemoteQueueStarvationWatchdog : BackgroundService
             _clients.ListAll(),
             _runner?.AllowsLocalCoding == true,
             SecurityProfiles.IsNetworked(_configuration),
-            integration);
+            integration,
+            id => _executors?.CurrentClaimHold(id, now));
         if (_executors is not null)
             next = RemoteQueueStarvationLatchOverlay.Apply(next,
                 ProviderAuthLatchPolicy.Detect(_executors.ListCapabilitySnapshots(), now));
@@ -450,7 +476,8 @@ public sealed class RemoteQueueStarvationWatchdog : BackgroundService
             return;
         }
 
-        var signature = string.Join(',', next.Items.Select(item => $"{item.TaskKey}:{item.BlockReasonCode}:{item.BlockReason}"));
+        var signature = string.Join(',', next.Items.Select(item => item.BlockReasonCode == RemoteQueueStarvationPolicy.RunnerClaimHold
+            ? $"{item.TaskKey}:{item.BlockReasonCode}" : $"{item.TaskKey}:{item.BlockReasonCode}:{item.BlockReason}"));
         var repeatDue = _lastWarningAt is null || now - _lastWarningAt >= TimeSpan.FromMinutes(30);
         if (string.Equals(signature, _warningSignature, StringComparison.Ordinal) && !repeatDue)
             return;

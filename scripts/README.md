@@ -219,6 +219,7 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 ## `scripts/release`
 
 - [`changelog-section.sh`](release/changelog-section.sh)
+- [`check-release-entry-points.sh`](release/check-release-entry-points.sh)
 - [`extract-release-notes.sh`](release/extract-release-notes.sh)
 - [`generate-build-manifest.mjs`](release/generate-build-manifest.mjs)
 - [`generate-build-manifest.test.sh`](release/generate-build-manifest.test.sh)
@@ -320,6 +321,8 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`check-disclosure-markers.test.mjs`](../frontend/scripts/check-disclosure-markers.test.mjs)
 - [`check-explicit-locales.mjs`](../frontend/scripts/check-explicit-locales.mjs)
 - [`check-explicit-locales.test.mjs`](../frontend/scripts/check-explicit-locales.test.mjs)
+- [`check-import-graph.mjs`](../frontend/scripts/check-import-graph.mjs)
+- [`check-import-graph.test.mjs`](../frontend/scripts/check-import-graph.test.mjs)
 - [`check-lane-strings.mjs`](../frontend/scripts/check-lane-strings.mjs)
 - [`check-lane-strings.test.mjs`](../frontend/scripts/check-lane-strings.test.mjs)
 - [`check-segmented-controls.mjs`](../frontend/scripts/check-segmented-controls.mjs)
@@ -335,6 +338,7 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`generate-e2e-coverage-map.mjs`](../frontend/scripts/generate-e2e-coverage-map.mjs)
 - [`generate-smoke-specs.mjs`](../frontend/scripts/generate-smoke-specs.mjs)
 - [`git-state-pill-shots.mjs`](../frontend/scripts/git-state-pill-shots.mjs)
+- [`import-graph.mjs`](../frontend/scripts/import-graph.mjs)
 - [`inject-tooltip-import.mjs`](../frontend/scripts/inject-tooltip-import.mjs)
 - [`migrate-title-to-tooltip.mjs`](../frontend/scripts/migrate-title-to-tooltip.mjs)
 - [`monolith-networked-browser-smoke.mjs`](../frontend/scripts/monolith-networked-browser-smoke.mjs)

@@ -142,11 +142,11 @@ public sealed class ModelSelectionPlannerTests
     }
 
     [Fact]
-    public void Persona_waits_when_configured_fallback_has_no_same_class_proof()
+    public void TeamMember_waits_when_configured_fallback_has_no_same_class_proof()
     {
         var request = Request() with
         {
-            Consumer = SelectionConsumers.Persona,
+            Consumer = SelectionConsumers.TeamMember,
             Required = new SelectionRequirements(SameClassOnly: true),
         };
         var facts = Facts(97) with

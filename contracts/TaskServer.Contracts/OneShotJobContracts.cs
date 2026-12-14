@@ -59,7 +59,8 @@ public sealed record OneShotLedgerAck(string Disposition);
 public sealed record OneShotCallSource(string JobId, string RunnerId, string HostId, string Cli,
     string RequestedModel, string? RequestedThinkingLevel, string Step, string? Consumer, string Actor,
     string PromptHash, string? Template, string? CreationId, string Outcome, string? CardClass = null,
-    string? CardMode = null, ModelInvocationContext? Invocation = null, ModelCallProvenance? CodingProvenance = null, bool Truncated = false);
+    string? CardMode = null, ModelInvocationContext? Invocation = null, ModelCallProvenance? CodingProvenance = null, bool Truncated = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ModelCallTrigger? DecisionTrigger = null);
 
 public sealed record OneShotCoverageRow(string InvocationId, string? TaskId, string? Card, long FinishedAtMs,
     OneShotCallSource Source, string Granularity, OneShotTurnCoverage? TurnUsage, int ObservedResponses, int Quarantined);

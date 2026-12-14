@@ -1,3 +1,4 @@
+using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Data.Sqlite;
 using System.Text.Json;
@@ -125,11 +126,12 @@ public sealed partial class TaskServerStore
 
     private static string TimelineEventSummary(EventDto evt)
     {
-        if (evt.Kind != "quota.meter-unavailable") return evt.Kind;
+        if (evt.Kind is not ("quota.meter-unavailable" or TimelineEventKinds.CodingPreparationHeld)) return evt.Kind;
         try
         {
             using var payload = JsonDocument.Parse(evt.PayloadJson);
-            return payload.RootElement.TryGetProperty("message", out var message)
+            return payload.RootElement.ValueKind == JsonValueKind.Object
+                && payload.RootElement.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.String
                 ? message.GetString() ?? evt.Kind : evt.Kind;
         }
         catch (JsonException) { return evt.Kind; }

@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace AgentStudio.TaskServer.Contracts;
 
 /// <summary>
@@ -14,7 +17,22 @@ public sealed record SetQuotaCapsRequest(string CapsJson);
 
 public sealed record SetQuotaModelRoutesRequest(string ModelRoutesJson);
 
-public sealed record SetCliQuotaWaitPolicyRequest(string WaitPolicyJson);
+public sealed record SetCliQuotaWaitPolicyRequest(string? WaitPolicyJson)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Enabled
+    {
+        get;
+        init => field = value ?? throw new JsonException("enabled must be a boolean.");
+    }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ThresholdMinutes
+    {
+        get;
+        init => field = value ?? throw new JsonException("thresholdMinutes must be an integer.");
+    }
+}
 
 /// <summary>
 /// The single global row of CLI/quota settings. Each PUT route updates one

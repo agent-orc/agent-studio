@@ -1,3 +1,4 @@
+import { GraphMentionsDirective } from '../../../focus-graph/references/graph-mention-picker/graph-mention-picker';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -26,7 +27,7 @@ import type {
 import {
   buildChatNavigationContext,
 } from '../../../../features/orchestrator';
-import { AssignmentPanelComponent } from '../../../persona-team';
+import { AssignmentPanelComponent } from '../../../team-member-team';
 import { ChatComponent } from 'coding-agent-chat/composer';
 import { ConversationViewComponent } from 'coding-agent-chat/conversation';
 import {
@@ -67,10 +68,10 @@ import {
   buildComposerContextAttachments,
   buildContextChipPresentation,
 } from '../../composer-location-context';
-import { UiPreferencesService } from '../../../shell/state/ui-preferences.service';
+import { UiPreferencesService } from '../../../../core/workspace/ui-preferences.service';
 import { PlanStripComponent } from '../../../plan-strip';
 import { OrchestratorTaskPlanStore } from '../../state/orchestrator-task-plan.store';
-import { StudioPanelStateService } from '../../../studio-shell/services/studio-panel-state.service';
+import { StudioPanelStateService } from '../../../../core/navigation/studio-panel-state.service';
 import { ConversationScrollFocusDirective } from '../../../../directives/conversation-scroll-focus.directive';
 
 /**
@@ -81,7 +82,7 @@ import { ConversationScrollFocusDirective } from '../../../../directives/convers
 @Component({
   selector: 'app-orchestrator-side-sheet',
   standalone: true,
-  imports: [
+  imports: [GraphMentionsDirective,
     ChatComponent, AssignmentPanelComponent,
     ConversationViewComponent,
     ConversationScrollFocusDirective,

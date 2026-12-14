@@ -576,30 +576,38 @@ compile, so its evidence is its own build log. Only the combined tip is
 compiled; an intermediate merge commit of a green train is not compiled on its
 own, and the merge-window run is what tests develop.
 
-**Stacked integration queue.** A project can enable parallel exact-candidate
-gates for reviewed remote deliveries with direct publication to `develop`.
-Set `{"enabled":true,"width":4}` through
+**Speculative integration gate.** Reviewed remote deliveries with direct
+publication to `develop` use a queue depth of two. When the head starts its
+normal gate, the coordinator can test the next eligible delivery on the exact
+head candidate if capacity is available. The next delivery uses its own
+integration gate selection, against its diff on that base, in an isolated
+workspace. Strict batch admission and the fast post-merge train keep their
+existing behavior.
+
+The queue retains red-repair and conflict-reservation order. A speculative
+verdict belongs to the next delivery only after the head's exact commit is
+published. When that delivery reaches the head, the runner takes the existing
+branch lock, reservation and ref-mutation lease, checks the reviewed result
+and fetches origin. The local lane and origin must both match the tested first
+parent. Green then uses the existing checked, non-force push of the tested
+commit. Red is recorded for that delivery only after the same validation.
+A failed or ejected head cancels unfinished work and discards a completed
+verdict. A changed develop tip, stale review or displaced delivery also
+invalidates the verdict and the lane falls back to its normal gate. Pending
+deliveries are rebuilt from their review settlements after restart.
+
 `PUT /api/projects/{projectName}/stacked-integration-queue` with
-`project.settings.write`. `GET /api/projects/settings` exposes the effective
-setting. Width defaults to 4, accepts 1 through 64, and is capped by observed
-free gate capacity. Projects with the setting off use the serial lane and its
-existing post-merge train.
+`project.settings.write` accepts `{"enabled":true,"width":2}`. The defaults
+for a missing setting or omitted fields are enabled and width 2. Width 1 or
+an explicit `enabled: false` keeps the serial lane. Values 2 through 64 remain
+readable and writable for existing callers and all run at depth two.
+`GET /api/projects/settings` exposes the recorded setting, or the defaults
+when unset.
 
-The coordinator uses the existing red-repair and conflict-reservation order.
-Each candidate starts on the preceding candidate and uses the project's
-integration gate level. Gates share ordinary host slots and use isolated
-workspaces. Publication follows that order and pushes the exact approved SHA
-by fast-forward. A failed gate invalidates the suffix, and a conflict stops
-preparation at that delivery until the earlier candidates settle. A moved
-publication base triggers a bounded rebuild. The precheck still examines
-waiting deliveries after each publication.
-
-The review settlement is the restart queue. A published prefix is recognized
-through origin and its gate receipts. Pending deliveries are reconstructed
-from the current tip, so gates for an unfinished suffix can run again after a
-restart. The hourly lane endpoint includes `peakConcurrentStackedGates` where
-the gate host returned execution timestamps. Lane events carry the candidate
-SHA and gate start and finish timestamps, with fresh rows for rebuilt candidates.
+Lane events record queue wait from delivery to dequeue and gate duration.
+`speculative-gate-settled` reports `used`, `discarded` or `cancelled`. Only a
+consumed verdict is recorded as `gate-finished` for the delivery. Gate execution
+timestamps contribute to the hourly lane's `peakConcurrentStackedGates` measure.
 
 After a green integration gate in `fast` or `balanced` the card records
 `post-merge-window-coverage.json` and a `post-merge-window` lane event: the
@@ -685,6 +693,25 @@ the oldest pending commit, whichever comes first. The worker fetches develop onc
 `FETCH_HEAD` before selecting the union of changed paths. Affected windows use
 the shared `testSelection` map above. Unknown paths and projects without a map
 select every routine suite. A full fallback or strategy-requested full routine window also runs the base suite.
+
+Affected windows can prioritize suites using `.agent-studio/merge-window-checks.json`
+from the pinned checkout. The optional file has `schemaVersion: 1` and a
+`checks` array of rows with `paths`
+(exact repository-relative files or directory prefixes ending in `/`) and
+`suites` (IDs declared in `project.yml` as `routine` or `merge-window`). The
+worker matches the union of each integration commit's first-parent paths,
+including both ends of a rename. It executes matching suites once after the
+selected builds and before lint and other tests. A `merge-window` suite runs
+only through a matching rule. Invalid rules stop planning before the worker
+posts a run. Recovered runs keep the command list recorded at admission.
+
+Studio prioritizes the full frontend unit suite for changes under `frontend/`,
+the `k8s-package` check for changes under `deploy/k8s/` (AGT-5030)
+and focused project-definition readers for changes to `.agent-studio/project.yml`.
+The post-merge receipt records their suite IDs and failing test names. A typed
+incident records the original card key when the attribution decision confirms
+the merge identified in the receipt.
+
 Nightly work can claim between 02:15 and 06:15 UTC. It runs the full routine
 suite on the same exact-tip rule, using AGT-3232 class partitions across free
 local host slots.
@@ -1237,7 +1264,7 @@ executor holds non-repair publication during a line stop. Explicit permissions
 continue to require an owner decision. RT-5 applies covering-folder integration
 holds and the shared union readers described below.
 
-Every applied decision records the PersonaLogEntryV1 decision fields: id,
+Every applied decision records the TeamMemberLogEntryV1 decision fields: id,
 rule/revision, frozen-facts digest, class/confidence, actions, held cards, lift
 condition and a reason capped at 280 characters. The log is retained with the
 quarantine store. Replayed receipts do not create duplicate repair cards or
@@ -1586,9 +1613,9 @@ pass reaches it. Each handoff decision writes one `integration-handoff-decision`
 log line with the decision, reason, owner, fence, run and branch.
 
 A handoff also ends when its publication ends (AGT-4749). After a green gate the
-runner publishes under the handoff. A push that returns a definite failure,
-such as `runtime-compatibility-unavailable`, `-incompatible` or `-changed`, a
-rejected push or a push error, first records its status as
+runner publishes under the handoff. A definite refusal such as
+`runtime-compatibility-incompatible`, a rejected push or a push error first
+records its status as
 `PublicationFailure` on the journal's handoff. The runner then rolls the
 unpublished merge back to the pre-merge tip under the rollback obligation and
 releases the handoff. The card fails with `integration-push-blocked`, and its
@@ -1601,6 +1628,16 @@ replays. It rolls an unpublished merge back, requeues the delivery with
 `gate-interrupted`, and releases the handoff. This holds at startup and in the
 push backstop's 15-second handoff pass, so a publication that cannot finish
 never holds develop.
+
+A reviewed delivery whose push returns `runtime-compatibility-unavailable`
+or `runtime-compatibility-changed` also releases its handoff after rollback.
+Studio keeps the wait in the pipeline push step with the delivery SHA, first
+refusal time and reason. Recovery can roll back and release a handoff if Studio
+stops after writing that wait. The delivery lane rechecks the catalog and
+replays only once it resolves. At six hours of unresolved evidence the lane
+records the timeout and parks the card in Escalated. See
+[Runtime catalog wait](../../concepts/task-integration-and-merge-workflow.md#runtime-catalog-wait-agt-4940)
+for the retry contract.
 
 A merge that meets another delivery's handoff on its ref is refused with
 `gate-interrupted` and a reason that starts with `Integration handoff hold:` and
@@ -3074,7 +3111,12 @@ comparison before Quality Studio's verdict contract can decide a review.
   build-tests reading rule instead of re-parsing the report, so the Evidence
   tab and the projection can never disagree about what one report says. Served
   folded onto `TaskInfo.reviewProjection` on every task list/detail response
-  and standalone at `GET /api/tasks/{jobId}/review-projection`. The escalation
+  and standalone at `GET /api/tasks/{jobId}/review-projection`. A remote
+  attempt's `failureClassification` carries the grade's recorded classification
+  when present. Its `summary` gives the settled detail for review infrastructure
+  and pre-verification plan skew, including the worker's reason when recorded.
+  Older grade files without the summary field and local attempts return null
+  for that field. The escalation
   banner, Result header, and board chip all render off this one projection
   instead of each parsing their own subset of review artifacts - a remote-only
   review history (seven Remote Review rounds, zero local grade files) reads as
@@ -5085,6 +5127,26 @@ Rules an agent must follow when it writes the file:
   Playwright caches.
 - Empty `build`, `test` and `lint` lists are valid. The gate then has no
   verify command and records `NotApplicable` (`No build/test defined`).
+- `preparation.timeoutSeconds` is optional (AGT-4997). It is how long the
+  prepare script of a coding checkout may run, in the local `ProjectRunner`
+  and the remote runner. A positive whole number of seconds; anything else is
+  `preparation-timeout-invalid`, and other fields under `preparation` are
+  `unknown-field`. The host bounds the value by
+  `ProjectPreparationTimeout.HostUpperLimitSeconds` (7200, 2 hours); a missing
+  field keeps `ProjectPreparationTimeout.DefaultSeconds` (1200, 20 minutes).
+  `ProjectPreparationExecutor.RunCodingCheckoutAsync` applies it, also when
+  the run is prepared with the integration target's definition, and reports
+  the applied budget as `ProjectPreparationResult.Timeout` and in the
+  `project-prepare started ... timeout=<seconds>s` log line. Build-test gates
+  and work containers keep their own budgets. A reader older than AGT-4997
+  rejects the section as `unknown-field`, so declare it only after every
+  runner and gate host runs the new reader. Agent Studio's own definition
+  omits it.
+
+  ```yaml
+  preparation:
+    timeoutSeconds: 3600
+  ```
 
 An invalid definition is a code failure of the delivery that carries it, in
 every gate path. A coding run on a card checkout is the one exception that may
@@ -5454,8 +5516,8 @@ and sync commits observed at delivery produce separate evidence kinds.
 Deterministic red-batch isolation records a semantic pair when isolation names two members with overlapping forecasts within the same immutable parent batch admission window. A failing two-card
 isolation child names a pair; for a two-card parent, both members must pass
 separately before the parent is treated as an interaction. Transport failures and failing singletons do not count.
-Decision ids and persona identity remain null until DS-6 supplies admission
-receipts. No persona selection or pickup behavior changes in DS-2.
+Decision ids and team member identity remain null until DS-6 supplies admission
+receipts. No team member selection or pickup behavior changes in DS-2.
 
 `GET /api/projects/{project}/dispatch/conflicts?from=&to=` requires project read
 access and returns a UTC half-open interval. Reads skip malformed, null or
@@ -5485,14 +5547,14 @@ Working decisions are RT-D8 B and RT-D13 B (shadow portion). The separate
 `line-guardian` role has kind `guardian`, aspect `delivery` and project scope.
 It starts in shadow with a recommended seven-day comparison period; only an
 owner changes authority. No timer promotes it. The DS-5 role and rights files
-live in `backend/Policies/personas/` with an append-only revision lock.
+live in `backend/Policies/team-members/` with an append-only revision lock.
 
 `LineGuardianStore` persists per-project authority, immutable decision
 comparisons, model reservations, receipt compute and expiring, use-capped
 owner requests beside `post-merge/` in `line-guardian/`. Each receipt records
 its proposed guardian decision beside the applied system decision. Shadow
 writes only this journal. Once live, per-test quarantine audit and repair
-creation use `persona:line-guardian:<project-id>`. RT-4 retains the mutation
+creation use `team member:line-guardian:<project-id>`. RT-4 retains the mutation
 path, evidence requirements and review-lane protections. Legacy receipts keep
 their compatibility repair path and also get a guardian observation.
 
@@ -5809,6 +5871,28 @@ and build-script changes retain the complete build because they can alter
 both build contracts. Cold workers and invalidated package/tool inputs also
 require preparation. Promotion retains its full verification.
 
+When integration verification cannot fence a contained delivery's diff (no
+review subject, or no readable delivery range), scope recovery adds the
+existing stack entry points to the changed paths so a docs-only visible diff
+cannot write a false NotApplicable receipt for earlier code. The defaults are
+top-level `*.sln` and `*.slnx` files and `frontend/package.json`. A repository
+whose build inputs live elsewhere, such as a Python or nested .NET project,
+declares further anchors in `.agent-studio/project.yml` (GAT-1):
+
+```yaml
+integration:
+  buildAnchors:
+    - pyproject.toml
+    - service/pyproject.toml
+```
+
+Each entry is a repository-relative file path; recovery adds it when the file
+exists in the integration checkout. A missing `integration` section declares
+no anchors and keeps the defaults. An absolute path, `.` or `..` segment,
+backslash, trailing slash or wildcard is refused as `build-anchor-invalid`;
+other fields under `integration` are reported as `unknown-field`. Agent
+Studio's own definition omits the field because the defaults cover it.
+
 A green Remote Review for the exact integration tree can supply the build
 verdict without another command. Under a compile-only strategy, changed commit
 ancestry or mechanical replay alone does not invalidate identical tree proof.
@@ -5893,10 +5977,14 @@ repository guardrails retain their authority.
 - Platform defaults ship as embedded resources under
   [backend/Policies/prompt-rules](../../../backend/Policies/prompt-rules). The
   backend validates its required default catalogue at startup.
-- Projects publish one UTF-8 Markdown file per block directly under
-  `.agent-studio/prompt-rules/` in their configured repository. This directory
-  is independent of `.agent-studio/project.yml`. Repository paths containing
-  symbolic links are excluded. The standalone v1 Task Server claim plane
+- Projects keep one UTF-8 Markdown file per block in the installation's
+  [Studio data repository](../contracts/studio-data-repository.md#goals-and-rules-for-agents),
+  at `workspaces/<workspace>/projects/<project>/rules/<id>.md` (AGT-4983).
+  Until a project's migration commit exists, the legacy files directly under
+  `.agent-studio/prompt-rules/` of its configured repository also apply for
+  ids the data repository does not hold; repository paths containing
+  symbolic links are excluded. A project without rule files of its own gets
+  the platform defaults alone. The standalone v1 Task Server claim plane
   does not invoke this backend enrichment step.
 - Platform ids are reserved. Platform rules are considered first in catalogue
   order, followed by project files in ordinal filename order. A heading
@@ -5916,7 +6004,7 @@ filename without `.md` and use lowercase letters, digits and hyphens. Use a
 `MAJOR.MINOR.PATCH` version. The `appliesTo.cli` and `appliesTo.mode` arrays
 both have to match. Use `["*"]` for all values, or list the lowercase CLI or
 mode ids. An optional `appliesTo.role` array (value `card-author`) selects the
-rule for prompts outside a task launch, such as persona runs and the task
+rule for prompts outside a task launch, such as team member runs and the task
 spawner; task launches ignore it. The file limit is 16,384 UTF-8 bytes.
 
 A platform rule with `"projectAddition": true` accepts a project file with
@@ -5926,7 +6014,7 @@ the default body, and its receipt has source `project` and reason
 `project-addition`. The [card-writing guide](../contracts/card-writing-guide.md)
 is the only such rule today.
 
-For example, `.agent-studio/prompt-rules/check-fixtures.md` could contain:
+For example, the project rule `rules/check-fixtures.md` could contain:
 
 ```markdown
 ---
@@ -5941,8 +6029,11 @@ For example, `.agent-studio/prompt-rules/check-fixtures.md` could contain:
 Check the fixture inventory before publishing a delivery.
 ```
 
-Update a project block through an ordinary project card. Keep its id and
-filename and bump its version with every content or selector change. Use a
+The Owner updates a project block with
+`PUT /api/projects/{projectName}/prompt-rules/{id}`, which commits it to the
+data repository under the Owner's name, or with a hand commit in the data
+repository. Keep its id and filename and bump its version with every content
+or selector change. Use a
 patch for clarifications, a minor for compatible additions, and a major for
 changes to required workflow or applicability. The same convention applies to
 shipped defaults. Adding a platform default also registers its id in the
@@ -5951,7 +6042,9 @@ required catalogue.
 The Task tab shows the latest `enrichment-report.json`. Its `ruleBlocks`
 entries carry the id, version, source (`platform-default` or `project`),
 source path, SHA-256 of the file bytes, decision (`included` or `skipped`) and
-reason. For an invalid file, metadata or its digest can be unavailable.
+reason. A project rule read from the data repository also carries
+`fileVersion`, its data-repository file version, which the run's version set
+records. For an invalid file, metadata or its digest can be unavailable.
 `ruleWarnings` carries a code, source path and message. A pre-step execution
 links to its own report in `intake/enrichment-reports/` so prior runs retain
 their recorded versions in pipeline history. Older reports load with empty

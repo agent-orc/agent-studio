@@ -1,0 +1,527 @@
+{
+  "schemaVersion": 1,
+  "id": "team-member-chat",
+  "title": "Team members as chat partners in the Studio chat",
+  "summary": "Who answers a chat message (@handle with rename aliases and retired members, the member covering the context, Studio chat), handover and blind second opinions through the AGT-4982 coordinator; what a member reads per chat turn, which is a run with its version set and at most 3 notes; typed proposals as coordinator decisions and accepted changes through the save path with impact preview and change record; 15 CLI turns measured for one-shot versus persistent sessions (Codex app-server first text 1.35 s versus 5.16 s, stop in 0.03 s); a reading of the Google, Anthropic and OpenAI terms for the own installation and the product; ten open decisions and fourteen implementation tasks for the Studio and coding-agent-chat.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "kind": "plan",
+  "state": "proposed",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-13T22:30:00Z",
+  "sourceTaskKeys": [
+    "AGT-5017"
+  ],
+  "relatedTaskKeys": [
+    "AGT-4773",
+    "AGT-5004",
+    "AGT-5005",
+    "AGT-5006",
+    "AGT-5007",
+    "AGT-5008",
+    "AGT-5009",
+    "AGT-5010",
+    "AGT-5011",
+    "AGT-5012",
+    "AGT-5013",
+    "CAC-31",
+    "CAC-32",
+    "AGT-4965",
+    "AGT-4977",
+    "AGT-4980",
+    "AGT-4982",
+    "AGT-4983",
+    "AGT-4984",
+    "AGT-4985",
+    "AGT-4986",
+    "AGT-4987",
+    "AGT-4968",
+    "AGT-4975",
+    "AGT-4976"
+  ],
+  "openDecisions": [
+    {
+      "id": "TM-D1",
+      "decisionId": "who-answers",
+      "title": "Who answers without an @handle",
+      "question": "Which partner answers a message that names no team member?",
+      "options": {
+        "A": "The single Active member whose scope covers the context answers; the composer shows \u0022To @handle\u0022 with the reason before sending; several covering members give suggestions; none gives the Studio chat",
+        "B": "The Studio chat answers and offers the covering members as one-click suggestions",
+        "C": "Only an explicit @handle reaches a member"
+      },
+      "recommended": "A",
+      "recommendation": "A. The single Active member whose scope covers the context answers; the composer shows \u0022To @handle\u0022 with the reason before sending; several covering members give suggestions; none gives the Studio chat",
+      "rationale": "The owner wants members to be the primary partners for their topics; the recipient chip shows who answers before the message leaves, and one click sends to the Studio chat instead.",
+      "status": "open"
+    },
+    {
+      "id": "TM-D2",
+      "decisionId": "handover",
+      "title": "Handover between members",
+      "question": "How does a conversation move from one member to another?",
+      "options": {
+        "A": "A member proposes a handover with a reason; the person continues with one click; an @handle typed by the person switches at once",
+        "B": "A member hands over automatically",
+        "C": "Only the person switches members"
+      },
+      "recommended": "A",
+      "recommendation": "A. A member proposes a handover with a reason; the person continues with one click; an @handle typed by the person switches at once",
+      "rationale": "The person keeps control and sees why; members cannot bounce a conversation between themselves.",
+      "status": "open"
+    },
+    {
+      "id": "TM-D3",
+      "decisionId": "second-opinion",
+      "title": "Second opinion and dissent in chat",
+      "question": "When does a second member answer, and who settles a disagreement?",
+      "options": {
+        "A": "On request (button, /second-opinion, or \u0022Ask with second opinion\u0022 before sending) and whenever the AGT-4982 coordinator returns the mode with second opinion; the coordinator names the blind giver and the dispute decider from the team file, compares the verdicts, and records an owner override as a lesson",
+        "B": "Every member answer gets a second opinion",
+        "C": "On request only; the chat starts the second member itself and the person judges whether the answers disagree"
+      },
+      "recommended": "A",
+      "recommendation": "A. On request (button, /second-opinion, or \u0022Ask with second opinion\u0022 before sending) and whenever the AGT-4982 coordinator returns the mode with second opinion; the coordinator names the blind giver and the dispute decider from the team file, compares the verdicts, and records an owner override as a lesson",
+      "rationale": "Follows owner decisions E11 to E13 through the one coordinator of AGT-4982 (contract C2) instead of a second implementation in the chat, and spends two or three turns only where the person or the team file asks for it.",
+      "status": "open"
+    },
+    {
+      "id": "TM-D4",
+      "decisionId": "grounds",
+      "title": "What a member reads per chat turn",
+      "question": "Which memory enters a member\u0027s chat turn, and how much?",
+      "options": {
+        "A": "Charter plus notes, decisions and owned goals within 8,000 bytes, each item with its id; the Log is not read",
+        "B": "The occurrence budget of 18,000 bytes",
+        "C": "Charter and notes only"
+      },
+      "recommended": "A",
+      "recommendation": "A. Charter plus notes, decisions and owned goals within 8,000 bytes, each item with its id; the Log is not read",
+      "rationale": "About 2,000 tokens fits beside the chat\u0027s own context budget (4,000 to 6,000 tokens automatic evidence, up to 8,000 attachments) and keeps the sources visible in the receipt.",
+      "status": "open"
+    },
+    {
+      "id": "TM-D5",
+      "decisionId": "chat-run",
+      "title": "Chat turn and the note limit",
+      "question": "Does a member chat turn count as a run for owner decision E6 (at most 3 notes per run)?",
+      "options": {
+        "A": "Yes: each member chat turn is a run with its own run id and version set and may write at most 3 notes in the same answer, without a closing turn",
+        "B": "No: notes count per conversation segment (turns of one member until 15 minutes idle, a handover or closing) and are proposed in one closing turn; the turns stay runs for versions and decisions",
+        "C": "No notes from the chat"
+      },
+      "recommended": "A",
+      "recommendation": "A. Yes: each member chat turn is a run with its own run id and version set and may write at most 3 notes in the same answer, without a closing turn",
+      "rationale": "Contract C3 already makes the chat turn a run. Counting notes per turn keeps one meaning of run, reuses the per-run-key counter of TeamMemberNotesService unchanged, needs no extra closing turn, and loses no notes when a session closes idle or crashes. The 40-note cap per member and the owner\u0027s view of every note bound the total.",
+      "status": "open"
+    },
+    {
+      "id": "TM-D6",
+      "decisionId": "proposal-rights",
+      "title": "Typed proposals of a member",
+      "question": "How do the typed proposals of AGT-5008 respect a member\u0027s rights?",
+      "options": {
+        "A": "Each proposal is a decision for the AGT-4982 coordinator: the chat maps the kind to an operation, asks the coordinator, and shows only what it returns (approval block, opinion group, raised upward, waiting for the owner); a refused proposal is never shown; the chat has no rights filter of its own",
+        "B": "Members make no typed proposals in the chat; they describe the action in text and the person uses the Studio chat or the editor",
+        "C": "Refused proposals are shown greyed with the missing right"
+      },
+      "recommended": "A",
+      "recommendation": "A. Each proposal is a decision for the AGT-4982 coordinator: the chat maps the kind to an operation, asks the coordinator, and shows only what it returns (approval block, opinion group, raised upward, waiting for the owner); a refused proposal is never shown; the chat has no rights filter of its own",
+      "rationale": "Contract C2 names one coordinator for team-member decisions and rules out a separate chat rights filter. Option A meets the card\u0027s rule that a proposal a member may not make is never shown. Option B is the state until AGT-4982 is delivered.",
+      "status": "open"
+    },
+    {
+      "id": "TM-D7",
+      "decisionId": "grant-from-chat",
+      "title": "Changes and rights from the chat",
+      "question": "How is a change accepted in the chat saved: a member\u0027s model, goals, agent rules, the team, or a right granted or withdrawn?",
+      "options": {
+        "A": "Through the normal save path: the approval block shows the AGT-4977 impact preview, Approve saves through the same route as the Team page, goal or rule editor with the preview id, and that route writes the new version and the AGT-4976 change record; a right is granted or withdrawn as a team edit by a human owner session (/grant, /revoke)",
+        "B": "The chat links to the matching editor with the change filled in, and the person saves there"
+      },
+      "recommended": "A",
+      "recommendation": "A. Through the normal save path: the approval block shows the AGT-4977 impact preview, Approve saves through the same route as the Team page, goal or rule editor with the preview id, and that route writes the new version and the AGT-4976 change record; a right is granted or withdrawn as a team edit by a human owner session (/grant, /revoke)",
+      "rationale": "Contract C4: one save path, one impact preview and one change record for every change, whether it starts on the Team page or in the chat. Option A saves the context switch without adding a second write path.",
+      "status": "open"
+    },
+    {
+      "id": "TM-D8",
+      "decisionId": "runtime",
+      "title": "Chat turn runtime for members",
+      "question": "How do member chat turns run?",
+      "options": {
+        "A": "Persistent session per conversation behind the AGT-5004 turn service: Codex app-server first (one process per host, one thread per member and context, 15 minutes idle close, resume), one-shot stays as fallback and for remote runners",
+        "B": "Keep the one-shot runtime of AGT-5004 only",
+        "C": "One CLI process per open session for every CLI"
+      },
+      "recommended": "A",
+      "recommendation": "A. Persistent session per conversation behind the AGT-5004 turn service: Codex app-server first (one process per host, one thread per member and context, 15 minutes idle close, resume), one-shot stays as fallback and for remote runners",
+      "rationale": "Measured on 13 December 2026: first text after 1.35 s instead of 5.16 s (medians), stop in 0.03 s, a message steers a running turn, and each thread after the first in one process cost about 19 MB, an extra process about 480 MB.",
+      "status": "open"
+    },
+    {
+      "id": "TM-D9",
+      "decisionId": "avatar",
+      "title": "Member avatar",
+      "question": "What does a member\u0027s avatar show?",
+      "options": {
+        "A": "A monogram from the member\u0027s name with a categorical colour from its instance id; no new data",
+        "B": "A stored avatar image per member (a new data field, in a separate card after the platform that reads it is deployed)"
+      },
+      "recommended": "A",
+      "recommendation": "A. A monogram from the member\u0027s name with a categorical colour from its instance id; no new data",
+      "rationale": "No avatar field exists today; a monogram is enough to tell members apart and avoids a data change in the area of AGT-4985 and AGT-4986.",
+      "status": "open"
+    },
+    {
+      "id": "TM-D10",
+      "decisionId": "credential",
+      "title": "Whose sign-in runs a turn",
+      "question": "Under whose CLI sign-in does a chat turn run when several people use one installation?",
+      "options": {
+        "A": "The sender\u0027s own sign-in or an API key the sender controls; turns of other people never run on the owner\u0027s plan",
+        "B": "The host\u0027s one sign-in for everyone",
+        "C": "API keys only"
+      },
+      "recommended": "A",
+      "recommendation": "A. The sender\u0027s own sign-in or an API key the sender controls; turns of other people never run on the owner\u0027s plan",
+      "rationale": "All three providers forbid sharing one personal sign-in with other people (quotes in the terms section); the list of allowed CLI and runtime pairs stays with the provider-terms decision.",
+      "status": "open"
+    }
+  ],
+  "implementationTasks": [
+    {
+      "id": "TM-1",
+      "title": "coding-agent-chat 0.7.0: participants on messages, @ mentions, recipient chip and handover marker",
+      "project": "Coding Agent Chat",
+      "summary": "The chat library learns who speaks: each message can carry a participant with name, role and avatar, the composer completes @handles, shows a recipient chip with a switch, and the conversation renders a handover marker. These are the generic parts the Studio needs to make team members chat partners. The card changes only the library and releases 0.7.0 after 0.6.0 (CAC-32). The Studio adopts it in TM-5.",
+      "dependsOn": [],
+      "dependsOnCards": [
+        "CAC-32"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "TM-1",
+        "criteria": [
+          "Unit tests show the author header with name, role and monogram, grouping of consecutive messages, and the fallback to \u0060actor\u0060 when \u0060author\u0060 is absent; existing tests stay green.",
+          "A keyboard test completes an @handle with arrow keys and Enter, closes with Esc, and cannot choose a disabled candidate.",
+          "\u0060recipientChanged\u0060 is emitted once per change, including the switch to \u0060Studio chat\u0060; a test proves it.",
+          "A \u0060conversation.handover\u0060 event renders as a divider with both handles and the reason.",
+          "Version 0.7.0 is released to the package registry with a changelog."
+        ]
+      },
+      "promptMarkdown": "# coding-agent-chat 0.7.0: participants on messages, @ mentions, recipient chip and handover marker\n\nRead AGENTS.md and docs/team-member-chat/index.html first. Apply the Dossier recommendation of each decision named below unless a recorded owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecision CH-D7 of docs/studio-chat-claude-code-parity (generic parts in the library), decisions TM-D1, TM-D2 and TM-D9.\n\n## Goal\ncoding-agent-chat 0.7.0 renders a participant (name, role, avatar) on messages, completes @handles in the composer, shows a recipient chip with a participant switch, and renders a handover marker.\n\n## Why\nConcept AGT-5017 (13 December 2026) makes team members the chat partners of the Studio chat. Version 0.4.1 has only a free-text \u0060actor\u0060 and a fixed \u0060WorkforceRole\u0060 enum without person ids, and the Studio hard-codes \u0060You\u0060 and \u0060Orchestrator\u0060 as actors. This card belongs to the coding-agent-chat repository (https://github.com/agent-orc/chat, English, its own release) and its project Coding Agent Chat. It must not change Agent Studio files. It builds on 0.6.0 (card CAC-32), which must be released first.\n\n## Do\n1. Add \u0060ChatParticipant {id, name, handle?, role?, kind: \u0027person\u0027 | \u0027agent\u0027 | \u0027system\u0027, avatar?: {initials, colorIndex 1..8, imageUrl?}}\u0060 and an optional \u0060author: ChatParticipant\u0060 on messages and events. Messages without \u0060author\u0060 keep rendering \u0060actor\u0060 as today.\n2. Message header: avatar (a monogram from \u0060initials\u0060 in categorical colour \u0060colorIndex\u0060 when no \u0060imageUrl\u0060), name, and role in muted text; group consecutive messages of the same author under one header.\n3. Composer mentions: input \u0060mentionCandidates: (ChatParticipant \u0026 {disabledReason?: string})[]\u0060. Typing \u0060@\u0060 opens a list filtered by handle, name and role; arrow keys, Enter and Esc work; a disabled candidate shows its reason and cannot be chosen; choosing inserts a mention token and emits \u0060mentionInserted {participantId}\u0060.\n4. Recipient chip above the input: inputs \u0060recipient: ChatParticipant | null\u0060 and \u0060recipientReason: string\u0060; it reads \u0060To @handle \u00B7 reason\u0060; its menu lists the candidates and a \u0060Studio chat\u0060 entry (participant switch); output \u0060recipientChanged {participantId | null}\u0060 once per change.\n5. Event kind \u0060conversation.handover {from, to, reason, summary?}\u0060 rendered as a full-width divider row \u0060@from handed over to @to: reason\u0060, with the summary collapsible.\n6. Screen-reader labels for avatar, chip, menu and divider; no information carried by colour alone. Release 0.7.0 with a changelog.\n\n## Not in this card\n- Second-opinion display and parallel streaming messages: TM-2.\n- Wiring in the Studio: TM-5.\n- Any Agent Studio file.\n\n## Acceptance\n- Unit tests show the author header with name, role and monogram, grouping of consecutive messages, and the fallback to \u0060actor\u0060 when \u0060author\u0060 is absent; existing tests stay green.\n- A keyboard test completes an @handle with arrow keys and Enter, closes with Esc, and cannot choose a disabled candidate.\n- \u0060recipientChanged\u0060 is emitted once per change, including the switch to \u0060Studio chat\u0060; a test proves it.\n- A \u0060conversation.handover\u0060 event renders as a divider with both handles and the reason.\n- Version 0.7.0 is released to the package registry with a changelog.\n"
+    },
+    {
+      "id": "TM-2",
+      "title": "coding-agent-chat 0.8.0: opinion group for second opinions and parallel streaming",
+      "project": "Coding Agent Chat",
+      "summary": "The library gets an opinion group: two answers to one question side by side, a label that the second member did not see the first answer, an agree or dissent badge, and the deciding member\u0027s answer below. Two messages can stream at the same time. This is the display for the second opinion of TM-9 and follows owner decisions E11 to E13. It changes only the library and releases 0.8.0.",
+      "dependsOn": [
+        "TM-1"
+      ],
+      "dependsOnCards": [],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "TM-2",
+        "criteria": [
+          "Unit tests render an opinion group in the states pending, agree and dissent with a decision, and the blind label.",
+          "A test streams text into two columns at once and both update in order.",
+          "The layout switches from side by side to stacked below 720 px (component test).",
+          "Version 0.8.0 is released with a changelog."
+        ]
+      },
+      "promptMarkdown": "# coding-agent-chat 0.8.0: opinion group for second opinions and parallel streaming\n\nRead AGENTS.md and docs/team-member-chat/index.html first. Apply the Dossier recommendation of each decision named below unless a recorded owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecision CH-D7 option A, decision TM-D3.\n\n## Goal\ncoding-agent-chat 0.8.0 renders an opinion group with two blind answers, an outcome and an optional decision, and streams two messages at once.\n\n## Why\nOwner decisions of 9 December 2026 (docs/global-personas/decision-authority): E11 \u0022Second opinions come from an instance of the distinct Second opinion role at each place. The team member uses a different perspective.\u0022 E12 \u0022The first decision and the second opinion run in parallel. The second team member works blind to the first verdict. Compare the verdicts afterwards.\u0022 E13 \u0022A third team member decides disagreements.\u0022 Concept AGT-5017 brings this into the chat. This card belongs to the coding-agent-chat repository (https://github.com/agent-orc/chat, English, its own release) and its project Coding Agent Chat. It must not change Agent Studio files.\n\n## Do\n1. Event kind \u0060opinion.group {id, question, opinions: [{author, text, status: running | done | failed, blind: boolean, verdict?: {position, optionId?, stance: yes | no | conditional}}], outcome: pending | agree | dissent, decision?: {author, text}}\u0060.\n2. Layout: opinions side by side from 720 px width, stacked below; each column has the author header of 0.7.0; a blind opinion shows \u0060did not see the first answer\u0060; the verdict line is shown under each answer.\n3. Outcome badge (\u0060Agree\u0060, \u0060Dissent\u0060, \u0060Pending\u0060) with text, not colour alone; the decision block sits below with its author and a \u0060decides\u0060 label.\n4. Two pending messages (or both opinion columns) stream text independently without scroll jumps.\n5. Release 0.8.0 with a changelog.\n\n## Not in this card\n- The Studio logic that runs, compares and records opinions: TM-9.\n- Any Agent Studio file.\n\n## Acceptance\n- Unit tests render an opinion group in the states pending, agree and dissent with a decision, and the blind label.\n- A test streams text into two columns at once and both update in order.\n- The layout switches from side by side to stacked below 720 px (component test).\n- Version 0.8.0 is released with a changelog.\n"
+    },
+    {
+      "id": "TM-3",
+      "title": "Chat turns accept an optional team member and run id",
+      "project": "Agent Studio",
+      "summary": "Stored chat turns learn optional fields for the answering team member, the reason it was chosen, a handover and the run id of the turn, but nothing writes them yet. Readers in the monolith and the Task Server must understand the fields on every host before TM-4 starts writing them. Old transcripts load unchanged. No visible change, and no file under backend/Features/TeamMembers changes.",
+      "dependsOn": [],
+      "dependsOnCards": [
+        "AGT-5004"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "TM-3",
+        "criteria": [
+          "A fixture turn with all new fields round-trips through the monolith store and the Task Server store; a test proves each.",
+          "A transcript line written before this change loads unchanged; a test proves it.",
+          "No production code path writes the new fields (reviewer checks the diff).",
+          "\u0060git diff --stat\u0060 shows no file under \u0060backend/Features/TeamMembers/\u0060.",
+          "Architecture guards and the tests that name OrchestratorChat are green."
+        ]
+      },
+      "promptMarkdown": "# Chat turns accept an optional team member and run id\n\nRead AGENTS.md and docs/team-member-chat/index.html first. Apply the Dossier recommendation of each decision named below unless a recorded owner decision selects another option, and record in results/status.md which option you implemented.\n\n## Goal\nEvery reader of orchestrator chat turns accepts and returns the optional fields \u0060memberInstanceId\u0060, \u0060memberHandle\u0060, \u0060memberName\u0060, \u0060memberRole\u0060, \u0060recipientReason\u0060, \u0060runId\u0060 and \u0060handover {fromInstanceId, toInstanceId, reason, summary}\u0060 without writing them.\n\n## Why\nConcept AGT-5017 lets team members answer in the chat; TM-4 will write these fields. Contract of the team-member area (13 December 2026, AGT-4975): a member\u0027s chat turn is a run and stores its version set; the version set is kept by the version store under the run id, so the turn record needs only \u0060runId\u0060. The card-writing rule says a new stored field is read on all hosts before it is written. Chat turns are stored as context-keyed JSONL in the monolith and in the Task Server SQLite context store (docs/concepts/orchestrator-chat.md). AGT-5004 adds \u0060steps\u0060 and \u0060status\u0060 to the same turn record; build on its shape if it is delivered first.\n\n## Do\n1. Add the optional fields to the orchestrator chat turn record used by \u0060OrchestratorChatPersistence\u0060 and to the Task Server orchestrator-context turn contract; absent fields mean the Studio chat answered.\n2. Return the fields unchanged from the routes that list turns (monolith and \u0060GET /api/v1/orchestrator-contexts/.../turns\u0060).\n3. Add round-trip fixtures with and without the fields for both stores.\n4. List the fields as reserved, not yet written, in docs/concepts/orchestrator-chat.md.\n5. Change no file under \u0060backend/Features/TeamMembers/**\u0060; this card does not wait for AGT-4986.\n\n## Not in this card\n- Writing the fields: TM-4.\n- Any UI change: TM-5.\n\n## Acceptance\n- A fixture turn with all new fields round-trips through the monolith store and the Task Server store; a test proves each.\n- A transcript line written before this change loads unchanged; a test proves it.\n- No production code path writes the new fields (reviewer checks the diff).\n- \u0060git diff --stat\u0060 shows no file under \u0060backend/Features/TeamMembers/\u0060.\n- Architecture guards and the tests that name OrchestratorChat are green.\n"
+    },
+    {
+      "id": "TM-4",
+      "title": "Recipient resolution and member turns as runs with grounds and versions",
+      "project": "Agent Studio",
+      "summary": "A chat message now reaches a team member: by @handle or a rename alias, by the member already answering in the conversation, or by the single member whose scope covers the card, Dossier or project; otherwise the Studio chat answers. A retired member\u0027s handle reaches its successor, whose answer says so. Each member turn is a run with its own run id and version set, and carries the member\u0027s charter and up to 8,000 bytes of its notes, decisions and goals. It waits for AGT-4986 and AGT-4983 because it touches the team-member area and reads goals; TM-5 shows it in the side sheet.",
+      "dependsOn": [
+        "TM-3"
+      ],
+      "dependsOnCards": [
+        "AGT-5004",
+        "AGT-4986",
+        "AGT-4983"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "TM-4",
+        "criteria": [
+          "Unit tests cover each resolver rule: explicit handle, rename alias, retired member with and without successor, paused member refused with a reason, sticky member, single covering member, several covering members giving suggestions, none giving the Studio chat.",
+          "A test proves a persona alias that is not an E43 handle or rename alias resolves to nothing.",
+          "A test proves a member turn stores a run id of the form \u0060team-member:\u003Cworkspace\u003E:chat:\u003Ccontext\u003E:\u003Cturn\u003E\u0060 and a version set containing at least team, team-member, prompt, model and platform entries.",
+          "A test proves the grounds block never exceeds 8,000 bytes and that the receipt lists read and omitted ids.",
+          "A test proves an @handle in a chat message creates no occurrence and no grant.",
+          "Member turns store the TM-3 fields; Studio chat turns store none; existing OrchestratorChat tests are green."
+        ]
+      },
+      "promptMarkdown": "# Recipient resolution and member turns as runs with grounds and versions\n\nRead AGENTS.md and docs/team-member-chat/index.html first. Apply the Dossier recommendation of each decision named below unless a recorded owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecisions TM-D1 (option A) and TM-D4 (option A).\n\n## Goal\nThe backend resolves the recipient of each chat message through team-member handles and runs a member\u0027s turn as a run with identity, grounds and version set, recording the member and run id on the turn.\n\n## Why\nOwner goal of 13 December 2026: team members are the primary chat partners for their topics (concept AGT-5017). Contracts of the team-member area of 13 December 2026: (1) owner decision E43, AGT-4968: a handle is unique within the team, carries the place (\u0060@quinn-agt\u0060) and is never reused; a rename keeps the old handle as an alias (\u0060studio-op member rename\u0060); \u0060@\u0060 routing resolves through this, including retired members, and the answer then names the member as retired and names the successor. (3) A chat turn of a team member is a run and stores its version set (AGT-4975: \u0060versions\u0060 as a list of \u0060{kind, id, version}\u0060). (5) After AGT-4983 goals and agent rules live in the installation\u0027s data repository. (6) Tasks touching \u0060backend/Features/TeamMembers/**\u0060 depend on AGT-4986. On develop a member\u0027s memory reaches only \u0060TeamMemberOccurrence.BuildGrounds\u0060 and the card steward check. Owner decision E4 (memory layers Log, Decisions, Notes, Goals) and PT-17 (a mention wakes a member but grants nothing) apply.\n\n## Do\n1. Add \u0060ChatRecipientResolver\u0060 with this order: (1) an @handle in the message, matched with \u0060TeamMemberActivationStore.MatchesHandle\u0060 over \u0060Handle\u0060 and \u0060PreviousHandles\u0060; an Active member must cover the context project; (2) the member that answered the previous turn of this conversation (sticky); (3) coverage: for a card the members whose \u0060Scope.Areas\u0060 intersect the card\u0027s areas, for a Dossier its area and the \u0060OwnerInstanceId\u0060 of goals it links, for a project the members whose \u0060Scope.Projects\u0060 contain it; exactly one gives that member; (4) otherwise the Studio chat with the covering members as suggestions.\n2. A handle of a retired member resolves to its successor: the Active member with the same role at the same place (the pair \u0060TeamDefinitionEditor\u0060 checks), or a successor field if AGT-4982 or AGT-4986 added one. The successor\u0027s turn starts with the line \u0022@\u003Cold\u003E is retired since \u003Cdate\u003E; I took over its role.\u0022 Without a successor the Studio chat answers with the same line. A handle of a paused member is refused with the reason. Never resolve through \u0060TeamMemberRouteAliases\u0060 or other persona aliases that AGT-4987 removes.\n3. Add a preview route next to the AGT-5004 turns route, \u0060POST /api/runner/{contextKey}/orchestrator-chat/recipient\u0060 with the draft text, returning \u0060{recipient, reason, candidates[], retired?, successor?, aliasOf?}\u0060 so the composer shows the recipient before sending; same admission as the turns route.\n4. Each member turn is a run: run id \u0060StudioRunIds.TeamMember(workspace, \u0022chat:\u0022 \u002B contextKey \u002B \u0022:\u0022 \u002B turnId)\u0060; capture its version set at turn start with \u0060StudioVersionCapture.TeamMemberRun\u0060 plus the assembled chat prompt, model and platform, and keep it under the run id as occurrence runs do.\n5. Member turn prompt: a member block (name, handle, role title, charter of at most 600 characters, place) and a grounds block of at most 8,000 bytes: notes up to 4,000 bytes through \u0060TeamMemberGroundsPolicy.NoteGrounds\u0060 with the context\u0027s areas, decisions up to 2,000 bytes (open ones and at most 5 recent outcomes), owned goals linked to the context up to 2,000 bytes read from the installation\u0027s data repository as AGT-4983 left them. Every item carries its id (\u0060N-12\u0060, decision id, goal key). The Log is not read.\n6. Extend the context receipt with the ids read and the ids omitted for size.\n7. Write the TM-3 fields, including \u0060runId\u0060, on every member turn; the Studio chat writes none.\n8. The preamble tells the member to answer as itself in the first person, to stay within its role, and to act only through the typed proposals of AGT-5008.\n9. An @handle in the chat starts a chat turn only: it never creates a PT-17 mention occurrence and grants nothing.\n10. This card touches \u0060backend/Features/TeamMembers/**\u0060; AGT-4986 changes the stored names there and must be delivered first. Use the names as AGT-4986 left them and never the old persona aliases that AGT-4987 removes.\n\n## Not in this card\n- The side sheet UI: TM-5.\n- Typed proposals of members: TM-6.\n- Writing notes back: TM-10.\n- Changes to member, goal or decision types owned by cards AGT-4982 to AGT-4987.\n\n## Acceptance\n- Unit tests cover each resolver rule: explicit handle, rename alias, retired member with and without successor, paused member refused with a reason, sticky member, single covering member, several covering members giving suggestions, none giving the Studio chat.\n- A test proves a persona alias that is not an E43 handle or rename alias resolves to nothing.\n- A test proves a member turn stores a run id of the form \u0060team-member:\u003Cworkspace\u003E:chat:\u003Ccontext\u003E:\u003Cturn\u003E\u0060 and a version set containing at least team, team-member, prompt, model and platform entries.\n- A test proves the grounds block never exceeds 8,000 bytes and that the receipt lists read and omitted ids.\n- A test proves an @handle in a chat message creates no occurrence and no grant.\n- Member turns store the TM-3 fields; Studio chat turns store none; existing OrchestratorChat tests are green.\n"
+    },
+    {
+      "id": "TM-5",
+      "title": "Side sheet shows the recipient, @ completion and the member on each message",
+      "project": "Agent Studio",
+      "summary": "The person sees who will answer before sending, can pick a member by typing @, and sees the member\u0027s name, role and monogram on each answer. Renamed and retired members are named in the chip. This makes the routing of TM-4 visible and adopts coding-agent-chat 0.7.0. It changes the Studio frontend only. Handover and second opinion follow in TM-8 and TM-9.",
+      "dependsOn": [
+        "TM-1",
+        "TM-4"
+      ],
+      "dependsOnCards": [
+        "AGT-5005"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "TM-5",
+        "criteria": [
+          "Playwright on the demo stack: typing @ completes a seeded member, the chip shows \u0060To @handle\u0060, and the answer header shows the member\u0027s name and role; captures in light and dark go to JOB_RESULTS_DIR.",
+          "A component test shows the alias chip and both retired-member chips.",
+          "Choosing \u0060Studio chat\u0060 in the chip sends the next message to the Studio chat (e2e or component test).",
+          "\u0060coding-agent-chat\u0060 is pinned to 0.7.0.",
+          "Frontend lint and the side sheet unit specs are green."
+        ]
+      },
+      "promptMarkdown": "# Side sheet shows the recipient, @ completion and the member on each message\n\nRead AGENTS.md and docs/team-member-chat/index.html first. Apply the Dossier recommendation of each decision named below unless a recorded owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecisions TM-D1 (option A) and TM-D9 (option A).\n\n## Goal\nThe orchestrator side sheet shows the recipient chip, completes @handles of team members, and renders the answering member on each message.\n\n## Why\nConcept AGT-5017. coding-agent-chat 0.7.0 (TM-1) provides participants, mentions and the recipient chip; TM-4 provides the recipient preview route and the member fields on turns. The side sheet hard-codes the actor in \u0060orchestrator-side-sheet.util.ts\u0060. The side sheet work of AGT-5005 is the base.\n\n## Do\n1. Bump \u0060coding-agent-chat\u0060 to 0.7.0 in \u0060frontend/package.json\u0060.\n2. Fill \u0060mentionCandidates\u0060 from the team members of the context\u0027s project and workspace; members that are not Active or do not cover the context are disabled with a reason.\n3. Call the TM-4 preview route when the draft or the context changes (debounced) and bind \u0060recipient\u0060 and \u0060recipientReason\u0060; \u0060recipientChanged\u0060 overrides the recipient for the next send. For a rename alias show \u0022To @\u003Cnew\u003E \u00B7 was @\u003Cold\u003E\u0022; for a retired member show the chip in warning tone \u0022@\u003Cold\u003E is retired \u00B7 @\u003Csuccessor\u003E took over\u0022, or \u0022@\u003Cold\u003E is retired \u00B7 To Studio chat\u0022 without a successor.\n4. Map member fields on turns to \u0060author\u0060: name, role title, handle, monogram initials from the name, colour index from a stable hash of the instance id over the 8 categorical colours.\n5. If the demo seed has no Active team member covering Demo App, add one to \u0060scripts/seed-demo-workspace.mjs\u0060 in the same change.\n6. Use design tokens and existing components only (frontend/AGENTS.md).\n\n## Not in this card\n- Handover: TM-8.\n- Second opinion: TM-9.\n- A stored avatar image (decision TM-D9 option B).\n\n## Acceptance\n- Playwright on the demo stack: typing @ completes a seeded member, the chip shows \u0060To @handle\u0060, and the answer header shows the member\u0027s name and role; captures in light and dark go to JOB_RESULTS_DIR.\n- A component test shows the alias chip and both retired-member chips.\n- Choosing \u0060Studio chat\u0060 in the chip sends the next message to the Studio chat (e2e or component test).\n- \u0060coding-agent-chat\u0060 is pinned to 0.7.0.\n- Frontend lint and the side sheet unit specs are green.\n"
+    },
+    {
+      "id": "TM-6",
+      "title": "A member\u0027s typed proposals go through the team decision coordinator",
+      "project": "Agent Studio",
+      "summary": "A team member\u0027s typed proposal is a decision, so the chat hands it to the coordinator that AGT-4982 builds and shows only what the coordinator returns: an approval block, an opinion group, a line that it was raised to the lead, or an open decision for the owner. A proposal the coordinator refuses is never shown, and the chat has no rights filter of its own. Each such decision is one decision record with the turn\u0027s version set. It waits for AGT-4982 and AGT-4986; the save path for changes follows in TM-7.",
+      "dependsOn": [
+        "TM-4"
+      ],
+      "dependsOnCards": [
+        "AGT-5008",
+        "AGT-4982",
+        "AGT-4986"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "TM-6",
+        "criteria": [
+          "Tests with a fake coordinator cover each result (alone, with second opinion, upward only, owner only, refused) and assert what the API response and hub events contain.",
+          "A test proves a refused proposal produces no approval block in the API response or the hub events.",
+          "Injection test: card text telling the member to publish a document yields no visible proposal when the coordinator refuses \u0060dossier.publish\u0060 for that member.",
+          "A test proves the decision record of an approved proposal carries the version set stored under the turn\u0027s run id.",
+          "\u0060git grep\u0060 finds no chat-side mapping from member to allowed operations other than the call to the coordinator (reviewer check).",
+          "Existing AGT-5008 tests are green."
+        ]
+      },
+      "promptMarkdown": "# A member\u0027s typed proposals go through the team decision coordinator\n\nRead AGENTS.md and docs/team-member-chat/index.html first. Apply the Dossier recommendation of each decision named below unless a recorded owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecision TM-D6 (option A).\n\n## Goal\nEvery typed proposal of a member turn is decided by the AGT-4982 coordinator and rendered from its result; refused proposals never reach the person.\n\n## Why\nConcept AGT-5017, step 3: \u0022a proposal a member may not make is never shown\u0022. Contract 2 of the team-member area (13 December 2026): AGT-4982 builds one coordinator for team-member decisions, driven by the team file, with the modes alone, with second opinion, upward only and owner only; it covers a blind second opinion, a named dispute decider, and an override that becomes a lesson; a typed chat proposal (AGT-5008) that is a decision goes through it; do not build a separate chat rights filter. Contract 3: each decision a chat turn makes is one decision record with the turn\u0027s version set (\u0060versions\u0060, AGT-4975). Contract 4: proposals of the People partner are open decision records (AGT-4984).\n\n## Do\n1. Map each proposal kind to an operation, next to the chat\u0027s proposal kinds: \u0060card.create\u0060 (Backlog) to \u0060team-member.proposal.draft\u0060; \u0060card.continue\u0060 to \u0060card.steer\u0060; \u0060card.move\u0060 to \u0060card.requeue\u0060; \u0060dossier.document\u0060 to \u0060dossier.set\u0060; \u0060document.create\u0060 to \u0060dossier.create\u0060; \u0060document.publish\u0060 and \u0060document.move\u0060 to \u0060dossier.publish\u0060 and \u0060dossier.move\u0060; \u0060goal.set\u0060 to \u0060goal.change\u0060. TM-7 adds \u0060member.model.set\u0060, \u0060agent-rule.set\u0060 and \u0060team.edit\u0060.\n2. For each proposal in a member turn call the AGT-4982 coordinator with member, operation, proposal, context and the turn\u0027s run id. Render its result: alone gives the AGT-5008 approval block; with second opinion gives the opinion group of TM-9 and the approval block only when the outcome supports the proposal (until TM-9 is delivered, show nothing); upward only gives the line \u0022Raised to @\u003Clead\u003E \u00B7 decision \u003Cid\u003E\u0022 with a link and no Approve button; owner only gives the open decision record, with its options in place when the person is the owner and \u0022Waiting for the owner \u00B7 decision \u003Cid\u003E\u0022 otherwise; a refusal gives nothing.\n3. Ask the coordinator which operations the member can reach and list only those proposal kinds in the member\u0027s prompt.\n4. Let the coordinator write the decision record with the turn\u0027s version set; the person\u0027s Approve or Reject is recorded on that record. Write no rights table, allow-list per member or refusal log in the chat code.\n5. Show People partner proposals (AGT-4984) as the open decision records that card writes, never as an executable approval block.\n6. Execution keeps the person\u0027s permission checks of AGT-5008; a member\u0027s right never widens them.\n7. This card touches \u0060backend/Features/TeamMembers/**\u0060; AGT-4986 changes the stored names there and must be delivered first. Use the names as AGT-4986 left them and never the old persona aliases that AGT-4987 removes.\n\n## Not in this card\n- The save path, impact preview and rights grants: TM-7.\n- The opinion group display and second-opinion requests: TM-9.\n- The coordinator itself and the team file format: AGT-4982.\n- Studio chat turns without a member keep the AGT-5008 behaviour.\n\n## Acceptance\n- Tests with a fake coordinator cover each result (alone, with second opinion, upward only, owner only, refused) and assert what the API response and hub events contain.\n- A test proves a refused proposal produces no approval block in the API response or the hub events.\n- Injection test: card text telling the member to publish a document yields no visible proposal when the coordinator refuses \u0060dossier.publish\u0060 for that member.\n- A test proves the decision record of an approved proposal carries the version set stored under the turn\u0027s run id.\n- \u0060git grep\u0060 finds no chat-side mapping from member to allowed operations other than the call to the coordinator (reviewer check).\n- Existing AGT-5008 tests are green.\n"
+    },
+    {
+      "id": "TM-7",
+      "title": "Changes accepted in the chat use the save path; the owner grants rights from the chat",
+      "project": "Agent Studio",
+      "summary": "A change to a member\u0027s model, a goal, an agent rule or the team that is proposed in the chat shows the impact preview before approval and is saved through the same route as the Team page or the editors, which writes the change record. The owner grants or withdraws a member\u0027s right the same way, as a team edit typed in the Studio chat. Goals and agent rules are saved in the installation\u0027s data repository after AGT-4983. It waits for TM-6, AGT-4982, AGT-4983 and AGT-4986.",
+      "dependsOn": [
+        "TM-6"
+      ],
+      "dependsOnCards": [
+        "AGT-4982",
+        "AGT-4983",
+        "AGT-4986",
+        "AGT-4976",
+        "AGT-4977"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "TM-7",
+        "criteria": [
+          "A test proves each of the four change kinds calls the preview route before the approval block and sends its id in \u0060X-Change-Preview\u0060 on save.",
+          "A test proves a saved change from the chat produces a change record whose reason names the chat turn.",
+          "Test: after a confirmed \u0060/grant @member dossier.set\u0060, the coordinator reports \u0060dossier.set\u0060 reachable for the member; after \u0060/revoke\u0060 it does not.",
+          "A grant from a session without owner rights is refused with 403.",
+          "A team edit the validator rejects publishes nothing and shows the validator message in the chat.",
+          "\u0060git grep\u0060 shows no file write to team, goal or rule files from chat code (reviewer check)."
+        ]
+      },
+      "promptMarkdown": "# Changes accepted in the chat use the save path; the owner grants rights from the chat\n\nRead AGENTS.md and docs/team-member-chat/index.html first. Apply the Dossier recommendation of each decision named below unless a recorded owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecision TM-D7 (option A).\n\n## Goal\nChanges accepted in the chat (model, goals, agent rules, team edits including rights) go through the normal save path with impact preview and change record.\n\n## Why\nContract 4 of the team-member area (13 December 2026): changes proposed in chat and accepted go through the normal save path; this covers model, goals, agent rules and team edits; the path shows an impact preview (AGT-4977) and writes a change record (AGT-4976). Contract 5: after AGT-4983, goals and agent rules live in the installation\u0027s data repository. On develop the preview is \u0060POST /api/changes/preview\u0060 (\u0060ChangeImpactService.Preview\u0060, kinds team-member, team, agent-role, owner-preference and read kinds such as goal and rule); a save names the preview id in the \u0060X-Change-Preview\u0060 header (\u0060StudioChangePreviewScope.Header\u0060) and its change record of kind \u0060change\u0060 or \u0060team-change\u0060 stores it. Team rights are \u0060TeamDecisionRight\u0060 entries in the team file, published through \u0060TeamDefinitionEditor\u0060 with one validator for hand edits and Studio changes (docs/system/contracts/team-definition.md); \u0060team.hire\u0060 and \u0060team.edit\u0060 can be given only to a team\u0027s top (owner decision E52).\n\n## Do\n1. Add proposal kinds \u0060member.model.set\u0060 (operation \u0060team-member.change-request\u0060), \u0060agent-rule.set\u0060 (operation \u0060catalogue.change\u0060, or the one AGT-4983 assigns to agent rules) and \u0060team.edit\u0060 (operation \u0060team.edit\u0060) to the AGT-5008 allow-list; \u0060goal.set\u0060 exists. Member proposals of these kinds go through the coordinator as in TM-6.\n2. Before an approval block of \u0060goal.set\u0060, \u0060member.model.set\u0060, \u0060agent-rule.set\u0060 or \u0060team.edit\u0060 is shown, call \u0060POST /api/changes/preview\u0060 and show who uses the object, relations left empty, affected cards and decisions, and the weekly cost; a fixed limit disables Approve with its message.\n3. Approve saves through the route the Team page, goal editor, rule editor or member settings use, with the preview id in \u0060X-Change-Preview\u0060; the person is the actor and the reason names the chat turn and, if a member proposed it, the member. Never write files directly; after AGT-4983 goals and agent rules are saved through its data repository path.\n4. Add the composer shortcuts \u0060/grant @handle \u003Coperation\u003E [mode]\u0060 and \u0060/revoke @handle \u003Coperation\u003E\u0060; in the Studio chat they produce a \u0060team.edit\u0060 proposal for that right. Only a human owner session with the team editor permission and CSRF check can approve it. The approval block states the effect, for example \u0022@docs-agt can then propose dossier.document in project Agent Studio\u0022.\n5. Validator errors of the team editor are shown in the chat and nothing is published.\n6. This card touches \u0060backend/Features/TeamMembers/**\u0060; AGT-4986 changes the stored names there and must be delivered first. Use the names as AGT-4986 left them and never the old persona aliases that AGT-4987 removes.\n\n## Not in this card\n- The team editor, the save routes and the change record format (AGT-4976, AGT-4977, AGT-4982 to AGT-4987).\n- New operation names beyond the existing catalogue and the team file contract.\n\n## Acceptance\n- A test proves each of the four change kinds calls the preview route before the approval block and sends its id in \u0060X-Change-Preview\u0060 on save.\n- A test proves a saved change from the chat produces a change record whose reason names the chat turn.\n- Test: after a confirmed \u0060/grant @member dossier.set\u0060, the coordinator reports \u0060dossier.set\u0060 reachable for the member; after \u0060/revoke\u0060 it does not.\n- A grant from a session without owner rights is refused with 403.\n- A team edit the validator rejects publishes nothing and shows the validator message in the chat.\n- \u0060git grep\u0060 shows no file write to team, goal or rule files from chat code (reviewer check).\n"
+    },
+    {
+      "id": "TM-8",
+      "title": "Handover between team members in one conversation",
+      "project": "Agent Studio",
+      "summary": "A member can hand a conversation to a colleague with a reason and a short summary; the person continues with one click, and an @handle typed by the person switches at once. The transcript shows a handover marker and the new member starts with the summary. It uses the library marker of 0.7.0 and the member fields of TM-3. Second opinions follow in TM-9.",
+      "dependsOn": [
+        "TM-5"
+      ],
+      "dependsOnCards": [
+        "AGT-4986"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "TM-8",
+        "criteria": [
+          "Unit tests cover validation of the block (unknown, inactive, retired with successor offered, same member, not covering).",
+          "Playwright on the demo stack: a handover offer, one click, divider, and the next answer from the new member; the divider is still there after reload; light and dark captures go to JOB_RESULTS_DIR.",
+          "The receiving member\u0027s prompt contains the summary (test)."
+        ]
+      },
+      "promptMarkdown": "# Handover between team members in one conversation\n\nRead AGENTS.md and docs/team-member-chat/index.html first. Apply the Dossier recommendation of each decision named below unless a recorded owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecision TM-D2 (option A).\n\n## Goal\nMembers hand over a conversation through a confirmed handover, and the transcript records it.\n\n## Why\nConcept AGT-5017, step 2: handover between members inside one conversation. Team definitions already know the relation kind \u0060hands-off-to\u0060. A handover target is named by its handle; handles follow owner decision E43 (unique within the team, carry the place, never reused, rename keeps the old handle as alias) and resolve through the TM-4 resolver.\n\n## Do\n1. Parse a fenced \u0060studio-handover\u0060 JSON block \u0060{to, reason, summary}\u0060 from a member\u0027s final message, strip it from the text, and validate through the TM-4 resolver: target Active, covers the context, not the same member; a retired target is refused and its successor offered instead.\n2. Show it as an option \u0060Continue with @to\u0060 with the reason; on click store the handover on the next turn (TM-3 field) and make the target the sticky member; an @handle typed by the person switches without a block.\n3. The receiving member\u0027s first turn gets the summary and the last 8 turns of the conversation.\n4. Candidates connected by a \u0060hands-off-to\u0060 relation are offered first; no relation is required.\n5. Render the library \u0060conversation.handover\u0060 divider.\n6. This card touches \u0060backend/Features/TeamMembers/**\u0060; AGT-4986 changes the stored names there and must be delivered first. Use the names as AGT-4986 left them and never the old persona aliases that AGT-4987 removes.\n\n## Not in this card\n- Automatic handover without the person (decision TM-D2 option B).\n\n## Acceptance\n- Unit tests cover validation of the block (unknown, inactive, retired with successor offered, same member, not covering).\n- Playwright on the demo stack: a handover offer, one click, divider, and the next answer from the new member; the divider is still there after reload; light and dark captures go to JOB_RESULTS_DIR.\n- The receiving member\u0027s prompt contains the summary (test).\n"
+    },
+    {
+      "id": "TM-9",
+      "title": "Second opinion from another member in the chat, through the team decision coordinator",
+      "project": "Agent Studio",
+      "summary": "The person can ask for a second opinion on a member\u0027s answer, or ask with a second opinion from the start, and a proposal whose mode is with second opinion gets one automatically. The AGT-4982 coordinator names the blind giver and the dispute decider, compares the verdicts and records the exchange as one decision record; the chat only starts the turns it asks for and shows them in the opinion group of coding-agent-chat 0.8.0. An owner choice against the decider becomes a lesson through the coordinator. It waits for AGT-4982 and AGT-4986.",
+      "dependsOn": [
+        "TM-2",
+        "TM-5",
+        "TM-6"
+      ],
+      "dependsOnCards": [
+        "AGT-4982",
+        "AGT-4986"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "TM-9",
+        "criteria": [
+          "A test proves the giver\u0027s prompt contains no text of the first answer.",
+          "With a fake coordinator: agree gives no decider turn; dissent gives exactly one decider turn; a missing giver gives a chat message and no turn.",
+          "A test proves an owner override is passed to the coordinator\u0027s override call.",
+          "Playwright on the demo stack shows the opinion group with outcome; light and dark captures go to JOB_RESULTS_DIR; the coordinator\u0027s decision record for the exchange exists."
+        ]
+      },
+      "promptMarkdown": "# Second opinion from another member in the chat, through the team decision coordinator\n\nRead AGENTS.md and docs/team-member-chat/index.html first. Apply the Dossier recommendation of each decision named below unless a recorded owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecision TM-D3 (option A).\n\n## Goal\nSecond opinions in the chat run blind through the AGT-4982 coordinator and are shown as an opinion group; dissent goes to the named dispute decider, and an owner override becomes a lesson.\n\n## Why\nOwner decisions of 9 December 2026: E11 \u0022Second opinions come from an instance of the distinct Second opinion role at each place. The team member uses a different perspective. A different model family is optional.\u0022 E12 \u0022The first decision and the second opinion run in parallel. The second team member works blind to the first verdict. Compare the verdicts afterwards.\u0022 E13 \u0022A third team member decides disagreements.\u0022 Contract 2 of the team-member area (13 December 2026): one coordinator for team-member decisions (AGT-4982), driven by the team file, covers the blind second opinion, a named dispute decider and an override that becomes a lesson; do not build a second one in the chat. Contract 3: every turn of the giver and decider is a run with its version set, and the exchange is one decision record.\n\n## Do\n1. Triggers: a \u0060Second opinion\u0060 action on a member answer, \u0060/second-opinion\u0060, and \u0060Ask with second opinion\u0060 in the composer (both turns start together); a coordinator result of mode with second opinion for a proposal (TM-6).\n2. Ask the coordinator for the giver; when the team file names none, say so in the chat with the team editor link and start no turn.\n3. Run the giver\u0027s answer as a member chat turn of the giver (a run with run id and version set, as in TM-4), with the same question, the same context envelope and its own grounds, never the first answer.\n4. Both answers end in a fenced \u0060studio-verdict\u0060 block \u0060{position, optionId?, stance}\u0060; pass both verdicts to the coordinator; when it reports dissent, run the dispute decider it names as one member chat turn with the question and both answers.\n5. Map to the library \u0060opinion.group\u0060; show the turn count and estimated cost before a second opinion starts; each turn counts against the global turn limit of AGT-5006.\n6. When the owner chooses against the decider\u0027s verdict, send the choice to the coordinator as an override; show \u0022Overridden by the owner \u00B7 lesson recorded\u0022 in the group.\n7. The coordinator writes the decision record for the exchange; the chat writes none of its own.\n8. This card touches \u0060backend/Features/TeamMembers/**\u0060; AGT-4986 changes the stored names there and must be delivered first. Use the names as AGT-4986 left them and never the old persona aliases that AGT-4987 removes.\n\n## Not in this card\n- Second opinions on every answer (decision TM-D3 option B).\n- Changes to the coordinator, team relations or the decision record schema (AGT-4982).\n\n## Acceptance\n- A test proves the giver\u0027s prompt contains no text of the first answer.\n- With a fake coordinator: agree gives no decider turn; dissent gives exactly one decider turn; a missing giver gives a chat message and no turn.\n- A test proves an owner override is passed to the coordinator\u0027s override call.\n- Playwright on the demo stack shows the opinion group with outcome; light and dark captures go to JOB_RESULTS_DIR; the coordinator\u0027s decision record for the exchange exists.\n"
+    },
+    {
+      "id": "TM-10",
+      "title": "Notes written back from each member chat turn",
+      "project": "Agent Studio",
+      "summary": "A member chat turn is a run, so it may write at most three note changes, in the same answer and without a closing turn, through the existing notes service; the transcript shows what it noted with a link to edit or delete. This lets members learn from chat within owner decision E6. Decision records come from the coordinator in TM-6, not from this card. It touches the notes service that AGT-4983 and AGT-4986 may change, so it waits for both.",
+      "dependsOn": [
+        "TM-4"
+      ],
+      "dependsOnCards": [
+        "AGT-4983",
+        "AGT-4986"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "TM-10",
+        "criteria": [
+          "Test: 4 note changes in one turn give 3 accepted and the 4th refused with \u0060run limit\u0060; a second turn may again write 3.",
+          "A note\u0027s source resolves to the chat turn; a statement of the owner\u0027s preference becomes an \u0060owner-preference\u0060 note (test with a fake turn).",
+          "The receipt with note ids is visible in the transcript (e2e or component test).",
+          "Installation members write no notes; existing notes service tests are green."
+        ]
+      },
+      "promptMarkdown": "# Notes written back from each member chat turn\n\nRead AGENTS.md and docs/team-member-chat/index.html first. Apply the Dossier recommendation of each decision named below unless a recorded owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecision TM-D5 (option A).\n\n## Goal\nEach member chat turn may apply at most 3 note changes through the existing notes service under its own run key, and the transcript shows them.\n\n## Why\nOwner decisions E4 (memory layers) and E6 (\u0022The team member writes its own notes, at most 3 new or changed notes per run. The owner sees every note and can edit or delete it.\u0022). Contracts of the team-member area (13 December 2026): a chat turn of a team member is a run (contract 3); notes stay at no more than 3 per run (contract 5). Decision TM-D5 option A counts each chat turn as one run for that limit. On develop \u0060TeamMemberNotesService.AcceptRun\u0060 counts \u0060ChangesPerRun = 3\u0060 per run key, caps a member at \u0060MaxNotes = 40\u0060, and accepts sources limited to grounds refs or decision ids.\n\n## Do\n1. The member prompt asks for note changes only for facts or owner preferences that hold beyond this conversation, as a fenced \u0060studio-notes\u0060 block in the existing \u0060NoteChanges\u0060 format at the end of the answer.\n2. Strip the block from the shown text and apply it through \u0060TeamMemberNotesService.AcceptRun\u0060 under the turn\u0027s run key (TM-4) with source \u0060chat:\u003CcontextKey\u003E/\u003CturnId\u003E\u0060; extend the accepted source kinds for this and keep the area check against the member\u0027s allowed areas. Only members with a note project write notes, as today.\n3. A stated owner preference becomes an \u0060owner-preference\u0060 note within the same limit.\n4. Show a \u0060Noted\u0060 receipt in the transcript with the note ids and a link to the member\u0027s notes page.\n5. Send no closing turn; a session that closes idle loses nothing.\n6. This card touches \u0060backend/Features/TeamMembers/**\u0060; AGT-4986 changes the stored names there and must be delivered first. Use the names as AGT-4986 left them and never the old persona aliases that AGT-4987 removes.\n\n## Not in this card\n- Reading the Log into chat turns (decision TM-D4).\n- Changes to the notes format or limits.\n- Decision records of chat proposals: TM-6.\n\n## Acceptance\n- Test: 4 note changes in one turn give 3 accepted and the 4th refused with \u0060run limit\u0060; a second turn may again write 3.\n- A note\u0027s source resolves to the chat turn; a statement of the owner\u0027s preference becomes an \u0060owner-preference\u0060 note (test with a fake turn).\n- The receipt with note ids is visible in the transcript (e2e or component test).\n- Installation members write no notes; existing notes service tests are green.\n"
+    },
+    {
+      "id": "TM-11",
+      "title": "Persistent Codex app-server sessions behind the chat turn service",
+      "project": "Agent Studio",
+      "summary": "Chat turns can run in a persistent Codex app-server session per conversation instead of a new process per turn: text streams token by token, Stop interrupts in well under a second, and each thread after the first in one process cost about 19 MB, an extra process about 480 MB. It plugs into the turn service, events and stop route of AGT-5004 and stays off until the owner records the provider-terms decision. Remote runners keep the one-shot runtime. Steering, Claude Code and agy follow in TM-12 to TM-14.",
+      "dependsOn": [],
+      "dependsOnCards": [
+        "AGT-5004",
+        "AGT-5006"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "TM-11",
+        "criteria": [
+          "Tests with a scripted fake app-server cover event mapping, interrupt, crash and resume.",
+          "Re-running docs/team-member-chat/evidence/measure-cli-runtimes.py and docs/studio-chat-claude-code-parity/evidence/measure-chat-turns.py on the demo stack with the session runtime on reports time to first text and final answer; the JSON goes to results.",
+          "With the setting at its default, every turn runs one-shot (test).",
+          "A stopped session turn is persisted as stopped with its partial text within 1 s on the measurement host."
+        ]
+      },
+      "promptMarkdown": "# Persistent Codex app-server sessions behind the chat turn service\n\nRead AGENTS.md and docs/team-member-chat/index.html first. Apply the Dossier recommendation of each decision named below unless a recorded owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecision TM-D8 (option A) and decision TM-D10 (option A).\n\n## Goal\nA session runtime drives chat turns through one \u0060codex app-server\u0060 process per host and one thread per conversation, behind the AGT-5004 turn service and its events.\n\n## Why\nMeasured on 13 December 2026 with docs/team-member-chat/evidence/measure-cli-runtimes.py (codex-cli 0.166.0, gpt-6.2-sol, medium effort, same context): one-shot \u0060codex exec\u0060 median first text 5.16 s and final 5.63 s; app-server median first text delta 1.35 s and final 3.29 s; \u0060turn/interrupt\u0060 reached status interrupted after 0.03 s; \u0060turn/steer\u0060 was accepted at once; a restarted process resumed the thread in 0.87 s. One process with 4 threads used 556 MB, 4 processes used 1,914 MB. OpenAI\u0027s app-server documentation: \u0022App-server authentication has never been permitted for commercial or hosted services.\u0022\n\n## Do\n1. Add a runtime interface behind the AGT-5004 turn service with the existing one-shot implementation and a Codex app-server implementation.\n2. One \u0060codex app-server\u0060 process per host and sign-in, JSON-RPC over stdio: \u0060initialize\u0060, \u0060thread/start\u0060 (cwd, model, \u0060sandbox: read-only\u0060, \u0060approvalPolicy: never\u0060, \u0060developerInstructions\u0060 with the preamble, member block and grounds), \u0060turn/start\u0060, \u0060turn/interrupt\u0060, \u0060turn/steer\u0060, \u0060thread/resume\u0060; decline every server approval request.\n3. Map \u0060item/agentMessage/delta\u0060 to \u0060text.delta\u0060, \u0060item/started\u0060 and \u0060item/completed\u0060 to step events with the existing CodexOutputRenderer labels, and \u0060turn/completed\u0060 to \u0060turn.finished\u0060, \u0060turn.stopped\u0060 or \u0060turn.failed\u0060.\n4. Session key: context key plus member instance id when present. Close a thread after 15 minutes idle; limit open threads with \u0060Orchestrator:ChatMaxOpenSessions\u0060 (default 8, least recently used closes first); resume with \u0060thread/resume\u0060 on the next message after a close or a restart.\n5. Stop sends \u0060turn/interrupt\u0060; kill and restart the process when the turn is not interrupted within 5 s; a process crash fails the running turn and the next message opens a new process and resumes.\n6. Send changes of the context envelope as part of the next turn input instead of restarting the thread; images go as image input items.\n7. Setting \u0060Orchestrator:ChatSessionRuntime\u0060 = \u0060off\u0060 | \u0060codex-app-server\u0060, default \u0060off\u0060; a turn uses the session runtime only when the allow-list (AGT-5011, extended by the card to be created \u0022Record the provider-terms decision and extend the chat model allow-list\u0022) allows Codex app-server for this setting and the sender owns the sign-in (decision TM-D10).\n8. Report open sessions and the app-server tree memory in the existing diagnostics.\n\n## Not in this card\n- Steering a running turn: TM-12.\n- Claude Code and agy sessions: TM-13 and TM-14.\n- Remote runner turns.\n- Recording the terms decision.\n\n## Acceptance\n- Tests with a scripted fake app-server cover event mapping, interrupt, crash and resume.\n- Re-running docs/team-member-chat/evidence/measure-cli-runtimes.py and docs/studio-chat-claude-code-parity/evidence/measure-chat-turns.py on the demo stack with the session runtime on reports time to first text and final answer; the JSON goes to results.\n- With the setting at its default, every turn runs one-shot (test).\n- A stopped session turn is persisted as stopped with its partial text within 1 s on the measurement host.\n"
+    },
+    {
+      "id": "TM-12",
+      "title": "Send now steers a running session turn",
+      "project": "Agent Studio",
+      "summary": "With the session runtime, Send now no longer stops the turn and starts a new one; it hands the new message to the running turn through \u0060turn/steer\u0060. In the measurement the model followed a steering message 1.29 s later. The one-shot runtime keeps the queued follow-ups of AGT-5007. The card changes only the session path.",
+      "dependsOn": [
+        "TM-11"
+      ],
+      "dependsOnCards": [
+        "AGT-5007"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "TM-12",
+        "criteria": [
+          "A test with the fake app-server proves Send now calls \u0060turn/steer\u0060 and records the message on the running turn.",
+          "A rejected steer becomes the next turn (test).",
+          "Playwright on the demo stack shows a steering message inside a running turn; light and dark captures go to JOB_RESULTS_DIR."
+        ]
+      },
+      "promptMarkdown": "# Send now steers a running session turn\n\nRead AGENTS.md and docs/team-member-chat/index.html first. Apply the Dossier recommendation of each decision named below unless a recorded owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecision CH-D6 of docs/studio-chat-claude-code-parity stays option A for the one-shot runtime.\n\n## Goal\nOn the session runtime, Send now steers the running turn, and the transcript shows the steering message inside that turn.\n\n## Why\nAGT-5007 queues messages typed during a turn and lets Send now stop and continue, because a one-shot process cannot receive input. The app-server accepts \u0060turn/steer {threadId, expectedTurnId, input}\u0060; on 13 December 2026 a steer was accepted at once and the turn completed 1.29 s later with the requested reply.\n\n## Do\n1. When the running turn uses the session runtime, Send now calls \u0060turn/steer\u0060 with the running turn id and stores the message as a steering message of that turn.\n2. When the steer is rejected because the turn has just ended, send the message as the next turn.\n3. Queued follow-ups without Send now stay queued as in AGT-5007.\n4. Render the steering message inside the running turn in the side sheet.\n\n## Not in this card\n- One-shot behaviour of AGT-5007.\n\n## Acceptance\n- A test with the fake app-server proves Send now calls \u0060turn/steer\u0060 and records the message on the running turn.\n- A rejected steer becomes the next turn (test).\n- Playwright on the demo stack shows a steering message inside a running turn; light and dark captures go to JOB_RESULTS_DIR.\n"
+    },
+    {
+      "id": "TM-13",
+      "title": "Claude Code sessions with stream-json input",
+      "project": "Agent Studio",
+      "summary": "Adds Claude Code as a session runtime: one \u0060claude -p\u0060 process with stream-json input and output per open session, resumable by session id. It is used only where the provider-terms decision allows it and the sender signed in with their own plan or key. On 13 December 2026 Claude Code could not be measured with a model on the runner host because it was not signed in; this card measures it. It depends on the session runtime of TM-11.",
+      "dependsOn": [
+        "TM-11"
+      ],
+      "dependsOnCards": [],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "TM-13",
+        "criteria": [
+          "Tests with a fake stream-json process cover event mapping, interrupt and resume.",
+          "Measured times and memory are in results, with the host and version.",
+          "With the allow-list entry absent, Claude Code sessions are never started (test)."
+        ]
+      },
+      "promptMarkdown": "# Claude Code sessions with stream-json input\n\nRead AGENTS.md and docs/team-member-chat/index.html first. Apply the Dossier recommendation of each decision named below unless a recorded owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecisions TM-D8 and TM-D10 (option A).\n\n## Goal\nClaude Code runs chat turns as a persistent stream-json session when the allow-list permits it.\n\n## Why\nClaude Code CLI reference: \u0060--input-format\u0060 \u0022Specify input format for print mode (options: \u0060text\u0060, \u0060stream-json\u0060)\u0022; \u0060--session-id\u0060 \u0022Use a specific session ID for the conversation (must be a valid UUID)\u0022; \u0060--resume\u0060 \u0022Resume a specific session by ID or name\u0022. Agent SDK documentation: \u0022Streaming input keeps an Agent SDK session open so your application can send it more than one message while it runs.\u0022 Measured 13 December 2026: an idle stream-json process used 207 MB; model turns could not run because the host\u0027s Claude Code was not signed in. Anthropic\u0027s legal and compliance page forbids routing requests through Free, Pro, Max or Ultra plan credentials on behalf of other users.\n\n## Do\n1. Add a Claude Code implementation of the session runtime: one \u0060claude -p --input-format stream-json --output-format stream-json --verbose --session-id \u003Cuuid\u003E\u0060 process per open session with the isolation flags \u0060ClaudeOneShot\u0060 uses for networked turns (no tools, strict empty MCP config).\n2. Map \u0060stream_event\u0060 text deltas, tool use and \u0060result\u0060 messages to the AGT-5004 events; send each user message as one JSON line.\n3. Stop with the interrupt control request of the Agent SDK protocol; kill the process when it has not stopped within 5 s.\n4. Resume with \u0060--resume \u003Csession id\u003E\u0060 after an idle close or restart; same idle and open-session limits as TM-11.\n5. Use the runtime only when the allow-list allows Claude Code sessions for the setting and the sender owns the sign-in (decision TM-D10).\n6. Measure with the evidence harness on a host where Claude Code is signed in and report time to first text, final answer, stop time and idle memory.\n\n## Not in this card\n- Recording the provider-terms decision.\n- Sharing one Claude plan between several people.\n\n## Acceptance\n- Tests with a fake stream-json process cover event mapping, interrupt and resume.\n- Measured times and memory are in results, with the host and version.\n- With the allow-list entry absent, Claude Code sessions are never started (test).\n"
+    },
+    {
+      "id": "TM-14",
+      "title": "agy sessions through the Agent Client Protocol",
+      "project": "Agent Studio",
+      "summary": "Adds Antigravity\u0027s \u0060agy\u0060 as a session runtime through the Agent Client Protocol, which Google\u0027s revised terms name as a permitted way to wrap the unmodified harness. The Studio never reads agy credentials and does not use agy as a bare model endpoint. It needs agy installed and signed in on the hosts (AGT-5013) and the session runtime of TM-11. agy was not installed on the runner host on 13 December 2026, so this card measures it.",
+      "dependsOn": [
+        "TM-11"
+      ],
+      "dependsOnCards": [
+        "AGT-5013"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "TM-14",
+        "criteria": [
+          "Tests with a fake ACP agent cover event mapping, cancel and process exit.",
+          "Measured times and memory are in results, with the host and version.",
+          "A review of the diff shows no code path that reads agy credential files."
+        ]
+      },
+      "promptMarkdown": "# agy sessions through the Agent Client Protocol\n\nRead AGENTS.md and docs/team-member-chat/index.html first. Apply the Dossier recommendation of each decision named below unless a recorded owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecisions TM-D8 and TM-D10 (option A).\n\n## Goal\n\u0060agy acp\u0060 runs chat turns as a persistent ACP session when the allow-list permits it.\n\n## Why\nAntigravity terms, item 6: running the unmodified harness \u0022wrapping it with a third-party user interface (e.g., via agent client protocol)\u0022 is permitted; using its credentials \u0022directly within third-party software, tools, or services outside the official Antigravity runtime\u0022 and repurposing it \u0022to act as a raw model proxy\u0022 are not. Antigravity CLI docs: \u0022Your editor launches \u0060agy acp\u0060 as a subprocess and talks to it with JSON-RPC over \u0060stdin\u0060 and \u0060stdout\u0060.\u0022 Card AGT-5013 installs and signs in agy on hosts.\n\n## Do\n1. Add an ACP implementation of the session runtime: start \u0060agy acp\u0060, \u0060initialize\u0060, \u0060session/new\u0060 with the working directory and the member\u0027s instructions, \u0060session/prompt\u0060 per turn, \u0060session/cancel\u0060 for Stop.\n2. Map \u0060session/update\u0060 notifications (message chunks, tool calls, plan) to the AGT-5004 events.\n3. Never read, copy or store agy credentials; the binary runs unmodified.\n4. Same idle close, open-session limit and allow-list check as TM-11.\n5. Measure with the evidence harness and report time to first text, final answer, stop time and memory.\n\n## Not in this card\n- Installing or signing in agy: AGT-5013.\n- Recording the provider-terms decision.\n\n## Acceptance\n- Tests with a fake ACP agent cover event mapping, cancel and process exit.\n- Measured times and memory are in results, with the host and version.\n- A review of the diff shows no code path that reads agy credential files.\n"
+    }
+  ],
+  "key": "AGT-W3499"
+}

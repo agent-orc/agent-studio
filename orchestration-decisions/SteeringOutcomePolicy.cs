@@ -125,7 +125,7 @@ public static class SteeringOutcomeReasons
 }
 
 /// <summary>
-/// GP-D9 B outcome rule of the Steering persona: a canary, then adjacent
+/// GP-D9 B outcome rule of the Steering team member: a canary, then adjacent
 /// baseline and trial windows with predeclared tolerances. An attributable
 /// safety or verification regression stops the trial at once. Anything the
 /// evidence cannot carry stays inconclusive instead of being read as a result.

@@ -1,5 +1,4 @@
 import { TaskInfo, TaskState, type RunnerStatus } from '../../../models/task.model';
-import { laneName } from '../../../models/lane-presentation';
 
 /**
  * Lane phases for the 2-ready filesystem state. Mirrors backend
@@ -14,8 +13,6 @@ export const READY_PHASES = {
   intakeBlocked: 'intake-blocked',
   intakePassed: 'intake-passed',
 } as const;
-
-export type ReadyPhase = (typeof READY_PHASES)[keyof typeof READY_PHASES];
 
 export interface ReadyLaneSplit {
   /** Human Ready: cards the user has marked ready, no intake verdict yet. */
@@ -55,23 +52,6 @@ export function splitReadyByPhase(jobs: readonly TaskInfo[]): ReadyLaneSplit {
     }
   }
   return { humanReady, intake };
-}
-
-/**
- * Short, user-visible label for a Ready-group phase. Used by the card
- * phase chip and by the activity log entry the orchestrator-intake loop
- * writes. `null` returns null so callers can suppress rendering when no
- * phase is set; for Ready cards that null falls back to "Human Ready"
- * via the lane split above.
- */
-export function readyPhaseLabel(phase: string | null | undefined): string | null {
-  switch (phase) {
-    case READY_PHASES.humanReady: return laneName(TaskState.Ready);
-    case READY_PHASES.intakeRunning: return 'Preparing';
-    case READY_PHASES.intakeBlocked: return 'Prep blocked';
-    case READY_PHASES.intakePassed: return 'Prep passed';
-    default: return null;
-  }
 }
 
 /**

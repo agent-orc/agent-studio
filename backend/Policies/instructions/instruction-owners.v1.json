@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "description": "Owner persona of every skill, agent doc and persona charter (Instructions family, E17). Runtime prompts keep their owner in their own prompts/runtime/<name>.md.meta.json companion. Keys are instruction ids (skill:<path>, agent-doc:<path>, charter:<persona id>); an instruction without a key takes the default of its type, and the charter default 'self' means the persona the charter belongs to. Every owner must be a persona id of backend/Policies/personas.",
+  "description": "Owner team member of every skill, agent doc and team member charter (Instructions family, E17). Runtime prompts keep their owner in their own prompts/runtime/<name>.md.meta.json companion. Keys are instruction ids (skill:<path>, agent-doc:<path>, charter:<team member id>); an instruction without a key takes the default of its type, and the charter default 'self' means the team member the charter belongs to. Every owner must be a team member id of backend/Policies/team-members.",
   "defaults": {
     "skill": "documentation-editor",
     "agent-doc": "chief-of-staff",

@@ -1,8 +1,8 @@
 ﻿import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, Injector, afterNextRender, effect, inject, input, output, signal } from '@angular/core';
-import { WorkspaceOverlaysService } from '../../state/workspace-overlays.service';
+import { WorkspaceOverlaysService } from '../../../../core/workspace/workspace-overlays.service';
 import { AuthSessionState } from '../../../../services/auth.service';
-import type { WorkspaceSettingsSection } from '../../state/workspace-overlays.service';
+import type { WorkspaceSettingsSection } from '../../../../core/workspace/workspace-overlays.service';
 import { WorkspaceScreenshotsComponent } from '../../../screenshots';
 import { TokenUsageSectionComponent } from '../../../tokens/lazy';
 import { CliAdminPanelComponent } from '../../../cli/lazy';
@@ -54,7 +54,7 @@ interface SettingsRailItem {
  * scattered workspace overlays: one rail + panel with a clean Global-vs-
  * Workspace grouping.
  *
- * Global group (per-user / app-wide): Appearance (Theme + Activity bar),
+ * Global group (per-user / app-wide): Appearance (Theme + sidebar),
  * Updates, Workspaces (registry management), Task Server (the durable task
  * server's URL, store, evidence git, client registry and management sweeps -
  * AGT-1924), Environment, Orchestrator (the platform-global lifecycle flags
@@ -132,7 +132,7 @@ export class WorkspaceOverlaysComponent {
   readonly railItems: readonly SettingsRailItem[] = [
     { key: 'overview', label: 'Overview', description: 'Everything in one place, split into Global and Workspace.', icon: 'grid', group: 'general' },
     { key: 'first-run', label: 'First-run checklist', description: 'Set up access, a project, an execution host, and a proof card.', icon: 'list', group: 'general' },
-    { key: 'appearance', label: 'Appearance', description: 'Theme and activity-bar side. Applies to you everywhere.', icon: 'sun', group: 'global' },
+    { key: 'appearance', label: 'Appearance', description: 'Theme, token set and sidebar. Applies to you everywhere.', icon: 'sun', group: 'global' },
     { key: 'access', label: 'Access', description: 'Users, groups, service accounts, API tokens, role bindings, and runner enrollments.', icon: 'settings', group: 'global' },
     { key: 'updates', label: 'Updates', description: 'Keep this instance in sync with stable.', icon: 'refresh', group: 'global' },
     { key: 'workspaces', label: 'Workspaces', description: 'Manage every workspace and its projects.', icon: 'folder', group: 'global' },
@@ -144,7 +144,7 @@ export class WorkspaceOverlaysComponent {
     { key: 'operations', label: 'Operations', description: 'Hosts, usage, security and backups.', icon: 'activity', group: 'global' },
     { key: 'orchestrator', label: 'Orchestrator', description: 'Platform-global supervisor, meta-cycle, and auto-intervention lifecycle flags.', icon: 'bot', group: 'global' },
     { key: 'caps', label: 'CLI Management', description: 'What CLIs and models are available, their fallback routes, usage caps and completion contracts.', icon: 'cli', group: 'workspace' },
-    { key: 'prompts', label: 'Instructions', description: 'Prompts, skills, agent docs and persona charters with owner and release history; runtime prompt defaults and overrides.', icon: 'code', group: 'workspace' },
+    { key: 'prompts', label: 'Instructions', description: 'Prompts, skills, agent docs and team member charters with owner and release history; runtime prompt defaults and overrides.', icon: 'code', group: 'workspace' },
     { key: 'retention', label: 'Retention', description: 'Artifact rules, previews, archive runs, and full backups.', icon: 'archive', group: 'workspace' },
     { key: 'tokens', label: 'Token usage', description: 'The single usage area: token spend across every project.', icon: 'activity', group: 'workspace' },
     { key: 'screenshots', label: 'Visual evidence', description: 'Screenshots captured by tasks across all projects.', icon: 'eye', group: 'workspace' },

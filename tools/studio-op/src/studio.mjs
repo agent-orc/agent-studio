@@ -108,10 +108,13 @@ export class StudioClient {
   }
 
   headers(extra = {}) {
+    const owner = this.credential?.kind === 'team-member-owner-session' ? this.credential : null;
+    const cookie = this.base.protocol === 'https:' ? '__Host-agentstudio-session' : 'agentstudio-session';
     return {
       Accept: 'application/json',
       'X-Client-Id': this.clientId,
-      ...(this.credential ? { Authorization: `Bearer ${this.credential.token}` } : {}),
+      ...(owner ? { Cookie: `${cookie}=${owner.token}`, 'X-CSRF-Token': owner.csrf, Origin: owner.origin }
+        : this.credential ? { Authorization: `Bearer ${this.credential.token}` } : {}),
       ...extra,
     };
   }
@@ -174,7 +177,7 @@ export class StudioClient {
     if (!waiting) throw failure(method, path, answer);
     const root = this.base.href.endsWith('/') ? this.base.href : `${this.base.href}/`;
     const link = waiting.link ?? `${root}#/workspace/settings/access?approval=${encodeURIComponent(waiting.approvalId)}`;
-    this.notify?.(`Waiting for the Owner: ${waiting.operation ?? 'this request'} at confirmation level ${waiting.level ?? 'second-factor'}. `
+    this.notify?.(`Waiting for the Owner: ${options.approvalLabel ?? waiting.operation ?? 'this request'} at confirmation level ${waiting.level ?? 'second-factor'}. `
       + `Confirm at ${link}`);
     if (!this.waitForApproval) throw failure(method, path, answer);
     const decided = await this.awaitApproval(waiting.approvalId);
@@ -245,7 +248,8 @@ export function failure(method, path, { status, body }) {
   const slug = value => typeof value === 'string' && /^[a-z0-9-]+$/i.test(value) ? value : null;
   // Some routes answer `error: "<code>: <sentence>"`.
   const prefixed = typeof body?.error === 'string' ? body.error.match(/^([a-z0-9]+(?:-[a-z0-9]+)+): /)?.[1] ?? null : null;
-  const code = slug(body?.error) ?? slug(body?.code) ?? prefixed ?? (status === 401 ? 'unauthenticated' : status === 403 ? 'forbidden'
+  // The goal routes (AGT-4768) answer { errorCode, error: "<sentence>" }.
+  const code = slug(body?.error) ?? slug(body?.code) ?? slug(body?.errorCode) ?? prefixed ?? (status === 401 ? 'unauthenticated' : status === 403 ? 'forbidden'
       : status === 404 ? 'not-found' : `http-${status}`);
   const detail = body?.message ?? (typeof body?.error === 'string' && body.error !== code ? body.error : null);
   const login = ['session-ended', 'renewal-device-key-missing', 'limit-lowered', 'dpop-required', 'dpop-key-mismatch'].includes(code)

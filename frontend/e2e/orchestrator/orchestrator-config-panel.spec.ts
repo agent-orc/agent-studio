@@ -78,8 +78,10 @@ const RETIRED_MODAL_SETTING_KEYS = [
 ];
 
 async function openOrchestratorSettings(page: import('@playwright/test').Page): Promise<void> {
-  await page.getByTestId('studio-ab-admin').click();
-  await page.getByTestId('studio-admin-open-system').click();
+  // AGT-5019: the System tools menu sits in the Workspace settings view bar.
+  await page.getByTestId('studio-nav-settings').click();
+  await page.getByTestId('devtools-menu-trigger').click();
+  await page.getByTestId('devtools-menu-item-orch-config').click();
 }
 
 test.describe('Orchestrator logic config (consolidated Settings, Admin/System entry)', () => {

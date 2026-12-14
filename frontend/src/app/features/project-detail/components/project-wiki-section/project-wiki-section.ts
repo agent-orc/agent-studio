@@ -1,3 +1,4 @@
+import { SourceCitationsComponent } from '../../../decision-records/source-citations/source-citations.component';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -105,7 +106,7 @@ import {
 import { WikiClassMeta, classificationBadges, classificationMeta, classificationStatusTone } from './wiki-classification';
 import { driftScoreBandTone } from './wiki-drift-band';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { withRouteSegment } from '../../../../services/url-hash.util';
+import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { ClientService } from '../../../../services/client.service';
 import { buildDecisionInboxItems, type DecisionInboxItem } from '../../../../models/decision-card-presentation';
@@ -164,7 +165,7 @@ interface WikiResizeState {
 @Component({
   selector: 'app-project-wiki-section',
   standalone: true,
-  imports: [
+  imports: [SourceCitationsComponent,
     FormsModule,
     WikiTagControlsComponent,
     TagChipsComponent,
@@ -334,7 +335,6 @@ export class ProjectWikiSectionComponent implements OnDestroy {
   readonly draggingRel = signal<string | null>(null);
   readonly draggingFolderRel = signal<string | null>(null);
   readonly dropTargetId = signal<string | null>(null);
-
   readonly driftModalOpen = signal(false);
   /**
    * Newest drift report for the open page, published by the drift dialog. The

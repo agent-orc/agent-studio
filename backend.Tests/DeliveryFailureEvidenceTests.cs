@@ -90,7 +90,7 @@ public sealed class DeliveryFailureEvidenceTests : IDisposable
         log.RecordStep(_folder, new PipelineStepExecution
         {
             StepId = "merge-into-develop", Status = PipelineStepStatus.Failed,
-            ConflictReport = new AgentStudio.Git.IntegrationConflictReport
+            ConflictReport = new AgentStudio.Shared.IntegrationConflictReport
             {
                 DeliverySha = new string('c', 40), IntegrationTipSha = new string('d', 40),
                 FailedCommand = "git merge --no-ff task/1", FirstError = "CONFLICT in shared.cs",

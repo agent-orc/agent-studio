@@ -33,8 +33,11 @@ It writes a `pending` record in two cases.
    that ran before brief checks were enabled.
 2. The current summary or brief differs from the stored verdict hash, and a
    person or operator agent moves the card from `0-backlog` or
-   `1-preparation` to Ready. The hook uses the hash change and move actor to
-   identify an edited brief.
+   `1-preparation` to Ready. This includes an authorized
+   `POST /api/tasks/{key}/move` with an operator API token, as used by
+   `studio-op move`. The promotion keeps the token's service-account actor
+   and records the lane-change cause `promoted`. The hook uses the hash change
+   and move attribution to identify an edited brief.
 
 The following lane-change causes bypass both cases.
 
@@ -49,7 +52,10 @@ The following lane-change causes bypass both cases.
 An operator continue round on a previously claimed card also enters Ready
 without a fresh check. An unchanged hash makes no new model call. Open
 findings on a card manually promoted without edits still route it to
-Preparation.
+Preparation. If a changed card with open findings enters Ready from Backlog
+or Preparation and its actor is ineligible for a recheck, the Ready entry
+records `details.causeDetail: brief-check-recheck-ineligible-actor` unless the
+move already has a detail or its cause bypasses the check.
 
 ## Record
 
@@ -59,6 +65,7 @@ unchanged and stay claimable until an eligible entry records a check.
 | Field | Meaning |
 |---|---|
 | `status` | `pending`, `running`, `pass`, `findings`, `unavailable`, `released` or `skipped` |
+| `decisionId` | ID of the [installation decision record](decision-records.md), present on new verdicts and releases |
 | `hash` | Hash of the summary and brief the status belongs to |
 | `updatedAt` | Last status change; the pickup hold ends ten minutes after it |
 | `checkedAt` | When the model answered |
@@ -103,6 +110,97 @@ answers one JSON object:
 
 `pass` must list no findings and `findings` at least one; any other answer is
 an unparseable verdict.
+
+## Card steward
+
+For every pending Ready check, the same worker starts the project's Card
+steward in parallel with the guide check when an eligible Team member exists.
+The role allows one Team member at each project and grants `card.object` at A1.
+An Owner creates it in shadow using
+`POST /api/workspaces/{workspaceId}/team-members/instances` with
+`roleId: "card-steward"` and the project placement. Shadow has no automatic
+end. An Owner with a fresh step-up can activate a shadow instance through
+`POST /api/workspaces/{workspaceId}/team-members/instances/{instanceId}/activate`
+with an empty body or a reason. The response is the existing instance with
+`state: "active"`. A repeat without settings changes returns the active
+instance. Existing team member placement and lifecycle permissions apply. The
+role has no scheduled runs.
+
+The one-shot call uses the project's brief-check CLI and model, with the role's thinking level. It supplies
+the card text, the applicable project rules from the Studio data repository (legacy
+`.agent-studio/prompt-rules/` files until the project's migration),
+the Team member's unexpired notes and its recorded Owner outcomes with reasons.
+The call uses source and step `card-steward` in the usage ledger. The Team member
+log records the run and its source IDs. The model must name one or more
+supplied note IDs, decision IDs or rule paths for every objection. The
+role classifies a reversible hold as non-sensitive and decides without a
+second opinion.
+
+Shadow findings appear in the Team member feed. An active Team member with a live
+grant can add findings to the card's brief-check record when its result is
+ready at the guide verdict. The guide verdict sets the cutoff, with no
+separate waiting period for the steward. Later results cannot hold the card.
+A steward failure, invalid answer or call timeout is logged and leaves the
+guide verdict in effect. Active objections that arrive in time use the
+same Preparation routing as guide findings. Their `findings[]` entries
+also carry `reason`, `sources` and `teamMemberInstanceId`. Older findings
+continue to load with their original fields.
+
+### AGT hold review in Shadow
+
+In the registered project with short code `AGT`, the worker starts the Card
+steward after the guide records findings. It uses the project Card steward
+instance and treats its answer as Shadow even if that instance is active.
+Projects outside AGT keep the Ready check described above.
+
+Since AGT-4982, the review runs through the
+[team decision flow](team-definition.md#decision-flow) in Shadow. Its
+decision kind is `card.object`, its target is the card and its revision is
+the hold's brief hash. The steward's right in the project team file decides
+whether a second opinion, dispute decider or upward decision runs. Each
+member called receives the same hold prompt with its own title, charter,
+notes and role. Only a dispute or upward decider also sees `verdicts`.
+Before a team file names the steward, the steward decides alone. If the
+team file cannot be read, the hold is recorded as unavailable. The
+steward's run returns its rating together with its verdict, so for `alone`
+the giver starts once that answer arrives. Under `with-second-opinion`, both
+start together. The weekly report compares the team's `outcome` step with the
+human decision. Real effects remain off.
+
+The guide opens the shared decision record and queues the brief revision and
+findings in the installation decision database. The review also reads the
+member's allowed notes, recorded owner decisions and applicable project rules.
+It returns `release`, `release-after-edit` with a named change, or `keep`,
+with its reasons and a self-assessed sensitivity rating and one-line
+explanation. Its call carries the same decision ID. The review records its
+verdict and citations on that ID and leaves the card and effective choice
+alone. A model failure is recorded as unavailable and contributes no
+verdict. The worker resumes pending reviews after a restart. An interrupted
+call can be attempted again, and the decision receives at most one Shadow
+result. The pending input is removed when the result is recorded. An enabled
+project brief check and a placed Card steward instance are needed for a run.
+
+The run-anyway and skip routes keep their request, response and permission
+contracts. A human action settles the held revision on the same ID. When a
+person promotes a card with a changed summary or brief, that promotion records
+`edited` on the held revision and sends the revised text through a fresh
+check with a new decision ID. Saving draft text alone leaves the hold open.
+
+`GET /api/workspaces/{workspaceId}/team-members/reports` includes the Card
+steward's Shadow report for each week with recorded holds assigned to that
+instance. It uses the existing report shape, with template
+`Brief-check hold week` and the figures in `openItems`. Weeks start on
+Monday in UTC and holds belong to the week they opened. Late answers update
+the original week. Agreement compares action categories for holds with
+both decisions: run anyway or disagree matches release, edit and promote
+matches release after edit, and skip counts as disagreement. Open holds
+are excluded from the human mean. Both means start at the hold. A finding
+recurs when the checklist item and normalized quote match a finding from
+an earlier checked revision of the same card. The proposal is used for
+findings without a quote. Each report ID is stable for the instance and
+week. The existing `POST .../reports/{reportId}/rating` accepts this ID
+with `{"rating":"useful"}` or `{"rating":"not-useful"}`, using the same
+owner permission and retirement check as other team member reports.
 
 ## Verdict
 
@@ -158,9 +256,9 @@ it appears in the ad-hoc usage ledger (`source`), the model-call ledger
 
 The project settings page shows the setting as the "Brief check" card.
 
-## Run anyway and skip
+## Run anyway, disagree and skip
 
-Both routes need owner or operator authority (`HasOperatorAuthority`); the
+Run anyway and skip need owner or operator authority (`HasOperatorAuthority`); the
 route permission is `project.runs.operate`, and an operator agent session
 needs the `gate.bypass` operation. Both take an optional
 `{ "reason": "..." }`, accept `project` or `watchPath` like other task routes,
@@ -175,7 +273,23 @@ and return `{ "briefCheck": {...} }`. A refusal returns 409 with
   from now on (`skipped`, timeline `brief_check_skipped`); a held Ready card
   becomes claimable at once.
 
-The card detail shows the verdict, the findings and both actions.
+`POST /api/tasks/{jobId}/brief-check/disagree` requires a human Owner
+and `project.runs.operate`. It accepts `project` or `watchPath` and a JSON
+body `{ "reason": "..." }` of 1 to 500 characters after trimming. The task
+detail shows this action when a Card steward objection is open. The
+current summary and brief must still match the objection. The handler
+queues one `lesson` note for the cited Team member through the
+[project notes batch](team-member-notes.md#run-and-batch-contract) using the
+card key as its source and the Owner's reason as its text. After the note
+is durable, it records `brief_check_released`, sets
+`briefCheck.status: "released"` and `briefCheck.actorAction: "disagree"`,
+and moves the card from Preparation to Ready with detail
+`brief-check-disagree`. The response is `{ "briefCheck": {...} }`.
+An invalid reason returns 400. A stale objection, a failed note write, or
+a refused move returns 409. A failure during the move leaves the release
+recorded. Retrying with the same reason can finish the move without
+creating another note. Use run anyway to release a card without writing a
+lesson.
 
 ## Evaluation
 

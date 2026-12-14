@@ -54,6 +54,64 @@ not hold the Studio state lock, so schedules, audit reads, and operations on
 other volumes can continue while the host restores data.
 The app must be quiescent for a consistent backup and restore.
 
+## Runtime identity for edge apps
+
+Set `"runtimeIdentity": true` in the edge container's environment declaration
+and deploy a release that already supports runtime secret resolution. When
+omitted or false, deploy-time delivery remains the default. The opt-in
+reserves `IDENTITY_TOKEN_FILE`. The app opens the file at the path in that
+variable whenever it needs a fresh JWT-SVID. Reopen the path after renewal
+because an open file descriptor continues to refer to the old token.
+
+To read a value, send HTTPS `POST /api/workload-identity/app/secrets/resolve`
+to Studio with `Authorization: Bearer <JWT-SVID>` and the JSON body
+`{"name":"DATABASE_URL"}`. Studio returns `200` with `{"value":"..."}`
+only when the app's deployed environment declares that name and has an
+approved binding for it. Studio selects the exact bound reference, including
+any pinned version. Production requires the usual binding approval. A name
+from another app's environment returns `403 reference-not-bound`, and an
+invalid, expired or no longer deployed identity returns `401 app-identity-denied`.
+The response carries `Cache-Control: no-store`. Keep values in app memory
+and exclude requests, bearer headers and return values from app logs.
+
+For a run-zone managed PostgreSQL database, the host still provisions the
+database with its generated password. The opted-in app uses
+`<database-variable>_HOST` as its hostname, TCP port 5432, the role `app`,
+the declared database name, and the bound `MANAGED_DB_<NAME>_PASSWORD`
+resolved at runtime. Uppercase the database name for the secret name.
+An external self-managed database can continue to use a bound connection
+string or password.
+
+### Cloud database IAM
+
+Set the app's federation audience in [networked setup](../setup/networked-deploy.md#enable-runtime-identity-for-an-edge-app).
+At the cloud provider, trust Studio's issuer and public keys for that
+audience and the exact subject `spiffe://<td>/app/<project-id>/<environment>/app`.
+Grant the federated principal access to the intended database and role.
+Read the same token file used for Studio secret resolution and use it as
+the subject token in the provider's OIDC exchange. Use the resulting
+cloud credential with the provider's database authentication flow.
+
+- **Amazon RDS** uses `AssumeRoleWithWebIdentity` with a role trust rule on
+  the exact subject and audience. Give that role `rds-db:connect` for the
+  intended database user. Generate an RDS IAM authentication token with the
+  temporary role credentials and use it to open the TLS DB connection.
+- **Google Cloud SQL** uses a workload identity pool provider with an
+  attribute condition on the app's subject. Configure its exact allowed
+  audience and grant the mapped principal access to impersonate the
+  Cloud SQL service account. Use the Cloud SQL connector with IAM
+  authentication and the required Cloud SQL login and client permissions.
+- **Azure Database for PostgreSQL** uses an Entra federated identity
+  credential with the exact issuer, subject and configured audience.
+  Exchange the JWT for the database-scoped Entra access token, map the
+  principal to a PostgreSQL role and present the access token on connect.
+
+Request cloud credentials lasting at most one hour and keep the provider's
+shorter limit where applicable. Renew provider credentials before they expire
+and reopen the JWT-SVID file for each exchange. Already issued identities can
+be verified from published keys during a Studio outage. Resolving a new secret
+from Studio requires Studio to be reachable.
+
 ## Studio HTTP contract
 
 All routes are under

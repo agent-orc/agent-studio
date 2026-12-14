@@ -390,11 +390,11 @@ public sealed class ProjectSettingsServiceTests : IDisposable
     }
 
     [Fact]
-    public void StackedIntegrationQueue_OptsInWithDefaultWidthAndPersistsOverrides()
+    public void StackedIntegrationQueue_DefaultsToDepthTwoAndPersistsOverrides()
     {
         var service = Build();
         Assert.Null(service.Get("runbook").StackedIntegrationQueue);
-        Assert.Equal(new StackedIntegrationQueueSettings(Enabled: true, Width: 4),
+        Assert.Equal(new StackedIntegrationQueueSettings(Enabled: true, Width: 2),
             service.SetStackedIntegrationQueue("runbook", new(Enabled: true)));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             service.SetStackedIntegrationQueue("runbook", new(Enabled: true, Width: 0)));

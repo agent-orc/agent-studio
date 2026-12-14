@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Collections.Concurrent;
 
 namespace AgentStudio.Runner;
@@ -82,6 +83,7 @@ public sealed class OperatorSweepService : IOperatorSweepRunner
     private readonly IOperatorSweepGateFacts _gateFacts;
     private readonly IOperatorSweepActions _actions;
     private readonly IConfiguration _configuration;
+    private readonly StudioDecisionStore? _decisions;
     private readonly ILogger<OperatorSweepService> _logger;
     private readonly TimeProvider _time;
     private readonly MonolithOrchestrationStore? _orchestration;
@@ -103,7 +105,7 @@ public sealed class OperatorSweepService : IOperatorSweepRunner
         IConfiguration configuration,
         ILogger<OperatorSweepService> logger,
         TimeProvider? time = null,
-        MonolithOrchestrationStore? orchestration = null)
+        MonolithOrchestrationStore? orchestration = null, StudioDecisionStore? decisions = null)
     {
         _scanner = scanner;
         _authority = authority;
@@ -115,6 +117,7 @@ public sealed class OperatorSweepService : IOperatorSweepRunner
         _logger = logger;
         _time = time ?? TimeProvider.System;
         _orchestration = orchestration;
+        _decisions = decisions;
         _startedAtUtc = _time.GetUtcNow().UtcDateTime;
     }
 
@@ -483,7 +486,7 @@ public sealed class OperatorSweepService : IOperatorSweepRunner
         {
             AttemptEpoch = OperatorReviewRequeueService.ReadEpoch(current.FolderPath),
             FailureKind = $"operator-sweep:{sweep}",
-        });
+        }, _decisions);
         string[] openAspects = reviewAttemptId is null ? []
             : RemoteReviewSettlementJournal.Read(current.FolderPath, reviewAttemptId).Entry?.Report.Verdicts
                 .Where(verdict => AgentStudio.TaskServer.Contracts.ReviewGradingPolicy.IsBlockingToken(verdict.Status))

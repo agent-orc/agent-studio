@@ -39,7 +39,7 @@ const PENDING_RETRIES = 5;
 
 /**
  * The Instructions catalogue (AGT-4787): every prompt, override, skill, agent
- * doc and persona charter with its owner persona, last change and release.
+ * doc and team member charter with its owner team member, last change and release.
  * Filters by type, owner and product state; the product state of each
  * repository file is the AGT-4785 badge (AGT-4817).
  */

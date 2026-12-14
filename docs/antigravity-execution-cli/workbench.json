@@ -1,0 +1,447 @@
+{
+  "schemaVersion": 1,
+  "id": "antigravity-execution-cli",
+  "title": "Antigravity CLI agy as third execution CLI",
+  "summary": "How Agent Studio runs Google\u0027s Antigravity CLI agy next to Claude Code and Codex on runner-01, the KORI review containers, work containers and the local Windows installation: a pinned Linux tarball with self-update off, a new CodingAgentRunner print-mode descriptor with stream-json, Application Default Credentials of a Studio-owned Google Cloud project, models from agy models, TokenEconomy prices, metered quota, and a staged opening from one-shots to coding.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "kind": "plan",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-13T21:00:00Z",
+  "sourceTaskKeys": [
+    "AGT-5013"
+  ],
+  "relatedTaskKeys": [
+    "AGT-4729",
+    "AGT-4982",
+    "AGT-4986"
+  ],
+  "openDecisions": [
+    {
+      "id": "agy-host-sign-in",
+      "title": "Host sign-in",
+      "question": "How do execution hosts sign in to Antigravity?",
+      "options": {
+        "A": "Application Default Credentials of a Studio-owned Google Cloud project with one service account per installation (AGY_ADC_AUTH=true)",
+        "B": "Per-host Google account sign-in on a Google AI Pro or Ultra plan through a Studio sign-in dialog",
+        "C": "A Gemini API key from Google AI Studio (modelProvider gemini in settings.json)"
+      },
+      "recommended": "A",
+      "recommendation": "A. Application Default Credentials of a Studio-owned Google Cloud project",
+      "rationale": "ADC is a file credential, so it works in containers without a D-Bus keyring; it is governed by the Google Cloud terms, not the consumer Antigravity terms that forbid using a harness as a raw model proxy; it bills per token through the same prices the Studio already prices, and it is the only path that offers Claude Opus 5.5 and Sonnet 5.5. B needs a keyring daemon and a pasted code on every host and carries the consumer-terms risk for one-shots; C has no \u0060agy usage\u0060 and no Claude models.",
+      "decisionId": "agy-host-sign-in",
+      "status": "open"
+    },
+    {
+      "id": "agy-launcher",
+      "title": "Launcher",
+      "question": "Which launcher runs agy for card runs?",
+      "options": {
+        "A": "A new CodingAgentRunner \u0060agy\u0060 descriptor: print mode, prompt on stdin with --input-format stream-json, --output-format stream-json",
+        "B": "Keep the CAR \u0060antigravity\u0060 descriptor that calls \u0060agentapi new-conversation\u0060 and \u0060send-message\u0060",
+        "C": "A Studio-owned launcher outside CodingAgentRunner"
+      },
+      "recommended": "A",
+      "recommendation": "A. New CAR \u0060agy\u0060 print-mode descriptor with stream-json",
+      "rationale": "Print mode with stream-json is Google\u0027s documented headless contract (init, step_update, result with usage and conversation_id), carries effort, mode and sandbox flags, and fits ADR-0077 (CAR is the only execution layer). agentapi has no flags for permission, effort or sandbox and no usage totals; a Studio-owned launcher would split the execution layer.",
+      "decisionId": "agy-launcher",
+      "status": "open"
+    },
+    {
+      "id": "agy-cli-type",
+      "title": "Persisted CLI type",
+      "question": "Which CLI type value do settings, runs and records store for agy?",
+      "options": {
+        "A": "Keep the persisted value \u0060gemini\u0060 and label it Antigravity in the UI",
+        "B": "Introduce \u0060antigravity\u0060 as persisted value with a data migration"
+      },
+      "recommended": "A",
+      "recommendation": "A. Keep \u0060gemini\u0060",
+      "rationale": "Every allowlist, the frontend \u0060CliType\u0060 union, the review family check and the team-member code already know \u0060gemini\u0060; a rename touches the other operator\u0027s team-member area (\u0060CliTypes.All\u0060 in TeamMemberHistory) and needs a project-data migration for no user-visible gain.",
+      "decisionId": "agy-cli-type",
+      "status": "open"
+    },
+    {
+      "id": "agy-install-source",
+      "title": "Install source and pinning",
+      "question": "Where do Linux hosts get a pinned agy release from?",
+      "options": {
+        "A": "The versioned release tarball from Google\u0027s storage bucket, recorded with version, build id, URL and SHA-512 in a repository pin file; self-update off",
+        "B": "Google\u0027s install.sh (always the latest release) with self-update off after install",
+        "C": "A copy of the tarball in a Studio-owned artifact store"
+      },
+      "recommended": "A",
+      "recommendation": "A. Versioned tarball with a checked-in pin file",
+      "rationale": "Google documents no version pin; install.sh always installs the latest manifest entry. The versioned tarball URL plus the SHA-512 the install script already checks gives a reproducible image and a reviewable pin, like the Codex and Claude pins. C adds a store to operate; it stays the fallback if Google removes old tarballs.",
+      "decisionId": "agy-install-source",
+      "status": "open"
+    },
+    {
+      "id": "agy-step-scope",
+      "title": "Steps that may run on agy",
+      "question": "In which order do pipeline steps open for agy?",
+      "options": {
+        "A": "Staged: one-shots and non-blocking review aspects first, blocking review and coding after a measured cohort, chat last",
+        "B": "All steps at once when the host advertises agy",
+        "C": "One-shots only"
+      },
+      "recommended": "A",
+      "recommendation": "A. Staged opening",
+      "rationale": "One-shots and non-blocking aspects have short prompts, a read-only boundary and a cheap failure; coding needs measured evidence first because the TokenEconomy entries for Gemini 3.8 Flash and Gemini 4 Argon are test-only and have no coding cohort.",
+      "decisionId": "agy-step-scope",
+      "status": "open"
+    },
+    {
+      "id": "agy-claude-models",
+      "title": "Claude models through agy",
+      "question": "May the Studio route Claude Opus 5.5 or Sonnet 5.5 through agy with ADC?",
+      "options": {
+        "A": "No; Claude models stay on Claude Code and agy runs Gemini models only",
+        "B": "Yes, as a fallback when Claude Code quota is exhausted"
+      },
+      "recommended": "A",
+      "recommendation": "A. Gemini models only",
+      "rationale": "The review family check already rejects a \u0060claude-\u0060 model on the \u0060gemini\u0060 CLI; Vertex charges list price for Claude, so a fallback buys no saving, and mixing two harnesses for one model makes cost and quality records ambiguous. Revisit after the coding cohort.",
+      "decisionId": "agy-claude-models",
+      "status": "open"
+    },
+    {
+      "id": "agy-read-only",
+      "title": "Read-only runs",
+      "question": "How does a read-only step (review aspect, model acceptance probe) stay read-only on agy?",
+      "options": {
+        "A": "Run in the container boundary with --mode plan and fail the run when the checkout changed (clean-tree check)",
+        "B": "Require --sandbox and hold the step on hosts where the sandbox is unavailable"
+      },
+      "recommended": "A",
+      "recommendation": "A. Container boundary, plan mode and a clean-tree check",
+      "rationale": "agy documents no read-only mode, and its sandbox needs unprivileged user namespaces that Docker\u0027s default profile blocks, so B would hold every containerised review. A matches the container-boundary decision CO-D1 B of the Codex-only installation Dossier.",
+      "decisionId": "agy-read-only",
+      "status": "open"
+    }
+  ],
+  "implementationTasks": [
+    {
+      "id": "retire-gemini-cli",
+      "title": "Remove the unused npm Gemini CLI install",
+      "summary": "Removes the \u0060@google/gemini-cli\u0060 0.39.1 install from the API image and the \u0060GeminiCli:Path\u0060 fallback that would hand agentapi arguments to the old \u0060gemini\u0060 binary. Nothing launches that binary today, and Google stopped serving Gemini CLI for consumer plans on 18 June 2026. The card changes no launcher and no host; the local Windows agentapi path keeps working. It clears the ground for the agy install cards.",
+      "dependsOn": [],
+      "section": "recommendation",
+      "promptMarkdown": "## Goal\nThe API image no longer installs the npm Gemini CLI, and no configuration path can start the old \u0060gemini\u0060 binary with agentapi arguments.\n\n## Why\n\u0060backend/Dockerfile\u0060 pins \u0060GEMINI_CLI_VERSION=0.39.1\u0060 (line 17) and installs \u0060@google/gemini-cli\u0060 (line 34), but no code path launches it: \u0060BuiltInCliBehaviors.Antigravity()\u0060 (\u0060backend/Features/Cli/Execution/BuiltInCliBehaviors.cs\u0060, around line 999) resolves \u0060AntigravityCli:Path\u0060, then \u0060GeminiCli:Path\u0060, then \u0060agentapi\u0060, and \u0060BackendCarExecution.CarCliTypeFor\u0060 maps \u0060gemini\u0060 to CAR\u0027s \u0060antigravity\u0060 descriptor. If \u0060GeminiCli:Path\u0060 points at \u0060gemini\u0060, that binary would receive \u0060agentapi new-conversation\u0060 arguments. Google\u0027s developer blog of 19 May 2026 announced that Gemini CLI stops serving Google AI Pro and Ultra requests on 18 June 2026; the owner decided on 13 December 2026 (AGT-5013) that Gemini comes in through the Antigravity CLI \u0060agy\u0060.\n\n## Do\nRead \u0060docs/antigravity-execution-cli/index.html\u0060 (sections Hosts, Sign-in, Launcher, Models and price, Steps) and the active AGENTS.md first.\n\n1. Remove \u0060ARG GEMINI_CLI_VERSION\u0060 and the \u0060@google/gemini-cli\u0060 entry from \u0060backend/Dockerfile\u0060; leave Codex and Claude unchanged.\n2. Extend \u0060scripts/container-image-contracts.test.sh\u0060 so it fails when any checked Dockerfile installs \u0060@google/gemini-cli\u0060.\n3. In \u0060BuiltInCliBehaviors.Antigravity()\u0060 drop the \u0060GeminiCli:Path\u0060 fallback. When \u0060GeminiCli:Path\u0060 is still configured, log one warning at startup that names \u0060AntigravityCli:Path\u0060 as the replacement. Add a unit test.\n4. Mark \u0060docs/system/cli/skills/cli-gemini.md\u0060 as retired with a pointer to section 3.3 of \u0060docs/system/cli/supported-clis.md\u0060, and correct the CLI list in \u0060docs/operations/setup/onboard-an-agent-cli.md\u0060.\n5. Run the backend build and the focused tests with \u0060scripts/agent-check.sh\u0060.\n\n## Not in this card\n- Installing \u0060agy\u0060: card \u0060agy-release-pin\u0060 and the image cards of this Dossier.\n- The \u0060~/.gemini\u0060 volumes in \u0060docker-compose.yml\u0060 and the Windows npm shim healer: agy also stores its settings under \u0060~/.gemini/antigravity-cli/\u0060, so they stay.\n- Do not edit \u0060backend/Features/TeamMembers/**\u0060, \u0060backend/Features/DecisionRecords/**\u0060, \u0060backend/Features/Goals/**\u0060, \u0060backend/Features/StudioData/**\u0060, \u0060backend/Policies/prompt-rules/**\u0060, \u0060.agent-studio/prompt-rules/**\u0060, \u0060frontend/src/app/features/team-member-team/**\u0060 or \u0060frontend/src/app/features/decision-records/**\u0060; if the change would need one, keep the old entry point reachable and list the case in the delivery.\n\n## Acceptance\n- \u0060grep -rn \u0022gemini-cli\u0022 backend/Dockerfile runner/Dockerfile deploy/\u0060 returns nothing.\n- \u0060scripts/container-image-contracts.test.sh\u0060 fails when an image installs \u0060@google/gemini-cli\u0060 and passes on the changed tree.\n- \u0060AntigravityCarLaunchTests\u0060 and the CLI path tests pass; a test shows that a configured \u0060GeminiCli:Path\u0060 no longer selects the executable and logs one warning.\n- \u0060docs/system/cli/skills/cli-gemini.md\u0060 and \u0060docs/operations/setup/onboard-an-agent-cli.md\u0060 no longer describe the npm Gemini CLI as supported.\n\nFollow the standard rules for waiting for builds and for the self-check before delivery.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "retire-gemini-cli",
+        "criteria": [
+          "\u0060grep -rn \u0022gemini-cli\u0022 backend/Dockerfile runner/Dockerfile deploy/\u0060 returns nothing.",
+          "\u0060scripts/container-image-contracts.test.sh\u0060 fails when an image installs \u0060@google/gemini-cli\u0060 and passes on the changed tree.",
+          "\u0060AntigravityCarLaunchTests\u0060 and the CLI path tests pass; a test shows that a configured \u0060GeminiCli:Path\u0060 no longer selects the executable and logs one warning.",
+          "\u0060docs/system/cli/skills/cli-gemini.md\u0060 and \u0060docs/operations/setup/onboard-an-agent-cli.md\u0060 no longer describe the npm Gemini CLI as supported."
+        ]
+      }
+    },
+    {
+      "id": "agy-release-pin",
+      "title": "Pin an agy release and probe it on the Linux base images",
+      "summary": "Adds a checked-in pin file for one agy release (version, build id, tarball URL and SHA-512 for glibc and musl x64) and a probe script that installs it in a throwaway container of each Studio base image. The probe proves that agy starts, has the print-mode flags the launcher needs, stops without credentials with a clean error and does not self-update. No host, image or sign-in changes. The image and host cards read the pin file.",
+      "dependsOn": [],
+      "section": "recommendation",
+      "decisionId": "agy-install-source",
+      "promptMarkdown": "## Goal\nOne agy release is pinned in the repository with checksums, and a repeatable probe shows that it runs on the Linux base images the Studio uses.\n\n## Why\nGoogle publishes no version pin: \u0060https://antigravity.google/cli/install.sh\u0060 installs whatever the update manifest names as latest (1.5.30 on 13 December 2026) into \u0060~/.local/bin/agy\u0060 and checks a SHA-512. Versioned tarballs exist at \u0060storage.googleapis.com/antigravity-public/antigravity-cli/\u003Cversion\u003E-\u003Cbuildid\u003E/linux-x64/cli_linux_x64.tar.gz\u0060 (glibc) and \u0060cli_linux_x64_musl.tar.gz\u0060 (musl); the build id is only in the manifest \u0060https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json\u0060. Self-update runs in the background and is turned off with \u0060AGY_CLI_DISABLE_AUTO_UPDATE=true\u0060 (Antigravity troubleshooting page). No minimum glibc and no Docker guidance are documented.\n\n## Do\nRead \u0060docs/antigravity-execution-cli/index.html\u0060 (sections Hosts, Sign-in, Launcher, Models and price, Steps) and the active AGENTS.md first.\n\n1. Write \u0060scripts/agy-release-pin.sh\u0060: \u0060--resolve\u0060 reads the \u0060linux_amd64\u0060 and \u0060linux_amd64_musl\u0060 manifests and writes \u0060deploy/agy/agy-release.json\u0060 with \u0060version\u0060, \u0060buildId\u0060, and per platform \u0060url\u0060 and \u0060sha512\u0060; \u0060--verify\u0060 downloads the pinned tarballs and checks the SHA-512.\n2. Resolve and commit the pin for the current release (1.5.30 or later; 1.5.28 is the minimum because it adds \u0060agy login --status\u0060).\n3. Write \u0060scripts/agy-linux-probe.sh \u003Cimage\u003E\u0060: start a throwaway container from the given image, install the pinned tarball with \u0060AGY_CLI_DISABLE_AUTO_UPDATE=true\u0060, and record \u0060agy --version\u0060, the presence of \u0060-p\u0060, \u0060--output-format\u0060, \u0060--input-format\u0060, \u0060--effort\u0060, \u0060--mode\u0060, \u0060--sandbox\u0060, \u0060--conversation\u0060 and \u0060--dangerously-skip-permissions\u0060 in \u0060agy --help\u0060, the exit code and stderr of \u0060agy -p ok\u0060 without credentials, and whether \u0060~/.gemini/antigravity-cli/updater/update.lock\u0060 appears.\n4. Run the probe against the base images of \u0060runner/Dockerfile\u0060, \u0060deploy/work-container/Dockerfile\u0060 and the KORI review recipe in \u0060deploy/networked/remote_host.py\u0060; attach the output to \u0060results/\u0060.\n5. Document both scripts in \u0060docs/operations/cli-rollout.md\u0060 in a short Antigravity section.\n\n## Not in this card\n- Installing agy in an image or on a host: cards \u0060agy-images\u0060 and \u0060agy-linux-hosts\u0060.\n- Any sign-in: card \u0060agy-adc-credentials\u0060.\n- Do not edit \u0060backend/Features/TeamMembers/**\u0060, \u0060backend/Features/DecisionRecords/**\u0060, \u0060backend/Features/Goals/**\u0060, \u0060backend/Features/StudioData/**\u0060, \u0060backend/Policies/prompt-rules/**\u0060, \u0060.agent-studio/prompt-rules/**\u0060, \u0060frontend/src/app/features/team-member-team/**\u0060 or \u0060frontend/src/app/features/decision-records/**\u0060; if the change would need one, keep the old entry point reachable and list the case in the delivery.\n\n## Acceptance\n- \u0060deploy/agy/agy-release.json\u0060 exists, parses, and names version 1.5.30 or later with URL and SHA-512 for \u0060linux_amd64\u0060 and \u0060linux_amd64_musl\u0060.\n- \u0060scripts/agy-release-pin.sh --verify\u0060 downloads both tarballs and exits 0 when the SHA-512 values match, non-zero when one differs (test with a corrupted copy).\n- \u0060scripts/agy-linux-probe.sh\u0060 prints the observed version, the print-mode flags found in \u0060agy --help\u0060, the unauthenticated exit code, and whether an updater lock appeared; its output on the runner base image is attached to the delivery.\n\nFollow the standard rules for waiting for builds and for the self-check before delivery.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "agy-release-pin",
+        "criteria": [
+          "\u0060deploy/agy/agy-release.json\u0060 exists, parses, and names version 1.5.30 or later with URL and SHA-512 for \u0060linux_amd64\u0060 and \u0060linux_amd64_musl\u0060.",
+          "\u0060scripts/agy-release-pin.sh --verify\u0060 downloads both tarballs and exits 0 when the SHA-512 values match, non-zero when one differs (test with a corrupted copy).",
+          "\u0060scripts/agy-linux-probe.sh\u0060 prints the observed version, the print-mode flags found in \u0060agy --help\u0060, the unauthenticated exit code, and whether an updater lock appeared; its output on the runner base image is attached to the delivery."
+        ]
+      }
+    },
+    {
+      "id": "agy-images",
+      "title": "Install the pinned agy in the runner, work and KORI review images",
+      "summary": "Installs the pinned agy tarball into the runner image, the work-container image and the generated KORI review image, with the checksum check and self-update turned off. The binary is present but unused: the runner still refuses the \u0060gemini\u0060 CLI type until the runner card lands. The API image gets no agy because the networked API spawns no CLI. Image digests change and follow the normal rollout.",
+      "dependsOn": [
+        "agy-release-pin"
+      ],
+      "section": "recommendation",
+      "decisionId": "agy-install-source",
+      "promptMarkdown": "## Goal\nThe runner, work-container and KORI review images contain the pinned agy release, verified by checksum, with self-update off.\n\n## Why\nOn 13 December 2026 no remote host has agy; Codex 0.172.0 and Claude Code 2.1.332 are pinned in \u0060runner/Dockerfile\u0060 (lines 18-19), \u0060deploy/work-container/Dockerfile\u0060 (lines 11-12) and the KORI recipe generated by \u0060deploy/networked/remote_host.py\u0060 (lines 22-23, 551-553). Card \u0060agy-release-pin\u0060 added \u0060deploy/agy/agy-release.json\u0060. agy self-updates in the background unless \u0060AGY_CLI_DISABLE_AUTO_UPDATE=true\u0060 is set, which would break the image\u0027s version contract.\n\n## Do\nRead \u0060docs/antigravity-execution-cli/index.html\u0060 (sections Hosts, Sign-in, Launcher, Models and price, Steps) and the active AGENTS.md first.\n\n1. Add an \u0060AGY_CLI_VERSION\u0060 build argument read from \u0060deploy/agy/agy-release.json\u0060, download the matching tarball (glibc or musl by base image), check its SHA-512, extract \u0060agy\u0060 to \u0060/usr/local/bin\u0060, and run \u0060agy --version\u0060 as a build check in \u0060runner/Dockerfile\u0060 and \u0060deploy/work-container/Dockerfile\u0060.\n2. Set \u0060ENV AGY_CLI_DISABLE_AUTO_UPDATE=true\u0060 in both images.\n3. Make \u0060deploy/networked/remote_host.py\u0060 emit the same steps into the KORI review Dockerfile so the plan digest covers them.\n4. Extend \u0060scripts/container-image-contracts.test.sh\u0060 with the agy checks; record the new work image digest in \u0060runner/WorkContainers/RoleImageManifest.cs\u0060 only if the repository\u0027s rollout procedure expects it in the same change.\n5. Add agy to the inventory list in \u0060docs/operations/cli-rollout.md\u0060.\n\n## Not in this card\n- The API image (\u0060backend/Dockerfile\u0060): the networked API spawns no CLI (\u0060HostCliSpawnGuard\u0060).\n- Linux hosts outside images and Windows: card \u0060agy-linux-hosts\u0060.\n- Accepting \u0060gemini\u0060 runs on the runner: card \u0060agy-runner-execution\u0060.\n- Do not edit \u0060backend/Features/TeamMembers/**\u0060, \u0060backend/Features/DecisionRecords/**\u0060, \u0060backend/Features/Goals/**\u0060, \u0060backend/Features/StudioData/**\u0060, \u0060backend/Policies/prompt-rules/**\u0060, \u0060.agent-studio/prompt-rules/**\u0060, \u0060frontend/src/app/features/team-member-team/**\u0060 or \u0060frontend/src/app/features/decision-records/**\u0060; if the change would need one, keep the old entry point reachable and list the case in the delivery.\n\n## Acceptance\n- \u0060docker build\u0060 of the runner and work-container images succeeds and \u0060agy --version\u0060 inside each prints the pinned version.\n- The generated KORI review Dockerfile installs the pinned tarball, checks its SHA-512 and its version output, and its recipe digest changes.\n- \u0060scripts/container-image-contracts.test.sh\u0060 fails when an image installs agy without the pin file\u0027s checksum or without \u0060AGY_CLI_DISABLE_AUTO_UPDATE=true\u0060.\n\nFollow the standard rules for waiting for builds and for the self-check before delivery.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "agy-images",
+        "criteria": [
+          "\u0060docker build\u0060 of the runner and work-container images succeeds and \u0060agy --version\u0060 inside each prints the pinned version.",
+          "The generated KORI review Dockerfile installs the pinned tarball, checks its SHA-512 and its version output, and its recipe digest changes.",
+          "\u0060scripts/container-image-contracts.test.sh\u0060 fails when an image installs agy without the pin file\u0027s checksum or without \u0060AGY_CLI_DISABLE_AUTO_UPDATE=true\u0060."
+        ]
+      }
+    },
+    {
+      "id": "agy-linux-hosts",
+      "title": "Install and update agy on runner-01 and other Linux hosts",
+      "summary": "Extends the host-owned **Update CLIs** helper and the Linux onboarding script so that runner-01 and other systemd hosts install the pinned agy release next to Codex and Claude, with self-update off in the runner units. The Task Server learns the agy target version so the Execution Hosts page can offer the update. Windows stays on its current agentapi path. No sign-in is added.",
+      "dependsOn": [
+        "agy-release-pin"
+      ],
+      "section": "recommendation",
+      "decisionId": "agy-install-source",
+      "promptMarkdown": "## Goal\nLinux hosts outside images install, update and report the pinned agy release through the existing host-owned CLI update flow.\n\n## Why\nrunner-01 receives CLI versions through \u0060sudo /usr/local/sbin/agent-runner-deploy update-clis 0.172.0 2.1.332\u0060 (\u0060deploy/agent-host/agent-runner-deploy\u0060, around lines 602-603) and new hosts through \u0060scripts/remote-runner-onboard.sh\u0060 (lines 23-24); target versions live in \u0060task-server/TaskServerOptions.cs\u0060 (lines 102-103). The pin file \u0060deploy/agy/agy-release.json\u0060 exists since card \u0060agy-release-pin\u0060. agy self-updates unless \u0060AGY_CLI_DISABLE_AUTO_UPDATE=true\u0060.\n\n## Do\nRead \u0060docs/antigravity-execution-cli/index.html\u0060 (sections Hosts, Sign-in, Launcher, Models and price, Steps) and the active AGENTS.md first.\n\n1. Add an optional third argument \u0060agy=\u003Cversion\u003E\u0060 to \u0060update-clis\u0060: download the pinned tarball, check its SHA-512, install it under \u0060/opt/agent-cli/releases/agy-\u003Cversion\u003E/\u0060, switch the \u0060/usr/local/bin/agy\u0060 link with the existing adopt-and-refuse rules, and probe \u0060agy --version\u0060 as the runtime user.\n2. Install the pinned agy in \u0060scripts/remote-runner-onboard.sh\u0060 and add \u0060AGY_CLI_DISABLE_AUTO_UPDATE=true\u0060 to the runner unit environment it writes.\n3. Add the agy target version to \u0060TaskServerOptions\u0060 and to the CLI update store so a host reporting an older agy shows the update.\n4. Update the helper\u0027s sudoers policy only if the new argument needs it, and the \u0060update-clis\u0060 section of \u0060docs/operations/cli-rollout.md\u0060.\n\n## Not in this card\n- Windows installation: stays on agentapi until card \u0060agy-car-adoption\u0060 switches the launcher; winget \u0060Google.AntigravityCLI --version\u0060 is the later pin path.\n- Running agy for cards: card \u0060agy-runner-execution\u0060.\n- Do not edit \u0060backend/Features/TeamMembers/**\u0060, \u0060backend/Features/DecisionRecords/**\u0060, \u0060backend/Features/Goals/**\u0060, \u0060backend/Features/StudioData/**\u0060, \u0060backend/Policies/prompt-rules/**\u0060, \u0060.agent-studio/prompt-rules/**\u0060, \u0060frontend/src/app/features/team-member-team/**\u0060 or \u0060frontend/src/app/features/decision-records/**\u0060; if the change would need one, keep the old entry point reachable and list the case in the delivery.\n\n## Acceptance\n- \u0060agent-runner-deploy update-clis\u0060 with an agy version installs it under \u0060/opt/agent-cli/releases/agy-\u003Cversion\u003E/\u0060, switches the \u0060/usr/local/bin/agy\u0060 link and probes the version; without an agy argument it leaves agy unchanged.\n- \u0060scripts/remote-runner-onboard.sh\u0060 installs the pinned agy on a fresh host and the systemd units carry \u0060AGY_CLI_DISABLE_AUTO_UPDATE=true\u0060.\n- The Task Server target-version test covers agy, and a host with an older agy shows the update as available.\n\nFollow the standard rules for waiting for builds and for the self-check before delivery.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "agy-linux-hosts",
+        "criteria": [
+          "\u0060agent-runner-deploy update-clis\u0060 with an agy version installs it under \u0060/opt/agent-cli/releases/agy-\u003Cversion\u003E/\u0060, switches the \u0060/usr/local/bin/agy\u0060 link and probes the version; without an agy argument it leaves agy unchanged.",
+          "\u0060scripts/remote-runner-onboard.sh\u0060 installs the pinned agy on a fresh host and the systemd units carry \u0060AGY_CLI_DISABLE_AUTO_UPDATE=true\u0060.",
+          "The Task Server target-version test covers agy, and a host with an older agy shows the update as available."
+        ]
+      }
+    },
+    {
+      "id": "car-agy-descriptor",
+      "title": "Add the agy print-mode descriptor to CodingAgentRunner",
+      "summary": "Adds an \u0060agy\u0060 descriptor and event adapter to the CodingAgentRunner library, which the Studio consumes as the NuGet package \u0060CodingAgentRunner\u0060 0.7.0. The descriptor runs agy in print mode with the prompt on stdin and stream-json output, and maps init, step_update and result events to CAR run events. This card changes the CodingAgentRunner repository, not Agent Studio; promote it in the project that owns that repository. The Studio cards that adopt it wait for the release.",
+      "dependsOn": [
+        "agy-release-pin"
+      ],
+      "section": "recommendation",
+      "decisionId": "agy-launcher",
+      "promptMarkdown": "## Goal\nCodingAgentRunner ships an \u0060agy\u0060 descriptor that launches agy print mode with stream-json input and output and maps its events to \u0060CliRunEvent\u0060.\n\n## Why\nADR-0077 makes CodingAgentRunner (CAR) the only execution layer, and its README states that covering a CLI is a descriptor in the library, not a consumer plug-in. CAR 0.7.0 has only the \u0060antigravity\u0060 descriptor for \u0060agentapi new-conversation\u0060/\u0060send-message\u0060, which takes no permission, effort or sandbox flags and reports no token usage. agy print mode (Antigravity headless docs, read 13 December 2026) emits NDJSON events \u0060init\u0060 (cwd, tools, permission_mode, model), \u0060step_update\u0060 (step_index, state ACTIVE or DONE, step_type user_input, agent_response, tool or checkpoint, text_delta, tool_info, subagent_info) and \u0060result\u0060 (conversation_id, status SUCCESS, ERROR, CANCELED, INTERRUPTED, INVALID, WAITING or RUNNING, response, error, duration_seconds, num_turns, usage with input, output, thinking, cache_read and total tokens). A tool that needs an approval it cannot get is soft-denied: the run continues and exits 0. The owner\u0027s probe on 13 December 2026 returned \u0060status\u0060 SUCCESS with 7,739 input tokens for a one-word answer.\n\n## Do\nRead \u0060docs/antigravity-execution-cli/index.html\u0060 (sections Hosts, Sign-in, Launcher, Models and price, Steps) and the active AGENTS.md first.\n\n1. Work in the CodingAgentRunner repository (\u0060coding-agent-runner\u0060, the sibling checkout named in \u0060backend/OrchestratorApi.csproj\u0060). If this card runs in a checkout without that repository, stop and report \u0060[[TASK_BLOCKED:car-repository-not-in-worktree]]\u0060.\n2. Add descriptor \u0060agy\u0060: \u0060agy -p --input-format stream-json --output-format stream-json [--model \u003Cid\u003E] [--effort \u003Clevel\u003E] [--conversation \u003Cid\u003E]\u0060 plus the permission flags below; write one \u0060{\u0022event\u0022:\u0022user\u0022,\u0022message\u0022:{\u0022content\u0022:...}}\u0060 line to stdin and close stdin.\n3. Permission flags: \u0060Yolo\u0060 adds \u0060--dangerously-skip-permissions\u0060; \u0060WorkspaceWrite\u0060 adds \u0060--mode auto --sandbox\u0060; \u0060ReadOnly\u0060 adds \u0060--mode plan\u0060. Effort: \u0060Minimal\u0060 and \u0060Low\u0060 give \u0060low\u0060, \u0060Medium\u0060 \u0060medium\u0060, \u0060High\u0060 \u0060high\u0060, \u0060XHigh\u0060 \u0060xhigh\u0060, \u0060Ultra\u0060 and \u0060Max\u0060 give \u0060max\u0060.\n4. Add \u0060AgyEventAdapter\u0060: \u0060init\u0060 gives \u0060SessionInitializing\u0060; the first event that carries a conversation id gives \u0060SessionStarted\u0060; \u0060agent_response\u0060 text deltas give \u0060OutputDelta\u0060; \u0060tool\u0060 steps give \u0060ToolStarted\u0060 (ACTIVE) and \u0060ToolCompleted\u0060 (DONE); \u0060checkpoint\u0060 gives \u0060PlanUpdated\u0060 when it carries a plan, otherwise \u0060Diagnostic\u0060; \u0060result\u0060 SUCCESS gives \u0060TurnCompleted\u0060 with usage, ERROR and INVALID give \u0060TurnFailed\u0060, CANCELED and INTERRUPTED give \u0060Interrupt\u0060; a soft-deny notice on stderr gives \u0060Diagnostic\u0060 with severity warning and a typed reason \u0060permission-soft-denied\u0060; unknown lines give \u0060Unknown\u0060.\n5. Stop: send SIGINT, wait a grace period for the \u0060result\u0060 event, then stop the process tree.\n6. Record fixtures from a real agy 1.5.30 run (redact ids) and add adapter and argv tests; publish the release.\n\n## Not in this card\n- Adopting the release in Agent Studio: card \u0060agy-car-adoption\u0060.\n- Removing the \u0060antigravity\u0060 (agentapi) descriptor: stays for existing consumers until a later CAR major version.\n- Do not edit \u0060backend/Features/TeamMembers/**\u0060, \u0060backend/Features/DecisionRecords/**\u0060, \u0060backend/Features/Goals/**\u0060, \u0060backend/Features/StudioData/**\u0060, \u0060backend/Policies/prompt-rules/**\u0060, \u0060.agent-studio/prompt-rules/**\u0060, \u0060frontend/src/app/features/team-member-team/**\u0060 or \u0060frontend/src/app/features/decision-records/**\u0060; if the change would need one, keep the old entry point reachable and list the case in the delivery.\n\n## Acceptance\n- A CodingAgentRunner release (0.8.0 or later) contains the \u0060agy\u0060 descriptor and \u0060AgyEventAdapter\u0060, with fixture tests for a new run, a resumed run, an \u0060ERROR\u0060 result, an \u0060INTERRUPTED\u0060 result and a soft-denied tool.\n- The descriptor\u0027s argv for a sample request equals the table in section Launcher of the Dossier.\n- The CAR README lists agy with its status, and \u0060CliTypes.Gemini\u0060 resolution for existing consumers is unchanged.\n\nFollow the standard rules for waiting for builds and for the self-check before delivery.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "car-agy-descriptor",
+        "criteria": [
+          "A CodingAgentRunner release (0.8.0 or later) contains the \u0060agy\u0060 descriptor and \u0060AgyEventAdapter\u0060, with fixture tests for a new run, a resumed run, an \u0060ERROR\u0060 result, an \u0060INTERRUPTED\u0060 result and a soft-denied tool.",
+          "The descriptor\u0027s argv for a sample request equals the table in section Launcher of the Dossier.",
+          "The CAR README lists agy with its status, and \u0060CliTypes.Gemini\u0060 resolution for existing consumers is unchanged."
+        ]
+      }
+    },
+    {
+      "id": "agy-car-adoption",
+      "title": "Adopt the CAR agy descriptor for the gemini CLI type",
+      "summary": "Bumps CodingAgentRunner in the backend and the runner to the release with the \u0060agy\u0060 descriptor and maps the persisted CLI type \u0060gemini\u0060 to it when the configured Antigravity executable is agy. The local Windows installation keeps the agentapi descriptor while it has no agy. Model discovery, sign-in and step routing follow in later cards. The card waits for the CAR release from card \u0060car-agy-descriptor\u0060.",
+      "dependsOn": [
+        "car-agy-descriptor"
+      ],
+      "section": "recommendation",
+      "decisionId": "agy-cli-type",
+      "promptMarkdown": "## Goal\nThe Studio launches \u0060gemini\u0060 runs through CAR\u0027s \u0060agy\u0060 descriptor when the configured executable is agy and through the \u0060antigravity\u0060 descriptor when it is agentapi.\n\n## Why\n\u0060BackendCarExecution.CarCliTypeFor\u0060 (\u0060backend/Features/Cli/Execution/BackendCarExecution.cs\u0060, lines 40-43) maps \u0060gemini\u0060 to CAR\u0027s \u0060antigravity\u0060 (agentapi) descriptor and sets \u0060AntigravityPath\u0060 (line 133). The CAR pin \u0060[0.7.0]\u0060 must stay identical in \u0060backend/OrchestratorApi.csproj\u0060 (line 79) and \u0060runner/AgentRunner.csproj\u0060 (line 65). \u0060BuiltInCliBehaviors.Antigravity()\u0060 probes with \u0060--version\u0060, accepts \u0022Usage: agentapi\u0022 and hard-codes version 1.0.0 (around line 1181). The persisted CLI type stays \u0060gemini\u0060 (Dossier decision \u0060agy-cli-type\u0060).\n\n## Do\nRead \u0060docs/antigravity-execution-cli/index.html\u0060 (sections Hosts, Sign-in, Launcher, Models and price, Steps) and the active AGENTS.md first.\n\n1. Check the CAR release that contains the \u0060agy\u0060 descriptor is published. If it is not, report \u0060[[TASK_BLOCKED:car-agy-descriptor-release]]\u0060.\n2. Bump both CAR pins to that release.\n3. Select the descriptor in \u0060CarCliTypeFor\u0060: \u0060agy\u0060 when \u0060AntigravityCli:Launcher\u0060 is \u0060agy\u0060 or the resolved executable\u0027s file name is \u0060agy\u0060, otherwise \u0060antigravity\u0060. Default \u0060AntigravityCli:Path\u0060 to \u0060agy\u0060 when it is on PATH and to \u0060agentapi\u0060 otherwise.\n4. Make the availability probe parse \u0060agy --version\u0060; keep the agentapi branch.\n5. Render stream-json lines through the existing renderer interface (\u0060Execution/Rendering\u0060), and capture the session id from the \u0060SessionStarted\u0060 event.\n6. Extend \u0060backend.Tests/AntigravityCarLaunchTests.cs\u0060 and update section 3.3 of \u0060docs/system/cli/supported-clis.md\u0060.\n\n## Not in this card\n- Runner-side execution on remote hosts: card \u0060agy-runner-execution\u0060.\n- Renaming the persisted CLI type (decision \u0060agy-cli-type\u0060).\n- Do not edit \u0060backend/Features/TeamMembers/**\u0060, \u0060backend/Features/DecisionRecords/**\u0060, \u0060backend/Features/Goals/**\u0060, \u0060backend/Features/StudioData/**\u0060, \u0060backend/Policies/prompt-rules/**\u0060, \u0060.agent-studio/prompt-rules/**\u0060, \u0060frontend/src/app/features/team-member-team/**\u0060 or \u0060frontend/src/app/features/decision-records/**\u0060; if the change would need one, keep the old entry point reachable and list the case in the delivery.\n\n## Acceptance\n- \u0060backend/OrchestratorApi.csproj\u0060 and \u0060runner/AgentRunner.csproj\u0060 pin the same CAR version that contains the \u0060agy\u0060 descriptor.\n- \u0060AntigravityCarLaunchTests\u0060 covers both launchers: \u0060agy\u0060 gives the print-mode argv, \u0060agentapi\u0060 gives the old argv.\n- The availability probe reports the real \u0060agy --version\u0060 instead of the hard-coded 1.0.0.\n- \u0060docs/system/cli/supported-clis.md\u0060 section 3.3 describes both launchers and the selection rule.\n\nFollow the standard rules for waiting for builds and for the self-check before delivery.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "agy-car-adoption",
+        "criteria": [
+          "\u0060backend/OrchestratorApi.csproj\u0060 and \u0060runner/AgentRunner.csproj\u0060 pin the same CAR version that contains the \u0060agy\u0060 descriptor.",
+          "\u0060AntigravityCarLaunchTests\u0060 covers both launchers: \u0060agy\u0060 gives the print-mode argv, \u0060agentapi\u0060 gives the old argv.",
+          "The availability probe reports the real \u0060agy --version\u0060 instead of the hard-coded 1.0.0.",
+          "\u0060docs/system/cli/supported-clis.md\u0060 section 3.3 describes both launchers and the selection rule."
+        ]
+      }
+    },
+    {
+      "id": "agy-runner-execution",
+      "title": "Let the runner run gemini jobs through agy",
+      "summary": "Lets the distributed runner accept the \u0060gemini\u0060 CLI type when its host has agy: the capability probe advertises it, CLI selection accepts it, and the CAR options carry the agy path, effort and permission mode. Read-only runs get a clean-tree check after the run. No pipeline step routes to \u0060gemini\u0060 yet, so the change is exercised by tests and by the model acceptance probe. Sign-in is the next card.",
+      "dependsOn": [
+        "agy-images",
+        "agy-car-adoption"
+      ],
+      "section": "recommendation",
+      "decisionId": "agy-read-only",
+      "promptMarkdown": "## Goal\nRemote runners execute \u0060gemini\u0060 jobs through agy when the host has it, with read-only runs proven read-only after the run.\n\n## Why\nThe runner rejects Gemini in \u0060runner/CliSelection.cs\u0060 (lines 19-49) and \u0060runner/CarWorkerExecution.cs\u0060 (\u0060BuildCliOptions\u0060, around line 404); \u0060RunnerCapabilityProbe\u0060 (\u0060runner/RunnerCapabilityProbe.cs\u0060, lines 50-126) advertises only Claude and Codex as \u0060cli-execution:\u003Ccli\u003E\u0060 (\u0060contracts/TaskServer.Contracts/CapabilityContracts.cs\u0060, lines 58-66). Review and probe turns use \u0060CliPermissionModes.ReadOnly\u0060 (\u0060runner/RemoteReviewAgentCommandRunner.cs\u0060, \u0060runner/ReadOnlyCarTurn.cs\u0060). agy documents no read-only mode, and its sandbox needs unprivileged user namespaces, which Docker\u0027s default profile blocks (Antigravity sandbox docs); if the sandbox is unavailable the flag has no effect (since 1.4.4).\n\n## Do\nRead \u0060docs/antigravity-execution-cli/index.html\u0060 (sections Hosts, Sign-in, Launcher, Models and price, Steps) and the active AGENTS.md first.\n\n1. Advertise \u0060cli-execution:gemini\u0060 with the agy version from \u0060agy --version\u0060 in \u0060RunnerCapabilityProbe\u0060.\n2. Accept \u0060gemini\u0060 in \u0060CliSelection\u0060 when the capability is present; set the agy path in \u0060BuildCliOptions\u0060; pass the card\u0027s thinking level as CAR effort (no environment variable is needed for agy).\n3. After a \u0060ReadOnly\u0060 gemini run, compare \u0060git status --porcelain\u0060 of the checkout with the state before the run; a difference fails the run with reason \u0060read-only-violation\u0060 and discards the changes.\n4. Before a \u0060WorkspaceWrite\u0060 gemini run, use a cached sandbox probe (\u0060agy -p\u0060 with \u0060--sandbox\u0060 running \u0060id\u0060 and reading the result) and hold the job with a typed reason when the sandbox is unavailable; \u0060Yolo\u0060 runs inside the container boundary as for Codex.\n5. Set \u0060AGY_CLI_DISABLE_AUTO_UPDATE=true\u0060 in the environment of every agy child process.\n6. Leave the runner default \u0060RUNNER_CLI_TYPE\u0060 check in \u0060runner/RunnerOptions.cs\u0060 (line 786) at \u0060claude\u0060 or \u0060codex\u0060; \u0060gemini\u0060 is selected per job, not as the runner default.\n7. Add runner unit tests for selection, options, the clean-tree check and the hold.\n\n## Not in this card\n- Credentials and the \u0060provider-auth:google\u0060 probe: card \u0060agy-adc-credentials\u0060.\n- Opening pipeline steps for \u0060gemini\u0060: cards \u0060agy-one-shots\u0060, \u0060agy-review-aspects\u0060, \u0060agy-coding-cohort\u0060.\n- Do not edit \u0060backend/Features/TeamMembers/**\u0060, \u0060backend/Features/DecisionRecords/**\u0060, \u0060backend/Features/Goals/**\u0060, \u0060backend/Features/StudioData/**\u0060, \u0060backend/Policies/prompt-rules/**\u0060, \u0060.agent-studio/prompt-rules/**\u0060, \u0060frontend/src/app/features/team-member-team/**\u0060 or \u0060frontend/src/app/features/decision-records/**\u0060; if the change would need one, keep the old entry point reachable and list the case in the delivery.\n\n## Acceptance\n- A runner with agy advertises \u0060cli-execution:gemini\u0060 with the agy version; a runner without agy does not.\n- \u0060runner/CliSelection.cs\u0060 accepts \u0060gemini\u0060 only when that capability is present and returns the existing typed refusal otherwise (unit tests for both).\n- A \u0060ReadOnly\u0060 gemini run that modifies the checkout ends as failed with reason \u0060read-only-violation\u0060 (unit test with a fake process).\n- A \u0060WorkspaceWrite\u0060 gemini run on a host without a working sandbox is held with a typed reason instead of starting.\n\nFollow the standard rules for waiting for builds and for the self-check before delivery.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "agy-runner-execution",
+        "criteria": [
+          "A runner with agy advertises \u0060cli-execution:gemini\u0060 with the agy version; a runner without agy does not.",
+          "\u0060runner/CliSelection.cs\u0060 accepts \u0060gemini\u0060 only when that capability is present and returns the existing typed refusal otherwise (unit tests for both).",
+          "A \u0060ReadOnly\u0060 gemini run that modifies the checkout ends as failed with reason \u0060read-only-violation\u0060 (unit test with a fake process).",
+          "A \u0060WorkspaceWrite\u0060 gemini run on a host without a working sandbox is held with a typed reason instead of starting."
+        ]
+      }
+    },
+    {
+      "id": "agy-adc-credentials",
+      "title": "Connect execution hosts to a Google Cloud project with ADC",
+      "summary": "Gives each execution host an Antigravity credential through Application Default Credentials: a service-account key of a Studio-owned Google Cloud project mounted as a host secret, \u0060AGY_ADC_AUTH=true\u0060, project and location settings, and a \u0060provider-auth:google\u0060 probe. The Studio keeps no key; hosts read it from their secret mount like the existing runner credential directories. Per-host Google account sign-in is not built. The UI badge and models follow.",
+      "dependsOn": [
+        "agy-runner-execution"
+      ],
+      "section": "recommendation",
+      "decisionId": "agy-host-sign-in",
+      "promptMarkdown": "## Goal\nExecution hosts authenticate agy with ADC from a mounted service-account key, and the runner reports a \u0060provider-auth:google\u0060 status.\n\n## Why\nagy stores Google account sign-in in the OS keyring and needs a D-Bus session and keyring daemon on headless Linux, with no documented file fallback (Antigravity install docs). ADC sign-in (since 1.1.10, Claude models since 1.3.6) reads Google Cloud credentials when \u0060AGY_ADC_AUTH=true\u0060 is set; \u0060GOOGLE_CLOUD_QUOTA_PROJECT\u0060 and \u0060GOOGLE_CLOUD_LOCATION\u0060 are optional, and settings take \u0060gcp.project\u0060 and \u0060gcp.location\u0060 (\u0060global\u0060, \u0060us\u0060 or \u0060eu\u0060). Google documents \u0060gcloud auth application-default login\u0060; a service-account key through \u0060GOOGLE_APPLICATION_CREDENTIALS\u0060 is standard ADC but not named in the agy docs, so this card proves it. \u0060agy login --status\u0060 exits 0 when signed in and 1 otherwise (since 1.5.28). The Dossier recommends ADC (decision \u0060agy-host-sign-in\u0060) because the consumer terms forbid using agy as a raw model proxy and per-host keyrings do not fit containers.\n\n## Do\nRead \u0060docs/antigravity-execution-cli/index.html\u0060 (sections Hosts, Sign-in, Launcher, Models and price, Steps) and the active AGENTS.md first.\n\n1. Add host settings \u0060RUNNER_AGY_ADC_CREDENTIALS_FILE\u0060, \u0060RUNNER_AGY_GCP_PROJECT\u0060 and \u0060RUNNER_AGY_GCP_LOCATION\u0060 (default \u0060global\u0060); when set, the runner starts agy with \u0060AGY_ADC_AUTH=true\u0060, \u0060GOOGLE_APPLICATION_CREDENTIALS\u0060 and \u0060GOOGLE_CLOUD_QUOTA_PROJECT\u0060, and writes \u0060gcp.project\u0060 and \u0060gcp.location\u0060 into the agy settings of the run\u0027s home.\n2. Add \u0060google\u0060 to the providers in \u0060runner/ProviderAuthProbeContexts.cs\u0060: probe \u0060agy login --status\u0060, then once per credential generation \u0060agy -p \u0022Reply with exactly: ok\u0022 --output-format json\u0060 with the cheapest accepted model, and publish \u0060provider-auth:google\u0060.\n3. Wire the mount through \u0060docker-compose.yml\u0060, \u0060deploy/compose/monolith/compose.yaml\u0060 and \u0060scripts/compose-secret-bootstrap.sh\u0060 the way \u0060RUNNER_GEMINI_CREDENTIALS_DIR\u0060 is wired today.\n4. Prove on a test host that a service-account key works; if it does not, switch the card to \u0060gcloud auth application-default login\u0060 user credentials and record that in the runbook.\n5. Write the runbook section \u0022Connect Antigravity\u0022 in \u0060docs/operations/setup/cli-relogin-runbook.md\u0060: create project and service account, grant \u0060roles/aiplatform.user\u0060, set a budget alert, mount the key, check the badge.\n\n## Not in this card\n- Per-host Google account sign-in (decision \u0060agy-host-sign-in\u0060 option B).\n- The Execution Hosts badge: card \u0060agy-auth-status-ui\u0060.\n- Do not edit \u0060backend/Features/TeamMembers/**\u0060, \u0060backend/Features/DecisionRecords/**\u0060, \u0060backend/Features/Goals/**\u0060, \u0060backend/Features/StudioData/**\u0060, \u0060backend/Policies/prompt-rules/**\u0060, \u0060.agent-studio/prompt-rules/**\u0060, \u0060frontend/src/app/features/team-member-team/**\u0060 or \u0060frontend/src/app/features/decision-records/**\u0060; if the change would need one, keep the old entry point reachable and list the case in the delivery.\n\n## Acceptance\n- On a host with the credential mounted, the runner reports \u0060provider-auth:google\u0060 OK; without it, Unavailable with the agy message; the probe makes no model call when \u0060agy login --status\u0060 fails.\n- No credential content appears in logs, run records or the Task Server store (test with a fake credential built at runtime).\n- \u0060docs/operations/setup/cli-relogin-runbook.md\u0060 has a section that an operator can follow to create the service account, grant the role, mount the key and see the badge turn OK.\n\nFollow the standard rules for waiting for builds and for the self-check before delivery.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "agy-adc-credentials",
+        "criteria": [
+          "On a host with the credential mounted, the runner reports \u0060provider-auth:google\u0060 OK; without it, Unavailable with the agy message; the probe makes no model call when \u0060agy login --status\u0060 fails.",
+          "No credential content appears in logs, run records or the Task Server store (test with a fake credential built at runtime).",
+          "\u0060docs/operations/setup/cli-relogin-runbook.md\u0060 has a section that an operator can follow to create the service account, grant the role, mount the key and see the badge turn OK."
+        ]
+      }
+    },
+    {
+      "id": "agy-auth-status-ui",
+      "title": "Show the Antigravity credential status on Execution Hosts",
+      "summary": "Shows the \u0060provider-auth:google\u0060 status as a Google badge on each host row of Execution Hosts, next to the Codex and Claude badges, with a link to the runbook instead of a sign-in dialog. The operator sees which hosts can run agy before any step routes to it. No key is ever entered in the browser. The model catalog card follows.",
+      "dependsOn": [
+        "agy-adc-credentials"
+      ],
+      "section": "recommendation",
+      "decisionId": "agy-host-sign-in",
+      "promptMarkdown": "## Goal\nExecution Hosts shows each host\u0027s Antigravity credential status and links to the runbook to fix it.\n\n## Why\nProvider badges come from \u0060frontend/src/app/features/remote-hosts/services/provider-auth-status.service.ts\u0060 (lines 134-163), which knows Codex and Claude; the Codex sign-in dialog lives in \u0060components/codex-sign-in-dialog/\u0060. Card \u0060agy-adc-credentials\u0060 publishes \u0060provider-auth:google\u0060. The Dossier recommends no browser sign-in for agy, because ADC keys are host secrets.\n\n## Do\nRead \u0060docs/antigravity-execution-cli/index.html\u0060 (sections Hosts, Sign-in, Launcher, Models and price, Steps) and the active AGENTS.md first.\n\n1. Add \u0060google\u0060 to the provider list of the status service with label Antigravity and states OK, Unavailable and Not configured.\n2. Render the badge in the host row with the existing badge component and design tokens; the action is a link to the runbook section \u0022Connect Antigravity\u0022.\n3. Add a component test and capture light and dark screenshots with the presentation-capture pattern.\n\n## Not in this card\n- A sign-in dialog (decision \u0060agy-host-sign-in\u0060 option B).\n- Quota display: card \u0060agy-usage-and-quota\u0060.\n- Do not edit \u0060backend/Features/TeamMembers/**\u0060, \u0060backend/Features/DecisionRecords/**\u0060, \u0060backend/Features/Goals/**\u0060, \u0060backend/Features/StudioData/**\u0060, \u0060backend/Policies/prompt-rules/**\u0060, \u0060.agent-studio/prompt-rules/**\u0060, \u0060frontend/src/app/features/team-member-team/**\u0060 or \u0060frontend/src/app/features/decision-records/**\u0060; if the change would need one, keep the old entry point reachable and list the case in the delivery.\n\n## Acceptance\n- The Execution Hosts page shows a Google badge per host with states OK, Unavailable and Not configured from \u0060provider-auth:google\u0060 (component test).\n- The badge\u0027s help link opens the runbook section; no sign-in dialog or key upload is offered.\n- Light and dark screenshots of the host row are attached to the delivery.\n\nFollow the standard rules for waiting for builds and for the self-check before delivery.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "agy-auth-status-ui",
+        "criteria": [
+          "The Execution Hosts page shows a Google badge per host with states OK, Unavailable and Not configured from \u0060provider-auth:google\u0060 (component test).",
+          "The badge\u0027s help link opens the runbook section; no sign-in dialog or key upload is offered.",
+          "Light and dark screenshots of the host row are attached to the delivery."
+        ]
+      }
+    },
+    {
+      "id": "agy-model-catalog",
+      "title": "Discover agy models on hosts and accept them per host",
+      "summary": "Replaces the static \u0060flash\u0060, \u0060pro\u0060, \u0060flash_lite\u0060 catalog with the models \u0060agy models\u0060 reports on signed-in hosts, normalised from effort-suffixed ids to canonical model and effort, and runs the existing model acceptance probe for each. Claude models that agy offers through ADC are not listed for \u0060gemini\u0060. Steps still cannot select agy; this card fills the picker and the capability store.",
+      "dependsOn": [
+        "agy-adc-credentials"
+      ],
+      "section": "recommendation",
+      "decisionId": "agy-claude-models",
+      "promptMarkdown": "## Goal\nEach signed-in host reports the Gemini models agy can run, and the Studio offers exactly those for the \u0060gemini\u0060 CLI type.\n\n## Why\n\u0060GeminiGetModelCatalog\u0060 in \u0060backend/Features/Cli/Execution/BuiltInCliBehaviors.cs\u0060 (lines 1215-1229) is hard-coded. \u0060agy models\u0060 lists \u0022every model identifier available to your account\u0022; its output format is not documented, and it answered \u0022Please sign in to view available models\u0022 without credentials on 13 December 2026. agy 1.4.0 listed effort-suffixed ids such as \u0060gemini-3.8-flash-low\u0060 and \u0060gemini-4-argon-high\u0060 on 16 October 2026; TokenEconomy 0.3.9 holds these as aliases of \u0060gemini-3.8-flash\u0060 and \u0060gemini-4-argon\u0060, both test-only. Host acceptance uses \u0060runner/RunnerModelAcceptanceProbe.cs\u0060 and \u0060model-acceptance:\u003Cprovider\u003E:\u003Cmodel\u003E\u0060 (\u0060CapabilityContracts.cs\u0060).\n\n## Do\nRead \u0060docs/antigravity-execution-cli/index.html\u0060 (sections Hosts, Sign-in, Launcher, Models and price, Steps) and the active AGENTS.md first.\n\n1. Parse \u0060agy models\u0060 output on the runner (record a fixture from a signed-in host; accept a JSON flag if the release offers one) and normalise suffixed ids with the TokenEconomy aliases.\n2. Run \u0060RunnerModelAcceptanceProbe\u0060 for each discovered Gemini model and publish \u0060model-acceptance:google:\u003Cmodel\u003E\u0060.\n3. Serve the \u0060gemini\u0060 catalog from the accepted models when the launcher is agy; keep the static list for agentapi.\n4. Exclude ids starting with \u0060claude-\u0060 from the \u0060gemini\u0060 catalog and add \u0060ModelMetadataRegistry\u0060 entries for the accepted Gemini models with their supported effort levels (low, medium, high).\n5. Add tests for parsing, normalisation and the Claude exclusion.\n\n## Not in this card\n- Routing team members to these models: card to be created \u0022Route team members to the Antigravity CLI\u0022 in the other operator\u0027s area.\n- Prices and usage: card \u0060agy-usage-and-quota\u0060.\n- Do not edit \u0060backend/Features/TeamMembers/**\u0060, \u0060backend/Features/DecisionRecords/**\u0060, \u0060backend/Features/Goals/**\u0060, \u0060backend/Features/StudioData/**\u0060, \u0060backend/Policies/prompt-rules/**\u0060, \u0060.agent-studio/prompt-rules/**\u0060, \u0060frontend/src/app/features/team-member-team/**\u0060 or \u0060frontend/src/app/features/decision-records/**\u0060; if the change would need one, keep the old entry point reachable and list the case in the delivery.\n\n## Acceptance\n- A signed-in host publishes \u0060model-acceptance:google:\u003Cmodel\u003E\u0060 for each accepted Gemini model; \u0060gemini-4-argon-high\u0060 is stored as \u0060gemini-4-argon\u0060 with effort \u0060high\u0060.\n- The model picker for \u0060gemini\u0060 shows only discovered and accepted models; the static \u0060flash\u0060, \u0060pro\u0060, \u0060flash_lite\u0060 list remains only for the agentapi launcher.\n- A \u0060claude-\u0060 model reported by \u0060agy models\u0060 is not offered for \u0060gemini\u0060 (decision \u0060agy-claude-models\u0060).\n\nFollow the standard rules for waiting for builds and for the self-check before delivery.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "agy-model-catalog",
+        "criteria": [
+          "A signed-in host publishes \u0060model-acceptance:google:\u003Cmodel\u003E\u0060 for each accepted Gemini model; \u0060gemini-4-argon-high\u0060 is stored as \u0060gemini-4-argon\u0060 with effort \u0060high\u0060.",
+          "The model picker for \u0060gemini\u0060 shows only discovered and accepted models; the static \u0060flash\u0060, \u0060pro\u0060, \u0060flash_lite\u0060 list remains only for the agentapi launcher.",
+          "A \u0060claude-\u0060 model reported by \u0060agy models\u0060 is not offered for \u0060gemini\u0060 (decision \u0060agy-claude-models\u0060)."
+        ]
+      }
+    },
+    {
+      "id": "agy-usage-and-quota",
+      "title": "Record agy token usage, price it and show metered quota",
+      "summary": "Records the token usage that agy reports in its \u0060result\u0060 event on each run and prices it through the existing TokenEconomy price provider, which already lists Gemini 3.8 Flash and Gemini 4 Argon. With ADC there is no subscription window, so the quota view shows the Google Cloud project as metered instead of the current \u0022not available\u0022 message. Budget alerts stay in Google Cloud. One-shots follow.",
+      "dependsOn": [
+        "agy-model-catalog"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "## Goal\nEvery agy run has priced token usage, and the quota view describes ADC hosts as metered.\n\n## Why\nThe agy \u0060result\u0060 event carries \u0060usage\u0060 with \u0060input_tokens\u0060, \u0060output_tokens\u0060, \u0060thinking_tokens\u0060, \u0060cache_read_tokens\u0060 and \u0060total_tokens\u0060 (owner probe 13 December 2026: 7,739 input and 21 output tokens for a one-word answer). \u0060task-server/Pricing/TokenEconomyPriceProvider.cs\u0060 wraps TokenEconomy 0.3.9, which prices \u0060gemini-3.8-flash\u0060 at 0.75 and 3.75 USD per million input and output tokens until 31 December 2026 and 1.50 and 7.50 from 1 January 2027, and \u0060gemini-4-argon\u0060 at 4 and 20 USD since 1 December 2026. \u0060QuotaService\u0060 (\u0060backend/Features/Cli/Quota/QuotaService.cs\u0060, lines 114-118) returns \u0022Gemini subscription quota is not available from execution hosts\u0022 in the networked profile, and \u0060AntigravityQuotaProbe\u0060 reports \u0022managed by the IDE session\u0022. \u0060agy usage --json\u0060 exists since 1.5.22 with an undocumented schema and is unavailable with API keys.\n\n## Do\nRead \u0060docs/antigravity-execution-cli/index.html\u0060 (sections Hosts, Sign-in, Launcher, Models and price, Steps) and the active AGENTS.md first.\n\n1. Map the \u0060TurnCompleted\u0060 usage of \u0060gemini\u0060 runs to the Studio token usage record; count \u0060thinking_tokens\u0060 as output tokens for pricing and keep them as a separate field.\n2. Price through \u0060TokenEconomyPriceProvider\u0060 without new seeds; log once per model when a price is missing.\n3. In \u0060QuotaService\u0060, return a metered status naming the Google Cloud project for hosts whose \u0060provider-auth:google\u0060 is OK; keep the old message for hosts without it.\n4. Make \u0060AntigravityQuotaProbe\u0060 return the same metered status for the agy launcher.\n5. Accept \u0060gemini\u0060 in \u0060backend/Features/Tokens/Analysis/TokenAnalysisEndpoints.cs\u0060 (line 27) so token analysis covers agy runs.\n6. Add tests for usage mapping, pricing on both sides of 1 January 2027 and the quota text.\n\n## Not in this card\n- Reading \u0060agy usage --json\u0060 for consumer plans (decision \u0060agy-host-sign-in\u0060 option B).\n- Studio-side spend limits per Google project: card to be created \u0022Spend cap for metered Antigravity hosts\u0022 if the owner asks for one.\n- Do not edit \u0060backend/Features/TeamMembers/**\u0060, \u0060backend/Features/DecisionRecords/**\u0060, \u0060backend/Features/Goals/**\u0060, \u0060backend/Features/StudioData/**\u0060, \u0060backend/Policies/prompt-rules/**\u0060, \u0060.agent-studio/prompt-rules/**\u0060, \u0060frontend/src/app/features/team-member-team/**\u0060 or \u0060frontend/src/app/features/decision-records/**\u0060; if the change would need one, keep the old entry point reachable and list the case in the delivery.\n\n## Acceptance\n- A finished \u0060gemini\u0060 run stores input, output, thinking and cache-read tokens from the agy \u0060result\u0060 event, and its cost equals the TokenEconomy price for the model and date (unit test with Gemini 3.8 Flash before and after 1 January 2027).\n- In the networked profile, the quota view shows \u0022Metered (Google Cloud project)\u0022 for a host with \u0060provider-auth:google\u0060 OK instead of \u0022Gemini subscription quota is not available from execution hosts\u0022.\n- No Studio-local price seed is added for a model TokenEconomy already prices.\n\nFollow the standard rules for waiting for builds and for the self-check before delivery.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "agy-usage-and-quota",
+        "criteria": [
+          "A finished \u0060gemini\u0060 run stores input, output, thinking and cache-read tokens from the agy \u0060result\u0060 event, and its cost equals the TokenEconomy price for the model and date (unit test with Gemini 3.8 Flash before and after 1 January 2027).",
+          "In the networked profile, the quota view shows \u0022Metered (Google Cloud project)\u0022 for a host with \u0060provider-auth:google\u0060 OK instead of \u0022Gemini subscription quota is not available from execution hosts\u0022.",
+          "No Studio-local price seed is added for a model TokenEconomy already prices."
+        ]
+      }
+    },
+    {
+      "id": "agy-one-shots",
+      "title": "Allow one-shot model calls on agy",
+      "summary": "Opens bounded one-shot model calls (classification, summaries, brief checks) for the \u0060gemini\u0060 CLI type on hosts that advertise agy and an accepted model. One-shots are the first step type because they are short, read-only and cheap to retry. Orchestrator decision jobs stay on Claude and Codex. Review aspects follow.",
+      "dependsOn": [
+        "agy-usage-and-quota"
+      ],
+      "section": "recommendation",
+      "decisionId": "agy-step-scope",
+      "promptMarkdown": "## Goal\nOne-shot model calls can run on agy with an accepted Gemini model.\n\n## Why\nOne-shots reject anything but Claude and Codex in \u0060task-server/TaskServerOneShotJobs.cs\u0060 (line 32) and \u0060task-server/ModelCalls/ModelCallOneShotStore.cs\u0060 (line 80), and \u0060backend/Features/Cli/CliRegistration.cs\u0060 (lines 70-101) registers \u0060RemoteCliOneShot\u0060 only for Claude and Codex. The Dossier opens steps in stages (decision \u0060agy-step-scope\u0060), one-shots first. agy prints the answer in the \u0060result\u0060 event\u0027s \u0060response\u0060 field.\n\n## Do\nRead \u0060docs/antigravity-execution-cli/index.html\u0060 (sections Hosts, Sign-in, Launcher, Models and price, Steps) and the active AGENTS.md first.\n\n1. Register \u0060RemoteCliOneShot\u0060 for \u0060gemini\u0060 in \u0060CliRegistration\u0060 and run it through the runner\u0027s read-only turn (\u0060runner/ReadOnlyCarTurn.cs\u0060).\n2. Accept \u0060gemini\u0060 in \u0060TaskServerOneShotJobs\u0060 and \u0060ModelCallOneShotStore\u0060 when the chosen host has \u0060cli-execution:gemini\u0060, \u0060provider-auth:google\u0060 and the model\u0027s acceptance.\n3. Keep \u0060runner/OrchestratorDecisionJobRunner.cs\u0060 (line 84) unchanged and add a test that it still rejects \u0060gemini\u0060.\n4. Add \u0060frontend/e2e/gemini-hello-world.spec.ts\u0060 with tag \u0060@billable\u0060 following the existing hello-world specs.\n\n## Not in this card\n- Review aspects: card \u0060agy-review-aspects\u0060.\n- Team-member one-shots: card to be created \u0022Route team members to the Antigravity CLI\u0022.\n- Do not edit \u0060backend/Features/TeamMembers/**\u0060, \u0060backend/Features/DecisionRecords/**\u0060, \u0060backend/Features/Goals/**\u0060, \u0060backend/Features/StudioData/**\u0060, \u0060backend/Policies/prompt-rules/**\u0060, \u0060.agent-studio/prompt-rules/**\u0060, \u0060frontend/src/app/features/team-member-team/**\u0060 or \u0060frontend/src/app/features/decision-records/**\u0060; if the change would need one, keep the old entry point reachable and list the case in the delivery.\n\n## Acceptance\n- A one-shot with \u0060cliType\u0060 \u0060gemini\u0060 and an accepted model runs on a signed-in host and returns its text; on a host without \u0060cli-execution:gemini\u0060 it is placed elsewhere or held with the typed reason.\n- \u0060TaskServerOneShotJobs\u0060, \u0060ModelCallOneShotStore\u0060 and \u0060ProviderAuthProbeContexts\u0060 accept \u0060gemini\u0060; orchestrator decision jobs still reject it (test).\n- A billable E2E spec \u0060frontend/e2e/gemini-hello-world.spec.ts\u0060 tagged \u0060@billable\u0060 passes against a signed-in host.\n\nFollow the standard rules for waiting for builds and for the self-check before delivery.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "agy-one-shots",
+        "criteria": [
+          "A one-shot with \u0060cliType\u0060 \u0060gemini\u0060 and an accepted model runs on a signed-in host and returns its text; on a host without \u0060cli-execution:gemini\u0060 it is placed elsewhere or held with the typed reason.",
+          "\u0060TaskServerOneShotJobs\u0060, \u0060ModelCallOneShotStore\u0060 and \u0060ProviderAuthProbeContexts\u0060 accept \u0060gemini\u0060; orchestrator decision jobs still reject it (test).",
+          "A billable E2E spec \u0060frontend/e2e/gemini-hello-world.spec.ts\u0060 tagged \u0060@billable\u0060 passes against a signed-in host."
+        ]
+      }
+    },
+    {
+      "id": "agy-review-aspects",
+      "title": "Allow agy for non-blocking review aspects",
+      "summary": "Lets a project assign the \u0060gemini\u0060 CLI type to non-blocking review aspects, which run read-only in the review container with plan mode and the clean-tree check. Blocking aspects and coding stay on Claude and Codex until the cohort card has measured agy. The existing 180-second Gemini aspect timeout and the model family check stay as they are.",
+      "dependsOn": [
+        "agy-one-shots"
+      ],
+      "section": "recommendation",
+      "decisionId": "agy-step-scope",
+      "promptMarkdown": "## Goal\nNon-blocking review aspects can run on agy with an accepted Gemini model, read-only.\n\n## Why\n\u0060backend/Features/Projects/Settings/ProjectSettingsEndpoints.cs\u0060 (line 731) answers \u0022Choose a Claude or Codex model for the non-blocking reviewer.\u0022 for any other CLI; \u0060NonBlockingReviewerSetting\u0060 lives in \u0060backend/Shared/Models/ProjectSettings.cs\u0060 (line 712). \u0060ReviewAspectTimeoutPolicy\u0060 already has a Gemini budget (\u0060backend/Features/Review/ReviewAspectTimeoutPolicy.cs\u0060, line 80), and \u0060ReviewModelConfigurationPolicy.FamilyMismatch\u0060 (\u0060contracts/TaskServer.Contracts/ReviewModelConfigurationPolicy.cs\u0060) already rejects a \u0060claude-\u0060 model on \u0060gemini\u0060. Card \u0060agy-runner-execution\u0060 added the clean-tree check for read-only runs.\n\n## Do\nRead \u0060docs/antigravity-execution-cli/index.html\u0060 (sections Hosts, Sign-in, Launcher, Models and price, Steps) and the active AGENTS.md first.\n\n1. Accept \u0060gemini\u0060 for non-blocking review aspects in \u0060ProjectSettingsEndpoints\u0060; reject it for blocking aspects with a message that names the staged opening.\n2. Run \u0060gemini\u0060 aspects through \u0060runner/RemoteReviewAgentCommandRunner.cs\u0060 with \u0060ReadOnly\u0060.\n3. Add endpoint and runner tests; update the review section of \u0060docs/system/cli/supported-clis.md\u0060.\n\n## Not in this card\n- Blocking aspects and coding: card \u0060agy-coding-cohort\u0060.\n- Do not edit \u0060backend/Features/TeamMembers/**\u0060, \u0060backend/Features/DecisionRecords/**\u0060, \u0060backend/Features/Goals/**\u0060, \u0060backend/Features/StudioData/**\u0060, \u0060backend/Policies/prompt-rules/**\u0060, \u0060.agent-studio/prompt-rules/**\u0060, \u0060frontend/src/app/features/team-member-team/**\u0060 or \u0060frontend/src/app/features/decision-records/**\u0060; if the change would need one, keep the old entry point reachable and list the case in the delivery.\n\n## Acceptance\n- Project settings accept \u0060gemini\u0060 with an accepted Gemini model for a non-blocking review aspect and reject it for a blocking aspect with a message naming the Dossier stage (endpoint test).\n- A \u0060gemini\u0060 aspect runs with \u0060ReadOnly\u0060, and an aspect that changed the checkout fails with \u0060read-only-violation\u0060.\n- A review aspect with \u0060cliType\u0060 \u0060gemini\u0060 and a \u0060claude-\u0060 model is still rejected by the family check.\n\nFollow the standard rules for waiting for builds and for the self-check before delivery.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "agy-review-aspects",
+        "criteria": [
+          "Project settings accept \u0060gemini\u0060 with an accepted Gemini model for a non-blocking review aspect and reject it for a blocking aspect with a message naming the Dossier stage (endpoint test).",
+          "A \u0060gemini\u0060 aspect runs with \u0060ReadOnly\u0060, and an aspect that changed the checkout fails with \u0060read-only-violation\u0060.",
+          "A review aspect with \u0060cliType\u0060 \u0060gemini\u0060 and a \u0060claude-\u0060 model is still rejected by the family check."
+        ]
+      }
+    },
+    {
+      "id": "agy-coding-cohort",
+      "title": "Run a measured coding cohort on agy behind a project switch",
+      "summary": "Adds a per-project switch that allows the \u0060gemini\u0060 CLI type for coding and blocking review steps, off by default, and runs a cohort of at least ten comparable coding cards to measure rounds, review outcome, tokens and cost against Codex and Claude. The result decides whether Gemini models leave test-only status. No default route changes.",
+      "dependsOn": [
+        "agy-review-aspects"
+      ],
+      "section": "recommendation",
+      "decisionId": "agy-step-scope",
+      "promptMarkdown": "## Goal\nCoding on agy is available behind a per-project switch, and a measured cohort compares it with the current coding CLIs.\n\n## Why\nTokenEconomy 0.3.9 marks \u0060gemini-3.8-flash\u0060 and \u0060gemini-4-argon\u0060 as test-only with \u0022no default tier, automatic migration, or fallback\u0022 because no coding cohort exists. Coding steps use \u0060PipelineStepSetting.CliType\u0060 (\u0060backend/Shared/Models/ProjectSettings.cs\u0060, line 778) and \u0060backend/Features/Projects/WorkspaceEndpoints.cs\u0060 (line 35) accepts only Claude and Codex. Coding runs use \u0060Yolo\u0060 inside the work container boundary; \u0060WorkspaceWrite\u0060 needs the agy sandbox (card \u0060agy-runner-execution\u0060).\n\n## Do\nRead \u0060docs/antigravity-execution-cli/index.html\u0060 (sections Hosts, Sign-in, Launcher, Models and price, Steps) and the active AGENTS.md first.\n\n1. Add \u0060antigravityCoding\u0060 (default false) to project settings and accept \u0060gemini\u0060 for coding and blocking review steps only when it is on.\n2. Pick at least ten delivered cards of this repository with comparable size, rerun them on agy in a test project, and collect the figures from run records.\n3. Write the comparison report to \u0060results/agy-coding-cohort.html\u0060 and summarise it in \u0060docs/antigravity-execution-cli/index.html\u0060 under Implementation.\n\n## Not in this card\n- Changing default routes or TokenEconomy status: separate cards after the owner reads the report.\n- Chat: card \u0060agy-chat\u0060.\n- Do not edit \u0060backend/Features/TeamMembers/**\u0060, \u0060backend/Features/DecisionRecords/**\u0060, \u0060backend/Features/Goals/**\u0060, \u0060backend/Features/StudioData/**\u0060, \u0060backend/Policies/prompt-rules/**\u0060, \u0060.agent-studio/prompt-rules/**\u0060, \u0060frontend/src/app/features/team-member-team/**\u0060 or \u0060frontend/src/app/features/decision-records/**\u0060; if the change would need one, keep the old entry point reachable and list the case in the delivery.\n\n## Acceptance\n- A project setting \u0060antigravityCoding\u0060 (default off) allows \u0060gemini\u0060 for coding and blocking review steps; with it off the endpoints reject \u0060gemini\u0060 for those steps.\n- A report in \u0060results/\u0060 lists at least 10 coding cards run on agy with model, effort, tokens, cost, review outcome and rounds, next to the same cards\u0027 Codex or Claude figures.\n- TokenEconomy is not changed in this repository; the report names which models could leave test-only status.\n\nFollow the standard rules for waiting for builds and for the self-check before delivery.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "agy-coding-cohort",
+        "criteria": [
+          "A project setting \u0060antigravityCoding\u0060 (default off) allows \u0060gemini\u0060 for coding and blocking review steps; with it off the endpoints reject \u0060gemini\u0060 for those steps.",
+          "A report in \u0060results/\u0060 lists at least 10 coding cards run on agy with model, effort, tokens, cost, review outcome and rounds, next to the same cards\u0027 Codex or Claude figures.",
+          "TokenEconomy is not changed in this repository; the report names which models could leave test-only status."
+        ]
+      }
+    },
+    {
+      "id": "agy-chat",
+      "title": "Allow project chat on agy",
+      "summary": "Lets project chat use the \u0060gemini\u0060 CLI type with conversation resume through agy\u0027s conversation id, as the last stage of the staged opening. The side-sheet chat lists Antigravity as available when a host can run it. Default chat stays on Codex.",
+      "dependsOn": [
+        "agy-coding-cohort"
+      ],
+      "section": "recommendation",
+      "decisionId": "agy-step-scope",
+      "promptMarkdown": "## Goal\nProject chat can run on agy and resumes its conversation across turns.\n\n## Why\n\u0060runner/RemoteProjectChatRunner.cs\u0060 (lines 84-94) defaults chat to Codex, and the side-sheet chat lists Gemini as disabled (\u0060docs/system/domains/runner.md\u0060, around lines 3058-3063). agy resumes with \u0060--conversation \u003Cid\u003E\u0060, and the id arrives in the \u0060result\u0060 event as \u0060conversation_id\u0060.\n\n## Do\nRead \u0060docs/antigravity-execution-cli/index.html\u0060 (sections Hosts, Sign-in, Launcher, Models and price, Steps) and the active AGENTS.md first.\n\n1. Accept \u0060gemini\u0060 in \u0060RemoteProjectChatRunner\u0060 and pass the stored conversation id on later turns.\n2. Enable Antigravity in the side-sheet chat list when a host advertises \u0060cli-execution:gemini\u0060, \u0060provider-auth:google\u0060 and an accepted model.\n3. Add runner and component tests; update the chat section of \u0060docs/system/domains/runner.md\u0060.\n\n## Not in this card\n- Changing the default chat CLI.\n- Do not edit \u0060backend/Features/TeamMembers/**\u0060, \u0060backend/Features/DecisionRecords/**\u0060, \u0060backend/Features/Goals/**\u0060, \u0060backend/Features/StudioData/**\u0060, \u0060backend/Policies/prompt-rules/**\u0060, \u0060.agent-studio/prompt-rules/**\u0060, \u0060frontend/src/app/features/team-member-team/**\u0060 or \u0060frontend/src/app/features/decision-records/**\u0060; if the change would need one, keep the old entry point reachable and list the case in the delivery.\n\n## Acceptance\n- The project chat runner accepts \u0060gemini\u0060 when a host has agy and an accepted model and resumes the conversation with \u0060--conversation\u0060 (runner test).\n- The side-sheet chat lists Antigravity as enabled on such hosts and disabled with the reason elsewhere (component test).\n\nFollow the standard rules for waiting for builds and for the self-check before delivery.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "agy-chat",
+        "criteria": [
+          "The project chat runner accepts \u0060gemini\u0060 when a host has agy and an accepted model and resumes the conversation with \u0060--conversation\u0060 (runner test).",
+          "The side-sheet chat lists Antigravity as enabled on such hosts and disabled with the reason elsewhere (component test)."
+        ]
+      }
+    }
+  ],
+  "followUpCards": [
+    {
+      "id": "route-team-members-agy",
+      "title": "Route team members to the Antigravity CLI",
+      "status": "card to be created",
+      "owner": "Operator of AGT-4982 and AGT-4986 (team-member area)",
+      "summary": "Lets team members name the \u0060gemini\u0060 CLI type and its accepted Gemini models once agy one-shots work. It belongs to the team-member area that AGT-4982 (decision flow) and AGT-4986 (stored names) are changing, so this Dossier only names what that card needs. It waits for those two cards and for slices \u0060agy-model-catalog\u0060 and \u0060agy-one-shots\u0060.",
+      "needs": [
+        "\u0060backend/Features/TeamMembers/ModelWatch/ModelWatchSources.cs\u0060 (lines 31-32): add the agy release feed \u0060https://github.com/google-antigravity/antigravity-cli/releases\u0060.",
+        "\u0060ModelWatch/ModelWatchInventory.cs\u0060 and \u0060InstallationModelWatch.cs\u0060: resolve \u0060gemini\u0060 instead of defaulting to \u0060codex\u0060.",
+        "\u0060Installation/InstallationAssignments.cs\u0060, \u0060InstallationResearch.cs\u0060, \u0060InstallationAssignmentModel.cs\u0060 and \u0060TeamMemberSweepCoordinator.cs\u0060: replace hard-coded \u0060codex\u0060 with capability-aware selection that can return \u0060gemini\u0060 when \u0060cli-execution:gemini\u0060, \u0060provider-auth:google\u0060 and a model acceptance are present.",
+        "\u0060TeamMemberHistory.cs\u0060 iterates \u0060CliTypes.All\u0060; with the persisted type kept as \u0060gemini\u0060 (decision \u0060agy-cli-type\u0060) no change is needed there."
+      ],
+      "dependsOnCards": [
+        "AGT-4982",
+        "AGT-4986"
+      ],
+      "dependsOnSlices": [
+        "agy-model-catalog",
+        "agy-one-shots"
+      ]
+    }
+  ],
+  "key": "AGT-W3497"
+}

@@ -83,6 +83,13 @@ section 3 remains a fallback for hosts without a usable SSH target.
 
 ## 1. Confirm the affected provider and host
 
+Check the provider's status page before repairing or renewing a previously
+working login that starts returning HTTP 401. A provider incident can
+produce the same symptom. For push or salvage errors, check
+[GitHub Status](https://www.githubstatus.com/) first and follow the
+[salvage recovery guidance](troubleshooting.md#slow-board-wiki-or-git-operations)
+after service recovers.
+
 Open **Workspace Settings > Execution Hosts** and inspect **Provider
 authentication** on the affected host. The badge exposes these states:
 

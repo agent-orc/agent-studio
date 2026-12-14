@@ -20,11 +20,11 @@ public sealed class DecisionApplyService
     private readonly TaskScannerService _scanner;
     private readonly TaskMutationService _mutations;
     private readonly TaskTransitionService _transitions;
-    private readonly AgentStudio.Pipeline.ConceptPromotionService _promotion;
+    private readonly AgentStudio.Concept.ConceptPromotionService _promotion;
     private readonly ILogger<DecisionApplyService> _logger;
 
     public DecisionApplyService(TaskScannerService scanner, TaskMutationService mutations,
-        TaskTransitionService transitions, AgentStudio.Pipeline.ConceptPromotionService promotion,
+        TaskTransitionService transitions, AgentStudio.Concept.ConceptPromotionService promotion,
         ILogger<DecisionApplyService> logger)
     {
         _scanner = scanner;
@@ -128,13 +128,13 @@ public sealed class DecisionApplyService
     {
         var cycle = $"{(decided.DecidedAt ?? DateTime.UtcNow).ToUniversalTime().Ticks}:{decided.History.Count}";
         var spawns = plan.Requirements.Select((requirement, index) =>
-            new AgentStudio.Pipeline.ConceptCardSpawn(
+            new AgentStudio.Concept.ConceptCardSpawn(
                 $"{ReasonPrefix}{key}:{cycle}:{index}",
                 new CreateTaskRequest
                 {
                     Title = requirement.Title.Trim(),
                     PromptMarkdown = block + "\n" + requirement.PromptMarkdown.Trim() + "\n",
-                    AcceptanceScope = AgentStudio.Pipeline.DossierImplementationCardPolicy.AcceptanceScopeFor(requirement),
+                    AcceptanceScope = AgentStudio.Concept.DossierImplementationCardPolicy.AcceptanceScopeFor(requirement),
                     Mode = TaskModes.Coding,
                     TargetState = TaskStates.Ready,
                     Dossier = decisionCard.Dossier is { } dossier

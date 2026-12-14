@@ -13,6 +13,7 @@ export FAKE_LEGACY_SNAPSHOT=0
 # AGT-3647: how many host_status reads still report a running review.
 export FAKE_REVIEW_RUNNING_READS=0
 export FAKE_STATUS_COUNT="$scratch/status-count"
+export FAKE_SWITCH_WINDOW_ONCE="$scratch/switch-window-once"
 # AGT-4548: while this file exists the public availability probe fails.
 export FAKE_EDGE_DOWN="$scratch/edge-down"
 export FAKE_SWITCH_GAP=0
@@ -65,6 +66,14 @@ case "$action" in
       printf '{"formedBatches":[],"pendingPushes":[],"runningGates":[],"checkedAtUtc":"%s"}\n' "$(date -u +%FT%TZ)"
     fi ;;
   gate_publish) printf '{"commit":"%s","artifactRef":"/release/gate_worker-%s","release":"%s","workerPath":"/gate/releases/%s/OrchestratorApi.dll"}\n' "$1" "$1" "$1" "$1" ;;
+  integration_switch_window)
+    [[ "$1" == *T* ]]
+    if [[ -f "$FAKE_SWITCH_WINDOW_ONCE" ]]; then
+      rm "$FAKE_SWITCH_WINDOW_ONCE"
+      printf '{"supported":true,"gateBusy":true}\n'
+    else
+      printf '{"supported":true,"gateBusy":false}\n'
+    fi ;;
   gate_verify|review_copy) printf '{"sha256":"%s"}\n' "$digest" ;;
   server_switch)
     [[ "$3" == "/gate/releases/$1/OrchestratorApi.dll" ]]
@@ -92,9 +101,12 @@ case "$action" in
     esac ;;
   engine_switch) printf '{"switched":true}\n' ;;
   coding_install) printf '{"installed":true,"releaseId":"coding-%s"}\n' "$2" ;;
+  runtime_readers)
+    # AGT-5032: studio-op get /api/operator/runtime-compatibility/readers --json
+    printf '{"ok":true,"command":"get","answer":{"catalogReadable":true,"readers":[{"role":"studio","instance":"studio","release":"untagged","revision":"%s","integrity":null,"source":"build","resolved":true},{"role":"runner","instance":"kori-review-2/old","release":"review-old","revision":"%s","integrity":null,"source":"review-lease","resolved":true}]}}\n' "$1" "$FAKE_PREVIOUS" ;;
   runtime_catalog)
     printf '%s\n' "$3" >"$FAKE_LOG.catalog"
-    printf '{"records":[],"pruned":[],"removedArchives":[],"catalogSha256":"%s"}\n' "$digest" ;;
+    printf '{"records":[],"pruned":[],"removedArchives":[],"catalogSha256":"%s","retention":{"status":"applied","held":[],"observedReaders":[],"rollback":{"owner":"%s","commit":"%s","apiDigest":"%s","artifacts":[{"role":"runner","release":"review-old","archive":"%s.zip"}]},"retained":[],"retired":[]}}\n' "$digest" "$(printf 'd%.0s' {1..32})" "$FAKE_PREVIOUS" "$digest" "$digest" ;;
   review_recreate) printf '{"recreated":true}\n' ;;
   recovery_observation)
     printf '{"source":"observed","commit":"%s","checkedAtUtc":"%s","runnerMode":"auto","strategy":"sequential","dispatchRejections":0,"reattachments":["attempt-1"],"firstClaims":["claim-1"],"firstPostMergeReceipt":null}\n' "$1" "$(date -u +%FT%T.%NZ)" ;;
@@ -141,6 +153,7 @@ for action in ('preflight', 'work_state', 'drain', 'gate_publish', 'gate_verify'
                'server_health', 'engine_switch', 'engine_health', 'coding_install', 'coding_health',
                'model_probe', 'review_copy', 'review_build', 'review_idle', 'review_recreate', 'review_verify', 'resume'):
     commands[action] = cmd(action, '{commit}', '{host}' if action not in ('preflight', 'work_state') else '{commit}')
+commands['integration_switch_window'] = cmd('integration_switch_window', '{switch_until}')
 commands['server_switch'].extend(['{gate_worker_path}', '{switch_fence}'])
 commands['server_health'].append('{switch_fence}')
 commands['rollback']['server'].append('{switch_fence}')
@@ -150,6 +163,7 @@ commands['review_recreate'].append('{previous}')
 commands['engine_switch'].append('{commit}')
 commands['prepare_images'] = cmd('prepare_images', '{host_id}', '{image_plan}')
 commands['runtime_catalog'] = cmd('runtime_catalog', '{commit}', '{host}', '{runtime_catalog}')
+commands['runtime_readers'] = cmd('runtime_readers', '{commit}')
 for action in ('host_drain', 'host_status', 'host_resume'):
     commands[action] = cmd(action, '{commit}', '{host}', '{client_id}')
 hosts = [{'id': role, 'role': role, 'target': role} for role in ('server', 'gate', 'engine', 'coding', 'review')]
@@ -275,7 +289,7 @@ if apply_plan "$commit" "$MANIFEST" "$scratch/busy-review.json" >"$scratch/busy-
   echo 'busy review unexpectedly passed' >&2
   exit 1
 fi
-grep -q 'expected idle=True' "$scratch/busy-review.err"
+grep -q 'expected idle=True' "$scratch/busy-review.err" || { cat "$scratch/busy-review.err" >&2; exit 1; }
 ! grep -q '^review_recreate$' "$FAKE_LOG"
 
 export FAKE_BUSY_REVIEW=0
@@ -291,7 +305,8 @@ grep -q 'review-running review/DEMO-1' "$scratch/running-review.err"
 
 : >"$FAKE_LOG"
 rm -f "$FAKE_STATUS_COUNT"
-# The running review ends while the deploy waits; the deploy then proceeds.
+# The review and the integration outlast the first check in their respective drain windows.
+: >"$FAKE_SWITCH_WINDOW_ONCE"
 export FAKE_REVIEW_RUNNING_READS=4 FAKE_SWITCH_GAP=1
 apply_plan "$commit" "$MANIFEST" "$scratch/deploy.json" >"$scratch/deploy.out"
 export FAKE_REVIEW_RUNNING_READS=0
@@ -309,8 +324,11 @@ assert names.index('review_build:review') < names.index('prepare_images:review')
 # AGT-3647: drain first, wait for the quiet point, switch the server, then
 # update and resume each host on its own.
 assert names.index('host_drain:coding:agent-runner-01') < names.index('host_drain:review:kori-review-2') \
-    < names.index('quiet_point') < names.index('server_switch')
+    < names.index('quiet_point') < names.index('integration_switch_window') < names.index('server_switch')
 assert names.index('plan') < names.index('host_drain:coding:agent-runner-01')
+actions = open(os.environ['FAKE_LOG']).read().splitlines()
+window = [i for i, action in enumerate(actions) if action == 'integration_switch_window']
+assert len(window) == 2 and window[-1] < actions.index('gate_publish')
 assert names.index('model_probe:coding') < names.index('host_resume:coding:agent-runner-01') \
     < names.index('review_copy:review')
 assert names.index('review_verify:review') < names.index('host_resume:review:agent-runner-01-review') \
@@ -332,6 +350,15 @@ assert [(r['role'], r['release'], r.get('integrity')) for r in spec['readers']] 
     ('runner', 'review-review', 'registry.example/review@sha256:' + 'b' * 64)]
 assert record['switch']['gateRelease'] == record['commit']
 assert record['runtimeCatalog']['catalogSha256'] == 'b' * 64
+# AGT-5032: retention is bound to the installation, the observed cohort and the exact rollback release.
+assert spec['installation'] == 'fake-production'
+assert spec['retention']['rollback'] == {'commit': os.environ['FAKE_PREVIOUS'], 'apiDigest': 'b' * 64}
+assert [r['instance'] for r in spec['retention']['cohort']] == ['studio', 'kori-review-2/old']
+catalog = record['runtimeCatalog']
+assert catalog['status'] == 'applied' and catalog['unresolvedReaders'] == []
+assert [r['instance'] for r in catalog['observedReaders']] == ['studio', 'kori-review-2/old']
+assert catalog['retention']['rollback']['artifacts'] == [{'role': 'runner', 'release': 'review-old', 'archive': 'b' * 64 + '.zip'}]
+assert actions.index('runtime_readers') < actions.index('runtime_catalog') < actions.index('resume')
 PY
 
 if bash "$root/deploy.sh" rollback "$commit" --manifest "$MANIFEST" --journal "$scratch/deploy.json" --dry-run; then

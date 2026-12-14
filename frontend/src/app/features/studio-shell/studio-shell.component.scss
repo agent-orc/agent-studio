@@ -1,26 +1,14 @@
 @use '../../../styles/mixins' as m;
 @use '../../../styles/lane-tone';
-@use './studio-shell-mobile-tabbar' as mobile;
-@use './studio-tab';
 
+// =============================================================================
+// Increment 3 shell (AGT-5019, docs/design/prototype-inc3/styles.css "App Shell").
+// Grid: sidebar | main column | orchestrator rail, footer across the bottom.
+// =============================================================================
 .studio {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
-  // Keep shell tracks stable when a projected or keyboard-entry child enters
-  // the grid. The skip links stay first in DOM order for keyboard navigation.
-  > .studio-titlebar { grid-row: 1; }
-  > app-workspace-quota-banner { grid-row: 2; }
-  > .studio-body { grid-row: 3; }
-  > .studio-statusbar { grid-row: 4; }
-  // Single-column track, but explicit minmax(0, 1fr) so the column does
-  // NOT grow to the intrinsic min-content of its children. Without
-  // this, the implicit `auto` single-column expanded to the
-  // studio-body's min-content (sum of activity bar + sidebar +
-  // editor min-content), which made the body 1396 px wide even when
-  // the .studio element itself was clipped to 640 px by its parent's
-  // flex track — the editor visually disappeared behind the
-  // orchestrator side sheet.
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: var(--studio-nav-width) minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) var(--studio-footer-h);
   height: 100%;
   overflow: hidden;
   font-family: var(--font-ui);
@@ -28,13 +16,15 @@
   color: var(--studio-fg);
   background: var(--studio-bg-editor);
 
+  > .studio__nav { grid-column: 1; grid-row: 1; }
+  > .studio-main { grid-column: 2; grid-row: 1; }
+  > app-orchestrator-side-sheet-host { grid-column: 3; grid-row: 1; min-height: 0; }
+  > .studio-statusbar { grid-column: 1 / -1; grid-row: 2; }
+
   // Reset native button chrome inside the studio shell so our class-based
-  // rules drive the look.
-  // NOTE on cascade: `.studio button` has specificity (0,1,1) which
-  // beats single-class modifiers like `.studio-tree-row--child` (0,1,0).
-  // If a button-class modifier wants a non-zero padding-left, it must
-  // bump specificity (e.g. `.studio .studio-tree-row--child`) or this
-  // reset will silently win.
+  // rules drive the look. `.studio button` has specificity (0,1,1); a
+  // modifier that needs its own padding must bump specificity (for example
+  // `.studio .studio-tree-row--child`).
   button {
     font-family: inherit;
     color: inherit;
@@ -45,128 +35,69 @@
   }
 }
 
+.studio--rail {
+  grid-template-columns: var(--studio-nav-rail-width) minmax(0, 1fr) auto;
+}
+
+.studio-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--studio-bg-editor);
+}
+
+.studio__nav-backdrop {
+  display: none;
+}
+
+// Footer: the weekly quota (projected <app-status-bar>).
 .studio-statusbar {
-  background: var(--studio-bg-activitybar);
-  border-top: 1px solid var(--studio-border);
-  min-height: 24px;
   display: flex;
   align-items: center;
-  // Let the projected <app-status-bar> drive its own layout.
-  &:empty {
-    display: none;
-  }
+  min-width: 0;
+  overflow: hidden;
+  background: var(--studio-bg-surface);
+  border-top: 1px solid var(--studio-border);
+  font-size: var(--studio-shell-footer-size);
+  color: var(--studio-fg-dim);
 }
 
 // -------------------------------------------------------------------------
-// Titlebar
+// Header (prototype "Topbar")
 // -------------------------------------------------------------------------
-.studio-titlebar {
-  // Navigation geometry belongs to the projected header.
+.studio-topbar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-2);
+  height: var(--studio-topbar-h);
+  padding: 0 18px;
+  background: var(--studio-bg-surface);
+  border-bottom: 1px solid var(--studio-border);
   user-select: none;
 
-  &__brand {
-    display: flex;
-    align-items: center;
-    gap: var(--studio-compat-space-2);
-  }
-
-  &__logo {
-    width: 22px;
-    height: 22px;
-    border-radius: var(--studio-compat-radius-6);
-    background: var(--studio-accent);
-    display: grid;
-    place-items: center;
-    font-weight: 700;
-    font-size: var(--studio-compat-type-6);
-    color: var(--studio-on-accent);
-  }
-
-  &__appname {
-    font-size: var(--studio-font-size-sm);
-    color: var(--studio-fg-dim);
-  }
-
-  &__separator {
-    color: var(--studio-fg-muted);
-    margin: var(--studio-spacing-0) var(--studio-spacing-1);
-  }
-
-  &__crumbs {
-    display: flex;
-    align-items: center;
-    gap: var(--studio-compat-space-4);
-    margin-left: var(--studio-spacing-0);
-    font-size: var(--studio-font-size-sm);
-    color: var(--studio-fg-dim);
-    overflow: hidden;
-    flex-shrink: 1;
-    min-width: 0;
-  }
-
-  &__crumb {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--studio-compat-space-7);
-    padding: var(--studio-compat-space-1) var(--studio-spacing-2);
-    border-radius: var(--studio-compat-radius-9);
-    white-space: nowrap;
-
-    &--ws { color: var(--studio-fg); }
-  }
-
-  &__crumb-caret {
-    color: var(--studio-fg-muted);
-    font-size: var(--studio-compat-type-4);
-    margin-left: calc(-1 * var(--studio-compat-space-4));
-  }
-
-  &__crumb-sep {
-    color: var(--studio-fg-muted);
-    padding: var(--studio-spacing-0) var(--studio-compat-space-4);
-  }
-
-  &__pills {
+  &__scope {
     display: flex;
     align-items: center;
     gap: var(--studio-spacing-1);
-    overflow: hidden;
-    flex-shrink: 1;
     min-width: 0;
   }
 
-  &__spacer {
-    flex: 1;
-  }
-
-  &__search {
-    display: flex;
-    min-width: 0;
+  &__workspace {
     overflow: hidden;
-    align-items: center;
-    gap: var(--studio-compat-space-2);
-    padding: var(--studio-compat-space-1) var(--studio-compat-space-5);
-    height: 24px;
-    width: 360px;
-    max-width: 32vw;
-    background: var(--studio-bg-elevated);
-    border: 1px solid var(--studio-border);
-    border-radius: var(--studio-compat-radius-6);
-    font-size: var(--studio-font-size-sm);
-    color: var(--studio-fg-dim);
-
-    &-label {
-      flex: 1;
-      text-align: left;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
+    max-width: 190px;
+    padding: 0 var(--studio-spacing-2);
+    color: var(--studio-fg-strong);
+    font-size: var(--studio-shell-nav-size);
+    font-weight: 600;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
 
-  &__kbd {
-    color: var(--studio-fg-muted);
-    font-family: var(--font-mono);
-    font-size: var(--studio-compat-type-1);
+  &__sep {
+    color: var(--studio-fg-faint);
   }
 
   &__actions {
@@ -177,68 +108,223 @@
     min-width: 0;
   }
 
-  &__iconbtn {
-    width: 26px;
-    height: 24px;
-    display: grid;
-    place-items: center;
-    color: var(--studio-fg-dim);
-    border: 1px solid transparent;
-    border-radius: var(--studio-compat-radius-7);
-    font-size: var(--studio-font-size-lg);
-    line-height: 1;
-
-    &:hover {
-      background: var(--studio-bg-hover);
-      border-color: var(--studio-border);
-      color: var(--studio-fg);
-    }
-  }
-
-  &__chatbtn {
+  .studio &__search {
     display: inline-flex;
     align-items: center;
-    gap: var(--studio-compat-space-2);
-    padding: var(--studio-compat-space-1) var(--studio-compat-space-5);
-    height: 24px;
-    background: var(--studio-bg-elevated);
+    gap: var(--studio-spacing-2);
+    min-width: 190px;
+    height: var(--studio-shell-control-h);
+    padding: 0 10px;
     border: 1px solid var(--studio-border);
-    border-radius: var(--studio-compat-radius-7);
-    font-size: var(--studio-font-size-sm);
-    color: var(--studio-fg);
+    border-radius: var(--studio-shell-radius-sm);
+    background: var(--studio-bg-elevated);
+    color: var(--studio-fg-dim);
+    font-size: var(--studio-shell-search-size);
 
     &:hover {
-      background: var(--studio-bg-hover);
-      border-color: var(--studio-accent);
+      border-color: var(--studio-border-strong);
       color: var(--studio-fg-strong);
     }
   }
 
-  // Header targets (HUC-S4): 32 px on a fine pointer, 44 px on touch.
-  &__search,
-  &__chatbtn,
-  &__iconbtn,
-  .studio-pill--picker {
-    height: auto;
-    min-height: var(--studio-row-min-h-interactive-compact);
+  &__kbd {
+    margin-left: auto;
+    padding: 1px 5px;
+    border: 1px solid var(--studio-border-strong);
+    border-radius: 4px;
+    background: var(--studio-bg-surface);
+    color: var(--studio-fg-dim);
+    font-family: var(--font-mono);
+    font-size: var(--studio-compat-type-1);
   }
 
-  &__iconbtn {
-    min-width: var(--studio-row-min-h-interactive-compact);
+  .studio &__iconbtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--studio-shell-icon-btn);
+    height: var(--studio-shell-icon-btn);
+    border: 1px solid transparent;
+    border-radius: var(--studio-shell-radius-sm);
+    color: var(--studio-fg-dim);
+
+    &:hover {
+      background: var(--studio-bg-hover);
+      color: var(--studio-fg-strong);
+    }
+  }
+
+  .studio &__iconbtn--bordered {
+    border-color: var(--studio-border);
+    background: var(--studio-bg-surface);
+  }
+
+  .studio &__menu {
+    display: none;
+  }
+
+  .studio &__deploy {
+    display: inline-flex;
+    align-items: center;
+    height: var(--studio-shell-control-h);
+    padding: 0 var(--studio-spacing-2);
+    border: 1px solid var(--studio-border);
+    border-radius: var(--studio-shell-radius-sm);
+
+    &:hover {
+      border-color: var(--studio-border-strong);
+      background: var(--studio-bg-hover);
+    }
+  }
+
+  // The develop state renders nothing until its project reports a state.
+  .studio &__deploy:not(:has(app-status-indicator)) {
+    display: none;
+  }
+
+  :is(button, a):focus-visible {
+    outline: 2px solid var(--studio-accent);
+    outline-offset: 2px;
   }
 
   @media (pointer: coarse) {
-    &__search,
-    &__chatbtn,
-    &__iconbtn,
+    .studio &__search,
+    .studio &__iconbtn,
     .studio-pill--picker {
       min-height: var(--studio-target-coarse-min);
     }
+  }
+}
 
-    &__iconbtn {
-      min-width: var(--studio-target-coarse-min);
+// -------------------------------------------------------------------------
+// View bar: view name, the area's view tabs, and the view's own actions.
+// -------------------------------------------------------------------------
+.studio-viewbar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--studio-spacing-3);
+  min-width: 0;
+  min-height: var(--studio-tabbar-h);
+  padding: 0 18px;
+  background: var(--studio-bg-surface);
+  border-bottom: 1px solid var(--studio-border);
+
+  &__title {
+    display: flex;
+    align-items: baseline;
+    flex: 0 1 auto;
+    gap: var(--studio-spacing-2);
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    color: var(--studio-fg-strong);
+    font-size: var(--studio-shell-brand-size);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  &__prefix {
+    flex: 0 0 auto;
+    color: var(--studio-fg-dim);
+    font-family: var(--font-mono);
+    font-size: var(--studio-font-size-sm);
+    font-weight: 500;
+  }
+
+  &__name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  // The pane-tabs host sets `container-type: inline-size`, so it has no
+  // intrinsic width; it must take the free space of the row to show its tabs.
+  @at-root .studio-viewbar > .studio-viewbar__tabs {
+    flex: 1 1 auto;
+    min-width: 0;
+    align-self: stretch;
+  }
+
+  &__actions {
+    display: flex;
+    flex: 0 0 auto;
+    margin-left: auto;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--studio-spacing-1);
+    min-width: 0;
+    white-space: nowrap;
+
+    &:empty,
+    &:not(:has(> * > :not(:empty))) {
+      display: none;
     }
   }
+
+  .studio &__action {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--studio-spacing-1);
+    height: 26px;
+    padding: 0 var(--studio-spacing-2);
+    border: 1px solid var(--studio-border);
+    border-radius: var(--studio-shell-radius-sm);
+    color: var(--studio-fg-dim);
+    font-size: var(--studio-font-size-sm);
+
+    &:hover {
+      background: var(--studio-bg-hover);
+      color: var(--studio-fg-strong);
+    }
+  }
+}
+
+// Taskboard with its filter panel (the former activity-bar Filters panel).
+.studio-board-view {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+
+  &__filters {
+    flex: 0 0 280px;
+    min-height: 0;
+    overflow-y: auto;
+    background: var(--studio-bg-surface);
+    border-right: 1px solid var(--studio-border);
+    @include m.thin-scroll;
+  }
+
+  &__board {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+}
+
+// Project directory and chat sessions views (sidebar Projects, Overview).
+.studio-projects {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+
+  &__actions {
+    display: flex;
+    gap: var(--studio-spacing-1);
+  }
+
+  // A tree row stays readable instead of stretching its count across the view.
+  app-explorer-workspace-tree {
+    max-width: var(--studio-measure-tabular-compact);
+  }
+}
+
+.studio-chats {
+  display: block;
+  padding: var(--studio-spacing-2) var(--studio-spacing-4);
 }
 
 // -------------------------------------------------------------------------
@@ -409,210 +495,6 @@
   }
 }
 
-// -------------------------------------------------------------------------
-// Body grid
-// -------------------------------------------------------------------------
-.studio-body {
-  display: grid;
-  grid-template-rows: minmax(0, 1fr);
-  min-height: 0;
-  // min-width: 0 + explicit width tell the grid container to honour its
-  // parent's flex/grid track instead of widening to its intrinsic
-  // min-content (sum of the activity bar + sidebar-track + editor
-  // min-content). Without these, when the orchestrator sheet pushes the
-  // studio-shell and the editor's tab/content has a wide intrinsic
-  // min-content, the body grew past the studio-shell box and the editor
-  // poked out behind the sheet.
-  min-width: 0;
-  width: 100%;
-  overflow: hidden;
-}
-
-.studio--sidebar-hidden .studio-body {
-  // When the sidebar is hidden the `<aside class="studio-sidebar">` is
-  // removed from the DOM (Angular `@if`). Keeping a middle `0` column
-  // here used to push the editor (auto-placed by CSS grid into the
-  // next available cell) into the 0px slot and leave the actual `1fr`
-  // column empty — the workspace painted blank, looked exactly like
-  // the detail view had been closed.
-  //
-  // Drop to two columns to match the actual DOM child count. The
-  // trailing `auto` keeps the orchestrator rail's own column even
-  // when the sidebar is hidden so the rail still has its grid track.
-  grid-template-columns: var(--studio-activitybar-w) 1fr auto !important;
-}
-
-@media (max-width: 600px) {
-  // The Explorer track otherwise leaves a project pane only about 100 px wide
-  // on a phone, and the 48 px activity rail took another eighth of the width
-  // (AGT-3836). Both give way to the editor; the header More menu carries the
-  // rail's Activity and Dossiers destinations.
-  .studio-body, .studio--sidebar-hidden .studio-body {
-    grid-template-columns: minmax(0, 1fr) auto !important;
-  }
-  .studio-body > :is(.studio-sidebar, app-studio-activity-bar) { display: none; }
-  .studio-body:has(> app-orchestrator-side-sheet-host > app-orchestrator-side-sheet.is-open) { grid-template-rows: minmax(0, 1fr); }
-  .studio-body:has(> app-orchestrator-side-sheet-host > app-orchestrator-side-sheet.is-open) > .studio-editor { grid-column: 1; grid-row: 1; }
-  .studio-body > app-orchestrator-side-sheet-host > app-orchestrator-side-sheet.is-open {
-    grid-column: 1 / -1;
-    grid-row: 1;
-    min-width: 0;
-    width: 100% !important; // Override the persisted inline desktop width.
-    max-width: 100%;
-    z-index: 6;
-  }
-}
-
-// Mirror layout when the user puts the activity bar on the right.
-// Re-uses the same DOM order; CSS Grid `order` swaps the visual sides.
-.studio--activitybar-right {
-  .studio-activitybar {
-    order: 3;
-    border-right: 0;
-    border-left: 1px solid var(--studio-border);
-  }
-  .studio-sidebar {
-    order: 2;
-    border-right: 0;
-    border-left: 1px solid var(--studio-border);
-  }
-  .studio-editor {
-    order: 1;
-  }
-  .studio-ab__btn--active::before {
-    left: auto;
-    right: 0;
-  }
-  .studio-sidebar__resize {
-    right: auto;
-    left: -3px;
-  }
-}
-
-// -------------------------------------------------------------------------
-// Activity bar
-// -------------------------------------------------------------------------
-.studio-activitybar {
-  background: var(--studio-bg-activitybar);
-  border-right: 1px solid var(--studio-border);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  // Mockup uses 6 px vertical padding on the activity bar (gap 2 px
-  // between buttons) so the 36 × 36 buttons sit centred in the
-  // 48 px-wide rail with a 6 px halo. See docs/mockups/vscode-layout.
-  padding: var(--studio-compat-space-2) var(--studio-spacing-0);
-  gap: var(--studio-compat-space-4);
-}
-
-.studio-ab {
-  &__btn {
-    // Mockup target: 36 × 36 click target with 6 px halo inside the
-    // 48 px activity bar (was 48 × 44, fully filling the rail and
-    // leaving no hover-affordance breathing room).
-    width: 36px;
-    height: 36px;
-    border-radius: var(--studio-compat-radius-6);
-    display: grid;
-    place-items: center;
-    color: var(--studio-fg-muted);
-    position: relative;
-    font-size: var(--studio-font-size-xl);
-
-    &:hover {
-      color: var(--studio-fg-strong);
-    }
-
-    &--active {
-      color: var(--studio-fg-strong);
-
-      &::before {
-        content: '';
-        position: absolute;
-        left: 0;
-        top: 0;
-        bottom: 0;
-        width: 2px;
-        background: var(--studio-nav-active-bar);
-      }
-    }
-  }
-
-  &__icon {
-    font-size: var(--studio-font-size-xl);
-    line-height: 1;
-  }
-
-  &__svg {
-    display: block;
-    color: inherit;
-  }
-
-  // Always-on Board destination button. Sits above the panel toggles
-  // (logically a *destination*, not a *panel*) and reads as the
-  // navigation home for the editor area. Subtle baseline pulse so the
-  // operator notices it the first time after a fresh install; no
-  // animation, just a slightly stronger idle colour than the panel
-  // toggles so it doesn't disappear into the rail.
-  &__btn--board:not(&__btn--active) {
-    color: var(--studio-fg-default, var(--studio-fg-strong));
-  }
-
-  &__spacer {
-    flex: 1;
-  }
-}
-
-// -------------------------------------------------------------------------
-// Sidebar
-// -------------------------------------------------------------------------
-.studio-sidebar {
-  background: var(--studio-bg-sidebar);
-  border-right: 1px solid var(--studio-border);
-  display: flex;
-  flex-direction: column;
-  // min-width: 0 + max-width unset so the grid track in .studio-body
-  // (minmax(0, sidebarWidth)px) can shrink the sidebar when the studio-
-  // shell itself gets pushed by the orchestrator side sheet. The user-
-  // chosen width still applies as the track's max via the grid template;
-  // the resize handle clamps the user input to [200, 560] in the panel
-  // state service, so the user-visible drag floor is still 200 px.
-  min-width: 0;
-  position: relative;
-  overflow: hidden;
-
-  &__body {
-    flex: 1;
-    overflow: auto;
-    padding: var(--studio-spacing-1) var(--studio-spacing-0);
-    // F28: dezent scrollbar — transparent thumb that only fades in on
-    // hover so the sidebar tree doesn't show a permanent scroll track
-    // when the project list fits.
-    @include m.thin-scroll;
-  }
-
-  &__resize {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    // Handle sits flush against the sidebar's right edge inside its box
-    // (was `right: -3px` overhang, which the `.studio-body { overflow:
-    // hidden }` from the push-contract fix now clips, breaking the hit
-    // target). 6 px hit-zone, fully inside; the visual hairline only
-    // paints on hover so the splitter doesn't draw attention by default.
-    right: 0;
-    width: 6px;
-    cursor: ew-resize;
-    z-index: 5;
-    background: transparent;
-    transition: background 0.12s ease;
-
-    &:hover,
-    &:active {
-      background: color-mix(in srgb, var(--studio-accent-strong) 30%, transparent);
-    }
-  }
-}
 
 // Sidebar section heads (group heads + count pills) moved to the shared
 // app-section-header / app-count-badge components. The legacy
@@ -752,26 +634,6 @@
   font-size: var(--studio-font-size-sm);
 }
 
-// Open-Tabs rows now render through <app-list-row> with its [indent] set to
-// `--studio-explorer-row-glyph-x` (30px), so they start at the same x as the
-// Workspace project glyph column and stay in lockstep with that geometry.
-.studio-tree-row__close {
-  width: 18px;
-  height: 18px;
-  display: grid;
-  place-items: center;
-  border-radius: var(--studio-compat-radius-9);
-  color: var(--studio-fg-muted);
-  font-size: var(--studio-font-size-md);
-  line-height: 1;
-  flex-shrink: 0;
-
-  &:hover {
-    background: var(--studio-bg-hover);
-    color: var(--studio-fg-strong);
-  }
-}
-
 
 .studio .studio-button {
   margin: var(--studio-spacing-1) var(--studio-spacing-3);
@@ -809,406 +671,12 @@
   }
 }
 
-.studio-filters .studio-filter-pills {
-  padding: var(--studio-spacing-0) var(--studio-spacing-3);
-}
-
-.studio-filter-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--studio-spacing-1);
-  padding: var(--studio-spacing-1) var(--studio-spacing-3) var(--studio-spacing-2);
-}
-
-.studio-filter-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--studio-spacing-1);
-  padding: var(--studio-compat-space-4) var(--studio-spacing-2);
-  height: 22px;
-  border-radius: var(--studio-compat-radius-18);
-  background: var(--studio-bg-elevated);
-  border: 1px solid var(--studio-border-strong);
-  font-size: var(--studio-compat-type-6);
-  color: var(--studio-fg-dim);
-
-  &__kind {
-    color: var(--studio-fg-muted);
-    font-weight: 600;
-  }
-
-  &__swatch {
-    width: 8px;
-    height: 8px;
-    border-radius: var(--studio-compat-radius-4);
-    display: inline-block;
-  }
-
-  &__label {
-    color: var(--studio-fg);
-    font-weight: 500;
-  }
-}
-
-// CLI agent rows now render through <app-list-row>; only the leading glyph
-// styling stays panel-specific (round avatar tinted by CLI color).
-.studio-cli__glyph {
-  width: 16px;
-  height: 16px;
-  border-radius: var(--studio-compat-radius-4);
-  display: grid;
-  place-items: center;
-  font-size: var(--studio-compat-type-4);
-  font-weight: 700;
-  color: var(--studio-on-accent);
-  flex-shrink: 0;
-}
-
-.studio-setting {
-  display: flex;
-  align-items: center;
-  gap: var(--studio-compat-space-5);
-  padding: var(--studio-spacing-1) var(--studio-spacing-3);
-  font-size: var(--studio-font-size-sm);
-  color: var(--studio-fg);
-
-  &__label {
-    flex: 1;
-    color: var(--studio-fg-dim);
-  }
-
-  &__toggle {
-    padding: var(--studio-compat-space-1) var(--studio-spacing-3);
-    border: 1px solid var(--studio-border-strong);
-    border-radius: var(--studio-compat-radius-18);
-    background: transparent;
-    font-size: var(--studio-compat-type-6);
-    color: var(--studio-fg-dim);
-
-    &--on {
-      background: var(--studio-accent-2);
-      color: var(--studio-on-accent);
-      border-color: var(--studio-accent-2);
-      font-weight: 600;
-    }
-  }
-}
 
 .studio-empty--note {
   font-size: var(--studio-compat-type-6);
   line-height: 1.5;
   padding: var(--studio-spacing-1) var(--studio-spacing-3) var(--studio-spacing-2);
   margin: var(--studio-spacing-0);
-}
-
-.studio-update {
-  display: flex;
-  flex-direction: column;
-  gap: var(--studio-compat-space-4);
-  padding: var(--studio-spacing-1) var(--studio-spacing-3) var(--studio-compat-space-2);
-
-  &__row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--studio-spacing-2);
-    font-size: var(--studio-compat-type-6);
-    min-height: 20px;
-  }
-
-  &__label {
-    color: var(--studio-fg-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    font-weight: 600;
-  }
-
-  &__value {
-    color: var(--studio-fg);
-    font-size: var(--studio-compat-type-6);
-
-    &.mono {
-      font-family: var(--font-mono);
-    }
-
-    &--phase {
-      padding: var(--studio-compat-space-6) var(--studio-compat-space-2);
-      border-radius: var(--studio-compat-radius-3);
-      background: var(--studio-bg-elevated);
-      font-weight: 600;
-      text-transform: capitalize;
-    }
-
-    &--running {
-      background: color-mix(in srgb, var(--studio-status-success) 15%, transparent);
-      color: var(--studio-accent-2);
-    }
-
-    &--failed {
-      background: color-mix(in srgb, var(--studio-status-danger) 15%, transparent);
-      color: var(--studio-status-danger);
-    }
-
-    &--done {
-      background: color-mix(in srgb, var(--studio-status-success) 12%, transparent);
-      color: var(--studio-accent-2);
-    }
-  }
-
-  &__msg {
-    margin-top: var(--studio-spacing-1);
-    padding: var(--studio-compat-space-2) var(--studio-spacing-2);
-    background: color-mix(in srgb, var(--studio-accent) 8%, var(--studio-bg-elevated));
-    font-size: var(--studio-compat-type-6);
-    color: var(--studio-fg-dim);
-    border-radius: var(--studio-compat-radius-8);
-    line-height: 1.4;
-  }
-}
-
-// F47 / ADR-0042 — Settings panel "Workspaces" section. Read-only
-// listing of the registry. Action buttons are disabled until the
-// F45b mutation endpoints ship.
-.studio-settings-workspaces {
-  padding: var(--studio-spacing-1) var(--studio-spacing-3) var(--studio-spacing-2);
-  display: flex;
-  flex-direction: column;
-  gap: var(--studio-compat-space-2);
-
-  &__list {
-    list-style: none;
-    margin: var(--studio-spacing-0);
-    padding: var(--studio-spacing-0);
-    display: flex;
-    flex-direction: column;
-    gap: var(--studio-spacing-1);
-  }
-
-  &__note {
-    margin: var(--studio-spacing-1) var(--studio-spacing-0) var(--studio-spacing-0);
-    padding: var(--studio-compat-space-2) var(--studio-spacing-2);
-    background: color-mix(in srgb, var(--studio-accent) 8%, var(--studio-bg-elevated));
-    font-size: var(--studio-compat-type-6);
-    color: var(--studio-fg-dim);
-    border-radius: var(--studio-compat-radius-8);
-    line-height: 1.4;
-  }
-}
-
-.studio-settings-workspace-row {
-  display: grid;
-  grid-template-columns: 12px 1fr auto;
-  grid-template-rows: auto auto;
-  align-items: center;
-  column-gap: var(--studio-spacing-2);
-  row-gap: var(--studio-compat-space-4);
-  padding: var(--studio-compat-space-7) var(--studio-compat-space-2);
-  border-radius: var(--studio-compat-radius-6);
-  font-size: var(--studio-font-size-sm);
-  background: var(--studio-bg-elevated);
-}
-
-.studio-settings-workspace-color {
-  width: 10px;
-  height: 10px;
-  border-radius: var(--studio-compat-radius-8);
-  display: inline-block;
-  grid-row: 1;
-  grid-column: 1;
-}
-
-.studio-settings-workspace-name {
-  color: var(--studio-fg);
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  grid-row: 1;
-  grid-column: 2;
-  text-align: left;
-}
-
-.studio-settings-workspace-name--btn {
-  cursor: pointer;
-  padding: var(--studio-compat-space-6) var(--studio-spacing-1);
-  border-radius: var(--studio-compat-radius-9);
-
-  &:hover { background: var(--studio-bg-hover); color: var(--studio-fg-strong); }
-}
-
-/* F66 — inline rename input replaces the click-to-prompt button while the
-   row is in edit mode. Sized so the workspace name doesn't visually jump
-   between the static-button and the editing layouts. */
-.studio-settings-workspace-name--input {
-  appearance: none;
-  background: var(--studio-bg);
-  color: var(--studio-fg-strong);
-  border: 1px solid var(--studio-accent);
-  border-radius: var(--studio-compat-radius-9);
-  padding: var(--studio-compat-space-6) var(--studio-spacing-1);
-  font: inherit;
-  font-weight: 600;
-  outline: none;
-  min-width: 0;
-  width: 100%;
-
-  &[aria-invalid='true'] {
-    border-color: var(--studio-danger, var(--studio-status-danger));
-  }
-
-  &:focus-visible {
-    box-shadow: var(--studio-control-focus-ring);
-  }
-}
-
-.studio-settings-workspace-name-error {
-  grid-row: 2;
-  grid-column: 2 / -1;
-  color: var(--studio-error);
-  font-size: var(--studio-compat-type-1);
-  margin-top: var(--studio-compat-space-4);
-}
-
-.studio-settings-workspace-row--busy {
-  opacity: 0.6;
-}
-
-/* F66 — workspace row highlight while a foreign project is being dragged
-   over it. Solid border so the affordance is visible in both Light and
-   Dark themes (WCAG-AA contrast against the panel background). */
-.studio-settings-workspace-row--drop-target {
-  outline: 2px solid var(--studio-accent);
-  outline-offset: -2px;
-  background: var(--studio-bg-hover);
-}
-
-.studio-settings-workspaces__create {
-  margin-top: var(--studio-spacing-1);
-  align-self: flex-start;
-}
-
-.studio-settings-workspaces__footer {
-  display: flex;
-  gap: var(--studio-spacing-2);
-  align-items: center;
-  margin-top: var(--studio-spacing-1);
-}
-
-.studio-settings-projects {
-  list-style: none;
-  margin: var(--studio-spacing-1) var(--studio-spacing-0) var(--studio-spacing-0);
-  padding: var(--studio-spacing-0);
-  grid-column: 1 / -1;
-  display: flex;
-  flex-direction: column;
-  gap: var(--studio-compat-space-4);
-  border-left: 1px solid var(--studio-border);
-  margin-left: var(--studio-spacing-1);
-  padding-left: var(--studio-compat-space-2);
-}
-
-.studio-settings-project-row {
-  display: grid;
-  grid-template-columns: 8px auto auto 1fr auto auto;
-  align-items: center;
-  gap: var(--studio-compat-space-2);
-  padding: var(--studio-compat-space-4) var(--studio-spacing-1);
-  border-radius: var(--studio-compat-radius-9);
-  font-size: var(--studio-compat-type-6);
-  cursor: grab;
-
-  &--archived { opacity: 0.55; }
-  &--busy { opacity: 0.6; cursor: progress; }
-  &--dragging {
-    opacity: 0.4;
-    cursor: grabbing;
-  }
-}
-
-.studio-settings-project-color {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--studio-compat-radius-4);
-  display: inline-block;
-}
-
-.studio-settings-project-id,
-.studio-settings-project-code {
-  color: var(--studio-fg-muted);
-  font-size: var(--studio-compat-type-1);
-}
-
-.studio-settings-project-name {
-  color: var(--studio-fg);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.studio-settings-project-actions {
-  display: flex;
-  gap: var(--studio-compat-space-4);
-  justify-content: flex-end;
-}
-
-.studio-settings-workspace-id {
-  color: var(--studio-fg-muted);
-  font-family: var(--font-mono);
-  font-size: var(--studio-compat-type-1);
-  grid-row: 1;
-  grid-column: 3;
-}
-
-.studio-settings-workspace-count {
-  color: var(--studio-fg-muted);
-  font-size: var(--studio-compat-type-6);
-  grid-row: 2;
-  grid-column: 2;
-}
-
-.studio-settings-workspace-actions {
-  display: flex;
-  gap: var(--studio-compat-space-4);
-  grid-row: 2;
-  grid-column: 3;
-  justify-content: flex-end;
-}
-
-// Wrapper carries the tooltip so the delete reason stays readable on hover
-// while the button itself is disabled (browsers suppress hover events on
-// disabled controls, so the tooltip host must stay enabled).
-.studio-settings-workspace-action-wrap {
-  display: inline-flex;
-}
-
-.studio-settings-workspace-action {
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--studio-fg-muted);
-  font-size: var(--studio-font-size-sm);
-  width: 22px;
-  height: 22px;
-  border-radius: var(--studio-compat-radius-9);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-
-  &:hover:not([disabled]) {
-    background: var(--studio-bg-hover);
-    color: var(--studio-fg);
-  }
-
-  &[disabled] {
-    cursor: not-allowed;
-    opacity: 0.45;
-    // Let hover fall through to the wrapping tooltip host above.
-    pointer-events: none;
-  }
-
-  &--danger:hover:not([disabled]) {
-    color: var(--severity-error, var(--studio-status-danger));
-  }
 }
 
 // Detail view inside the studio editor body — bring the legacy
@@ -1451,9 +919,6 @@
   }
 }
 
-// F23: tab right-click context-menu now renders through the shared
-// <app-menu> component. The `.studio-tab-ctx` / `.studio-tab-ctx-backdrop`
-// blocks previously here are dead — see src/app/components/menu/menu.component.scss.
 
 // The interactive `.studio-tree-row` row chrome (Open-tabs list) now renders
 // through <app-list-row>. Only the glyph + count members survive here because
@@ -1517,66 +982,6 @@
   }
 }
 
-// -------------------------------------------------------------------------
-// Editor + tab bar
-// -------------------------------------------------------------------------
-.studio-editor {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  // Grid-cell descendants must shrink below intrinsic min-content,
-  // otherwise the projected dashboard's intrinsic height (sum of all
-  // 1000+ stacked job cards in the 3-super-column layout) propagates
-  // upward and blows the editor past 70 000 px, killing scroll on the
-  // lanes themselves.
-  min-height: 0;
-  height: 100%;
-  background: var(--studio-bg-editor);
-}
-
-.studio-tabbar {
-  height: var(--studio-tabbar-h);
-  background: var(--studio-bg-tab-inactive);
-  border-bottom: 1px solid var(--studio-border);
-  display: flex;
-  align-items: stretch;
-  overflow: hidden;
-
-  &__list {
-    display: flex;
-    align-items: stretch;
-    overflow-x: auto;
-    overflow-y: hidden;
-    flex: 1;
-    min-width: 0;
-    // Keep horizontal tab scrolling, but do not add a second visual row.
-    scrollbar-width: none;
-    overscroll-behavior-x: contain;
-
-    &::-webkit-scrollbar { display: none; }
-  }
-
-  &__actions {
-    display: flex;
-    align-items: center;
-    gap: var(--studio-spacing-1);
-    padding: var(--studio-spacing-0) var(--studio-spacing-2);
-    border-left: 1px solid var(--studio-border);
-    flex-shrink: 0;
-    // Stop the action strip from being eaten by long tab titles —
-    // the tab list shrinks (overflow-x: auto), the actions don't.
-    white-space: nowrap;
-
-    // The projected `[studioTabActions]` wrapper is always present, so the
-    // strip is empty when the actions component inside it rendered nothing
-    // (a task route before its card resolves). An empty strip on a phone
-    // stacked into a blank band under the tab bar (the playthrough).
-    &:empty,
-    &:not(:has(> * > :not(:empty))) {
-      display: none;
-    }
-  }
-}
 
 .studio-tab-actions-sep {
   display: inline-block;
@@ -1855,45 +1260,6 @@
   }
 }
 
-// Trailing drop zone: stretches across the empty space after the last
-// tab so a drag aimed at "the end" lands on something real. The visible
-// indicator only appears while a drag is in flight AND the target is
-// this zone.
-.studio-tab-end-drop {
-  flex: 1;
-  min-width: 24px;
-  position: relative;
-  align-self: stretch;
-
-  &--active::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 4px;
-    bottom: 4px;
-    width: 2px;
-    background: var(--studio-accent);
-    border-radius: var(--studio-compat-radius-14);
-  }
-}
-
-.studio-editor__body {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  position: relative;
-  display: grid;
-  grid-template-columns: 1fr;
-  // Explicit single-row template with minmax(0, 1fr) is the only way
-  // to constrain a grid cell to its parent's height; the default
-  // `auto` row sizes to content and lets the dashboard blow out
-  // vertically.
-  grid-template-rows: minmax(0, 1fr);
-}
-
-.studio-editor--chat-open .studio-editor__body {
-  grid-template-columns: 1fr 340px;
-}
 
 .studio-editor__main {
   min-width: 0;
@@ -1936,69 +1302,6 @@
 .studio-projected-content:has(+ app-workspace-deployment-dashboard),
 .studio-projected-content--hidden { display: none; }
 app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
-.studio .studio-deployment-entry {
-  width: 100%;
-  min-height: var(--studio-row-min-h-interactive);
-  padding: var(--studio-spacing-2) var(--studio-spacing-3);
-  border: 0;
-  border-bottom: 1px solid var(--studio-border);
-  color: var(--studio-fg);
-  background: var(--studio-bg-surface);
-  text-align: left;
-  cursor: pointer;
-}
-.studio .studio-deployment-entry:hover { background: var(--studio-bg-hover); }
-.studio .studio-deployment-entry:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
-
-.studio-chat-rail {
-  border-left: 1px solid var(--studio-border);
-  background: var(--studio-bg-sidebar);
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-
-  &__head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: var(--studio-spacing-2) var(--studio-spacing-3) var(--studio-compat-space-2) var(--studio-compat-space-3);
-    border-bottom: 1px solid var(--studio-border);
-  }
-
-  &__title {
-    font-size: var(--studio-compat-type-6);
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--studio-fg-dim);
-  }
-
-  &__close {
-    width: 22px;
-    height: 22px;
-    display: grid;
-    place-items: center;
-    color: var(--studio-fg-muted);
-    border-radius: var(--studio-compat-radius-9);
-    font-size: var(--studio-compat-type-31);
-    line-height: 1;
-
-    &:hover {
-      background: var(--studio-bg-hover);
-      color: var(--studio-fg-strong);
-    }
-  }
-
-  &__body {
-    flex: 1;
-    overflow-y: auto;
-    padding: var(--studio-spacing-2) var(--studio-spacing-0);
-    display: flex;
-    flex-direction: column;
-    // F28: dezent scrollbar — matches the lane / chat / sidebar idiom.
-    @include m.thin-scroll;
-  }
-}
 
 .studio-coming-soon {
   padding: var(--studio-spacing-6) calc(var(--studio-spacing-1) * 9);
@@ -2026,15 +1329,97 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
     border-radius: var(--studio-compat-radius-9);
   }
 }
-@media (max-width: 720px) {
-  .studio-titlebar__actions [data-testid='studio-titlebar-settings'] {
-    width: var(--studio-target-coarse-min);
-    min-height: var(--studio-target-coarse-min);
-    justify-content: center;
-    padding-inline: var(--studio-spacing-0);
-    background: transparent;
+
+// -------------------------------------------------------------------------
+// Phone and narrow tablet (prototype breakpoint 820 px): the sidebar is a
+// drawer opened from the header menu button; the orchestrator rail covers
+// the view instead of squeezing it.
+// -------------------------------------------------------------------------
+@media (max-width: 820px) {
+  .studio,
+  .studio--rail {
+    grid-template-columns: minmax(0, 1fr) auto;
+
+    > .studio-main { grid-column: 1; }
+    > app-orchestrator-side-sheet-host { grid-column: 2; }
   }
-  .studio-titlebar__actions [data-testid='studio-titlebar-settings'] span { display: none; }
+
+  .studio > .studio__nav {
+    position: fixed;
+    z-index: 50;
+    inset: 0 auto var(--studio-footer-h) 0;
+    display: none;
+    width: 240px;
+    box-shadow: var(--studio-shadow-pop);
+  }
+
+  .studio--nav-open > .studio__nav { display: flex; }
+
+  .studio--nav-open > .studio__nav-backdrop {
+    position: fixed;
+    z-index: 49;
+    inset: 0;
+    display: block;
+    background: var(--studio-scrim-soft);
+  }
+
+  .studio-topbar {
+    gap: var(--studio-spacing-1);
+    padding: 0 10px;
+
+    .studio &__menu { display: inline-flex; }
+    &__workspace,
+    &__sep,
+    &__search-label,
+    &__kbd { display: none; }
+
+    .studio &__search {
+      min-width: 0;
+      padding: 0 var(--studio-spacing-2);
+    }
+  }
+
+  .studio-board-view {
+    flex-direction: column;
+  }
+
+  .studio-board-view__filters {
+    flex: 0 0 auto;
+    max-height: 50vh;
+    border-right: 0;
+    border-bottom: 1px solid var(--studio-border);
+  }
+
+  .studio-viewbar {
+    flex-wrap: wrap;
+    padding: var(--studio-spacing-1) 10px;
+
+    &__actions {
+      flex-wrap: wrap;
+      justify-content: flex-start;
+      white-space: normal;
+    }
+  }
 }
 
-@include mobile.tabbar;
+@media (max-width: 600px) {
+  // The status bar wraps its entries on a phone; the footer row grows with it.
+  .studio,
+  .studio--rail {
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .studio-statusbar {
+    min-height: var(--studio-footer-h);
+  }
+
+  .studio > app-orchestrator-side-sheet-host > app-orchestrator-side-sheet.is-open {
+    position: fixed;
+    z-index: 40;
+    inset: 0 0 var(--studio-footer-h) 0;
+    width: 100% !important; // Override the persisted inline desktop width.
+    max-width: 100%;
+  }
+
+  .studio-topbar .studio-pill__label { max-width: 96px; overflow: hidden; text-overflow: ellipsis; }
+}

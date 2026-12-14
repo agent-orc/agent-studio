@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using AgentStudio.Projects;
 
 namespace AgentStudio.Deploy;
@@ -202,6 +203,10 @@ public static class DeployEndpoints
                     return Results.Json(new { error = "environment-scope-denied" },
                         statusCode: StatusCodes.Status403Forbidden);
             }
+            var trigger = StudioDecisionEndpoints.ResolveTrigger(context, request.TriggeredBy);
+            if (request.TriggeredBy is not null && trigger is null)
+                return Results.NotFound(new { error = "decision-not-found" });
+            request = request with { TriggeredBy = trigger };
             var actor = Actor(context, projectName);
             return await WithSecretPreflight(readiness, projectName,
                 request.Approve && actor.IsApprover
@@ -303,6 +308,9 @@ public static class DeployEndpoints
         EnvironmentActionRequest? request, DeployService deploy, DeploySecretReadiness readiness, bool rollback,
         CancellationToken ct)
     {
+        var trigger = StudioDecisionEndpoints.ResolveTrigger(context, request?.TriggeredBy);
+        if (request?.TriggeredBy is not null && trigger is null)
+            return Results.NotFound(new { error = "decision-not-found" });
         var actor = Actor(context, project);
         var approve = request?.Approve == true;
         return await WithSecretPreflight(readiness, project,
@@ -311,8 +319,9 @@ public static class DeployEndpoints
             request?.ConfirmMissingSecrets == true,
             missing => QuotaRefusable(() => Respond(rollback
                 ? deploy.Rollback(project, environmentId, approve, actor, request?.Tenant, request?.GuidedFailure, missing,
-                    request?.AcceptIncidentTarget == true)
-                : deploy.Redeploy(project, environmentId, approve, actor, request?.Tenant, request?.GuidedFailure, missing),
+                    request?.AcceptIncidentTarget == true, trigger)
+                : deploy.Redeploy(project, environmentId, approve, actor, request?.Tenant, request?.GuidedFailure, missing,
+                    trigger),
                 accepted: true)), ct);
     }
 

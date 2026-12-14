@@ -36,7 +36,7 @@ internal static class CapacityClaimability
         if (count < available && limits is not null)
         {
             var stop = HostCapacityPolicy.Decide(targets, facts with { ActiveRuns = facts.ActiveRuns + count, LastAdmissionAt = facts.Now });
-            limits.Add(stop.ReasonCode == AgentStudio.Shared.HostAdmissionReasons.RampLimited
+            limits.Add(stop.ReasonCode == AgentStudio.Clients.HostAdmissionReasons.RampLimited
                 ? $"{RunnerRampStrategies.Normalize(targets.RampStrategy)} ramp admits one run every {HostCapacityPolicy.RampInterval(targets.RampStrategy).TotalSeconds:0}s and limits admission to {count} of {available} free slots"
                 : $"{stop.Detail}; admission is limited to {count} of {available} free slots");
         }

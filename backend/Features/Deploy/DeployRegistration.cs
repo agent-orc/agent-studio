@@ -1,0 +1,44 @@
+namespace AgentStudio.Deploy;
+
+internal static class DeployRegistration
+{
+    internal static void AddDeploy(
+        this IServiceCollection registrations,
+        IHostEnvironment hostEnvironment,
+        bool publicDemoExecutionProfile,
+        StartupServiceRegistrationOrder registrationOrder)
+    {
+        registrations.AddSingleton<RunHostDirectory>();
+        registrations.AddSingleton<ReleaseArtifactRegistry>();
+        registrations.AddSingleton<DeployStore>();
+        registrations.AddSingleton<StudioReleasesService>();
+        registrations.AddSingleton<ObservedInstallation>();
+        if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
+            registrationOrder.Add(360, () => registrations.AddHostedService<StudioReleasesWorker>());
+        registrations.AddSingleton<DeployRecordStore>();
+        registrations.AddSingleton<InstanceDeployStore>();
+        registrations.AddSingleton<InstanceDeployService>();
+        if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
+            registrationOrder.Add(370, () => registrations.AddHostedService<InstanceDeployWorker>());
+        registrations.AddSingleton<DeployService>();
+        registrations.AddSingleton<ReleaseChangeIndex>();
+        registrations.AddSingleton<ReleasePageService>();
+        registrations.AddSingleton<ProductStateService>();
+        if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
+            registrationOrder.Add(380, () => registrations.AddHostedService<ProductStateWorker>());
+        registrations.AddSingleton<DeploySecretReadiness>();
+        registrations.AddSingleton<ReleaseCandidateGate>();
+        registrations.AddSingleton<IntegrationReleaseService>();
+        if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
+            registrationOrder.Add(390, () => registrations.AddHostedService<IntegrationReleaseReconciler>());
+        registrations.AddSingleton<ReleaseCandidateEvidence>();
+        registrations.AddSingleton<RunbookVerifier>();
+        registrations.AddSingleton<RunbookService>();
+        registrations.AddSingleton<CardPreviewService>();
+        if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
+            registrationOrder.Add(400, () => registrations.AddHostedService<CardPreviewSweep>());
+        if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
+            registrationOrder.Add(410, () => registrations.AddHostedService<DeploymentInterventionWorker>());
+        registrations.AddSingleton<ReleaseCardAttributionSource>();
+    }
+}

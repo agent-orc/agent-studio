@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Diagnostics;
 using CodexCliRelease = AgentStudio.TaskServer.Contracts.CodexCliRelease;
 using Microsoft.Extensions.Configuration;
@@ -22,12 +23,15 @@ public partial class ReviewDecisionOrchestratorTests
             Path.Combine(results, "report.html"),
             "<!doctype html><html lang=\"en\"><title>Research report</title><body>Ready.</body></html>");
         var aspectCalls = new List<string>();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["TaskRepository"] = _workspace }).Build();
+        var records = new StudioDecisionStore(config, new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance));
         var orchestrator = BuildOrchestratorWithAspects(aspect =>
         {
             aspectCalls.Add(aspect);
             return "[[ASPECT_VERDICT: status=pass; summary=The report answers the brief; "
                 + "evidence_checked=results/report.html; missing=none]]\n[[TASK_DONE]]";
-        });
+        }, decisionRecords: records);
 
         await orchestrator.TickOnceAsync(_workspace, CancellationToken.None);
 
@@ -38,6 +42,9 @@ public partial class ReviewDecisionOrchestratorTests
             Directory.EnumerateFiles(moved, "aspect-*.md").Select(Path.GetFileName));
         var record = ReadOnlyDecisionRecord();
         Assert.Equal(ReviewDecisionKind.AcceptAsDone, record.Kind);
+        var shared = Assert.Single(records.List("card", slug));
+        Assert.Equal(shared.Id, record.DecisionId);
+        Assert.Equal(record.Reason, shared.Reasons);
         Assert.Contains("results/report.html", record.Reason);
         Assert.Contains("Requirement fit of the report: pass", record.Reason);
 

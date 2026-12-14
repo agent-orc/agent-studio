@@ -1,6 +1,6 @@
 using System.Text.Json;
 using AgentStudio.Operator;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Runner;
 using AgentStudio.Shared;
 using RunAttemptDto = AgentStudio.Shared.RunAttemptDto;

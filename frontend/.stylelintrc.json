@@ -83,7 +83,14 @@
     {
       "comment": "These views use central colour and spacing tokens.",
       "files": ["src/app/features/project-detail/components/isolated-tests/*.scss",
-                "src/app/features/operator-attention/decision-*/*.scss"],
+                "src/app/features/project-detail/components/workload-trust-settings/*.scss",
+                "src/app/features/operator-attention/decision-*/*.scss",
+                "src/app/features/team-member-team/goals-view/*.scss",
+                "src/app/features/team-member-team/goal-card/*.scss",
+                "src/app/features/team-member-team/_team-editor-controls.scss",
+                "src/app/features/team-member-team/team-editor*/*.scss",
+                "src/app/features/team-member-team/team-scope-navigation/*.scss",
+                "src/app/features/project-detail/components/dossier-goal-links/*.scss"],
       "rules": {
         "color-no-hex": true,
         "color-named": "never",
@@ -149,7 +156,6 @@
         "src/app/features/project-detail/components/integration-conflicts/integration-conflicts.scss",
         "src/app/features/project-detail/components/project-proposals-panel/project-proposals-panel.component.scss",
         "src/app/features/cli/components/cli-admin-panel/cli-admin-panel.scss",
-        "src/app/features/cli/components/cli-console/cli-console.scss",
         "src/app/features/dev-tools/components/update-stable-console/update-stable-console.component.scss",
         "src/app/features/task-detail/components/activity-log-view/activity-log-view.scss",
         "src/app/features/task-detail/components/beautiful-results/beautiful-results.component.scss",
@@ -398,7 +404,7 @@
         "src/app/features/board/components/task-column/_task-column-drop-zone.scss",
         "src/app/features/board/components/board-group-switcher/board-group-switcher.scss",
         "src/app/features/project-detail/components/rollback-offer/rollback-offer.scss",
-        "src/app/features/persona-team/persona-report-card/persona-report-card.scss"
+        "src/app/features/team-member-team/team-member-report-card/team-member-report-card.scss"
       ],
       "rules": {
         "color-no-hex": null,
@@ -430,8 +436,12 @@
       }
     },
     {
-      "comment": "Environment surfaces enforce spacing and type tokens.",
-      "files": ["src/app/features/remote-hosts/**/*.scss"],
+      "comment": "Environment and Departments surfaces enforce spacing and type tokens.",
+      "files": [
+        "src/app/features/remote-hosts/**/*.scss",
+        "src/app/features/team-member-team/departments-view/departments-view.scss",
+        "src/app/features/team-member-team/department-series/department-series.scss"
+      ],
       "rules": {
         "declaration-property-value-allowed-list": {
           "font-size": ["/^var\\(--studio-font-size-(sm|md|lg|xl|2xl)\\)$/"]
@@ -512,8 +522,8 @@
       }
     },
     {
-      "comment": "Task move refusal and Studio releases use semantic theme and spacing tokens.",
-      "files": ["src/app/_move-refusal.scss", "src/app/features/studio-releases/studio-releases.component.scss"],
+      "comment": "Task move refusal, Studio releases and the team member profile use semantic theme and spacing tokens.",
+      "files": ["src/app/_move-refusal.scss", "src/app/features/studio-releases/studio-releases.component.scss", "src/app/features/team-member-team/team-member-profile/team-member-profile.scss"],
       "rules": {
         "color-no-hex": true,
         "scale-unlimited/declaration-strict-value": [

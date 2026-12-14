@@ -213,7 +213,7 @@ public static class AiOperatorDecisionPolicy
     private static AiOperatorDecision DispatchLease(AiOperatorDecisionPayload payload, DispatchLeaseOccurrence occurrence)
     {
         var decision = DispatchLeasePolicy.Decide(occurrence.State, occurrence.Facts);
-        var held = decision.State == occurrence.State && decision.Persona == occurrence.Facts.CurrentPersona
+        var held = decision.State == occurrence.State && decision.TeamMember == occurrence.Facts.CurrentTeamMember
             && occurrence.LeaseExpiresAt > occurrence.Facts.Now.AddHours(1);
         return new(payload.Decider, payload.SubjectKey, held ? AiOperatorDisposition.Hold : AiOperatorDisposition.Act,
             AutonomyClass.A1, "dispatch-lease", decision.Reason, decision.Reason, DispatchLease: decision);

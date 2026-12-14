@@ -24,9 +24,9 @@
         "SystemReview",
         "Runtime",
         "External",
-        "Persona"
+        "TeamMember"
       ],
-      "description": "Coarse role on the bus. Persona identifies a named character acting in a role; multiple personas may share one role. Other kinds describe users, orchestrators, supervisors, agents, runtime and integrations."
+      "description": "Coarse role on the bus. Team member identifies a named character acting in a role; multiple team members may share one role. Other kinds describe users, orchestrators, supervisors, agents, runtime and integrations."
     },
     "displayName": {
       "type": "string",

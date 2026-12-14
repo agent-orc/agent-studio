@@ -1,7 +1,13 @@
+extern alias TaskServerAssembly;
+
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.Host;
+using AgentStudio.Management;
+using AgentStudio.TaskServer.Contracts;
+using EncryptedAttemptRootSecretStore = TaskServerAssembly::AgentStudio.TaskServer.AttemptCredentials.EncryptedAttemptRootSecretStore;
+using System.Security.Cryptography;
 using AgentStudio.Secrets;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts.GitHubApp;
@@ -28,6 +34,9 @@ public sealed class CredentialInventoryEndpointTests
         var value = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(48));
         try
         {
+            var backupKeyPath = Path.Combine(root, "keys", "backup.key");
+            BackupKey.Create(backupKeyPath);
+            var attemptFingerprint = EncryptedAttemptRootSecretStore.Fingerprint(RandomNumberGenerator.GetBytes(32));
             using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
             {
                 builder.UseEnvironment("Test");
@@ -35,6 +44,7 @@ public sealed class CredentialInventoryEndpointTests
                 {
                     ["TaskRepository"] = Path.Combine(root, "workspace"),
                     ["Security:Profile"] = "local",
+                    ["Backup:KeyFile"] = backupKeyPath,
                     ["Secrets:KeyFile"] = Path.Combine(root, "keys", "secrets.kek"),
                     ["Secrets:KeyEnvironmentVariable"] = "WI_TEST_UNSET_" + Guid.NewGuid().ToString("N"),
                     ["TaskServer:BaseUrl"] = proxied ? "https://task-server.example.invalid" : null,
@@ -46,7 +56,7 @@ public sealed class CredentialInventoryEndpointTests
                     services.RemoveAll<TimeProvider>();
                     services.AddSingleton<TimeProvider>(clock);
                     if (proxied) services.AddHttpClient(TaskServerPlaneProxy.ClientName)
-                        .ConfigurePrimaryHttpMessageHandler(() => new MetadataHandler());
+                        .ConfigurePrimaryHttpMessageHandler(() => new MetadataHandler(attemptFingerprint));
                 });
             });
             using var client = factory.CreateClient();
@@ -98,6 +108,43 @@ public sealed class CredentialInventoryEndpointTests
             Assert.Contains(items, item => item.GetProperty("kind").GetString() == "service_account_token");
             Assert.Contains(items, item => item.GetProperty("label").GetString() == "DEPLOY_ACCESS");
             Assert.All(items, item => Assert.True(item.TryGetProperty("lifetimeClass", out _)));
+            var keys = items.Where(item => item.GetProperty("kind").GetString() == "installation_root_key")
+                .ToDictionary(item => item.GetProperty("rootKey").GetProperty("id").GetString()!, StringComparer.Ordinal);
+            Assert.Equal(3, keys.Count);
+            Assert.Equal("unconfirmed", keys[RootKeyStatusDto.Secrets].GetProperty("state").GetString());
+            Assert.Equal("unconfirmed", keys[RootKeyStatusDto.Backup].GetProperty("state").GetString());
+            Assert.Equal(proxied ? "unconfirmed" : "missing", keys[RootKeyStatusDto.Attempts].GetProperty("state").GetString());
+            foreach (var (id, fingerprint) in new[] { (RootKeyStatusDto.Backup, BackupKey.Load(backupKeyPath).Id),
+                         (RootKeyStatusDto.Attempts, proxied ? attemptFingerprint : null) })
+            {
+                var route = "/api/v1/management/credential-inventory/root-keys/" + id + "/escrow";
+                using var bad = await client.PutAsJsonAsync(route, new { fingerprint = "invalid-fingerprint" });
+                Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+                using var mismatch = await client.PutAsJsonAsync(route, new
+                {
+                    fingerprint = BackupKey.Fingerprint(RandomNumberGenerator.GetBytes(32)),
+                });
+                Assert.Equal(HttpStatusCode.BadRequest, mismatch.StatusCode);
+                if (fingerprint is not null)
+                {
+                    using var confirmed = await client.PutAsJsonAsync(route, new { fingerprint });
+                    Assert.Equal(HttpStatusCode.NoContent, confirmed.StatusCode);
+                }
+            }
+            var inventoryRoute = "/api/v1/management/credential-inventory";
+            var refreshed = await client.GetFromJsonAsync<CredentialInventoryDto>(inventoryRoute);
+            Assert.Equal(clock.GetUtcNow(), refreshed!.Items.Single(item => item.RootKey?.Id == RootKeyStatusDto.Backup)
+                .RootKey!.EscrowConfirmedAt);
+            if (proxied)
+                Assert.Equal(clock.GetUtcNow(), refreshed.Items.Single(item => item.RootKey?.Id == RootKeyStatusDto.Attempts)
+                    .RootKey!.EscrowConfirmedAt);
+            var replacementBackupKey = Path.Combine(root, "keys", "replacement.key");
+            BackupKey.Create(replacementBackupKey);
+            File.Move(replacementBackupKey, backupKeyPath, overwrite: true);
+            refreshed = await client.GetFromJsonAsync<CredentialInventoryDto>(inventoryRoute);
+            var replacementEntry = refreshed!.Items.Single(item => item.RootKey?.Id == RootKeyStatusDto.Backup);
+            Assert.Equal("unconfirmed", replacementEntry.State);
+            Assert.Null(replacementEntry.RootKey!.EscrowConfirmedAt);
             var operations = document.RootElement.GetProperty("gitHubOperations");
             var recorded = Assert.Single(operations.GetProperty("receipts").EnumerateArray());
             Assert.Equal("active", recorded.GetProperty("state").GetString());
@@ -116,7 +163,7 @@ public sealed class CredentialInventoryEndpointTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
-    private sealed class MetadataHandler : HttpMessageHandler
+    private sealed class MetadataHandler(string attemptFingerprint) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -132,6 +179,7 @@ public sealed class CredentialInventoryEndpointTests
                             succeededAt = new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc), commitsToPublish = 2 } },
                         appCoverage = Array.Empty<object>() },
                     generatedAt = new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc),
+                    attemptWrappingKey = new RootKeyStatusDto(RootKeyStatusDto.Attempts, "File: /keys/attempt.key", attemptFingerprint),
                     items = new[] { new { id = "remote-registry", category = "repository", hostId = "host-a", kind = "github_deploy_key",
                         label = "Repository fallback", scopes = Array.Empty<string>(), state = "ok", detail = "Metadata only", affectedCards = Array.Empty<string>() } },
                 };

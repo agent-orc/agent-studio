@@ -12,13 +12,43 @@ Reading `/api/model-selection/policy` requires `workspace.read`. Reading the quo
 |---|---|---|
 | `GET /api/model-selection/events` | Optional `provider`, `project`, `consumer`, `rule`, `from`, `to`, `taskKey`, `eventId`, `since`, `until`, `cursor` | `{ "events": [ModelSelectionEvent], "nextCursor": string \| null }` |
 | `GET /api/model-selection/active` | None | `ModelSelectionEvent[]` for open fallbacks and unexpired health marks |
-| `GET /api/model-selection/effective` | Optional `project`, `pipelineType` | `{ "project": string \| null, "pipelineType": string \| null, "routes": [EffectiveModelSelection] }` |
+| `GET /api/model-selection` or `GET /api/model-selection/effective` | Optional `project`, `pipelineType` | `{ "project": string \| null, "pipelineType": string \| null, "routes": [EffectiveModelSelection], "teamMemberCategories": [string] }` |
 | `GET /api/model-selection/policy` | None | Full `ModelSelectionPolicy`, including `shortStepReservePoints` and migration counts. The first read initializes policy and migrates legacy settings. |
 | `GET /api/model-selection/drill` | Optional `project`, `pipelineType` | `RoutingDrillReport` described below. Uses fake quota snapshots without dispatching a CLI or writing selection receipts. |
 
 The events route sorts by `at` descending, then `id` descending. Pages contain up to 100 events. Pass `nextCursor` as the next request's `cursor`; an unknown cursor returns an empty page. Filters use case-insensitive exact matches: `provider` matches either `from.cliType` or `to.cliType`, while `from` and `to` match their respective model IDs. `taskKey` and `eventId` match the card key and event ID. `since` and `until` are inclusive ISO timestamp bounds on `at`. The other filters match the event fields of the same name. The cursor is an event ID, not a timestamp.
 
 Each effective route has `consumer`, nullable `stepId`, `configured` (`cliType`, nullable `model`, nullable `thinkingLevel`), nullable `effective` with the same shape, `rule`, and nullable `reason`. `effective: null` means admission would wait. An unknown `pipelineType` returns HTTP 400 with `{ "error": "Unknown pipelineType." }`. This is a read-only projection and does not create a ledger event.
+
+### Team member category routing
+
+`teamMemberCategories` lists the exact tier names published by the installed
+Token Economy package. The `teamMember` route previews the central default at
+medium thinking against fresh host acceptances and provider quota. Its
+`configured` model is null and `configured.cliType` is empty because the
+configured value is `teamMemberRouting.category`. The row uses the rule
+`team-member-category` and includes `teamMemberRouting.releaseDate`,
+`teamMemberRouting.pricePerMillion` and `teamMemberRouting.reason`. Its
+`effective` route is null when no eligible model has quota. The date and
+price are then null too.
+
+`PUT /api/model-selection/policy/consumers/team-member` takes
+`{ "category": "<published tier>" }` under the existing
+`workspace.settings.write` permission. Unknown category names and explicit
+primary or fallback routes return HTTP 400. Existing policies with a fixed
+team member route migrate to the Balanced default on first read. The category
+applies to activations that inherit the central default. The
+[team member attributes contract](../domains/tasks.md#team-member-catalogue-and-workspace-activation-pt-1)
+covers descriptor categories and activation overrides.
+
+The selector checks the configured thinking level, host acceptance and
+current quota, then ranks by Token Economy release date (newest first) and
+list price (lowest first on the same release date). The price score adds the
+USD rates for one million input and one million output tokens. Token Economy
+publishes those rates per model. The selector checks thinking-level support
+and uses the model's rates at that level. Unpriced models and test-only
+entries are excluded. The active provider preference breaks an exact date
+and price tie, then the model ID gives a stable order.
 
 ## Execution-host model catalogue
 
@@ -63,7 +93,7 @@ Steady is the default for existing policies. Use by moves the end of the allowan
 
 ## Confirmed quota changes
 
-The quota change routes require installation authority. In the networked profile, a human Owner with workspace settings access previews and acknowledges the exact request. In the local profile, the trusted direct loopback operator may do both and sends a registered `X-Client-Id` for writes. Persona principals, operator-agent sessions and callers restricted to a project have no settings authority.
+The quota change routes require installation authority. In the networked profile, a human Owner with workspace settings access previews and acknowledges the exact request. In the local profile, the trusted direct loopback operator may do both and sends a registered `X-Client-Id` for writes. Team member principals, operator-agent sessions and callers restricted to a project have no settings authority.
 
 | Route | Request and result |
 |---|---|

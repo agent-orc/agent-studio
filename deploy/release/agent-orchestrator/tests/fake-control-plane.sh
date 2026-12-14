@@ -101,6 +101,25 @@ compose)
     esac ;;
 docker)
     if [ "$1" = "inspect" ]; then echo "sha256:id-$(running)"; exit 0; fi
+    case "${1:-} ${2:-}" in
+        "image ls")
+            [ -f "$SIM/image-inventory" ] && cat "$SIM/image-inventory"
+            exit 0 ;;
+        "container ls")
+            [ ! -f "$SIM/container-inventory-error" ] || exit 1
+            [ -f "$SIM/container-images" ] && echo stopped-container
+            exit 0 ;;
+        "container inspect")
+            cat "$SIM/container-images"
+            exit 0 ;;
+        "image rm")
+            [ "$#" -eq 4 ] && [ "$3" = --no-prune ] || exit 2
+            # Only a persisted success may reach removal.
+            [ "$(jq -r .progress.outcome "$SIM/config/installation-manifest.json")" = succeeded ] || exit 2
+            printf '%s\n' "$4" >>"$SIM/removal-attempts"
+            case "$4" in *:sha-bad0000) echo "simulated removal failure" >&2; exit 1 ;; esac
+            exit 0 ;;
+    esac
     # image inspect [--format F] <ref>
     shift
     ref=

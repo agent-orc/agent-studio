@@ -109,7 +109,8 @@ public sealed class RunnerModelAcceptanceProbeTests
             calls++;
             return Task.FromResult(refused
                 ? new ProcessResult(1, "", """{"type":"error","status":403,"error":{"type":"permission_error","message":"The model claude-sonnet-5-5 is not available for your account."}}""")
-                : new ProcessResult(0, "OK", ""));
+                // A Claude 5.5 route is proven only when the reply names the model that ran.
+                : ClaudeReply(model));
         }, _ => "host-login", clock.GetUtcNow);
 
         await probe.RefreshAsync([("claude", model)], default);
@@ -279,7 +280,8 @@ public sealed class RunnerModelAcceptanceProbeTests
     [Theory]
     [InlineData(CodexCliRelease.Gpt62Sol)]
     [InlineData(CodexCliRelease.Gpt62Astra)]
-    public async Task Gpt62_route_gets_its_own_host_acceptance_evidence(string model)
+    [InlineData(CodexCliRelease.Gpt63Astra)]
+    public async Task Version_gated_codex_route_gets_its_own_host_acceptance_evidence(string model)
     {
         var probe = new RunnerModelAcceptanceProbe();
         probe.Configure((provider, probed, _) =>

@@ -75,6 +75,79 @@ public sealed class RepositoryCredentialSyncTests : IDisposable
     }
 
     [Theory]
+    [InlineData("coding", RepositoryAccess.Write)]
+    [InlineData("integration", RepositoryAccess.Write)]
+    [InlineData("review", RepositoryAccess.Read)]
+    public async Task Enrolled_role_renews_twice_without_a_local_broker_key(string role, string access)
+    {
+        var identity = NewToken();
+        var options = Options(role, Path.Combine(_root, "legacy-key-that-must-not-be-opened"));
+        var server = new StubServer();
+        using var client = new TaskServerClient(new HttpClient(server) { BaseAddress = new Uri(options.ServerUrl) },
+            options.RunnerId, authToken: identity);
+        var sync = new RepositoryCredentialSync(options, client, _ => { }, _clock);
+        var store = RepositoryCredentialPaths.GitStore(StateDir, role);
+        string? previous = null;
+        for (var round = 0; round < 3; round++)
+        {
+            var token = NewToken();
+            server.Respond([Credential("https://github.com/Owner/Site.git", token, access)]);
+
+            var delay = await sync.SyncOnceAsync(default);
+
+            Assert.Equal("Bearer " + identity, server.LastAuthorization);
+            Assert.Contains(token, File.ReadAllText(store), StringComparison.Ordinal);
+            Assert.NotEqual(previous, sync.Generation);
+            previous = sync.Generation;
+            _clock.Advance(delay);
+        }
+    }
+
+    [Theory]
+    [InlineData("git@github.com:Owner/Write.git", "https://github.com/owner/write.git")]
+    [InlineData("ssh://git@github.com/OWNER/Read", "https://github.com/owner/read.git")]
+    [InlineData("https://user@github.com/Owner/Read.git", "https://github.com/owner/read.git")]
+    [InlineData("/srv/test/origin", "/srv/test/origin")]
+    public void Enrolled_endpoints_use_canonical_https_independently(string endpoint, string expected)
+        => Assert.Equal(expected, RepositoryCredentialRouting.RepositoryUrl(endpoint, enrolled: true));
+
+    [Fact]
+    public async Task Scoped_git_uses_its_store_and_refuses_ambient_helpers_for_an_unbound_repository()
+    {
+        var token = NewToken();
+        var (sync, server) = Build("coding");
+        server.Respond([Credential("https://github.com/owner/site.git", token)]);
+        await sync.SyncOnceAsync(default);
+        var ambient = Path.Combine(_root, "legacy-config");
+        File.WriteAllText(ambient, "[credential]\n\thelper = !false\n");
+        var environment = new Dictionary<string, string?>
+        {
+            ["GIT_CONFIG_GLOBAL"] = ambient,
+            ["GIT_CONFIG_NOSYSTEM"] = "1",
+            ["GIT_CONFIG_COUNT"] = "1",
+            ["GIT_CONFIG_KEY_0"] = "include.path",
+            ["GIT_CONFIG_VALUE_0"] = ambient,
+        };
+        RepositoryCredentialRouting.ApplyScoped(environment, RepositoryCredentialPaths.GitConfig(StateDir, "coding"));
+
+        var bound = await Fill("owner/site.git", environment);
+        var other = await Fill("owner/other.git", environment);
+
+        Assert.True(bound.Success);
+        Assert.Contains("password=" + token, bound.StdOut, StringComparison.Ordinal);
+        Assert.False(other.Success);
+        Assert.DoesNotContain(token, other.StdOut, StringComparison.Ordinal);
+        Assert.DoesNotContain(ambient, environment.Values);
+    }
+
+    [Theory]
+    [InlineData(null, "coding")]
+    [InlineData("relative", "coding")]
+    [InlineData("/absolute/state", "review")]
+    public void Scheduled_git_refuses_missing_state_or_the_wrong_role(string? state, string role)
+        => Assert.Throws<ArgumentException>(() => RepositoryCredentialRouting.ConfigureScheduled(state, role));
+
+    [Theory]
     [InlineData("coding", HttpStatusCode.Unauthorized, RepositoryCredentialErrors.HostKeyRequired, "Check RUNNER_REPOSITORY_KEY_FILE", null)]
     [InlineData("coding", HttpStatusCode.Forbidden, RepositoryCredentialErrors.NoAccess, "has no repository access", "read and push")]
     [InlineData("coding", HttpStatusCode.Forbidden, RepositoryCredentialErrors.WriteDenied, "has read-only repository access", "read and push")]
@@ -571,16 +644,16 @@ public sealed class RepositoryCredentialSyncTests : IDisposable
     }
 
     [Fact]
-    public async Task The_shared_files_of_an_older_release_are_removed()
+    public async Task The_shared_files_of_an_older_release_are_left_for_rollback()
     {
-        var legacy = RepositoryCredentialPaths.Legacy(StateDir);
-        foreach (var path in legacy) RepositoryGitCredentialFiles.WriteProtected(path, "stale");
+        var legacy = Path.Combine(StateDir, "github-app", "git-credentials");
+        RepositoryGitCredentialFiles.WriteProtected(legacy, "stale");
         var (sync, server) = Build("coding");
         server.Respond([Credential("https://github.com/owner/site.git", NewToken())]);
 
         await sync.SyncOnceAsync(default);
 
-        Assert.All(legacy, path => Assert.False(File.Exists(path)));
+        Assert.Equal("stale", File.ReadAllText(legacy));
         Assert.True(File.Exists(GitStore));
     }
 

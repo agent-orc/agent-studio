@@ -3,6 +3,13 @@
   "baseline": "AGT-4078: measured hotspots explicitly tracked; measured-backlog rows are chosen follow-up strategies, not converted files.",
   "handled": [
     {
+      "path": ".agents/skills/operator/SKILL.md",
+      "status": "measured-backlog",
+      "strategy": "Split feature runbooks into linked files for role changes, batch recovery, deployment, and routing. Keep authentication, shared guardrails, and the watch loop in SKILL.md, with links to the runbooks from their existing headings.",
+      "lines": 598,
+      "bytes": 37002
+    },
+    {
       "path": "runner/TaskServerClient.cs",
       "status": "measured-backlog",
       "strategy": "Keep model invocation delivery in TaskServerClient.ModelInvocations.cs. Extract coding claim translation and other feature routes into partials while sharing transport and preserving claim defaults.",
@@ -52,11 +59,18 @@
       "bytes": 37353
     },
     {
-      "path": "backend.Tests/PersonaEndpointsTests.cs",
+      "path": "backend.Tests/TeamMemberEndpointsTests.cs",
       "status": "split-by-feature",
-      "strategy": "Keep Steering activation and grant admission tests in PersonaEndpointsTests.Steering.cs. Put future persona-specific scenarios in feature partials and share the existing workspace, Owner session and host fixtures.",
+      "strategy": "Keep Steering activation and grant admission tests in TeamMemberEndpointsTests.Steering.cs. Put future team-member-specific scenarios in feature partials and share the existing workspace, Owner session and host fixtures.",
       "lines": 1831,
       "bytes": 119854
+    },
+    {
+      "path": "backend.Tests/TeamMemberOccurrenceTests.cs",
+      "status": "split-by-feature",
+      "strategy": "Keep report coverage, publication replay, and allowance stubs in TeamMemberOccurrenceTests.Reports.cs. Put future report scenarios in that partial and share the occurrence fixture.",
+      "lines": 365,
+      "bytes": 21096
     },
     {
       "path": "backend/Features/Dispatch/DispatchRegistration.cs",
@@ -87,42 +101,42 @@
       "bytes": 27561
     },
     {
-      "path": "backend/Features/Pipeline/MergeIntoDevelopRunner.cs",
+      "path": "backend/Features/Integration/MergeIntoDevelopRunner.cs",
       "status": "measured-backlog",
       "strategy": "Move integration verification, develop-to-main promotion, and push and supersession recovery into partial files. Keep RunSerializedAsync as the coordinator.",
       "lines": 3094,
       "bytes": 164309
     },
     {
-      "path": "backend/Features/Pipeline/PostMerge/PostMergeIncidentService.Triage.cs",
+      "path": "backend/Features/Integration/PostMerge/PostMergeIncidentService.Triage.cs",
       "status": "measured-backlog",
       "strategy": "Extract partial files for guardian observations and owner requests, per-test triage facts and repair actions, and quarantine preparation and covering-run evidence.",
       "lines": 498,
       "bytes": 34422
     },
     {
-      "path": "backend/Features/Pipeline/PostMerge/PostMergeRunEndpoints.cs",
+      "path": "backend/Features/Integration/PostMerge/PostMergeRunEndpoints.cs",
       "status": "measured-backlog",
       "strategy": "Extract ordered endpoint mappings for develop-state and project reads, placement and window observation and control, and run receipts with their evidence validators. Preserve route mapping and authorization.",
       "lines": 244,
       "bytes": 16766
     },
     {
-      "path": "backend/Features/Pipeline/PostMerge/PostMergeRunStore.cs",
+      "path": "backend/Features/Integration/PostMerge/PostMergeRunStore.cs",
       "status": "measured-backlog",
       "strategy": "Separate window and incident updates, run receipt and command coverage validation, and custody renewal into partial files. Share the locked state reader, atomic writer and acceptance evidence cache.",
       "lines": 379,
       "bytes": 20109
     },
     {
-      "path": "backend/Features/Projects/ProjectSettingsEndpoints.cs",
+      "path": "backend/Features/Projects/Settings/ProjectSettingsEndpoints.cs",
       "status": "measured-backlog",
       "strategy": "Extract endpoint mapping partials per settings feature; preserve mapping order.",
       "lines": 2141,
       "bytes": 125741
     },
     {
-      "path": "backend/Features/Runner/AttemptAuthorityService.cs",
+      "path": "backend/Features/Review/AttemptAuthorityService.cs",
       "status": "measured-backlog",
       "strategy": "Extract review planning alongside ReviewPlanReader. Split review claim and lease operations, review report settlement, run attempt lifecycle, and journal checkpoint and migration code into responsibility-specific partials. Preserve the shared authority lock, persistence ordering, receipt replay, and public API.",
       "lines": 5095,
@@ -136,21 +150,21 @@
       "bytes": 42747
     },
     {
-      "path": "backend/Features/Runner/RemoteReviewPlanBuilder.cs",
+      "path": "backend/Features/Review/RemoteReviewPlanBuilder.cs",
       "status": "measured-backlog",
       "strategy": "Extract partial files for verification command selection and deferral, equivalent-delivery and scoped review diffs, and aspect inputs and deep-review admission. Keep Build as the plan entry point.",
       "lines": 1399,
       "bytes": 76114
     },
     {
-      "path": "backend/Features/Runner/ReviewDecisionOrchestrator.cs",
+      "path": "backend/Features/Review/ReviewDecisionOrchestrator.cs",
       "status": "measured-backlog",
       "strategy": "Extract partial files for review candidate admission, post-processing execution, and verdict settlement and recovery. Preserve the hosted loop, decision adapter calls, and gate ownership in the coordinator.",
       "lines": 9453,
       "bytes": 475617
     },
     {
-      "path": "backend/Features/Runner/V1ReviewPlaneEndpoints.cs",
+      "path": "backend/Features/Review/V1ReviewPlaneEndpoints.cs",
       "status": "measured-backlog",
       "strategy": "Move V1ReviewExecutorRegistry into its own file. Split endpoint mapping by runner registration and quota, review claims and leases, and report intake, cleanup and handoff. Preserve the v1 routes.",
       "lines": 5462,
@@ -171,7 +185,7 @@
       "bytes": 38464
     },
     {
-      "path": "backend/Features/Tasks/LeaseEndpoints.cs",
+      "path": "backend/Features/RunnerProtocol/LeaseEndpoints.cs",
       "status": "measured-backlog",
       "strategy": "Extract ordered route mappings by claim and admission, lease lifecycle, and completion and recovery. Keep runner authorization and run-spec construction shared.",
       "lines": 4031,
@@ -190,6 +204,13 @@
       "strategy": "Extract mutation groups into feature-owned partials for routing, delivery attribution and token receipts; preserve the existing lock ownership and write ordering.",
       "lines": 3458,
       "bytes": 170051
+    },
+    {
+      "path": "backend/Host/EndpointMapping.cs",
+      "status": "measured-backlog",
+      "strategy": "Extract ordered registration blocks into feature-owned extensions for task routes, project content routes, and operator routes. Keep MapAllEndpoints as the composition root and preserve task group filters, route order, and the local and proxied v1 ownership checks.",
+      "lines": 243,
+      "bytes": 10690
     },
     {
       "path": "backend/Host/Program.cs",
@@ -246,6 +267,13 @@
       "strategy": "Split the inventory by hosted-service class and have MonolithDecisionBoundaryTests validate the union of the class tables against service registrations.",
       "lines": 235,
       "bytes": 28642
+    },
+    {
+      "path": "docs/operations/production-configuration.md",
+      "status": "generated",
+      "strategy": "Regenerate the inventory from source defaults and deployment configuration with node tools/configuration-inventory/generate.mjs --write after merging source changes. Frontend lint checks the generated output with --check.",
+      "lines": 984,
+      "bytes": 216979
     },
     {
       "path": "docs/dispatcher-personas/index.html",
@@ -400,6 +428,62 @@
       "strategy": "Released sections are already generated from the release record (AGT-4788, scripts/release/changelog-section.sh). Move the hand-written [Unreleased] entries into the Studio's release notes so that section is generated the same way. Until then each card adds its own bullet at the top of its subsection and never rewrites another card's bullet, so integration conflicts stay add/add.",
       "lines": 663,
       "bytes": 58166
+    },
+    {
+      "path": "backend/Features/Tasks/BriefCheck/BriefCheckService.cs",
+      "status": "measured-backlog",
+      "strategy": "Move decider and decision record assembly (guide, Card steward, sources, model and run versions) into a BriefCheckService.Decisions.cs partial, and the hold, recheck and evaluation flows into their own partials. Keep the public check entry points and the shared clock and store fields in BriefCheckService.cs.",
+      "lines": 577,
+      "bytes": 30946
+    },
+    {
+      "path": "backend/Features/Runner/ProjectRunner.cs",
+      "status": "measured-backlog",
+      "strategy": "Feature additions go into ProjectRunner partial files beside it, as AGT-4975 did with ProjectRunner.Versions.cs; ProjectRunner.cs only takes the constructor wiring and the one call at the lifecycle step. Extract the CLI spawn, worktree commit and withheld-candidate concerns into partials next, preserving the spawn order and the shared run state.",
+      "lines": 11183,
+      "bytes": 588837
+    },
+    {
+      "path": "docs/system/contracts/decision-records.md",
+      "status": "measured-backlog",
+      "strategy": "Split by feature into contract pages beside it, linked from the field list and from docs/start/README.md, as AGT-4975 did with decision-record-versions.md. Next candidates are team changes, cost and Owner overrides. Keep IDs, the read API and the writer references here as the single entry point.",
+      "lines": 275,
+      "bytes": 18362
+    },
+    {
+      "path": "backend/Features/TeamMembers/TeamMembersRegistration.cs",
+      "status": "measured-backlog",
+      "strategy": "Feature additions go into TeamMembersRegistration partial files beside it, as AGT-4982 did with TeamMembersRegistration.Decisions.cs; TeamMembersRegistration.cs only takes the one call at its place in the order. Move the hiring, notes, steering and department groups into their own partials next, preserving registration order, the public-demo profile checks and the hosted-service order numbers.",
+      "lines": 116,
+      "bytes": 7541
+    },
+    {
+      "path": "backend/Features/DecisionRecords/StudioDecisionStore.cs",
+      "status": "measured-backlog",
+      "strategy": "Feature additions go into StudioDecisionStore partial files beside it (BriefHolds, Changes, Impact, Overrides, TeamChanges, TeamFlows, Versions); StudioDecisionStore.cs keeps the schema, the shared open and append path and the read API. Move the remaining step and place helpers into a partial next, preserving the single transaction per append.",
+      "lines": 298,
+      "bytes": 15449
+    },
+    {
+      "path": "backend/Features/TeamMembers/TeamMemberOccurrence.cs",
+      "status": "measured-backlog",
+      "strategy": "Move run version capture (StartRunVersions, CardGuide) into TeamMemberOccurrence.Versions.cs, fleet claim and completion into TeamMemberOccurrence.Fleet.cs, and report and item publication into TeamMemberOccurrence.Publication.cs, next to the existing History partial.",
+      "lines": 1451,
+      "bytes": 94134
+    },
+    {
+      "path": "docs/system/contracts/brief-check.md",
+      "status": "measured-backlog",
+      "strategy": "Move the Card steward section and its AGT hold review in Shadow into docs/system/contracts/card-steward.md, linked from the Card steward heading; keep trigger, record, hold, verdict and failure rules here.",
+      "lines": 320,
+      "bytes": 16950
+    },
+    {
+      "path": "docs/system/contracts/runtime-assets.md",
+      "status": "measured-backlog",
+      "strategy": "Move the Prompt rule blocks section into docs/system/contracts/prompt-rules.md, linked from the pipeline's mandatory prompt rules; keep runtime asset publication, catalog diagnostics and release rehearsal here.",
+      "lines": 202,
+      "bytes": 15170
     }
   ]
 }

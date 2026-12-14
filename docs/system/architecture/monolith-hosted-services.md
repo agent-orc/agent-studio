@@ -91,6 +91,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | OrchestratorChatLegacyMigrationHostedService | !PD | infra | Authority host |
 | ProjectChatStartupService | always | infra | Authority host. Migrates legacy project chat and refreshes indexes; shutdown cancels the scan and awaits the active file or SQLite operation. |
 | DecisionReminderSweepHostedService | always | report | Authority host |
+| StudioVersionFacts | always | infra | Authority host. Keeps the current team and owner preference file versions with their content when the published Studio data snapshot changes, checked every five minutes, so decision version comparisons read stored facts (AGT-4975). Makes no transition decision. |
 | DeliveryChainReconciler | always | decide, operator | AI Operator decider `delivery-chain` (`DeliveryChainPolicy`). Effect: `DeliveryChainReconciler` moves the card; a red merge gate is still routed by `GateFailureRouter` before it may park (gate triage, a host rule in the baseline). |
 | BatchMoveJobCoordinator | !PD | apply-recover | Authority (applies an operator command) |
 | TaskIndexCacheDiagnosticsService | always | infra | Authority host |
@@ -110,6 +111,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | AcceptedResearchPublicationRecovery | !PD, outside test hosts | infra | Authority host. Reconciles indexed, committed Magazine publications and updates card receipts. Makes no transition decision. |
 | AuditSinkForwarder | always | infra | Authority host. Copies control plane audit entries to the configured off-host sink, records the forwarded position, and alerts when the sink stops accepting entries (security model SM-1). Idle without a sink. Makes no transition decision. |
 | ControlPlaneAuditVerifier | always | report | Authority host. Recomputes the control plane audit chain, compares it with the sink, and raises an acute alert on a change, gap, or mismatch (security model SM-1). Makes no transition decision. |
+| WorkloadKeyRotation | issuer configured, !PD | infra | Authority host. Stages the next JWT-SVID signing key and retires expired verification keys. Makes no orchestration transition decision. |
 | OperatorKillSwitchService | always | infra | Authority host. Holds the control plane lock the out-of-band kill switch checks, applies its latch, retries the Operations Server revocation of operator principals, sends pending Owner notices, and runs the scheduled kill switch drill (security model SM-2). Makes no transition decision. |
 | BreakGlassWindowService | always | apply-recover | Authority host. Closes expired break-glass windows, retries opening alerts, and creates one Human review card per closed window after control-plane recovery (security model SM-7). Makes no transition decision. |
 | OperatorApprovalNotifier | always | report | Authority host. Sends the operator-feed notice and the optional push link for a new Owner approval request (security model SM-5). Carries no decision route; makes no transition decision. |
@@ -137,6 +139,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | PipelineHealthService | always | report | Authority host |
 | PostMergeCoverageRefresher | !PD | report | Authority host. Once a minute reads the develop tip and the post-merge receipts and publishes whether a fast or balanced project lacks post-merge runs (AGT-3965); no lane move and no fallback. |
 | ApiStallDetector | always | report | Every API host. Logs an `api-stall` warning when its own timer tick runs late (GC pause or starved thread pool); no lane transition (AGT-3369). |
+| ApiLatencyMonitor | always | report | Evaluates Studio API request latency once a minute and appends an installation-wide warning on a sustained board-read or card-move crossing. No lane transition (AGT-4954). |
 | ApiMemoryMonitor | always | report | Every API host. Reads the process memory against its limit every 15 s; at 70 % and 85 % logs an `api-memory-pressure` warning with the largest owners and appends one installation-wide `api_memory_pressure` operator-feed event; when the five-minute average allocation rate or gen2 frequency passes its limit (`ApiMemory:*`, 500 MiB/s, one gen2 per 30 s) logs `api-memory-churn` and appends one `api_memory_churn` event; no lane transition (AGT-4744, AGT-4797). |
 | ApiHostDiskService | always | report | API host. Measures instance data and gate evidence mounts, reports disk pressure, and supplies claim admission; makes no lane transition decision. |
 | PublishEnvironmentReconciliationService | always | infra | Authority host. Polls website deployment state and releases stopped hosting reservations; no lane transition. |
@@ -166,6 +169,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | DispatchForecastService | always | infra | Authority host; model-free forecasts, dated co-change indexes and delivery accuracy, registered by AddDispatch |
 | DispatchLeaseScheduler | always | decide, operator | AI Operator decider `dispatch-lease` (`DispatchLeasePolicy`); collects project wave, shadow and same-card guard facts, applies fenced lease receipts and publishes recoverable T1 guard notices, registered by AddDispatch |
 | GitStateIndexService | !PD | infra | Authority host |
+| GitMaintenanceService | !PD | infra | Authority host. Checks object counts and runs threshold-based garbage collection for local repositories. |
 | GitBranchRetentionHostedService | !PD | infra | Authority host |
 | CompletedPushWorker | !PD | infra | Authority host |
 | CompletedPushBackstopHostedService | !PD | apply-recover | Authority |
@@ -177,7 +181,11 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | AcceptanceRailHostedService | !PD | decide, operator | AI Operator decider `acceptance-rail` (`AcceptanceRailDecisionPolicy`). Effect: `AcceptanceRailHostedService` accepts, requeues, replays, escalates or records a held bounce (A0). |
 | AcceptanceCandidateObserver | !PD | report | Projects acceptance candidates and claim cutoffs through the scoped operator decision feed. |
 | FleetOperatorSubscriber | !PD | report | Reconciles scoped decision evidence and writes shadow cases for an activated fleet operator. |
-| SteeringCaseSubscriber | !PD | apply-recover | GP-D8 B. Every five minutes, maps Fleet operator cases and Reliability engineer reports to gate-stage and verification receipts for an Owner-activated Steering persona. It creates or continues one card per condition through the ordinary task APIs, as `SteeringCardPolicy` decides through `MonolithTransitionAdapter`, and reconciles interrupted effects by condition key and operation ID. GP-D9 B (AGT-4717): the same pass pins experiment receipts for integrated cards, measures adjacent seven-day windows as `SteeringOutcomePolicy` decides and requests one revert card as `SteeringRevertPolicy` decides. It makes no per-run decision. |
+| SteeringCaseSubscriber | !PD | apply-recover | GP-D8 B. Every five minutes, maps Fleet operator cases and Reliability engineer reports to gate-stage and verification receipts for an Owner-activated Steering team member. It creates or continues one card per condition through the ordinary task APIs, as `SteeringCardPolicy` decides through `MonolithTransitionAdapter`, and reconciles interrupted effects by condition key and operation ID. GP-D9 B (AGT-4717): the same pass pins experiment receipts for integrated cards, measures adjacent seven-day windows as `SteeringOutcomePolicy` decides and requests one revert card as `SteeringRevertPolicy` decides. It makes no per-run decision. |
+| PeoplePartnerWorker | !PD | report | Scans workspace and project teams for coverage gaps on the People partner rhythm and marks interrupted trial reservations on startup. |
+| OrganisationWorker | !PD | report | Hourly; writes the monthly Organisation department assessment of each team that includes one into the team archive and as its department report (AGT-4965). Model-free. |
+| TeamMemberNotesWorker | !PD | apply-recover | Consolidates project team member notes and flushes the daily Git batch through the managed repository writer. |
+| StudioProjectDataWorker | !PD | apply-recover | Copies each project's legacy goals and rules into the Studio data repository with an immutable receipt and removes the copied files through the managed repository writer (AGT-4983). |
 | GateEnvironmentRetryHostedService | !PD | decide, operator | AI Operator decider `gate-environment-retry` (`GateEnvironmentRetryPolicy`). Effect: `GateEnvironmentRetryService` replays or parks. The operator's Retry integration intent is validated, not decided. |
 | OperatorSweepHostedService | !PD | decide, switched | `OperatorSweep` profile (`OperatorSweepPolicy`). Effect: `MonolithOrchestrationApplier` with `OperatorSweepActions`. |
 | WatcherHostedService | !PD, off by default | report | Authority host (drafts proposals, no lane move) |

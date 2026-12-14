@@ -77,16 +77,11 @@ internal static class RunnerCapabilityProbe
             : Enumerable.Empty<(string, string)>();
         baseline = baseline.Concat(fallbackCandidates).Distinct().ToArray();
         if (claude is not null)
-            baseline = baseline.Concat([
-                (CliSelection.ClaudeCli, "claude-haiku-4-5"),
-                (CliSelection.ClaudeCli, "claude-fable-5-2"),
-            ]).Distinct().ToArray();
-        // Fleet Operator diagnosis can claim either route without a queued coding card.
+            baseline = baseline.Concat([(CliSelection.ClaudeCli, "claude-haiku-4-5"),
+                (CliSelection.ClaudeCli, "claude-fable-5-2")]).Distinct().ToArray();
         if (claude is not null && options.Role == "coding")
-            baseline = baseline.Concat([
-                (CliSelection.ClaudeCli, "claude-sonnet-4-5"),
-                (CliSelection.ClaudeCli, "claude-opus-5"),
-            ]).Distinct().ToArray();
+            baseline = baseline.Concat([(CliSelection.ClaudeCli, "claude-sonnet-4-5"),
+                (CliSelection.ClaudeCli, "claude-opus-5")]).Distinct().ToArray();
         // Include the version-gated models in cached host probes before routing
         // switches to them. Old CLIs cannot serve them, so skip the paid calls.
         var catalogue = codex is null ? null : CodexModels(codex);
@@ -156,6 +151,7 @@ internal static class RunnerCapabilityProbe
                 "executor",
                 typeof(RunnerCapabilityProbe).Assembly.GetName().Version?.ToString(),
                 options.Role),
+            new(TeamMemberLeaseProtocol.RoutedExecutor, "executor"),
             Capability(CapabilityProtocol.GitFetch, "source", ToolVersion("git"), "git",
                 (options.Role == "gate" || options.IsWorkstation) && !OnPath("git")
                     ? "unavailable" : "ready"),
@@ -176,6 +172,8 @@ internal static class RunnerCapabilityProbe
             Capability($"platform:{Platform()}", "platform", RuntimeInformation.OSDescription, RuntimeInformation.ProcessArchitecture.ToString()),
             Capability($"platform:{PlatformClass()}", "platform", RuntimeInformation.OSDescription, RuntimeInformation.ProcessArchitecture.ToString()),
         };
+        if (options.Role == "coding" && !string.IsNullOrEmpty(options.AuthToken) && ProviderFederationHost.IsAvailable())
+            list.Add(new(ModelProviderAuthentication.Capability, "executor"));
         if (options.Role is "coding" or "review")
             list.Add(Capability(CapabilityProtocol.RepositoryCredentialAccess, "source", null, "GitHub App",
                 repositoryAccessRefusal is null ? "ready" : "unavailable", repositoryAccessRefusal));
@@ -404,7 +402,8 @@ internal static class RunnerCapabilityProbe
     public static IReadOnlyList<string> ReviewRepositoryReadCapabilities(RunnerOptions options)
     {
         if (options.Role != "review") return [];
-        try { return ReviewRepositoryCredentials.LoadForHost(options.StateDir, options.ReviewGitCredentialsFile).CapabilityKeys; }
+        try { return ReviewRepositoryCredentials.LoadForHost(options.StateDir, options.ReviewGitCredentialsFile,
+            options.EnrolledRepositoryIdentity).CapabilityKeys; }
         catch (Exception exception) when (exception is ArgumentException or IOException
                                               or UnauthorizedAccessException)
         {
@@ -433,9 +432,12 @@ internal static class RunnerCapabilityProbe
         ReviewPlaneBudgetDto? reviewPlane = null,
         SalvageStoreDto? salvageStore = null,
         ClaimLoadGateDto? claimLoadGate = null,
-        OneShotClaimRouteConditionDto? oneShotClaimRoute = null)
+        OneShotClaimRouteConditionDto? oneShotClaimRoute = null,
+        RunnerClaimHoldDto? claimHold = null)
         => sample is null
-            ? null
+            ? claimHold is null ? null : new HostTelemetrySnapshotDto(claimHold.ObservedAt,
+                null, null, null, null, null, null, null, null, null, null, 0,
+                claimLoadGate?.ActiveSlots ?? 0, ClaimLoadGate: claimLoadGate, ClaimHold: claimHold)
             : new HostTelemetrySnapshotDto(
                 sample.Timestamp,
                 sample.CpuPercent,
@@ -476,7 +478,8 @@ internal static class RunnerCapabilityProbe
                 MemoryAvailableBytes: sample.MemoryAvailableBytes,
                 CpuPressureAvg10: sample.CpuPressureAvg10,
                 MemoryPressureAvg10: sample.MemoryPressureAvg10,
-                IoPressureAvg10: sample.IoPressureAvg10);
+                IoPressureAvg10: sample.IoPressureAvg10,
+                ClaimHold: claimHold);
 
     /// <summary>A missing Docker daemon leaves the optional inventory absent for older hosts.</summary>
     public static async Task<IReadOnlyList<HostContainerSummaryDto>?> ContainersAsync(CancellationToken ct)
@@ -1102,6 +1105,7 @@ public sealed class ProviderAuthProbe
     private readonly TimeSpan _unknownLimitTtl;
     private readonly int _negativeConfirmations;
     private readonly Func<string, ProviderCredentialFreshness> _credentialFreshness;
+    private CancellationToken _backgroundRefreshStop;
     private ProviderAuthLauncher? _launcher;
     private Action<string>? _diagnosticLog;
     private readonly Dictionary<string, ProviderAuthCacheEntry> _observed =
@@ -1123,6 +1127,7 @@ public sealed class ProviderAuthProbe
     private ProviderStatusIncidentAdapter? _incidentAdapter;
     private Func<ProviderComparisonQuery, CancellationToken, Task<ProviderComparisonSnapshot>>? _comparisonAdapter;
     private Func<string, CancellationToken, Task<ProviderCanaryPermitDto>>? _canaryPermit;
+    private Func<string, CancellationToken, Task<LiveProbeAdmissionDto>>? _liveProbeAdmission;
     private string _hostId = "";
     public static readonly TimeSpan HealthyRealCheckCeiling = TimeSpan.FromMinutes(30);
     public static readonly TimeSpan LastGoodWindow = TimeSpan.FromMinutes(10);
@@ -1146,6 +1151,16 @@ public sealed class ProviderAuthProbe
     public void UseCanaryPermit(Func<string, CancellationToken, Task<ProviderCanaryPermitDto>> permit)
     {
         lock (_sync) _canaryPermit = permit;
+    }
+
+    /// <summary>
+    /// AGT-5031 (AGT-4893 D7): asked right before each real provider request, after
+    /// the local pacing and budget allow it. A refusal (the DEV installation's spend
+    /// or concurrency cap) skips the request and keeps the current status.
+    /// </summary>
+    public void UseLiveProbeAdmission(Func<string, CancellationToken, Task<LiveProbeAdmissionDto>> admission)
+    {
+        lock (_sync) _liveProbeAdmission = admission;
     }
 
     public void UseRealRequest(ProviderAuthLauncher launcher, ProviderStatusIncidentAdapter incidentAdapter)
@@ -1224,11 +1239,16 @@ public sealed class ProviderAuthProbe
     /// presence check only and is dropped.
     /// </summary>
     public void UseLauncher(ProviderAuthLauncher launcher, Action<string>? diagnosticLog = null)
+        => UseLauncher(launcher, diagnosticLog, CancellationToken.None);
+
+    internal void UseLauncher(ProviderAuthLauncher launcher, Action<string>? diagnosticLog,
+        CancellationToken backgroundRefreshStop)
     {
         ArgumentNullException.ThrowIfNull(launcher);
         lock (_sync)
         {
             _launcher = launcher;
+            _backgroundRefreshStop = backgroundRefreshStop;
             _diagnosticLog = diagnosticLog;
             _observed.Clear();
             _refreshInFlight.Clear();
@@ -1311,13 +1331,15 @@ public sealed class ProviderAuthProbe
             if (!forceRefresh && known is not null && _clock() - (known.LastAttemptAt ?? known.Status.ObservedAt) < _ttl)
                 return known.Status;
 
-            if (_launcher is not null && _refreshInFlight.Add(cliBinary))
+            var stop = _backgroundRefreshStop;
+            if (_launcher is not null && !stop.IsCancellationRequested && _refreshInFlight.Add(cliBinary))
             {
                 _ = Task.Run(async () =>
                 {
                     // A failed refresh must never take the daemon loop with it;
                     // ObserveAsync already turns every failure into a verdict.
-                    try { await RefreshAsync(cliBinary, CancellationToken.None); }
+                    try { await RefreshAsync(cliBinary, stop); }
+                    catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
                     catch (Exception exception)
                     {
                         _diagnosticLog?.Invoke($"provider-auth refresh failed binary={cliBinary} error={exception.GetType().Name}");
@@ -1427,6 +1449,7 @@ public sealed class ProviderAuthProbe
         ProviderStatusIncidentAdapter? incidents;
         Func<ProviderComparisonQuery, CancellationToken, Task<ProviderComparisonSnapshot>>? comparisons;
         Func<string, CancellationToken, Task<ProviderCanaryPermitDto>>? canaryPermit;
+        Func<string, CancellationToken, Task<LiveProbeAdmissionDto>>? liveProbeAdmission;
         string hostId;
         lock (_sync)
         {
@@ -1434,6 +1457,7 @@ public sealed class ProviderAuthProbe
             incidents = _incidentAdapter;
             comparisons = _comparisonAdapter;
             canaryPermit = _canaryPermit;
+            liveProbeAdmission = _liveProbeAdmission;
             hostId = _hostId;
         }
         if (launcher is null || status.Status == Limited
@@ -1500,6 +1524,30 @@ public sealed class ProviderAuthProbe
                 return expired;
             }
             _lastRealAttempts[cliBinary] = now;
+        }
+        if (liveProbeAdmission is not null)
+        {
+            LiveProbeAdmissionDto admission;
+            try { admission = await liveProbeAdmission(provider, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception exception)
+            {
+                admission = new(false, null, "admission-unavailable:" + exception.GetType().Name);
+            }
+            if (!admission.Allowed)
+            {
+                Action<string>? refusedLog;
+                lock (_sync)
+                {
+                    refusedLog = _diagnosticLog;
+                    // The request was not made, so it does not spend the local daily budget.
+                    if (charged && _realBudgets.TryGetValue(provider, out var unused) && unused.Used > 0)
+                        _realBudgets[provider] = (unused.Window, unused.Used - 1);
+                }
+                refusedLog?.Invoke($"provider-auth live probe not admitted provider={provider} "
+                    + $"reason={admission.Reason} meter={admission.MeterLabel ?? "none"}");
+                return status;
+            }
         }
         // One deadline spans the real request, the incident lookup and the
         // comparison wait, so a probe holds this provider's single flight for

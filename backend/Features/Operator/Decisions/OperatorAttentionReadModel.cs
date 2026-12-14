@@ -8,7 +8,7 @@ namespace AgentStudio.Operator;
 
 internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publisher, ProjectRegistry projects,
     TaskScannerService scanner, AttemptAuthorityService attempts, OperatorAttentionDismissals dismissals,
-    DecisionDeskPersonSteps personSteps, AccessSecurityStore access)
+    DecisionDeskPersonSteps personSteps, AccessSecurityStore access, OperatorDecisionLog? decisionLog = null)
 {
     public Task<OperatorAttentionResponse> Read(HttpContext context, CancellationToken ct)
         => Read(context, installation: false, ct);
@@ -35,7 +35,11 @@ internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publi
             project => !archived.Contains(project), board);
         var hidden = dismissals.Hidden();
         var visible = open.Items.Where(item => !hidden.Contains(item.Id))
-            .Select(item => item with { CanDismiss = !item.RequiresPersonalApproval && CanDismiss(context, item.Project) });
+            .Select(item => item with
+            {
+                CanDismiss = !item.RequiresPersonalApproval && CanDismiss(context, item.Project),
+                DecisionId = decisionLog?.FindDecisionId(item.Id),
+            });
         return WithEnrollments(context, visible, installation);
     }
 

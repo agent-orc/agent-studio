@@ -1,0 +1,35 @@
+<section class="naming" aria-label="Naming strategy" data-testid="team-naming">
+  <label>Naming strategy
+    <select data-testid="team-naming-strategy" [value]="strategy()?.kind ?? 'default'" [disabled]="disabled()"
+      (change)="choose($any($event.target).value)">
+      <option value="default">Installation default ({{ defaultLabel() }})</option>
+      @for (entry of kinds; track entry.kind) {
+        <option [value]="entry.kind">{{ entry.kind }} · {{ entry.label }} — {{ entry.examples }}</option>
+      }
+    </select>
+  </label>
+  @if (strategy(); as current) {
+    @if (current.kind === 'V4') {
+      <label>Theme
+        <select [value]="current.theme ?? 'stars'" [disabled]="disabled()" (change)="chooseTheme($any($event.target).value)">
+          @for (entry of themes; track entry.theme) {
+            <option [value]="entry.theme">{{ entry.label }} — {{ entry.examples }}</option>
+          }
+        </select>
+      </label>
+    } @else if (current.kind === 'V5') {
+      <label class="names">Team names, one per line
+        <textarea #list rows="4" [value]="names()" [disabled]="disabled()"
+          (change)="editList(list.value, order.value)"></textarea>
+      </label>
+      <label>Order
+        <select #order [value]="current.order === 'random' ? 'random' : 'in-order'" [disabled]="disabled()"
+          (change)="editList(list.value, order.value)">
+          <option value="in-order">List order</option>
+          <option value="random">Random among unused</option>
+        </select>
+      </label>
+    }
+  }
+  <small>Applies to team members added from now on; existing names stay.</small>
+</section>

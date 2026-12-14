@@ -1,3 +1,4 @@
+import { GraphMentionsDirective } from '../../../../focus-graph/references/graph-mention-picker/graph-mention-picker';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -74,7 +75,7 @@ import {
   rateLimitTooltip,
 } from './protocol-pane-view-model';
 import { generatedFileProvenance } from '../../generated-file-provenance.util';
-import { ModelPriceStore } from '../../../../tokens/model-prices';
+import { ModelPriceStore } from '../../../../../domain/tokens/model-prices';
 import { presentActivityEvents, stripLegacyCompletionLines } from '../activity-event-presentation';
 import { mergeReplayEvents, projectRunnerReplay } from '../runner-event-replay';
 import { RunnerReplayMetadataComponent } from '../runner-replay-metadata/runner-replay-metadata';
@@ -92,7 +93,7 @@ import { OverlayPortalRef, OverlayPortalService } from '@studio/ui/services/over
 import { taskNavigationHref, taskUrl } from '../../../state/task-url';
 import { LayoutPanesService } from '../../../services/layout-panes.service';
 import { TaskReferenceNavigationService } from '../../../../../services/task-reference-navigation.service';
-import { StudioTabStateService } from '../../../../studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../../../../../core/navigation/studio-tab-state.service';
 export type InspectorTab = 'task' | 'activity' | 'protocol';
 
 /**
@@ -125,7 +126,7 @@ interface InterimSummaryState {
   selector: 'app-protocol-pane',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [
+  imports: [GraphMentionsDirective,
     StatusIndicatorComponent,
     ActivityLogViewComponent,
     PlanStripComponent,
@@ -287,12 +288,11 @@ export class ProtocolPaneComponent implements OnDestroy {
   readonly screenshots = this.screenshotsPoll.screenshots;
   readonly plan = this.planPoll.plan;
 
-  /** Feature-flagged VS Code-style chrome. The "i" header button is only
-   *  rendered when the flag is on; otherwise legacy chrome stays visible. */
+  /** Next-gen chat flag and the "i" toggle for the header telemetry chips. */
   readonly featureFlags = inject(FeatureFlagsService);
 
-  toggleVsCodeMeta(): void {
-    this.featureFlags.setVsCodeMetaOpen(!this.featureFlags.vsCodeMetaOpen());
+  toggleTelemetry(): void {
+    this.featureFlags.setProtocolTelemetryOpen(!this.featureFlags.protocolTelemetryOpen());
   }
 
   /**

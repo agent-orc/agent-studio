@@ -462,7 +462,7 @@ Operations area link there. Read-only routes, under
   folder name. Plans sort by title, and the cards without a plan come last as
   "Without a plan". Each card is `{key, title, note, maintenance, edited}`,
   where `note` is the release note above.
-  `changes` is `{state, reason, documents, instructions, personas}`. `state` is
+  `changes` is `{state, reason, documents, instructions, team members}`. `state` is
   `ready`, `pending` (read again shortly), `unavailable` (with `reason`) or
   `first-release`. Documents and instructions are
   `{group, kind, path, status, oldPath, link, linkTarget}`:
@@ -476,9 +476,9 @@ Operations area link there. Read-only routes, under
     (`*.role.v1.json`).
   - `status` is `added`, `changed`, `removed` or `renamed`.
   - `link` is `wiki` (`linkTarget` is the docs-relative path), `steering`,
-    `prompts`, `persona` or `none`. Skills, rules and charters have no Studio
+    `prompts`, `teamMember` or `none`. Skills, rules and charters have no Studio
     page yet.
-  - `personas` lists each changed `backend/Policies/personas/*.persona.json`
+  - `teamMembers` lists each changed `backend/Policies/team-members/*.team-member.json`
     as `{id, title, fromRevision, toRevision, status}`.
 - `GET release-pages/{version}/changelog`: `{releaseId, version, changesState,
   reason, markdown}`. `markdown` is null while `changesState` is `pending`.
@@ -499,7 +499,7 @@ not computed here.
 The section starts `## [<version>] - <yyyy-MM-dd>` and a
 `<!-- generated-release-section: <version> -->` marker. It has one `###`
 group per plan with `- <note> (<key>)` lines (maintenance notes prefixed
-`Maintenance:`), then `Documents and guides`, `Instructions` and `Personas`.
+`Maintenance:`), then `Documents and guides`, `Instructions` and `Team members`.
 `scripts/release/changelog-section.sh --project <name> --version <version>`
 prints it, `--out <file>` writes it, and `--changelog CHANGELOG.md` inserts it
 above the newest released section, replacing a section it wrote before for the

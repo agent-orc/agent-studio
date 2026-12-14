@@ -146,7 +146,7 @@ async function captureProto(browser) {
   for (const theme of ['light', 'dark']) {
     for (const width of [1440, 390]) {
       await proto(browser, theme, width, async page => {
-        await page.evaluate(() => { LSC.setMotion('off'); LSC.setPersona('facts'); });
+        await page.evaluate(() => { LSC.setMotion('off'); LSC.setTeamMember('facts'); });
         for (const id of LAYERS) {
           // On a phone the canvas opens at level 1; focus the node that carries the layer.
           const focus = { perf: 'c-runner-a', storage: 'm-studio', backup: 'c-api', warnings: 'c-gate', health: 'vm-lab', version: 'c-gate', drift: 'c-forwarder' }[id];
@@ -159,18 +159,18 @@ async function captureProto(browser) {
           await shot(page, '#lsc-wrap', `layer-${id}-${theme}-${width}.png`);
         }
         if (width !== 1440) return;
-        await page.evaluate(() => { LSC.seek(0); LSC.setPersona('operations-warden'); });
+        await page.evaluate(() => { LSC.seek(0); LSC.setTeamMember('operations-warden'); });
         await page.locator('[data-action="invalid-spec"]').evaluate(b => b.click());
         await shot(page, '#lsc-assessment', `assessment-rejected-${theme}-1440.png`, 300);
-        await page.evaluate(() => { LSC.setPersona('reliability-engineer'); LSC.setLayers(['perf', 'health', 'warnings']); LSC.seek(25); LSC.engine.fit(0); });
+        await page.evaluate(() => { LSC.setTeamMember('reliability-engineer'); LSC.setLayers(['perf', 'health', 'warnings']); LSC.seek(25); LSC.engine.fit(0); });
         await shot(page, '#lsc-wrap', `replay-tunnel-down-${theme}-1440.png`);
         if (theme !== 'light') return;
-        await page.evaluate(() => { LSC.seek(0); LSC.setPersona('operations-warden'); LSC.setLayers(['perf', 'health', 'warnings']); });
+        await page.evaluate(() => { LSC.seek(0); LSC.setTeamMember('operations-warden'); LSC.setLayers(['perf', 'health', 'warnings']); });
         for (const lv of [1, 2, 3, 4]) {
           await page.evaluate(lv => { LSC.engine.fit(0); LSC.goLevel(lv); }, lv);
           await shot(page, '#lsc-wrap', `level-${lv}-light-1440.png`, 1200);
         }
-        await page.evaluate(() => { LSC.select(null); LSC.engine.st.focusId = null; LSC.setPersona('facts'); LSC.setLayers(['perf', 'health']); LSC.engine.fit(0); });
+        await page.evaluate(() => { LSC.select(null); LSC.engine.st.focusId = null; LSC.setTeamMember('facts'); LSC.setLayers(['perf', 'health']); LSC.engine.fit(0); });
         await shot(page, '#lsc-wrap', 'view-2d-light-1440.png');
         await page.evaluate(() => LSC.setIso(true));
         await shot(page, '#lsc-wrap', 'view-25d-light-1440.png', 1600);
@@ -187,7 +187,7 @@ async function captureVideo(browser) {
   await proto(browser, 'light', 1440, async page => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.evaluate(() => { const r = document.getElementById('lsc').getBoundingClientRect(); window.scrollBy(0, r.top - 8); });
-    await page.evaluate(() => { LSC.setMotion('lively'); LSC.setPersona('reliability-engineer'); LSC.setLayers(['perf', 'health', 'warnings']); LSC.engine.fit(0); });
+    await page.evaluate(() => { LSC.setMotion('lively'); LSC.setTeamMember('reliability-engineer'); LSC.setLayers(['perf', 'health', 'warnings']); LSC.engine.fit(0); });
     await page.locator('[data-control="speed"] button[data-value="2"]').click();
     await page.waitForTimeout(1200);
     await page.locator('#lsc-play').click();
@@ -217,7 +217,7 @@ async function captureFilmstrip(browser) {
   await proto(browser, 'light', 1440, async page => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.evaluate(() => { const r = document.getElementById('lsc').getBoundingClientRect(); window.scrollBy(0, r.top - 8); });
-    await page.evaluate(() => { LSC.setMotion('lively'); LSC.setPersona('reliability-engineer'); LSC.setLayers(['perf', 'health', 'warnings']); LSC.engine.fit(0); });
+    await page.evaluate(() => { LSC.setMotion('lively'); LSC.setTeamMember('reliability-engineer'); LSC.setLayers(['perf', 'health', 'warnings']); LSC.engine.fit(0); });
     await page.waitForTimeout(1200);
     await page.locator('#lsc-play').click();
     for (const [t, caption] of MOMENTS) {

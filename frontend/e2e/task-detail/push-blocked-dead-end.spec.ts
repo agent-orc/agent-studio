@@ -23,7 +23,10 @@ function json(route: Route, body: unknown): Promise<void> {
   return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 }
 
-function detail() {
+const CATALOG_REASON = 'Waiting for the runtime catalog. Expected one artifact for Studio release 80.';
+
+function detail(catalogWaiting = false) {
+  const reason = catalogWaiting ? CATALOG_REASON : REASON;
   return {
     info: {
       id: JOB_ID,
@@ -43,10 +46,13 @@ function detail() {
       commit: null,
       commits: [],
       integration: {
-        status: 'conflict-skipped', integrationBranch: 'develop', deliveryRef: `task/${JOB_ID}`, sha: null,
-        detail: REASON,
+        status: catalogWaiting ? 'pending' : 'conflict-skipped',
+        integrationBranch: 'develop', deliveryRef: `task/${JOB_ID}`, sha: null,
+        detail: reason,
         failure: {
-          code: 'integration-push-blocked', label: 'Integration push blocked', reason: REASON,
+          code: catalogWaiting ? 'runtime-catalog-waiting' : 'integration-push-blocked',
+          label: catalogWaiting ? 'Waiting for the runtime catalog' : 'Integration push blocked',
+          reason,
           stage: 'post-merge-into-develop-push', rebaseRecoveryAvailable: false, replayAvailable: true,
         },
       },
@@ -112,10 +118,10 @@ async function installBaseRoutes(page: Page): Promise<void> {
   }));
 }
 
-async function installJobRoutes(page: Page, retries: string[]): Promise<void> {
+async function installJobRoutes(page: Page, retries: string[], catalogWaiting: boolean): Promise<void> {
   await page.route(new RegExp(`/api/tasks/${JOB_ID}/runs(\\?|$)`), (route) =>
     json(route, { runs: [], runnerEvents: [], hasActiveRun: false }));
-  await page.route(new RegExp(`/api/v1/projects/[^/]+/tasks/${JOB_ID}(\\?|$)`), (route) => json(route, detail()));
+  await page.route(new RegExp(`/api/v1/projects/[^/]+/tasks/${JOB_ID}(\\?|$)`), (route) => json(route, detail(catalogWaiting)));
   await page.route(new RegExp(`/api/tasks/${JOB_ID}/delivery-claim(\\?|$)`), (route) => json(route, {
     taskKey: JOB_ID, jobId: JOB_ID, lane: '4-auto-review', deliveryRef: `task/${JOB_ID}`,
     integrationBranch: 'develop', releaseBranch: 'main', containmentStatus: 'not-integrated',
@@ -127,26 +133,32 @@ async function installJobRoutes(page: Page, retries: string[]): Promise<void> {
     json(route, { available: true, reason: null }));
   await page.route(new RegExp(`/api/tasks/${JOB_ID}/integration/retry(\\?|$)`), (route) => {
     retries.push(route.request().method());
-    return json(route, { status: 'integrated', reason: 'The delivery integrated without a new review round.' });
+    return json(route, catalogWaiting
+      ? { status: 'queued', reason: 'The reviewed delivery is queued for publication.' }
+      : { status: 'integrated', reason: 'The delivery integrated without a new review round.' });
   });
 }
 
 test.describe('Push blocked dead end', () => {
   test.use({ serviceWorkers: 'block' });
 
-  test('names the refused publication and offers Retry integration as the one action', async ({ page }) => {
+  for (const testCase of [
+    { name: 'push-blocked', catalogWaiting: false, code: 'integration-push-blocked', label: 'Push blocked', reason: REASON },
+    { name: 'runtime-catalog-wait', catalogWaiting: true, code: 'runtime-catalog-waiting',
+      label: 'Waiting for the runtime catalog', reason: CATALOG_REASON },
+  ]) test(`${testCase.label} names its reason and offers Retry integration`, async ({ page }) => {
     const retries: string[] = [];
     await installBaseRoutes(page);
-    await installJobRoutes(page, retries);
+    await installJobRoutes(page, retries, testCase.catalogWaiting);
     await page.route('**/api/usage/cockpit**', (route) => route.fulfill({ status: 503, body: '{}' }));
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`,
       { waitUntil: 'domcontentloaded' });
 
     const deadEnd = page.getByTestId('integration-dead-end');
     await expect(deadEnd).toBeVisible({ timeout: 15_000 });
-    await expect(deadEnd).toHaveAttribute('data-kind', 'integration-push-blocked');
-    await expect(deadEnd).toContainText('Push blocked');
-    await expect(deadEnd).toContainText(REASON);
+    await expect(deadEnd).toHaveAttribute('data-kind', testCase.code);
+    await expect(deadEnd).toContainText(testCase.label);
+    await expect(deadEnd).toContainText(testCase.reason);
     await expect(deadEnd).not.toContainText('sha-not-on-branch');
     await expect(deadEnd.locator('.dead-end__actions button')).toHaveCount(1);
     await expect(deadEnd.getByTestId('dead-end-continue')).toHaveCount(0);
@@ -162,7 +174,7 @@ test.describe('Push blocked dead end', () => {
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         if (RESULTS_DIR) {
           fs.mkdirSync(RESULTS_DIR, { recursive: true });
-          await deadEnd.screenshot({ path: path.join(RESULTS_DIR, `push-blocked-dead-end-${viewport.width}-${theme}.png`) });
+          await deadEnd.screenshot({ path: path.join(RESULTS_DIR, `${testCase.name}-dead-end-${viewport.width}-${theme}.png`) });
         }
       }
     }

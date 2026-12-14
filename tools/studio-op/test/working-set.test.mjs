@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
+import { COMMANDS } from '../src/cli.mjs';
 import { boardStudio as fixture } from './board-studio.mjs';
 import { reviewProjection } from './fake-studio.mjs';
 
@@ -86,6 +88,103 @@ test('snap renders lane counts, running CLI, dated escalation first line, accept
   assert.deepEqual((await f.run(['quota'])).data.subscriptions[0], { cliType: 'codex', subscriptionKey: 'subscription-1', window: 'weekly', usedPercent: 64, resetAt: '2026-11-28T00:00:00Z', status: 'fresh' });
   assert.deepEqual((await f.run(['ready'])).data.cards.map(card => card.key), ['DEMO-5', 'DEMO-1']);
   assert.deepEqual((await f.run(['deps', 'ready'])).data.edges.map(edge => edge.predecessorLane), ['5-human-review', '3-progress']);
+});
+
+test('snap reads 20 gates and 12 escalations within ten seconds with a shared six-request limit', async t => {
+  const projectNames = Array.from({ length: 20 }, (_, index) => `Project ${index + 1}`);
+  const keys = Array.from({ length: 12 }, (_, index) => `DEMO-${index + 1}`);
+  const date = '2026-12-09T22:25:00Z';
+  const fullReason = 'The operator needs the complete explanation. '.repeat(4).trimEnd();
+  const gates = projectNames.map((project, index) => ({ project, slots: { busy: index, total: 20 }, pending: [] }));
+  const escalated = keys.map(key => ({ key, date, reason: `${key}: ${fullReason}` }));
+  const batch = { batchId: 'batch-1', phase: 'review' };
+  const routes = new Map([
+    ['/api/tasks/grouped', [2500, { '5e-escalated': keys.map(key => ({
+      key, projectName: projectNames[0], parkedBlocker: { reason: fullReason.slice(0, 100) },
+    })) }]],
+    ['/api/operator/batch-triage', [1000, { projects: [{ project: projectNames[0], flights: [batch] }] }]],
+    ['/api/watch-paths', [500, projectNames.map(name => ({ name }))]],
+    ['/api/tasks/archive', [500, { total: 42 }]],
+    ...gates.map(gate => [`/api/projects/${encodeURIComponent(gate.project)}/batch-gate/state`,
+      [1000, { gateSlots: gate.slots, pending: gate.pending }]]),
+    ...escalated.map(({ key, reason }) => [`/api/tasks/${key}`,
+      [1200, { info: { key, parkedBlocker: { parkedAt: date, reason: `${reason}\nMore detail.` } } }]]),
+  ]);
+  const requested = [];
+  let boardFinished = false;
+  let gatesFinished = 0;
+  let gateStartedBeforeBoardFinished = false;
+  let detailStartedBeforeGatesFinished = false;
+  let active = 0;
+  let peak = 0;
+  const client = {
+    async send(method, route, { query } = {}) {
+      assert.equal(method, 'GET');
+      assert.ok(routes.has(route), `Unexpected route ${route}`);
+      if (route.startsWith('/api/tasks/DEMO-')) {
+        assert.deepEqual(query, { project: projectNames[0] });
+        detailStartedBeforeGatesFinished ||= gatesFinished < gates.length;
+      }
+      const isGate = route.endsWith('/batch-gate/state');
+      gateStartedBeforeBoardFinished ||= isGate && !boardFinished;
+      if (route === '/api/tasks/archive') assert.deepEqual(query, { limit: 1 });
+      requested.push(route);
+      peak = Math.max(peak, ++active);
+      const [milliseconds, body] = routes.get(route);
+      await delay(milliseconds);
+      if (route === '/api/tasks/grouped') boardFinished = true;
+      if (isGate) gatesFinished++;
+      active--;
+      return { status: 200, body };
+    },
+    async request(...args) {
+      return (await this.send(...args)).body;
+    },
+  };
+  const start = performance.now();
+  const value = await COMMANDS.snap.run({ client }, [], {});
+  const elapsed = performance.now() - start;
+  t.diagnostic(`snap fixture: ${elapsed.toFixed(0)} ms, peak ${peak} requests`);
+
+  const counts = {
+    '0-backlog': 0, '1-preparation': 0, '1a-orchestrator-prep': 0, '2-ready': 0, '3-progress': 0,
+    '3a-failed-pickup': 0, '3b-code-not-complete': 0, '4-auto-review': 0, '5-human-review': 0,
+    '5e-escalated': 12, '6-completed': 0, '7-archive': 42,
+  };
+  assert.deepEqual(value.data, { counts, progress: [], escalated, acceptedReview: [], gates,
+    batches: [{ project: projectNames[0], ...batch }] });
+  assert.equal(value.text, [
+    Object.entries(counts).map(([lane, count]) => `${lane}=${count}`).join(' '),
+    ...escalated.map(card => `escalated ${card.key} ${card.date} ${card.reason}`),
+    ...gates.map(gate => `gate ${gate.project} slots=${JSON.stringify(gate.slots)} pending=0`),
+    `batch ${projectNames[0]} batch-1 review`,
+  ].join('\n'));
+  assert.deepEqual(requested.toSorted(), [...routes.keys()].toSorted());
+  assert.ok(peak <= 6, `Expected at most 6 requests in flight, saw ${peak}`);
+  assert.ok(elapsed <= 10_000, `Expected snap within 10 seconds, took ${elapsed.toFixed(0)} ms`);
+  assert.ok(gateStartedBeforeBoardFinished, 'Gate reads start as soon as the watch paths arrive');
+  assert.ok(detailStartedBeforeGatesFinished, 'Escalation details start while gate reads are in flight');
+});
+
+test('snap --timing reports each HTTP request on stderr and preserves JSON output', async t => {
+  const f = await fixture(t);
+  const normal = await f.run(['snap']);
+  assert.equal(normal.code, 0);
+  assert.equal(normal.stderr, '');
+
+  const firstTimedRequest = f.requests.length;
+  f.state.warming = 1;
+  const timed = await f.run(['snap', '--timing']);
+  assert.equal(timed.code, 0);
+  assert.equal(timed.stdout, normal.stdout);
+  const requests = f.requests.slice(firstTimedRequest);
+  assert.equal(requests.filter(({ route }) => route === '/api/tasks/DEMO-4').length, 2, 'detail was retried');
+  const timings = timed.stderr.trimEnd().split('\n').map(line => {
+    const timing = /^snap timing (GET \/\S+) \d+ ms$/.exec(line);
+    assert.ok(timing, line);
+    return timing[1];
+  });
+  assert.deepEqual(timings.toSorted(), requests.map(({ method, route }) => `${method} ${route}`).toSorted());
 });
 
 test('why reports all published blocks and project slot exhaustion, and admits unknown scheduling causes', async t => {

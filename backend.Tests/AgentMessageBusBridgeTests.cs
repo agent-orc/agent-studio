@@ -60,7 +60,7 @@ public sealed class AgentMessageBusBridgeTests : IDisposable
     [Fact]
     public async Task Batch_shard_hang_names_the_shard_duration_and_test_in_activity()
     {
-        var hang = new AgentStudio.Pipeline.GateShardHangEvidence(
+        var hang = new AgentStudio.Gates.GateShardHangEvidence(
             "backend-routine", 3, 4, "completed report but host still alive",
             120_000, ["Product.Tests.StalledTests.Finishes"]);
         await _bridge.EmitBatchShardHangAsync("Project", "batch-9", "run-7", hang);

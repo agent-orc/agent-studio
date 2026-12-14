@@ -13,7 +13,7 @@ namespace AgentStudio.Security;
 public sealed class OperatorBatchService(AccessSecurityStore store, TaskScannerService scanner,
     TaskIntegrationStatusService integration, ProjectRegistry projects, TimelineLog timeline,
     TaskTransitionService transitions, RunLeaseService leases, AttemptAuthorityService authority,
-    AgentStudio.Pipeline.BatchIsolationGuard isolation, ILogger<OperatorBatchService> logger)
+    AgentStudio.Gates.BatchIsolationGuard isolation, ILogger<OperatorBatchService> logger)
 {
     public OperatorBatch Submit(ServiceAccountPrincipal principal, SubmitOperatorBatchRequest request)
     {

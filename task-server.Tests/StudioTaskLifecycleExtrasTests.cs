@@ -119,7 +119,7 @@ public sealed class StudioTaskLifecycleExtrasTests(StudioClassFixture fixture) :
         var project = await SeedProjectAsync(store, "Extras Magazine");
         // clock-independent: reporting dates are serialized data and are never compared with now.
         var audience = new MagazineDeliverableRequest("workspace:" + project.WorkspaceId.ToUpperInvariant(),
-            PersonaId: "security-officer", RoleId: "security-officer",
+            TeamMemberId: "security-officer", RoleId: "security-officer",
             ReportingWindow: new(new DateOnly(2026, 11, 21), new DateOnly(2026, 11, 27)));
 
         using var createdResponse = await client.PostAsJsonAsync("/api/v1/studio/tasks", new
@@ -135,7 +135,7 @@ public sealed class StudioTaskLifecycleExtrasTests(StudioClassFixture fixture) :
         Assert.Equal("workspace:" + project.WorkspaceId, declaration.Scope);
         Assert.Equal(created.TaskKey.ToLowerInvariant(), declaration.Slug);
         Assert.Equal(audience.ReportingWindow, declaration.ReportingWindow);
-        Assert.Equal("security-officer", declaration.PersonaId);
+        Assert.Equal("security-officer", declaration.TeamMemberId);
         Assert.Equal("local-operator", declaration.AuthorizedBy);
         Assert.Equal("awaiting-publication", declaration.PublicationStatus);
         Assert.Null(RunnerRouteAuthorization.LifecycleOnly(reloaded).MagazineDeliverable);

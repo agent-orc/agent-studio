@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "checks": [
+    {
+      "paths": [".agent-studio/project.yml"],
+      "suites": ["backend-project-definition", "runner-project-definition"]
+    },
+    {
+      "paths": ["frontend/"],
+      "suites": ["frontend-unit"]
+    },
+    {
+      "paths": ["deploy/k8s/"],
+      "suites": ["k8s-package"]
+    }
+  ]
+}

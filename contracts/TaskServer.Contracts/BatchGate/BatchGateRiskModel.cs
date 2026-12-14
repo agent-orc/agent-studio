@@ -16,6 +16,14 @@ public static class BatchGateRiskModel
     private static readonly string[] InfrastructurePrefixes =
     [
         "backend/Features/Pipeline/", "backend/Features/Git/", "contracts/", "deploy/",
+        "backend/Features/Concept/", "backend/Features/Gates/", "backend/Features/Integration/",
+        "backend/Features/ModelRouting/", "backend/Features/Wiki/",
+    ];
+
+    private static readonly string[] InfrastructureFiles =
+    [
+        "backend/Features/Review/ReviewSubjectStore.cs",
+        "backend/Features/Review/ReviewVerificationStore.cs",
     ];
 
     /// <summary>
@@ -41,7 +49,8 @@ public static class BatchGateRiskModel
         => Math.Clamp(UnknownDiff + History(priorRed, flaky, areaRed), 0, .95);
 
     public static bool IsInfrastructure(string path)
-        => InfrastructurePrefixes.Any(prefix =>
+        => InfrastructureFiles.Contains(path, StringComparer.OrdinalIgnoreCase)
+           || InfrastructurePrefixes.Any(prefix =>
             path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
     private static double History(bool priorRed, bool flaky, bool areaRed)

@@ -1,0 +1,11 @@
+:host { display: contents; }
+.goal-links { display: inline-flex; flex: 0 1 auto; align-items: center; gap: var(--studio-spacing-1); min-width: 0; overflow: hidden; }
+.goal-links__chip { display: inline-flex; align-items: baseline; gap: var(--studio-spacing-1); min-width: 0; max-width: 16rem; min-height: 24px; padding: var(--studio-spacing-0) var(--studio-spacing-2); border: 1px solid var(--studio-card-muted-border); border-radius: var(--studio-radius-pill); background: var(--studio-card-muted-bg); color: var(--studio-fg); font: inherit; font-size: var(--studio-font-size-sm); cursor: pointer; }
+.goal-links__chip:hover { background: var(--studio-bg-hover); }
+.goal-links__chip:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+.goal-links__key { flex: none; color: var(--studio-text-muted); font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.goal-links__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 700px) {
+  .goal-links { flex-wrap: wrap; overflow: visible; }
+  .goal-links__chip { min-height: var(--studio-target-coarse-min); }
+}

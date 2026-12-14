@@ -85,17 +85,16 @@
           }
         </span>
       }
-      @if (featureFlags.vsCodeLayout()) {
-        <button type="button"
-                class="pane-header__btn"
-                data-testid="pane-meta-toggle"
-                (click)="toggleVsCodeMeta()"
-                [class.pane-header__btn--active]="featureFlags.vsCodeMetaOpen()"
-                [cacTooltip]="featureFlags.vsCodeMetaOpen() ? 'Hide telemetry chips' : 'Show telemetry chips'"
-                aria-label="Toggle telemetry chips">
-          i
-        </button>
-      }
+      <button type="button"
+              class="pane-header__btn"
+              data-testid="pane-meta-toggle"
+              (click)="toggleTelemetry()"
+              [class.pane-header__btn--active]="featureFlags.protocolTelemetryOpen()"
+              [attr.aria-pressed]="featureFlags.protocolTelemetryOpen()"
+              [cacTooltip]="featureFlags.protocolTelemetryOpen() ? 'Hide telemetry chips' : 'Show telemetry chips'"
+              aria-label="Toggle telemetry chips">
+        i
+      </button>
     </ng-container>
   </app-pane-header>
   <div class="pane__body"
@@ -181,6 +180,7 @@
       <div class="inspector__body">
         @if (activeInspectorTab() === 'task') {
           <app-task-inspector-tab
+            [projectName]="detail().info.projectName"
             [promptMarkdown]="detail().promptMarkdown || ''"
             [enrichmentReport]="detail().enrichmentReport ?? null"
             [refinements]="runTimeline()?.refinements ?? []"
@@ -512,15 +512,17 @@
               <div class="chat-compose" data-testid="activity-chat-compose">
                 @defer (when !!detail().info.preview) { <app-task-preview [preview]="detail().info.preview" variant="chat" /> }
                 <div class="chat-compose__row">
-                  <textarea class="chat-compose__input"
-                            data-testid="activity-chat-input"
-                            rows="2"
-                            aria-label="Message this task"
-                            [placeholder]="composePlaceholder()"
-                            [value]="followupPrompt()"
-                            (input)="followupPromptChange.emit($any($event.target).value)"
-                            (keydown.control.enter)="sendChat.emit()"
-                            (keydown.meta.enter)="sendChat.emit()"></textarea>
+                  <div class="chat-compose__editor">
+                    <textarea class="chat-compose__input"
+                              data-testid="activity-chat-input" [appGraphMentions]="detail().info.projectName" [mentionDraft]="followupPrompt()"
+                              rows="2"
+                              aria-label="Message this task"
+                              [placeholder]="composePlaceholder()"
+                              [value]="followupPrompt()"
+                              (input)="followupPromptChange.emit($any($event.target).value)"
+                              (keydown.control.enter)="sendChat.emit()"
+                              (keydown.meta.enter)="sendChat.emit()"></textarea>
+                  </div>
                   <div class="chat-compose__actions">
                     <span class="chat-compose__mode"
                           [class.chat-compose__mode--guarded]="composeMode().guarded"

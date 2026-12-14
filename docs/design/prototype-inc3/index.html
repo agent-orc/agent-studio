@@ -1,0 +1,3561 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Studio — Prototype Increment 3</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 rx=%274%27 fill=%27%23d97757%27/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="inc3.css">
+  <style>
+    /* Inc 2 targeted additions (R1-R9 compliant: zero left stripes!) */
+    .ver-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--bg-muted);
+      color: var(--fg);
+      border: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    .ver-chip.stale {
+      background: var(--state-warn-bg);
+      color: var(--state-warn);
+      border-color: var(--state-warn-border);
+    }
+    .ver-chip.current {
+      background: var(--state-ok-bg);
+      color: var(--state-ok);
+      border-color: var(--state-ok-border);
+    }
+
+    .steward-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px 16px;
+      padding: 11px 14px;
+      margin-bottom: 14px;
+      border-radius: var(--radius-md);
+      background: var(--state-info-bg);
+      border: 1px solid var(--state-info-border);
+    }
+    .monitor-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr);
+      gap: 14px;
+      align-items: start;
+    }
+    .change-item {
+      padding: 11px 13px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .change-item:hover { border-color: var(--accent-border); background: var(--bg-subtle); }
+    .change-item.selected { border-color: var(--accent); background: var(--bg-selected); }
+
+    .diff-box {
+      padding: 9px 11px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .diff-add { color: var(--state-ok); }
+    .diff-del { color: var(--state-danger); }
+    .diff-mod { color: var(--state-warn); }
+
+    .ba-metric {
+      padding: 9px 11px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .ba-row { display: grid; grid-template-columns: 52px 1fr 68px; align-items: center; gap: 8px; font-size: 11.5px; }
+    .ba-bar { height: 7px; border-radius: 99px; background: var(--bg-muted); overflow: hidden; }
+    .ba-fill-before { height: 100%; border-radius: 99px; background: var(--fg-faint); }
+    .ba-fill-after { height: 100%; border-radius: 99px; background: var(--state-ok); }
+    .ba-fill-after.warn { background: var(--state-warn); }
+
+    .blast-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      font-size: 12px;
+    }
+    .org-node.steward-node {
+      background: var(--state-info-bg);
+      border-color: var(--state-info-border);
+    }
+    .org-node { width: 214px; }
+
+    /* ---- Inc 2 Flat, Borderless Taskboard (Zero "Ränder in Rändern") ---- */
+    .tb-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px 10px;
+      padding: 6px 0 10px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .tb-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0;
+      align-items: start;
+      min-width: 0;
+    }
+    .tb-col {
+      min-width: 0;
+      padding: 0 12px;
+      border-right: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .tb-col:first-child { padding-left: 0; }
+    .tb-col:last-child { padding-right: 0; border-right: 0; }
+    .tb-col-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 0 2px 4px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--fg-strong);
+    }
+    .tb-lane { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+    .tb-lane-bar {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 4px 8px;
+      border: 0;
+      border-radius: 6px;
+      font-size: 11.5px;
+      font-weight: 650;
+      color: var(--fg-strong);
+      text-align: left;
+    }
+    .tb-lane-bar[data-lane="ready"] { background: var(--lane-ready-bg); }
+    .tb-lane-bar[data-lane="progress"] { background: var(--lane-progress-bg); }
+    .tb-lane-bar[data-lane="escalated"] { background: var(--lane-escalated-bg); }
+    .tb-lane-bar[data-lane="review"] { background: var(--lane-review-bg); }
+    .tb-lane-bar[data-lane="backlog"] { background: var(--lane-backlog-bg); }
+    .tb-lane-cards { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+
+    /* Single hairline-bordered Handoff Card — Zero nested boxes, zero clipping! */
+    .hc {
+      min-width: 0;
+      overflow: hidden;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg-surface);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      cursor: pointer;
+      transition: border-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
+    }
+    .hc:hover {
+      border-color: var(--accent-border);
+      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.07);
+      transform: translateY(-1px);
+    }
+    .hc.is-running { background: color-mix(in srgb, var(--state-warn) 3.5%, var(--bg-surface)); }
+    .hc.is-acute { background: color-mix(in srgb, var(--state-danger) 3.5%, var(--bg-surface)); }
+
+    .hc-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      min-width: 0;
+    }
+    .hc-head-l, .hc-head-r {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+    }
+    .hc-head-r { flex-shrink: 0; }
+    .hc-key {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 650;
+      color: var(--fg-dim);
+      white-space: nowrap;
+    }
+    .hc-dossier {
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 0 5px;
+      border-radius: 4px;
+      background: var(--bg-subtle);
+      color: var(--fg-dim);
+      border: 1px solid var(--border-subtle);
+      white-space: nowrap;
+      max-width: 90px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .hc-grade {
+      display: inline-grid;
+      place-items: center;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 4px;
+      border-radius: 4px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+    }
+    .hc-grade.A { background: var(--state-ok-bg); color: var(--state-ok); }
+    .hc-grade.B { background: var(--state-info-bg); color: var(--state-info); }
+    .hc-grade.C { background: var(--state-danger-bg); color: var(--state-danger); }
+    .hc-owner {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 18px;
+      padding: 0 5px;
+      border-radius: 99px;
+      background: var(--bg-muted);
+      color: var(--fg-strong);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .hc-next-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 18px;
+      padding: 0 5px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--bg-subtle);
+      color: var(--fg-dim);
+      font-size: 10.5px;
+      font-weight: 600;
+    }
+    .hc-next-btn:hover { border-color: var(--accent); color: var(--accent-strong); }
+    .hc-age { font-size: 10.5px; color: var(--fg-faint); font-variant-numeric: tabular-nums; }
+
+    .hc-title {
+      margin: 0;
+      font-size: 12.8px;
+      font-weight: 600;
+      color: var(--fg-strong);
+      line-height: 1.32;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .hc-decision {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      color: var(--fg-dim);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Compact Symbol Signal Row */
+    .hc-signals {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 4px 6px;
+      min-width: 0;
+    }
+    .sym {
+      display: inline-flex;
+      align-items: center;
+      gap: 3.5px;
+      height: 20px;
+      padding: 0 5px;
+      border-radius: 4px;
+      background: var(--bg-subtle);
+      color: var(--fg);
+      font-family: var(--font-mono);
+      font-size: 10.8px;
+      font-weight: 550;
+      white-space: nowrap;
+      max-width: 100%;
+    }
+    .sym svg { width: 11px; height: 11px; flex-shrink: 0; }
+    .sym.ok { background: var(--state-ok-bg); color: var(--state-ok); }
+    .sym.warn { background: var(--state-warn-bg); color: var(--state-warn); }
+    .sym.danger { background: var(--state-danger-bg); color: var(--state-danger); }
+    .sym.info { background: var(--state-info-bg); color: var(--state-info); }
+    .sym.quiet { background: transparent; color: var(--fg-dim); padding-inline: 2px; }
+
+    /* Thinking level 3-bar micro-meter */
+    .think-bars {
+      display: inline-flex;
+      align-items: flex-end;
+      gap: 1.5px;
+      height: 9px;
+      margin-left: 2px;
+    }
+    .think-bars i {
+      width: 2px;
+      border-radius: 1px;
+      background: var(--border-strong);
+    }
+    .think-bars i:nth-child(1) { height: 3px; }
+    .think-bars i:nth-child(2) { height: 6px; }
+    .think-bars i:nth-child(3) { height: 9px; }
+    .think-bars i.on { background: var(--accent); }
+
+    /* Pipeline 5-dot micro-progress bar (Live Studio pattern) */
+    .hc-pipe {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding-top: 4px;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 11px;
+      color: var(--fg-dim);
+      min-width: 0;
+    }
+    .hc-pipe-l { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+    .pipe-dots { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; }
+    .pipe-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); display: block; }
+    .pipe-dots i.done { background: var(--state-ok); }
+    .pipe-dots i.active { background: var(--state-info); }
+    .pipe-dots i.warn { background: var(--state-warn); }
+    .pipe-dots i.fail { background: var(--state-danger); }
+    .hc-pipe-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hc-review-link {
+      color: var(--accent-strong);
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+      font-size: 11px;
+    }
+    .hc-detail-box {
+      padding-top: 5px;
+      border-top: 1px dashed var(--border);
+      font-size: 11.5px;
+      color: var(--fg-dim);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    /* ==================== TASK JOURNEYS POPULATION ANALYTICS (INC 2) ==================== */
+    .ja-filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 14px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+    }
+    .ja-filter-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .ja-filter-lbl {
+      font-size: 11px;
+      font-weight: 650;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--fg-faint);
+    }
+    .ja-select {
+      height: 28px;
+      padding: 0 8px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--fg-strong);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .ja-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .ja-kpi-unit {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--fg-faint);
+    }
+    .ja-ribbon-wrap {
+      margin-bottom: 14px;
+    }
+    .ja-ribbon-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 7px;
+      font-size: 12px;
+    }
+    .ja-ribbon-title { font-weight: 600; color: var(--fg-strong); }
+    .ja-legend-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 11.5px;
+      color: var(--fg-dim);
+    }
+    .ja-swatch-solid, .ja-swatch-wait {
+      display: inline-block;
+      width: 11px;
+      height: 11px;
+      border-radius: 3px;
+      vertical-align: -1.5px;
+      margin-right: 4px;
+    }
+    .ja-swatch-solid { background: var(--accent); }
+    .ja-swatch-wait {
+      background: repeating-linear-gradient(-45deg, var(--accent-soft), var(--accent-soft) 3px, var(--border) 3px, var(--border) 5px);
+      border: 1px solid var(--accent-border);
+    }
+    .ja-ribbon-bar {
+      display: flex;
+      gap: 3px;
+      height: 36px;
+      width: 100%;
+    }
+    .ja-ribbon-seg {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      border: 1px solid color-mix(in srgb, var(--seg-col) 40%, transparent);
+      border-radius: 6px;
+      background: color-mix(in srgb, var(--seg-col) 15%, var(--bg-subtle));
+      color: var(--fg-strong);
+      cursor: pointer;
+      padding: 0 6px;
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
+    }
+    .ja-ribbon-seg:hover {
+      border-color: var(--seg-col);
+      transform: translateY(-1px);
+    }
+    .ja-ribbon-seg.selected {
+      box-shadow: 0 0 0 2px var(--seg-col);
+      border-color: var(--seg-col);
+    }
+    .ja-ribbon-active {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      background: color-mix(in srgb, var(--seg-col) 38%, transparent);
+      pointer-events: none;
+    }
+    .ja-ribbon-lbl {
+      position: relative;
+      z-index: 1;
+      display: inline-flex;
+      align-items: baseline;
+      gap: 5px;
+      font-size: 11.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ja-ribbon-lbl span {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--fg-dim);
+    }
+    .ja-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+      overflow: visible;
+    }
+    .ja-ax-lbl {
+      font-size: 9.5px;
+      font-weight: 650;
+      letter-spacing: 0.04em;
+      fill: var(--fg-faint);
+      font-family: var(--font-mono);
+    }
+    .ja-tick {
+      font-size: 10px;
+      fill: var(--fg-dim);
+      font-family: var(--font-mono);
+    }
+    .ja-grid {
+      stroke: var(--border-subtle);
+      stroke-width: 1;
+    }
+    .ja-row-bg {
+      fill: transparent;
+      transition: fill 0.12s ease;
+    }
+    .ja-bw-row:hover .ja-row-bg { fill: var(--bg-subtle); }
+    .ja-bw-row.selected .ja-row-bg { fill: var(--accent-soft); }
+    .ja-stage-name {
+      font-size: 12px;
+      font-weight: 600;
+      fill: var(--fg-strong);
+    }
+    .ja-stage-sub {
+      font-size: 10px;
+      fill: var(--fg-faint);
+      font-family: var(--font-mono);
+    }
+    .ja-num-strong {
+      font-size: 11.5px;
+      font-weight: 650;
+      fill: var(--fg-strong);
+      font-family: var(--font-mono);
+    }
+    .ja-num-dim {
+      font-size: 11px;
+      fill: var(--fg-dim);
+      font-family: var(--font-mono);
+    }
+    .ja-stage-callout {
+      margin-top: 10px;
+      padding: 8px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12.5px;
+    }
+    .ja-iqr-band { fill: var(--accent); fill-opacity: 0.07; }
+    .ja-iqr-lbl {
+      font-size: 9.5px;
+      font-weight: 600;
+      fill: var(--accent-strong);
+      font-family: var(--font-mono);
+    }
+    .ja-q-lbl {
+      font-size: 9.5px;
+      font-weight: 600;
+      fill: var(--fg-dim);
+      font-family: var(--font-mono);
+    }
+    .ja-hist-bar {
+      fill: var(--border-strong);
+      fill-opacity: 0.52;
+      transition: fill-opacity 0.12s ease;
+      cursor: pointer;
+    }
+    .ja-hist-bar.iqr {
+      fill: var(--accent);
+      fill-opacity: 0.36;
+    }
+    .ja-hist-bar:hover { fill-opacity: 0.82; }
+    .ja-compare-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 14px;
+      padding: 7px 10px;
+      margin-bottom: 8px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      font-size: 11.5px;
+    }
+    .ja-compare-strip i {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      margin-right: 4px;
+    }
+    .ja-node-t { font-size: 11.5px; font-weight: 650; fill: var(--fg-strong); }
+    .ja-node-n { font-size: 15px; font-weight: 700; fill: var(--fg-strong); font-family: var(--font-mono); }
+    .ja-node-s { font-size: 10px; fill: var(--fg-dim); font-family: var(--font-mono); }
+    .ja-loop-lbl { font-size: 10px; font-weight: 650; font-family: var(--font-mono); }
+    .ja-deep-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.04fr) minmax(0, 1fr);
+      gap: 14px;
+      align-items: start;
+    }
+    .ja-matrix th, .ja-matrix td {
+      padding: 7px 7px;
+      white-space: nowrap;
+      font-size: 12px;
+    }
+    .ja-spark-bw {
+      position: relative;
+      height: 16px;
+      width: 78px;
+    }
+    .ja-spark-w {
+      position: absolute;
+      top: 7.5px;
+      height: 1.5px;
+      background: var(--border-strong);
+    }
+    .ja-spark-iqr {
+      position: absolute;
+      top: 3px;
+      height: 10px;
+      border-radius: 3px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent);
+    }
+    .ja-spark-med {
+      position: absolute;
+      top: 1px;
+      height: 14px;
+      width: 2.5px;
+      border-radius: 2px;
+      background: var(--accent-strong);
+      transform: translateX(-1px);
+    }
+    .ja-row-active td { background: var(--accent-soft); }
+    .ja-micro-bar {
+      display: flex;
+      height: 9px;
+      width: 156px;
+      border-radius: 4px;
+      overflow: hidden;
+      background: var(--bg-muted);
+      gap: 1px;
+    }
+    .ja-micro-bar span { display: block; height: 100%; }
+    .ja-tooltip {
+      position: fixed;
+      z-index: 9999;
+      max-width: 310px;
+      padding: 7px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--fg-strong);
+      color: var(--bg-surface);
+      font-size: 11.5px;
+      line-height: 1.4;
+      pointer-events: none;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.22);
+    }
+    .ja-tooltip[hidden] { display: none !important; }
+
+    /* ==================== DOCUMENT BOARD COMPACT HEADER & TYPE GRAMMAR (INC 2) ==================== */
+    .doc-head-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 8px;
+      padding-bottom: 0;
+    }
+    .doc-head-tabs {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      margin-bottom: -1px;
+    }
+    .doc-head-tabs .subnav-tab {
+      padding: 6px 10px 8px;
+      font-size: 12.5px;
+    }
+    .doc-head-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding-bottom: 6px;
+      flex-wrap: wrap;
+    }
+    .doc-meta-pill {
+      font-size: 11.5px;
+      color: var(--fg-faint);
+      white-space: nowrap;
+    }
+    .doc-search-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      width: 215px;
+    }
+    .doc-search-wrap svg {
+      position: absolute;
+      left: 8px;
+      width: 13px;
+      height: 13px;
+      color: var(--fg-faint);
+      pointer-events: none;
+    }
+    .doc-search-input {
+      width: 100%;
+      height: 27px;
+      padding: 0 24px 0 26px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      color: var(--fg-strong);
+      font-size: 12px;
+    }
+    .doc-search-input:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    .doc-search-clear {
+      position: absolute;
+      right: 4px;
+      width: 18px;
+      height: 18px;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--fg-dim);
+      font-size: 13px;
+      line-height: 1;
+      cursor: pointer;
+    }
+    .doc-search-clear:hover { background: var(--bg-muted); color: var(--fg-strong); }
+    .doc-filter-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+      margin-bottom: 10px;
+    }
+    .doc-filter-sep {
+      width: 1px;
+      height: 16px;
+      background: var(--border);
+      margin: 0 3px;
+    }
+    .doc-type-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 99px;
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      color: var(--fg);
+      font-size: 11.5px;
+      font-weight: 550;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 0.12s ease, background 0.12s ease;
+    }
+    .doc-type-pill:hover { border-color: var(--border-strong); color: var(--fg-strong); }
+    .doc-type-pill.active {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent-strong);
+      font-weight: 650;
+    }
+    .doc-type-pill .mono { font-size: 10.5px; opacity: 0.78; }
+    .doc-type-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+    .doc-card-head { flex-wrap: wrap; gap: 4px 6px; row-gap: 4px; }
+    .doc-card-key { white-space: nowrap; flex-shrink: 0; font-size: 10.8px; color: var(--accent-strong); font-weight: 650; text-decoration: none; }
+    .doc-card-key:hover { text-decoration: underline; }
+    .doc-title-link { color: inherit; text-decoration: none; }
+    .doc-title-link:hover { color: var(--accent-strong); }
+    .doc-card-head .ver-chip { white-space: nowrap; flex-shrink: 0; font-size: 10px; padding: 1px 5px; margin-left: auto; }
+    .doc-board { grid-template-columns: auto repeat(4, minmax(0, 1fr)); }
+    .doc-lane { min-width: 0; }
+    .doc-card-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding-top: 5px;
+      margin-top: 2px;
+      border-top: 1px solid var(--border-subtle);
+      font-size: 11px;
+      color: var(--fg-dim);
+    }
+    .doc-foot-syms {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+    }
+    .doc-foot-sym {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      color: var(--fg-dim);
+    }
+    .doc-foot-sym.warn { color: var(--state-warn); font-weight: 600; }
+    .doc-detail-link {
+      color: var(--accent-strong);
+      font-weight: 600;
+      font-size: 11px;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .doc-detail-link:hover { text-decoration: underline; }
+    .doc-reader-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-subtle);
+      font-size: 12px;
+    }
+    .doc-rel-item {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 9px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      text-decoration: none;
+      color: inherit;
+      transition: border-color 0.12s ease, background 0.12s ease;
+    }
+    .doc-rel-item:hover { border-color: var(--accent); background: var(--bg-surface); }
+    .doc-graph-svg { width: 100%; height: auto; display: block; }
+    .doc-graph-node { cursor: pointer; }
+    .doc-graph-node:hover rect { stroke: var(--accent); stroke-width: 2; }
+
+    /* ==================== PRODUCTION 3-PANE TASK DETAIL WORKBENCH (INC 2) ==================== */
+    .td-header {
+      padding-bottom: 10px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .td-header-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .td-title-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .td-title {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--fg-strong);
+      line-height: 1.25;
+    }
+    .td-telemetry-strip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+      color: var(--fg-dim);
+    }
+    .td-meta-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-subtle);
+      white-space: nowrap;
+    }
+    .td-alert {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 12px;
+      margin-bottom: 10px;
+      border-radius: var(--radius-sm);
+      font-size: 12.5px;
+      flex-wrap: wrap;
+    }
+    .td-alert.danger {
+      background: var(--state-danger-bg);
+      border: 1px solid var(--state-danger-border);
+      color: var(--fg-strong);
+    }
+    .td-decision-box {
+      padding: 10px 12px;
+      margin-bottom: 10px;
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--state-warn-border);
+    }
+    .td-decision-opts {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 7px;
+    }
+    .td-dec-opt {
+      text-align: left;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 12px;
+    }
+    .td-dec-opt:hover { border-color: var(--accent); background: var(--bg-surface); }
+    .td-dec-opt.selected { border-color: var(--accent); background: var(--accent-soft); }
+    .td-deck-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+    .td-command-deck {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px 16px;
+      padding: 8px 12px;
+      margin-bottom: 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+    }
+    .td-panes {
+      display: grid;
+      gap: 10px;
+      align-items: stretch;
+    }
+    .td-pane {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 480px;
+      max-height: calc(100vh - 250px);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .td-pane-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 0 8px 0 6px;
+      height: 36px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-subtle);
+      flex-shrink: 0;
+    }
+    .td-pane-tabs {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      overflow-x: auto;
+    }
+    .td-pane-tabs button {
+      border: 0;
+      background: transparent;
+      color: var(--fg-dim);
+      font-size: 11.5px;
+      font-weight: 550;
+      padding: 8px 8px 7px;
+      border-bottom: 2px solid transparent;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .td-pane-tabs button:hover { color: var(--fg-strong); }
+    .td-pane-tabs button.active {
+      color: var(--accent-strong);
+      border-bottom-color: var(--accent);
+      font-weight: 650;
+    }
+    .td-pane-body {
+      padding: 12px;
+      overflow-y: auto;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+    .td-code {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--bg-muted);
+      color: var(--fg-strong);
+    }
+    .td-md-h { margin: 12px 0 5px; font-size: 13.5px; font-weight: 700; color: var(--fg-strong); }
+    .td-md-h:first-child { margin-top: 0; }
+    .td-md-p { margin: 0 0 8px; font-size: 12.8px; line-height: 1.5; color: var(--fg); }
+    .td-md-list { margin: 0 0 8px; padding-left: 18px; font-size: 12.5px; display: flex; flex-direction: column; gap: 4px; }
+    .td-chk { list-style: none; margin-left: -18px; display: flex; gap: 6px; align-items: baseline; }
+    .td-chk.done { color: var(--fg-dim); }
+    .td-md-editor {
+      width: 100%;
+      padding: 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-subtle);
+      color: var(--fg-strong);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.5;
+      resize: vertical;
+    }
+    .td-ev-card {
+      padding: 9px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+    }
+    .td-shot-card {
+      padding: 7px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .td-shot-thumb {
+      height: 54px;
+      border-radius: 4px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg-muted);
+      border: 1px dashed var(--border-strong);
+    }
+    .td-chat-stream {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1;
+      margin-bottom: 10px;
+    }
+    .td-msg {
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      font-size: 12.3px;
+    }
+    .td-msg.operator { background: var(--accent-soft); border-color: var(--accent-border); }
+    .td-msg.reviewer { background: var(--state-warn-bg); border-color: var(--state-warn-border); }
+    .td-msg.steward { background: var(--state-info-bg); border-color: var(--state-info-border); }
+    .td-msg-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 4px; font-size: 11.5px; color: var(--fg-strong); }
+    .td-msg-text { line-height: 1.45; color: var(--fg); }
+    .td-steer-form { display: flex; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
+    .td-step-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-subtle);
+    }
+    .td-cli-pre {
+      margin: 0;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: #0f172a;
+      color: #e2e8f0;
+      font-family: var(--font-mono);
+      font-size: 11.2px;
+      line-height: 1.55;
+      overflow-x: auto;
+      white-space: pre-wrap;
+    }
+    .td-commit-row {
+      width: 100%;
+      padding: 7px 9px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .td-commit-row:hover { border-color: var(--border-strong); }
+    .td-commit-row.active { border-color: var(--accent); background: var(--accent-soft); }
+    .td-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 2000;
+      background: rgba(15, 23, 42, 0.55);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .td-modal {
+      width: min(860px, 100%);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      overflow: hidden;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.3);
+    }
+
+    /* ==================== 3-PANE INTERACTIVE WIKI WORKSPACE (INC 2) ==================== */
+    .wk-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding-bottom: 8px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .wk-crumbs {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      flex-wrap: wrap;
+    }
+    .wk-crumb-btn {
+      border: 0;
+      background: transparent;
+      color: var(--accent-strong);
+      font-family: inherit;
+      font-size: inherit;
+      padding: 0;
+      cursor: pointer;
+    }
+    .wk-crumb-btn:hover { text-decoration: underline; }
+    .wk-topbar-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .wk-shell {
+      display: grid;
+      grid-template-columns: 248px minmax(0, 1fr);
+      gap: 12px;
+      align-items: start;
+    }
+    .wk-shell.with-toc {
+      grid-template-columns: 248px minmax(0, 1fr) 224px;
+    }
+    .wk-tree-pane {
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      max-height: calc(100vh - 150px);
+      overflow: hidden;
+    }
+    .wk-tree-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 650;
+      color: var(--fg-strong);
+      background: var(--bg-subtle);
+    }
+    .wk-tree-scroll {
+      padding: 6px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .wk-tree-foot {
+      padding: 7px 10px;
+      border-top: 1px solid var(--border);
+      font-size: 10px;
+      background: var(--bg-subtle);
+    }
+    .wk-folder-row {
+      display: flex;
+      align-items: center;
+      border-radius: 5px;
+    }
+    .wk-folder-row:hover { background: var(--bg-subtle); }
+    .wk-folder-row.active { background: var(--accent-soft); }
+    .wk-caret {
+      border: 0;
+      background: transparent;
+      color: var(--fg-dim);
+      width: 20px;
+      height: 24px;
+      cursor: pointer;
+      font-size: 11px;
+      flex-shrink: 0;
+    }
+    .wk-folder-btn {
+      flex: 1;
+      border: 0;
+      background: transparent;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 6px 4px 2px;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 650;
+      color: var(--fg-strong);
+      text-align: left;
+      min-width: 0;
+    }
+    .wk-folder-files {
+      padding-left: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      margin: 2px 0 4px;
+    }
+    .wk-file-btn {
+      width: 100%;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 7px;
+      cursor: pointer;
+      text-align: left;
+      font-size: 11.8px;
+      color: var(--fg);
+      min-width: 0;
+    }
+    .wk-file-btn:hover { background: var(--bg-subtle); color: var(--fg-strong); }
+    .wk-file-btn.active { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+    .wk-file-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .wk-article-pane {
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      padding: 18px 22px;
+      min-width: 0;
+    }
+    .wk-article-head {
+      padding-bottom: 12px;
+      margin-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .wk-title { margin: 0 0 6px; font-size: 21px; font-weight: 750; color: var(--fg-strong); line-height: 1.25; }
+    .wk-lead { margin: 0; font-size: 13.5px; color: var(--fg-dim); line-height: 1.5; }
+    .wk-prose { font-size: 13.5px; line-height: 1.62; color: var(--fg); }
+    .wk-h2 { margin: 20px 0 8px; font-size: 16px; font-weight: 700; color: var(--fg-strong); padding-bottom: 4px; border-bottom: 1px solid var(--border-subtle); }
+    .wk-h2:first-child { margin-top: 0; }
+    .wk-h3 { margin: 14px 0 6px; font-size: 14px; font-weight: 650; color: var(--fg-strong); }
+    .wk-p { margin: 0 0 10px; }
+    .wk-list { margin: 0 0 12px; padding-left: 20px; display: flex; flex-direction: column; gap: 5px; }
+    .wk-callout {
+      padding: 10px 13px;
+      margin: 12px 0;
+      border-radius: var(--radius-sm);
+      background: var(--state-info-bg);
+      border: 1px solid var(--state-info-border);
+      font-size: 12.8px;
+      color: var(--fg-strong);
+    }
+    .wk-code {
+      margin: 10px 0 14px;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: #0f172a;
+      color: #e2e8f0;
+      font-family: var(--font-mono);
+      font-size: 11.8px;
+      line-height: 1.5;
+      overflow-x: auto;
+    }
+    .wk-table-wrap { overflow-x: auto; margin: 10px 0 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+    .wk-link {
+      display: inline-flex;
+      align-items: center;
+      padding: 0 5px;
+      border-radius: 4px;
+      background: var(--accent-soft);
+      color: var(--accent-strong);
+      font-weight: 600;
+      font-size: 12.5px;
+      text-decoration: none;
+    }
+    .wk-link:hover { text-decoration: underline; }
+    .wk-backlinks {
+      margin-top: 20px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+    .wk-toc-pane {
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      position: sticky;
+      top: 0;
+    }
+    .wk-toc-list { display: flex; flex-direction: column; gap: 3px; }
+    .wk-toc-item {
+      border: 0;
+      background: transparent;
+      text-align: left;
+      padding: 3px 6px;
+      border-radius: 4px;
+      font-size: 11.8px;
+      color: var(--fg-dim);
+      cursor: pointer;
+    }
+    .wk-toc-item:hover { background: var(--bg-subtle); color: var(--accent-strong); }
+    .wk-toc-item.lv-3 { padding-left: 14px; font-size: 11.2px; }
+    @media (max-width: 1180px) {
+      .td-panes { grid-template-columns: 1fr !important; }
+      .td-pane { max-height: none; min-height: 260px; }
+      .wk-shell.with-toc { grid-template-columns: 220px minmax(0, 1fr); }
+      .wk-toc-pane { display: none; }
+    }
+    .doc-kind-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10.5px;
+      font-weight: 650;
+      background: var(--bg-muted);
+      color: var(--fg);
+    }
+    .doc-kind-chip.plan { background: color-mix(in srgb, #3b63d6 14%, transparent); color: #3b63d6; }
+    .doc-kind-chip.decision { background: color-mix(in srgb, #b05c0d 15%, transparent); color: #b05c0d; }
+    .doc-kind-chip.research { background: color-mix(in srgb, #7c3aed 14%, transparent); color: #7c3aed; }
+    .doc-kind-chip.guide { background: color-mix(in srgb, #0d9488 14%, transparent); color: #0d9488; }
+    .doc-kind-chip.story { background: color-mix(in srgb, #1d7a46 14%, transparent); color: #1d7a46; }
+    [data-theme="dark"] .doc-kind-chip.plan { color: #8cb4ff; }
+    [data-theme="dark"] .doc-kind-chip.decision { color: #f6b26b; }
+    [data-theme="dark"] .doc-kind-chip.research { color: #c4b5fd; }
+    [data-theme="dark"] .doc-kind-chip.guide { color: #5eead4; }
+    [data-theme="dark"] .doc-kind-chip.story { color: #6ee7b7; }
+    .doc-card-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--fg-faint);
+      margin-top: 2px;
+    }
+    .doc-empty-lane {
+      padding: 14px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px dashed var(--border);
+      text-align: center;
+      font-size: 11.5px;
+      color: var(--fg-faint);
+    }
+
+    /* ==================== LIVE ACTIVE PULSE & CLARITY FLOW STYLES (INC 2) ==================== */
+    @keyframes livePulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(29, 122, 70, 0.55); opacity: 1; }
+      60% { box-shadow: 0 0 0 6px rgba(29, 122, 70, 0); opacity: 0.85; }
+    }
+    @keyframes liveShimmer {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(260%); }
+    }
+    .live-beacon {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--state-ok);
+      margin-right: 5px;
+      vertical-align: middle;
+      animation: livePulse 1.8s ease-out infinite;
+    }
+    .live-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      border-radius: 99px;
+      background: var(--state-ok-bg);
+      border: 1px solid var(--state-ok-border);
+      color: var(--state-ok);
+      font-size: 10.5px;
+      font-weight: 650;
+      font-family: var(--font-mono);
+    }
+    .hc.is-running {
+      border-color: var(--state-ok-border);
+      background: color-mix(in srgb, var(--state-ok) 4%, var(--bg-surface));
+    }
+    .hc-live-strip {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 5px 7px;
+      border-radius: 5px;
+      background: var(--state-ok-bg);
+      border: 1px solid var(--state-ok-border);
+      font-size: 11px;
+    }
+    .hc-live-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      color: var(--state-ok);
+      font-weight: 600;
+    }
+    .hc-live-bar {
+      position: relative;
+      height: 3px;
+      border-radius: 99px;
+      background: color-mix(in srgb, var(--state-ok) 20%, transparent);
+      overflow: hidden;
+    }
+    .hc-live-bar::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 42%;
+      border-radius: 99px;
+      background: var(--state-ok);
+      animation: liveShimmer 1.9s ease-in-out infinite;
+    }
+    .td-clarity-summary {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .td-cs-tile {
+      padding: 10px 12px;
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .td-clarity-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.48fr) minmax(300px, 0.92fr);
+      gap: 12px;
+      align-items: start;
+    }
+    .td-pipe-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      font-size: 11px;
+      font-weight: 700;
+      font-family: var(--font-mono);
+      background: var(--bg-muted);
+      color: var(--fg-dim);
+    }
+    .td-pipe-pill.ok { background: var(--state-ok-bg); color: var(--state-ok); border: 1px solid var(--state-ok-border); }
+    .td-pipe-pill.active { background: var(--state-info-bg); color: var(--state-info); border: 1px solid var(--state-info-border); }
+    .td-pipe-pill.fail { background: var(--state-danger-bg); color: var(--state-danger); border: 1px solid var(--state-danger-border); }
+    @media (prefers-reduced-motion: reduce) {
+      .live-beacon, .hc-live-bar::after { animation: none; }
+    }
+    @media (max-width: 1100px) {
+      .td-clarity-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .td-clarity-grid { grid-template-columns: 1fr; }
+    }
+
+    /* Ensure zero clipping on narrow 3-column comparator panes (~600px) */
+    .status-footer { overflow: hidden; }
+    .footer-left, .footer-right { overflow: hidden; text-overflow: ellipsis; }
+    @media (max-width: 820px) {
+      .footer-extra { display: none; }
+      .ja-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 1100px) {
+      .monitor-grid { grid-template-columns: 1fr; }
+      .ja-deep-grid { grid-template-columns: 1fr; }
+      .ja-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .tb-grid { grid-template-columns: 1fr; gap: 14px; }
+      .tb-col { padding: 0; border-right: 0; }
+    }
+  </style>
+</head>
+<body>
+<div class="app-shell">
+  <div class="app-body" id="appBody">
+    <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
+      <div class="brand-bar">
+        <a class="brand-mark" href="#overview">
+          <span class="brand-logo" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8 7.5 11 15.5M16 7.5 13 15.5"/></svg>
+          </span>
+          <span class="brand-text">Agent Studio</span>
+        </a>
+        <button class="icon-btn" id="collapseRailBtn" type="button" title="Collapse sidebar" aria-label="Collapse sidebar">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+        </button>
+      </div>
+
+      <nav class="nav-scroll">
+        <div class="nav-group">
+          <div class="nav-group-label">Work</div>
+          <a class="nav-item" href="#overview" data-nav="overview">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+            <span class="nav-label">Overview</span>
+          </a>
+          <a class="nav-item" href="#tasks" data-nav="tasks">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="11" rx="1"/><rect x="17" y="4" width="4" height="14" rx="1"/></svg>
+            <span class="nav-label">Taskboard</span>
+            <span class="nav-count">130</span>
+          </a>
+          <a class="nav-item" href="#projects" data-nav="projects">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <span class="nav-label">Projects</span>
+          </a>
+          <a class="nav-item" href="#decisions/activity" data-nav="decisions">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m5 12 5 5L20 7"/></svg>
+            <span class="nav-label">Decisions</span>
+            <span class="nav-count acute">10</span>
+          </a>
+          <a class="nav-item" href="#chat" data-nav="chat">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span class="nav-label">Chat</span>
+          </a>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">Context</div>
+          <a class="nav-item" href="#documents" data-nav="documents">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+            <span class="nav-label">Documents</span>
+            <span class="nav-count">151</span>
+          </a>
+          <a class="nav-item" href="#wiki/folders" data-nav="wiki">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            <span class="nav-label">Wiki</span>
+          </a>
+          <a class="nav-item" href="#goals" data-nav="goals">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>
+            <span class="nav-label">Goals</span>
+            <span class="nav-count">9</span>
+          </a>
+          <a class="nav-item" href="#hierarchy" data-nav="hierarchy">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="5" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M12 7.5V12m0 0H6v3.5m6-3.5h6v3.5"/></svg>
+            <span class="nav-label">Team</span>
+          </a>
+          <a class="nav-item" href="#instructions" data-nav="instructions">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"/><path d="m10 8 6 4-6 4z"/></svg>
+            <span class="nav-label">Instructions</span>
+            <span class="nav-count">103</span>
+          </a>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">Run</div>
+          <a class="nav-item" href="#development" data-nav="development">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+            <span class="nav-label">Development</span>
+          </a>
+          <a class="nav-item" href="#delivery/environments" data-nav="delivery">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>
+            <span class="nav-label">Delivery</span>
+          </a>
+          <a class="nav-item" href="#operations" data-nav="operations">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+            <span class="nav-label">Operations</span>
+          </a>
+          <a class="nav-item" href="#insights/journey" data-nav="insights">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+            <span class="nav-label">Insights</span>
+          </a>
+          
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">Administration</div>
+          <a class="nav-item" href="#users" data-nav="users">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg>
+            <span class="nav-label">Users</span>
+          </a>
+          <a class="nav-item" href="#installation" data-nav="installation">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8 7.5 11 15.5M16 7.5 13 15.5"/></svg>
+            <span class="nav-label">Installation</span>
+          </a>
+          <a class="nav-item" href="#settings/models" data-nav="settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span class="nav-label">Workspace settings</span>
+          </a>
+          <a class="nav-item" href="#style-system" data-nav="style-system">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+            <span class="nav-label">Style system</span>
+          </a>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <a class="nav-item" href="#doku" data-nav="doku">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span class="nav-label">Handbook</span>
+        </a>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="scope-bar">
+          <button class="icon-btn bordered mobile-menu-btn" id="mobileMenuBtn" type="button" aria-label="Open menu">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          </button>
+          <select class="scope-select" id="workspaceSelect" aria-label="Workspace">
+            <option value="studio">Studio Engineering</option>
+            <option value="ops">Platform Operations</option>
+          </select>
+          <span class="scope-sep">/</span>
+          <select class="scope-select" id="projectSelect" aria-label="Project scope">
+            <option value="all">All projects</option>
+            <option value="AGT">Agent Studio (AGT)</option>
+            <option value="TE">Token Economy (TE)</option>
+            <option value="QS">Quality Studio (QS)</option>
+            <option value="VL">Voice Lint (VL)</option>
+          </select>
+        </div>
+
+        <div class="top-actions">
+          <button class="search-trigger" type="button" id="searchTrigger" aria-label="Search">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            Search cards and records <span class="kbd">Ctrl K</span>
+          </button>
+          <a class="live-chip" href="#delivery/environments" title="Production deploy"><span class="dot ok"></span>Live <b>Deploy 82 · ae2e8dd92</b></a>
+          <button class="icon-btn bordered" id="themeToggleBtn" type="button" title="Toggle theme" aria-label="Toggle theme">
+            <svg id="themeIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <main class="view-scroll" id="viewRoot" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <footer class="status-footer">
+    <div class="footer-left">
+      <span class="quota-pill"><span class="dot ok"></span> Captured 13 Dec 2026, 20:07 UTC</span>
+      <span class="footer-extra">studio-op · studio.example.com</span>
+      <button class="proto-toggle" type="button" id="protoToggle" title="Show which AGT cards each view stands for">Prototype notes</button>
+    </div>
+    <div class="footer-right" id="footerQuota">
+      <span class="quota-pill"><span class="footer-extra">Weekly quota: </span>Claude <strong>44 %</strong> · Codex <strong>5 %</strong></span>
+    </div>
+  </footer>
+</div>
+
+<div class="drawer-backdrop" id="drawerBackdrop"></div>
+<aside class="drawer" id="drawer" role="dialog" aria-label="Record inspector" tabindex="-1">
+  <div class="drawer-head">
+    <div style="min-width:0">
+      <div class="mono dim" id="drawerKey"></div>
+      <h2 id="drawerTitle" style="margin:3px 0 0;font-size:15.5px;color:var(--fg-strong);line-height:1.3"></h2>
+    </div>
+    <button class="icon-btn" id="drawerCloseBtn" type="button" aria-label="Close inspector">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+    </button>
+  </div>
+  <div class="drawer-body" id="drawerBody" tabindex="0"></div>
+</aside>
+
+<script src="data.js"></script>
+<script src="views-extended.js"></script>
+<script src="data-inc2.js"></script>
+<script src="journeys-analytics.js"></script>
+<script src="task-detail-pro.js"></script>
+<script src="wiki-workspace.js"></script>
+<script src="pages-complete.js"></script>
+<script src="capture-1213.js"></script>
+<script src="feature-cards.js"></script>
+<script src="inc3-data.js"></script>
+<script src="inc3-core.js"></script>
+  <script src="inc3-pages.js"></script>
+<script>
+(function () {
+  const D = window.STUDIO_DATA_INC2;
+
+  const state = {
+    route: 'monitoring',
+    project: 'all',
+    theme: 'light',
+    selectedChangeId: 'CH-AGT-28',
+    changeFilter: 'all',
+    syncedChanges: {},
+    orgSelectedId: 'quality-lead',
+    orgZoom: 1,
+    orgNodes: D.orgNodesInc2.map(n => ({ ...n })),
+    boardLayout: 'handoff', // scan | handoff | detail
+    boardView: 'board',     // board | list | archive
+    restoredArchive: {},
+    boardSearch: '',
+    boardLaneFilter: 'all',
+    collapsedLanes: {},
+    taskDetailKey: null,
+    taskDetailTab: 'brief', // brief | runs | review | changes | relations | result
+    syncedTaskPins: {},
+    taskFollowups: {},
+    taskVerdicts: {},
+    draftLaneExpanded: false,
+    docSearch: '',
+    docType: 'all',        // all | Plan | Decision | Research | Guide | Story | Unclassified
+    docDriftOnly: false,
+    docDecisionsOnly: false,
+    docView: 'board',      // board | list | wiki
+    docDetailKey: null,
+    docDetailTab: 'content', // content | readers | relations | history | tasks
+    syncedDocs: {},
+    docReadAck: {},
+    docNotifiedReaders: {},
+    journeyMode: 'recorded',
+    journeyPhase: 'all',
+    billingMode: 'subscription',
+    settingsOpen: { 'cli-completion': true, 'cli-paths': false, 'cli-sessions': false, 'usage-caps': true },
+  };
+
+  const viewRoot = document.getElementById('viewRoot');
+  const drawer = document.getElementById('drawer');
+  const drawerBackdrop = document.getElementById('drawerBackdrop');
+  const drawerKey = document.getElementById('drawerKey');
+  const drawerTitle = document.getElementById('drawerTitle');
+  const drawerBody = document.getElementById('drawerBody');
+
+  function esc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  }
+
+  function parseHash() {
+    const rawOrig = (location.hash || '#overview').replace(/^#\/?/, '');
+    const raw = rawOrig.toLowerCase();
+    // Match #tasks/AGT-4778 or #tasks/AGT-4778/review
+    const taskMatch = rawOrig.match(/^tasks\/([A-Za-z]+-\d+)(?:\/([a-z-]+))?/i);
+    if (taskMatch) {
+      state.taskDetailKey = taskMatch[1].toUpperCase();
+      state.taskDetailTab = taskMatch[2] ? taskMatch[2].toLowerCase() : 'brief';
+      state.docDetailKey = null;
+      return 'task-detail';
+    }
+    state.taskDetailKey = null;
+    // Match #documents/AGT-W3473 or #documents/AGT-W3473/relations
+    const docMatch = rawOrig.match(/^documents\/([A-Za-z]+-[A-Za-z]*\d+)(?:\/([a-z-]+))?/i);
+    if (docMatch) {
+      state.docDetailKey = docMatch[1].toUpperCase();
+      state.docDetailTab = docMatch[2] ? docMatch[2].toLowerCase() : 'content';
+      return 'doc-detail';
+    }
+    state.docDetailKey = null;
+    if (raw.startsWith('monitoring')) return 'monitoring';
+    if (raw.startsWith('team')) return 'hierarchy';
+    if (raw.includes('tasks') || raw.includes('cards')) return 'tasks';
+    if (raw.startsWith('projects')) return 'projects';
+    if (raw.startsWith('chat')) return 'chat';
+    if (raw.startsWith('goals')) return 'goals';
+    if (raw.startsWith('instructions')) return 'instructions';
+    if (raw.startsWith('development')) return 'development';
+    if (raw.startsWith('delivery')) return 'delivery';
+    if (raw.startsWith('operations')) return 'operations';
+    if (raw.startsWith('users')) return 'users';
+    if (raw.startsWith('installation')) return 'installation';
+    if (raw.startsWith('style-system')) return 'style-system';
+    if (raw.startsWith('doku')) return 'doku';
+    if (raw.includes('insights') || raw.includes('journey')) return 'insights';
+    if (raw.includes('wiki')) return 'wiki';
+    if (raw.includes('documents')) return 'documents';
+    if (raw.includes('hierarchy') || raw.includes('personas')) return 'hierarchy';
+    if (raw.includes('decisions')) return 'decisions';
+    if (raw.includes('settings') || raw.includes('models')) return 'settings';
+    return 'overview';
+  }
+
+  function setTheme(theme) {
+    state.theme = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', state.theme);
+  }
+
+  function openDrawer(key, title, html) {
+    drawerKey.textContent = key;
+    drawerTitle.textContent = title;
+    drawerBody.innerHTML = html;
+    drawer.classList.add('open');
+    drawerBackdrop.classList.add('open');
+    drawerBody.focus();
+  }
+  function closeDrawer() {
+    drawer.classList.remove('open');
+    drawerBackdrop.classList.remove('open');
+  }
+
+  /* ==================== NEW IN INC 2: CHANGE & IMPACT MONITOR ==================== */
+  function renderMonitoring() {
+    const changes = D.changes.filter(c => state.changeFilter === 'all' || c.kind === state.changeFilter);
+    const sel = D.changes.find(c => c.id === state.selectedChangeId) || changes[0] || D.changes[0];
+    const isSynced = !!state.syncedChanges[sel.id];
+
+    return `
+      <div class="subnav" role="tablist" aria-label="Change monitoring views">
+        <button class="subnav-tab active">Change stream &amp; impact</button>
+      </div>
+
+      <div class="page-head">
+        <div class="page-head-left">
+          <h1 class="page-title">Change &amp; Impact Monitor</h1>
+          <span class="page-meta">Universal versioning across Team members, Goals, Prompts/Skills &amp; Documents</span>
+        </div>
+        <div class="page-head-right">
+          <div class="seg" role="group" aria-label="Filter artifact type">
+            ${['all', 'Team member', 'Goal', 'Prompt / Skill', 'Document'].map(k => `
+              <button type="button" class="${state.changeFilter === k ? 'active' : ''}" data-ch-filter="${k}">${k === 'all' ? 'All (4)' : k}</button>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+
+      <!-- Dedicated Stewardship Role Banner -->
+      <section class="steward-banner" aria-label="Org and Change Steward status">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <span class="badge info">Department · Ellis · Organisation</span>
+          <span style="font-size:13px;color:var(--fg-strong)">
+            Watching <strong>4 recent artifact version changes</strong> across 13 projects:
+            <strong style="color:var(--state-ok)">2 effective</strong> ·
+            <strong style="color:var(--state-warn)">1 trade-off alert</strong> ·
+            <strong style="color:var(--state-danger)">1 version drift (2 cards)</strong>
+          </span>
+        </div>
+        <button class="pill-btn" type="button" data-open-steward="1">Inspect Organisation remit →</button>
+      </section>
+
+      <div class="monitor-grid">
+        <!-- Left: Version Change Stream -->
+        <section class="panel" style="margin-bottom:0">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Versioned artifact changes</h2>
+              <span class="panel-sub">Select a change to inspect blast radius &amp; measured before/after effect</span>
+            </div>
+          </div>
+          <div class="panel-body" style="display:flex;flex-direction:column;gap:9px">
+            ${changes.map(c => {
+              const vTone = c.verdict === 'effective' ? 'ok' : c.verdict === 'tradeoff' ? 'warn' : 'danger';
+              const resolved = state.syncedChanges[c.id];
+              return `
+                <article class="change-item ${c.id === sel.id ? 'selected' : ''}" data-sel-change="${c.id}" tabindex="0">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                    <span class="mono dim"><strong>${esc(c.id)}</strong></span>
+                    <span class="badge neutral">${esc(c.kind)}</span>
+                    <span class="ver-chip">${esc(c.fromVer)} → ${esc(c.toVer)}</span>
+                    <span class="badge ${resolved ? 'ok' : vTone}" style="margin-left:auto">${resolved ? 'Reconciled ✓' : esc(c.verdictLabel)}</span>
+                  </div>
+                  <div style="font-weight:650;font-size:13.5px;color:var(--fg-strong)">${esc(c.targetTitle)}</div>
+                  <div class="dim" style="font-size:12px">${esc(c.summary)}</div>
+                  <div class="dim mono" style="font-size:11px;display:flex;justify-content:space-between">
+                    <span>By ${esc(c.author)}</span>
+                    <span>${esc(c.date)}</span>
+                  </div>
+                </article>
+              `;
+            }).join('')}
+          </div>
+        </section>
+
+        <!-- Right: Impact & Outcome Inspector -->
+        <section class="panel" style="margin-bottom:0">
+          <div class="panel-head">
+            <div>
+              <div style="display:flex;align-items:center;gap:6px;margin-bottom:3px">
+                <span class="mono dim">${esc(sel.id)}</span>
+                <span class="badge neutral">${esc(sel.kind)}</span>
+                <span class="ver-chip current">${esc(sel.fromVer)} → ${esc(sel.toVer)}</span>
+              </div>
+              <h2 class="panel-title">${esc(sel.targetTitle)}</h2>
+            </div>
+            <button class="pill-btn primary" type="button" data-sync-change="${sel.id}">
+              ${isSynced ? 'Action applied ✓' : esc(sel.stewardAction)}
+            </button>
+          </div>
+          <div class="panel-body" style="display:flex;flex-direction:column;gap:14px">
+            <div>
+              <h3 class="drawer-section-title">What changed (${esc(sel.fromVer)} → ${esc(sel.toVer)})</h3>
+              <div class="diff-box">
+                ${sel.diff.map(line => `<div class="${line.startsWith('+') ? 'diff-add' : line.startsWith('−') ? 'diff-del' : 'diff-mod'}">${esc(line)}</div>`).join('')}
+              </div>
+            </div>
+
+            <div>
+              <h3 class="drawer-section-title">Measured Before → After Impact</h3>
+              <div style="display:flex;flex-direction:column;gap:8px">
+                ${sel.metrics.map(m => `
+                  <div class="ba-metric">
+                    <div style="display:flex;justify-content:space-between;align-items:center">
+                      <strong style="font-size:12.5px;color:var(--fg-strong)">${esc(m.label)}</strong>
+                      <span class="badge ${m.good ? 'ok' : 'warn'}">${esc(m.delta)}</span>
+                    </div>
+                    <div class="ba-row">
+                      <span class="dim">Before</span>
+                      <div class="ba-bar"><div class="ba-fill-before" style="width:${m.beforePct}%"></div></div>
+                      <span class="mono dim" style="text-align:right">${esc(m.before)}</span>
+                    </div>
+                    <div class="ba-row">
+                      <span class="dim">After</span>
+                      <div class="ba-bar"><div class="ba-fill-after ${m.good ? '' : 'warn'}" style="width:${m.afterPct}%"></div></div>
+                      <span class="mono" style="text-align:right;font-weight:650;color:var(--fg-strong)">${esc(m.after)}</span>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+
+            <div>
+              <h3 class="drawer-section-title">Blast Radius &amp; Version Sync</h3>
+              <div style="display:flex;flex-direction:column;gap:6px">
+                ${sel.blastRadius.map(b => {
+                  const synced = b.synced || isSynced;
+                  return `
+                  <div class="blast-row">
+                    <div>
+                      <span class="badge neutral" style="margin-right:6px">${esc(b.type)}</span>
+                      <strong class="mono">${esc(b.key)}</strong>
+                      <span class="dim"> · ${esc(b.label)}</span>
+                    </div>
+                    <span class="ver-chip ${synced ? 'current' : 'stale'}">${synced ? 'Synced' : 'Version drift'}</span>
+                  </div>`;
+                }).join('')}
+              </div>
+            </div>
+
+            <div style="padding:10px 12px;border-radius:var(--radius-sm);background:var(--state-info-bg);border:1px solid var(--state-info-border);font-size:12.5px">
+              <strong style="color:var(--state-info);display:block;margin-bottom:3px">Ellis (Organisation) assessment</strong>
+              ${esc(sel.stewardNote)}
+            </div>
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  /* ==================== OVERVIEW (INC 2: + Change Pulse) ==================== */
+  function renderOverview() {
+    const projs = D.projects;
+    return `
+      <div class="page-head">
+        <div class="page-head-left">
+          <h1 class="page-title">Overview</h1>
+          <span class="page-meta">Studio Engineering · 13 projects · Version-tracked capture</span>
+        </div>
+        <div class="page-head-right">
+          <button class="pill-btn" type="button" data-jump-route="#monitoring/changes">Open Change Monitor</button>
+          <button class="pill-btn primary" type="button" data-jump-route="#tasks">Triage 12 Escalations</button>
+        </div>
+      </div>
+
+      <section class="attention-strip">
+        <div class="attention-items">
+          <span class="attention-lead"><span class="dot danger"></span>Needs Owner attention</span>
+          <button class="attention-chip" type="button" data-jump-route="#tasks/AGT-4966"><span class="dot danger"></span><strong>12</strong> Escalated (Hold: AGT-4966)</button>
+          <button class="attention-chip" type="button" data-jump-route="#decisions"><span class="dot warn"></span><strong>3</strong> Pending Owner Decisions</button>
+          <button class="attention-chip" type="button" data-jump-route="#tasks"><span class="dot info"></span><strong>46</strong> Human review</button>
+          <button class="attention-chip" type="button" data-jump-route="#monitoring/changes"><span class="dot warn"></span><strong>CH-AGT-28</strong> Quinn (Quality lead) trade-off</button>
+          <button class="attention-chip" type="button" data-jump-route="#tasks/AGT-4778"><span class="live-beacon"></span><strong>2 Live runs</strong> (AGT-4778, AGT-4141)</button>
+        </div>
+      </section>
+
+      <section class="kpi-strip">
+        <div class="kpi-card"><span class="kpi-label">Open cards</span><div class="kpi-value">160</div><div class="kpi-sub">48 Backlog + 5 Active + 107 Done &amp; Decide</div></div>
+        <div class="kpi-card"><span class="kpi-label">Recent artifact changes</span><div class="kpi-value">4</div><div class="kpi-sub">1 Team · 1 Goal · 1 Prompt · 1 Doc</div></div>
+        <div class="kpi-card"><span class="kpi-label">Measured positive impact</span><div class="kpi-value" style="color:var(--state-ok)">-79%</div><div class="kpi-sub">Reverted picks after prompt-brief-check v7</div></div>
+        <div class="kpi-card"><span class="kpi-label">Version drift watch</span><div class="kpi-value" style="color:var(--state-warn)">2</div><div class="kpi-sub">Open cards still pinned to AGT-W3473 @ v3</div></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div><h2 class="panel-title">Project portfolio &amp; active artifact baseline</h2><span class="panel-sub">All 160 open cards reconciled · Linked to Ellis (Organisation)</span></div>
+        </div>
+        <table class="data-table">
+          <thead><tr><th>Project</th><th class="r">Completed (5d)</th><th class="r">Open</th><th class="r">Decisions</th><th>Operations</th><th>Attention &amp; Version Status</th></tr></thead>
+          <tbody>
+            ${projs.map(p => `
+              <tr>
+                <td><span class="proj-tag"><span class="dot" style="background:${p.color}"></span>${esc(p.code)}</span> <strong style="margin-left:6px;color:var(--fg-strong)">${esc(p.name)}</strong></td>
+                <td class="r num"><strong>${p.completed5d}</strong></td>
+                <td class="r num">${p.open}</td>
+                <td class="r num">${p.decisions.toLocaleString('en-US')}</td>
+                <td>${p.opsInterventions > 0 ? `<span style="color:var(--state-warn);font-weight:600">${esc(p.opsStatus)}</span>` : `<span class="dim">${esc(p.opsStatus)}</span>`}</td>
+                <td>
+                  ${p.escalated > 0 ? `<span class="badge danger">${p.escalated} escalated</span>` : ''}
+                  ${p.humanReview > 0 ? `<span class="badge info">${p.humanReview} review</span>` : ''}
+                  ${p.id === 'AGT' ? `<span class="ver-chip stale" style="margin-left:4px">2 drift</span>` : ''}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </section>
+    `;
+  }
+
+  /* ==================== DECISIONS (INC 2: Version-Pinned History!) ==================== */
+  function renderDecisions() {
+    const dec = D.decisions;
+    return `
+      <div class="subnav">
+        <button class="subnav-tab active">Decision activity &amp; version provenance</button>
+      </div>
+      <div class="page-head">
+        <div class="page-head-left">
+          <h1 class="page-title">Decision activity &amp; pinned versions</h1>
+          <span class="page-meta">Decide open Owner escalations below · Every settled decision stays pinned to exact Team, Goal, Prompt &amp; Doc versions</span>
+        </div>
+      </div>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div><h2 class="panel-title">Pending Owner Decisions (3)</h2><span class="panel-sub">High-leverage choices escalated by Quinn (Quality lead), Second opinion &amp; Noa (Cost)</span></div>
+          <span class="badge warn">Needs Owner input</span>
+        </div>
+        <div class="panel-body" style="display:flex;flex-direction:column;gap:8px">
+          ${[
+            { id: 'DEC-AGT-121', task: 'AGT-4966', by: 'Quinn @ v6', q: 'Unblock production gate e1aaf37af: split backend fixture teardown into 4 parallel shards?', rec: 'Split into 4 shards (15.2m → ~4.8m)' },
+            { id: 'DEC-AGT-119', task: 'AGT-3383', by: 'Second opinion @ v2', q: 'SM-12 key placement: external KMS envelope vs host-bound encrypted keystore?', rec: 'External KMS envelope (SM-1 compliant)' },
+            { id: 'DEC-AGT-120', task: 'SPA-86', by: 'Noa (Cost) @ v2', q: '42m quota telemetry gap during runner restart: mark gap as unknown vs interpolate?', rec: 'Mark gap explicitly unknown' },
+          ].map(pd => {
+            const done = !!state.taskVerdicts[pd.id];
+            return `
+              <div class="doc-reader-row" style="padding:10px 12px;align-items:center;flex-wrap:wrap">
+                <div style="min-width:260px;flex:1">
+                  <div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
+                    <strong class="mono" style="color:var(--accent-strong)">${pd.id}</strong>
+                    <a href="#tasks/${pd.task}" class="ver-chip current" style="text-decoration:none">${pd.task} →</a>
+                    <span class="dim" style="font-size:11.5px">Escalated by ${pd.by}</span>
+                  </div>
+                  <div style="font-weight:600;color:var(--fg-strong);font-size:13px">${pd.q}</div>
+                  <div class="dim" style="font-size:11.5px">Recommended: <strong>${pd.rec}</strong></div>
+                </div>
+                <div style="display:flex;gap:6px">
+                  ${done ? '<span class="badge ok">Approved ✓</span>' : `<button type="button" class="pill-btn primary" data-td-verdict="${pd.id}" data-verdict-val="Approved" style="height:26px;font-size:11.5px">Approve recommended</button>`}
+                  <a href="#tasks/${pd.task}" class="pill-btn" style="height:26px;font-size:11.5px;text-decoration:none">Inspect task →</a>
+                </div>
+              </div>`;
+          }).join('')}
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title">Historical decisions with immutable version pins</h2>
+            <span class="panel-sub">Superseded pins are marked calmly (R4) so history never silently rewrites itself</span>
+          </div>
+        </div>
+        <table class="data-table">
+          <thead><tr><th>Decision</th><th>Date</th><th>Outcome</th><th>Pinned Artifact Versions (at decision time)</th><th class="r">Impact</th></tr></thead>
+          <tbody>
+            ${D.decisionRecords.map(dr => `
+              <tr>
+                <td><strong class="mono">${esc(dr.id)}</strong><div style="font-weight:600;color:var(--fg-strong)">${esc(dr.title)}</div></td>
+                <td class="mono dim">${esc(dr.date)}</td>
+                <td><span class="badge ${dr.outcome === 'Approved' ? 'ok' : 'info'}">${esc(dr.outcome)}</span></td>
+                <td>
+                  <div style="display:flex;flex-wrap:wrap;gap:5px">
+                    ${dr.pins.map(p => `
+                      <span class="ver-chip ${p.stale ? 'stale' : 'current'}" title="${p.stale ? 'Later superseded by ' + p.current : 'Still latest version'}">
+                        ${esc(p.kind)}: ${esc(p.ref)}${p.stale ? ' (now ' + esc(p.current) + ')' : ''}
+                      </span>
+                    `).join('')}
+                  </div>
+                </td>
+                <td class="r"><button class="pill-btn" style="height:26px;font-size:11.5px" type="button" data-open-chg="${dr.impactLink}">${esc(dr.impactLink)} →</button></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </section>
+
+      <section class="kpi-strip">
+        <div class="kpi-card"><span class="kpi-label">Recorded on 9 Dec</span><div class="kpi-value">${dec.total}</div><div class="kpi-sub">176 cards · 458 rules + 1 watcher</div></div>
+        <div class="kpi-card"><span class="kpi-label">7-day average</span><div class="kpi-value">${dec.avg7d}</div><div class="kpi-sub">messages / day</div></div>
+        <div class="kpi-card"><span class="kpi-label">Comparison day (27 Nov)</span><div class="kpi-value">${dec.comparison.toLocaleString('en-US')}</div><div class="kpi-sub">Peak benchmark</div></div>
+        <div class="kpi-card"><span class="kpi-label">Pass-through rate</span><div class="kpi-value" style="color:var(--state-ok)">${dec.passRate}</div><div class="kpi-sub">383 of 459 classified outcomes</div></div>
+      </section>
+    `;
+  }
+
+  /* ==================== ORG CHART (INC 2: Steward Role + Versioned Nodes + Change Impact Preview!) ==================== */
+  function renderHierarchy() {
+    const sel = state.orgNodes.find(n => n.id === state.orgSelectedId) || state.orgNodes[5];
+    const lines = [];
+    for (const n of state.orgNodes) {
+      if (n.reportsTo) {
+        const parent = state.orgNodes.find(p => p.id === n.reportsTo);
+        if (parent) {
+          const x1 = parent.x + 107, y1 = parent.y + 84;
+          const x2 = n.x + 107, y2 = n.y;
+          const midY = (y1 + y2) / 2;
+          lines.push(`<path d="M${x1} ${y1} V${midY} H${x2} V${y2}" fill="none" stroke="var(--border-strong)" stroke-width="1.8"/>`);
+        }
+      }
+      for (const advId of (n.advises || [])) {
+        const target = state.orgNodes.find(p => p.id === advId);
+        if (target) {
+          const fromLeft = n.x < target.x;
+          const x1 = fromLeft ? n.x + 214 : n.x;
+          const x2 = fromLeft ? target.x : target.x + 214;
+          lines.push(`<line x1="${x1}" y1="${n.y + 42}" x2="${x2}" y2="${target.y + 42}" stroke="var(--accent)" stroke-width="1.8" stroke-dasharray="5 4"/>`);
+        }
+      }
+    }
+
+    return `
+      <div class="subnav">
+        <button class="subnav-tab">Team activity</button>
+        <button class="subnav-tab active">Organization chart (Versioned)</button>
+        <button class="subnav-tab" data-jump-route="#monitoring/changes">Change &amp; Impact Monitor</button>
+      </div>
+
+      <div class="page-head">
+        <div class="page-head-left">
+          <h1 class="page-title">Organization chart</h1>
+          <span class="page-meta">7 positions · Every role is versioned; editing previews blast radius before saving</span>
+        </div>
+        <div class="page-head-right">
+          <button class="pill-btn primary" type="button" data-sim-impact="${sel.id}">Simulate change impact (${esc(sel.version)} → v${parseInt(sel.version.slice(1)) + 1})</button>
+        </div>
+      </div>
+
+      <div class="org-layout">
+        <div class="canvas-shell">
+          <div class="canvas-bar">
+            <div style="display:flex;align-items:center;gap:14px;font-size:12px;color:var(--fg-dim)">
+              <span><strong style="color:var(--fg-strong)">—</strong> Reports to</span>
+              <span><strong style="color:var(--accent)">- -</strong> Advises / Monitors</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px">
+              <button class="pill-btn" style="height:26px;padding:0 8px" type="button" data-zoom="-0.1">−</button>
+              <span class="mono dim">${Math.round(state.orgZoom * 100)}%</span>
+              <button class="pill-btn" style="height:26px;padding:0 8px" type="button" data-zoom="0.1">+</button>
+              <button class="pill-btn" style="height:26px;padding:0 8px" type="button" data-zoom="reset">Fit</button>
+            </div>
+          </div>
+          <div class="canvas-stage">
+            <div class="canvas-world" style="transform:scale(${state.orgZoom})">
+              <svg class="org-svg" viewBox="0 0 760 440" preserveAspectRatio="xMinYMin meet">${lines.join('')}</svg>
+              ${state.orgNodes.map(n => `
+                <div class="org-node ${n.id === sel.id ? 'selected' : ''} ${n.isNew ? 'steward-node' : ''}" style="left:${n.x}px;top:${n.y}px" data-org-node="${n.id}" tabindex="0">
+                  <div class="org-node-scope" style="justify-content:space-between">
+                    <span>${esc(n.actor)} · ${esc(n.scope)}</span>
+                    <span class="ver-chip ${n.recentlyChanged ? 'stale' : ''}">${esc(n.version)}</span>
+                  </div>
+                  <div class="org-node-title">${esc(n.title)} ${n.isNew ? '<span class="badge info" style="font-size:10px;padding:0 5px">NEW</span>' : ''}</div>
+                  <div class="org-node-remit">${esc(n.remit)}</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+
+        <aside class="inspector-panel">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <span class="badge ${sel.isNew ? 'info' : 'neutral'}">${esc(sel.actor)} · ${esc(sel.scope)}</span>
+            <span class="ver-chip current">${esc(sel.version)}</span>
+          </div>
+          <div>
+            <h2 style="margin:0 0 5px;font-size:17px;color:var(--fg-strong)">${esc(sel.title)}</h2>
+            <p style="margin:0;font-size:12.5px;color:var(--fg)">${esc(sel.remit)}</p>
+          </div>
+          <div style="padding:10px 11px;border-radius:var(--radius-sm);background:var(--state-warn-bg);border:1px solid var(--state-warn-border);font-size:12px">
+            <strong style="color:var(--state-warn);display:block;margin-bottom:4px">Change impact preview</strong>
+            <div style="display:flex;gap:10px;margin-bottom:4px" class="mono">
+              <span><strong>${sel.changeImpact.cards}</strong> cards</span>
+              <span><strong>${sel.changeImpact.roles}</strong> roles</span>
+              <span><strong>${sel.changeImpact.goals}</strong> goals</span>
+            </div>
+            <div>${esc(sel.changeImpact.note)}</div>
+          </div>
+          ${sel.recentlyChanged ? `<button class="pill-btn primary" type="button" data-open-chg="${sel.recentlyChanged}">Inspect ${esc(sel.recentlyChanged)} before/after impact →</button>` : ''}
+          <div>
+            <h3 class="drawer-section-title">Decision rights (${esc(sel.version)})</h3>
+            <ul style="margin:0;padding-left:18px;font-size:12.5px;display:flex;flex-direction:column;gap:4px">
+              ${sel.rights.map(r => `<li>${esc(r)}</li>`).join('')}
+            </ul>
+          </div>
+        </aside>
+      </div>
+    `;
+  }
+
+  /* ==================== TASKBOARD (INC 2: Flat Borderless Handoff + Symbol Grammar!) ==================== */
+  const ICONS = {
+    openai: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M12 4v16M5 8l14 8M19 8 5 16"/></svg>',
+    claude: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M4.5 7.5l15 9M19.5 7.5l-15 9"/></svg>',
+    branch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7M18 8.5c0 4-12 3-12 7"/></svg>',
+    link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l2-2a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-2 2a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
+    pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6a1 1 0 0 1 1-1h1V3H7v2h1a1 1 0 0 1 1 1z"/></svg>',
+    bars: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 18v-4M12 18V9M19 18V5"/></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="m5 12 5 5L20 7"/></svg>',
+    fail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+    retry: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
+    scale: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M5 7h14M3 13l2-6 2 6a2.5 2.5 0 0 1-4 0zm14 0 2-6 2 6a2.5 2.5 0 0 1-4 0z"/></svg>',
+  };
+
+  function thinkingBars(level) {
+    const n = level === 'high' ? 3 : level === 'medium' ? 2 : 1;
+    return `<span class="think-bars" aria-label="Reasoning ${esc(level)}"><i class="${n >= 1 ? 'on' : ''}"></i><i class="${n >= 2 ? 'on' : ''}"></i><i class="${n >= 3 ? 'on' : ''}"></i></span>`;
+  }
+
+  function renderTaskCard(t) {
+    const tel = (D.taskTelemetry && D.taskTelemetry[t.key]) || {};
+    const pins = D.taskVersionPins[t.key] || [];
+    const driftCount = pins.filter(p => p.includes('stale')).length;
+    const proj = D.projects.find(p => p.id === t.project) || { color: '#64748b' };
+    const providerGlyph = t.cli === 'claude' ? ICONS.claude : ICONS.openai;
+    const layout = state.boardLayout;
+
+    // Build compact symbol chips (NO redundant provider text, NO verbose prose!)
+    const syms = [];
+    // 1. Model glyph + short model name + 3-bar thinking meter (replaces "codex · gpt-6.2-sol · high"!)
+    syms.push(`<span class="sym" title="${esc(t.model)} · reasoning: ${esc(t.level)}">${providerGlyph}<span>${esc(t.model)}</span>${thinkingBars(t.level)}</span>`);
+
+    // 2. Test evidence / Review verdict (Handoff + Live Studio)
+    if (tel.tests === 'proven') syms.push(`<span class="sym ok" title="Test evidence: proven">${ICONS.check}<span>Tests</span></span>`);
+    else if (tel.tests === 'failed') syms.push(`<span class="sym danger" title="Test evidence: failed">${ICONS.fail}<span>Tests</span></span>`);
+    else if (tel.tests === 'running') syms.push(`<span class="sym info" title="Verification gate running"><span>Gate</span></span>`);
+
+    // 3. Review verdict / Delivery status (only acute/active states per R4)
+    if (tel.reviewVerdict === 'Accept') syms.push(`<span class="sym ok" title="Automated review accept verdict">${ICONS.check}<span>Accept</span></span>`);
+    else if (tel.delivery === 'Release hold') syms.push(`<span class="sym danger" title="Holding production release"><span>Hold</span></span>`);
+    else if (tel.delivery === 'In integration') syms.push(`<span class="sym info" title="In integration lane"><span>Integ</span></span>`);
+    else if (tel.reviewVerdict === 'Needs input' || tel.reviewVerdict === 'Needs decision') syms.push(`<span class="sym warn" title="Requires Owner decision"><span>Decision</span></span>`);
+
+    // 4. Dependencies symbol (Handoff + Live Studio)
+    if (tel.depsTotal > 0) {
+      const cls = tel.depsOpen > 0 ? 'warn' : 'quiet';
+      syms.push(`<span class="sym ${cls}" title="${tel.depsTotal} dependencies · ${tel.depsOpen} open">${ICONS.link}<span>${tel.depsOpen}/${tel.depsTotal}</span></span>`);
+    }
+
+    // 5. Linked Commits (Handoff)
+    if (tel.commits > 0) {
+      syms.push(`<span class="sym quiet" title="${tel.commits} linked commit(s)${tel.rev ? ' · ' + tel.rev : ''}">${ICONS.branch}<span>${tel.commits}${layout !== 'scan' && tel.rev ? ' · ' + esc(tel.rev.slice(0, 6)) : ''}</span></span>`);
+    }
+
+    // 6. Attempt retry symbol (only when > 1)
+    if (t.attempt > 1) {
+      syms.push(`<span class="sym quiet" title="Run attempt ${t.attempt}">${ICONS.retry}<span>${t.attempt}</span></span>`);
+    }
+
+    // 7. Token bubble (Live Studio)
+    if (tel.tokens && layout !== 'scan') {
+      syms.push(`<span class="sym quiet" title="Total card tokens: ${esc(tel.tokens)}">${ICONS.bars}<span>${esc(tel.tokens)}</span></span>`);
+    }
+
+    // 8. Inc 2 Version Pin / Drift symbol
+    if (driftCount > 0) {
+      syms.push(`<span class="sym warn" title="${driftCount} pinned reference(s) superseded — click card to sync">${ICONS.pin}<span>${driftCount} drift</span></span>`);
+    } else if (pins.length > 0 && layout !== 'scan') {
+      syms.push(`<span class="sym quiet" title="${pins.length} synced version pins">${ICONS.pin}<span>${pins.length}</span></span>`);
+    }
+
+    return `
+      <article class="hc ${tel.running ? 'is-running' : ''} ${t.acute ? 'is-acute' : ''}" data-inspect-task="${t.key}" tabindex="0">
+        <div class="hc-head">
+          <div class="hc-head-l">
+            <span class="dot" style="background:${proj.color}" title="${esc(t.project)}"></span>
+            <a class="hc-key" href="#tasks/${esc(t.key)}" data-open-task-detail="${esc(t.key)}" style="text-decoration:none" title="Open full task detail">${esc(t.key)}</a>
+            ${tel.dossier ? `<span class="hc-dossier" title="Dossier · ${esc(tel.dossier)}">${esc(tel.dossier)}</span>` : ''}
+          </div>
+          <div class="hc-head-r">
+            ${tel.grade ? `<span class="hc-grade ${esc(tel.grade)}" title="Code review grade ${esc(tel.grade)}">${esc(tel.grade)}</span>` : ''}
+            ${tel.ownerInitials ? `<span class="hc-owner" title="Owner: ${esc(tel.ownerFull)}">${esc(tel.ownerInitials)}</span>` : ''}
+            ${tel.canPickNext ? `<button type="button" class="hc-next-btn" data-pick-next="${t.key}" title="Pick next — move to front of Ready queue">⤴</button>` : ''}
+            ${tel.updated ? `<span class="hc-age" title="Last activity ${esc(tel.updated)} ago">${esc(tel.updated)}</span>` : ''}
+          </div>
+        </div>
+
+        <h3 class="hc-title"><a href="#tasks/${esc(t.key)}" data-open-task-detail="${esc(t.key)}" style="color:inherit;text-decoration:none">${esc(t.title)}</a></h3>
+
+        ${tel.running ? `
+          <div class="hc-live-strip" title="Actively executing on remote runner">
+            <div class="hc-live-row">
+              <span><span class="live-beacon"></span>LIVE · ${esc(t.key === 'AGT-4778' ? 'Running lint:structure' : 'Running integration gate')}</span>
+              <span class="mono">${esc(t.key === 'AGT-4778' ? '4m 12s · runner-02' : '6m 40s · exec-eu-01')}</span>
+            </div>
+            <div class="hc-live-bar" aria-hidden="true"></div>
+          </div>
+        ` : ''}
+
+        ${layout !== 'scan' && tel.decisionLink ? `
+          <div class="hc-decision" title="Linked decision: ${esc(tel.decisionLink)}">
+            <span style="width:11px;height:11px;display:inline-flex;flex-shrink:0">${ICONS.scale}</span>
+            <span style="overflow:hidden;text-overflow:ellipsis">${esc(tel.decisionLink)}</span>
+          </div>
+        ` : ''}
+
+        <div class="hc-signals">${syms.join('')}</div>
+
+        ${layout !== 'scan' && tel.pipeDots ? `
+          <div class="hc-pipe">
+            <div class="hc-pipe-l">
+              <span class="pipe-dots" aria-hidden="true">${tel.pipeDots.map(s => `<i class="${s}"></i>`).join('')}</span>
+              <span class="hc-pipe-label">${esc(tel.pipeLabel || '')}</span>
+            </div>
+            ${t.column === 'decide' ? `<a class="hc-review-link" href="#tasks/${esc(t.key)}/review" data-open-task-detail="${esc(t.key)}" data-open-task-tab="review" style="text-decoration:none">Review →</a>` : `<a class="hc-review-link" href="#tasks/${esc(t.key)}" data-open-task-detail="${esc(t.key)}" style="text-decoration:none;color:var(--fg-dim)">Detail →</a>`}
+          </div>
+        ` : ''}
+
+        ${layout === 'detail' ? `
+          <div class="hc-detail-box">
+            <div>${esc(t.summary)}</div>
+            ${tel.depsList && tel.depsList.length ? `<div class="mono" style="font-size:10.5px">Deps: ${tel.depsList.map(d => esc(d)).join(' · ')}</div>` : ''}
+            ${pins.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px">${pins.map(p => `<span class="ver-chip ${p.includes('stale') ? 'stale' : 'current'}" style="font-size:10px">${esc(p)}</span>`).join('')}</div>` : ''}
+          </div>
+        ` : ''}
+      </article>
+    `;
+  }
+
+  function renderLane(id, tone, label, countText, cards) {
+    const collapsed = !!state.collapsedLanes[id];
+    return `
+      <div class="tb-lane">
+        <button type="button" class="tb-lane-bar" data-lane="${tone}" data-toggle-lane="${id}" aria-expanded="${!collapsed}">
+          <span style="display:inline-flex;align-items:center;gap:6px">
+            <span class="dim" style="font-size:10px">${collapsed ? '▸' : '▾'}</span>
+            <span class="dot ${tone === 'ready' ? 'ok' : tone === 'progress' ? 'warn' : tone === 'escalated' ? 'danger' : tone === 'review' ? 'info' : 'neutral'}"></span>
+            <span>${esc(label)}</span>
+          </span>
+          <span class="mono dim">${esc(countText)}</span>
+        </button>
+        ${!collapsed ? `<div class="tb-lane-cards">${cards.length ? cards.map(renderTaskCard).join('') : '<div class="dim" style="padding:6px 4px;font-size:11.5px">No matching cards.</div>'}</div>` : ''}
+      </div>
+    `;
+  }
+
+  function renderTaskboard() {
+    const q = state.boardSearch.trim().toLowerCase();
+    const tasks = D.tasks.filter(t => {
+      if (state.boardLaneFilter !== 'all' && t.lane !== state.boardLaneFilter) return false;
+      if (q && !(`${t.key} ${t.title} ${t.model} ${t.owner || ''}`.toLowerCase().includes(q))) return false;
+      return true;
+    });
+    const backlog = tasks.filter(t => t.column === 'backlog');
+    const inProg = tasks.filter(t => t.laneLabel === 'In Progress');
+    const postProc = tasks.filter(t => t.laneLabel === 'Post Processing');
+    const escalated = tasks.filter(t => t.lane === 'escalated');
+    const review = tasks.filter(t => t.lane === 'review');
+
+    return `
+      <div class="page-head" style="margin-bottom:8px">
+        <div class="page-head-left">
+          <h1 class="page-title">Taskboard</h1>
+          <span class="page-meta">160 open · ${state.boardLayout === 'scan' ? 'Scan mode (compact 2-line cards)' : state.boardLayout === 'detail' ? 'Detail mode (expanded deps, brief & version pins)' : 'Handoff mode (flat columns, symbol-driven live & review signals)'}</span>
+        </div>
+        <div class="page-head-right">
+          <span class="capture-stamp"><span class="dot ok"></span>Capture 10 Dec 21:24Z</span>
+          <div class="seg" role="group" aria-label="Board, list or archive view">
+            <button type="button" class="${state.boardView === 'board' ? 'active' : ''}" data-tb-view="board">Board</button>
+            <button type="button" class="${state.boardView === 'list' ? 'active' : ''}" data-tb-view="list">List</button>
+            <button type="button" class="${state.boardView === 'archive' ? 'active' : ''}" data-tb-view="archive">Archive (2,411)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="tb-toolbar">
+        <div class="toolbar-group">
+          <input class="input-compact" id="tbSearchInput" style="min-width:165px" type="search" value="${esc(state.boardSearch)}" placeholder="Filter key, title, model…">
+          <select class="select-compact" id="tbLaneSelect" aria-label="Status filter">
+            <option value="all" ${state.boardLaneFilter === 'all' ? 'selected' : ''}>All statuses</option>
+            <option value="escalated" ${state.boardLaneFilter === 'escalated' ? 'selected' : ''}>Escalated (12)</option>
+            <option value="review" ${state.boardLaneFilter === 'review' ? 'selected' : ''}>Human Review (46)</option>
+            <option value="progress" ${state.boardLaneFilter === 'progress' ? 'selected' : ''}>Active (5)</option>
+            <option value="ready" ${state.boardLaneFilter === 'ready' ? 'selected' : ''}>Ready (5)</option>
+          </select>
+          <button type="button" class="pill-btn ${state.boardView === 'archive' ? 'primary' : ''}" data-tb-view="${state.boardView === 'archive' ? 'board' : 'archive'}" style="height:27px;font-size:11.5px">${state.boardView === 'archive' ? '← Back to Active Board' : 'Browse Archive (2,411) →'}</button>
+        </div>
+        <div class="toolbar-group">
+          ${state.boardView === 'board' ? `
+            <div class="seg" role="group" aria-label="Card layout">
+              <button type="button" class="${state.boardLayout === 'scan' ? 'active' : ''}" data-tb-layout="scan">Scan</button>
+              <button type="button" class="${state.boardLayout === 'handoff' ? 'active' : ''}" data-tb-layout="handoff">Handoff</button>
+              <button type="button" class="${state.boardLayout === 'detail' ? 'active' : ''}" data-tb-layout="detail">Detail</button>
+            </div>
+          ` : ''}
+        </div>
+      </div>
+
+      ${state.boardView === 'board' ? `
+        <div class="tb-grid">
+          <section class="tb-col">
+            <div class="tb-col-head"><span>Backlog</span><span class="mono dim">48</span></div>
+            ${renderLane('ready', 'ready', 'Ready', `${backlog.length} / 5`, backlog)}
+          </section>
+
+          <section class="tb-col">
+            <div class="tb-col-head">
+              <span style="display:inline-flex;align-items:center;gap:7px"><span>Active</span><span class="live-pill"><span class="live-beacon"></span>2 live</span></span>
+              <span class="mono dim">5</span>
+            </div>
+            ${renderLane('in-progress', 'progress', 'In Progress', `${inProg.length} / 1`, inProg)}
+            ${renderLane('post-proc', 'progress', 'Post Processing', `${postProc.length} / 4`, postProc)}
+          </section>
+
+          <section class="tb-col">
+            <div class="tb-col-head"><span>Done &amp; Decide</span><span class="mono dim">107</span></div>
+            ${renderLane('escalated', 'escalated', 'Escalated', `${escalated.length} / 12`, escalated)}
+            ${renderLane('human-review', 'review', 'Human Review', `${review.length} / 46`, review)}
+          </section>
+        </div>
+      ` : state.boardView === 'archive' ? (() => {
+        const archivedCards = [
+          { key: 'AGT-4894', proj: 'AGT', title: 'Operator CLI board working-set commands and exit contract', closed: '09 Dec', grade: 'A', rev: 'e1aaf37', cycle: '42.3 h', cost: '$2.40', outcome: 'Deployed' },
+          { key: 'AGT-4881', proj: 'AGT', title: 'Preserve inline citations in original document paragraphs and tables', closed: '09 Dec', grade: 'A', rev: '4f10e92', cycle: '55.9 h', cost: '$1.95', outcome: 'Deployed' },
+          { key: 'AGT-4862', proj: 'AGT', title: 'Hourly token usage rollups by workspace and provider tier', closed: '08 Dec', grade: 'A', rev: '9b9c53b', cycle: '119.2 h', cost: '$3.80', outcome: 'Deployed' },
+          { key: 'AGT-4847', proj: 'AGT', title: 'Enforce R9 single lane-presentation source in lint:structure', closed: '08 Dec', grade: 'A', rev: '9b9c53b', cycle: '22.0 h', cost: '$1.12', outcome: 'Deployed' },
+          { key: 'SPA-79',    proj: 'TE',  title: 'Automatic Codex-to-Claude fallback telemetry hook (G4 v2)', closed: '09 Dec', grade: 'A', rev: '9b9c53b', cycle: '18.4 h', cost: '$0.94', outcome: 'Deployed' },
+          { key: 'SPB-114',   proj: 'QS',  title: 'Playwright dual-theme visual diff threshold helper', closed: '07 Dec', grade: 'B', rev: '2a77c41', cycle: '31.5 h', cost: '$1.68', outcome: 'Deployed' },
+          { key: 'AGT-4771', proj: 'AGT', title: 'Immutable version-pin ledger schema & migration', closed: '06 Dec', grade: 'A', rev: '2a77c41', cycle: '48.1 h', cost: '$2.85', outcome: 'Deployed' },
+          { key: 'AGT-4720', proj: 'AGT', title: 'Container-default runner lease renewal & orphan cleanup', closed: '04 Dec', grade: 'A', rev: '8d31b02', cycle: '36.7 h', cost: '$2.15', outcome: 'Deployed' },
+        ].filter(a => !q || `${a.key} ${a.proj} ${a.title} ${a.rev}`.toLowerCase().includes(q));
+        return `
+          <section class="panel">
+            <div class="panel-head">
+              <div><h2 class="panel-title">Archived &amp; Completed Cards (2,411 total · Showing recent ${archivedCards.length})</h2><span class="panel-sub">Settled history stays calm (R4) · Every archived card retains its commit SHA, cycle time, cost &amp; restore action</span></div>
+            </div>
+            <table class="data-table">
+              <thead><tr><th>Key</th><th>Title</th><th>Closed</th><th>Grade</th><th>Commit</th><th class="r">Cycle</th><th class="r">Cost</th><th>Action</th></tr></thead>
+              <tbody>
+                ${archivedCards.map(a => {
+                  const restored = !!state.restoredArchive[a.key];
+                  return `
+                    <tr>
+                      <td class="mono"><strong>${esc(a.key)}</strong></td>
+                      <td style="font-weight:550;color:var(--fg-strong)">${esc(a.title)}</td>
+                      <td class="mono dim">${esc(a.closed)}</td>
+                      <td><span class="hc-grade ${a.grade}">${a.grade}</span></td>
+                      <td class="mono dim">${esc(a.rev)}</td>
+                      <td class="r mono">${esc(a.cycle)}</td>
+                      <td class="r mono dim">${esc(a.cost)}</td>
+                      <td>${restored ? '<span class="badge ok">Restored → Ready ✓</span>' : `<button type="button" class="pill-btn" data-restore-arch="${esc(a.key)}" style="height:24px;font-size:11px">Restore</button>`}</td>
+                    </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </section>`;
+      })() : `
+        <section class="panel">
+          <table class="data-table">
+            <thead><tr><th>Key</th><th>Title</th><th>Lane</th><th>Model</th><th>Tests / Grade</th><th>Commits / Deps</th><th>Version Pins</th></tr></thead>
+            <tbody>
+              ${tasks.map(t => {
+                const tel = (D.taskTelemetry && D.taskTelemetry[t.key]) || {};
+                const pins = D.taskVersionPins[t.key] || [];
+                const drift = pins.filter(p => p.includes('stale')).length;
+                return `
+                  <tr class="row-clickable" data-inspect-task="${t.key}">
+                    <td class="mono"><a href="#tasks/${esc(t.key)}" data-open-task-detail="${t.key}" style="color:var(--accent-strong);font-weight:700;text-decoration:none">${esc(t.key)}</a></td>
+                    <td style="font-weight:550;color:var(--fg-strong)"><a href="#tasks/${esc(t.key)}" data-open-task-detail="${t.key}" style="color:inherit;text-decoration:none">${esc(t.title)}</a></td>
+                    <td><span class="badge ${t.lane === 'escalated' ? 'danger' : t.lane === 'review' ? 'info' : t.lane === 'progress' ? 'warn' : 'ok'}">${esc(t.laneLabel)}</span></td>
+                    <td><span class="sym">${t.cli === 'claude' ? ICONS.claude : ICONS.openai}<span>${esc(t.model)}</span>${thinkingBars(t.level)}</span></td>
+                    <td>${tel.tests === 'proven' ? '<span class="badge ok">✓ Proven</span>' : tel.tests === 'failed' ? '<span class="badge danger">✕ Failed</span>' : '<span class="dim">—</span>'} ${tel.grade ? `<span class="hc-grade ${tel.grade}">${tel.grade}</span>` : ''}</td>
+                    <td class="mono dim">${tel.commits || 0}c · ${tel.depsOpen || 0}/${tel.depsTotal || 0}d</td>
+                    <td>${drift > 0 ? `<span class="ver-chip stale">${drift} drift</span>` : `<span class="ver-chip current">${pins.length} synced</span>`}</td>
+                  </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </section>
+      `}
+    `;
+  }
+
+  /* ==================== FULL TASK DETAIL PAGE (#tasks/<KEY>) — PRODUCTION 3-PANE WORKBENCH ==================== */
+  function renderTaskDetail() {
+    return window.STUDIO_TASK_DETAIL_PRO.render(D, state, thinkingBars, ICONS);
+  }
+
+  /* ==================== DOCUMENT HELPERS: READERSHIP & BIDIRECTIONAL RELATIONS ==================== */
+  function getAllDocs() {
+    const docs = D.documentsInc2 || D.documents;
+    return docs.lanes.flatMap(l => l.cards.map(c => ({ ...c, laneId: l.id, laneTitle: l.title, laneDot: l.dot })));
+  }
+
+  function getDocDetail(doc) {
+    const allDocs = getAllDocs();
+    const docMap = Object.fromEntries(allDocs.map(d => [d.key, d]));
+    const ver = doc.ver || (D.docVersions[doc.key]?.ver) || 'v1';
+    const raw = (D.docDetails && D.docDetails[doc.key]) || null;
+
+    // 1. Readership (with Owner ack & Notify stale live state)
+    const baseReaders = raw ? raw.readers.map(r => ({ ...r })) : [
+      { actor: doc.owner || 'Morgan (Lead)', role: 'Team member', readVer: ver, when: doc.updated || 'Today', context: 'Document owner & custodian' },
+      { actor: 'Owner', role: 'Human', readVer: ver, when: 'Yesterday', context: 'Reviewed revision ' + ver },
+      { actor: 'Ellis (Organisation)', role: 'Department', readVer: ver, when: 'Today 08:15', context: 'Tracked in version monitor' },
+    ];
+    const readers = baseReaders.map(r => {
+      let rv = r.readVer;
+      if (state.docReadAck[doc.key] && r.actor === 'Owner') rv = ver;
+      if (state.docNotifiedReaders[doc.key] && rv !== ver) rv = ver;
+      return { ...r, readVer: rv, current: rv === ver };
+    });
+    const staleReaders = readers.filter(r => !r.current);
+    const ownerReader = readers.find(r => r.actor === 'Owner');
+    const ownerNeedsRead = !ownerReader || !ownerReader.current;
+    const agentRunReads = raw ? raw.agentRunReads : Math.max(4, (doc.total || 4) * 2);
+
+    // 2. Bidirectional Document-to-Document Relationships
+    const linkList = [];
+    const seen = new Set();
+    if (raw && raw.docLinks) {
+      raw.docLinks.forEach(l => {
+        const key = `${l.dir}:${l.target}:${l.rel}`;
+        if (!seen.has(key) && docMap[l.target]) {
+          seen.add(key);
+          linkList.push({ ...l, targetDoc: docMap[l.target] });
+        }
+      });
+    }
+    // Automatically synthesize reverse links from any other doc pointing to doc.key!
+    const invertRel = rel => ({
+      'Depends on': 'Required by',
+      'Referenced by': 'References',
+      'Supersedes': 'Superseded by',
+      'Superseded by': 'Supersedes',
+      'Governed by': 'Governs',
+      'Related to': 'Related to',
+    }[rel] || 'Related to');
+    Object.entries(D.docDetails || {}).forEach(([srcKey, det]) => {
+      if (srcKey === doc.key || !docMap[srcKey] || !det.docLinks) return;
+      det.docLinks.forEach(l => {
+        if (l.target !== doc.key) return;
+        const revDir = l.dir === 'out' ? 'in' : 'out';
+        const revRel = invertRel(l.rel);
+        const dup = linkList.some(x => x.target === srcKey);
+        if (!dup) {
+          linkList.push({ dir: revDir, rel: revRel, target: srcKey, note: l.note, targetDoc: docMap[srcKey] });
+        }
+      });
+    });
+
+    // 3. History, Goals, Decisions, Linked Cards, Sections
+    const history = raw?.history || [
+      { ver, date: '10 Dec 2026', author: doc.owner || 'Owner', summary: `Published ${ver}: ${doc.summary || doc.title}` },
+      ...(ver !== 'v1' ? [{ ver: 'v1', date: '01 Dec 2026', author: doc.owner || 'Owner', summary: 'Initial canonical revision.' }] : []),
+    ];
+    const goals = raw?.goals || ['G1 · Autonomous Team Governance'];
+    const decisions = raw?.decisions || (doc.openDecisions > 0 ? ['DEC-AGT-098'] : []);
+    const cards = (raw?.cards || [{ key: 'AGT-4778', pin: ver, stale: false }]).map(c => ({
+      ...c,
+      stale: state.syncedDocs[doc.key] ? false : c.stale,
+      pin: state.syncedDocs[doc.key] ? ver : c.pin,
+    }));
+    const sections = raw?.sections || [
+      { h: '1. Summary & Scope', p: doc.summary || 'Canonical Studio document.' },
+      { h: '2. Execution & Version Contract', p: `Pinned at ${ver}. All executing task cards and team members record the exact document version read at run time.` },
+    ];
+
+    return { ver, readers, staleReaders, ownerNeedsRead, agentRunReads, docLinks: linkList, goals, decisions, cards, history, sections, changeId: raw?.changeId || null };
+  }
+
+  /* ==================== FULL DOCUMENT DETAIL PAGE (#documents/<KEY>) ==================== */
+  function renderDocDetail() {
+    const allDocs = getAllDocs();
+    const doc = allDocs.find(d => d.key === state.docDetailKey) || allDocs[0];
+    const det = getDocDetail(doc);
+    const drift = state.syncedDocs[doc.key] ? 0 : (doc.drift || 0);
+    const tab = state.docDetailTab || 'content';
+    const currentReadersCount = det.readers.filter(r => r.current).length;
+    const readPct = det.readers.length ? Math.round((currentReadersCount / det.readers.length) * 100) : 100;
+
+    const tabs = [
+      ['content',   'Content & Brief'],
+      ['readers',   `Readership (${det.readers.length})`],
+      ['relations', `Relationships (${det.docLinks.length})`],
+      ['history',   `Version History (${det.history.length})`],
+      ['tasks',     `Linked Tasks (${doc.done}/${doc.total})`],
+    ];
+
+    // Interactive SVG Document Relationship Graph (Incoming -> Current -> Outgoing)
+    function renderRelationGraph() {
+      const incoming = det.docLinks.filter(l => l.dir === 'in');
+      const outgoing = det.docLinks.filter(l => l.dir === 'out');
+      const rows = Math.max(1, incoming.length, outgoing.length);
+      const W = 860, nodeW = 216, nodeH = 54, rowGap = 68;
+      const H = Math.max(190, rows * rowGap + 56);
+      const cx = (W - 230) / 2, cy = (H - 72) / 2;
+
+      function sideNodes(list, x, isLeft) {
+        const totalH = list.length * rowGap - (rowGap - nodeH);
+        const startY = (H - totalH) / 2;
+        return list.map((l, idx) => {
+          const y = startY + idx * rowGap;
+          const x1 = isLeft ? x + nodeW : cx + 230;
+          const y1 = isLeft ? y + nodeH / 2 : cy + 36;
+          const x2 = isLeft ? cx : x;
+          const y2 = isLeft ? cy + 36 : y + nodeH / 2;
+          const mx = (x1 + x2) / 2;
+          const td = l.targetDoc;
+          const tTitle = td.title.length > 29 ? td.title.slice(0, 28) + '…' : td.title;
+          return `
+            <path d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}" fill="none" stroke="var(--border-strong)" stroke-width="1.6"/>
+            <rect x="${mx - 44}" y="${(y1 + y2) / 2 - 9}" width="88" height="17" rx="8.5" fill="var(--bg-surface)" stroke="var(--border)"/>
+            <text x="${mx}" y="${(y1 + y2) / 2 + 2.5}" text-anchor="middle" style="font-size:9.5px;font-weight:600;fill:var(--fg-dim);font-family:var(--font-mono)">${esc(l.rel)}</text>
+            <g class="doc-graph-node" data-open-doc-detail="${esc(td.key)}">
+              <rect x="${x}" y="${y}" width="${nodeW}" height="${nodeH}" rx="8" fill="var(--bg-surface)" stroke="var(--border-strong)" stroke-width="1.3"/>
+              <text x="${x + 10}" y="${y + 18}" style="font-size:10.5px;font-weight:700;fill:var(--accent-strong);font-family:var(--font-mono)">${esc(td.key)} · ${esc(td.kind)} · ${esc(td.ver || 'v1')}</text>
+              <text x="${x + 10}" y="${y + 36}" style="font-size:11.5px;font-weight:600;fill:var(--fg-strong)">${esc(tTitle)}</text>
+            </g>
+          `;
+        }).join('');
+      }
+
+      return `
+        <svg class="doc-graph-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Document relationship graph">
+          <text x="120" y="16" text-anchor="middle" class="ja-ax-lbl">INCOMING / REFERENCING DOCS (${incoming.length})</text>
+          <text x="${W / 2}" y="16" text-anchor="middle" class="ja-ax-lbl">CURRENT DOCUMENT</text>
+          <text x="${W - 120}" y="16" text-anchor="middle" class="ja-ax-lbl">OUTGOING / DEPENDENCIES (${outgoing.length})</text>
+
+          ${incoming.length ? sideNodes(incoming, 14, true) : `<text x="120" y="${H / 2}" text-anchor="middle" class="dim" style="font-size:11.5px;fill:var(--fg-faint)">No incoming links</text>`}
+          ${outgoing.length ? sideNodes(outgoing, W - nodeW - 14, false) : `<text x="${W - 120}" y="${H / 2}" text-anchor="middle" class="dim" style="font-size:11.5px;fill:var(--fg-faint)">No outgoing links</text>`}
+
+          <!-- Center Current Document Node -->
+          <rect x="${cx}" y="${cy}" width="230" height="72" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="2"/>
+          <text x="${cx + 12}" y="${cy + 20}" style="font-size:11px;font-weight:700;fill:var(--accent-strong);font-family:var(--font-mono)">${esc(doc.key)} · ${esc(doc.kind)} · ${esc(det.ver)}</text>
+          <text x="${cx + 12}" y="${cy + 39}" style="font-size:12.5px;font-weight:700;fill:var(--fg-strong)">${esc(doc.title.length > 30 ? doc.title.slice(0, 29) + '…' : doc.title)}</text>
+          <text x="${cx + 12}" y="${cy + 56}" style="font-size:10.5px;fill:var(--fg-dim);font-family:var(--font-mono)">👁 ${det.readers.length} team · ${det.agentRunReads} runs</text>
+        </svg>
+      `;
+    }
+
+    return `
+      <div style="margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <a href="#documents" class="pill-btn" style="height:27px;font-size:12px;text-decoration:none">← Back to Documents</a>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span class="doc-kind-chip ${doc.kind.toLowerCase()}">${esc(doc.kind)}</span>
+          <span class="badge neutral">${esc(doc.laneTitle)}</span>
+          <span class="ver-chip ${drift > 0 ? 'stale' : 'current'}">${esc(det.ver)}${drift > 0 ? ' · ' + drift + ' card drift' : ' · cards synced'}</span>
+          ${det.staleReaders.length > 0 ? `<span class="badge warn">${det.staleReaders.length} stale reader(s)</span>` : `<span class="badge ok">All readers on ${esc(det.ver)}</span>`}
+        </div>
+      </div>
+
+      <div class="page-head" style="margin-bottom:10px">
+        <div class="page-head-left" style="flex-direction:column;gap:4px">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span class="mono" style="font-size:14px;font-weight:700;color:var(--accent-strong)">${esc(doc.key)}</span>
+            <span class="mono dim" style="font-size:12px">${esc(doc.path || '—')}</span>
+            <span class="dim" style="font-size:12px">· Owner: <strong style="color:var(--fg-strong)">${esc(doc.owner || 'Owner')}</strong> · Updated ${esc(doc.updated || 'recently')}</span>
+          </div>
+          <h1 class="page-title" style="font-size:20px">${esc(doc.title)}</h1>
+        </div>
+        <div class="page-head-right">
+          ${drift > 0 ? `<button class="pill-btn primary" type="button" data-sync-doc="${esc(doc.key)}">Sync ${drift} drifting card(s)</button>` : ''}
+          ${det.ownerNeedsRead ? `<button class="pill-btn primary" type="button" data-ack-doc="${esc(doc.key)}">Mark ${esc(det.ver)} read</button>` : `<span class="badge ok">Read by Owner (${esc(det.ver)}) ✓</span>`}
+          ${det.staleReaders.length > 0 ? `<button class="pill-btn" type="button" data-notify-readers="${esc(doc.key)}">Re-brief ${det.staleReaders.length} stale reader(s)</button>` : ''}
+        </div>
+      </div>
+
+      <div class="subnav" role="tablist" aria-label="Document detail sections">
+        ${tabs.map(([id, lbl]) => `
+          <button type="button" role="tab" aria-selected="${tab === id}" class="subnav-tab ${tab === id ? 'active' : ''}" data-dd-tab="${id}">${lbl}</button>
+        `).join('')}
+      </div>
+
+      ${tab === 'content' ? `
+        <div style="display:grid;grid-template-columns:minmax(0,1.45fr) minmax(290px,0.9fr);gap:14px;align-items:start">
+          <section class="panel">
+            <div class="panel-head">
+              <div><h2 class="panel-title">Document Content · Immutable Revision ${esc(det.ver)}</h2><span class="panel-sub">${esc(doc.path || '')}</span></div>
+              ${det.changeId ? `<button class="pill-btn" type="button" data-open-chg="${esc(det.changeId)}">Inspect ${esc(det.changeId)} impact →</button>` : ''}
+            </div>
+            <div class="panel-body" style="display:flex;flex-direction:column;gap:14px">
+              <div style="padding:10px 12px;border-radius:var(--radius-sm);background:var(--bg-subtle);border:1px solid var(--border);font-size:13px;color:var(--fg-strong)">
+                <strong>Executive Summary:</strong> ${esc(doc.summary || doc.title)}
+              </div>
+              ${det.sections.map(sec => `
+                <div>
+                  <h3 style="margin:0 0 5px;font-size:14px;color:var(--fg-strong)">${esc(sec.h)}</h3>
+                  <p style="margin:0;font-size:13px;line-height:1.55;color:var(--fg)">${esc(sec.p)}</p>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+
+          <aside class="inspector-panel">
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+                <h3 class="drawer-section-title" style="margin:0">Readership Coverage (${readPct}%)</h3>
+                <button class="pill-btn" type="button" data-dd-tab="readers" style="height:22px;font-size:11px;padding:0 7px">All ${det.readers.length} →</button>
+              </div>
+              <div class="bar-track" style="height:7px;margin-bottom:7px"><div class="bar-fill ${det.staleReaders.length ? 'warn' : 'ok'}" style="width:${readPct}%"></div></div>
+              <div class="dim" style="font-size:11.5px">${currentReadersCount}/${det.readers.length} team roles on <strong>${esc(det.ver)}</strong> · ${det.agentRunReads} agent runs ingested</div>
+            </div>
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+                <h3 class="drawer-section-title" style="margin:0">Connected Documents (${det.docLinks.length})</h3>
+                <button class="pill-btn" type="button" data-dd-tab="relations" style="height:22px;font-size:11px;padding:0 7px">Graph →</button>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:5px">
+                ${det.docLinks.slice(0, 4).map(l => `
+                  <a href="#documents/${esc(l.target)}" data-open-doc-detail="${esc(l.target)}" class="doc-rel-item">
+                    <div style="min-width:0">
+                      <div style="font-size:11px"><span class="mono" style="color:var(--accent-strong);font-weight:650">${esc(l.target)}</span> <span class="badge neutral" style="height:16px;font-size:9.5px">${esc(l.rel)}</span></div>
+                      <div style="font-size:12px;font-weight:550;color:var(--fg-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(l.targetDoc.title)}</div>
+                    </div>
+                  </a>
+                `).join('')}
+              </div>
+            </div>
+            <div>
+              <h3 class="drawer-section-title">Goals &amp; Decisions</h3>
+              <div style="display:flex;flex-wrap:wrap;gap:5px">
+                ${det.goals.map(g => `<a href="#goals" class="ver-chip current" style="text-decoration:none">${esc(g)}</a>`).join('')}
+                ${det.decisions.map(dc => `<a href="#decisions" class="badge info" style="text-decoration:none">${esc(dc)}</a>`).join('')}
+              </div>
+            </div>
+          </aside>
+        </div>
+      ` : tab === 'readers' ? `
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Who read ${esc(doc.key)} (${esc(det.ver)}) — Human &amp; Autonomous Team Readership</h2>
+              <span class="panel-sub">${currentReadersCount} of ${det.readers.length} readers on latest ${esc(det.ver)} · ${det.staleReaders.length} on older version · ${det.agentRunReads} autonomous agent runs ingested</span>
+            </div>
+            ${det.staleReaders.length > 0 ? `<button class="pill-btn primary" type="button" data-notify-readers="${esc(doc.key)}">Re-brief ${det.staleReaders.length} stale reader(s) to ${esc(det.ver)}</button>` : `<span class="badge ok">100% synced on ${esc(det.ver)}</span>`}
+          </div>
+          <table class="data-table">
+            <thead><tr><th>Reader</th><th>Role Type</th><th>Version Read</th><th>Status</th><th>Last Read</th><th>Context / Citation</th></tr></thead>
+            <tbody>
+              ${det.readers.map(r => `
+                <tr>
+                  <td><strong style="color:var(--fg-strong)">${esc(r.actor)}</strong></td>
+                  <td><span class="badge neutral">${esc(r.role)}</span></td>
+                  <td class="mono">${esc(r.readVer)}</td>
+                  <td>${r.current ? `<span class="badge ok">Current (${esc(det.ver)})</span>` : `<span class="badge warn">Stale (behind ${esc(det.ver)})</span>`}</td>
+                  <td class="mono dim">${esc(r.when)}</td>
+                  <td class="dim">${esc(r.context)}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <div><h2 class="panel-title">Autonomous Agent Run Ingestion (${det.agentRunReads} runs)</h2><span class="panel-sub">Shows which executing task cards loaded this document into their run prompt &amp; pinned version</span></div>
+          </div>
+          <table class="data-table">
+            <thead><tr><th>Task Card</th><th>Pinned Version</th><th>Sync State</th><th>Action</th></tr></thead>
+            <tbody>
+              ${det.cards.map(c => `
+                <tr>
+                  <td class="mono"><a href="#tasks/${esc(c.key)}" style="color:var(--accent-strong);font-weight:700;text-decoration:none">${esc(c.key)}</a></td>
+                  <td class="mono">${esc(doc.key)} @ ${esc(c.pin)}</td>
+                  <td>${c.stale ? `<span class="ver-chip stale">Stale (behind ${esc(det.ver)})</span>` : `<span class="ver-chip current">Synced ✓</span>`}</td>
+                  <td><a href="#tasks/${esc(c.key)}" class="pill-btn" style="height:24px;font-size:11px;text-decoration:none">Open task detail →</a></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </section>
+      ` : tab === 'relations' ? `
+        <section class="panel">
+          <div class="panel-head">
+            <div><h2 class="panel-title">Interactive Document Relationship Graph</h2><span class="panel-sub">Click any connected document node to navigate directly to its detail page</span></div>
+            <span class="badge info">${det.docLinks.length} document links</span>
+          </div>
+          <div class="panel-body">
+            ${renderRelationGraph()}
+          </div>
+        </section>
+
+        <div class="two-col">
+          <section class="panel" style="margin-bottom:0">
+            <div class="panel-head"><h2 class="panel-title">Connected Documents (${det.docLinks.length})</h2><span class="panel-sub">Typed directional links</span></div>
+            <div class="panel-body" style="display:flex;flex-direction:column;gap:8px">
+              ${det.docLinks.length ? det.docLinks.map(l => `
+                <a href="#documents/${esc(l.target)}" data-open-doc-detail="${esc(l.target)}" class="doc-rel-item">
+                  <div style="min-width:0">
+                    <div style="display:flex;align-items:center;gap:6px;margin-bottom:2px">
+                      <span class="badge ${l.rel === 'Supersedes' || l.rel === 'Depends on' ? 'info' : 'neutral'}">${l.dir === 'in' ? '←' : '→'} ${esc(l.rel)}</span>
+                      <span class="mono" style="font-weight:700;color:var(--accent-strong)">${esc(l.target)}</span>
+                      <span class="doc-kind-chip ${l.targetDoc.kind.toLowerCase()}">${esc(l.targetDoc.kind)}</span>
+                      <span class="ver-chip current">${esc(l.targetDoc.ver || 'v1')}</span>
+                    </div>
+                    <div style="font-weight:600;color:var(--fg-strong);font-size:13px">${esc(l.targetDoc.title)}</div>
+                    <div class="dim" style="font-size:11.5px;margin-top:2px">${esc(l.note)}</div>
+                  </div>
+                </a>
+              `).join('') : '<span class="dim">No linked documents recorded.</span>'}
+            </div>
+          </section>
+
+          <section class="panel" style="margin-bottom:0">
+            <div class="panel-head"><h2 class="panel-title">Governed Goals, Decisions &amp; Tasks</h2></div>
+            <div class="panel-body" style="display:flex;flex-direction:column;gap:12px">
+              <div>
+                <h3 class="drawer-section-title">Linked Goals</h3>
+                <div style="display:flex;flex-wrap:wrap;gap:6px">${det.goals.map(g => `<a href="#goals" class="ver-chip current" style="text-decoration:none">${esc(g)}</a>`).join('')}</div>
+              </div>
+              <div>
+                <h3 class="drawer-section-title">Decisions citing ${esc(doc.key)}</h3>
+                <div style="display:flex;flex-wrap:wrap;gap:6px">${det.decisions.length ? det.decisions.map(dc => `<a href="#decisions" class="badge info" style="text-decoration:none">${esc(dc)}</a>`).join('') : '<span class="dim" style="font-size:12px">No formal decision citations yet.</span>'}</div>
+              </div>
+              <div>
+                <h3 class="drawer-section-title">Executing Task Cards</h3>
+                <div style="display:flex;flex-wrap:wrap;gap:6px">${det.cards.map(c => `<a href="#tasks/${esc(c.key)}" class="ver-chip ${c.stale ? 'stale' : 'current'}" style="text-decoration:none">${esc(c.key)} (${esc(c.pin)}) →</a>`).join('')}</div>
+              </div>
+            </div>
+          </section>
+        </div>
+      ` : tab === 'history' ? `
+        <section class="panel">
+          <div class="panel-head"><h2 class="panel-title">Immutable Version History (${det.history.length} revisions)</h2><span class="panel-sub">Historical decisions &amp; runs remain pinned to the exact version active when they executed</span></div>
+          <table class="data-table">
+            <thead><tr><th>Version</th><th>Date</th><th>Author</th><th>Change Summary</th><th>Impact Monitor</th></tr></thead>
+            <tbody>
+              ${det.history.map((h, i) => `
+                <tr>
+                  <td><span class="ver-chip ${i === 0 ? 'current' : ''}">${esc(h.ver)}${i === 0 ? ' · latest' : ''}</span></td>
+                  <td class="mono dim">${esc(h.date)}</td>
+                  <td><strong style="color:var(--fg-strong)">${esc(h.author)}</strong></td>
+                  <td>${esc(h.summary)}</td>
+                  <td>${h.chg ? `<button class="pill-btn" type="button" data-open-chg="${esc(h.chg)}" style="height:24px;font-size:11px">Inspect ${esc(h.chg)} →</button>` : '<span class="dim">—</span>'}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </section>
+      ` : `
+        <section class="panel">
+          <div class="panel-head">
+            <div><h2 class="panel-title">Linked Task Cards (${doc.done} / ${doc.total} completed)</h2><span class="panel-sub">Click any card key to open its full Task Detail page</span></div>
+            ${drift > 0 ? `<button class="pill-btn primary" type="button" data-sync-doc="${esc(doc.key)}">Sync ${drift} stale card(s) to ${esc(det.ver)}</button>` : ''}
+          </div>
+          <table class="data-table">
+            <thead><tr><th>Card Key</th><th>Document Version Pin</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody>
+              ${det.cards.map(c => `
+                <tr>
+                  <td class="mono"><a href="#tasks/${esc(c.key)}" style="color:var(--accent-strong);font-weight:700;text-decoration:none">${esc(c.key)}</a></td>
+                  <td class="mono">${esc(doc.key)} @ ${esc(c.pin)}</td>
+                  <td>${c.stale ? `<span class="badge warn">Drift (pinned ${esc(c.pin)} vs ${esc(det.ver)})</span>` : `<span class="badge ok">Synced on ${esc(det.ver)}</span>`}</td>
+                  <td><a href="#tasks/${esc(c.key)}" class="pill-btn" style="height:24px;font-size:11px;text-decoration:none">Open task detail →</a></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </section>
+      `}
+    `;
+  }
+
+  /* ==================== DOCUMENT BOARD (INC 2: Type Filters, Search, Versions & Drift) ==================== */
+  function renderDocuments() {
+    const docs = D.documentsInc2 || D.documents;
+    const isWikiRoute = state.route === 'wiki';
+    const activeView = isWikiRoute && state.docView === 'board' ? 'wiki' : state.docView;
+    const TYPES = [
+      { id: 'Plan',         color: '#3b63d6' },
+      { id: 'Decision',     color: '#b05c0d' },
+      { id: 'Research',     color: '#7c3aed' },
+      { id: 'Guide',        color: '#0d9488' },
+      { id: 'Story',        color: '#1d7a46' },
+      { id: 'Unclassified', color: '#94a3b8' },
+    ];
+    const q = (state.docSearch || '').trim().toLowerCase();
+
+    function matchesSearchAndFlags(c) {
+      const drift = state.syncedDocs[c.key] ? 0 : (c.drift || 0);
+      if (state.docDriftOnly && drift <= 0) return false;
+      if (state.docDecisionsOnly && !(c.openDecisions > 0)) return false;
+      if (q) {
+        const hay = `${c.key} ${c.title} ${c.kind} ${c.owner || ''} ${c.path || ''} ${c.summary || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    }
+
+    const allCards = docs.lanes.flatMap(l => l.cards.map(c => ({ ...c, laneId: l.id, laneTitle: l.title, laneDot: l.dot })));
+    const baseMatched = allCards.filter(matchesSearchAndFlags);
+    const typeCounts = {};
+    TYPES.forEach(t => { typeCounts[t.id] = baseMatched.filter(c => c.kind === t.id).length; });
+
+    const filteredAll = baseMatched.filter(c => state.docType === 'all' || c.kind === state.docType);
+    const hasFilter = !!q || state.docType !== 'all' || state.docDriftOnly || state.docDecisionsOnly;
+    const driftCount = allCards.filter(c => !state.syncedDocs[c.key] && (c.drift || 0) > 0).length;
+    const decCount = allCards.filter(c => c.openDecisions > 0).length;
+
+    const wikiFolders = [
+      { folder: 'docs/plans/',        kind: 'Plan',     files: 52, drift: 1, desc: 'Active architecture & delivery plans' },
+      { folder: 'docs/decisions/',    kind: 'Decision', files: 31, drift: 0, desc: 'Immutable architectural & operator decisions' },
+      { folder: 'docs/research/',     kind: 'Research', files: 22, drift: 0, desc: 'Empirical telemetry, benchmarks & audits' },
+      { folder: 'docs/guides/',       kind: 'Guide',    files: 19, drift: 1, desc: 'Operator CLI, style-guide R1–R9 & handbooks' },
+      { folder: 'docs/stories/',      kind: 'Story',    files: 11, drift: 0, desc: 'End-to-end operator & autonomous team flows' },
+      { folder: 'docs/architecture/', kind: 'Plan',     files: 6,  drift: 0, desc: 'Canonical state machines & contracts' },
+    ];
+
+    return `
+      <!-- Row 1: Unified Compact Tabs + Inline Search & Summary (No wasted H1 or empty rows) -->
+      <header class="doc-head-bar">
+        <div class="doc-head-tabs" role="tablist" aria-label="Document views">
+          <button type="button" class="subnav-tab ${activeView === 'board' ? 'active' : ''}" data-doc-view="board">Board <span class="tab-count">${docs.total}</span></button>
+          <button type="button" class="subnav-tab ${activeView === 'list' ? 'active' : ''}" data-doc-view="list">List <span class="tab-count">${filteredAll.length}</span></button>
+          <button type="button" class="subnav-tab ${activeView === 'wiki' ? 'active' : ''}" data-doc-view="wiki">Wiki <span class="tab-count">${docs.wikiWithPath}</span></button>
+        </div>
+
+        <div class="doc-head-right">
+          <div class="doc-search-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input type="search" id="docSearchInput" class="doc-search-input" value="${esc(state.docSearch)}" placeholder="Search key, title, path, owner…" aria-label="Search documents">
+            ${state.docSearch ? `<button type="button" class="doc-search-clear" id="docSearchClearBtn" title="Clear search" aria-label="Clear search">×</button>` : ''}
+          </div>
+          <span class="doc-meta-pill">${hasFilter ? `<strong>${filteredAll.length}</strong> matching` : `${docs.inLanes} in lanes · +${docs.ungrouped} ungrouped`}</span>
+          ${activeView === 'board' && state.draftLaneExpanded ? `<button class="pill-btn" type="button" id="toggleDraftBtn" style="height:26px;font-size:11.5px">Hide Draft (0)</button>` : ''}
+        </div>
+      </header>
+
+      <!-- Row 2: Flat Borderless Type & Status Filter Strip -->
+      <div class="doc-filter-strip" role="group" aria-label="Document type and status filters">
+        <button type="button" class="doc-type-pill ${state.docType === 'all' ? 'active' : ''}" data-doc-type="all">
+          All <span class="mono">${baseMatched.length}</span>
+        </button>
+        ${TYPES.map(t => `
+          <button type="button" class="doc-type-pill ${state.docType === t.id ? 'active' : ''}" data-doc-type="${t.id}">
+            <span class="doc-type-dot" style="background:${t.color}"></span>
+            ${t.id} <span class="mono">${typeCounts[t.id] || 0}</span>
+          </button>
+        `).join('')}
+        <span class="doc-filter-sep" aria-hidden="true"></span>
+        <button type="button" class="doc-type-pill ${state.docDriftOnly ? 'active' : ''}" data-doc-toggle="docDriftOnly">
+          Drift <span class="mono">${driftCount}</span>
+        </button>
+        <button type="button" class="doc-type-pill ${state.docDecisionsOnly ? 'active' : ''}" data-doc-toggle="docDecisionsOnly">
+          Decisions <span class="mono">${decCount}</span>
+        </button>
+        ${hasFilter ? `<button type="button" class="pill-btn" data-doc-reset="1" style="height:24px;font-size:11px;padding:0 8px">Reset</button>` : ''}
+      </div>
+
+      ${activeView === 'board' ? `
+        <div class="doc-board" lang="de">
+          ${docs.lanes.map(lane => {
+            if (lane.count === 0 && !state.draftLaneExpanded) {
+              return `<div class="doc-lane collapsed" data-expand-draft="1" title="Click to expand Draft lane"><div class="doc-lane-rail-label"><span class="dot neutral"></span><span>${esc(lane.title)}</span><span class="mono">0</span></div></div>`;
+            }
+            const laneCards = lane.cards.filter(c => matchesSearchAndFlags(c) && (state.docType === 'all' || c.kind === state.docType));
+            return `
+              <section class="doc-lane">
+                <div class="doc-lane-head">
+                  <span><span class="dot ${lane.dot}"></span> ${esc(lane.title)}</span>
+                  <span class="mono dim">${hasFilter ? `${laneCards.length} / ${lane.count}` : lane.count}</span>
+                </div>
+                <div class="doc-lane-body">
+                  ${laneCards.length ? laneCards.map(c => {
+                    const drift = state.syncedDocs[c.key] ? 0 : (c.drift || 0);
+                    const ver = c.ver || (D.docVersions[c.key]?.ver) || 'v1';
+                    const kindCls = c.kind.toLowerCase();
+                    const det = getDocDetail(c);
+                    return `
+                      <article class="doc-card" data-inspect-doc="${c.key}">
+                        <div class="doc-card-head">
+                          <span style="display:inline-flex;align-items:center;gap:4px;min-width:0">
+                            <a href="#documents/${esc(c.key)}" data-open-doc-detail="${esc(c.key)}" class="mono doc-card-key">${esc(c.key)}</a>
+                            <span class="doc-kind-chip ${kindCls}">${esc(c.kind)}</span>
+                          </span>
+                          <span class="ver-chip ${drift > 0 ? 'stale' : 'current'}" title="${drift > 0 ? drift + ' open card(s) on older version' : 'All cards synced'}">${esc(ver)}${drift > 0 ? ' · ' + drift + ' drift' : ''}</span>
+                        </div>
+                        <h3 class="doc-title"><a href="#documents/${esc(c.key)}" data-open-doc-detail="${esc(c.key)}" class="doc-title-link">${esc(c.title)}</a></h3>
+                        <div class="doc-progress"><div class="bar-track"><div class="bar-fill" style="width:${Math.round(c.done/c.total*100)}%"></div></div><span class="mono">${c.done}/${c.total}</span></div>
+                        <div class="doc-card-meta">
+                          <span>${esc(c.owner || 'Owner')}</span>
+                          <span>${c.openDecisions > 0 ? `<span class="badge warn" style="height:17px;font-size:10px">${c.openDecisions} decision</span>` : esc(c.updated || '')}</span>
+                        </div>
+                        <div class="doc-card-foot">
+                          <span class="doc-foot-syms">
+                            <span class="doc-foot-sym ${det.staleReaders.length ? 'warn' : ''}" title="${det.readers.length} team readers (${det.staleReaders.length} stale) + ${det.agentRunReads} agent runs">👁 ${det.readers.length}${det.staleReaders.length ? '·' + det.staleReaders.length + '!' : ''}</span>
+                            <span class="doc-foot-sym" title="${det.docLinks.length} connected documents">⇄ ${det.docLinks.length}</span>
+                          </span>
+                          <a href="#documents/${esc(c.key)}" data-open-doc-detail="${esc(c.key)}" class="doc-detail-link">Detail →</a>
+                        </div>
+                      </article>`;
+                  }).join('') : `<div class="doc-empty-lane">No matching documents</div>`}
+                </div>
+              </section>`;
+          }).join('')}
+        </div>
+      ` : activeView === 'list' ? `
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Filtered documents (${filteredAll.length})</h2>
+              <span class="panel-sub">Click any document row to inspect version history, drift &amp; repo path</span>
+            </div>
+          </div>
+          ${filteredAll.length ? `
+            <table class="data-table">
+              <thead><tr><th>Key</th><th>Type</th><th>Title &amp; Path</th><th>Lane</th><th>Version</th><th>Readership</th><th>Links</th><th class="r">Progress</th></tr></thead>
+              <tbody>
+                ${filteredAll.map(c => {
+                  const drift = state.syncedDocs[c.key] ? 0 : (c.drift || 0);
+                  const kindCls = c.kind.toLowerCase();
+                  const det = getDocDetail(c);
+                  return `
+                    <tr class="row-clickable" data-inspect-doc="${c.key}">
+                      <td class="mono"><a href="#documents/${esc(c.key)}" data-open-doc-detail="${esc(c.key)}" style="color:var(--accent-strong);font-weight:700;text-decoration:none">${esc(c.key)}</a></td>
+                      <td><span class="doc-kind-chip ${kindCls}">${esc(c.kind)}</span></td>
+                      <td>
+                        <div style="font-weight:550;color:var(--fg-strong)"><a href="#documents/${esc(c.key)}" data-open-doc-detail="${esc(c.key)}" class="doc-title-link">${esc(c.title)}</a></div>
+                        <div class="mono dim" style="font-size:11px">${esc(c.path || '—')}</div>
+                      </td>
+                      <td><span class="badge neutral">${esc(c.laneTitle)}</span></td>
+                      <td><span class="ver-chip ${drift > 0 ? 'stale' : 'current'}">${esc(c.ver || 'v1')}${drift > 0 ? ' · ' + drift + ' drift' : ''}</span></td>
+                      <td class="mono" style="font-size:11.5px;color:${det.staleReaders.length ? 'var(--state-warn)' : 'var(--fg-dim)'}">👁 ${det.readers.length}${det.staleReaders.length ? ' (' + det.staleReaders.length + ' stale)' : ' ✓'}</td>
+                      <td class="mono dim" style="font-size:11.5px">⇄ ${det.docLinks.length}</td>
+                      <td class="r mono">${c.done}/${c.total}</td>
+                    </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          ` : `<div class="panel-body dim" style="text-align:center;padding:28px">No documents match the current search and type filter.</div>`}
+        </section>
+      ` : `
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">Repository Wiki folders (docs/)</h2>
+              <span class="panel-sub">${docs.wikiWithPath} mapped + ${docs.wikiUnfiled} unfiled + ${docs.wikiExternal} external = ${docs.total} total</span>
+            </div>
+          </div>
+          <table class="data-table">
+            <thead><tr><th>Folder</th><th>Canonical Type</th><th>Description</th><th class="r">Files</th><th>Drift</th></tr></thead>
+            <tbody>
+              ${wikiFolders.filter(f => (state.docType === 'all' || f.kind === state.docType) && (!q || `${f.folder} ${f.kind} ${f.desc}`.toLowerCase().includes(q))).map(f => `
+                <tr class="row-clickable" data-doc-type-jump="${f.kind}">
+                  <td class="mono"><strong>${esc(f.folder)}</strong></td>
+                  <td><span class="doc-kind-chip ${f.kind.toLowerCase()}">${esc(f.kind)}</span></td>
+                  <td class="dim">${esc(f.desc)}</td>
+                  <td class="r mono"><strong>${f.files}</strong></td>
+                  <td>${f.drift > 0 ? `<span class="ver-chip stale">${f.drift} drifting</span>` : `<span class="ver-chip current">Synced</span>`}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </section>
+      `}
+    `;
+  }
+
+  /* ==================== JOURNEYS (INC 2: Population-Scale Analytics & Charting) ==================== */
+  function renderJourneys() {
+    return window.STUDIO_JOURNEYS_ANALYTICS.render();
+  }
+
+  function renderSettings() {
+    return `
+      <div class="page-head">
+        <div class="page-head-left"><h1 class="page-title">Models &amp; Settings</h1><span class="page-meta">Threshold changes are versioned under G4 (currently v2)</span></div>
+      </div>
+      <section class="panel">
+        <div class="panel-head"><div><h2 class="panel-title">Quota &amp; fallback policy · Governed by G4 @ v2</h2><span class="panel-sub">Last changed 09 Dec (CH-AGT-27): -68% quota deferrals</span></div><button class="pill-btn" type="button" data-open-chg="CH-AGT-27">View CH-AGT-27 impact →</button></div>
+        <div class="panel-body two-col">
+          <div><div style="display:flex;justify-content:space-between;margin-bottom:6px"><strong>Codex · Weekly</strong><strong class="mono">73%</strong></div><div class="bar-track" style="height:8px"><div class="bar-fill warn" style="width:73%"></div></div><div class="dim" style="font-size:12px;margin-top:4px">Fallback at 85% (G4 @ v2)</div></div>
+          <div><div style="display:flex;justify-content:space-between;margin-bottom:6px"><strong>Claude · Weekly</strong><strong class="mono">23%</strong></div><div class="bar-track" style="height:8px"><div class="bar-fill ok" style="width:23%"></div></div><div class="dim" style="font-size:12px;margin-top:4px">Healthy fallback capacity</div></div>
+        </div>
+      </section>
+    `;
+  }
+
+  function render() {
+    state.route = parseHash();
+    const navMatch = state.route === 'task-detail' ? 'tasks' : state.route === 'doc-detail' ? 'documents' : state.route;
+    document.querySelectorAll('[data-nav]').forEach(el => el.classList.toggle('active', el.getAttribute('data-nav') === navMatch));
+    const I3 = window.STUDIO_INC3;
+    I3.route((location.hash || '#overview').replace(/^#\/?/, ''));
+    if (state.route === 'monitoring') { location.replace('#decisions/changes'); return; }
+    else if (state.route === 'overview') viewRoot.innerHTML = I3.renderOverview();
+    else if (state.route === 'decisions') viewRoot.innerHTML = I3.renderDecisions();
+    else if (state.route === 'hierarchy') viewRoot.innerHTML = I3.renderTeam();
+    else if (state.route === 'task-detail') viewRoot.innerHTML = I3.protoNote('task-detail') + renderTaskDetail();
+    else if (state.route === 'tasks') viewRoot.innerHTML = I3.renderTaskboard();
+    else if (state.route === 'doc-detail') viewRoot.innerHTML = renderDocDetail();
+    else if (state.route === 'wiki') viewRoot.innerHTML = window.STUDIO_WIKI_WORKSPACE.render(D, state, getDocDetail);
+    else if (state.route === 'documents') viewRoot.innerHTML = renderDocuments();
+    else if (state.route === 'insights') viewRoot.innerHTML = renderJourneys();
+    else if (state.route === 'settings') viewRoot.innerHTML = window.STUDIO_PAGES_COMPLETE.renderSettings(D, state);
+    else if (state.route === 'development') viewRoot.innerHTML = window.STUDIO_PAGES_COMPLETE.renderDevelopment();
+    else if (state.route === 'delivery') viewRoot.innerHTML = window.STUDIO_PAGES_COMPLETE.renderDelivery();
+    else if (state.route === 'operations') viewRoot.innerHTML = window.STUDIO_PAGES_COMPLETE.renderOperations();
+    else if (state.route === 'projects') viewRoot.innerHTML = window.STUDIO_PAGES_COMPLETE.renderProjects(D);
+    else if (state.route === 'instructions') viewRoot.innerHTML = window.STUDIO_PAGES_COMPLETE.renderInstructions();
+    else if (state.route === 'users') viewRoot.innerHTML = window.STUDIO_PAGES_COMPLETE.renderUsers();
+    else if (state.route === 'installation') viewRoot.innerHTML = window.STUDIO_PAGES_COMPLETE.renderInstallation();
+    else if (state.route === 'style-system') viewRoot.innerHTML = window.STUDIO_PAGES_COMPLETE.renderStyleSystem(state);
+    else if (state.route === 'doku') viewRoot.innerHTML = window.STUDIO_PAGES_COMPLETE.renderDoku();
+    else viewRoot.innerHTML = window.STUDIO_EXTENDED_VIEWS.render(state.route, D, true) || I3.renderOverview();
+    if (!['overview', 'decisions', 'hierarchy', 'tasks', 'task-detail'].includes(state.route)) {
+      const note = I3.protoNote(state.route === 'doc-detail' ? 'documents' : state.route);
+      if (note) viewRoot.insertAdjacentHTML('afterbegin', note);
+    }
+    bind();
+    I3.bind(state.route, viewRoot, { state, render, openDrawer, closeDrawer });
+  }
+
+  function bind() {
+    viewRoot.querySelectorAll('[data-jump-route]').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.jumpRoute; }));
+    viewRoot.querySelectorAll('[data-ch-filter]').forEach(b => b.addEventListener('click', () => { state.changeFilter = b.dataset.chFilter; render(); }));
+    viewRoot.querySelectorAll('[data-sel-change]').forEach(el => el.addEventListener('click', () => { state.selectedChangeId = el.dataset.selChange; render(); }));
+    viewRoot.querySelectorAll('[data-sync-change]').forEach(b => b.addEventListener('click', () => { state.syncedChanges[b.dataset.syncChange] = true; render(); }));
+    viewRoot.querySelectorAll('[data-open-chg]').forEach(b => b.addEventListener('click', () => {
+      const ch = D.changes.find(x => x.id === b.dataset.openChg);
+      if (!ch) return;
+      // Open impact details IN-PLACE inside the right Inspector Drawer instead of teleporting away!
+      openDrawer(`${ch.id} · ${ch.kind} (${ch.fromVer} → ${ch.toVer})`, ch.targetTitle, `
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <span class="ver-chip current">${esc(ch.fromVer)} → ${esc(ch.toVer)}</span>
+          <span class="badge ${ch.verdict === 'effective' ? 'ok' : ch.verdict === 'tradeoff' ? 'warn' : 'danger'}">${esc(ch.verdictLabel)}</span>
+        </div>
+        <div>
+          <h3 class="drawer-section-title">What changed</h3>
+          <div class="diff-box">${ch.diff.map(line => `<div class="${line.startsWith('+') ? 'diff-add' : line.startsWith('−') ? 'diff-del' : 'diff-mod'}">${esc(line)}</div>`).join('')}</div>
+        </div>
+        <div>
+          <h3 class="drawer-section-title">Measured Before → After Impact</h3>
+          <div style="display:flex;flex-direction:column;gap:7px">
+            ${ch.metrics.map(m => `
+              <div class="ba-metric">
+                <div style="display:flex;justify-content:space-between"><strong>${esc(m.label)}</strong><span class="badge ${m.good ? 'ok' : 'warn'}">${esc(m.delta)}</span></div>
+                <div class="mono dim" style="font-size:11.5px">Before: ${esc(m.before)} → After: <strong style="color:var(--fg-strong)">${esc(m.after)}</strong></div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+        <div style="padding:9px 11px;border-radius:var(--radius-sm);background:var(--state-info-bg);border:1px solid var(--state-info-border);font-size:12px">
+          <strong style="color:var(--state-info)">Ellis (Organisation):</strong> ${esc(ch.stewardNote)}
+        </div>
+        <div><button class="pill-btn" type="button" onclick="location.hash='#monitoring/changes'">Open full Change Monitor →</button></div>
+      `);
+    }));
+    viewRoot.querySelectorAll('[data-open-steward]').forEach(b => b.addEventListener('click', () => { state.orgSelectedId = 'org-steward'; state.orgTab = 'hierarchy'; location.hash = '#hierarchy'; }));
+    if (state.route === 'insights') {
+      window.STUDIO_JOURNEYS_ANALYTICS.bind(viewRoot, render, openDrawer);
+    }
+    if (state.route === 'task-detail') {
+      window.STUDIO_TASK_DETAIL_PRO.bind(viewRoot, state, render);
+    }
+    if (state.route === 'wiki') {
+      window.STUDIO_WIKI_WORKSPACE.bind(viewRoot, D, render);
+    }
+    window.STUDIO_PAGES_COMPLETE.bind(viewRoot, D, render, openDrawer);
+    viewRoot.querySelectorAll('[data-restore-arch]').forEach(b => b.addEventListener('click', () => {
+      state.restoredArchive[b.dataset.restoreArch] = true;
+      render();
+    }));
+    window.STUDIO_EXTENDED_VIEWS.bindExtended(viewRoot, render);
+    viewRoot.querySelectorAll('[data-sim-impact]').forEach(b => b.addEventListener('click', () => {
+      const n = state.orgNodes.find(x => x.id === b.dataset.simImpact);
+      if (!n) return;
+      const nextVer = 'v' + (parseInt(n.version.slice(1)) + 1);
+      openDrawer(`Impact Preview · ${n.title} (${n.version} → ${nextVer})`, 'Consequences before publishing a new version', `
+        <div style="padding:10px 12px;border-radius:var(--radius-sm);background:var(--state-warn-bg);border:1px solid var(--state-warn-border);font-size:12.5px">
+          Publishing <strong>${esc(n.title)} @ ${nextVer}</strong> will keep all historical decisions pinned to <strong>${esc(n.version)}</strong>, and mark <strong>${n.changeImpact.cards} open cards</strong> for drift review by the <strong>Ellis (Organisation)</strong>.
+        </div>
+        <div>
+          <h3 class="drawer-section-title">Affected scope</h3>
+          <dl class="meta-grid">
+            <dt>Open cards</dt><dd class="mono">${n.changeImpact.cards}</dd>
+            <dt>Linked roles</dt><dd class="mono">${n.changeImpact.roles}</dd>
+            <dt>Linked goals</dt><dd class="mono">${n.changeImpact.goals}</dd>
+            <dt>Monitoring</dt><dd>Automatic 7-day Before/After tracking enabled</dd>
+          </dl>
+        </div>
+        <p class="dim" style="font-size:12.5px;margin:0">${esc(n.changeImpact.note)}</p>
+      `);
+    }));
+    viewRoot.querySelectorAll('[data-tb-layout]').forEach(b => b.addEventListener('click', () => { state.boardLayout = b.dataset.tbLayout; render(); }));
+    viewRoot.querySelectorAll('[data-tb-view]').forEach(b => b.addEventListener('click', () => { state.boardView = b.dataset.tbView; render(); }));
+    viewRoot.querySelectorAll('[data-toggle-lane]').forEach(b => b.addEventListener('click', () => { const id = b.dataset.toggleLane; state.collapsedLanes[id] = !state.collapsedLanes[id]; render(); }));
+    const tbSearch = document.getElementById('tbSearchInput');
+    if (tbSearch) tbSearch.addEventListener('input', e => { state.boardSearch = e.target.value; render(); document.getElementById('tbSearchInput')?.focus(); });
+    const tbLane = document.getElementById('tbLaneSelect');
+    if (tbLane) tbLane.addEventListener('change', e => { state.boardLaneFilter = e.target.value; render(); });
+    viewRoot.querySelectorAll('[data-pick-next]').forEach(b => b.addEventListener('click', e => {
+      e.stopPropagation();
+      b.textContent = '✓';
+      b.style.color = 'var(--state-ok)';
+      b.style.borderColor = 'var(--state-ok-border)';
+    }));
+    // Direct navigation to Full Task Detail (#tasks/<KEY>)
+    viewRoot.querySelectorAll('[data-open-task-detail]').forEach(a => a.addEventListener('click', e => {
+      e.stopPropagation();
+      e.preventDefault();
+      const key = a.dataset.openTaskDetail;
+      const tab = a.dataset.openTaskTab || 'brief';
+      state.taskDetailTab = tab;
+      location.hash = `#tasks/${key}${tab !== 'brief' ? '/' + tab : ''}`;
+    }));
+    viewRoot.querySelectorAll('[data-td-tab]').forEach(b => b.addEventListener('click', () => {
+      const nextTab = b.dataset.tdTab || 'brief';
+      state.taskDetailTab = nextTab;
+      const nextHash = `#tasks/${state.taskDetailKey}${nextTab !== 'brief' ? '/' + nextTab : ''}`;
+      if (location.hash !== nextHash) {
+        location.hash = nextHash;
+      } else {
+        render();
+      }
+    }));
+    viewRoot.querySelectorAll('[data-sync-task-pins]').forEach(b => b.addEventListener('click', () => {
+      state.syncedTaskPins[b.dataset.syncTaskPins] = true;
+      render();
+    }));
+    viewRoot.querySelectorAll('[data-td-verdict]').forEach(b => b.addEventListener('click', () => {
+      state.taskVerdicts[b.dataset.tdVerdict] = b.dataset.verdictVal;
+      render();
+    }));
+    const fupForm = document.getElementById('tdFollowupForm');
+    if (fupForm) {
+      fupForm.addEventListener('submit', e => {
+        e.preventDefault();
+        const inp = document.getElementById('tdFollowupInput');
+        const txt = inp?.value.trim();
+        if (!txt) return;
+        const k = fupForm.dataset.tdFup;
+        state.taskFollowups[k] = [...(state.taskFollowups[k] || []), txt];
+        render();
+      });
+    }
+
+    viewRoot.querySelectorAll('[data-inspect-task]').forEach(el => el.addEventListener('click', () => {
+      const t = D.tasks.find(x => x.key === el.dataset.inspectTask);
+      if (!t) return;
+      const tel = (D.taskTelemetry && D.taskTelemetry[t.key]) || {};
+      const pins = D.taskVersionPins[t.key] || ['AGT-W3473 @ v4', 'G4 @ v2'];
+      openDrawer(`${t.key} · ${t.project}`, t.title, `
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <a class="pill-btn primary" href="#tasks/${esc(t.key)}" style="text-decoration:none">Open full task detail →</a>
+          <span class="badge ${t.lane === 'escalated' ? 'danger' : t.lane === 'review' ? 'info' : t.lane === 'progress' ? 'warn' : 'ok'}">${esc(t.laneLabel)}</span>
+          ${tel.grade ? `<span class="badge ok">Grade ${esc(tel.grade)}</span>` : ''}
+          ${tel.delivery ? `<span class="badge warn">${esc(tel.delivery)}</span>` : ''}
+        </div>
+        <div>
+          <h3 class="drawer-section-title">Handoff &amp; Live Signals</h3>
+          <dl class="meta-grid">
+            <dt>Model &amp; effort</dt><dd class="mono">${esc(t.model)} (${esc(t.level)}) · Attempt ${t.attempt}</dd>
+            <dt>Owner</dt><dd>${tel.ownerFull ? esc(tel.ownerFull) : '<span class="dim">Unassigned</span>'}</dd>
+            <dt>Test evidence</dt><dd>${esc(tel.tests || 'unreported')}</dd>
+            <dt>Linked commits</dt><dd class="mono">${tel.commits || 0}${tel.rev ? ' · ' + esc(tel.rev) : ''}</dd>
+            <dt>Dependencies</dt><dd>${tel.depsList && tel.depsList.length ? tel.depsList.map(d => esc(d)).join(', ') : '<span class="dim">None</span>'}</dd>
+            <dt>Tokens</dt><dd class="mono">${esc(tel.tokens || '—')}</dd>
+          </dl>
+        </div>
+        <div>
+          <h3 class="drawer-section-title">Version-Pinned Context (Immutable Run Snapshot)</h3>
+          <div style="display:flex;flex-wrap:wrap;gap:6px">
+            ${pins.map(p => `<span class="ver-chip ${p.includes('stale') ? 'stale' : 'current'}">${esc(p)}</span>`).join('')}
+          </div>
+        </div>
+        <div>
+          <h3 class="drawer-section-title">Summary &amp; Evidence</h3>
+          <p style="margin:0 0 8px">${esc(t.summary)}</p>
+          <div style="padding:9px 11px;border-radius:var(--radius-sm);background:var(--bg-subtle);border:1px solid var(--border);font-size:12.5px">${esc(t.evidence)}</div>
+        </div>
+      `);
+    }));
+    const td = document.getElementById('toggleDraftBtn');
+    if (td) td.addEventListener('click', () => { state.draftLaneExpanded = !state.draftLaneExpanded; render(); });
+    viewRoot.querySelectorAll('[data-expand-draft]').forEach(el => el.addEventListener('click', () => { state.draftLaneExpanded = true; render(); }));
+
+    // Document Type Filter, Live Search & View Switcher Bindings
+    const docSearchInput = document.getElementById('docSearchInput');
+    if (docSearchInput) {
+      docSearchInput.addEventListener('input', e => {
+        const pos = e.target.selectionStart;
+        state.docSearch = e.target.value;
+        render();
+        const nextInp = document.getElementById('docSearchInput');
+        if (nextInp) { nextInp.focus(); if (pos != null) nextInp.setSelectionRange(pos, pos); }
+      });
+    }
+    const docClearBtn = document.getElementById('docSearchClearBtn');
+    if (docClearBtn) {
+      docClearBtn.addEventListener('click', () => { state.docSearch = ''; render(); document.getElementById('docSearchInput')?.focus(); });
+    }
+    viewRoot.querySelectorAll('[data-doc-type]').forEach(b => b.addEventListener('click', () => {
+      const next = b.dataset.docType;
+      state.docType = (state.docType === next && next !== 'all') ? 'all' : next;
+      render();
+    }));
+    viewRoot.querySelectorAll('[data-doc-toggle]').forEach(b => b.addEventListener('click', () => {
+      const k = b.dataset.docToggle;
+      state[k] = !state[k];
+      render();
+    }));
+    viewRoot.querySelectorAll('[data-doc-reset]').forEach(b => b.addEventListener('click', () => {
+      state.docSearch = '';
+      state.docType = 'all';
+      state.docDriftOnly = false;
+      state.docDecisionsOnly = false;
+      render();
+    }));
+    viewRoot.querySelectorAll('[data-doc-view]').forEach(b => b.addEventListener('click', () => {
+      if (b.dataset.docView === 'wiki') { location.hash = '#wiki'; return; }
+      state.docView = b.dataset.docView;
+      render();
+    }));
+    viewRoot.querySelectorAll('[data-doc-type-jump]').forEach(tr => tr.addEventListener('click', () => {
+      state.docType = tr.dataset.docTypeJump;
+      state.docView = 'list';
+      if (state.route === 'wiki') location.hash = '#documents';
+      else render();
+    }));
+
+    // Direct navigation to Full Document Detail (#documents/<KEY>) & Tab Switching
+    viewRoot.querySelectorAll('[data-open-doc-detail]').forEach(a => a.addEventListener('click', e => {
+      e.stopPropagation();
+      e.preventDefault();
+      const key = a.dataset.openDocDetail;
+      const tab = a.dataset.openDocTab || 'content';
+      state.docDetailTab = tab;
+      location.hash = `#documents/${key}${tab !== 'content' ? '/' + tab : ''}`;
+    }));
+    viewRoot.querySelectorAll('[data-dd-tab]').forEach(b => b.addEventListener('click', () => {
+      const nextTab = b.dataset.ddTab || 'content';
+      state.docDetailTab = nextTab;
+      const nextHash = `#documents/${state.docDetailKey}${nextTab !== 'content' ? '/' + nextTab : ''}`;
+      if (location.hash !== nextHash) location.hash = nextHash;
+      else render();
+    }));
+    viewRoot.querySelectorAll('[data-sync-doc]').forEach(b => b.addEventListener('click', () => {
+      state.syncedDocs[b.dataset.syncDoc] = true;
+      render();
+    }));
+    viewRoot.querySelectorAll('[data-ack-doc]').forEach(b => b.addEventListener('click', () => {
+      state.docReadAck[b.dataset.ackDoc] = true;
+      render();
+    }));
+    viewRoot.querySelectorAll('[data-notify-readers]').forEach(b => b.addEventListener('click', () => {
+      state.docNotifiedReaders[b.dataset.notifyReaders] = true;
+      render();
+    }));
+
+    function openDocSidesheet(key) {
+      const allDocs = getAllDocs();
+      const doc = allDocs.find(d => d.key === key);
+      if (!doc) return;
+      const det = getDocDetail(doc);
+      const drift = state.syncedDocs[doc.key] ? 0 : (doc.drift ?? D.docVersions[doc.key]?.drift ?? 0);
+      openDrawer(`${doc.key} · ${doc.kind} · ${det.ver}`, doc.title, `
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <a class="pill-btn primary" href="#documents/${esc(doc.key)}" style="text-decoration:none">Open full document detail →</a>
+          ${det.ownerNeedsRead ? `<button class="pill-btn" type="button" id="ackDocDrawerBtn" style="height:28px;font-size:11.5px">Mark ${esc(det.ver)} read</button>` : ''}
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <span class="doc-kind-chip ${doc.kind.toLowerCase()}">${esc(doc.kind)}</span>
+          <span class="badge neutral">${esc(doc.laneTitle)}</span>
+          <span class="ver-chip ${drift > 0 ? 'stale' : 'current'}">${esc(det.ver)}${drift > 0 ? ' · ' + drift + ' card drift' : ' · cards synced'}</span>
+          ${doc.openDecisions > 0 ? `<span class="badge warn">${doc.openDecisions} open decision</span>` : ''}
+        </div>
+        ${doc.summary ? `<p style="margin:0;font-size:12.8px;color:var(--fg-strong)">${esc(doc.summary)}</p>` : ''}
+        ${drift > 0 ? `
+          <div style="padding:8px 10px;border-radius:var(--radius-sm);background:var(--state-warn-bg);border:1px solid var(--state-warn-border);display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px">
+            <span><strong>${drift} open card(s)</strong> pinned to older version.</span>
+            <button class="pill-btn primary" type="button" id="syncDocDrawerBtn" style="height:25px;font-size:11px">Sync to ${esc(det.ver)}</button>
+          </div>
+        ` : ''}
+
+        <!-- Readership inside Sidesheet -->
+        <div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px">
+            <h3 class="drawer-section-title" style="margin:0">Read by (${det.readers.length} team · ${det.agentRunReads} runs)</h3>
+            ${det.staleReaders.length > 0 ? `<button class="pill-btn" type="button" id="notifyDocDrawerBtn" style="height:22px;font-size:10.5px;padding:0 7px">Re-brief ${det.staleReaders.length} stale</button>` : `<a href="#documents/${esc(doc.key)}/readers" class="doc-detail-link">Full log →</a>`}
+          </div>
+          <div style="display:flex;flex-direction:column;gap:5px">
+            ${det.readers.map(r => `
+              <div class="doc-reader-row">
+                <div>
+                  <strong style="color:var(--fg-strong)">${esc(r.actor)}</strong>
+                  <span class="dim" style="font-size:11px"> · ${esc(r.when)}</span>
+                </div>
+                <span class="badge ${r.current ? 'ok' : 'warn'}" style="height:18px;font-size:10.5px">${r.current ? esc(r.readVer) + ' ✓' : 'read ' + esc(r.readVer) + ' (stale)'}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <!-- Document-to-Document Relationships inside Sidesheet -->
+        <div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px">
+            <h3 class="drawer-section-title" style="margin:0">Document Relationships (${det.docLinks.length})</h3>
+            <a href="#documents/${esc(doc.key)}/relations" class="doc-detail-link">Open graph →</a>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:5px">
+            ${det.docLinks.length ? det.docLinks.map(l => `
+              <a href="#documents/${esc(l.target)}" class="doc-rel-item" data-drawer-jump-doc="${esc(l.target)}">
+                <div style="min-width:0">
+                  <div style="display:flex;align-items:center;gap:5px;margin-bottom:2px">
+                    <span class="badge neutral" style="height:16px;font-size:9.5px">${l.dir === 'in' ? '←' : '→'} ${esc(l.rel)}</span>
+                    <span class="mono" style="font-weight:700;font-size:11px;color:var(--accent-strong)">${esc(l.target)}</span>
+                    <span class="doc-kind-chip ${l.targetDoc.kind.toLowerCase()}" style="font-size:9.5px">${esc(l.targetDoc.kind)}</span>
+                  </div>
+                  <div style="font-size:12px;font-weight:550;color:var(--fg-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(l.targetDoc.title)}</div>
+                </div>
+              </a>
+            `).join('') : '<span class="dim" style="font-size:12px">No connected documents yet.</span>'}
+          </div>
+        </div>
+
+        <!-- Linked Goals, Decisions & Metadata -->
+        <div>
+          <h3 class="drawer-section-title">Goals, Decisions &amp; Metadata</h3>
+          <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px">
+            ${det.goals.map(g => `<a href="#goals" class="ver-chip current" style="text-decoration:none">${esc(g)}</a>`).join('')}
+            ${det.decisions.map(dc => `<a href="#decisions" class="badge info" style="text-decoration:none">${esc(dc)}</a>`).join('')}
+            ${det.cards.map(c => `<a href="#tasks/${esc(c.key)}" class="ver-chip ${c.stale ? 'stale' : ''}" style="text-decoration:none">${esc(c.key)} (${esc(c.pin)})</a>`).join('')}
+          </div>
+          <dl class="meta-grid">
+            <dt>Repo path</dt><dd class="mono">${esc(doc.path || '—')}</dd>
+            <dt>Owner</dt><dd>${esc(doc.owner || 'Owner')}</dd>
+            <dt>Linked cards</dt><dd class="mono">${doc.done} / ${doc.total} completed</dd>
+          </dl>
+        </div>
+      `);
+      document.getElementById('syncDocDrawerBtn')?.addEventListener('click', () => {
+        state.syncedDocs[doc.key] = true;
+        render();
+        openDocSidesheet(doc.key);
+      });
+      document.getElementById('ackDocDrawerBtn')?.addEventListener('click', () => {
+        state.docReadAck[doc.key] = true;
+        render();
+        openDocSidesheet(doc.key);
+      });
+      document.getElementById('notifyDocDrawerBtn')?.addEventListener('click', () => {
+        state.docNotifiedReaders[doc.key] = true;
+        render();
+        openDocSidesheet(doc.key);
+      });
+      drawerBody.querySelectorAll('[data-drawer-jump-doc]').forEach(a => a.addEventListener('click', e => {
+        e.preventDefault();
+        openDocSidesheet(a.dataset.drawerJumpDoc);
+      }));
+    }
+
+    viewRoot.querySelectorAll('[data-inspect-doc]').forEach(el => el.addEventListener('click', e => {
+      if (e.target.closest('a')) return;
+      openDocSidesheet(el.dataset.inspectDoc);
+    }));
+  }
+
+  // Search across captured cards, team members, decision and change records.
+  function openSearch() {
+    const C = window.STUDIO_CAPTURE, X = window.STUDIO_INC3_DATA;
+    const items = [
+      ...C.cards.map(c => ({ key: c.key, title: c.title, kind: c.project + ' · ' + C.laneName[c.lane], href: '#tasks/' + c.key })),
+      ...X.MEMBERS.map(m => ({ key: m.handle, title: m.name + ' · ' + m.role, kind: 'Team member', href: '#team' })),
+      ...X.DECISIONS.map(d => ({ key: d.id, title: d.title, kind: 'Decision record', href: '#decisions/log/' + d.id })),
+      ...X.CHANGES.map(c => ({ key: c.id, title: c.object + ' ' + c.from + ' → ' + c.to, kind: 'Change record', href: '#decisions/changes/' + c.id })),
+    ];
+    openDrawer('Ctrl K', 'Search', `
+      <input id="i3Search" class="input-compact" type="search" placeholder="Key, title, name or record ID" style="width:100%;height:34px" autocomplete="off">
+      <div id="i3SearchResults" class="i3-list"></div>`);
+    const input = document.getElementById('i3Search'), out = document.getElementById('i3SearchResults');
+    const draw = () => {
+      const q = input.value.trim().toLowerCase();
+      const hits = (q ? items.filter(i => (i.key + ' ' + i.title + ' ' + i.kind).toLowerCase().includes(q)) : items.slice(0, 0)).slice(0, 30);
+      out.innerHTML = q ? (hits.map(i => `<a class="i3-item" href="${i.href}"><div class="i3-row"><span class="mono i3-small">${esc(i.key)}</span><span class="i3-chip">${esc(i.kind)}</span></div><div class="i3-item-title">${esc(i.title)}</div></a>`).join('') || '<div class="i3-muted i3-small">No match.</div>')
+        : `<div class="i3-muted i3-small">${C.cards.length} cards, ${X.MEMBERS.length} team members, ${X.DECISIONS.length} decision records and ${X.CHANGES.length} change records.</div>`;
+    };
+    input.addEventListener('input', draw);
+    draw();
+    setTimeout(() => input.focus(), 30);
+  }
+  document.getElementById('searchTrigger').addEventListener('click', openSearch);
+  document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); } });
+  const protoBtn = document.getElementById('protoToggle');
+  const setProto = on => { document.body.classList.toggle('proto-on', on); protoBtn.classList.toggle('on', on); try { localStorage.setItem('agt-proto-notes', on ? '1' : '0'); } catch {} };
+  try { setProto(localStorage.getItem('agt-proto-notes') === '1'); } catch {}
+  protoBtn.addEventListener('click', () => setProto(!document.body.classList.contains('proto-on')));
+  document.getElementById('collapseRailBtn').addEventListener('click', () => document.getElementById('appBody').classList.toggle('rail-collapsed'));
+  document.getElementById('mobileMenuBtn').addEventListener('click', () => document.getElementById('sidebar').classList.toggle('mobile-open'));
+  document.getElementById('themeToggleBtn').addEventListener('click', () => setTheme(state.theme === 'light' ? 'dark' : 'light'));
+  document.getElementById('drawerCloseBtn').addEventListener('click', closeDrawer);
+  drawerBackdrop.addEventListener('click', closeDrawer);
+
+  window.addEventListener('message', e => {
+    const msg = e.data;
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'sync-theme') setTheme(msg.theme);
+  });
+  window.addEventListener('hashchange', () => { closeDrawer(); viewRoot.scrollTop = 0; render(); });
+  render();
+})();
+</script>
+</body>
+</html>

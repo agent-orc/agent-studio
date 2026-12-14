@@ -1,0 +1,27 @@
+@forward '../../../styles/mixins' show action-buttons;
+@use '../../../styles/mixins' as studio;
+
+@mixin fields {
+  label {
+    display: grid;
+    gap: var(--studio-spacing-1);
+    color: var(--studio-text-secondary);
+    font-size: var(--studio-font-size-sm);
+  }
+
+  select, input {
+    @include studio.form-control;
+    min-width: 0;
+    width: 100%;
+    font: inherit;
+    font-size: var(--studio-font-size-md);
+  }
+}
+
+@mixin touch-targets {
+  @media (width < 600px) {
+    .btn, input, select {
+      min-height: var(--studio-target-coarse-min);
+    }
+  }
+}

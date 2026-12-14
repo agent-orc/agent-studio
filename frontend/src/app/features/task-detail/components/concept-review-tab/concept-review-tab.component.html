@@ -1,0 +1,87 @@
+<section class="concept" data-testid="concept-review-tab" aria-labelledby="concept-review-title">
+  <header class="concept__head">
+    <div class="concept__heading">
+      <h3 class="concept__title" id="concept-review-title">Concept review</h3>
+      @if (inReview()) {
+        <app-status-indicator tone="info" label="Waits for your concept review" testId="concept-review-state" [compact]="true" />
+      } @else if (approved()) {
+        <app-status-indicator tone="success" label="Approved" testId="concept-review-state" [compact]="true" />
+      }
+    </div>
+    <p class="concept__summary" data-testid="concept-review-summary">
+      <span><span class="concept__figure">{{ decided() }} of {{ blocks().length }}</span> blocks decided</span>
+      <span aria-hidden="true">·</span>
+      <span>Run cost <span class="concept__figure" data-testid="concept-review-cost">{{ runCost() ?? 'not reported' }}</span></span>
+      <span aria-hidden="true">·</span>
+      <span data-testid="concept-review-decider">{{ decider }} decides</span>
+    </p>
+    @if (job().conceptReview?.question; as question) {
+      <p class="concept__question" data-testid="concept-review-question">{{ question }}</p>
+    }
+  </header>
+
+  @if (error(); as text) {
+    <p class="concept__error" role="alert" data-testid="concept-review-error">{{ text }}</p>
+  }
+
+  @switch (loadState()) {
+    @case ('loading') {
+      <p class="concept__muted">Loading the workbench of this concept…</p>
+    }
+    @case ('missing') {
+      <p class="concept__muted" data-testid="concept-review-missing">This concept names no workbench the Studio can read yet.</p>
+    }
+    @case ('error') {
+      <p class="concept__error" role="alert">The workbench could not be read. Reload the card to try again.</p>
+    }
+    @default {
+      <div class="concept__blocks" data-testid="concept-review-blocks">
+        @for (block of blocks(); track block.id; let i = $index) {
+          <app-concept-decision-block [block]="block" [position]="i + 1" [total]="blocks().length"
+            [busy]="pendingBlock() === block.id" [locked]="!inReview() || pendingBlock() !== null || refreshing()"
+            (decide)="decide(block, $event)" />
+        } @empty {
+          <p class="concept__muted">The workbench has no open decisions.</p>
+        }
+      </div>
+
+      <div class="concept__approve" data-testid="concept-review-approve-bar">
+        @if (approvedCards(); as cards) {
+          <p class="concept__done" data-testid="concept-review-approved">
+            Approved. Implementation cards: {{ cards.length > 0 ? cards.join(', ') : 'none proposed' }}.
+          </p>
+        } @else {
+          <p class="concept__muted">
+            @if (canApprove()) { Every block is decided. Approval creates the implementation cards once and accepts this card. }
+            @else if (!inReview()) { Approval is available while the concept waits in Human review. }
+            @else { Decide every block to approve the concept. }
+          </p>
+          <button type="button" class="concept__button concept__button--primary" data-testid="concept-review-approve"
+                  [disabled]="!canApprove()" (click)="approve()">
+            {{ approving() ? 'Approving…' : 'Approve and create cards' }}
+          </button>
+        }
+      </div>
+
+      @if (document(); as delivered) {
+        <app-concept-preview-workbench [projectName]="job().projectName" [document]="delivered" [cardKey]="cardKey()" />
+      }
+
+      <div class="concept__document">
+        <div class="concept__document-head">
+          <h4 class="concept__subtitle">Delivered document</h4>
+          <span class="concept__path">{{ document()?.workbench?.entryPath }}</span>
+        </div>
+        <app-concept-document-reader [paragraphs]="paragraphs()" [comments]="comments()" [locked]="!inReview()"
+          (commentChange)="comment($event)" />
+        <div class="concept__send">
+          <span class="concept__muted"><span class="concept__figure">{{ commentsToSend().length }}</span> paragraph comments</span>
+          <button type="button" class="concept__button" data-testid="concept-review-send-comments"
+                  [disabled]="!canSend()" (click)="sendComments()">
+            {{ sending() ? 'Sending…' : 'Send comments as follow-up round' }}
+          </button>
+        </div>
+      </div>
+    }
+  }
+</section>

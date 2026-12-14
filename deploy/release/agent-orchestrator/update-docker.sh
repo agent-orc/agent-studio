@@ -125,6 +125,7 @@ if [ "$canary_status" -eq 0 ]; then
     set_phase canary-passed
     finish_upgrade succeeded ""
     log "Updated the Docker control plane from $old_version to $new_version; canary passed."
+    cleanup_release_images "$new_version" "$(state_get PRIOR_VERSION)"
 elif [ "$canary_status" -eq 2 ]; then
     retain_prior_release
     finish_upgrade awaiting-canary "no canary command was configured"

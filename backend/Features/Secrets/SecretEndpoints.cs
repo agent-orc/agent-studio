@@ -164,6 +164,16 @@ public static class SecretEndpoints
         }));
     }
 
+    internal static Task<IResult> ResolveHostedAppAsync(string? name, string subject, DeployJob job,
+        ProjectSecretBindings bindings, ISecretProvider secrets, CancellationToken ct) => Run(async () =>
+    {
+        var workload = SecretWorkloadBinding.ForHostedApp(subject, job, bindings);
+        if (name is null || !workload.DeclaredReferences!.TryGetValue(name, out var bound))
+            return Error(StatusCodes.Status403Forbidden, "reference-not-bound", "The app has no binding for this name.");
+        var resolved = await secrets.GetForWorkloadAsync(SecretReference.Parse(bound), workload, "app:runtime", ct);
+        return Results.Ok(new { resolved.Value });
+    });
+
     private static void MapScope(RouteGroupBuilder group, Func<RouteValueDictionary, SecretScope> scopeOf)
     {
         group.MapGet("", (HttpContext context, ISecretProvider secrets, AccessSecurityStore security, IConfiguration configuration,

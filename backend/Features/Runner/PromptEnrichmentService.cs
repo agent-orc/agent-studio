@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using AgentStudio.Docs;
 using AgentStudio.Pipeline;
 using AgentStudio.Projects;
 using AgentStudio.Prompts;
@@ -44,14 +43,17 @@ public sealed class PromptEnrichmentService
     private readonly ProjectStyleGuideService? _styleGuides;
     private readonly PipelineExecutionLog? _pipelineLog;
     private readonly TimeProvider _time;
+    private readonly AgentStudio.StudioData.StudioProjectData? _projectData;
 
     public PromptEnrichmentService(ITokenPricing pricing,
         ILogger<PromptEnrichmentService> logger,
         ProjectSettingsService? projectSettings = null,
         ProjectStyleGuideService? styleGuides = null,
         PipelineExecutionLog? pipelineLog = null,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        AgentStudio.StudioData.StudioProjectData? projectData = null)
     {
+        _projectData = projectData;
         _pricing = pricing;
         _logger = logger;
         _projectSettings = projectSettings;
@@ -136,7 +138,8 @@ public sealed class PromptEnrichmentService
         var rules = launchCli is null
             ? new PromptRuleCatalogue.Selection()
             : PromptRuleCatalogue.Default.Select(CliTypes.Normalize(launchCli),
-                TaskModes.Normalize(task.Mode), authoredPrompt, repositoryRoot);
+                TaskModes.Normalize(task.Mode), authoredPrompt,
+                _projectData?.Rules(task.ProjectName, repositoryRoot) ?? PromptRuleCatalogue.ReadCheckout(repositoryRoot));
         // Existing context has already been budgeted. Rules have an independent
         // allowance and survive a disabled or failed legacy selector.
         var constraints = rules.Constraints

@@ -8,6 +8,7 @@ namespace AgentStudio.Tags;
 public sealed record TagMaintenanceItem(string Project, string Kind, string Id, string Title,
     string[] Tags, string Text, bool Active, bool TerminologySource = false)
 {
+    internal AutoTagContentSource? AutoTagSource { get; init; }
     internal AgentStudio.TaskServer.Contracts.OneShotLedgerContext? Creation { get; init; }
 }
 /// <summary>An inventory entry the capture could not read: an invalid Dossier or an unavailable inventory.</summary>
@@ -38,6 +39,8 @@ public sealed record TagMaintenanceDecision
 {
     public string Id { get; init; } = "";
     public string CardId { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; set; }
     public TagMaintenanceProposal Proposal { get; init; } = new();
     public List<TagMaintenanceChange> Changes { get; init; } = [];
     public string Status { get; set; } = "pending";

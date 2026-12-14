@@ -40,6 +40,41 @@ public static class AspectVerdictMarkerParser
             "previous_evidence_checked", "previous_recheck"],
         StringComparer.OrdinalIgnoreCase);
 
+    private static readonly HashSet<string> CommaFields = new(
+        ["summary", "evidence_checked", "missing", "classification"],
+        StringComparer.OrdinalIgnoreCase);
+
+    private static readonly Regex CommaFieldSeparator = new(
+        @",\s*(?=[a-zA-Z_][a-zA-Z0-9_]*\s*=)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>Returns a canonical status, or null for an unrecognized token.</summary>
+    public static string? NormalizeStatusToken(string? rawStatus)
+    {
+        if (string.IsNullOrWhiteSpace(rawStatus)) return null;
+
+        var separator = CommaFieldSeparator.Match(rawStatus);
+        var token = (separator.Success ? rawStatus[..separator.Index] : rawStatus).Trim();
+        while (token.Length >= 2)
+        {
+            if (token.Length >= 4 && token.StartsWith("**", StringComparison.Ordinal)
+                && token.EndsWith("**", StringComparison.Ordinal))
+                token = token[2..^2].Trim();
+            else if (token[0] is '\'' or '"' or '`' && token[^1] == token[0])
+                token = token[1..^1].Trim();
+            else
+                break;
+        }
+
+        return token.ToLowerInvariant() switch
+        {
+            "pass" => "pass",
+            "concern" or "concerns" => "concerns",
+            "block" or "blocked" => "block",
+            _ => null,
+        };
+    }
+
     public static AspectVerdictMarker? ParseLast(string? output)
     {
         if (string.IsNullOrWhiteSpace(output)) return null;
@@ -50,26 +85,14 @@ public static class AspectVerdictMarkerParser
             matches[^1].Groups["body"].Value,
             @"(?m)^\s*>\s?",
             string.Empty);
-        var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var detail = new List<string>();
         var malformed = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var rawPart in body.Split(';'))
-        {
-            var part = rawPart.Trim();
-            if (part.Length == 0) continue;
-            var equals = part.IndexOf('=');
-            if (equals <= 0) continue;
-            var key = part[..equals].Trim();
-            var value = part[(equals + 1)..].Trim();
-            if (key.Length == 0 || !KnownFields.Contains(key)) continue;
-            if (!fields.TryAdd(key, value))
-            {
-                malformed.Add(DuplicateKey);
-                detail.Add($"{key}={value}");
-            }
-        }
-
+        var fields = ReadFields(body.Split(';'), KnownFields);
         if (!fields.TryGetValue("status", out var status)) return null;
+        // The text after the status can supply fields missing from the semicolon form.
+        foreach (var (key, value) in ReadFields(CommaFieldSeparator.Split(status).Skip(1), CommaFields))
+            fields.TryAdd(key, value);
+
         fields.TryGetValue("summary", out var summary);
         fields.TryGetValue("evidence_checked", out var evidenceChecked);
         fields.TryGetValue("missing", out var missing);
@@ -86,6 +109,26 @@ public static class AspectVerdictMarkerParser
             PreviousEvidenceChecked = NullIfBlank(fields.GetValueOrDefault("previous_evidence_checked")),
             PreviousRecheck = NullIfBlank(fields.GetValueOrDefault("previous_recheck")),
         };
+
+        Dictionary<string, string> ReadFields(IEnumerable<string> parts, HashSet<string> allowedKeys)
+        {
+            var parsed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var part in parts)
+            {
+                var equals = part.IndexOf('=');
+                if (equals <= 0) continue;
+                var key = part[..equals].Trim();
+                if (!allowedKeys.Contains(key)) continue;
+                var value = part[(equals + 1)..].Trim();
+                if (!parsed.TryAdd(key, value))
+                {
+                    malformed.Add(DuplicateKey);
+                    detail.Add($"{key}={value}");
+                }
+            }
+
+            return parsed;
+        }
     }
 
     public static string ClassificationWithMalformed(AspectVerdictMarker marker, string fallback)

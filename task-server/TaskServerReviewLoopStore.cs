@@ -453,6 +453,7 @@ public sealed partial class TaskServerStore
             ON CONFLICT(task_id) DO UPDATE SET source_run_id = excluded.source_run_id,
                 result_ref = excluded.result_ref, result_sha = excluded.result_sha,
                 reason = excluded.reason;
+            DELETE FROM coding_preparation_failures WHERE task_id = $task;
             """, ct, transaction, ("$task", taskId), ("$run", sourceRunId),
             ("$ref", resultRef), ("$sha", resultSha), ("$reason", ContinuationBaseReasons.ReviewFixRound));
 

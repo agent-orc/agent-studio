@@ -1322,6 +1322,59 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
     }
 
     [Fact]
+    public async Task Repository_preparation_failures_wait_by_host_and_survive_restart_until_an_operator_moves_the_card()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 9, 11, 18, 0, TimeSpan.Zero));
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        await store.RegisterRunnerAsync("same-host", Runner("instance-sibling"), "test", default);
+        await store.RegisterRunnerAsync("other-host", Runner("instance-other") with { HostId = "host-b" }, "test", default);
+        var request = new ClaimRequest("runner-a", "instance-a");
+        var sibling = new ClaimRequest("same-host", "instance-sibling");
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            var claim = await store.ClaimAsync(request, "test", default);
+            Assert.Equal("claimed", claim.Status);
+            var lastRun = claim.Run!.RunId;
+            var release = new LeaseReleaseRequest(request.RunnerId, request.InstanceId, claim.Lease!.LeaseId,
+                claim.Lease.Fence, "runner-environment-preparation-failed",
+                Detail: $"Repository preparation failed (command:1:attempt-{attempt}): restore failed.");
+            Assert.Equal("released", (await store.ReleaseLeaseAsync(lastRun, release, "test", default)).Status);
+            Assert.Equal("released", (await store.ReleaseLeaseAsync(lastRun, release, "test", default)).Status);
+            Assert.Equal("2-ready", (await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!.State);
+            Assert.Equal("empty", (await store.ClaimAsync(request, "test", default)).Status);
+            Assert.Equal("empty", (await store.ClaimAsync(sibling, "test", default)).Status);
+            var events = await store.ListEventsAsync(lastRun, 0, default);
+            if (attempt < 3)
+                Assert.DoesNotContain(events, evt => evt.Kind == AgentStudio.Shared.TimelineEventKinds.CodingPreparationHeld);
+            else
+                Assert.Single(events, evt => evt.Kind == AgentStudio.Shared.TimelineEventKinds.CodingPreparationHeld);
+
+            clock.Advance(TimeSpan.FromMinutes(attempt == 1 ? 1 : 5));
+        }
+
+        var timeline = await store.GetTaskTimelineAsync(project.ProjectId, task.TaskId, default);
+        var hold = Assert.Single(timeline.Entries,
+            entry => entry.EventKind == AgentStudio.Shared.TimelineEventKinds.CodingPreparationHeld);
+        Assert.Contains("host-a", hold.Summary, StringComparison.Ordinal);
+
+        clock.Advance(TimeSpan.FromDays(1));
+        store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        Assert.Equal("empty", (await store.ClaimAsync(request, "test", default)).Status);
+        Assert.Equal("empty", (await store.ClaimAsync(sibling, "test", default)).Status);
+        var alternate = await store.ClaimAsync(new ClaimRequest("other-host", "instance-other"), "test", default);
+        Assert.Equal("claimed", alternate.Status);
+        await store.MoveTaskAsync(project.ProjectId, task.TaskId,
+            new MoveTaskRequest("5-human-review", RunIntent: "revoke"), "human:owner", default);
+        await store.MoveTaskAsync(project.ProjectId, task.TaskId, new MoveTaskRequest("2-ready"), "human:owner", default);
+        Assert.Equal("claimed", (await store.ClaimAsync(request, "test", default)).Status);
+    }
+
+    [Fact]
     public async Task Lost_worker_release_after_prelaunch_failures_keeps_release_semantics_and_breaks_the_chain()
     {
         // The durable plane never opened lost-worker continuation rounds (AGT-2870):
@@ -3021,6 +3074,7 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
     [InlineData(CodexCliRelease.Gpt61Terra)]
     [InlineData(CodexCliRelease.Gpt62Sol)]
     [InlineData(CodexCliRelease.Gpt62Astra)]
+    [InlineData(CodexCliRelease.Gpt63Astra)]
     public async Task Version_gated_codex_claim_below_cli_floor_reports_version_instead_of_account(string model)
     {
         using var temp = _fixture.CreateDirectory();
@@ -3043,8 +3097,39 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         var refusal = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
         Assert.Equal("empty", refusal.Status);
         Assert.Contains($"This CLI version does not offer {model}", refusal.Message);
-        Assert.Contains("codex-cli 0.155.0 requires 0.166.0", refusal.Message);
+        Assert.Contains($"codex-cli 0.155.0 requires {CodexCliRelease.MinimumVersionForModel(model)}", refusal.Message);
         Assert.DoesNotContain("login", refusal.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("0.177.0", "empty")]
+    [InlineData("0.177.4", "claimed")]
+    public async Task Gpt63Astra_pin_is_claimed_only_by_a_host_at_or_above_codex_cli_0177_1(
+        string installed, string expected)
+    {
+        using var temp = _fixture.CreateDirectory();
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch.AddDays(1));
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.SetTaskCliTypeAsync(project.ProjectId, task.TaskId,
+            new SetTaskCliTypeRequest("codex", 0), "operator", default);
+        await store.SetTaskModelAsync(project.ProjectId, task.TaskId,
+            new SetTaskModelRequest(CodexCliRelease.Gpt63Astra, 1), "operator", default);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        // Even a stale "ready" acceptance from a too-old CLI must not admit the model.
+        await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "runner-a", "instance-a", 2, clock.GetUtcNow().UtcDateTime, 180, 1,
+            [
+                new(CapabilityProtocol.CliExecution("codex"), "cli-execution", Version: installed),
+                new(CapabilityProtocol.ModelAcceptance("codex", CodexCliRelease.Gpt63Astra), "model-acceptance", "ready",
+                    CredentialGeneration: "login-1", CredentialObservedAt: clock.GetUtcNow().UtcDateTime, ProbeSequence: 1),
+            ]), "runner-a", default);
+
+        var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+        Assert.Equal(expected, claim.Status);
+        if (expected == "claimed") Assert.Equal(task.TaskId, claim.Task?.TaskId);
+        else Assert.Contains($"codex-cli {installed} requires 0.177.1 or newer", claim.Message);
     }
 
     [Theory]

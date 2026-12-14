@@ -98,7 +98,7 @@ export function dossierPatternIcon(pattern: ArticlePattern | null | undefined): 
 }
 
 /**
- * A promoted card's place in its Dossier: `Slice 2 of 3`, or `Slice 2` when
+ * A promoted card's place in its Dossier: `Planned card 2 of 3`, or `Planned card 2` when
  * the card predates the recorded slice count. Null for a card without a slice.
  */
 export function dossierSlicePosition(
@@ -107,5 +107,5 @@ export function dossierSlicePosition(
   const index = dossier?.implementationIndex;
   if (index == null || index < 0) return null;
   const count = dossier?.implementationCount;
-  return count != null && count > index ? `Slice ${index + 1} of ${count}` : `Slice ${index + 1}`;
+  return count != null && count > index ? `Planned card ${index + 1} of ${count}` : `Planned card ${index + 1}`;
 }

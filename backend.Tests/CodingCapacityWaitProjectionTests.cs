@@ -102,7 +102,7 @@ public sealed class CodingCapacityWaitProjectionTests : IDisposable
             var lease = store.ApplyLeaseDecision("studio", 0, new(new(), "queue-keeper", "window", "fixture"),
                 planAt, "platform")!;
             Assert.True(store.WriteLive(new(new("evaluation", "expired-plan", "digest", planAt, "fixture",
-                new("studio", "lane-entry", "1", lease.Persona, [], [], [], [], [], []), false), lease.Fence, []), planAt));
+                new("studio", "lane-entry", "1", lease.TeamMember, [], [], [], [], [], []), false), lease.Fence, []), planAt));
             var dispatch = new DispatcherShadowService(store, null!, null!, index, settings, _clock,
                 NullLogger<DispatcherShadowService>.Instance);
             Assert.Equal("expired-plan", dispatch.ReadActivePlan("studio", "live", planAt).Plan?.DecisionId);

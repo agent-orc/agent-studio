@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Text.Json;
 using AgentStudio.Registry;
 using AgentStudio.Pipeline;
@@ -65,9 +66,10 @@ internal sealed record AcceptanceCorrection(string Reason, string FollowUp);
 internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, DecisionDeskReadModel desk,
     ProjectRegistry projects, TaskScannerService scanner, OperatorCoordinationStore attention, TimelineLog timeline,
     TaskTransitionService transitions, RunLeaseService leases, AttemptAuthorityService authority,
-    AgentStudio.Pipeline.BatchIsolationGuard isolation, TaskMutationService mutations, MonolithOrchestrationStore orchestration,
+    AgentStudio.Gates.BatchIsolationGuard isolation, TaskMutationService mutations, MonolithOrchestrationStore orchestration,
     DecisionDeskGapTransfer gaps, AccessSecurityStore security, TimeProvider clock, DecisionDeskJournal journal,
-    ILogger<DecisionDeskActions> logger, AcceptanceDispositionAdapter dispositions)
+    ILogger<DecisionDeskActions> logger, AcceptanceDispositionAdapter dispositions,
+    StudioDecisionStore decisions, OperatorDecisionLog decisionLog)
 {
     private static readonly object PreparedItem = new();
     private static readonly JsonSerializerOptions WireJson = new(JsonSerializerDefaults.Web);
@@ -250,7 +252,8 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
                     await HumanReviewDecisionEndpoints.AcceptAsync(receipt.Intent.SubjectKey,
                     project.StorageLocation, submission.Reason, context, applying, Begin, receipt.Id),
                 DecisionDeskActionEndpoints.SendBack => await HumanReviewDecisionEndpoints.SendBackAsync(receipt.Intent.SubjectKey,
-                    project.StorageLocation, submission.Instruction, context, applying, Begin, receipt.Id, RecordSendBack),
+                    project.StorageLocation, submission.Instruction, context, applying, Begin, receipt.Id, RecordSendBack,
+                    () => accepted.DecisionId),
                 _ => await TaskCrudEndpoints.MoveOperatorWithRunIntentAsync(receipt.Intent.SubjectKey, project.StorageLocation,
                     new MoveJobRequest { TargetState = TaskStates.Completed, OperatorOverride = true, Reason = submission.Reason },
                     context, transitions, scanner, leases, authority, timeline, isolation, applying,
@@ -289,14 +292,19 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
         if (submission.Gap is { } gap
             && ValidateGap(context, command, card, project, verified!, gap, submission.Reason!, out finding) is { } gapRefusal)
             return gapRefusal;
+        var runs = orchestration.OpenLaneDecisionIds(card.ProjectName, card.Id);
+        var sourceIds = runs.Select(run => decisions.FindId(StudioDecisionWriter.Source("orchestrator-receipt", run)))
+            .Append(decisionLog.FindDecisionId(receipt.Intent.OccurrenceId)).OfType<string>().Distinct().ToArray();
         receipt = receipt with
         {
-            SourceDecisionIds = orchestration.OpenLaneDecisionIds(card.ProjectName, card.Id),
+            SourceRunIds = runs,
+            SourceDecisionIds = sourceIds,
             SourceTaskId = card.Id,
             Reviewer = receipt.Intent.Action == DecisionDeskActionEndpoints.SendBack
                 ? HumanReviewDecisionEndpoints.Reviewer(context) : null,
         };
-        store.Save(receipt);
+        receipt = store.Record(receipt);
+        onRecorded(receipt);
         var audit = security.ControlPlaneAudit.Append(new ControlPlaneAuditRecord(
             ControlPlaneAuditStreams.Operator, receipt.Actor, "decision-desk.command", "recorded",
             Target: $"project:{receipt.Intent.Project}/task:{receipt.Intent.SubjectKey}",
@@ -312,7 +320,7 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
                 receipt = receipt with { Gap = link };
                 onRecorded(receipt);
                 store.Save(receipt);
-            }) is { } linkRefusal) return linkRefusal;
+            }, receipt.DecisionId) is { } linkRefusal) return linkRefusal;
 
         // The link is a durable effect before the parent starts moving. Read
         // the same evidence again after it and let the usual completion owner
@@ -547,7 +555,7 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
         var reviewer = receipt.Reviewer ?? new(receipt.Actor, receipt.Actor, receipt.Actor, receipt.Actor);
         using var attribution = OperatorActorScope.Enter(reviewer.Operator);
         await HumanReviewDecisionEndpoints.CompleteSendBackAsync(timeline, security, orchestration, card,
-            receipt.SourceTaskId ?? card.Id, receipt.SourceDecisionIds, receipt.Effect!.Lane,
+            receipt.SourceTaskId ?? card.Id, receipt.SourceRunIds ?? receipt.SourceDecisionIds, receipt.Effect!.Lane,
             reviewer, receipt.Intent.Instruction!, receipt.Id, ct);
     }
 

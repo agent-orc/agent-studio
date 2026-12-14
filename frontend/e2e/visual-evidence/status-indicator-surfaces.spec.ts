@@ -11,6 +11,7 @@ import {
   deploymentLogFixture,
   pipelineDefinitionFixture,
 } from '../../src/app/features/project-detail/testing/deploy-fixtures';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * Acceptance evidence for AGT-3403: every status renders through the shared
@@ -297,6 +298,7 @@ async function installRoutes(page: Page): Promise<void> {
   const idPattern = (id: string) => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
   await page.route('**/api/**', route => route.fulfill(json([])).catch(() => undefined));
+  await stubMockedStudioSession(page);
   await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill(json({
     negotiateVersion: 1, connectionId: 'status-indicator-mock', connectionToken: 'status-indicator-mock',
     availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }],
@@ -457,7 +459,7 @@ const card = (page: Page, title: string) => page.getByTestId('task-card').filter
 
 async function openBoard(page: Page): Promise<void> {
   await open(page, [{ kind: 'board', projectName: '__all__' }], 'board:__all__', BOARD_NOW);
-  await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+  await expect(page.getByTestId('studio-board'))
     .toBeVisible({ timeout: 30_000 });
   await expect(card(page, RUNNING.title)).toBeVisible({ timeout: 30_000 });
   await hideDevOverlays(page);

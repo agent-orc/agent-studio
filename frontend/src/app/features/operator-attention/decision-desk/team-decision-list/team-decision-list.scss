@@ -1,0 +1,4 @@
+:host { display: block; }
+article { padding-block: var(--studio-spacing-2); }
+article + article { border-top: 1px solid var(--studio-border); }
+a { color: var(--studio-link-ink); }

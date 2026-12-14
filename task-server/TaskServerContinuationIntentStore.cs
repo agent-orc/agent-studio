@@ -115,6 +115,7 @@ public sealed partial class TaskServerStore
                 new AppendOrchestratorContextTurnRequest(
                     new OrchestratorContextTurnDto($"continue_{Guid.NewGuid():N}", now,
                         "user", request.Prompt)), actor, ct);
+            await ClearCodingPreparationFailuresAsync(connection, transaction, task.TaskId, ct);
             await AuditAsync(connection, transaction, actor, "continuation.accepted", "task", task.TaskId,
                 System.Text.Json.JsonSerializer.Serialize(new { request.CommandId, round, request.Reason }), ct);
             accepted = new ContinuationIntentReceipt(request.CommandId, task.ProjectId, task.TaskId,

@@ -70,7 +70,7 @@ public sealed class DispatchPickupTests : IDisposable
         Assert.True(store.WriteLive(new(record, lease.Fence, []), Now));
         Assert.Equal("decision", Store().ReadLive("p")!.Record.DecisionId);
         Assert.False(store.WriteLive(new(record, lease.Fence, []), Now.AddHours(1)));
-        Assert.True(store.ReleaseLease("p", lease.Persona, lease.Fence, Now));
+        Assert.True(store.ReleaseLease("p", lease.TeamMember, lease.Fence, Now));
         Assert.NotNull(store.AcquireLease("p", "surveyor", lease.Fence, Now, TimeSpan.FromHours(1), true, true, true));
         Assert.False(store.WriteLive(new(record, lease.Fence, []), Now));
     }

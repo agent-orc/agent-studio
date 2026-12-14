@@ -179,7 +179,8 @@ internal static class GitNetworkProcessRunner
         string? stdin,
         TimeSpan timeout,
         CancellationToken cancellationToken,
-        Func<ProcessStartInfo, Process?>? startProcess = null)
+        Func<ProcessStartInfo, Process?>? startProcess = null,
+        bool lowPriority = false)
     {
         ArgumentNullException.ThrowIfNull(startInfo);
         ApplyWindowsLongPathConfig(startInfo);
@@ -198,7 +199,7 @@ internal static class GitNetworkProcessRunner
         try
         {
             process = startProcess is null
-                ? Process.Start(startInfo)
+                ? Process.Start(lowPriority ? WithLowPriority(startInfo) : startInfo)
                 : startProcess(startInfo);
             if (process is null)
                 return Failed(GitProcessFailureKind.StartFailure, "git process did not start");
@@ -245,6 +246,33 @@ internal static class GitNetworkProcessRunner
             process?.Dispose();
         }
     }
+
+    private static ProcessStartInfo WithLowPriority(ProcessStartInfo git)
+    {
+        var nice = NiceExecutable;
+        if (nice is null) return git;
+        var start = new ProcessStartInfo(nice)
+        {
+            WorkingDirectory = git.WorkingDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = git.RedirectStandardInput,
+            RedirectStandardOutput = git.RedirectStandardOutput,
+            RedirectStandardError = git.RedirectStandardError,
+        };
+        start.Environment.Clear();
+        foreach (var (key, value) in git.Environment) start.Environment[key] = value;
+        foreach (var arg in new[] { "-n", "19", git.FileName }) start.ArgumentList.Add(arg);
+        foreach (var arg in git.ArgumentList) start.ArgumentList.Add(arg);
+        return start;
+    }
+
+    private static readonly string? NiceExecutable = OperatingSystem.IsWindows() ? null
+        : (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+            .Where(Path.IsPathFullyQualified)
+            .Prepend("/bin").Prepend("/usr/bin")
+            .Select(directory => Path.Combine(directory, "nice"))
+            .FirstOrDefault(File.Exists);
 
     /// <summary>
     /// Every backend git spawn on Windows runs with <c>core.longpaths=true</c>
@@ -438,6 +466,8 @@ internal static class HostGitProcessHardening
         ("core.fsmonitor", "false"),
         ("core.symlinks", "false"),
         ("safe.bareRepository", "explicit"),
+        ("maintenance.auto", "false"),
+        ("gc.auto", "0"),
     ];
 
     internal static void Apply(ProcessStartInfo startInfo)

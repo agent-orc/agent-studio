@@ -49,7 +49,7 @@ public static class TaskIdentity
     public static string AuthorityKey(TaskInfo task) => AuthorityKey(task.Key, task.TaskKey, task.Id);
 
     /// <inheritdoc cref="AuthorityKey(string?, string?, string?)"/>
-    public static string AuthorityKey(AgentStudio.Tasks.TaskCoreRecord task)
+    public static string AuthorityKey(AgentStudio.Shared.TaskCoreRecord task)
         => AuthorityKey(task.Key, task.TaskKey, task.Id);
 }
 
@@ -257,7 +257,7 @@ public record ProjectRunnerStatus
     public List<string> QueuedJobIds { get; init; } = [];
     /// <summary>
     /// Reason recorded the last time the runner mode changed. Mirrors the
-    /// <c>reason</c> argument to <see cref="AgentStudio.Runner.ProjectRunner.SetMode"/>;
+    /// <c>reason</c> argument to <c>ProjectRunner.SetMode</c>;
     /// surfaces so the board can distinguish operator-initiated
     /// <c>manual</c> / <c>paused</c> transitions ("api-toggle", "api: POST /api/runner/{project}/stop")
     /// from system-initiated ones ("auto-failure circuit-breaker", "capture-fail circuit-breaker",
@@ -340,7 +340,7 @@ public record ProjectRunnerStatus
     public int OccupiedSlots { get; init; }
     /// <summary>
     /// ADR-0052: the most recent pick-gate rationale
-    /// (<see cref="AgentStudio.Runner.SlotAdmission.Reason"/>) the
+    /// (<c>SlotAdmission.Reason</c>) the
     /// runner recorded when it admitted a task into a slot. Mirrors the
     /// <c>runner_slot_admission</c> timeline event so the UI can show "why this
     /// task was picked" without re-deriving it.

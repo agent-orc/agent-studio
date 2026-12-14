@@ -80,9 +80,9 @@ test('AGT-4019 text links its slices to cards and its decisions to Dossier ancho
   const links = markdown.getByTestId('dossier-item-link');
 
   await expect(links).toHaveText(['ES-3', 'ES-4', 'ES-6', 'ES-8', 'ES-D12', 'ES-D13']);
-  await expect(markdown.getByRole('link', { name: 'Open card AGT-4017 for slice ES-3: Terminal sign-in confirmed with step-up' }))
+  await expect(markdown.getByRole('link', { name: 'Open card AGT-4017 for planned card ES-3: Terminal sign-in confirmed with step-up' }))
     .toHaveAttribute('href', '#task:AGT-4017');
-  await expect(markdown.getByRole('link', { name: 'Open slice ES-6 in Dossier AGT-W3466' }))
+  await expect(markdown.getByRole('link', { name: 'Open planned card ES-6 in Dossier AGT-W3466' }))
     .toHaveAttribute('data-target', 'operator-elevated-session#implementation');
   await expect(markdown.getByRole('link', { name: 'Open decision ES-D12 in Dossier AGT-W3466' }))
     .toHaveAttribute('data-target', 'operator-elevated-session#d12');
@@ -112,7 +112,7 @@ test('the slice tooltip names the card and its lane in the dark theme', async ({
   await slice.hover();
 
   const tooltip = page.getByTestId('dossier-item-link-tooltip');
-  await expect(tooltip).toContainText('Slice ES-4: Proof-of-possession binding');
+  await expect(tooltip).toContainText('Planned card ES-4: Proof-of-possession binding');
   await expect(tooltip).toContainText('Card AGT-4018: Proof of possession');
   await expect(tooltip).toContainText('Dossier AGT-W3466');
 

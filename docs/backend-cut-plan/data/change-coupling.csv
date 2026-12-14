@@ -22,22 +22,22 @@ Projects,Runner,24,77,223,0.31
 Host,Projects,23,136,77,0.30
 Security,Shared,23,128,92,0.25
 Operator,Pipeline,22,66,235,0.33
-Host,Personas,21,136,41,0.51
+Host,Team members,21,136,41,0.51
 Operator,Tasks,21,66,197,0.32
 Pipeline,Projects,21,235,77,0.27
 Host,Shared,20,136,92,0.22
 Git,Runner,19,66,223,0.29
 Projects,Shared,18,77,92,0.23
-Personas,Security,17,41,128,0.41
+Team members,Security,17,41,128,0.41
 Deploy,Projects,16,35,77,0.46
 Git,Host,16,66,136,0.24
 Projects,Tasks,16,77,197,0.21
 Git,Shared,15,66,92,0.23
 Cli,Runner,14,32,223,0.44
 Deploy,Host,14,35,136,0.40
-Personas,Runner,14,41,223,0.34
+Team members,Runner,14,41,223,0.34
 Operator,Shared,13,66,92,0.20
-Personas,Tasks,13,41,197,0.32
+Team members,Tasks,13,41,197,0.32
 Cli,Tasks,12,32,197,0.38
 Deploy,Security,12,35,128,0.34
 Host,Magazine,12,136,18,0.67
@@ -50,11 +50,11 @@ Tasks,Tokens,11,197,29,0.38
 Cli,Security,10,32,128,0.31
 Cli,Shared,10,32,92,0.31
 Management,Runner,10,32,223,0.31
-Personas,Watcher,10,41,23,0.43
+Team members,Watcher,10,41,23,0.43
 Cli,Host,9,32,136,0.28
 Dispatch,Runner,9,14,223,0.64
-Operator,Personas,9,66,41,0.22
-Personas,Pipeline,9,41,235,0.22
+Operator,Team members,9,66,41,0.22
+Team members,Pipeline,9,41,235,0.22
 Shared,Tokens,9,92,29,0.31
 Cli,Pipeline,8,32,235,0.25
 Cli,Tokens,8,32,29,0.28
@@ -69,9 +69,9 @@ Clients,Runner,7,13,223,0.54
 Clients,Security,7,13,128,0.54
 Git,Security,7,66,128,0.11
 Host,Management,7,136,32,0.22
-Magazine,Personas,7,18,41,0.39
+Magazine,Team members,7,18,41,0.39
 Operator,Projects,7,66,77,0.11
-Personas,Shared,7,41,92,0.17
+Team members,Shared,7,41,92,0.17
 Review,Shared,7,15,92,0.47
 Review,Tasks,7,15,197,0.47
 Security,Tokens,7,128,29,0.24
@@ -95,7 +95,7 @@ Docs,Shared,5,21,92,0.24
 Host,Registry,5,136,11,0.45
 Management,Tasks,5,32,197,0.16
 Prompts,Runner,5,6,223,0.83
-Cli,Personas,4,32,41,0.12
+Cli,Team members,4,32,41,0.12
 Cli,Tags,4,32,5,0.80
 Clients,Shared,4,13,92,0.31
 Deploy,Operator,4,35,66,0.11
@@ -108,7 +108,7 @@ Magazine,Watcher,4,18,23,0.22
 Management,Projects,4,32,77,0.12
 Management,Shared,4,32,92,0.12
 Operator,Watcher,4,66,23,0.17
-Personas,Tokens,4,41,29,0.14
+Team members,Tokens,4,41,29,0.14
 Projects,Secrets,4,77,7,0.57
 Projects,Telemetry,4,77,5,0.80
 Quota,Tokens,4,5,29,0.80
@@ -122,7 +122,7 @@ Cli,Diagnostics,3,32,9,0.33
 Deploy,Pipeline,3,35,235,0.09
 Deploy,Runner,3,35,223,0.09
 Diagnostics,Pipeline,3,9,235,0.33
-Dispatch,Personas,3,14,41,0.21
+Dispatch,Team members,3,14,41,0.21
 Dispatch,Security,3,14,128,0.21
 Docs,Security,3,21,128,0.14
 GitHubApp,Host,3,5,136,0.60
@@ -141,7 +141,7 @@ AdHoc,Shared,2,3,92,0.67
 AdHoc,Tasks,2,3,197,0.67
 AdHoc,Tokens,2,3,29,0.67
 Bus,Operator,2,7,66,0.29
-Bus,Personas,2,7,41,0.29
+Bus,Team members,2,7,41,0.29
 Bus,Runner,2,7,223,0.29
 Cli,Clients,2,32,13,0.15
 Cli,Docs,2,32,21,0.10
@@ -159,7 +159,7 @@ Dispatch,Host,2,14,136,0.14
 Dispatch,Pipeline,2,14,235,0.14
 Dispatch,Projects,2,14,77,0.14
 Docs,Operator,2,21,66,0.10
-Docs,Personas,2,21,41,0.10
+Docs,Team members,2,21,41,0.10
 Docs,Watcher,2,21,23,0.10
 Git,Operator,2,66,66,0.03
 Git,Registry,2,66,11,0.18
@@ -171,7 +171,7 @@ Management,Pipeline,2,32,235,0.06
 Management,Review,2,32,15,0.13
 Operator,Tokens,2,66,29,0.07
 Persistence,Pipeline,2,3,235,0.67
-Personas,Quota,2,41,5,0.40
+Team members,Quota,2,41,5,0.40
 Pipeline,TestRuns,2,235,5,0.40
 Projects,Review,2,77,15,0.13
 Projects,Watcher,2,77,23,0.09
@@ -201,7 +201,7 @@ Cli,Quota,1,32,5,0.20
 Cli,Search,1,32,2,0.50
 Cli,Supervisor,1,32,1,1.00
 Clients,Docs,1,13,21,0.08
-Clients,Personas,1,13,41,0.08
+Clients,Team members,1,13,41,0.08
 Clients,Projects,1,13,77,0.08
 Configuration,Registry,1,1,11,1.00
 Connector,Host,1,1,136,1.00
@@ -251,20 +251,20 @@ Magazine,Pipeline,1,18,235,0.06
 Magazine,Runner,1,18,223,0.06
 Magazine,Tokens,1,18,29,0.06
 Management,Operator,1,32,66,0.03
-Management,Personas,1,32,41,0.03
+Management,Team members,1,32,41,0.03
 Management,Registry,1,32,11,0.09
 Management,TestRuns,1,32,5,0.20
 Management,Watcher,1,32,23,0.04
 Operator,Quota,1,66,5,0.20
 Operator,Secrets,1,66,7,0.14
-Orchestrator,Personas,1,1,41,1.00
+Orchestrator,Team members,1,1,41,1.00
 Orchestrator,Runner,1,1,223,1.00
 Orchestrator,Security,1,1,128,1.00
 Orchestrator,Tasks,1,1,197,1.00
 Orchestrator,Tokens,1,1,29,1.00
 Persistence,Tasks,1,3,197,0.33
-Personas,Review,1,41,15,0.07
-Personas,TestRuns,1,41,5,0.20
+Team members,Review,1,41,15,0.07
+Team members,TestRuns,1,41,5,0.20
 Pipeline,Prompts,1,235,6,0.17
 Pipeline,Registry,1,235,11,0.09
 Pipeline,Search,1,235,2,0.50

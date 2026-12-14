@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page, type TestInfo } from '@playwrigh
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 const PROJECT = 'tooltip-standard-fixture';
 const WATCH_PATH = 'C:/fixtures/tooltip-standard-repo';
 
@@ -81,6 +82,7 @@ async function installRoutes(page: Page): Promise<void> {
   };
 
   await page.route('**/api/**', json([]));
+  await stubMockedStudioSession(page);
   await page.route(/\/api\/(?:jobs|tasks)(\?.*)?$/, json([taskInfo()]));
   await page.route('**/api/v1/studio/board**', json(grouped()));
   await page.route('**/api/watch-paths**', json([
@@ -125,7 +127,6 @@ async function installRoutes(page: Page): Promise<void> {
 
 async function seedBoardTab(page: Page): Promise<void> {
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '1');
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1,
       tabs: [{ kind: 'board', projectName: '__all__' }],
@@ -194,10 +195,12 @@ test('canonical tooltip layer is lazy, instant, singleton, and visually shared a
     testInfo,
   );
 
+  // The header theme switch carries the shared tooltip (Workspace settings
+  // moved from the header to the sidebar with AGT-5019).
   await expectTooltip(
     page,
-    page.getByTestId('studio-titlebar-settings'),
-    /Workspace settings/i,
+    page.getByTestId('studio-titlebar-theme'),
+    /Switch to (light|dark) theme/i,
     'tooltip-standard-statusbar',
     testInfo,
   );

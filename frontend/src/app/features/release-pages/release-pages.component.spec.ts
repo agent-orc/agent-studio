@@ -32,7 +32,7 @@ const page = (state: ReleasePageView['changes']['state'] = 'ready'): ReleasePage
     instructions: state !== 'ready' ? [] : [
       { group: 'instruction', kind: 'skill', path: '.agents/skills/release/SKILL.md', status: 'changed', oldPath: null, link: 'none', linkTarget: null },
     ],
-    personas: state !== 'ready' ? [] : [{ id: 'historian', title: 'Historian', fromRevision: '2026.11.1', toRevision: '2026.12.1', status: 'changed' }],
+    teamMembers: state !== 'ready' ? [] : [{ id: 'historian', title: 'Historian', fromRevision: '2026.11.1', toRevision: '2026.12.1', status: 'changed' }],
   },
 });
 
@@ -53,11 +53,11 @@ describe('release page links', () => {
     expect(hub).toMatchObject({ section: 'releases', query: '?version=2026.12.08.1', legacySection: true });
   });
 
-  it('link documents to the wiki, agent docs to Agent Docs, personas to the team page and plans to their Dossier', () => {
+  it('link documents to the wiki, agent docs to Agent Docs, team members to the team page and plans to their Dossier', () => {
     expect(changedPathHref('PROJ-002', { link: 'wiki', linkTarget: 'operations/setup/start.md' }))
       .toBe('#/projects/PROJ-002/wiki?page=operations%2Fsetup%2Fstart.md');
     expect(changedPathHref('PROJ-002', { link: 'steering', linkTarget: null })).toBe('#/projects/PROJ-002/steering');
-    expect(changedPathHref('PROJ-002', { link: 'persona', linkTarget: 'historian' })).toBe('#/workspace/team/historian');
+    expect(changedPathHref('PROJ-002', { link: 'team-member', linkTarget: 'historian' })).toBe('#/workspace/team/historian');
     expect(changedPathHref('PROJ-002', { link: 'none', linkTarget: null })).toBeNull();
     expect(planHref('PROJ-002', page().plans[0])).toBe('#/projects/PROJ-002/workbenches/basket');
     expect(planHref('PROJ-002', page().plans[1])).toBeNull();
@@ -87,7 +87,7 @@ describe('ReleasePagesComponent', () => {
     return { fixture, host: fixture.nativeElement as HTMLElement };
   }
 
-  it('shows cards by plan, documents by kind, instructions, personas and where the release is current', async () => {
+  it('shows cards by plan, documents by kind, instructions, team members and where the release is current', async () => {
     const pageRead = vi.fn(() => of(page()));
     const { fixture, host } = render('#/projects/PROJ-002/releases?version=2026.12.08.1', { page: pageRead });
     await vi.waitFor(() => {
@@ -97,7 +97,7 @@ describe('ReleasePagesComponent', () => {
     expect(pageRead).toHaveBeenCalledWith('Agent Studio', '2026.12.08.1');
     const figures = [...host.querySelectorAll('[data-testid="release-page-figures"] li')]
       .map(item => `${item.children[1].textContent} ${item.children[0].textContent}`);
-    expect(figures).toEqual(['Cards 3', 'Plan groups 2', 'Documents 2', 'Instructions 1', 'Personas 1']);
+    expect(figures).toEqual(['Cards 3', 'Plan groups 2', 'Documents 2', 'Instructions 1', 'Team members 1']);
     expect(host.querySelector('[data-testid="release-page-live"]')?.textContent).toContain('Production');
     expect([...host.querySelectorAll('[data-testid="release-page-plan"]')].map(plan => plan.getAttribute('data-plan')))
       .toEqual(['basket', 'Without a plan']);
@@ -106,7 +106,7 @@ describe('ReleasePagesComponent', () => {
     const links = [...host.querySelectorAll<HTMLAnchorElement>('[data-testid="release-changed-path-link"]')].map(link => link.getAttribute('href'));
     expect(links).toContain('#/projects/PROJ-002/wiki?page=operations%2Fsetup%2Fstart.md');
     expect(host.querySelector('[data-testid="release-page-instructions"]')?.textContent).toContain('No Studio page');
-    expect(host.querySelector('[data-testid="release-page-persona"]')?.textContent).toContain('2026.11.1 to 2026.12.1');
+    expect(host.querySelector('[data-testid="release-page-team-member"]')?.textContent).toContain('2026.11.1 to 2026.12.1');
     expect(host.querySelector('[data-testid="release-changed-path-product-state"]')).toBeNull();
   });
 

@@ -174,7 +174,7 @@ escalation with category `steer-unanswered`. "When unsure, escalate; never wait 
 | Concern | Symbol | File |
 |---|---|---|
 | Pure decision core (the bounded-wait invariant) | `SteerTimeoutPolicy.Decide` | `backend/Shared/Runner/SteerTimeoutPolicy.cs` |
-| "Is this already implemented?" classifier | `SteerQuestionClassifier` | `backend/Shared/Runner/SteerQuestionClassifier.cs` |
+| "Is this already implemented?" classifier | `SteerQuestionClassifier` | `backend/Features/Runner/SteerQuestionClassifier.cs` |
 | Durable steer-pending marker | `SteerPendingMarker` / `SteerPendingRecord` | `backend/Features/Runner/SteerPendingMarker.cs` |
 | Uptime sweep executor | `SteerTimeoutMonitor` | `backend/Features/Runner/SteerTimeoutMonitor.cs` |
 | Sweep cadence | `SteerTimeoutMonitorHostedService` | `backend/Features/Runner/SteerTimeoutMonitorHostedService.cs` |

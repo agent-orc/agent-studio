@@ -313,7 +313,7 @@ The substrate the mechanism composes on is delivered:
 | Delivery subject and result ref resolution | `backend/Features/Pipeline/ReviewSubjectStore.cs`, `DeliveryRefResolver.cs`, `backend/Features/Tasks/RemoteCommitAttributionGuard.cs` | Delivered |
 | Rebase-and-retry steer path | `backend/Features/Tasks/TaskIntegrationRecoveryEndpoints.cs`, `backend/Features/Pipeline/IntegrationAgentRoundService.cs` | Delivered |
 | Integration records, five-class schema, historical verification sweep | `backend/Features/Tasks/Acceptance/TaskIntegrationRecordEndpoints.cs`, `backend/Shared/Models/TaskIntegrationRecord.cs`, `HistoricalIntegrationVerificationSweep.cs` | Delivered as bookkeeping only, not as gate authority |
-| Per-project, per-branch lease with FIFO queue, TTL and monotonic fencing token | `backend/Features/Runner/IntegrationLeaseService.cs`, `backend/Features/Tasks/IntegrationLeaseEndpoints.cs` | Delivered, but scoped to the integration branch, not to canonical ref mutation |
+| Per-project, per-branch lease with FIFO queue, TTL and monotonic fencing token | `backend/Features/RunnerProtocol/IntegrationLeaseService.cs`, `backend/Features/RunnerProtocol/IntegrationLeaseEndpoints.cs` | Delivered, but scoped to the integration branch, not to canonical ref mutation |
 | Candidate-SHA promotion train, atomic `main` plus tag push, remote verification | `scripts/release/promote-develop-to-main.sh`, `scripts/release/promotion-full-gate.sh`, `docs/operations/develop-main-promotion.md` | Delivered as operator-run shell (AGT-2594) |
 
 Open, with no implementation:

@@ -189,6 +189,8 @@ public sealed record WatcherProposalDecisionRecord
     public string? MergedIntoJobId { get; init; }
     public DateTime DecidedAtUtc { get; init; } = DateTime.UtcNow;
     public string DecidedBy { get; init; } = "";
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
 }
 
 /// <summary>The closed set of decision outcomes a proposal can receive.</summary>

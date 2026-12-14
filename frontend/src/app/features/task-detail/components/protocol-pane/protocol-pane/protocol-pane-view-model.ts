@@ -113,15 +113,6 @@ export function outcomeIssueExplanation(issue: TaskOutcomeIssue): string {
   }
 }
 
-export function formatIssueTime(iso: string | null | undefined): string {
-  if (!iso) return 'unknown';
-  try {
-    return new Date(iso).toLocaleString('en-US');
-  } catch {
-    return iso;
-  }
-}
-
 export function claudeSessionTooltip(session: ClaudeSessionInfo | null): string {
   if (!session) return '';
   return [

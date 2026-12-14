@@ -37,6 +37,7 @@ public sealed partial class OperatorConfirmationLevelTests : IDisposable
     [InlineData(OperatorOperationIds.CardArchive, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.CardAccept, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.CardRoute, OperatorConfirmationLevels.Free)]
+    [InlineData(OperatorOperationIds.CardExclusive, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.CardPromptAppend, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.StepRouteSet, OperatorConfirmationLevels.Free)]
     [InlineData(OperatorOperationIds.ProviderPreferenceSet, OperatorConfirmationLevels.Free)]
@@ -78,7 +79,7 @@ public sealed partial class OperatorConfirmationLevelTests : IDisposable
         Assert.NotEmpty(gated);
         Assert.All(gated, operation => Assert.True(OperatorConfirmationLevels.HasExplicitDefault(operation.Id),
             $"'{operation.Id}' has no default level."));
-        Assert.DoesNotContain(gated, operation => OperatorOperationIds.PersonaAll.Contains(operation.Id));
+        Assert.DoesNotContain(gated, operation => OperatorOperationIds.TeamMemberAll.Contains(operation.Id));
         // Changing a level, access and grants stay second-factor; a read is never asked.
         Assert.Equal(OperatorConfirmationLevels.SecondFactor,
             OperatorConfirmationLevels.Effective(OperatorOperationIds.CatalogueChange, OperatorConfirmationLevels.Free));

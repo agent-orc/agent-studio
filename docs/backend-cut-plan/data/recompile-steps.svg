@@ -63,7 +63,7 @@
 <g><title>Step 17 consumer-analysis: 334,660 lines, about 50 s at the measured rate</title><circle cx="700.2" cy="153.4" r="11" fill="transparent"/><circle cx="700.2" cy="153.4" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
 <g><title>Step 18 consumer-dispatch: 333,837 lines, about 50 s at the measured rate</title><circle cx="736.8" cy="153.8" r="11" fill="transparent"/><circle cx="736.8" cy="153.8" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
 <g><title>Step 19 consumer-orchestrator: 333,676 lines, about 50 s at the measured rate</title><circle cx="773.4" cy="153.8" r="11" fill="transparent"/><circle cx="773.4" cy="153.8" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
-<g><title>Step 20 consumer-personas: 330,243 lines, about 49 s at the measured rate</title><circle cx="810.0" cy="155.5" r="11" fill="transparent"/><circle cx="810.0" cy="155.5" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 20 consumer-team-members: 330,243 lines, about 49 s at the measured rate</title><circle cx="810.0" cy="155.5" r="11" fill="transparent"/><circle cx="810.0" cy="155.5" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
 <text x="820.0" y="159.5" font-size="12.5" font-weight="650" fill="var(--article-ink)">330K lines</text>
 <text x="820.0" y="176.5" font-size="12" fill="var(--article-muted)">about 49 s of 77 s</text>
 </svg>

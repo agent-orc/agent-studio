@@ -25,7 +25,7 @@ public sealed record OperatorHostLoadGate(string? State, double? LoadPerCore, do
 public sealed record OperatorHostRunner(string RunnerId, string Name, string HostId, string Kind,
     string InstanceId, string RunnerVersion, DateTime RegisteredAt, DateTime LastSeenAt, int? ActiveSlots,
     int? RoleMaxParallelism, double? CentralClaimMaxLoadPerCore, OperatorHostLoadGate LoadGate,
-    IReadOnlyList<OperatorHostAcceptance> Acceptance);
+    IReadOnlyList<OperatorHostAcceptance> Acceptance, RunnerClaimHoldDto? ClaimHold = null);
 
 public static class OperatorHostsEndpoints
 {
@@ -61,7 +61,8 @@ public static class OperatorHostsEndpoints
                 snapshot.Capabilities.Where(capability => capability.Key.StartsWith(AcceptancePrefix, StringComparison.Ordinal))
                     .Select(capability => Acceptance(capability, now)).OfType<OperatorHostAcceptance>()
                     .OrderBy(item => item.Cli, StringComparer.Ordinal).ThenBy(item => item.Model, StringComparer.Ordinal)
-                    .ToArray());
+                    .ToArray(),
+                telemetry?.ClaimHold is { } hold && hold.IsFresh(now) ? hold : null);
         }).ToArray();
 
     private static OperatorHostAcceptance? Acceptance(CapabilityHealthDto capability, DateTime now)

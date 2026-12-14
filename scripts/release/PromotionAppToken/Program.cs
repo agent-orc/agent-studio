@@ -1,7 +1,19 @@
 using AgentStudio.TaskServer.Contracts.GitHubApp;
 
+using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+var github = new GitHubAppClient(http, TimeProvider.System);
+if (args is ["--revoke"])
+{
+    var issued = await Console.In.ReadLineAsync(budget.Token);
+    if (string.IsNullOrWhiteSpace(issued)) return 2;
+    try { return await github.RevokeInstallationTokenAsync(issued, budget.Token) ? 0 : 1; }
+    catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
+    { return 1; }
+}
+
 var repository = GitHubRepositoryName.TryParse(Environment.GetEnvironmentVariable("PROMOTION_APP_REPOSITORY"));
-if (args.Length != 1 || repository is null
+if (args.Length != 2 || args[1] is not ("contents" or "workflows") || repository is null
     || GitHubRepositoryName.TryParse(args[0]) is not { } requested
     || !string.Equals(requested.Canonical, repository.Canonical, StringComparison.Ordinal)
     || !long.TryParse(Environment.GetEnvironmentVariable("PROMOTION_APP_ID"), out var appId) || appId <= 0
@@ -13,9 +25,6 @@ if (args.Length != 1 || repository is null
     return 2;
 }
 
-using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
-var github = new GitHubAppClient(http, TimeProvider.System);
 try
 {
     var pem = await File.ReadAllTextAsync(keyFile, budget.Token);
@@ -30,8 +39,8 @@ try
     {
         ["metadata"] = "read",
         ["contents"] = "write",
-        ["workflows"] = "write",
     };
+    if (args[1] == "workflows") permissions["workflows"] = "write";
     var token = await github.CreateInstallationTokenAsync(appId, pem, installationId, repository, permissions, budget.Token);
     Console.WriteLine(token.Value);
     return 0;

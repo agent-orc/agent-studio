@@ -106,6 +106,9 @@ by host, executor and role. It timestamps the resource sample and the slot
 reading independently. It reports effective and occupied slots, reported CPU
 cores, one-minute load per core, RAM, swap use and traffic, CPU I/O wait,
 filesystem free and total bytes and free percent, and observed claim holds.
+A coding runner's current heartbeat hold is returned as `claimHold` with
+`code`, `reason`, `since`, `observedAt` and `source: "runner-heartbeat"`.
+The heartbeat hold expires after two minutes without an observation.
 Disk admission uses the existing pressure thresholds and hysteresis. Resource
 samples older than 15 minutes are stale. Missing counters are null. A missing
 or invalid disk reading yields `diskLevel: "unknown"`. The workspace inventory
@@ -170,7 +173,8 @@ Each `fleet` and `projects[]` row also carries four admission fields:
 - `admissibleSlots`: free slots the central host policy admits now. It never
   exceeds `freeSlots` or the claimable cards. A project row sums only hosts that
   pass that project's repository preflight; a rejected host adds no admissible
-  slot and is named with its reason in the cause (`<host>: <reason>`).
+  slot and is named with its reason in the cause (`<host>: <reason>`). A current
+  heartbeat claim hold contributes an `admission` block with its code and reason.
 - `runnableNow`: Ready cards whose only blocks are `admission` holds.
 - `lastProgressAt`: the latest claim progress on the row's hosts, or null.
 - `allocations[]`: per runner `runnerId`, `bootstrapSlots`, `configuredSlots`,
@@ -287,10 +291,16 @@ like the rest of the installation-wide runner facts. The answer is
   `bootstrap`), `since`, `sustainedSeconds` and `observedAt` of the heartbeat,
   and `reason`, what closed a closed gate: `load`, `memory-available` or
   `memory-pressure` (AGT-4234; null while open or from an older runner);
+- `claimHold`: a current coding heartbeat hold with `code`, `reason`,
+  `since` and `observedAt`, or null when absent or expired;
 - `acceptance[]`: `cli`, `model`, `status` (`ready`, `unavailable` or
   `unknown`), `detail`, `probedAt` (when the runner's probe ran), `advertisedAt`
   and `fresh`. A stale advertisement reads `unknown`; a provider refusal or
   health drain Studio holds reads `unavailable`.
+
+The same optional `claimHold` is returned by
+`GET /api/clients/{id}/drain-status`. It is independent of the drain flags
+and the running-attempt list. Older responses can omit it.
 
 The read is in memory: a restart lists runners again from their next
 registration and advertisement.
@@ -365,7 +375,11 @@ its `id`.
 `items`, their total in `count`, and the subtotals in `decisionCount` and
 `noticeCount`. Each item has an occurrence `id`, an `isDecision` flag and a
 `canDismiss` flag. The Studio header also reads Dossier gates, backup state
-and credential inventory.
+and credential inventory. A project delivery preflight outage appears as one
+project-scoped `progress.idle-with-ready` notice after 15 continuous minutes
+with a Ready card and failed cached preflights on all eligible coding hosts.
+The notice gives the host names, first failure time and Git rejection. A
+ready preflight on an eligible host clears the notice on the next Watcher sweep.
 
 Send `POST /api/operator/attention/dismiss` with a group of current IDs and
 a written reason, for example `{"ids":["<occurrence-id>"],"reason":"Tracked in the handover"}`.
@@ -527,9 +541,9 @@ workspace operation scope can record independent passing proof at
 reports whether proof was recorded for each named card. A covering pass
 restores the delivery to the normal acceptance authority.
 
-For a combined networked Studio, configure `DecisionDesk:PersonaActivations`
+For a combined networked Studio, configure `DecisionDesk:TeamMemberActivations`
 with `Project` (the registered project ID), `Card` (the escalated card key)
-and `PersonaId` (the Team catalogue ID). Studio reads the persona in the
+and `TeamMemberId` (the Team catalogue ID). Studio reads the team member in the
 card's workspace. Configure `DecisionDesk:CodingHosts` with `Project`,
 `Card`, `HostId`, and `Provider` (`claude` or `codex`). `RunnerId`
 optionally pins a known principal's public runner ID. Set
@@ -574,6 +588,7 @@ has a stable `code`, `project`, `subject`, and `detail`:
 | `pending-push` | An integration push is still pending, regardless of its age. |
 | `flight-publishing` | A batch flight is in its publishing phase. |
 | `card-mid-commit` | A card pipeline has a running commit or merge step. |
+| `integration-gate-busy` | The coordinator is running or settling integration, including a speculative gate. The associated `facts.integrationGateBusy` is a boolean. |
 
 Read preflight again immediately before acting. A clear response is an
 observation, not a reservation. `POST /api/operator/deploy/plan` accepts
@@ -583,6 +598,14 @@ the Task Server's reported current version and protocol (or the local release
 in a single-process installation), target version, and observed host versions.
 The steps are `drain`, `task-server`, `readiness`, `engine`, `hosts` in one
 window. A plan expires at `expiresAtUtc`; no route here executes a host update.
+
+`POST /api/operator/deploy/integration-switch-window` requires installation
+scope and `workspace.operate`. It accepts `untilUtc`, a future timestamp no
+more than two hours away, and returns 200 with `gateBusy`. An invalid expiry
+returns 400 with `invalid-integration-switch-window`. The outgoing coordinator
+holds speculative admission until the requested expiry or its replacement.
+Repeating the call may extend the hold. The networked deploy polls while
+`gateBusy` is true and rechecks the read-only preflight before switching.
 
 `POST /api/operator/preflight/{restart|deploy}/override` is a T2 operation.
 An operator session with installation scope first receives `approval-required`;

@@ -3,17 +3,18 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
- * Settings panel — Appearance (Theme) + Layout (Activity bar) segmented
- * toggles (ASS-712 shared SegmentedControl).
+ * Settings panel — Appearance (Theme) + Layout (Sidebar) segmented
+ * toggles (ASS-712 shared SegmentedControl; Sidebar since AGT-5019).
  *
  * Pins the polish contract the cards were filed for:
  *   1. Each toggle is a labelled `role="group"` of buttons (not two glued
  *      words), with exactly one option carrying `aria-pressed="true"`.
  *   2. Clicking the inactive option flips the selection AND drives the real
  *      side effect — the Theme switch flips `<html data-studio-theme>`.
- *   3. The Activity bar switch flips its pressed option the same way.
+ *   3. The Sidebar switch flips its pressed option and collapses the
+ *      shell sidebar to its icon rail.
  *
- * Theme + activity-bar side persist to localStorage only, and Playwright
+ * Theme + sidebar preference persist to localStorage only, and Playwright
  * gives each test a fresh context, so no explicit cleanup is required.
  */
 test.describe('Settings — Appearance/Layout segmented toggles', () => {
@@ -84,7 +85,7 @@ test.describe('Settings — Appearance/Layout segmented toggles', () => {
     await page.waitForLoadState('domcontentloaded');
     // AGT-2035: the gear opens the consolidated Settings view; Theme lives in
     // the Appearance section (Global group).
-    await page.getByTestId('studio-titlebar-settings').click();
+    await page.getByTestId('studio-nav-settings').click();
     await page.getByTestId('workspace-settings-rail-appearance').click({ timeout: 10_000 });
 
     const themeGroup = page.getByRole('group', { name: 'Theme' });
@@ -105,27 +106,27 @@ test.describe('Settings — Appearance/Layout segmented toggles', () => {
     await expect(page.locator('html')).toHaveAttribute('data-studio-theme', 'dark');
   });
 
-  test('Activity bar toggle: labelled group, single pressed option, flips on click', async ({ page }) => {
+  test('Sidebar toggle: labelled group, single pressed option, collapses the sidebar rail', async ({ page }) => {
     await page.addInitScript(() => {
-      try { localStorage.setItem('atp.studio.activityBarSide', 'left'); } catch { /* ignore */ }
+      try { localStorage.setItem('atp.studio.sidebarCollapsed.v1', '0'); } catch { /* ignore */ }
     });
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');
-    await page.getByTestId('studio-titlebar-settings').click();
-    await page.getByTestId('workspace-settings-rail-appearance').click({ timeout: 10_000 });
+    await page.getByTestId('studio-nav-style-system').click();
 
-    const abGroup = page.getByRole('group', { name: 'Activity bar' });
-    await expect(abGroup).toBeVisible({ timeout: 10_000 });
+    const sidebarGroup = page.getByRole('group', { name: 'Sidebar' });
+    await expect(sidebarGroup).toBeVisible({ timeout: 10_000 });
 
-    const left = page.getByTestId('settings-activitybar-left');
-    const right = page.getByTestId('settings-activitybar-right');
+    const full = page.getByTestId('settings-sidebar-full');
+    const rail = page.getByTestId('settings-sidebar-rail');
 
-    await expect(left).toHaveAttribute('aria-pressed', 'true');
-    await expect(right).toHaveAttribute('aria-pressed', 'false');
+    await expect(full).toHaveAttribute('aria-pressed', 'true');
+    await expect(rail).toHaveAttribute('aria-pressed', 'false');
 
-    await right.click();
-    await expect(right).toHaveAttribute('aria-pressed', 'true');
-    await expect(left).toHaveAttribute('aria-pressed', 'false');
+    await rail.click();
+    await expect(rail).toHaveAttribute('aria-pressed', 'true');
+    await expect(full).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByTestId('studio-sidebar')).toHaveClass(/studio-nav--rail/);
   });
 });
 

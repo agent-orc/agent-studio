@@ -2,11 +2,10 @@ extern alias TaskServerAssembly;
 
 using System.Net;
 using System.Text;
-using AgentStudio.Areas;
+using AgentStudio.Tags;
 using AgentStudio.Cli;
 using AgentStudio.Projects;
 using AgentStudio.Prompts;
-using AgentStudio.Tags;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;

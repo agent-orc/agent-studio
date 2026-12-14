@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.OrchestrationDecisions;
-using AgentStudio.Personas;
+using AgentStudio.TeamMembers;
 using AgentStudio.Registry;
 using AgentStudio.Runner;
 using AgentStudio.Projects;
@@ -10,7 +10,7 @@ using AgentStudio.Projects;
 namespace AgentStudio.Dispatch;
 
 /// <summary>Collect once, freeze once, evaluate all active dispatchers against identical project facts.</summary>
-public sealed class DispatcherShadowService(DispatchStore store, PersonaActivationStore activations,
+public sealed class DispatcherShadowService(DispatchStore store, TeamMemberActivationStore activations,
     ProjectRegistry projects, TaskIndexCache tasks, ProjectSettingsService settings, TimeProvider time,
     ILogger<DispatcherShadowService> logger, AgentStudio.Tasks.TaskListGitProjectionCache? gitProjection = null,
     DispatchLeaseScheduler? scheduler = null)
@@ -24,9 +24,9 @@ public sealed class DispatcherShadowService(DispatchStore store, PersonaActivati
             if (project is null || settings.Get(candidate.ProjectName).DispatchMode == "off") return null;
             if (scheduler is not null && settings.Get(candidate.ProjectName).DispatchMode == "live"
                 && scheduler.Refresh(candidate.ProjectName, planningWave ?? candidate.WaveId) is null) return null;
-            var active = activations.List(project.WorkspaceId).Personas.Select(p => p.Activation)
-                .OfType<PersonaActivationV1>().Where(a => a.Descriptor.Kind == PersonaKinds.Dispatcher
-                    && a.State is PersonaStates.Active or PersonaStates.Shadow
+            var active = activations.List(project.WorkspaceId).TeamMembers.Select(p => p.Activation)
+                .OfType<TeamMemberActivationV1>().Where(a => a.Descriptor.Kind == TeamMemberKinds.Dispatcher
+                    && a.State is TeamMemberStates.Active or TeamMemberStates.Shadow
                     && (a.Operations.Contains("dispatch.shadow.record") || a.Operations.Contains("dispatch.plan.write"))
                     && (a.Scope.Projects.Contains("*") || a.Scope.Projects.Contains(project.Id)
                         || a.Scope.Projects.Contains(project.DisplayName))).ToArray();
@@ -110,21 +110,21 @@ public sealed class DispatcherShadowService(DispatchStore store, PersonaActivati
             var shadows = Record(facts, active.Select(a => a.Descriptor), path);
             if (config.DispatchMode != "live") return null;
             var lease = store.ReadLease(candidate.ProjectName);
-            var owner = active.FirstOrDefault(a => a.PersonaId == lease?.Persona && a.State == PersonaStates.Active);
-            var baseline = lease?.Persona == "queue-keeper" && lease.Rollout is not null;
+            var owner = active.FirstOrDefault(a => a.TeamMemberId == lease?.TeamMember && a.State == TeamMemberStates.Active);
+            var baseline = lease?.TeamMember == "queue-keeper" && lease.Rollout is not null;
             var dispatch = owner?.Descriptor.Dispatch;
             if (lease is null || lease.ExpiresAt <= now || dispatch is null && !baseline) return null;
             // Lease acquisition certifies the live standing grant; descriptor mode has no authority.
-            if (!DispatcherCapabilities.Admits(new("dispatch.plan.write", lease.Persona, false, true,
+            if (!DispatcherCapabilities.Admits(new("dispatch.plan.write", lease.TeamMember, false, true,
                 true, Now: now))) return null;
-            facts = facts with { Persona = lease.Persona };
+            facts = facts with { TeamMember = lease.TeamMember };
             var plan = MonolithTransitionAdapter.DispatchPlan(facts,
                 baseline ? DispatchStrategies.Starter(DispatchStrategies.LaneEntry)
                     : new(dispatch!.Strategy.Id, dispatch.Strategy.Revision, dispatch.Parameters));
             var visibleKeys = facts.Ready.Select(c => c.Key).Concat(facts.InFlight.Select(c => c.Key)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             plan = MonolithTransitionAdapter.DispatchExclusive(plan, prior?.Record.Plan.ExclusiveMarks ?? [], visibleKeys);
             var record = new DispatchShadowRecordV1(shadows.FirstOrDefault()?.EvaluationId ?? Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"),
-                "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(facts with { Persona = null })))), now, path, plan, false)
+                "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(facts with { TeamMember = null })))), now, path, plan, false)
             { Window = lease.Window ?? MonolithTransitionAdapter.DispatchWindow(planningWave ?? candidate.WaveId, now) };
             return store.WriteLive(new(record, lease.Fence, expired), now) ? record : null;
 
@@ -192,7 +192,7 @@ public sealed class DispatcherShadowService(DispatchStore store, PersonaActivati
             if (!HasPlanOwner(project, lease)) return default;
             var plan = live?.Record;
             return live?.Fence == lease.Fence && plan is { Plan: { } dispatchPlan } && plan.At <= now
-                && dispatchPlan.Persona == lease.Persona
+                && dispatchPlan.TeamMember == lease.TeamMember
                 && string.Equals(dispatchPlan.Project, project, StringComparison.OrdinalIgnoreCase)
                 ? (plan, lease) : (null, lease);
         }
@@ -206,11 +206,11 @@ public sealed class DispatcherShadowService(DispatchStore store, PersonaActivati
     private bool HasPlanOwner(string projectName, DispatchLeaseV1? lease)
     {
         if (lease is null) return false;
-        if (lease is { Persona: "queue-keeper", Rollout: not null }) return true;
+        if (lease is { TeamMember: "queue-keeper", Rollout: not null }) return true;
         var project = projects.FindByIdOrDisplayName(projectName);
-        return project is not null && activations.List(project.WorkspaceId).Personas
-            .Select(p => p.Activation).OfType<PersonaActivationV1>().Any(a => a.PersonaId == lease.Persona
-                && a.State == PersonaStates.Active && (a.Scope.Projects.Contains("*") || a.Scope.Projects.Contains(project.Id)
+        return project is not null && activations.List(project.WorkspaceId).TeamMembers
+            .Select(p => p.Activation).OfType<TeamMemberActivationV1>().Any(a => a.TeamMemberId == lease.TeamMember
+                && a.State == TeamMemberStates.Active && (a.Scope.Projects.Contains("*") || a.Scope.Projects.Contains(project.Id)
                     || a.Scope.Projects.Contains(project.DisplayName)));
     }
 
@@ -234,33 +234,33 @@ public sealed class DispatcherShadowService(DispatchStore store, PersonaActivati
             time.GetUtcNow(), path, decision.Admit, decision.Reason, decision.WaitsFor));
 
     public IReadOnlyList<DispatchShadowRecordV1> Record(DispatchFacts facts,
-        IEnumerable<PersonaDescriptorV1> descriptors, string path)
+        IEnumerable<TeamMemberDescriptorV1> descriptors, string path)
     {
         var evaluation = Guid.NewGuid().ToString("N");
         var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
-            JsonSerializer.Serialize(facts with { Persona = null }))));
+            JsonSerializer.Serialize(facts with { TeamMember = null }))));
         var records = new List<DispatchShadowRecordV1>();
         foreach (var descriptor in descriptors)
         {
-            if (descriptor.Kind != PersonaKinds.Dispatcher || descriptor.Dispatch is not { } dispatch) continue;
+            if (descriptor.Kind != TeamMemberKinds.Dispatcher || descriptor.Dispatch is not { } dispatch) continue;
             if (!DispatcherCapabilities.Admits(new("dispatch.shadow.record", descriptor.Id, true, false,
                 descriptor.Operations.Contains("dispatch.shadow.record"), Now: facts.NowUtc))) continue;
             try
             {
                 var strategy = new DispatchStrategy(dispatch.Strategy.Id, dispatch.Strategy.Revision, dispatch.Parameters);
-                var plan = MonolithTransitionAdapter.DispatchPlan(facts with { Persona = descriptor.Id }, strategy);
+                var plan = MonolithTransitionAdapter.DispatchPlan(facts with { TeamMember = descriptor.Id }, strategy);
                 var record = new DispatchShadowRecordV1(evaluation, Guid.NewGuid().ToString("N"), digest,
                     facts.NowUtc, path, plan);
                 store.AppendShadow(record);
                 records.Add(record);
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException or JsonException)
-            { logger.LogWarning(ex, "dispatcher-shadow-persona-failed project={Project} persona={Persona}", facts.Project, descriptor.Id); }
+            { logger.LogWarning(ex, "dispatcher-shadow-team-member-failed project={Project} team member={Team member}", facts.Project, descriptor.Id); }
         }
         // The reference never retires. Guard samples need baseline shadow on the same decision-time facts.
-        if (!records.Any(r => r.Plan.Persona == "queue-keeper"))
+        if (!records.Any(r => r.Plan.TeamMember == "queue-keeper"))
         {
-            var plan = MonolithTransitionAdapter.DispatchPlan(facts with { Persona = "queue-keeper" },
+            var plan = MonolithTransitionAdapter.DispatchPlan(facts with { TeamMember = "queue-keeper" },
                 DispatchStrategies.Starter(DispatchStrategies.LaneEntry));
             var baseline = new DispatchShadowRecordV1(evaluation, Guid.NewGuid().ToString("N"), digest, facts.NowUtc, path, plan);
             store.AppendShadow(baseline);

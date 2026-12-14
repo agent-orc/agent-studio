@@ -116,9 +116,9 @@ public class BacklogLaneAndTagsTests : IDisposable
         Assert.Equal(entries.Count, entries.Select(t => t.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count());
         foreach (var id in new[] { "ui-ux", "performance", "quality", "architecture", "security", "docs", "observability", "orchestrator-moved", "outcome-silent-finish" })
             Assert.Contains(entries, t => t.Id == id);
-        foreach (var area in AgentStudio.Areas.AreaTaxonomy.ProductDefaults)
+        foreach (var area in AgentStudio.Tags.AreaTaxonomy.ProductDefaults)
             Assert.Contains(entries, t => t.Id == area.Id && t.Kind == TagKinds.Area);
-        foreach (var (id, _, _) in AgentStudio.Areas.AreaTaxonomy.DocumentFacets)
+        foreach (var (id, _, _) in AgentStudio.Tags.AreaTaxonomy.DocumentFacets)
             Assert.Contains(entries, t => t.Id == id && t.Kind == TagKinds.Facet);
         // Every seed entry must carry a non-empty description so the UI can
         // surface the "wofür" line on hover and in the registry manager.

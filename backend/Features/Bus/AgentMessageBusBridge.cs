@@ -773,7 +773,7 @@ public sealed class AgentMessageBusBridge
 
     /// <summary>Names the timed out shard and its last observed tests in Activity.</summary>
     public Task EmitBatchShardHangAsync(string project, string batchId, string runId,
-        AgentStudio.Pipeline.GateShardHangEvidence hang, CancellationToken ct = default)
+        AgentStudio.Gates.GateShardHangEvidence hang, CancellationToken ct = default)
     {
         var msg = NewMessage(
             participantId: ParticipantOrchestratorFor(project),
@@ -907,6 +907,36 @@ public sealed class AgentMessageBusBridge
             project: null, jobId: null, topic: "api_memory_churn",
             summary: TruncateSummary(summary), payload: crossing,
             tags: ["api-memory", "installation", .. crossing.Reasons.Select(reason => "churn:" + reason)]), ct);
+    }
+
+    internal Task<bool> EmitGitMaintenanceWarningAsync(GitMaintenanceWarning warning, CancellationToken ct)
+        => TryEmitAsync(NewMessage(participantId: ParticipantRuntime, role: "system", kind: "observation",
+            severity: "Warn", project: null, topic: "git_maintenance_failed",
+            summary: TruncateSummary($"Git garbage collection failed twice in a row in {warning.GitDirectory}."),
+            createdAt: warning.StartedAtUtc.UtcDateTime,
+            payload: new { warning.GitDirectory, warning.ExitCode },
+            tags: ["git-maintenance", "installation"]) with { Id = warning.Id }, ct);
+
+    internal Task<bool> EmitStudioDataIssueAsync(string id, string kind, string sha, string path, string error)
+    {
+        if (Workspace() is not { Length: > 0 } workspace) return Task.FromResult(false);
+        if (_store.GetById(workspace, null, id) is not null) return Task.FromResult(true);
+        var summary = $"Studio data repository: {path}. {error}";
+        return TryEmitAsync(NewMessage(participantId: ParticipantRuntime, role: "system", kind: "advisory",
+            severity: "Warn", project: null, topic: "studio_data_repository_" + kind,
+            summary: TruncateSummary(summary), body: summary, payload: new { sha, path, error },
+            tags: ["studio-data", "installation"]) with { Id = id }, default);
+    }
+
+    public Task<bool> EmitApiLatencyWarningAsync(AgentStudio.Diagnostics.ApiLatencyCrossing crossing, CancellationToken ct = default)
+    {
+        var summary = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"Studio API {crossing.Method} {crossing.Route} p95 was {crossing.P95Ms:0.#} ms "
+            + $"over {crossing.Count} requests in {crossing.WindowMinutes} minutes (threshold {crossing.ThresholdMs:0.#} ms).");
+        return TryEmitAsync(NewMessage(participantId: ParticipantRuntime, role: "system",
+            kind: "observation", severity: "Warn", project: null, jobId: null, topic: "api_latency_warning",
+            createdAt: crossing.DetectedAtUtc.UtcDateTime,
+            summary: TruncateSummary(summary), payload: crossing, tags: ["api-latency", "installation"]), ct);
     }
 
     public Task<bool> EmitCredentialLifecycleWarningAsync(CredentialLifecycleWarningDto warning, CancellationToken ct = default)

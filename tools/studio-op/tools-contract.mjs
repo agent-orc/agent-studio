@@ -21,16 +21,20 @@ const files = [
   'tools/studio-op/test/credential.test.mjs',
   'tools/studio-op/test/working-set.test.mjs',
   'tools/studio-op/test/routing.test.mjs',
+  'tools/studio-op/test/roles.test.mjs',
+  'tools/studio-op/test/team-members.test.mjs',
   'tools/studio-op/test/json-output.test.mjs',
   'tools/studio-op/test/queue.test.mjs',
   'tools/studio-op/test/hosts.test.mjs',
   'tools/studio-op/test/card-ops.test.mjs',
   'tools/studio-op/test/doc.test.mjs',
+  'tools/studio-op/test/goals.test.mjs',
   'tools/studio-op/test/watch-policy.test.mjs',
   'tools/studio-op/test/cli.test.mjs',
   'tools/studio-op/test/login.test.mjs',
   'tools/studio-op/test/qr.test.mjs',
   'tools/studio-op/test/studio.test.mjs',
+  'tools/studio-op/test/profiles.test.mjs',
 ];
 const options = ['--test', '--test-concurrency=1', '--test-timeout=60000'];
 const testPaths = files.map(file => '../' + file);
@@ -50,7 +54,7 @@ const platformSkips = process.platform === 'win32' ? {
     'socket directory choice budgets the complete UTF-8 path',
   ],
 } : {
-  'credential.test.mjs': ['refuses Windows ACLs that grant access to Users or Authenticated Users'],
+  'credential.test.mjs': ['Windows ACL inspection accepts a private file and detects extra read grants'],
 };
 
 function inputDigest() {
@@ -58,7 +62,9 @@ function inputDigest() {
     .filter(entry => !entry.isDirectory())
     .map(entry => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'));
   sources.push('.nvmrc', 'frontend/package.json', 'frontend/package-lock.json',
-    'contracts/TaskServer.Contracts/TaskStates.cs');
+    'contracts/TaskServer.Contracts/TaskStates.cs',
+    // profiles.test.mjs reads the checked-in AGT-DEV and AGT-PROD profiles (AGT-5031).
+    'deploy/identities/studio-op/agt-dev.studio-op.json', 'deploy/identities/studio-op/agt-prod.studio-op.json');
   return hash(JSON.stringify(sources.sort().map(file => [file, hash(fs.readFileSync(path.join(root, file)))])));
 }
 

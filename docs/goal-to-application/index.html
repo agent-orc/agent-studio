@@ -1,0 +1,992 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Goal to application: card size and the path to a running app | Dossier</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+  <style>
+    /* Page-specific additions for goal-to-application (AGT-5014). */
+    @media (min-width: 641px) { .rule-table td:nth-child(3) { white-space: nowrap; } }
+    .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 14px; margin: 22px 0; }
+    .answer { padding: 18px 20px; border: 1px solid var(--article-line); border-radius: 12px; background: var(--article-paper); }
+    .answer h3 { margin: 0 0 6px; }
+    .answer p { margin: 0; }
+    .stack-row.head .stack-label { font-weight: 650; color: var(--article-ink); }
+  </style>
+</head>
+<body>
+<header class="doc-band" id="top">
+  <h1>Code cards above 400 changed lines needed a second run two and a half to three times as often as smaller cards, and no Studio record shows that strong models change this.</h1>
+  <p class="lede">Proposal: an application goal with a cost limit is cut into one Plan of Planned cards that each forecast at most 400 changed lines, with 800 as the hard limit. The cards run on the current routing default. A goal cost account refuses new work before the limit is reached, and the run stops for the operator at eight named points. A pilot builds one small room-booking application on Stage for at most 80 USD.</p>
+  <p class="meta"><span><b>Updated</b> <time datetime="2026-12-13">13 December 2026</time></span><span><b>Sources</b> git history of develop at 413e7b44e3 (1 November to 13 December 2026), AGT-4646, operator route research of 17 November 2026, Studio source code</span><span><b>Status</b> decision pending</span><span><b>Phase</b> decision-ready</span><span><b>Card</b> AGT-5014</span></p>
+  <ul class="figures" aria-label="Key figures">
+    <li class="figure"><b>914</b><span>accepted code cards since 1 November, measured from git</span></li>
+    <li class="figure"><b>16.8 %</b><span>of 358 cards with at most 400 changed lines needed a second run</span></li>
+    <li class="figure"><b>52.3 %</b><span>of 344 cards above 800 changed lines needed a second run</span></li>
+    <li class="figure"><b>6–8×</b><span>cost per finished card of GPT-6.2 Astra high against Sol, with no fewer blocks (AGT-4646, 293 cards)</span></li>
+    <li class="figure"><b>0.01</b><span>rank correlation of brief length with delivered size (57 cards)</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections">
+    <a href="#answers">Answers</a>
+    <a href="#alternatives">Alternatives</a>
+    <a href="#recommendation">Recommendation</a>
+    <a href="#evidence">Evidence</a>
+    <a href="#gaps">Data gaps</a>
+    <a href="#open-decisions">Open decisions</a>
+    <a href="#implementation">Implementation</a>
+  </nav>
+</header>
+<main>
+  <section id="answers">
+    <h2>Answers</h2>
+    <p class="section-lede">The owner asked on 13 December 2026 whether slicing matters, how large cards become, and whether strong models make larger cards the better choice. Every figure below names its source and the number of cards behind it.</p>
+    <div class="two-col">
+      <div class="answer"><h3>Slicing matters</h3><p>Across 914 accepted code cards, the share that needed a second run rises at every size step, from 8 % at 50 changed lines or fewer to 61 % at 1,601 to 3,200 lines. Each extra run is another coding round, review and gate. <a href="#f1">F1</a></p></div>
+      <div class="answer"><h3>Cards are large today</h3><p>The median accepted code card changed 586 lines. 344 of 914 cards (38 %) changed more than 800 lines, and they caused 359 of the 609 extra runs. <a href="#tab-1">Table 1</a></p></div>
+      <div class="answer"><h3>Strong models: not shown</h3><p>The only Studio comparison of a strong and a standard model, AGT-4646 (293 cards, 27–30 November), found GPT-6.2 Astra high blocked no less often than Sol, at 6 to 8 times the cost per finished card. No Studio record splits this by card size. <a href="#tab-2">Table 2</a></p></div>
+      <div class="answer"><h3>Brief length is not a size gauge</h3><p>For the 57 cards whose brief is recorded in a Dossier, brief length does not predict delivered size (Spearman 0.01) or runs (−0.13). Size must be forecast in changed lines and files. <a href="#tab-3">Table 3</a></p></div>
+    </div>
+    <div class="callout" data-tone="warn">
+      <h3>Per-model figures are missing</h3>
+      <p>This card ran on a remote runner host. The model call ledger, review attempts and brief texts are stored on the Studio machine, and the runner holds no operator or viewer token. The size figures therefore come from git, and the per-model split comes from earlier published studies. <code>analysis/store_card_census.py</code> produces the per-model, per-effort, per-size table from the stores in one read-only run. Slice T1 makes the same figures a Studio report. See <a href="#gaps">Data gaps</a>.</p>
+    </div>
+  </section>
+
+  <section id="alternatives" data-concept-section="alternatives" data-document-section="alternatives">
+    <h2>Alternatives</h2>
+    <p>Two questions have alternatives: how large a card in an application Plan should be, and who turns a goal into running software.</p>
+    <table>
+      <caption>Card size alternatives. Rework is the share of accepted code cards with more than one run in that size range (git census, 914 cards).</caption>
+      <thead><tr><th class="id">ID</th><th>Alternative</th><th>What it means</th><th class="num">Rework share</th><th>Main risk</th></tr></thead>
+      <tbody>
+        <tr><td class="id">A1</td><th scope="row">Small cards</th><td>Forecast at most 400 changed lines per card, hard limit 800</td><td class="num">16.8 % (358 cards)</td><td>More cards, more dependency edges and more fixed overhead per card</td></tr>
+        <tr><td class="id">A2</td><th scope="row">Medium cards</th><td>Forecast at most 800 changed lines per card</td><td class="num">26.7 % (570 cards)</td><td>Above 400 lines, rework rises to 43.4 %</td></tr>
+        <tr><td class="id">A3</td><th scope="row">Large cards on strong models</th><td>No size limit, larger cards routed to Astra high or Fable 5.2</td><td class="num">52.3 % above 800 lines (344 cards, mixed models)</td><td>6 to 8 times the cost per card without fewer blocks (AGT-4646); size effect per model unmeasured</td></tr>
+      </tbody>
+    </table>
+    <table>
+      <caption>Delivery path alternatives from a goal with a cost limit to a running application.</caption>
+      <thead><tr><th class="id">ID</th><th>Alternative</th><th>How it works</th><th>Cost control</th><th>Fit with today's platform</th></tr></thead>
+      <tbody>
+        <tr><td class="id">P1</td><th scope="row">Goal, Plan, Planned cards</th><td>One shaping card writes a Plan (a Dossier) whose implementation tasks become Planned cards with <code>dependsOn</code> edges</td><td>Forecast per card, a goal cost account, admission refused before the limit</td><td>Uses Dossier promotion, review, integration, project templates and run-target hosting that exist today</td></tr>
+        <tr><td class="id">P2</td><th scope="row">One long session</th><td>One agent session builds the whole application in its worktree and delivers once</td><td>Only a run time limit; cost is known after the fact</td><td>Conflicts with workflow-sized task cutting; one review over thousands of lines; no partial acceptance</td></tr>
+        <tr><td class="id">P3</td><th scope="row">Operator cuts by hand</th><td>The operator writes each card from the goal</td><td>Per-card budgets set by hand</td><td>Works today, but the Studio does not pursue the goal on its own</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="recommendation" data-concept-section="recommendation" data-document-section="recommendation">
+    <h2>Recommendation</h2>
+    <div class="callout" data-tone="accent">
+      <h3>Recommended default</h3>
+      <p>Use P1 with A1. Plans for an application goal cut Planned cards of at most 400 forecast changed lines, with 800 as the hard limit. The cards run Single on the current routing default. The goal's cost limit is enforced by a goal cost account. The operator approves the Plan once and is asked again only at the stop points below. The pilot is one room-booking service on Stage at 80 USD. The most important reason: above 400 lines, rework rose from 16.8 % to 43.4 % and above, and no record shows that a stronger model removes it.</p>
+    </div>
+
+    <h3 id="sizing-rule">Sizing rule</h3>
+    <table class="rule-table">
+      <caption>Sizing rule per model and effort. "Forecast" is changed lines (added plus deleted) including tests. Evidence class: measured in this census, measured in an earlier study, or unproven.</caption>
+      <thead><tr><th class="id">ID</th><th>Model and effort</th><th>Card size</th><th>Use</th><th>Evidence</th></tr></thead>
+      <tbody>
+        <tr><td class="id">R1</td><th scope="row">All models</th><td>target ≤ 400, hard limit 800</td><td>Split above 800 unless the change is mechanical (generated files, renames, snapshot updates) and marked as such</td><td>Measured: 914 cards, mixed models (<a href="#f1">F1</a>)</td></tr>
+        <tr><td class="id">R2</td><th scope="row">GPT-6.2 Sol medium</th><td>≤ 800</td><td>Default for chores, bugs and features (policy 2026-12-01)</td><td>Earlier study: cheaper than Sol high up to about 800 lines with similar first-round acceptance (AGT-4646, 293 cards)</td></tr>
+        <tr><td class="id">R3</td><th scope="row">GPT-6.2 Sol high</th><td>≤ 800; the rare unsplittable card above</td><td>Correctness-critical cards and cards intake marks large</td><td>Earlier study: 2.94 USD against 1.75 USD per finished card for Sol medium (AGT-4646)</td></tr>
+        <tr><td class="id">R4</td><th scope="row">Claude Opus 5.5 medium</th><td>≤ 400 target, as R1</td><td>Standard Claude route when the provider preference selects Claude</td><td>Earlier study: 4.57 USD per accepted card against 9.65 USD for high, first-review pass 98 % against 91 %, not randomised (route research of 17 November); no size split</td></tr>
+        <tr><td class="id">R5</td><th scope="row">GPT-6.2 Astra high</th><td>no larger cards</td><td>Explicit pin only, as today</td><td>Earlier study: 14.49 USD per finished card and no fewer blocks than Sol (AGT-4646)</td></tr>
+        <tr><td class="id">R6</td><th scope="row">Fable 5.2</th><td>as R1</td><td>Explicit selection only, as today</td><td>Unproven: no Studio cohort</td></tr>
+      </tbody>
+    </table>
+    <p><b>Unproven.</b> Whether the rework gradient differs between models; whether cost per changed line falls or rises with size (lines per run rise from 21 to 986 across the bins, but cost per run also grows with size); whether size causes rework or only travels with harder card kinds; and whether more, smaller cards lengthen the wall time of a whole Plan. The store census (<a href="#gaps">Data gaps</a>) answers the first two. A paired trial is needed for the third.</p>
+
+    <h3 id="path">Path from goal to running application</h3>
+    <figure>
+      <div class="diagram-wrap">
+        <svg class="diagram" viewBox="0 0 1000 400" role="img" aria-labelledby="path-title path-desc">
+          <title id="path-title">Path from a goal with a cost limit to a running application</title>
+          <desc id="path-desc">An Outcome goal and a cost Guardrail start a new project from a template. A shaping card writes the Plan. The operator approves it. Planned cards pass the goal budget guard, run Single, are reviewed and integrated, and deploy to Stage on a run-target host, where acceptance journeys judge the result. Stop points return to the operator.</desc>
+          <defs>
+            <marker id="path-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker>
+          </defs>
+          <g class="edge" data-edge="goal project"><path d="M170,62 L208,62" marker-end="url(#path-arrow)"/></g>
+          <g class="edge" data-edge="project plan"><path d="M370,62 L408,62" marker-end="url(#path-arrow)"/></g>
+          <g class="edge" data-edge="plan operator"><path d="M570,62 L608,62" marker-end="url(#path-arrow)"/><text x="589" y="50" text-anchor="middle">S1</text></g>
+          <g class="edge" data-edge="operator cards"><path d="M690,94 L690,150 L170,150 L170,198" marker-end="url(#path-arrow)"/><text x="270" y="142" text-anchor="middle">approved Plan promotes cards</text></g>
+          <g class="edge" data-edge="cards guard"><path d="M250,230 L288,230" marker-end="url(#path-arrow)"/></g>
+          <g class="edge" data-edge="guard run"><path d="M450,230 L488,230" marker-end="url(#path-arrow)"/><text x="469" y="218" text-anchor="middle">admit</text></g>
+          <g class="edge" data-edge="run review"><path d="M650,230 L688,230" marker-end="url(#path-arrow)"/></g>
+          <g class="edge" data-edge="review integration"><path d="M850,230 L888,230" marker-end="url(#path-arrow)"/></g>
+          <g class="edge" data-edge="integration stage"><path d="M930,262 L930,318 L850,318" marker-end="url(#path-arrow)"/></g>
+          <g class="edge" data-edge="stage judge"><path d="M690,346 L650,346" marker-end="url(#path-arrow)"/></g>
+          <g class="edge" data-edge="review run"><path d="M770,262 C770,300 570,300 570,264" marker-end="url(#path-arrow)"/><text x="670" y="318" text-anchor="middle">blocked: new round</text></g>
+          <g class="edge" data-edge="guard operator"><path d="M370,198 C370,120 760,150 760,96" marker-end="url(#path-arrow)"/><text x="520" y="178" text-anchor="middle">S2, S3: ask or refuse</text></g>
+          <g class="edge" data-edge="review operator"><path d="M800,198 L800,96" marker-end="url(#path-arrow)"/><text x="806" y="170">S5</text></g>
+          <g class="node c7" data-node="goal" tabindex="0"><rect x="10" y="30" width="160" height="64" rx="10"/><text x="24" y="58">Goal</text><text class="sub" x="24" y="78">Outcome + cost Guardrail</text></g>
+          <g class="node" data-node="project" tabindex="0"><rect x="210" y="30" width="160" height="64" rx="10"/><text x="224" y="58">Project</text><text class="sub" x="224" y="78">from a template</text></g>
+          <g class="node" data-node="plan" tabindex="0"><rect x="410" y="30" width="160" height="64" rx="10"/><text x="424" y="58">Plan</text><text class="sub" x="424" y="78">shaping card, Dossier</text></g>
+          <g class="node c5" data-node="operator" tabindex="0"><rect x="610" y="30" width="230" height="64" rx="10"/><text x="624" y="58">Operator</text><text class="sub" x="624" y="78">approves Plan, answers stops</text></g>
+          <g class="node" data-node="cards" tabindex="0"><rect x="90" y="198" width="160" height="64" rx="10"/><text x="104" y="226">Planned cards</text><text class="sub" x="104" y="246">≤ 400 lines each</text></g>
+          <g class="node c7" data-node="guard" tabindex="0"><rect x="290" y="198" width="160" height="64" rx="10"/><text x="304" y="226">Budget guard</text><text class="sub" x="304" y="246">goal cost account</text></g>
+          <g class="node" data-node="run" tabindex="0"><rect x="490" y="198" width="160" height="64" rx="10"/><text x="504" y="226">Run, Single</text><text class="sub" x="504" y="246">routing default</text></g>
+          <g class="node" data-node="review" tabindex="0"><rect x="690" y="198" width="160" height="64" rx="10"/><text x="704" y="226">Review</text><text class="sub" x="704" y="246">aspects, gate</text></g>
+          <g class="node" data-node="integration" tabindex="0"><rect x="890" y="198" width="100" height="64" rx="10"/><text x="900" y="226">Integrate</text><text class="sub" x="900" y="246">develop</text></g>
+          <g class="node" data-node="stage" tabindex="0"><rect x="690" y="314" width="160" height="64" rx="10"/><text x="704" y="342">Stage</text><text class="sub" x="704" y="362">run-target host</text></g>
+          <g class="node c7" data-node="judge" tabindex="0"><rect x="490" y="314" width="160" height="64" rx="10"/><text x="504" y="342">Judge</text><text class="sub" x="504" y="362">journeys, spend</text></g>
+        </svg>
+      </div>
+      <figcaption><b>F3 · Path from goal to running application.</b> Purple boxes are new or changed in this proposal; the pink box is the operator; grey boxes exist today. S1 to S5 are stop points from the table below. Hover or focus a box to highlight its connections.</figcaption>
+    </figure>
+    <ol>
+      <li><b>Goal.</b> The application goal uses the AGT-4768 shape without changes: an Outcome goal with one owner, a rank and a measure, for example "ten office staff can book, move and cancel a meeting room in the browser". The cost limit is a Guardrail goal that continues the Outcome (<code>continuesOutcome</code>), with <code>hardLimit: true</code> and the limit in USD as its Owner-confirmed <code>threshold</code>. Goals stay with AGT-4768 and AGT-4983; this concept only reads them.</li>
+      <li><b>Project.</b> The application starts as a new project from <code>project-templates/static-web</code> or <code>project-templates/container-service</code> through project onboarding (<code>POST /api/projects</code>, Studio Owner role). The template's "Hello world change" card proves build and test before any Plan card runs.</li>
+      <li><b>Plan.</b> One shaping card turns the goal into a Plan: a Dossier whose <code>implementationTasks</code> become Planned cards (<code>docs/operations/workflow-sized-task-cutting.md</code>). Each entry has an id, <code>dependsOn</code>, a bounded <code>acceptanceScope</code>, a size forecast under the sizing rule and a cost forecast. The Plan always contains a hosting slice to Stage and an acceptance-journey slice.</li>
+      <li><b>Budget guard.</b> The goal cost account sums the priced ledger spend of the shaping card and every card promoted from a Plan that names the goal (<code>model_call.usd_nanos</code>, list-price USD). Before each claim, admission checks spent plus the reserve of running cards against the limit. Each card also gets a lifetime card budget of twice its forecast through the existing <code>CardBudget</code> (<code>backend/Features/Quota/WorkspaceQuotaService.cs</code>). The project's weekly budget stays in force. Unpriced calls are reported and never counted as zero.</li>
+      <li><b>Execution.</b> Planned cards run Single, the default recommended by AGT-4723. The existing review convergence rule escalates an identical block in two consecutive rounds. Cascade stays in replay until AGT-4723's replay passes, and Plan cards stay out of the Critique pilot cohort, so the pilot measures one pattern.</li>
+      <li><b>Hosting.</b> The Plan's hosting slice declares a Stage environment with <code>"destination": "edge"</code> on a run-target host (<code>docs/system/domains/runner.md</code>, run-target section). Planned cards work only in the Development area of the AGT-4929 prototype (source, build, artifact). Domains, secrets, public exposure, installation settings and Prod promotion are Administration and stay with the operator.</li>
+      <li><b>Judgement.</b> The acceptance-journey slice writes Playwright journeys that run against the Stage URL. The goal is met when every journey passes on Stage, spend is under the limit and every call is priced.</li>
+    </ol>
+
+    <h3 id="stops">Stop and ask rules</h3>
+    <table>
+      <caption>Points where the run stops and asks the operator. "Exists" marks rules the platform already enforces.</caption>
+      <thead><tr><th class="id">ID</th><th>Trigger</th><th>Action</th><th>State</th></tr></thead>
+      <tbody>
+        <tr><td class="id">S1</td><th scope="row">Plan ready</th><td>Operator approves the Plan once; the Dossier stays decision-pending until then. A Plan forecast above 80 % of the limit is shown as such</td><td>Exists (Dossier decision), forecast new</td></tr>
+        <tr><td class="id">S2</td><th scope="row">Goal spend reaches 80 % of the limit</th><td>Hold new claims for the goal's cards, raise one operator item with spend, forecast of open cards and options: raise the limit, cut scope, stop</td><td>New (T6)</td></tr>
+        <tr><td class="id">S3</td><th scope="row">Spend plus reserve would exceed the limit</th><td>Refuse the claim with reason <code>goal-budget-usd</code>; running cards finish under their card budget</td><td>New (T6)</td></tr>
+        <tr><td class="id">S4</td><th scope="row">Card delivered more than twice its forecast, or forecast above 800 lines</th><td>Back to the Plan: split the remaining work before the next card of that branch starts</td><td>Forecast check new (T2)</td></tr>
+        <tr><td class="id">S5</td><th scope="row">Identical review block in two consecutive rounds</th><td>Escalate to the operator; no automatic stronger-model retry</td><td>Exists (review convergence)</td></tr>
+        <tr><td class="id">S6</td><th scope="row">A card needs a choice the Plan does not settle</th><td>A decision card with options and a recommendation, as in Dossier decision items</td><td>Exists</td></tr>
+        <tr><td class="id">S7</td><th scope="row">Administration boundary</th><td>Secrets, domains, public exposure, installation settings and Prod promotion wait for the operator</td><td>Exists (approval and secret routes)</td></tr>
+        <tr><td class="id">S8</td><th scope="row">Planned card count grows by more than 25 % over the approved Plan</th><td>Ask before promoting the extra cards</td><td>New (T7 prompt rule)</td></tr>
+      </tbody>
+    </table>
+
+    <h3 id="pilot">Pilot</h3>
+    <table>
+      <caption>Pilot application and how its result is judged.</caption>
+      <thead><tr><th class="id">ID</th><th>Item</th><th>Value</th></tr></thead>
+      <tbody>
+        <tr><td class="id">PI1</td><th scope="row">Application</th><td>Room booking for one office: list rooms, show free slots for a day, book, move and cancel a slot; one container service with a file database, no login (Stage only, internal network)</td></tr>
+        <tr><td class="id">PI2</td><th scope="row">Outcome goal</th><td>"Office staff can book, move and cancel a meeting room in the browser on Stage", owner: the operator, measure: five acceptance journeys pass on Stage</td></tr>
+        <tr><td class="id">PI3</td><th scope="row">Cost Guardrail</th><td>80 USD list price for shaping, coding, review and repair, <code>hardLimit: true</code>; ask at 64 USD</td></tr>
+        <tr><td class="id">PI4</td><th scope="row">Expected Plan</th><td>8 to 12 Planned cards of at most 400 forecast lines, Sol medium by default</td></tr>
+        <tr><td class="id">PI5</td><th scope="row">Forecast basis</th><td>10 cards at 1.75 to 4.57 USD per accepted card (AGT-4646 Sol medium; route research of 17 November, Opus 5.5 medium) is 18 to 46 USD; the remainder covers shaping and rework</td></tr>
+        <tr><td class="id">PI6</td><th scope="row">Judged by</th><td>(1) all five journeys pass on Stage; (2) priced spend at most 80 USD with no unpriced call; (3) at most two operator stops beyond S1 and Stage approval; (4) at most 10 % of cards with three or more runs; (5) wall time from Plan approval to green journeys, reported, target five working days; (6) forecast against delivered size per card</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="evidence" data-concept-section="evidence" data-document-section="evidence">
+    <h2>Evidence</h2>
+    <p>Run count is the round proxy: each run that changed the card's branch leaves one commit with an <code>Agent-Studio-Run</code> trailer. All figures in F1, F2, Table 1 and Table 3 come from <code>analysis/census.json</code>, produced by <code>python3 -I analysis/git_card_census.py &lt;repo&gt; --since 2026-11-01 --until 2026-12-13 --branch 413e7b44e3</code>. Size is the first-parent diff of the card's integration commits.</p>
+
+    <figure class="chart" id="f1" data-ref="F1 Runs per accepted code card by size">
+      <ul class="legend" aria-label="Runs per card">
+        <li class="c1">One run</li>
+        <li class="c4">Two runs</li>
+        <li class="c2">Three or more runs</li>
+      </ul>
+      <div class="stack-rows">
+        <div class="stack-row"><span class="stack-label">1–50 lines</span><div class="stack" role="img" aria-label="1 to 50 lines: 49 one run, 4 two runs, 0 three or more"><span class="seg c1" style="--n:49" title="One run: 49">49</span><span class="seg c4" style="--n:4" title="Two runs: 4">4</span></div><span class="stack-total">53</span></div>
+        <div class="stack-row"><span class="stack-label">51–100</span><div class="stack" role="img" aria-label="51 to 100 lines: 49 one run, 5 two runs, 0 three or more"><span class="seg c1" style="--n:49" title="One run: 49">49</span><span class="seg c4" style="--n:5" title="Two runs: 5">5</span></div><span class="stack-total">54</span></div>
+        <div class="stack-row"><span class="stack-label">101–200</span><div class="stack" role="img" aria-label="101 to 200 lines: 92 one run, 10 two runs, 2 three or more"><span class="seg c1" style="--n:92" title="One run: 92">92</span><span class="seg c4" style="--n:10" title="Two runs: 10">10</span><span class="seg c2" style="--n:2" title="Three or more: 2">2</span></div><span class="stack-total">104</span></div>
+        <div class="stack-row"><span class="stack-label">201–400</span><div class="stack" role="img" aria-label="201 to 400 lines: 108 one run, 24 two runs, 15 three or more"><span class="seg c1" style="--n:108" title="One run: 108">108</span><span class="seg c4" style="--n:24" title="Two runs: 24">24</span><span class="seg c2" style="--n:15" title="Three or more: 15">15</span></div><span class="stack-total">147</span></div>
+        <div class="stack-row"><span class="stack-label">401–800</span><div class="stack" role="img" aria-label="401 to 800 lines: 120 one run, 46 two runs, 46 three or more"><span class="seg c1" style="--n:120" title="One run: 120">120</span><span class="seg c4" style="--n:46" title="Two runs: 46">46</span><span class="seg c2" style="--n:46" title="Three or more: 46">46</span></div><span class="stack-total">212</span></div>
+        <div class="stack-row"><span class="stack-label">801–1,600</span><div class="stack" role="img" aria-label="801 to 1600 lines: 114 one run, 48 two runs, 68 three or more"><span class="seg c1" style="--n:114" title="One run: 114">114</span><span class="seg c4" style="--n:48" title="Two runs: 48">48</span><span class="seg c2" style="--n:68" title="Three or more: 68">68</span></div><span class="stack-total">230</span></div>
+        <div class="stack-row"><span class="stack-label">1,601–3,200</span><div class="stack" role="img" aria-label="1601 to 3200 lines: 34 one run, 29 two runs, 24 three or more"><span class="seg c1" style="--n:34" title="One run: 34">34</span><span class="seg c4" style="--n:29" title="Two runs: 29">29</span><span class="seg c2" style="--n:24" title="Three or more: 24">24</span></div><span class="stack-total">87</span></div>
+        <div class="stack-row"><span class="stack-label">above 3,200</span><div class="stack" role="img" aria-label="above 3200 lines: 16 one run, 6 two runs, 5 three or more"><span class="seg c1" style="--n:16" title="One run: 16">16</span><span class="seg c4" style="--n:6" title="Two runs: 6">6</span><span class="seg c2" style="--n:5" title="Three or more: 5">5</span></div><span class="stack-total">27</span></div>
+      </div>
+      <figcaption><b>F1 · Runs per accepted code card by delivered size.</b> 914 code cards integrated 1 November to 13 December 2026 with run trailers; bars are scaled per row, the total is the card count. The share with more than one run is 8, 9, 12, 27, 43, 50, 61 and 41 % from top to bottom. The last row is dominated by generated or bulk changes (986 to 11,893 lines per run). Source: <code>census.json</code>, <code>codeRunsBySizeBin</code>.</figcaption>
+    </figure>
+
+    <table class="matrix" id="f2" style="--matrix-hue: var(--cat-2)">
+      <caption>F2 · Share of code cards that needed more than one run, by size band and month. Cell colour grows with the share. Source: <code>census.json</code>, <code>codeBandsByPeriod</code>; card counts in brackets.</caption>
+      <thead><tr><th class="id">ID</th><th>Band</th><th class="num">November</th><th class="num">1–13 December</th></tr></thead>
+      <tbody>
+        <tr><td class="id">S</td><th scope="row">≤ 200 lines</th><td class="num heat" style="--v:12%">7 % (142)</td><td class="num heat" style="--v:28%">16 % (69)</td></tr>
+        <tr><td class="id">M</td><th scope="row">201–800 lines</th><td class="num heat" style="--v:56%">32 % (229)</td><td class="num heat" style="--v:78%">45 % (130)</td></tr>
+        <tr><td class="id">L</td><th scope="row">above 800 lines</th><td class="num heat" style="--v:81%">47 % (157)</td><td class="num heat" style="--v:100%">57 % (187)</td></tr>
+      </tbody>
+    </table>
+    <p class="dim">The gradient holds in both months. December has a larger share of L cards (187 of 386 against 157 of 528) and more rework in every band; the routing change of 1 December (AGT-4659) falls in the same period, so the month difference is not attributed to it.</p>
+
+    <table id="tab-1">
+      <caption>Table 1 · Accepted cards by kind and size band. Runs and rework count only cards with run trailers. Wall time runs from the first run commit to the first integration, so it leaves out the first run and the queue before it. Source: <code>census.json</code>, <code>byKindAndBand</code>.</caption>
+      <thead><tr><th class="id">ID</th><th>Kind and band</th><th class="num">Cards</th><th class="num">Median lines</th><th class="num">Median files</th><th class="num">Mean runs</th><th class="num">Extra runs</th><th class="num">3+ runs</th><th class="num">Integrated twice</th><th class="num">Test line share</th><th class="num">Median h</th><th class="num">p90 h</th></tr></thead>
+      <tbody>
+        <tr><td class="id">CS</td><th scope="row">Code, ≤ 200</th><td class="num">239 (211)</td><td class="num">100</td><td class="num">4</td><td class="num">1.13</td><td class="num">27</td><td class="num">0.9 %</td><td class="num">0.8 %</td><td class="num">58 %</td><td class="num">2.0</td><td class="num">22.8</td></tr>
+        <tr><td class="id">CM</td><th scope="row">Code, 201–800</th><td class="num">403 (359)</td><td class="num">460</td><td class="num">11</td><td class="num">1.62</td><td class="num">223</td><td class="num">17.0 %</td><td class="num">8.4 %</td><td class="num">47 %</td><td class="num">3.4</td><td class="num">29.8</td></tr>
+        <tr><td class="id">CL</td><th scope="row">Code, above 800</th><td class="num">370 (344)</td><td class="num">1,304</td><td class="num">27</td><td class="num">2.04</td><td class="num">359</td><td class="num">28.2 %</td><td class="num">15.7 %</td><td class="num">25 %</td><td class="num">3.2</td><td class="num">47.4</td></tr>
+        <tr><td class="id">DS</td><th scope="row">Docs only, ≤ 200</th><td class="num">19 (15)</td><td class="num">68</td><td class="num">2</td><td class="num">1.13</td><td class="num">2</td><td class="num">0 %</td><td class="num">0 %</td><td class="num">0 %</td><td class="num">2.1</td><td class="num">10.0</td></tr>
+        <tr><td class="id">DM</td><th scope="row">Docs only, 201–800</th><td class="num">9 (9)</td><td class="num">639</td><td class="num">2</td><td class="num">1.11</td><td class="num">1</td><td class="num">0 %</td><td class="num">0 %</td><td class="num">0 %</td><td class="num">0.9</td><td class="num">5.3</td></tr>
+        <tr><td class="id">DL</td><th scope="row">Docs only, above 800</th><td class="num">32 (30)</td><td class="num">1,871</td><td class="num">5.5</td><td class="num">1.63</td><td class="num">19</td><td class="num">16.7 %</td><td class="num">3.1 %</td><td class="num">0 %</td><td class="num">0.7</td><td class="num">4.8</td></tr>
+      </tbody>
+    </table>
+    <p class="dim">Cards: all accepted cards in the band, with the number that carry run trailers in brackets. Concept and other docs-only cards needed far fewer extra runs at every size, so the rule applies to code cards. Median wall time is two to three and a half hours in every code band; the p90 doubles from S to L.</p>
+
+    <table id="tab-2">
+      <caption>Table 2 · Per-model evidence published before this card. These are the only Studio comparisons of models per card; none splits by card size. Card counts per route were not published unless shown.</caption>
+      <thead><tr><th class="id">ID</th><th>Source</th><th>Cards</th><th>Route</th><th class="num">USD per card</th><th>Review</th></tr></thead>
+      <tbody>
+        <tr><td class="id">E1</td><th scope="row">AGT-4646, cards finished 27–30 Nov 2026 (<code>docs/system/domains/model-routing-policy.md</code>)</th><td>293 in total</td><td>GPT-6.2 Sol medium</td><td class="num">1.75 (mean, finished card)</td><td>Cheaper than Sol high up to about 800 lines, similar first-round acceptance</td></tr>
+        <tr><td class="id">E2</td><th scope="row">AGT-4646</th><td>same</td><td>GPT-6.2 Sol high</td><td class="num">2.94</td><td>-</td></tr>
+        <tr><td class="id">E3</td><th scope="row">AGT-4646</th><td>same</td><td>GPT-6.2 Astra high</td><td class="num">14.49</td><td>Blocked no less often than Sol with the same reviewer</td></tr>
+        <tr><td class="id">E4</td><th scope="row">Route research of 17 Nov 2026 (<code>docs/economy-dial/index.html</code>, figure 5)</th><td>28 days, count per route not published</td><td>Claude Opus 5.5 medium</td><td class="num">4.57 (median, accepted card)</td><td>98 % first-review pass</td></tr>
+        <tr><td class="id">E5</td><th scope="row">Route research of 17 Nov 2026</th><td>same</td><td>Claude Opus 5.5 high</td><td class="num">9.65</td><td>91 % first-review pass; harder cards went to high, not randomised</td></tr>
+        <tr><td class="id">E6</td><th scope="row">No Studio cohort</th><td>0</td><td>Fable 5.2</td><td class="num">-</td><td>Explicit selection only; price 8 / 40 USD per million input / output tokens (<code>task-server/Pricing/TokenEconomyPriceProvider.cs</code>)</td></tr>
+      </tbody>
+    </table>
+
+    <table id="tab-3">
+      <caption>Table 3 · Brief length against delivered size and runs, for the 57 accepted cards whose title matches a Dossier <code>implementationTasks</code> entry at <code>413e7b44e3</code>. Source: <code>census.json</code>, <code>briefMatched</code>.</caption>
+      <thead><tr><th class="id">ID</th><th>Brief tertile</th><th class="num">Cards</th><th class="num">Brief characters</th><th class="num">Median changed lines</th><th class="num">Mean runs</th><th class="num">One run</th></tr></thead>
+      <tbody>
+        <tr><td class="id">B1</td><th scope="row">Short</th><td class="num">19</td><td class="num">917–1,913</td><td class="num">1,370</td><td class="num">1.89</td><td class="num">9</td></tr>
+        <tr><td class="id">B2</td><th scope="row">Middle</th><td class="num">19</td><td class="num">1,988–2,700</td><td class="num">1,058</td><td class="num">2.26</td><td class="num">9</td></tr>
+        <tr><td class="id">B3</td><th scope="row">Long</th><td class="num">19</td><td class="num">2,815–5,943</td><td class="num">1,274</td><td class="num">1.63</td><td class="num">12</td></tr>
+      </tbody>
+    </table>
+
+    <div class="evidence-list">
+      <div class="evidence"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Rework rises with delivered size</b><small>Across 914 code cards, the rank correlation of changed lines and runs is 0.36; rework is 16.8 % up to 400 lines (358 cards), 43.4 % at 401–800 (212) and 52.3 % above 800 (344). Source: <code>census.json</code>, <code>codeRuleBands</code>.</small></span></div>
+      <div class="evidence"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Large cards carry most rework</b><small>Cards above 800 lines are 38 % of code cards and caused 359 of 609 extra runs (59 %); 54 of them were integrated twice. Source: <code>census.json</code>.</small></span></div>
+      <div class="evidence"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>A strong model did not reduce blocks</b><small>AGT-4646: Astra high was blocked no less often than Sol, at 6 to 8 times the cost per finished card (293 cards). Source: <code>docs/system/domains/model-routing-policy.md</code>.</small></span></div>
+      <div class="evidence"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b>400 lines is the working boundary</b><small>The second-run share is at or below 12 % up to 200 lines, 27 % at 201–400 and 43 % at 401–800. 400 keeps most cards in the low range while allowing a feature with its tests; AGT-4646's 800-line Sol medium finding sets the hard limit.</small></span></div>
+      <div class="evidence"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b>Size is confounded with kind</b><small>Large cards contain more cross-cutting and less test-only work (test line share 25 % against 58 % for small cards). Splitting a hard card does not make it easy; the gradient shows the risk per card, not a causal effect.</small></span></div>
+      <div class="evidence"><span class="evidence-class" data-evidence-class="proposed">Proposed</span><span><b>Goal cost account and admission check</b><small>The weekly project budget (<code>weeklyBudgetUsd</code>) resets every Monday and card budgets are per card, so neither enforces a cumulative limit for one goal. The account sums ledger USD over the goal's cards; admission refuses before the limit.</small></span></div>
+    </div>
+  </section>
+
+  <section id="gaps">
+    <h2>Data gaps</h2>
+    <p>The card asked for brief size, model and effort, review outcome, tokens and cost per accepted card per model family. The table lists each figure, where it is stored, and what this delivery measured.</p>
+    <table>
+      <caption>Requested figures, their store and their status in this delivery. Store locations from the source at <code>413e7b44e3</code>.</caption>
+      <thead><tr><th class="id">ID</th><th>Figure</th><th>Authoritative store</th><th>Status</th><th class="num">Cards</th></tr></thead>
+      <tbody>
+        <tr><td class="id">G1</td><th scope="row">Delivered change size, files, runs, integrations</th><td>git history of develop</td><td>Measured</td><td class="num">1,078 accepted, 914 code with runs</td></tr>
+        <tr><td class="id">G2</td><th scope="row">Wall time</th><td><code>runs(started_at)</code> in <code>task-server.db</code>; git proxy used</td><td>Proxy: first run commit to integration</td><td class="num">914</td></tr>
+        <tr><td class="id">G3</td><th scope="row">Brief size</th><td><code>tasks.body</code> in <code>task-server.db</code></td><td>Partial: Dossier briefs matched by title</td><td class="num">57</td></tr>
+        <tr><td class="id">G4</td><th scope="row">Model and effort per card</th><td><code>model_call_revision(model, reasoning_level)</code> in <code>model-calls.sqlite</code></td><td>Not measured here; earlier studies in Table 2</td><td class="num">0</td></tr>
+        <tr><td class="id">G5</td><th scope="row">Tokens and USD per accepted card</th><td><code>model_call_revision</code> and <code>model_call_price_repair(usd_nanos)</code></td><td>Not measured here</td><td class="num">0</td></tr>
+        <tr><td class="id">G6</td><th scope="row">Review verdicts and attempts</th><td><code>review_attempts(outcome)</code> in <code>task-server.db</code>; <code>logs/decisions/&lt;project&gt;.jsonl</code></td><td>Not measured here; runs as proxy</td><td class="num">0</td></tr>
+        <tr><td class="id">G7</td><th scope="row">Integration outcomes</th><td><code>integration_commands(status)</code>; git</td><td>Measured from git (integrated twice, one revert)</td><td class="num">1,078</td></tr>
+        <tr><td class="id">G8</td><th scope="row">Early-November integrations</th><td>git</td><td>453 of 1,655 integration units carry no card key (146 <code>wip(runner)</code> salvage commits, 189 batch-gate merges and others) and are left out</td><td class="num">-</td></tr>
+      </tbody>
+    </table>
+    <p><b>Measurement step for the operator.</b> On the Studio machine, run <code>python3 -I docs/goal-to-application/analysis/git_card_census.py &lt;repo&gt; --since 2026-11-01 --until 2026-12-13 --branch 413e7b44e3 --out census.json</code>, then <code>python3 -I docs/goal-to-application/analysis/store_card_census.py &lt;task-server data dir&gt; census.json --project AGT --since 2026-11-01 --until 2026-12-13</code>. The second script opens the two SQLite files read-only and prints the table per model, effort and size band: accepted cards, USD per accepted card, USD per 100 changed lines, runs, review attempts, first-review pass share and median brief length. <code>test_store_card_census.py</code> checks it on synthetic stores with the real column names. Slice T1 provides the same per-card figures as a Studio report.</p>
+  </section>
+
+  <section id="open-decisions" data-concept-section="open-decisions" data-document-section="open-decisions">
+    <h2>Open decisions</h2>
+    <p>Five decisions need the operator. Each has a recommended working option; slices name the decisions they depend on.</p>
+
+    <div class="decision" data-decision-id="D1" data-decision-kind="single" data-decision-label="Card size limit in application Plans">
+      <h3>D1 &middot; How large may a Planned card be?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Target 400, hard limit 800 (recommendation)"><input type="radio" name="D1" value="A" checked><span><b>A &middot; Target 400, hard limit 800</b> <span class="badge accent">Recommended</span><span class="d">Rework 16.8 % up to 400 lines; more cards and more dependency edges per Plan.</span></span></label>
+      <label data-option-id="B" data-option-label="B &middot; Target 800"><input type="radio" name="D1" value="B"><span><b>B &middot; Target 800</b><span class="d">Fewer cards; rework 26.7 % across 0–800 lines and 43.4 % in the 401–800 part.</span></span></label>
+      <label data-option-id="C" data-option-label="C &middot; Limit per model"><input type="radio" name="D1" value="C"><span><b>C &middot; Limit per model</b><span class="d">Larger cards for strong models; no Studio evidence supports it yet, and it needs the store census first.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+
+    <div class="decision" data-decision-id="D2" data-decision-kind="single" data-decision-label="How the cost limit is enforced">
+      <h3>D2 &middot; How is a goal's cost limit enforced?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Goal cost account with admission check (recommendation)"><input type="radio" name="D2" value="A" checked><span><b>A &middot; Goal cost account with admission check</b> <span class="badge accent">Recommended</span><span class="d">Cumulative ledger USD over the goal's cards; the limit is set per goal key in the quota store until AGT-4983 makes the Guardrail readable there. New code in Quota and Concept, none in Goals.</span></span></label>
+      <label data-option-id="B" data-option-label="B &middot; Project weekly budget only"><input type="radio" name="D2" value="B"><span><b>B &middot; Project weekly budget only</b><span class="d">Exists today; resets every Monday, so a goal can exceed its limit over several weeks.</span></span></label>
+      <label data-option-id="C" data-option-label="C &middot; Card budgets only"><input type="radio" name="D2" value="C"><span><b>C &middot; Card budgets only</b><span class="d">Exists today; the sum of card budgets bounds the Plan, but extra cards and rework cards are not covered.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+
+    <div class="decision" data-decision-id="D3" data-decision-kind="single" data-decision-label="Operator approval of a Plan">
+      <h3>D3 &middot; Where does the operator approve?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Once per Plan, then stop points (recommendation)"><input type="radio" name="D3" value="A" checked><span><b>A &middot; Once per Plan, then stop points</b> <span class="badge accent">Recommended</span><span class="d">The Dossier decision lane approves the Plan; afterwards only S2 to S8 ask.</span></span></label>
+      <label data-option-id="B" data-option-label="B &middot; No approval inside the limit"><input type="radio" name="D3" value="B"><span><b>B &middot; No approval inside the limit</b><span class="d">Fully autonomous; a wrong cut is found only at the journeys.</span></span></label>
+      <label data-option-id="C" data-option-label="C &middot; Approval per card"><input type="radio" name="D3" value="C"><span><b>C &middot; Approval per card</b><span class="d">Close control; ten or more approvals per application.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+
+    <div class="decision" data-decision-id="D4" data-decision-kind="single" data-decision-label="Execution pattern for Plan cards">
+      <h3>D4 &middot; Which execution pattern do Plan cards use?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Single, escalate repeated blocks (recommendation)"><input type="radio" name="D4" value="A" checked><span><b>A &middot; Single, escalate repeated blocks</b> <span class="badge accent">Recommended</span><span class="d">AGT-4723's default; Cascade after its replay passes; Plan cards stay out of the Critique pilot cohort.</span></span></label>
+      <label data-option-id="B" data-option-label="B &middot; Enrol Plan cards in the Critique pilot"><input type="radio" name="D4" value="B"><span><b>B &middot; Enrol Plan cards in the Critique pilot</b><span class="d">May reduce rework; mixes two experiments in one pilot.</span></span></label>
+      <label data-option-id="C" data-option-label="C &middot; Strong model by default"><input type="radio" name="D4" value="C"><span><b>C &middot; Strong model by default</b><span class="d">Astra high or Fable 5.2 for every card; 6 to 8 times the cost per card with no fewer blocks in AGT-4646.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+
+    <div class="decision" data-decision-id="D5" data-decision-kind="single" data-decision-label="Pilot application">
+      <h3>D5 &middot; Which application is the pilot?</h3>
+      <label data-option-id="A" data-option-label="A &middot; Room booking service, 80 USD (recommendation)"><input type="radio" name="D5" value="A" checked><span><b>A &middot; Room booking service, 80 USD</b> <span class="badge accent">Recommended</span><span class="d">Container-service template, Stage on a run-target host; exercises backend, frontend, hosting and journeys.</span></span></label>
+      <label data-option-id="B" data-option-label="B &middot; Static reading list, 40 USD"><input type="radio" name="D5" value="B"><span><b>B &middot; Static reading list, 40 USD</b><span class="d">Static-web template; cheaper, but leaves the service and data parts untested.</span></span></label>
+      <label data-option-id="C" data-option-label="C &middot; An internal Studio tool"><input type="radio" name="D5" value="C"><span><b>C &middot; An internal Studio tool</b><span class="d">Useful output, but runs inside the Studio repository and its review plans, so it does not test a new project.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+  </section>
+  <!-- agent-studio:implementation-section:start -->
+  <section id="implementation" data-document-section="implementation">
+    <h2>Implementation</h2>
+    <p>Nine slices in delivery order, each 1 to 3 hours of agent work with a bounded acceptance scope in <code>workbench.json</code>. T1 needs no open decision. Slices T3 and T7 write new Dossier fields and start only after the slices that read them are deployed on all hosts.</p>
+    <table>
+      <caption>Implementation slices. "Decisions" names the open decisions whose recommendation the slice applies.</caption>
+      <thead><tr><th class="id">ID</th><th>Slice</th><th>Depends on</th><th>Decisions</th></tr></thead>
+      <tbody>
+        <tr><td class="id">T1</td><th scope="row">Card outcome report from the ledger and review store</th><td>-</td><td>-</td></tr>
+        <tr><td class="id">T2</td><th scope="row">Size forecast on Dossier implementation tasks</th><td>-</td><td>D1</td></tr>
+        <tr><td class="id">T3</td><th scope="row">Sizing rule in the concept prompt</th><td>T2</td><td>D1</td></tr>
+        <tr><td class="id">T4</td><th scope="row">Goal key on Plans and promoted cards</th><td>-</td><td>D2</td></tr>
+        <tr><td class="id">T5</td><th scope="row">Goal cost account</th><td>T4</td><td>D2</td></tr>
+        <tr><td class="id">T6</td><th scope="row">Goal budget admission and stop item</th><td>T5</td><td>D2, D3</td></tr>
+        <tr><td class="id">T7</td><th scope="row">Application Plan rules in the concept prompt</th><td>T3, T4, T6</td><td>D1, D3, D4</td></tr>
+        <tr><td class="id">T8</td><th scope="row">Stage acceptance journeys in the container-service template</th><td>-</td><td>D5</td></tr>
+        <tr><td class="id">T9</td><th scope="row">Pilot evaluation script</th><td>T1, T8</td><td>D5</td></tr>
+      </tbody>
+    </table>
+    <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+    </ol>
+  </section>
+  <!-- agent-studio:implementation-section:end -->
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>

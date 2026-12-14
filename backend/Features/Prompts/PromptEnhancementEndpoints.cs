@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Prompts;
 
@@ -10,7 +11,6 @@ namespace AgentStudio.Prompts;
 /// </summary>
 public static class PromptEnhancementEndpoints
 {
-    public record EnhancePromptRequest(string Prompt);
     public record EnhancePromptResponse(string RefinedPrompt, string Intent, IReadOnlyList<string> Tags);
 
     public static void MapPromptEnhancementEndpoints(this WebApplication app)

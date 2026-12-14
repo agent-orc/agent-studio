@@ -1,3 +1,5 @@
+<app-related-layout class="detail-relations" [fill]="true" [project]="detail().info.projectName"
+  [focus]="isHealthIncident() ? null : 'card:' + (detail().info.key ?? detail().info.id)">
 <div class="detail" [attr.data-dossier-item-project]="detail().info.projectName">
   @if (!isHealthIncident()) {
   <app-mobile-lane-primary [primary]="mobilePrimary()" [job]="detail().info" [mutationsBlocked]="mutationsBlocked()"
@@ -236,3 +238,5 @@
       (closeRequest)="showLogOverlay.set(false)" />
   }
 </div>
+
+</app-related-layout>

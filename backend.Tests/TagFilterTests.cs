@@ -1,4 +1,4 @@
-using AgentStudio.Areas;
+using AgentStudio.Tags;
 using Microsoft.AspNetCore.Http;
 using Xunit;
 

@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, signal } f
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import type { OnDemandPostStepAttempt, PostStepActivation } from '../../../../task-pipeline';
 import { TaskPipelinePollService } from '../../../../polling/services/task-pipeline-poll.service';
-import { StudioTabStateService } from '../../../../studio-shell/services/studio-tab-state.service';
+import { StudioTabStateService } from '../../../../../core/navigation/studio-tab-state.service';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { TaskService } from '../../../../../services/task.service';

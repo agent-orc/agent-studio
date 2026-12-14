@@ -61,14 +61,12 @@ public sealed class ReviewRepositoryReadProbe
     /// unreadable or malformed marks every known key unavailable.
     /// </summary>
     public async Task RefreshDueAsync(string? credentialsFile, Action<string> log, CancellationToken ct,
-        string? stateDir = null)
+        string? stateDir = null, bool managedOnly = false)
     {
         ReviewRepositoryCredentials credentials;
         try
         {
-            credentials = stateDir is null
-                ? ReviewRepositoryCredentials.Load(credentialsFile)
-                : ReviewRepositoryCredentials.LoadForHost(stateDir, credentialsFile);
+            credentials = ReviewRepositoryCredentials.LoadForHost(stateDir ?? "", credentialsFile, managedOnly);
         }
         catch (Exception exception) when (exception is ArgumentException or IOException
                                               or UnauthorizedAccessException)

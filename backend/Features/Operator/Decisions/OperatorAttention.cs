@@ -23,11 +23,17 @@ public sealed record OperatorAttentionItem(
     public const string RunnerEnrollmentPending = "runner-enrollment.pending";
     public RunnerEnrollmentRequestView? EnrollmentRequest { get; init; }
 
-    public bool IsDecision => Type is RunnerEnrollmentPending or OperatorDecisionTypes.HumanReviewReady or OperatorDecisionTypes.EscalationOpened
+    public bool IsDecision => NeedsDecision(Type, OwnerOptions, RequiresPersonalApproval);
+
+    internal static bool NeedsDecision(string type, IReadOnlyList<OperatorOwnerOption>? options, bool requiresApproval) =>
+        type is RunnerEnrollmentPending or OperatorDecisionTypes.HumanReviewReady or OperatorDecisionTypes.EscalationOpened
         or OperatorDecisionTypes.DecisionCardOpened or OperatorDecisionTypes.ElevationRateEnded or OperatorDecisionTypes.AuditAlert
-        or OperatorDecisionTypes.PushBlocked or OperatorDecisionTypes.BatchRecordUnreadable or DecisionDeskPersonSteps.HostHandoffType || OwnerOptions is { Count: > 0 } || RequiresPersonalApproval;
+        or OperatorDecisionTypes.PushBlocked or OperatorDecisionTypes.BatchRecordUnreadable or DecisionDeskPersonSteps.HostHandoffType || options is { Count: > 0 } || requiresApproval;
     internal bool RequiresPersonalApproval { get; init; }
     public bool CanDismiss { get; init; }
+    /// <summary>AGT-5018: a Human review occurrence of a concept card waiting for its concept review.</summary>
+    public bool ConceptReview { get; init; }
+    public string? DecisionId { get; init; }
 }
 
 /// <summary>
@@ -71,7 +77,10 @@ public static class OperatorAttention
             .Select(fact => new OperatorAttentionItem(fact.Key, fact.Type, fact.Project, fact.CardKey,
                 fact.Cards ?? (fact.CardKey is { } card ? [card] : []), fact.Reason, fact.ObservedAtUtc,
                 OperatorOperations.For(fact.Type), fact.Evidence, fact.Title, fact.OwnerOptions)
-            { RequiresPersonalApproval = fact.RequiresPersonalApproval })
+            {
+                RequiresPersonalApproval = fact.RequiresPersonalApproval,
+                ConceptReview = board?.IsConceptReview(fact) == true,
+            })
             .ToArray();
         return new OperatorAttentionResponse(items, items.Length);
     }

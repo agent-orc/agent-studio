@@ -25,6 +25,9 @@ public sealed record StagePolicyDecision(OrchestrationAction Action, TransitionD
 /// <summary>Stage protocol projection. The stage handlers only read facts and apply effects.</summary>
 public static class StageDecisionPolicy
 {
+    public static bool AbandonsCodingCompletion(string currentState)
+        => currentState == TaskStates.Backlog;
+
     public static TransitionFacts Facts(string taskId, int reissues, StagePayload payload)
     {
         var reissuesUsed = payload.ReissuesUsed ?? reissues;

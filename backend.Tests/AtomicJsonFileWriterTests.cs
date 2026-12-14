@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 
+using AgentStudio.Infrastructure.Persistence;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -412,6 +413,175 @@ public sealed class AtomicJsonFileWriterTests : IDisposable
         Assert.Equal(AttemptWriteStatus.Duplicate, retry.Status);
         Assert.Equal(recovered.AttemptId, retry.AttemptId);
     }
+
+    [Fact]
+    public void Writer_WithoutLastGoodBackup_WritesNoBackupFile()
+    {
+        var path = Path.Combine(_dir, "state.json");
+        IAtomicJsonFileWriter writer = new AtomicJsonFileWriter();
+        writer.Write(path, """{"version":1}""");
+        writer.Write(path, """{"version":2}""");
+        writer.WriteJson(path, new { version = 3 });
+        writer.ReplaceExisting(path, """{"version":4}""");
+
+        Assert.Equal("""{"version":4}""", File.ReadAllText(path));
+        Assert.Equal(["state.json"], Directory.GetFiles(_dir).Select(Path.GetFileName));
+    }
+
+    [Theory]
+    [InlineData("replace")]
+    [InlineData("create")]
+    public void Publication_ParentMustExist_LeavesAMissingParentMissing(string mode)
+    {
+        var folder = Path.Combine(_dir, "moved-away");
+        var path = Path.Combine(folder, "state.json");
+
+        Assert.Throws<DirectoryNotFoundException>(() =>
+        {
+            if (mode == "create")
+                AtomicFilePublication.TryCreate(path, ParentDirectoryPolicy.MustExist, WriteText("{}"));
+            else
+                AtomicFilePublication.Replace(path, ParentDirectoryPolicy.MustExist, WriteText("{}"));
+        });
+
+        Assert.False(Directory.Exists(folder));
+        Assert.Empty(Directory.GetFileSystemEntries(_dir));
+    }
+
+    [Fact]
+    public void Publication_ParentCreate_MaterialisesTheFolder()
+    {
+        var path = Path.Combine(_dir, "owned", "state.json");
+
+        Assert.True(AtomicFilePublication.TryCreate(path, ParentDirectoryPolicy.Create, WriteText("first")));
+
+        Assert.Equal("first", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void TryCreate_LosingWriter_LeavesTheWinnerUnchanged()
+    {
+        var path = Path.Combine(_dir, "release.json");
+
+        Assert.True(AtomicFilePublication.TryCreate(path, ParentDirectoryPolicy.MustExist, WriteText("winner")));
+        Assert.False(AtomicFilePublication.TryCreate(path, ParentDirectoryPolicy.MustExist, WriteText("loser")));
+
+        Assert.Equal("winner", File.ReadAllText(path));
+        Assert.Equal(["release.json"], Directory.GetFiles(_dir).Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public async Task TryCreate_ConcurrentCompetitors_PublishExactlyOneWinner()
+    {
+        var path = Path.Combine(_dir, "release.json");
+        using var go = new ManualResetEventSlim();
+        var competitors = Enumerable.Range(0, 16).Select(i => Task.Run(() =>
+        {
+            go.Wait();
+            return (Id: i, Won: AtomicFilePublication.TryCreate(
+                path, ParentDirectoryPolicy.MustExist, WriteText($"writer-{i}")));
+        })).ToArray();
+        go.Set();
+        var results = await Task.WhenAll(competitors).WaitAsync(Deadline);
+
+        var winner = Assert.Single(results, result => result.Won);
+        Assert.Equal($"writer-{winner.Id}", File.ReadAllText(path));
+        Assert.Equal(["release.json"], Directory.GetFiles(_dir).Select(Path.GetFileName));
+    }
+
+    [Theory]
+    [InlineData("text")]
+    [InlineData("json")]
+    [InlineData("replace")]
+    [InlineData("backup")]
+    public void Write_FailedSwap_PublishesNothingAndIsNotAnUncertainCommit(string mode)
+    {
+        var path = Path.Combine(_dir, "state.json");
+        var writer = mode == "backup" ? AtomicJsonFileWriter.KeepingLastGoodBackup() : new AtomicJsonFileWriter();
+        writer.Write(path, "{\"version\":1}");
+        var attempts = 0;
+        using var fault = AtomicFilePublication.OverrideMoveForTests((source, destination, overwrite) =>
+        {
+            if (destination == path)
+            {
+                attempts++;
+                throw new IOException("injected swap failure");
+            }
+            File.Move(source, destination, overwrite);
+        }, retryBudget: TimeSpan.Zero);
+
+        var failure = Assert.Throws<IOException>(() =>
+        {
+            if (mode == "json") writer.WriteJson(path, new { version = 2 });
+            else if (mode == "replace") writer.ReplaceExisting(path, "{\"version\":2}");
+            else writer.Write(path, "{\"version\":2}");
+        });
+
+        Assert.IsNotType<DirectoryDurabilityException>(failure);
+        Assert.Equal(1, attempts);
+        Assert.Equal("{\"version\":1}", File.ReadAllText(path));
+        Assert.Empty(Directory.GetFiles(_dir, "*.tmp"));
+        if (mode == "backup") Assert.Equal("{\"version\":1}", File.ReadAllText(path + ".bak"));
+    }
+
+    [Fact]
+    public void Write_TransientSwapRefusal_IsRetriedUntilPublished()
+    {
+        var path = Path.Combine(_dir, "state.json");
+        var writer = new AtomicJsonFileWriter();
+        writer.Write(path, "{\"version\":1}");
+        var attempts = 0;
+        using var fault = AtomicFilePublication.OverrideMoveForTests((source, destination, overwrite) =>
+        {
+            if (++attempts < 3) throw new UnauthorizedAccessException("reader holds the destination");
+            File.Move(source, destination, overwrite);
+        });
+
+        writer.Write(path, "{\"version\":2}");
+
+        Assert.Equal(3, attempts);
+        Assert.Equal("{\"version\":2}", File.ReadAllText(path));
+        Assert.Equal(["state.json"], Directory.GetFiles(_dir).Select(Path.GetFileName));
+    }
+
+    [Theory]
+    [InlineData("replace")]
+    [InlineData("create")]
+    public void Publication_AfterRenameDurabilityFailure_IsDistinguishableFromFailureToPublish(string mode)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var path = Path.Combine(_dir, "state.json");
+        if (mode == "replace") File.WriteAllText(path, "old");
+        void Publish(string content)
+        {
+            if (mode == "create")
+                Assert.True(AtomicFilePublication.TryCreate(path, ParentDirectoryPolicy.MustExist, WriteText(content)));
+            else
+                AtomicFilePublication.Replace(path, ParentDirectoryPolicy.MustExist, WriteText(content));
+        }
+
+        // Failure to publish: a plain IOException and the name is untouched.
+        using (AtomicFilePublication.OverrideMoveForTests(
+            (_, _, _) => throw new IOException("injected swap failure"), TimeSpan.Zero))
+        {
+            var notPublished = Assert.Throws<IOException>(() => Publish("new"));
+            Assert.IsNotType<DirectoryDurabilityException>(notPublished);
+        }
+        Assert.Equal(mode == "create" ? null : "old", File.Exists(path) ? File.ReadAllText(path) : null);
+
+        // Ambiguous: the rename is visible but its durability is unconfirmed.
+        using (AtomicFilePublication.OverrideDirectoryOperationsForTests(_ => 42, _ => NativeFailure(5), _ => { }))
+        {
+            var uncertain = Assert.Throws<DirectoryDurabilityException>(() => Publish("new"));
+            Assert.True(uncertain.CommitUncertain);
+            Assert.Equal("fsync", uncertain.Operation);
+        }
+        Assert.Equal("new", File.ReadAllText(path));
+        Assert.Equal(["state.json"], Directory.GetFiles(_dir).Select(Path.GetFileName));
+    }
+
+    private static Action<Stream> WriteText(string content)
+        => stream => stream.Write(System.Text.Encoding.UTF8.GetBytes(content));
 
     private static int NativeFailure(int errno)
     {

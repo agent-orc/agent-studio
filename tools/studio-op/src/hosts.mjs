@@ -74,7 +74,8 @@ export async function readHosts(ctx) {
       id: identity.id,
       kind: role?.kind ?? (allocation || coding ? 'coding' : 'unknown'),
       hostId: role?.hostId ?? null,
-      mode: identity.retireRequestedAt ? 'retiring' : identity.drainRequestedAt ? 'drained' : 'admitting',
+      mode: identity.retireRequestedAt ? 'retiring' : identity.drainRequestedAt ? 'drained' : role?.claimHold ? 'held' : 'admitting',
+      claimHold: role?.claimHold ?? null,
       drainRequestedAt: identity.drainRequestedAt ?? null,
       lastHeartbeatAt: heartbeat,
       heartbeatAgeSeconds: heartbeat ? Math.max(0, Math.round((now - Date.parse(heartbeat)) / 1000)) : null,
@@ -150,13 +151,15 @@ export function hostsText(data) {
   if (!data.runners.length) return 'No runner identity.';
   const blocks = data.runners.map(runner => {
     const heartbeat = runner.lastHeartbeatAt ? `heartbeat ${runner.lastHeartbeatAt} (${age(runner.heartbeatAgeSeconds)})` : 'no heartbeat';
-    const mode = runner.mode === 'admitting' ? 'admitting' : `${runner.mode} since ${runner.drainRequestedAt ?? '?'}`;
+    const since = runner.mode === 'held' ? runner.claimHold?.since : runner.drainRequestedAt;
+    const mode = since ? `${runner.mode} since ${since}` : runner.mode;
     const acceptance = acceptanceLines(runner.acceptance)
       .map((line, index) => `  ${index ? '           ' : 'accepts    '}${line}`);
     return [
       `${runner.name} ${runner.id} ${runner.kind}, ${mode}, ${heartbeat}`,
       `  slots      ${slotsText(runner.slots)}`,
       `  load gate  ${gateText(runner)}`,
+      ...(runner.claimHold ? [`  claim hold ${runner.claimHold.code}: ${runner.claimHold.reason}`] : []),
       ...acceptance,
     ].join('\n');
   });
@@ -207,8 +210,11 @@ export const hostCommands = {
     async run(ctx, positionals) {
       const runner = await resolveRunner(ctx, runnerArgument(positionals, 'status'));
       const status = await ctx.client.request('GET', `/api/clients/${enc(runner.id)}/drain-status`);
+      const hold = status.claimHold;
+      const mode = status.drained ? 'drained' : status.draining ? 'draining' : hold ? 'held' : 'admitting';
       return { data: { ...status, name: runner.name }, text: [
-        `${runner.name} (${runner.id}): ${status.drained ? 'drained' : status.draining ? 'draining' : 'admitting'}`,
+        `${runner.name} (${runner.id}): ${mode}`,
+        ...(hold ? [`  claim hold ${hold.code} since ${hold.since}: ${hold.reason}`] : []),
         ...(status.running ?? []).map(item => `  running ${item.kind} ${item.taskKey} ${item.attemptId} since ${item.acquiredAt}`),
       ].join('\n') };
     },

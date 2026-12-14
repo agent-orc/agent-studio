@@ -5,7 +5,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentStudio.Diagnostics;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Pipeline;
 using AgentStudio.Tasks;
 using Contract = AgentStudio.TaskServer.Contracts;
@@ -649,6 +649,19 @@ public static class RemoteReviewSettlementPolicy
                review.Subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
            && string.Equals(entry.Report.Workspace.ActualHead,
                review.TestedResultSha, StringComparison.OrdinalIgnoreCase);
+
+    internal static RemoteReviewSettlementEntry? ReadAcceptedEntry(string folder, ReviewAttemptDto review)
+        => RemoteReviewSettlementJournal.Read(folder, review.AttemptId) is
+               { Status: RemoteReviewSettlementReadStatus.Ready, Entry: { } entry }
+           && MatchesAcceptedReview(entry, review)
+            ? entry : null;
+
+    internal static RemoteDeliverySettlementRecord? AcceptedDelivery(RemoteReviewSettlementEntry? entry,
+        ReviewAttemptDto review)
+        => entry?.Delivery is { } delivery
+           && delivery.ReviewAttemptId == review.AttemptId && delivery.TaskKey == review.TaskKey
+           && delivery.Outcome == review.Outcome?.ToString()
+            ? delivery : null;
 
     /// <summary>
     /// A documentation-only pass whose build and test aspect the batch gate

@@ -41,7 +41,7 @@ public sealed class ModelCallUsageReportTests
         var ledger = new LedgerSource();
         using var host = new MagazineEndpointTests.Host(services =>
             services.AddHttpClient(TaskServerPlaneProxy.ModelCallLedgerClientName).ConfigurePrimaryHttpMessageHandler(() => ledger));
-        host.Services.GetRequiredService<IConfiguration>()["InstallationPersonas:ModelCallLedgerUrl"] = "https://ledger.test/";
+        host.Services.GetRequiredService<IConfiguration>()["InstallationTeamMembers:ModelCallLedgerUrl"] = "https://ledger.test/";
         var registry = host.Services.GetRequiredService<ProjectRegistry>();
         var sibling = registry.EnsureProjectForStorage(Path.Combine(host.Workspace, "projects", "gamma"),
             "Gamma", host.AlphaWorkspaceId, host.Clock);

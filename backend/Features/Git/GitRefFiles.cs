@@ -266,6 +266,9 @@ internal static class GitRefFiles
     /// </summary>
     internal static string? CommonDirectory(string repoRoot) => ResolveLayout(repoRoot)?.Common;
 
+    internal static (string GitDirectory, string Common)? RepositoryDirectories(string repoRoot)
+        => ResolveLayout(repoRoot) is { } layout ? (layout.GitDirectory, layout.Common) : null;
+
     /// <summary>
     /// True for a linked worktree, false for a primary checkout (Git's
     /// <c>--git-dir</c> differs from <c>--git-common-dir</c>), null when the

@@ -250,7 +250,7 @@ public static class RoutePermissionCatalog
         Add("POST", IamPermissions.WorkspaceRead, "/api/v1/protocol/compatibility");
         Add("POST", IamPermissions.RunnerService,
             "/api/runner/claim", "/api/runner/completion", "/api/runner/events", "/api/runner/logs",
-            "/api/runner/orchestrator-decisions/**", "/api/runner/personas/**", "/api/runner/project-chat/claim", "/api/runner/project-chat/renew",
+            "/api/runner/orchestrator-decisions/**", "/api/runner/team-members/**", "/api/runner/project-chat/claim", "/api/runner/project-chat/renew",
             "/api/runner/project-chat/complete", "/api/runner/model-calls/invocations", "/api/runner/replay/events",
             "/api/runner/post-merge/projects/{}/runs",
             "/api/clients/{}/runner-git-capability", "/api/deploy/jobs/**", "/api/deploy/gate-releases");
@@ -414,7 +414,7 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.ProjectRead, "/api/operator/claim-decisions");
         // AGT-4781: every runner role with its load gate, threshold and model
         // acceptance. Installation-wide runner facts, like /api/clients.
-        Add("R", IamPermissions.WorkspaceOperate, "/api/operator/hosts");
+        Add("R", IamPermissions.WorkspaceOperate, "/api/operator/hosts", "/api/operator/runtime-compatibility/readers");
         AddProjectChecked("POST", IamPermissions.ProjectCardsWrite, "/api/operator/log", "/api/operator/log/article");
         Under("R", IamPermissions.ProjectCardsReview, "/api/projects/{}/operator-admission/{}", "review", "state");
         Under("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/operator-admission/{}", "preview");
@@ -465,7 +465,7 @@ public static class RoutePermissionCatalog
         // working memory, quota and model probes are installation-wide.
         Add("R", IamPermissions.WorkspaceRead,
             "/api/cli/types", "/api/cli/contracts", "/api/cli/model-migrations");
-        Add("R", IamPermissions.WorkspaceOperate, "/api/model-selection/effective", "/api/model-selection/drill");
+        Add("R", IamPermissions.WorkspaceOperate, "/api/model-selection", "/api/model-selection/effective", "/api/model-selection/drill");
         Add("R", IamPermissions.WorkspaceOperate, "/api/model-selection/active");
         Add("R", IamPermissions.WorkspaceRead, "/api/model-selection/policy");
         Add("R", IamPermissions.WorkspaceOperate, "/api/model-selection/events", "/api/model-selection/active");
@@ -508,6 +508,8 @@ public static class RoutePermissionCatalog
         Add("W", IamPermissions.ProjectChatWrite,
             "/api/runner/{}/orchestrator-chat/**", "/api/runner/project:{}/orchestrator-chat",
             "/api/runner/task:{}/{}/orchestrator-chat", "/api/runner/workbench:{}/{}/orchestrator-chat",
+            "/api/runner/project:{}/orchestrator-chat/turns/**", "/api/runner/task:{}/{}/orchestrator-chat/turns/**",
+            "/api/runner/workbench:{}/{}/orchestrator-chat/turns/**",
             "/api/orchestrator/**");
 
         // --- Cards ---------------------------------------------------------
@@ -528,7 +530,9 @@ public static class RoutePermissionCatalog
             "decision/reopen", "promote-concept", "concept-dossier", "planning-closure",
             "magazine-deliverable", "magazine-deliverable/preview",
             // AGT-4782: an operator park holds a card in its lane, like a move to Backlog did.
-            "park", "unpark");
+            "park", "unpark",
+            // AGT-5029: the operator mark "run alone in this project".
+            "exclusive");
         Under("POST", IamPermissions.ProjectRunsOperate, "/api/tasks/{}",
             "review-observations", "review-observations/{}/later-evidence", "review-observations/{}/finding-outcomes");
         Under("W", IamPermissions.ProjectCardsWrite, "/api/projects/{}", "auto-tag/backfill", "auto-tag/backfill-jobs", "tag-maintenance/**");
@@ -541,7 +545,7 @@ public static class RoutePermissionCatalog
             "older-brief-delivery/decision", "open-in-vscode", "review-evidence/**", "preview-feedback",
             "merge", "merge/**", "content-review",
             // AGT-4727: the handlers also require owner or operator authority.
-            "brief-check/run-anyway", "brief-check/skip");
+            "brief-check/run-anyway", "brief-check/skip", "brief-check/disagree");
         Under("W", IamPermissions.ProjectRunsOperate, "/api/runner/{}",
             "start", "stop", "mode", "orchestrator-log/override");
         Add("W", IamPermissions.ProjectRunsOperate,

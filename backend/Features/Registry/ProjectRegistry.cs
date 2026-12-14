@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentStudio.Security;
 using AgentStudio.Tasks;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Registry;
 
@@ -366,6 +367,53 @@ public sealed partial class ProjectRegistry
             if (current.NextWorkbenchKeySeq >= floor) return;
             var next = _state.Projects.ToList();
             next[idx] = current with { NextWorkbenchKeySeq = floor };
+            ReplaceStateAndPersistLocked(_state with { Projects = next });
+        }
+    }
+
+    /// <summary>
+    /// Atomically reserves and persists the next goal key sequence for
+    /// <paramref name="projectId"/> (AGT-4768). Goal keys have their own
+    /// counter beside task and document keys, so no namespace leaves gaps in
+    /// another.
+    /// </summary>
+    public int IssueNextGoalKey(string projectId)
+    {
+        EnsureLoaded();
+        lock (_gate)
+        {
+            var idx = _state.Projects.FindIndex(p =>
+                string.Equals(p.Id, projectId, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0)
+                throw new KeyNotFoundException($"Unknown projectId: {projectId}");
+
+            var current = _state.Projects[idx];
+            var issued = current.NextGoalKeySeq;
+            var next = _state.Projects.ToList();
+            next[idx] = current with { NextGoalKeySeq = issued + 1 };
+            ReplaceStateAndPersistLocked(_state with { Projects = next });
+            return issued;
+        }
+    }
+
+    /// <summary>
+    /// Raises <see cref="ProjectRecord.NextGoalKeySeq"/> to at least the
+    /// supplied floor. The goal service derives the floor from the goal files
+    /// before it mints, so a rewound registry snapshot never reuses a key.
+    /// </summary>
+    public void EnsureGoalKeyFloor(string projectId, int floor)
+    {
+        if (floor < 1) return;
+        EnsureLoaded();
+        lock (_gate)
+        {
+            var idx = _state.Projects.FindIndex(p =>
+                string.Equals(p.Id, projectId, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0) throw new KeyNotFoundException($"Unknown projectId: {projectId}");
+            var current = _state.Projects[idx];
+            if (current.NextGoalKeySeq >= floor) return;
+            var next = _state.Projects.ToList();
+            next[idx] = current with { NextGoalKeySeq = floor };
             ReplaceStateAndPersistLocked(_state with { Projects = next });
         }
     }
@@ -865,7 +913,7 @@ public sealed partial class ProjectRegistry
     /// http/https address. A stable per-project id (<c>url-N</c>) is allocated
     /// and the new row is placed last. Returns the updated project record.
     /// </summary>
-    public ProjectRecord AddUrl(string id, string label, string url, ProjectUrlStartRule? startRule = null,
+    public ProjectRecord AddUrl(string id, string? label, string? url, ProjectUrlStartRule? startRule = null,
         StudioUser? actor = null)
     {
         var cleanLabel = (label ?? "").Trim();
@@ -893,7 +941,7 @@ public sealed partial class ProjectRegistry
     /// sort order are preserved. Throws <see cref="KeyNotFoundException"/>
     /// when the project or the url id is unknown.
     /// </summary>
-    public ProjectRecord UpdateUrl(string id, string urlId, string label, string url, ProjectUrlStartRule? startRule,
+    public ProjectRecord UpdateUrl(string id, string urlId, string? label, string? url, ProjectUrlStartRule? startRule,
         StudioUser? actor = null)
     {
         var cleanLabel = (label ?? "").Trim();

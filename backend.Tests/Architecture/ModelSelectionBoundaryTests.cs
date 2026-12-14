@@ -120,7 +120,7 @@ public sealed class ModelSelectionBoundaryTests
         Assert.Contains("AgentStudio.Cli.IModelSelectionService.Select",
             sites.Calls["AgentStudio.Cli.CliOneShotRegistry.DispatchAsync"]);
         // The remote coding claim asks the service inside the claim endpoint.
-        Assert.Contains(sites.Calls, entry => entry.Key.StartsWith("AgentStudio.Tasks.LeaseEndpoints.", StringComparison.Ordinal)
+        Assert.Contains(sites.Calls, entry => entry.Key.StartsWith($"{typeof(LeaseEndpoints).FullName}.", StringComparison.Ordinal)
             && entry.Value.Contains("AgentStudio.Cli.IModelSelectionService.Select"));
     }
 
@@ -146,8 +146,8 @@ public sealed class ModelSelectionBoundaryTests
                  {
                      ("AgentStudio.Cli.QuotaAdmissionPlanner.Plan", "Plan"),
                      ("AgentStudio.Cli.CliQuotaFallbackService.Resolve", "ResolveRoute"),
-                     ("AgentStudio.Pipeline.ModelRoutingPolicyRegistry.RouteMeetsFloor", "RouteMeetsFloor"),
-                     ("AgentStudio.Pipeline.ModelRoutingPolicyRegistry.ProviderRejectionFallback", "RejectionSibling"),
+                     ("AgentStudio.ModelRouting.ModelRoutingPolicyRegistry.RouteMeetsFloor", "RouteMeetsFloor"),
+                     ("AgentStudio.ModelRouting.ModelRoutingPolicyRegistry.ProviderRejectionFallback", "RejectionSibling"),
                      ("AgentStudio.Runner.MechanicalFreshRunRoutePolicy.Qualify", "QualifyFreshRun"),
                      ("AgentStudio.Cli.ModelSelectionService.Select", "Plan"),
                  })

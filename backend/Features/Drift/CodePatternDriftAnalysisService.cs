@@ -120,7 +120,7 @@ public sealed class CodePatternDriftAnalysisService
             Id: "jsonl-append-locked",
             Title: "JSONL append uses IJsonlAppender or a per-file semaphore",
             CanonicalDescription:
-                "Append to a JSONL file should go through AgentStudio.Persistence.IJsonlAppender " +
+                "Append to a JSONL file should go through AgentStudio.Infrastructure.Persistence.IJsonlAppender " +
                 "(or wrap FileMode.Append in a per-path SemaphoreSlim). Without locking, concurrent writers can " +
                 "interleave bytes when records exceed the OS atomic-write threshold.",
             FilePattern: @"\.cs$",

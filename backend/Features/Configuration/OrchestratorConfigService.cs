@@ -279,7 +279,7 @@ internal static class OrchestratorConfigCatalog
             "Auto-review lane gets reissue / accept-as-done / escalate decisions on a tick.",
             "bool",
             DefaultValue: false,
-            SourceFile: "backend/Features/Runner/ReviewDecisionOrchestrator.cs"),
+            SourceFile: "backend/Features/Review/ReviewDecisionOrchestrator.cs"),
         new(
             "ReviewDecisionOrchestrator:IntervalSeconds",
             "Orchestrator",
@@ -287,7 +287,7 @@ internal static class OrchestratorConfigCatalog
             "How often the review-decision orchestrator scans the auto-review lane.",
             "int",
             DefaultValue: 30,
-            SourceFile: "backend/Features/Runner/ReviewDecisionOrchestrator.cs"),
+            SourceFile: "backend/Features/Review/ReviewDecisionOrchestrator.cs"),
         new(
             "Orchestrator:PrepEnabled",
             "Orchestrator",

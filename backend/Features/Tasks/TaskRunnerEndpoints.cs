@@ -1,5 +1,6 @@
 
 
+using AgentStudio.DecisionRecords;
 using AgentStudio.TaskServer.Contracts;
 using static AgentStudio.Tasks.TaskEndpointHelpers;
 
@@ -178,7 +179,7 @@ public static class TaskRunnerEndpoints
             return Results.Ok(new { @base = runner.PreviewContinueBase(info) });
         });
 
-        group.MapPost("/{jobId}/continue", async (string jobId, string? project, string? watchPath, ContinueJobRequest req, TaskRunnerService runner, AgentStudio.Registry.ProjectRegistry projects, MonolithOrchestrationStore orchestration, TaskScannerService scanner, AgentStudio.Pipeline.BatchIsolationGuard isolation, HttpContext context, CancellationToken ct) =>
+        group.MapPost("/{jobId}/continue", async (string jobId, string? project, string? watchPath, ContinueJobRequest req, TaskRunnerService runner, AgentStudio.Registry.ProjectRegistry projects, MonolithOrchestrationStore orchestration, TaskScannerService scanner, AgentStudio.Gates.BatchIsolationGuard isolation, HttpContext context, CancellationToken ct) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             if (string.IsNullOrWhiteSpace(req?.Prompt))
@@ -186,10 +187,16 @@ public static class TaskRunnerEndpoints
 
             var mode = ContinueModes.Normalize(req.Mode);
             var prior = scanner.FindJob(jobId, watchPath);
+            string? decisionId = null;
+            if (req.TriggeredBy is { } triggeredBy)
+            {
+                decisionId = StudioDecisionEndpoints.ResolveTrigger(context, triggeredBy);
+                if (decisionId is null) return Results.NotFound(new { error = "decision-not-found" });
+            }
             // AGT-3483: no continue, steer or extend round for a member of a
             // batch under isolation; eject stays allowed.
             if (prior is not null && isolation.Find(prior) is { } isolating)
-                return Results.Json(AgentStudio.Pipeline.BatchIsolationGuardPolicy.Body(isolating),
+                return Results.Json(AgentStudio.Gates.BatchIsolationGuardPolicy.Body(isolating),
                     statusCode: StatusCodes.Status409Conflict);
             IReadOnlyList<string> openDecisions = prior is null
                 ? [] : orchestration.OpenLaneDecisionIds(prior.ProjectName, prior.Id);
@@ -206,7 +213,7 @@ public static class TaskRunnerEndpoints
                 {
                     resp = await runner.ContinueJobAsync(jobId, req.Prompt, watchPath, req.Model, req.CliType,
                         req.ThinkingLevel, mode, req.ModeOverride, author: TimelineActors.Human(caller), ct: ct,
-                        reason: req.Reason, triggeredBy: caller, baseRef: req.BaseRef);
+                        reason: req.Reason, triggeredBy: caller, baseRef: req.BaseRef, decisionId: decisionId);
                 }
                 finally
                 {
@@ -232,13 +239,13 @@ public static class TaskRunnerEndpoints
         group.MapPost("/{jobId}/preview-feedback", async (
             string jobId, string? project, string? watchPath, HttpContext context,
             TaskScannerService scanner, TaskMutationService mutations, TaskRunnerService runner,
-            AgentStudio.Registry.ProjectRegistry projects, AgentStudio.Pipeline.BatchIsolationGuard isolation,
+            AgentStudio.Registry.ProjectRegistry projects, AgentStudio.Gates.BatchIsolationGuard isolation,
             CancellationToken ct) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             if (scanner.FindJob(jobId, watchPath) is not { } card) return Results.NotFound();
             if (isolation.Find(card) is { } isolating)
-                return Results.Json(AgentStudio.Pipeline.BatchIsolationGuardPolicy.Body(isolating),
+                return Results.Json(AgentStudio.Gates.BatchIsolationGuardPolicy.Body(isolating),
                     statusCode: StatusCodes.Status409Conflict);
             if (!context.Request.HasFormContentType)
                 return Results.BadRequest(new { error = "A screenshot crop and comment are required." });

@@ -91,7 +91,7 @@ public sealed class IntakeRunner
     private readonly ILogger<IntakeRunner> _logger;
     private readonly TimeProvider _time;
     private readonly ProjectStyleGuideService? _styleGuides;
-    private readonly AgentStudio.Pipeline.ModelRoutingPolicyRegistry? _routingPolicy;
+    private readonly AgentStudio.ModelRouting.ModelRoutingPolicyRegistry? _routingPolicy;
 
     public IntakeRunner(
         TaskScannerService scanner,
@@ -101,7 +101,7 @@ public sealed class IntakeRunner
         AgentMessageBusBridge? bus = null,
         TimeProvider? time = null,
         ProjectStyleGuideService? styleGuides = null,
-        AgentStudio.Pipeline.ModelRoutingPolicyRegistry? routingPolicy = null)
+        AgentStudio.ModelRouting.ModelRoutingPolicyRegistry? routingPolicy = null)
     {
         _routingPolicy = routingPolicy;
         _scanner = scanner;

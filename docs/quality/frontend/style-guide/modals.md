@@ -1,8 +1,8 @@
 # Modals
 
-Canonical: [`<app-dialog>`](../../../../frontend/src/app/components/dialog/dialog.component.ts). Centred panel, backdrop click cancels, `alertdialog` ARIA, Esc cooperation with `ModalStackService`. **Use this for every blocking decision** — confirms, errors, forms, create flows, settings.
+Canonical: [`<app-dialog>`](../../../../frontend/projects/studio-ui/src/components/dialog/dialog.component.ts). Centred panel, backdrop click cancels, `alertdialog` ARIA, Esc cooperation with `ModalStackService`. **Use this for every blocking decision** — confirms, errors, forms, create flows, settings.
 
-For the **non-blocking right-edge panel** (orchestrator chat, CLI usage, kanban filter), use [`<app-sidesheet>`](../../../../frontend/src/app/components/sidesheet/sidesheet.component.ts). The two shapes are deliberately separate components; they look similar but their interaction semantics differ.
+For the **non-blocking right-edge panel** (orchestrator chat, CLI usage, kanban filter), use [`<app-sidesheet>`](../../../../frontend/projects/studio-ui/src/components/sidesheet/sidesheet.component.ts). The two shapes are deliberately separate components; they look similar but their interaction semantics differ.
 
 ## Basic usage
 

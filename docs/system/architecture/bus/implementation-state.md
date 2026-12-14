@@ -36,7 +36,6 @@
 | ~~No token aggregation endpoint~~ | ✅ DONE | `GET /api/bus/{project}/token-aggregate?since=&until=` backed by `BusAggregationCache` (O(1) on cache hit) |
 | ~~No context-window tracking~~ | ✅ DONE | Optional `tokens.contextWindow` field; populated by `ClaudeUsageParser` + `CliModelRegistry` |
 | ~~No latency tracking~~ | ✅ DONE | Optional `latency` field on envelope; `OrchestratorRunner` captures `requestedAt`/`completedAt` |
-| ~~No unified TS model~~ | ✅ DONE | `TimelineEntry` + adapters in `frontend/src/app/models/timeline-entry.model.ts` |
 | **No real-time bus subscription (frontend)** | Frontend still polls; `busMessageAdded` is broadcast but no Angular consumer | Frontend doesn't import `@microsoft/signalr` today; add when the panel adopts streaming |
 | **No workspace-wide message index** | Can't search "all messages with 'timeout' across all projects" | Per-project chat FTS only |
 | **Participant graph not computed** | Schema supports `replyToId`/`correlationId` graph; no service builds it | Planned for Project Screen observability panel |

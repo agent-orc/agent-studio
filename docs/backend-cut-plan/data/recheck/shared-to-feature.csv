@@ -7,8 +7,8 @@ backend/Shared/Models/WorkspaceSettings.cs,30,Dispatch,AgentStudio.Dispatch.Disp
 backend/Shared/Models/PipelineModels.cs,338,Git,AgentStudio.Git.IntegrationConflictReport,IntegrationConflictReport,signature,present
 backend/Shared/Models/TaskProvenance.cs,456,Git,AgentStudio.Git.IntegrationConflictReport,IntegrationConflictReport,signature,present
 backend/Shared/Models/ClientIdentity.cs,118,Operator,AgentStudio.Operator.CapacityTrialRecord,CapacityTrialRecord,signature,present
-backend/Shared/Models/TaskReferences.cs,58,Personas,AgentStudio.Personas.PersonaDescriptorValidator,PersonaDescriptorValidator,body,present
-backend/Shared/Models/TaskReferences.cs,58,Personas,AgentStudio.Personas.PersonaDescriptorValidator.Slug(),Slug,member,present
+backend/Shared/Models/TaskReferences.cs,58,Team members,AgentStudio.TeamMembers.TeamMemberDescriptorValidator,TeamMemberDescriptorValidator,body,present
+backend/Shared/Models/TaskReferences.cs,58,Team members,AgentStudio.TeamMembers.TeamMemberDescriptorValidator.Slug(),Slug,member,present
 backend/Shared/Models/PipelineModels.cs,225,Pipeline,AgentStudio.Pipeline.GateVerdictSource,GateVerdictSource,signature,present
 backend/Shared/Models/ProjectSettings.cs,41,Pipeline,AgentStudio.Pipeline.BatchGateFormationOptions,BatchGateFormationOptions,signature,present
 backend/Shared/Models/ProjectSettings.cs,41,Pipeline,AgentStudio.Pipeline.BatchGateFormationOptions..ctor,BatchGateFormationOptions,new,present

@@ -33,7 +33,9 @@
         <ul class="pickup-hold__list">
           @for (resolution of resolutions(); track resolutionIdentity($index, resolution)) {
             <li class="pickup-hold__item" [attr.data-resolution-kind]="resolution.kind">
-              <app-pickup-hold-resolution [resolution]="resolution" [task]="task()" />
+              @defer (on immediate) {
+                <app-pickup-hold-resolution [resolution]="resolution" [task]="task()" />
+              }
             </li>
           }
         </ul>

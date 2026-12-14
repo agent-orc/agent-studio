@@ -147,6 +147,25 @@ public sealed record CapabilityAdvertisementRequest(
 }
 
 public sealed record ProviderCanaryPermitDto(bool Allowed, DateTime? NextRetryAt, string Reason);
+
+/// <summary>
+/// AGT-5031 (AGT-4893 D7): the Task Server's answer before one real provider
+/// request of a runner's live probe. A DEV installation admits it under its
+/// spend and concurrency cap; a PROD installation admits every request.
+/// </summary>
+public sealed record LiveProbeAdmissionDto(bool Allowed, DateTime? NextRetryAt, string Reason, string? MeterLabel = null);
+
+public static class LiveProbeAdmissionProtocol
+{
+    /// <summary>Server capability that announces <c>POST /api/v1/runners/{runnerId}/live-probe/{provider}</c>.</summary>
+    public const string Capability = "live-probe-admission-v1";
+    public const string Uncapped = "uncapped";
+    public const string Admitted = "dev-cap-admitted";
+    public const string SpendCap = "dev-spend-cap";
+    public const string ConcurrencyCap = "dev-concurrency-cap";
+    /// <summary>The runner's answer when its server does not announce <see cref="Capability"/>.</summary>
+    public const string ServerWithoutAdmission = "server-without-live-probe-admission";
+}
 public sealed record ProviderHealthItemDto(string CohortKey, string CredentialGeneration,
     string Kind, string? RunbookId, DateTime OpenedAt, DateTime? ClosedAt);
 
@@ -193,7 +212,14 @@ public sealed record HostTelemetrySnapshotDto(
     // AGT-4234: MemAvailable and the "some avg10" share (percent) of
     // /proc/pressure/cpu, memory and io. Older hosts and hosts without PSI omit them.
     long? MemoryAvailableBytes = null, double? CpuPressureAvg10 = null,
-    double? MemoryPressureAvg10 = null, double? IoPressureAvg10 = null);
+    double? MemoryPressureAvg10 = null, double? IoPressureAvg10 = null,
+    RunnerClaimHoldDto? ClaimHold = null);
+
+/// <summary>A host-local coding refusal, refreshed on the runner heartbeat.</summary>
+public sealed record RunnerClaimHoldDto(string Code, string Reason, DateTime Since, DateTime ObservedAt)
+{
+    public bool IsFresh(DateTime now) => ObservedAt <= now && now - ObservedAt <= TimeSpan.FromMinutes(2);
+}
 
 /// <summary>
 /// The one-shot claim route as this runner observed it while it answered

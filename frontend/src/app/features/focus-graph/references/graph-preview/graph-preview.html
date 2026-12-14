@@ -1,0 +1,25 @@
+@if (metadata(); as info) {
+  <div class="preview-heading">
+    <strong>{{ info.node.title }}</strong>
+    <span>{{ info.kind }} @if (info.state) { · {{ info.state }} }</span>
+  </div>
+  <dl>
+    @if (info.owner) { <dt>Owner</dt><dd>{{ info.owner }}</dd> }
+    @if (info.serves.length) {
+      <dt>Serves</dt>
+      <dd>@for (item of info.serves; track item.id) { <div>{{ item.title }}</div> }</dd>
+    }
+    @if (info.node.plannedCards !== null && info.node.plannedCards !== undefined) { <dt>Planned cards</dt><dd>{{ info.node.plannedCards }}</dd> }
+    @if (info.node.totalCards !== null && info.node.totalCards !== undefined) {
+      <dt>Cards done</dt><dd>{{ info.node.completedCards ?? 0 }} of {{ info.node.totalCards }}</dd>
+    }
+    @if (info.node.openDecisions !== null && info.node.openDecisions !== undefined) {
+      <dt>Decisions</dt><dd>{{ info.node.openDecisions }} open · {{ info.node.assumedDecisions ?? 0 }} assumed</dd>
+    }
+    @if (info.node.activity) { <dt>Last update</dt><dd>{{ info.node.activity | date:'mediumDate':'UTC' }}</dd> }
+  </dl>
+} @else {
+  <strong>{{ reference().title || 'Reference' }}</strong>
+  <span>{{ graph() === undefined ? 'Loading details…' : 'Details unavailable' }}</span>
+}
+@if (reference().detail; as detail) { <div class="preview-detail">{{ detail }}</div> }

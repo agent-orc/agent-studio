@@ -54,7 +54,7 @@ public sealed class TaskListGitProjectionCacheTests
                 job => job.TaskKey == bad.TaskKey
                     ? throw new IOException("card evidence unavailable")
                     : new TaskTestRunEvidence(), StringComparer.Ordinal),
-            _ => new Dictionary<string, AgentStudio.Review.ReviewProjectionView>());
+            _ => new Dictionary<string, AgentStudio.Shared.ReviewProjectionView>());
 
         Assert.Equal(2, projection.Merge.Count);
         Assert.Contains(good.TaskKey, projection.TestRuns.Keys);
@@ -84,7 +84,7 @@ public sealed class TaskListGitProjectionCacheTests
             _ => { Record(); return new Dictionary<string, TaskIntegrationStatus>(); },
             _ => { Record(); return new Dictionary<string, TaskPublishSignal>(); },
             _ => { Record(); return new Dictionary<string, TaskTestRunEvidence>(); },
-            _ => { Record(); return new Dictionary<string, AgentStudio.Review.ReviewProjectionView>(); });
+            _ => { Record(); return new Dictionary<string, AgentStudio.Shared.ReviewProjectionView>(); });
         Assert.Equal(5, threads.Count);
         Assert.Single(threads.Distinct());
     }
@@ -106,7 +106,7 @@ public sealed class TaskListGitProjectionCacheTests
                 Interlocked.Increment(ref calls);
                 throw new IOException("repository unavailable");
             },
-            _ => new Dictionary<string, AgentStudio.Review.ReviewProjectionView>());
+            _ => new Dictionary<string, AgentStudio.Shared.ReviewProjectionView>());
         // One batch call plus at most three per-card probes, not one per card.
         Assert.True(Volatile.Read(ref calls) <= 4, $"lookup was called {calls} times");
         var failure = Assert.IsType<GitRepositoryLookupFailure>(projection.RepositoryFailure);
@@ -179,7 +179,7 @@ public sealed class TaskListGitProjectionCacheTests
             new Dictionary<string, TaskIntegrationStatus>(StringComparer.Ordinal),
             new Dictionary<string, TaskPublishSignal>(StringComparer.Ordinal),
             new Dictionary<string, TaskTestRunEvidence>(StringComparer.Ordinal),
-            new Dictionary<string, AgentStudio.Review.ReviewProjectionView>(StringComparer.Ordinal));
+            new Dictionary<string, AgentStudio.Shared.ReviewProjectionView>(StringComparer.Ordinal));
         var stateAt = DateTimeOffset.Parse("2026-09-06T12:00:00Z");
 
         cache.SetSnapshot("watch-a", projection, stateAt);
@@ -563,7 +563,7 @@ public sealed class TaskListGitProjectionCacheTests
             TaskCreationOptions.RunContinuationsAsynchronously);
         var testRuns = new TaskCompletionSource<Dictionary<string, TaskTestRunEvidence>>(
             TaskCreationOptions.RunContinuationsAsynchronously);
-        var reviewProjection = new TaskCompletionSource<Dictionary<string, AgentStudio.Review.ReviewProjectionView>>(
+        var reviewProjection = new TaskCompletionSource<Dictionary<string, AgentStudio.Shared.ReviewProjectionView>>(
             TaskCreationOptions.RunContinuationsAsynchronously);
 
         Task<T> Start<T>(TaskCompletionSource<T> completion)
@@ -586,7 +586,7 @@ public sealed class TaskListGitProjectionCacheTests
         integration.SetResult(new Dictionary<string, TaskIntegrationStatus>(StringComparer.Ordinal));
         publish.SetResult(new Dictionary<string, TaskPublishSignal>(StringComparer.Ordinal));
         testRuns.SetResult(new Dictionary<string, TaskTestRunEvidence>(StringComparer.Ordinal));
-        reviewProjection.SetResult(new Dictionary<string, AgentStudio.Review.ReviewProjectionView>(StringComparer.Ordinal));
+        reviewProjection.SetResult(new Dictionary<string, AgentStudio.Shared.ReviewProjectionView>(StringComparer.Ordinal));
         var projection = await projectionTask;
 
         Assert.Empty(projection.Merge);
@@ -627,7 +627,7 @@ public sealed class TaskListGitProjectionCacheTests
             new Dictionary<string, TaskIntegrationStatus>(StringComparer.Ordinal),
             new Dictionary<string, TaskPublishSignal>(StringComparer.Ordinal),
             new Dictionary<string, TaskTestRunEvidence>(StringComparer.Ordinal),
-            new Dictionary<string, AgentStudio.Review.ReviewProjectionView>(StringComparer.Ordinal));
+            new Dictionary<string, AgentStudio.Shared.ReviewProjectionView>(StringComparer.Ordinal));
 
     private static TaskInfo Job(string id, string watchPath)
         => new()

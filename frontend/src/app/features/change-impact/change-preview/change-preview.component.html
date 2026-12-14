@@ -1,0 +1,21 @@
+<section class="change-preview" [attr.aria-labelledby]="headingId" data-testid="change-preview">
+  <h3 [id]="headingId">Consequences of this change</h3>
+  @if (preview(); as loaded) {
+    <app-change-consequences [preview]="loaded" />
+    <div class="change-preview__actions">
+      <button type="button" class="btn btn--primary" data-testid="change-preview-confirm"
+        [appPendingButton]="busy()" [disabled]="loaded.blocked || busy()" (click)="confirm(loaded)">{{ confirmLabel() }}</button>
+      <button type="button" class="btn btn--ghost" data-testid="change-preview-cancel" [disabled]="busy()"
+        (click)="cancelled.emit()">Cancel</button>
+      @if (loaded.blocked) { <p class="change-preview__note">Resolve the fixed limits above before saving.</p> }
+    </div>
+  } @else if (failed()) {
+    <p role="alert">The consequences could not be loaded. A change is saved only after its consequences are shown.</p>
+    <div class="change-preview__actions">
+      <button type="button" class="btn" (click)="retry()">Try again</button>
+      <button type="button" class="btn btn--ghost" (click)="cancelled.emit()">Cancel</button>
+    </div>
+  } @else {
+    <app-loading-surface kind="list" label="Loading the consequences" />
+  }
+</section>

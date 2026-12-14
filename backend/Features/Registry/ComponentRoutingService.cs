@@ -159,11 +159,6 @@ public sealed class ComponentRoutingService
     }
 }
 
-public sealed record ComponentRoutingRequest(
-    string? ObservedSurface = null,
-    string? Component = null,
-    string? NavigationProjectId = null);
-
 public sealed record RoutingProjectRef(string Id, string ShortCode, string DisplayName);
 
 public sealed record ComponentRoutingResolution(

@@ -1,0 +1,33 @@
+<div popover="manual" class="mention-picker" data-testid="graph-mention-picker">
+  <header class="mention-picker-heading">Link an object</header>
+  @if (loading()) {
+    <p role="status">Searching…</p>
+  } @else if (failed()) {
+    <p role="status">References are unavailable.</p>
+  } @else if (!groups().length) {
+    <p role="status">No matching references.</p>
+  }
+  <div role="listbox" [id]="id()" aria-label="References">
+    @for (group of groups(); track group.kind) {
+      <div role="group" [attr.aria-label]="group.kind">
+        <div class="mention-group-title" aria-hidden="true">{{ group.kind }}</div>
+        @for (node of group.nodes; track node.id) {
+          <button type="button" class="mention-option" role="option" tabindex="-1"
+                  [id]="optionId(node)" [attr.aria-selected]="options()[selected()]?.id === node.id"
+                  (pointerdown)="$event.preventDefault()" (click)="picked.emit(node)">
+            <span>{{ node.title }}</span>
+            @if (node.plannedKey || node.key) { <span class="mention-key">{{ node.plannedKey || node.key }}</span> }
+          </button>
+        }
+      </div>
+    }
+  </div>
+</div>
+@if (mentions().length) {
+  <div class="draft-mentions" aria-label="Linked references">
+    @for (mention of mentions(); track mention.markdown) {
+      <app-graph-mention-chip [reference]="{ project: mention.project, focus: mention.node.id, title: mention.title }"
+                              [node]="mention.node" />
+    }
+  </div>
+}

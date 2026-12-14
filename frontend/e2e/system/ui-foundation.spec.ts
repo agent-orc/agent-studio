@@ -43,8 +43,6 @@ for (const surface of ['board', 'card-detail', 'operations', 'access']) {
       for (const theme of ['light', 'dark'] as const) {
         await setTheme(page, theme);
         await page.mouse.move(0, 0);
-        // Match the strip's scroll position after responsive viewport changes.
-        await page.locator('.studio-tabbar__list').evaluateAll(nodes => nodes.forEach(node => { node.scrollLeft = 0; }));
         // Let theme styles and responsive Angular views finish their paint.
         await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
         await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);

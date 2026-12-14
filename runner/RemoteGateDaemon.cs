@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AgentRunner.Execution;
+using AgentRunner.WorkContainers;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
@@ -278,6 +280,15 @@ public sealed class RemoteGateDaemon
         File.Delete(path);
     }
 
+    /// <summary>AGT-5038: the verification attempt names its executor and capability before its commands run.</summary>
+    private async Task RecordExecutionChoiceAsync(GateLease lease, CancellationToken ct)
+        => await new AttemptExecutionChoiceRecorder(_options.StateDir, _log).RecordBeforeLaunchAsync(
+            AttemptExecutionRoles.Verification, new AttemptExecutionKey(lease.AttemptId, lease.LeaseId, lease.Fence),
+            chosenAt => AttemptExecutionChoices.ForDaemonWorker(AttemptContainmentCapability.Decide(_options), chosenAt),
+            (choice, token) => _client.RecordGateExecutionChoiceAsync(lease.AttemptId,
+                new AttemptExecutionChoiceRequest(lease.ExecutorId, lease.InstanceId, lease.LeaseId, lease.Fence, choice),
+                token), ct);
+
     internal static string PhysicalWorkerDirectory(string stateDir, GateLease lease)
         => Path.Combine(stateDir, "gate-workers", WorkerCgroup.Sanitize(lease.AttemptId) + "-" + lease.Fence);
 
@@ -340,6 +351,7 @@ public sealed class RemoteGateDaemon
             if (beforeMaterialize is not null) await beforeMaterialize(leaseLoss.Token);
             if (lease.PhysicalGrant is { } grant)
                 cgroup = WorkerCgroup.PreparePhysical(_options, PhysicalWorkerDirectory(_options.StateDir, lease), grant, _log);
+            await RecordExecutionChoiceAsync(lease, leaseLoss.Token);
             await _client.AdvanceGateAsync(attempt.AttemptId,
                 new GatePhaseRequest(authority, GateStates.Materializing), leaseLoss.Token);
             // The frozen commands must still hash to the subject digest before

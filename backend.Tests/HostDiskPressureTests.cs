@@ -91,7 +91,7 @@ public sealed class HostDiskPressureTests
                 Filesystems: [new("runner work", "/work", free, 1000)]);
             var attention = new OperatorHostDiskFactSource(null!, store);
             store.Append("host", Sample(now.AddSeconds(-2), 200));
-            var fact = Assert.Single(attention.Project("host", store.Query("host", "1h"), now));
+            var fact = Assert.Single(attention.Project("host", store.Latest("host"), now));
             Assert.Equal(OperatorDecisionTypes.HostDiskPressure, fact.Type);
             Assert.Contains("/work", fact.Reason);
             Assert.Contains(store.Query("host", "1h").Findings,
@@ -102,9 +102,9 @@ public sealed class HostDiskPressureTests
             Assert.Contains(store.Query("host", "1h").Findings,
                 finding => finding.Kind == "disk-pressure" && finding.Label == "Disk critical");
             Assert.Contains("New work is paused", Assert.Single(
-                attention.Project("host", store.Query("host", "1h"), now)).Reason);
+                attention.Project("host", store.Latest("host"), now)).Reason);
             store.Append("host", Sample(now, 400));
-            Assert.Empty(attention.Project("host", store.Query("host", "1h"), now));
+            Assert.Empty(attention.Project("host", store.Latest("host"), now));
             Assert.Equal(HostDiskPressureLevel.Healthy,
                 store.DiskPressure("host", [new("runner work", "/work", 400, 1000)]).Level);
         }

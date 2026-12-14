@@ -23,7 +23,7 @@ public static class TaskDetailResources
             HttpContext context, ProjectRegistry projects, TaskIndexCache index,
             ITaskCoreRuntime runtime, TaskScannerService scanner, TaskListGitProjectionCache snapshots,
             ProjectSettingsService projectSettings, AgentStudio.Dispatch.DispatchStore forecasts,
-            AgentStudio.Runner.AttemptAuthorityService attemptAuthority, CliRouter router, TaskRunnerService runners,
+            AgentStudio.Review.AttemptAuthorityService attemptAuthority, CliRouter router, TaskRunnerService runners,
             ITokenPricing pricing, TaskLiveStatusProjection liveStatus) =>
         {
             var lookup = Resolve(jobId, project, generation, context, projects, index);
@@ -54,6 +54,7 @@ public static class TaskDetailResources
                 WaitingReason = presentation.WaitingReason,
                 TransitiveWaiters = presentation.TransitiveWaiters,
                 BriefCheck = task.BriefCheck,
+                Exclusive = task.Exclusive,
             };
             return Reply(context, core, lookup.ProjectId!, runtime, "overview", "ready", data,
                 null, Modified(Path.Combine(core.FolderPath, "task.json")));
@@ -343,9 +344,11 @@ public sealed record TaskOverviewResource(DecisionContent? Decision,
     AcceptanceAttemptGap? AcceptanceAttemptGap,
     TaskExecutionLocation? ExecutionLocation, PendingIntent? PendingIntent)
 {
-    public AgentStudio.Dispatch.TouchForecastV1? TouchForecast { get; init; }
+    public AgentStudio.Shared.TouchForecastV1? TouchForecast { get; init; }
     public string? WaitingReason { get; init; }
     public TransitiveWaitersStatus? TransitiveWaiters { get; init; }
     /// <summary>AGT-4727: the card's brief check, with its findings.</summary>
     public BriefCheckRecord? BriefCheck { get; init; }
+    /// <summary>AGT-5029: the operator mark "run alone in this project", or null.</summary>
+    public ExclusiveMark? Exclusive { get; init; }
 }

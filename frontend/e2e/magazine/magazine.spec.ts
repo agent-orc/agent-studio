@@ -2,6 +2,8 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { setTheme } from '../helpers/theme';
+import { captureDecisionSurface, releaseDecision, stubDecisionDetail } from '../fixtures/decision-record';
+import { openAreaView } from '../helpers/studio-nav';
 
 const resultDir = process.env.JOB_RESULTS_DIR || 'test-results/magazine';
 test.setTimeout(120_000);
@@ -16,8 +18,8 @@ const workspace = {
   id: 'ws-demo', displayName: 'Demo workspace', sortOrder: 0, isDefault: true,
   color: null, createdAt: '2026-11-10T00:00:00Z', projects: [project],
 };
-const author = { principal: 'agent:orchestrator', persona: 'Aster', personaId: 'aster', roleId: 'editor' };
-const oldAuthor = { principal: 'agent:orchestrator', persona: 'Orchestrator', personaId: null, roleId: null };
+const author = { principal: 'agent:orchestrator', teamMember: 'Aster', teamMemberId: 'aster', roleId: 'editor' };
+const oldAuthor = { principal: 'agent:orchestrator', teamMember: 'Orchestrator', teamMemberId: null, roleId: null };
 const updatedAt = new Date(Date.now() - 3 * 60_000).toISOString();
 const workspaceMagazine = '#/magazine/workspace%3Aws-demo';
 const projectMagazine = '#/magazine/project%3APROJ-002';
@@ -102,19 +104,19 @@ async function setup(page: Page, edition = { revision: 1 }, path = '/',
     codeNotComplete: [], review: [], autoReview: [], humanReview: [], escalated: [], completed: [], archive: [],
     gitStateAt: null, stale: false,
   } }));
-  await page.route('**/api/workspaces/ws-demo/personas/issues', route => {
+  await page.route('**/api/workspaces/ws-demo/team-members/issues', route => {
     const issue = {
       id: 'weekly-2026-11-23', kind: 'weekly', workspaceId: workspace.id, masthead: 'Studio weekly',
       periodStart: '2026-11-23', periodEnd: '2026-11-29', coverageLine: 'Weekly coverage', strapTotal: 0,
       sideStories: [], decisionsNeeded: [], operationsWatch: [], sections: [], trends: [], corrections: [],
       colophon: [], monthlyReview: [], articles: [{
         scope: `workspace:${workspace.id}`, slug: securitySlug, revision: 1, title: 'Security report',
-        persona: 'Aster', role: 'Editor', summary: 'Access review findings.',
+        teamMember: 'Aster', role: 'Editor', summary: 'Access review findings.',
       }],
     };
     return route.fulfill({ json: [{ ...issue, id: 'weekly-2026-11-30', articles: [] }, issue] });
   });
-  await page.route('**/api/workspaces/ws-demo/personas/decks', route => route.fulfill({ json: [] }));
+  await page.route('**/api/workspaces/ws-demo/team-members/decks', route => route.fulfill({ json: [] }));
   await page.route('**/api/magazine**', route => {
     const { revision } = edition;
     const url = new URL(route.request().url());
@@ -152,6 +154,7 @@ async function setup(page: Page, edition = { revision: 1 }, path = '/',
     if (shown > currentRevision) return route.fulfill({ status: 404, json: { message: 'Unpublished title and body' } });
     return route.fulfill({ json: { ...articleSummary(scope, slug, shown), currentRevision, author: shown === 1 ? oldAuthor : author,
       ...(slug === securitySlug ? { sources: [{ kind: 'card', ref: shown === 1 ? 'AGT-2715' : 'AGT-3715' }] } : {}),
+      ...(slug === 'release-decision' ? { sources: [{ kind: 'decision', ref: releaseDecision.id }] } : {}),
       ...(slug === legacySlug ? {} : { items: editorialItems(slug, shown) }),
       body: slug === securitySlug
         ? '## Review scope\n\nThe review covered worker access and release approvals for the November reporting window.'
@@ -164,12 +167,8 @@ async function setup(page: Page, edition = { revision: 1 }, path = '/',
 }
 
 async function openInstallation(page: Page): Promise<void> {
-  const magazine = page.getByTestId('studio-titlebar-magazine');
-  if (await magazine.isVisible()) await magazine.press('Enter');
-  else {
-    await page.getByTestId('cockpit-header-more').click();
-    await page.getByRole('menuitem', { name: 'Magazine', exact: true }).click();
-  }
+  // The installation magazine is a view tab of the sidebar Overview area.
+  await openAreaView(page, 'overview', 'magazine');
   await expect(page.getByRole('heading', { name: 'Installation magazine' })).toBeVisible();
 }
 
@@ -331,7 +330,8 @@ test('a copied workspace revision opens in a fresh session after the head advanc
     const absolute = new URL(copied);
     await reader.goto(new URL('/#/feed', absolute).href);
     await reader.reload();
-    await reader.getByTestId(`studio-tab-magazine:workspace:${workspace.id}`).getByRole('tab').click();
+    // Browser Back returns to the workspace magazine article.
+    await reader.goBack();
     await expect(article).toContainText('Revision 2 of 2');
   } finally {
     await fresh.close();
@@ -496,7 +496,8 @@ for (const width of [1280, 390]) {
       await finding.evaluate(element => element.scrollIntoView({ block: 'center' }));
       await page.screenshot({ path: join(resultDir, `magazine-evidence-${width}-${theme}.png`) });
       await page.keyboard.press('Enter');
-      await expect(page.getByTestId(`studio-tab-task:${visibleCard.taskKey}`).getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.getByTestId('studio-view-title')).toContainText(visibleCard.key);
+      await expect(page.getByTestId('studio-nav-taskboard')).toHaveAttribute('aria-current', 'page');
 
       await page.evaluate(hash => { window.location.hash = hash; }, `${workspaceMagazine}/${securitySlug}/1`);
       await expect(article).toContainText('Revision 1 of 2');
@@ -578,4 +579,27 @@ test('model usage issue keeps its cutoffs and evidence links visible across revi
       await page.screenshot({ path: join(resultDir, `model-usage-issue-${width}-${theme}.png`) });
     }
   }
+});
+
+test('a Magazine decision source renders and opens its decision record', async ({ page }, testInfo) => {
+  await stubDecisionDetail(page);
+  await setup(page, { revision: 1 }, '/#/magazine/installation/release-decision');
+  const sources = page.getByRole('region', { name: 'Article sources' });
+  const summary = sources.getByTestId('decision-summary');
+  const link = summary.getByRole('link', { name: releaseDecision.id });
+  await expect(summary).toContainText(releaseDecision.question);
+  await expect(link).toHaveAttribute('href', '#/decisions/' + releaseDecision.id);
+
+  for (const [width, height] of [[1280, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await expect(link).toBeVisible();
+      await captureDecisionSurface(sources, testInfo, `magazine-${width}-${theme}.png`);
+    }
+  }
+
+  await link.click();
+  await expect(page).toHaveURL(url => url.hash === '#/decisions/' + releaseDecision.id);
+  await expect(page.getByRole('heading', { name: releaseDecision.question })).toBeVisible();
 });

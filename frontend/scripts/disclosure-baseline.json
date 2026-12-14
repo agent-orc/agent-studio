@@ -9,6 +9,10 @@
     "(covered by the rule, not yet migrated). A template in neither list fails the check."
   ],
   "enforced": [
+    "src/app/features/task-detail/components/concept-preview-workbench/concept-preview-workbench.component.html",
+    "src/app/features/team-member-team/departments-view/departments-view.html",
+    "src/app/features/decision-records/decision-versions/decision-versions.component.html",
+    "src/app/features/team-member-team/agent-role-catalogue/agent-role-catalogue.html",
     "src/app/features/project-cycle-time/components/cycle-time-task-run-time/cycle-time-task-run-time.component.html",
     "src/app/features/project-cycle-time/components/run-time-cards/run-time-cards.component.html",
     "src/app/features/operator-attention/decision-desk/decision-desk.html",
@@ -116,10 +120,6 @@
       "reason": "Panel-header context actions trigger; opens the pin, debug, settings, and refresh popover as an overlay."
     },
     "src/app/features/project-cycle-time/components/project-cycle-time-panel/project-cycle-time-panel.component.html": {
-      "kind": "staged-adoption",
-      "reason": "In-place disclosure that ADM-17 covers. AGT-2813 converted the reported surfaces only; adoption stays incremental per the chapter 05 contract. Adopt <app-disclosure-marker> and move this file to \"enforced\" the next time the surface is touched."
-    },
-    "src/app/features/project-detail/components/project-git-cleanup/project-git-cleanup.component.html": {
       "kind": "staged-adoption",
       "reason": "In-place disclosure that ADM-17 covers. AGT-2813 converted the reported surfaces only; adoption stays incremental per the chapter 05 contract. Adopt <app-disclosure-marker> and move this file to \"enforced\" the next time the surface is touched."
     },

@@ -1,11 +1,16 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import type { ApiLatencySnapshot } from '../../../../models/api-latency.model';
 import type { ApiMemoryBoundedCache, ApiMemorySnapshot } from '../../../../models/api-memory.model';
 import type { ApiStallSnapshot } from '../../../../models/api-stall.model';
+import { ApiLatencyService } from '../../../../services/api-latency.service';
 import { ApiMemoryService } from '../../../../services/api-memory.service';
 import { ApiStallService } from '../../../../services/api-stall.service';
 
 const POLL_MS = 60_000;
 const SHOWN_STALLS = 5;
+const SHOWN_ROUTES = 5;
+const LATENCY_MS = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 1 });
 const SHOWN_CACHES = 8;
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
@@ -31,14 +36,20 @@ const CACHE_LABELS: Record<string, string> = {
 @Component({
   selector: 'app-api-stall-panel',
   standalone: true,
+  imports: [StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './api-stall-panel.component.html',
   styleUrl: './api-stall-panel.component.scss',
 })
 export class ApiStallPanelComponent {
   private readonly stalls = inject(ApiStallService);
+  private readonly latencyReads = inject(ApiLatencyService);
   private readonly memoryReads = inject(ApiMemoryService);
   readonly snapshot = signal<ApiStallSnapshot | null>(null);
+  readonly latency = signal<ApiLatencySnapshot | null>(null);
+  readonly slowestRoutes = computed(() => [...(this.latency()?.lastHour ?? [])]
+    .sort((a, b) => b.p95Ms - a.p95Ms)
+    .slice(0, SHOWN_ROUTES));
   readonly memory = signal<ApiMemorySnapshot | null>(null);
   readonly memoryLabel = computed(() => {
     switch (this.memory()?.status) {
@@ -81,11 +92,19 @@ export class ApiStallPanelComponent {
       next: value => this.snapshot.set(value),
       error: () => this.snapshot.set(null),
     });
+    this.latencyReads.getSnapshot().subscribe({
+      next: value => this.latency.set(Array.isArray(value?.lastHour) && Array.isArray(value?.warnings) ? value : null),
+      error: () => this.latency.set(null),
+    });
     this.memoryReads.getSnapshot().subscribe({
       // A host without the route may answer with another shape; show nothing then.
       next: value => this.memory.set(typeof value?.usedBytes === 'number' && value.limitBytes > 0 ? value : null),
       error: () => this.memory.set(null),
     });
+  }
+
+  milliseconds(ms: number): string {
+    return LATENCY_MS.format(ms);
   }
 
   gib(bytes: number): string {

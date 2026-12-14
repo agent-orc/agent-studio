@@ -355,7 +355,7 @@ public sealed class DecisionRuleVersionTests : IDisposable
     }
 
     [Fact]
-    public void Card_prompt_stays_byte_identical_and_host_prompt_is_versioned_separately()
+    public void Card_and_host_prompts_carry_separate_v2_versions()
     {
         var at = _time.GetUtcNow().UtcDateTime;
         var host = DecisionGroundsPolicy.Freeze(new DecisionGroundsInputV1("capacity:host-1",
@@ -372,11 +372,12 @@ public sealed class DecisionRuleVersionTests : IDisposable
         Assert.Contains("\"uncertainty\":\"<missing evidence or none>\"}\n\nDecision grounds", cardPrompt);
         Assert.DoesNotContain("assessment", cardPrompt);
         Assert.Equal(DecisionReceiptPolicy.PromptVersion, DecisionReceiptPolicy.PromptVersionFor(card));
-        Assert.Equal("od-s1.step-transition.v1", DecisionReceiptPolicy.PromptVersion);
+        Assert.Equal("od-s1.step-transition.v2", DecisionReceiptPolicy.PromptVersion);
         var hostPrompt = DecisionReceiptPolicy.RenderPrompt(host);
         Assert.StartsWith("You decide one bounded orchestrator occurrence in Agent Studio.", hostPrompt);
         Assert.Contains("\"report\":\"<periodic report, at most 600 characters>\"", hostPrompt);
         Assert.Equal(DecisionReceiptPolicy.HostPromptVersion, DecisionReceiptPolicy.PromptVersionFor(host));
+        Assert.NotEqual(DecisionReceiptPolicy.PromptVersion, DecisionReceiptPolicy.HostPromptVersion);
     }
 
     [Fact]

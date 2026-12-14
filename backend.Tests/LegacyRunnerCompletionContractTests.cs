@@ -16,16 +16,16 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 using Contract = AgentStudio.TaskServer.Contracts;
-using RClaim = Runner::AgentRunner.RunnerClaimRequest;
-using RClaimResponse = Runner::AgentRunner.RunnerClaimResponse;
-using RClaimStatus = Runner::AgentRunner.RunnerClaimStatus;
+using RClaim = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimRequest;
+using RClaimResponse = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimResponse;
+using RClaimStatus = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimStatus;
 using RClient = Runner::AgentRunner.TaskServerClient;
-using RCompletionResponse = Runner::AgentRunner.RemoteRunCompletionResponse;
+using RCompletionResponse = AgentStudio.TaskServer.Contracts.RunnerWire.RemoteRunCompletionResponse;
 using REvidence = Runner::AgentRunner.SessionContinuationEvidence;
 using ROptions = Runner::AgentRunner.RunnerOptions;
 using ROutcome = Runner::AgentRunner.RunOutcome;
 using ROutcomeKind = Runner::AgentRunner.RunOutcomeKind;
-using RPreflight = Runner::AgentRunner.RunnerProjectPreflightReport;
+using RPreflight = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport;
 using RStateStore = Runner::AgentRunner.RunnerStateStore;
 using RTaskRunner = Runner::AgentRunner.RemoteTaskRunner;
 using RTeardown = Runner::AgentRunner.WorktreeTeardownResult;
@@ -91,10 +91,10 @@ public sealed class LegacyRunnerCompletionContractTests : IDisposable
         await RegisterCodingRunnerAsync(client, http, clock, ct);
         await PrepareRemoteProjectAsync(http, ct);
 
-        var claimInventory = new Runner::AgentRunner.RunnerProcessInventory(clock.GetUtcNow().UtcDateTime, []);
+        var claimInventory = new AgentStudio.TaskServer.Contracts.RunnerProcessInventory(clock.GetUtcNow().UtcDateTime, []);
         var claim = await ClaimAsync(client, clock, ct, claimInventory);
         Assert.Equal(RClaimStatus.Claimed, claim.Status);
-        var lease = Assert.IsType<Runner::AgentRunner.RunLeaseInfoDto>(claim.Lease);
+        var lease = Assert.IsType<AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseInfoDto>(claim.Lease);
         factory.Services.GetRequiredService<AttemptAuthorityService>().CheckpointForMigration();
         AssertStoredInventory(claimInventory);
 
@@ -102,7 +102,7 @@ public sealed class LegacyRunnerCompletionContractTests : IDisposable
         {
             Processes = [new(lease.AttemptId!, lease.TaskKey, 123, "/worktrees/task", claimInventory.ObservedAt)],
         };
-        var heartbeat = new Runner::AgentRunner.RunLeaseHeartbeatRequest(
+        var heartbeat = new AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseHeartbeatRequest(
             claim.TaskKey!, lease.LeaseId, lease.FencingToken, lease.RunnerId,
             AttemptId: lease.AttemptId, AuthorityEpoch: lease.AuthorityEpoch,
             IdempotencyKey: "inventory-renew", Inventory: heartbeatInventory);
@@ -129,7 +129,7 @@ public sealed class LegacyRunnerCompletionContractTests : IDisposable
         restarted.CheckpointForMigration();
         AssertStoredInventory(heartbeatInventory);
 
-        void AssertStoredInventory(Runner::AgentRunner.RunnerProcessInventory expected)
+        void AssertStoredInventory(AgentStudio.TaskServer.Contracts.RunnerProcessInventory expected)
         {
             using var stored = JsonDocument.Parse(File.ReadAllText(
                 Path.Combine(_workspace, AttemptAuthorityService.RelativePath)));
@@ -163,7 +163,7 @@ public sealed class LegacyRunnerCompletionContractTests : IDisposable
         Assert.Equal(RClaimStatus.Claimed, claim.Status);
         Assert.False(client.UsesDurableTaskServer);
         Assert.Null(claim.RunId);
-        var lease = Assert.IsType<Runner::AgentRunner.RunLeaseInfoDto>(claim.Lease);
+        var lease = Assert.IsType<AgentStudio.TaskServer.Contracts.RunnerWire.RunLeaseInfoDto>(claim.Lease);
         Assert.False(string.IsNullOrWhiteSpace(lease.AttemptId));
         Assert.NotEqual(lease.LeaseId, lease.AttemptId);
 
@@ -299,7 +299,7 @@ public sealed class LegacyRunnerCompletionContractTests : IDisposable
     }
 
     private static async Task<RClaimResponse> ClaimAsync(RClient client, TimeProvider clock, CancellationToken ct,
-        Runner::AgentRunner.RunnerProcessInventory? inventory = null)
+        AgentStudio.TaskServer.Contracts.RunnerProcessInventory? inventory = null)
     {
         var request = new RClaim(
             RunnerId, ProjectName, "legacy-contract-host", 4242, "remote-runner",

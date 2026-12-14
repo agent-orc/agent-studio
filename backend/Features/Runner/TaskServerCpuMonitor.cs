@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using AgentStudio.Git;
 using AgentStudio.Management;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Pipeline;
 using AgentStudio.TaskServer.Contracts;
 

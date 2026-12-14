@@ -8,6 +8,24 @@ public sealed class RemoteQueueStarvationPolicyTests
     private static readonly DateTime Now = new(2026, 8, 8, 12, 0, 0, DateTimeKind.Utc);
 
     [Fact]
+    public void An_exhausted_host_heartbeat_explains_starvation_even_with_zero_free_slots()
+    {
+        var task = ReadyTask(31);
+        var hold = new AgentStudio.TaskServer.Contracts.RunnerClaimHoldDto("envelope-budget-exhausted",
+            "envelope budget exhausted (12 cores, 12 declared review slots)", Now.AddMinutes(-3), Now);
+        var snapshot = RemoteQueueStarvationPolicy.Evaluate(Now, TimeSpan.FromMinutes(30),
+            [task], _ => RemoteSettings(), TaskReferenceIndex.Build([task]), [Runner(0, 0)],
+            claimHoldForRunner: _ => hold);
+
+        Assert.True(snapshot.Active);
+        Assert.Equal(0, snapshot.AvailableSlots);
+        var cause = RemoteQueueStarvationCauses.Describe(snapshot.Items);
+        Assert.Contains("Runner 01 envelope-budget-exhausted since", cause);
+        Assert.Contains(hold.Reason, cause);
+        Assert.DoesNotContain(RemoteQueueStarvationCauses.NoRefusalRecorded, cause);
+    }
+
+    [Fact]
     public void A_disk_hold_projects_the_recorded_cause_and_host_measurements()
     {
         var rejection = new RemoteDispatchRejection

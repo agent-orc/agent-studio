@@ -23,15 +23,15 @@
       "cards": [
         {
           "key": "AGT-4683",
-          "title": "Persona project-bus replay restores an occurrence\u0027s importance but not its scoring floor, so it can publish a score below the declared floor (follow-up of AGT-4592)",
-          "note": "Persona project-bus replay restores an occurrence\u0027s importance but not its scoring floor, so it can publish a score below the declared floor (follow-up of AGT-4592)",
+          "title": "Team member project-bus replay restores an occurrence\u0027s importance but not its scoring floor, so it can publish a score below the declared floor (follow-up of AGT-4592)",
+          "note": "Team member project-bus replay restores an occurrence\u0027s importance but not its scoring floor, so it can publish a score below the declared floor (follow-up of AGT-4592)",
           "maintenance": false,
           "edited": false
         },
         {
           "key": "AGT-4715",
-          "title": "Register the Steering persona and scoped grants",
-          "note": "Register the Steering persona and scoped grants",
+          "title": "Register the Steering team member and scoped grants",
+          "note": "Register the Steering team member and scoped grants",
           "maintenance": false,
           "edited": false
         },
@@ -1423,7 +1423,7 @@
       {
         "group": "instruction",
         "kind": "charter",
-        "path": "backend/Policies/personas/steering.role.v1.json",
+        "path": "backend/Policies/team-members/steering.role.v1.json",
         "status": "added",
         "oldPath": null,
         "link": "none",
@@ -1493,7 +1493,7 @@
         "linkTarget": null
       }
     ],
-    "personas": [
+    "teamMembers": [
       {
         "id": "steering",
         "title": "Steering",

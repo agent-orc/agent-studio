@@ -132,7 +132,7 @@ lifecycle values are:
 | Field | Values | Meaning |
 |---|---|---|
 | `lifecycleState` | `in-progress`, `review-requested`, `decided`, `done` | The durable state shared with lifecycle-aware Wiki pages. |
-| `phase` | `shaping`, `testing`, `decision-ready` | Optional progress within `active`. It reports progress only; it does not gate decisions (see below). |
+| `phase` | `informational`, `shaping`, `testing`, `decision-ready` | Optional phase. Use `shaping`, `testing` or `decision-ready` for full concept deliveries. See the decision conditions below. |
 | `decision.outcome` | `feature-spawn`, `archive` | The explicit terminal decision. |
 | `decision.state` | `pending`, `failed`, `succeeded` | Recoverable mutation state for a feature decision. |
 
@@ -305,12 +305,11 @@ Agent Studio
   Epics
 ```
 
-The default expansion lists current items: `active` plus
-`decision-pending`, sorted by `updatedAt` newest first. Pending failures
-remain visible until repaired. The count equals the visible current children.
-A quiet history action opens decided and archived items; settled experiments do
-not keep an acute signal. Status uses text, a dot, or a background tint, never a
-colored left accent bar.
+The default expansion groups Dossiers under **Needs a decision** and
+**Draft and in delivery**. Decided Dossiers can appear in the delivery
+group while their implementation is tracked. Completed and archived work
+remains accessible through History or the Wiki link. Status uses text, a dot,
+or a background tint, never a colored left accent bar.
 
 The catalogue loads lazily when a project's Dossiers row expands, or through
 one bounded batch for already-expanded projects. Explorer startup must not issue
@@ -341,9 +340,8 @@ the same navigation the Explorer row uses. See
 contract.
 
 - Link target-picture detail Dossiers from the North Star map. Keep settled
-  details in `decided` so they remain in History or reachable by link and
-  the North Star stays the entry point. The current list is for active and
-  decision-pending work.
+  details in `decided` and reachable by link so the North Star stays the
+  entry point.
 
 ## 5. Viewer, interactive HTML, and project previews
 

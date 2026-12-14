@@ -9,7 +9,7 @@ namespace AgentStudio.Dispatch;
 /// <summary>Dated project indexes and per-card forecasts, separate from platform-owned task folders.</summary>
 public sealed partial class DispatchStore
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { TypeInfoResolver = TeamMemberDataNames.StorageResolver };
     private readonly string _root;
     private readonly object _indexLock = new();
     private static readonly TimeSpan IndexRetention = TimeSpan.FromDays(60);
@@ -33,7 +33,7 @@ public sealed partial class DispatchStore
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Dispatch repository state is unreadable; status is unknown and probing remains enabled");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Dispatch repository state is unreadable; status is unknown and probing remains enabled");
             return null;
         }
     }

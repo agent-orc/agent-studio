@@ -7,13 +7,14 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 
 using Xunit;
 
 using Contract = AgentStudio.TaskServer.Contracts;
 using RClient = Runner::AgentRunner.TaskServerClient;
-using RClaim = Runner::AgentRunner.RunnerClaimRequest;
-using RClaimStatus = Runner::AgentRunner.RunnerClaimStatus;
+using RClaim = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimRequest;
+using RClaimStatus = AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimStatus;
 using ROptions = Runner::AgentRunner.RunnerOptions;
 
 namespace AgentStudio.Tests;
@@ -275,6 +276,91 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
         Assert.Equal("quota-admission", rejection.Code);
         Assert.Contains("no usable equivalent", rejection.Reason);
         Assert.Null(QuotaFallbackMarker.TryRead(card.FolderPath));
+    }
+
+    [Fact]
+    public async Task Remote_claim_reports_missing_quota_evidence_when_the_host_accepts_the_model()
+    {
+        await AssertMissingQuotaClaim(advertiseModel: true);
+    }
+
+    [Fact]
+    public async Task Remote_claim_reports_a_missing_model_capability_even_when_quota_evidence_is_missing()
+    {
+        await AssertMissingQuotaClaim(advertiseModel: false);
+    }
+
+    private async Task AssertMissingQuotaClaim(bool advertiseModel)
+    {
+        const string taskKey = "AGT-MISSING-QUOTA-EVIDENCE";
+        SeedTask(TaskStates.Ready, taskKey, "Codex card without quota evidence", "Do the configured thing.",
+            cliType: CliTypes.Codex, model: ModelIds.Gpt62Sol, thinkingLevel: "high");
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 10, 7, 39, 50, TimeSpan.Zero));
+        var quotaConfig = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _workspace,
+            ["Security:Profile"] = "networked",
+        }).Build();
+        using var factory = BuildFactory(services =>
+        {
+            services.AddSingleton<TimeProvider>(clock);
+            services.AddSingleton(new QuotaService(NullLogger<QuotaService>.Instance, [], quotaConfig,
+                new QuotaCacheStore(quotaConfig, NullLogger<QuotaCacheStore>.Instance), clock: clock));
+        });
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http, advertiseStandardCodex: advertiseModel,
+            observedAt: clock.GetUtcNow().UtcDateTime);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://github.com/example/quota-evidence.git");
+        clock.Advance(Contract.ModelAcceptanceAdmissionPolicy.UnknownGrace);
+        var registry = factory.Services.GetRequiredService<V1ReviewExecutorRegistry>();
+        var instance = registry.CurrentInstanceId(RunnerId);
+        Assert.Equal(advertiseModel ? Contract.ModelAcceptanceAdmission.Accepted : Contract.ModelAcceptanceAdmission.Refused,
+            registry.ModelAdmission(RunnerId, instance, CliTypes.Codex, ModelIds.Gpt62Sol));
+
+        var claim = await client.ClaimAsync(new RClaim(
+            RunnerId, ProjectName, "host", 1, "remote-runner",
+            IdempotencyKey: "quota-evidence", CapabilityInstanceId: instance), CancellationToken.None);
+
+        Assert.Equal(RClaimStatus.Empty, claim.Status);
+        Assert.Null(claim.RunSpec);
+        var card = factory.Services.GetRequiredService<TaskScannerService>().FindJob(taskKey, _watchPath);
+        Assert.NotNull(card);
+        Assert.Equal(TaskStates.Ready, card.State);
+        Assert.Null(QuotaWaitMarker.TryRead(card.FolderPath));
+        var rejection = RemoteDispatchRejectionStore.Read(card.FolderPath);
+        Assert.NotNull(rejection);
+        var held = factory.Services.GetRequiredService<PickupHoldSweep>().Sweep()
+            .Single(item => item.JobId == taskKey);
+        if (advertiseModel)
+        {
+            Assert.Equal("quota-evidence-missing", rejection.Code);
+            Assert.StartsWith("Recovery required: No current codex account quota evidence.", rejection.Reason);
+            Assert.Null(rejection.Capability);
+            Assert.Equal(PickupHoldMechanisms.DispatchRejection, held.Hold.Mechanism);
+            Assert.DoesNotContain(held.Hold.Resolutions, resolution =>
+                resolution.Kind == PickupHoldResolutionKinds.RestoreRunnerCapability);
+
+            var now = clock.GetUtcNow().UtcDateTime;
+            factory.Services.GetRequiredService<QuotaService>().IngestHostReading(new Contract.HostQuotaReadingDto(
+                CliTypes.Codex, new string('a', 64), RunnerId, now, "codex 0.150", "Plus",
+                [new Contract.HostQuotaWindowDto("Weekly", 11, now.AddDays(7), null)], null));
+            var recovered = await ClaimWithSuccessfulPreflightAsync(client, new RClaim(
+                RunnerId, ProjectName, "host", 1, "remote-runner",
+                IdempotencyKey: "quota-evidence-restored", CapabilityInstanceId: instance), checkedAt: now);
+            Assert.Equal(RClaimStatus.Claimed, recovered.Status);
+            Assert.Equal(ModelIds.Gpt62Sol, recovered.RunSpec?.Model);
+            Assert.Null(RemoteDispatchRejectionStore.Read(Path.Combine(_watchPath, TaskStates.Progress, taskKey)));
+        }
+        else
+        {
+            var key = Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt62Sol);
+            Assert.Equal("host-capability-missing", rejection.Code);
+            Assert.Equal(key, rejection.Capability);
+            Assert.Equal($"Host capability missing on {ProjectName}: {key}. Upgrade or repair the host probe.", rejection.Reason);
+            Assert.Equal(PickupHoldMechanisms.HostCapabilityMissing, held.Hold.Mechanism);
+        }
     }
 
     // AGT-4692: three Codex cards at the head of Ready answer Wait on quota
@@ -588,9 +674,10 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
 
     // ── helpers, mirroring RemoteRunnerEndToEndTests' conventions ───────────────
 
-    private static async Task<Runner::AgentRunner.RunnerClaimResponse> ClaimWithSuccessfulPreflightAsync(
+    private static async Task<AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimResponse> ClaimWithSuccessfulPreflightAsync(
         RClient client,
-        RClaim request)
+        RClaim request,
+        DateTime? checkedAt = null)
     {
         var offered = await client.ClaimAsync(request, CancellationToken.None);
         Assert.Equal(RClaimStatus.PreflightRequired, offered.Status);
@@ -600,17 +687,17 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
 
         return await client.ClaimAsync(request with
         {
-            ProjectPreflight = new Runner::AgentRunner.RunnerProjectPreflightReport(
+            ProjectPreflight = new AgentStudio.TaskServer.Contracts.RunnerWire.RunnerProjectPreflightReport(
                 offered.ProjectId!, offered.RegistrationFingerprint!, true,
                 "clone/fetch URLs match registration; write probe succeeded",
-                DateTime.UtcNow, offered.RepositoryUrl!, offered.RepositoryUrl!),
+                checkedAt ?? DateTime.UtcNow, offered.RepositoryUrl!, offered.RepositoryUrl!),
         }, CancellationToken.None);
     }
 
     private static async Task<string> RegisterCodingRunnerAsync(
-        RClient client, HttpClient http, bool advertiseStandardCodex = false)
+        RClient client, HttpClient http, bool advertiseStandardCodex = false, DateTime? observedAt = null)
     {
-        var observedAt = DateTime.UtcNow;
+        var observationTime = observedAt ?? DateTime.UtcNow;
         var clientId = await client.RegisterAsync(ProjectName, "service", CancellationToken.None);
         var instanceId = $"{Environment.MachineName}:{Environment.ProcessId}";
         var registration = await http.PutAsJsonAsync(
@@ -654,7 +741,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
             $"/api/v1/runners/{RunnerId}/capabilities",
             new Contract.CapabilityAdvertisementRequest(
                 RunnerId, instanceId, Contract.CapabilityProtocol.CurrentSchemaVersion,
-                observedAt, 180, observedAt.Ticks, capabilities));
+                observationTime, 180, observationTime.Ticks, capabilities));
         advertised.EnsureSuccessStatusCode();
         return clientId;
     }

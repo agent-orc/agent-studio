@@ -450,7 +450,7 @@
       ctx.restore();
     }
 
-    // Persona emphasis: a soft halo outside the node, distinct from selection.
+    // Team member emphasis: a soft halo outside the node, distinct from selection.
     function overNodes(api, nodes) {
       if (!state.spec || !state.spec.emphasis) return;
       const ctx = api.ctx, t = T();

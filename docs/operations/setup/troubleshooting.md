@@ -172,6 +172,19 @@ prompt.
   `DELETE /api/tasks/{id}/dispatch-rejection?project=<project>`. Moving
   through Backlog does not clear the rejection. Allow the next claim poll
   (measured 08.12.2026: about three minutes).
+  From the CLI, see `reoffer` in the [board working set](studio-op.md#board-working-set).
+- Check quota admission when several Ready cards wait. Read
+  `quota_admission_decision outcome=Wait` in the timeline and
+  `remote-ready-starvation` with its `causes=` entries in the Task Server log.
+  Since AGT-4692, a remote claim scan can skip quota-held cards and pick up
+  eligible work behind them. Use [the claim decision feed](../operator-api.md#claim-decisions)
+  to see which hold still affects each skipped card.
+- Confirm provider recovery after a weekly-limit reset using
+  `/api/runner/auto-review-queue`, `/api/runner/queue-starvation` and the
+  host's latest auth probe. Since AGT-3948, an indeterminate Claude probe
+  retries and can restore claims on its own. See
+  [Provider auth indeterminate after a limit](../common-problems/provider-auth-indeterminate-latch-after-limit/README.md)
+  for the host and queue signals.
 
 ## Slow board, wiki or Git operations
 

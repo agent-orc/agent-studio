@@ -1,11 +1,11 @@
 namespace AgentStudio.OrchestrationDecisions;
 
-public sealed record DispatchLeaseWindow(string Key, string Persona, int Epoch, DateTimeOffset OpenedAt);
-public sealed record DispatchLiveWaveResult(string Key, int Epoch, string Persona, double? Value, bool Complete);
-public sealed record DispatchChallenger(string Persona, string Strategy, DispatchCompetitionFacts Facts);
+public sealed record DispatchLeaseWindow(string Key, string TeamMember, int Epoch, DateTimeOffset OpenedAt);
+public sealed record DispatchLiveWaveResult(string Key, int Epoch, string TeamMember, double? Value, bool Complete);
+public sealed record DispatchChallenger(string TeamMember, string Strategy, DispatchCompetitionFacts Facts);
 public sealed record DispatchGuardSample(string Digest, int Cards, double? LiveConflictsPer100,
     double? BaselineShadowConflictsPer100, bool SameCards);
-public sealed record DispatchGuardFallback(string Id, string Persona, string Sample, DateTimeOffset At);
+public sealed record DispatchGuardFallback(string Id, string TeamMember, string Sample, DateTimeOffset At);
 public sealed record DispatchLeaseState(string Champion = "queue-keeper", string? Challenger = null,
     int Epoch = 0, bool ChallengerNext = false, bool Stopped = false, string? Pinned = null,
     DispatchGuardFallback? Guard = null, string? UndoneSample = null)
@@ -14,23 +14,23 @@ public sealed record DispatchLeaseState(string Champion = "queue-keeper", string
 
     public HashSet<string> AvailablePlanners(IReadOnlyList<DispatchChallenger> candidates, IReadOnlySet<string> scoped)
     {
-        var available = candidates.Where(c => scoped.Contains(c.Persona) && c.Strategy != DispatchStrategies.PackageThenChain
+        var available = candidates.Where(c => scoped.Contains(c.TeamMember) && c.Strategy != DispatchStrategies.PackageThenChain
                 && DispatchCompetitionPolicy.Evaluate(c.Facts).EligibleForAlternatingLive)
-            .Select(c => c.Persona).ToHashSet(StringComparer.Ordinal);
+            .Select(c => c.TeamMember).ToHashSet(StringComparer.Ordinal);
         if (scoped.Contains(Champion)) available.Add(Champion);
         if (Challenger is { } rival && scoped.Contains(rival)) available.Add(rival);
         available.Add("queue-keeper");
         return available;
     }
 }
-public sealed record DispatchLeaseFacts(DateTimeOffset Now, string? Wave, string? CurrentPersona,
+public sealed record DispatchLeaseFacts(DateTimeOffset Now, string? Wave, string? CurrentTeamMember,
     IReadOnlyList<DispatchChallenger> Challengers, IReadOnlyList<string> Available,
     IReadOnlyList<DispatchLiveWaveResult> Results, DispatchGuardSample Guard,
-    string? OwnerAction = null, string? OwnerPersona = null, string? ExpectedGuard = null);
-public sealed record DispatchLeaseDecision(DispatchLeaseState State, string Persona, string Window,
+    string? OwnerAction = null, string? OwnerTeamMember = null, string? ExpectedGuard = null);
+public sealed record DispatchLeaseDecision(DispatchLeaseState State, string TeamMember, string Window,
     string Reason, bool Allowed = true, int? FeedImportance = null)
 {
-    internal const string AssignmentUnavailable = "assigned-persona-unavailable";
+    internal const string AssignmentUnavailable = "assigned-team-member-unavailable";
     public string AuthorityTier => "T1";
 
     public bool CanApplyWith(DispatchLeaseOccurrence occurrence, IReadOnlySet<string> scopedPlanners)
@@ -39,7 +39,7 @@ public sealed record DispatchLeaseDecision(DispatchLeaseState State, string Pers
         if (Reason == AssignmentUnavailable)
             return occurrence.State.AvailablePlanners(occurrence.Facts.Challengers, scopedPlanners)
                 .SetEquals(occurrence.Facts.Available);
-        return Persona == "queue-keeper" || scopedPlanners.Contains(Persona);
+        return TeamMember == "queue-keeper" || scopedPlanners.Contains(TeamMember);
     }
 }
 public sealed record DispatchLeaseOccurrence(DispatchLeaseState State, DispatchLeaseFacts Facts,
@@ -59,27 +59,27 @@ public static class DispatchLeasePolicy
         {
             if (action == "pin")
             {
-                if (facts.OwnerPersona is not { } persona || !facts.Available.Contains(persona)
-                    || facts.Challengers.Any(c => c.Persona == persona && c.Strategy == DispatchStrategies.PackageThenChain))
-                    return new(old, facts.CurrentPersona ?? "queue-keeper", window, "persona-not-authorized", false);
-                state = state with { Pinned = persona, Stopped = true };
+                if (facts.OwnerTeamMember is not { } teamMember || !facts.Available.Contains(teamMember)
+                    || facts.Challengers.Any(c => c.TeamMember == teamMember && c.Strategy == DispatchStrategies.PackageThenChain))
+                    return new(old, facts.CurrentTeamMember ?? "queue-keeper", window, "team-member-not-authorized", false);
+                state = state with { Pinned = teamMember, Stopped = true };
             }
-            else if (action == "stop") state = state with { Stopped = true, Pinned = facts.CurrentPersona ?? state.Champion };
+            else if (action == "stop") state = state with { Stopped = true, Pinned = facts.CurrentTeamMember ?? state.Champion };
             else if (action == "undo-guard" && state.Guard is { } guard && guard.Id == facts.ExpectedGuard
-                && facts.Available.Contains(guard.Persona))
+                && facts.Available.Contains(guard.TeamMember))
             {
                 state = state with { Guard = null, UndoneSample = guard.Sample };
                 if (!state.Windows.Any(w => w.Key == window))
-                    state = state with { Windows = [.. state.Windows, new(window, guard.Persona, state.Epoch, facts.Now)] };
-                return new(state, guard.Persona, window, "guard-undone");
+                    state = state with { Windows = [.. state.Windows, new(window, guard.TeamMember, state.Epoch, facts.Now)] };
+                return new(state, guard.TeamMember, window, "guard-undone");
             }
-            else return new(old, facts.CurrentPersona ?? "queue-keeper", window, "stale-or-unknown-control", false);
+            else return new(old, facts.CurrentTeamMember ?? "queue-keeper", window, "stale-or-unknown-control", false);
         }
 
         var sample = facts.Guard;
         var exceeds = DispatchCompetitionPolicy.Evaluate(new(null, null, 0, 0, 0, false,
             sample.Cards, sample.LiveConflictsPer100, sample.BaselineShadowConflictsPer100, sample.SameCards)).GuardExceeded;
-        if (state.Guard is null && facts.CurrentPersona is { } current && current != "queue-keeper"
+        if (state.Guard is null && facts.CurrentTeamMember is { } current && current != "queue-keeper"
             && sample.Digest != state.UndoneSample && exceeds)
         {
             var fallback = new DispatchGuardFallback($"guard:{state.Epoch}:{sample.Digest}", current, sample.Digest, facts.Now);
@@ -94,9 +94,9 @@ public static class DispatchLeasePolicy
         {
             var completed = state.Windows.Where(w => w.Epoch == state.Epoch).Take(8)
                 .Select(w => facts.Results.FirstOrDefault(r => r.Key == w.Key && r.Epoch == w.Epoch && r.Complete)).ToArray();
-            var champions = completed.OfType<DispatchLiveWaveResult>().Where(r => r.Persona == state.Champion).ToArray();
-            var challengers = completed.OfType<DispatchLiveWaveResult>().Where(r => r.Persona == rival).ToArray();
-            // Four paired windows of each persona must settle; null scores and a single loss cannot promote.
+            var champions = completed.OfType<DispatchLiveWaveResult>().Where(r => r.TeamMember == state.Champion).ToArray();
+            var challengers = completed.OfType<DispatchLiveWaveResult>().Where(r => r.TeamMember == rival).ToArray();
+            // Four paired windows of each team member must settle; null scores and a single loss cannot promote.
             if (champions.Length >= 4 && challengers.Length >= 4 && completed.All(r => r is not null)
                 && champions.Take(4).Zip(challengers.Take(4)).All(pair => pair.First.Value is { } a
                     && pair.Second.Value is { } b && double.IsFinite(a) && double.IsFinite(b) && b > a))
@@ -105,17 +105,17 @@ public static class DispatchLeasePolicy
         // A promotion changes the comparison reference. Collect scores against the new champion before choosing again.
         if (state.Challenger is null && state.Champion == old.Champion)
         {
-            var candidate = facts.Challengers.Where(c => c.Persona != state.Champion
-                    && facts.Available.Contains(c.Persona) && c.Strategy != DispatchStrategies.PackageThenChain
+            var candidate = facts.Challengers.Where(c => c.TeamMember != state.Champion
+                    && facts.Available.Contains(c.TeamMember) && c.Strategy != DispatchStrategies.PackageThenChain
                     && (state.Champion != "queue-keeper" || c.Strategy == DispatchStrategies.OnePerArea)
                     && DispatchCompetitionPolicy.Evaluate(c.Facts).EligibleForAlternatingLive)
-                .OrderByDescending(c => c.Facts.ChallengerValue).ThenBy(c => c.Persona, StringComparer.Ordinal).FirstOrDefault();
+                .OrderByDescending(c => c.Facts.ChallengerValue).ThenBy(c => c.TeamMember, StringComparer.Ordinal).FirstOrDefault();
             if (candidate is not null)
-                state = state with { Challenger = candidate.Persona, Epoch = state.Epoch + 1, ChallengerNext = false };
+                state = state with { Challenger = candidate.TeamMember, Epoch = state.Epoch + 1, ChallengerNext = false };
         }
         var existing = state.Windows.FirstOrDefault(w => w.Key == window);
         if (existing is not null)
-            return Assign(existing.Persona, "window-retained");
+            return Assign(existing.TeamMember, "window-retained");
         var selected = state.Challenger is not null && state.ChallengerNext ? state.Challenger : state.Champion;
         state = state with { Windows = [.. state.Windows, new(window, selected, state.Epoch, facts.Now)],
             ChallengerNext = state.Challenger is not null && !state.ChallengerNext };

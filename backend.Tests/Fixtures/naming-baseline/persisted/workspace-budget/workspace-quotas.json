@@ -1,0 +1,13 @@
+{
+  "Workspaces": {
+    "workspace-fixture": { "ModelTokensPerWeek": 5000000, "ComputeCoreHoursPerWeek": 40, "HostingSlots": 2, "WeeklyBudgetUsd": 250, "IncludeCacheReads": false }
+  },
+  "Projects": {
+    "project-fixture": { "ModelTokensPerWeek": 1000000, "ComputeCoreHoursPerWeek": null, "HostingSlots": null, "WeeklyBudgetUsd": 50, "IncludeCacheReads": true }
+  },
+  "Overrides": { "project-fixture": "2026-12-10T00:00:00Z" },
+  "Environments": {},
+  "Audits": [
+    { "At": "2026-12-09T08:00:00+00:00", "WorkspaceId": "workspace-fixture", "ProjectId": "project-fixture", "Actor": "owner-fixture", "Reason": "Release week", "ExpiresAt": "2026-12-10T00:00:00Z" }
+  ]
+}

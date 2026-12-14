@@ -90,8 +90,8 @@ export const PROJECT_RAIL_ITEMS: readonly ProjectRailItem[] = [
   },
   {
     key: 'magazine', group: 'insight', label: 'Magazine', panelTitle: 'Magazine',
-    description: 'Articles by agents and personas about this project',
-    empty: 'Agents and personas write this magazine as work changes.', icon: '▤', railIcon: 'book',
+    description: 'Articles by agents and team members about this project',
+    empty: 'Agents and team members write this magazine as work changes.', icon: '▤', railIcon: 'book',
   },
   {
     key: 'project-urls',
@@ -278,7 +278,7 @@ export const PROJECT_RAIL_ITEMS: readonly ProjectRailItem[] = [
     group: 'context',
     label: 'Instructions',
     panelTitle: 'Instructions',
-    description: 'Everything agents read: prompts and overrides, skills, agent docs and persona charters, with owner and release history.',
+    description: 'Everything agents read: prompts and overrides, skills, agent docs and team member charters, with owner and release history.',
     empty: 'Prompts shell — navigation only. Step 2 (T5b) moves the prompt-admin surface here unchanged: registry inventory, source/override matrix, and coverage.',
     icon: '✎',
     railIcon: 'file',

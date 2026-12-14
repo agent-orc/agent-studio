@@ -551,11 +551,13 @@ export interface WorkbenchListItem {
   derivedReason?: string | null;
   /** True when stored and derived state differ: the Studio shows `check`. */
   stateCheck?: boolean;
-  /** Owner persona id and title, and the contributor personas. */
+  /** Owner teamMember id and title, and the contributor teamMembers. */
   owner?: string | null;
   ownerTitle?: string | null;
   contributors?: string[];
   contributorTitles?: string[];
+  /** Keys of the project goals this Dossier contributes to (AGT-4768). */
+  goals?: string[];
 }
 
 export interface RecordWorkbenchReviewRequest {
@@ -590,12 +592,6 @@ export interface WorkbenchDocumentationProjection {
   references: WorkbenchDocumentationReference[];
   /** Server-written reason naming the open or missing cards; null once the item can be documented. */
   blockedReason?: string | null;
-}
-
-export interface DocumentWorkbenchRequest {
-  actor: string;
-  expectedRevision: string | null;
-  expectedFingerprint: string | null;
 }
 
 export interface DocumentWorkbenchResult {
@@ -670,6 +666,20 @@ export interface WorkbenchDocument {
   promotion?: WorkbenchPromotion | null;
   /** The states the document's kind allows, for the state menu. */
   states?: DocumentStateOption[] | null;
+}
+
+/** One HTML file below a Dossier folder (AGT-5027). `path` is folder-relative. */
+export interface WorkbenchPreviewFile {
+  path: string;
+  repoPath: string;
+  bytes: number;
+}
+
+/** `GET /api/projects/{projectName}/workbenches/{id}/previews`. */
+export interface WorkbenchPreviewList {
+  workbenchId: string;
+  folder: string;
+  items: WorkbenchPreviewFile[];
 }
 
 /** Why a Dossier cannot promote implementation cards; null reason when it can. */

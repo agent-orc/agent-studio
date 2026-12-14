@@ -161,6 +161,13 @@ public sealed class IdentityBootstrapTests
                 new ProjectRepositoryProbeRequest("https://github.com/org/repo.git", null, true, true, false)));
 
     [Theory]
+    [InlineData("https://github.com/org/repo.git", ProjectRepositoryProbeVerdicts.Admitted)]
+    [InlineData("https://github.com/org/repo-other.git", ProjectRepositoryProbeVerdicts.OriginMismatch)]
+    public void Probe_accepts_the_app_https_url_of_an_ssh_registration(string observed, string verdict)
+        => Assert.Equal(verdict, ProjectRepositoryPolicy.DecideProbe("git@github.com:Org/Repo",
+            new ProjectRepositoryProbeRequest(observed, observed, true, true, false)));
+
+    [Theory]
     [InlineData(false, null, null)]
     [InlineData(true, null, ProjectRepositoryPolicy.ProbeRequired)]
     [InlineData(true, "", ProjectRepositoryPolicy.ProbeRequired)]

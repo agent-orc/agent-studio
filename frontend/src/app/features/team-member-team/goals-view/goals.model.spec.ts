@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest';
+import { GoalView, goalStateLabel, goalStateTone, goalsProjectOf, goalsRoute, healthTone, lastStateChange, teamMemberLabel, sortGuardrails, sortOutcomes, transitionLabel } from './goals.model';
+
+const goal = (key: string, type: GoalView['type'], rank: number | null = null): GoalView => ({
+  key, type, title: key, state: type === 'guardrail' ? 'defined' : 'proposed', owner: 'quality-lead', contributors: [],
+  measure: null, targetDate: null, health: null, heldAs: null, check: null, threshold: null, consequence: null,
+  reviewDate: null, rank, hardLimit: false, continuesOutcome: null, history: [], lastStateChange: null, documents: [],
+  path: `docs/goals/${key}.json`, revision: 'r1',
+});
+
+describe('goals model', () => {
+  it('round-trips the team route id', () => {
+    expect(goalsRoute('PROJ-002')).toBe('goals:PROJ-002');
+    expect(goalsProjectOf(goalsRoute('Demo Project'))).toBe('Demo Project');
+    expect(goalsProjectOf('dispatch:PROJ-002')).toBeNull();
+    expect(goalsProjectOf('goals:')).toBeNull();
+    expect(goalsProjectOf(null)).toBeNull();
+    const encoded = encodeURIComponent(goalsRoute('PROJ-002'));
+    expect(decodeURIComponent(encoded)).toBe('goals:PROJ-002');
+  });
+
+  it('orders Guardrails by rank with unranked last and Outcomes by key number', () => {
+    const items = [goal('AGT-G10', 'outcome'), goal('AGT-G3', 'guardrail', 2), goal('AGT-G9', 'guardrail'),
+      goal('AGT-G2', 'outcome'), goal('AGT-G1', 'guardrail', 1), goal('AGT-G11', 'guardrail', 3)];
+    expect(sortGuardrails(items).map(g => g.key)).toEqual(['AGT-G1', 'AGT-G3', 'AGT-G11', 'AGT-G9']);
+    expect(sortOutcomes(items).map(g => g.key)).toEqual(['AGT-G2', 'AGT-G10']);
+  });
+
+  it('maps states and health to labels and tones, unknown states to neutral', () => {
+    expect(goalStateTone({ type: 'guardrail', state: 'healthy' })).toBe('success');
+    expect(goalStateTone({ type: 'guardrail', state: 'at-risk' })).toBe('warning');
+    expect(goalStateTone({ type: 'guardrail', state: 'breached' })).toBe('danger');
+    expect(goalStateTone({ type: 'guardrail', state: 'defined' })).toBe('neutral');
+    expect(goalStateTone({ type: 'outcome', state: 'active' })).toBe('info');
+    expect(goalStateTone({ type: 'outcome', state: 'achieved' })).toBe('success');
+    expect(goalStateTone({ type: 'outcome', state: 'dropped' })).toBe('neutral');
+    expect(goalStateTone({ type: 'outcome', state: 'unknown' as never })).toBe('neutral');
+    expect(goalStateLabel('at-risk')).toBe('At risk');
+    expect(goalStateLabel('paused-for-review')).toBe('Paused for review');
+    expect(healthTone('off-track')).toBe('danger');
+    expect(teamMemberLabel('security-officer')).toBe('Security officer');
+  });
+
+  it('finds the last state change and ignores governance entries', () => {
+    const created = { at: '2026-12-01T10:00:00Z', actor: 'Operator', reason: 'Seeded', from: null, to: 'defined' };
+    const governance = { at: '2026-12-02T10:00:00Z', actor: 'Owner', reason: 'Rank', from: '2', to: '1', field: 'rank' };
+    expect(lastStateChange({ lastStateChange: null, history: [created, governance] })).toBe(created);
+    expect(lastStateChange({ lastStateChange: null, history: [governance] })).toBeNull();
+    expect(transitionLabel(created)).toBe('Created as defined');
+    expect(transitionLabel({ ...created, from: 'proposed', to: 'active' })).toBe('Proposed to active');
+  });
+});

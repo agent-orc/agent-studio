@@ -63,7 +63,7 @@ public static partial class OperatorApprovalParameters
         }
         catch (JsonException exception)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(exception, "OperatorApprovalParameters: body is not JSON, shown as redacted text");
+            AgentStudio.Shared.SilentCatch.Note(exception, "OperatorApprovalParameters: body is not JSON, shown as redacted text");
         }
         return Truncate(CredentialRedactor.Redact(Encoding.UTF8.GetString(body)));
     }

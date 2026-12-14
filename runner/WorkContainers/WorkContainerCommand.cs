@@ -1,3 +1,4 @@
+using AgentRunner.Execution;
 using AgentStudio.TaskServer.Contracts;
 using System.Globalization;
 using System.Net.Http.Headers;
@@ -132,14 +133,15 @@ public static class WorkContainerCommand
                         ?? throw new InvalidDataException("Attempt file is empty.");
                     if (attempt.ExportResult && settings.Launcher is null)
                         throw new InvalidOperationException("Typed container results require the restricted launcher.");
+                    var containment = new AttemptContainmentDecision(ContainmentVerdict.Container, false, "container-canary.");
                     if (settings.Mode != WorkContainerMode.Canary)
                     {
                         // SM-11: contained mode runs the attempt only when the host proves every prerequisite.
-                        var decision = AttemptContainmentPolicy.Decide(AttemptContainmentHost.Gather(
+                        containment = AttemptContainmentPolicy.Decide(AttemptContainmentHost.Gather(
                             settings, attempt.Role, Environment.GetEnvironmentVariable("RUNNER_ZONE_POLICY_STATE"), TimeProvider.System));
-                        if (decision.Verdict != ContainmentVerdict.Container)
+                        if (containment.Verdict != ContainmentVerdict.Container)
                         {
-                            error.WriteLine($"work-container run refused: {decision.Reason}");
+                            error.WriteLine($"work-container run refused: {containment.Reason}");
                             return 3;
                         }
                     }
@@ -177,11 +179,65 @@ public static class WorkContainerCommand
                         using var response = await brokerHttp.SendAsync(request, token);
                         response.EnsureSuccessStatusCode();
                     }
-                    var receipt = await new WorkContainerExecutor(new CliWorkContainerRuntime(settings.Runtime, settings.Launcher), settings,
-                            log: output.WriteLine, credentials: credentialSource,
-                            reportStarted: (item, selectedImage, halfCores, token) =>
-                                Report(item, selectedImage, halfCores, "running", "pending", DateTime.UtcNow, token))
-                        .RunAsync(attempt, image, grant, ct);
+                    async Task RecordChoice(AttemptExecutionChoice choice, CancellationToken token)
+                    {
+                        var id = Uri.EscapeDataString(attempt.AttemptId);
+                        using var request = new HttpRequestMessage(HttpMethod.Post, attempt.Role switch
+                        {
+                            "review" => $"api/v1/reviews/attempts/{id}/execution-choice",
+                            "gate" => $"api/v1/gates/attempts/{id}/execution-choice",
+                            _ => $"api/v1/runs/{id}/execution-choice",
+                        });
+                        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer",
+                            File.ReadAllText(Required(options, "broker-bearer-file")).Trim());
+                        request.Content = JsonContent.Create(new AttemptExecutionChoiceRequest(Required(options, "runner-id"),
+                            Required(options, "instance-id"), attempt.LeaseId, attempt.Fence, choice));
+                        using var response = await brokerHttp!.SendAsync(request, token);
+                        if (!response.IsSuccessStatusCode)
+                            throw new TaskServerException((int)response.StatusCode,
+                                $"execution choice -> {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(token)}");
+                    }
+                    // AGT-5038: the Docker route runs through the shared execution contract. The
+                    // choice is persisted and recorded before launch; a repeated run of the same
+                    // attempt and fence reports the recorded state instead of starting a second container.
+                    var containers = new WorkContainerExecutor(new CliWorkContainerRuntime(settings.Runtime, settings.Launcher), settings,
+                        log: output.WriteLine, credentials: credentialSource,
+                        reportStarted: (item, selectedImage, halfCores, token) =>
+                            Report(item, selectedImage, halfCores, "running", "pending", DateTime.UtcNow, token));
+                    await using var contract = new ContainerAttemptExecutor(containers,
+                        Path.Combine(settings.StateDirectory, "execution"), log: output.WriteLine);
+                    var key = new AttemptExecutionKey(attempt.AttemptId, attempt.LeaseId, attempt.Fence);
+                    var role = attempt.Role == "gate" ? AttemptExecutionRoles.Verification
+                        : attempt.Role == "review" ? AttemptExecutionRoles.Review : AttemptExecutionRoles.Coding;
+                    AttemptExecutionChoice Choose(DateTime chosenAt)
+                        => AttemptExecutionChoices.ForWorkContainer(containment.Enforced, containment.Reason, image, chosenAt);
+                    // Without the broker there is no Task Server attempt record; the ledger still persists the choice.
+                    var chosen = brokerHttp is null
+                        ? Choose(DateTime.UtcNow)
+                        : await new AttemptExecutionChoiceRecorder(settings.StateDirectory, output.WriteLine)
+                            .RecordBeforeLaunchAsync(role, key, Choose, RecordChoice, ct);
+                    await contract.SubmitAsync(new AttemptExecutionRequest(role, key, chosen),
+                        new ContainerAttemptWork(attempt, image, grant), ct);
+                    AttemptExecutionStatus status;
+                    try { status = await contract.WaitAsync(key, ct); }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        // Host stop: the container is stopped and removed, never left to finish unfenced.
+                        status = await contract.CancelAsync(key, "host stopping", CancellationToken.None);
+                    }
+                    AttemptExecutionResult? result = null;
+                    if (status.State is AttemptExecutionState.Exited or AttemptExecutionState.Collected
+                        or AttemptExecutionState.Acknowledged)
+                        result = await contract.CollectResultAsync(key, CancellationToken.None);
+                    // A stopped container left its durable receipt; a lost run reports only its state.
+                    var receipt = result is not null
+                        ? JsonSerializer.Deserialize<WorkContainerReceipt>(result.Payload, Json)
+                        : status.State == AttemptExecutionState.Cancelled ? containers.ReadReceipt(attempt) : null;
+                    if (receipt is null)
+                    {
+                        output.WriteLine(JsonSerializer.Serialize(status, Json));
+                        return 1;
+                    }
                     if (brokerHttp is not null)
                     {
                         try
@@ -196,6 +252,7 @@ public static class WorkContainerCommand
                         catch (Exception) { output.WriteLine($"work-container visibility receipt pending attempt={attempt.AttemptId}"); }
                     }
                     output.WriteLine(JsonSerializer.Serialize(receipt, Json));
+                    if (result is not null) await contract.AcknowledgeAsync(key, result.Digest, CancellationToken.None);
                     return receipt.Outcome == "succeeded" && receipt.CleanupVerified ? 0 : 1;
                 }
                 case "proof":
@@ -233,7 +290,7 @@ public static class WorkContainerCommand
             }
         }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or ArgumentException
-                                       or IOException or JsonException)
+                                       or IOException or JsonException or TaskServerException or AttemptExecutionException)
         {
             error.WriteLine($"work-container {args[0]} failed: {ex.Message}");
             return 1;

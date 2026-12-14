@@ -30,6 +30,7 @@ public class TaskScannerService : ITaskScanner
     private readonly IConfiguration _config;
     private readonly ILogger<TaskScannerService> _logger;
     private readonly SummaryGenerationService _summaryService;
+    private readonly PipelineExecutionLog? _pipelineLog;
     private readonly FileGenerationIndex? _fileGenerationIndex;
     private readonly AgentStudio.Registry.ProjectRegistry? _projectRegistry;
 
@@ -111,11 +112,13 @@ public class TaskScannerService : ITaskScanner
         SummaryGenerationService summaryService,
         FileGenerationIndex? fileGenerationIndex = null,
         AgentStudio.Registry.ProjectRegistry? projectRegistry = null,
-        TimeSpan? folderMemoTimestampGranularity = null)
+        TimeSpan? folderMemoTimestampGranularity = null,
+        PipelineExecutionLog? pipelineLog = null)
     {
         _config = config;
         _logger = logger;
         _summaryService = summaryService;
+        _pipelineLog = pipelineLog;
         _fileGenerationIndex = fileGenerationIndex;
         _projectRegistry = projectRegistry;
         _folderMemoTimestampGranularity =
@@ -1066,6 +1069,8 @@ public class TaskScannerService : ITaskScanner
                         : null,
                 PostProcessingChecks = ReadPostProcessingChecks(jobDir, resolvedState),
                 SteerPendingSince = ReadSteerPendingSince(jobDir, resolvedState),
+                ConceptReview = ReadConceptReview(jobDir, resolvedState,
+                    raw.TryGetProperty("mode", out var conceptMode) ? conceptMode.GetString() : null),
                 ParkedBlocker = ReadParkedBlocker(jobDir, resolvedState),
                 NeedsInput = ReadNeedsInput(jobDir, resolvedState),
                 TaskType = ReadTaskType(raw),
@@ -1079,6 +1084,7 @@ public class TaskScannerService : ITaskScanner
                 ExternalCompletion = ReadExternalCompletion(raw),
                 RemoteDispatchRejection = ReadRemoteDispatchRejection(raw),
                 OperatorPark = ReadOperatorPark(raw),
+                Exclusive = ReadExclusiveMark(raw),
                 Decision = ReadDecision(raw),
                 Preview = AgentStudio.Deploy.CardPreviewStore.Read(jobDir)?.Preview
             };
@@ -1165,6 +1171,14 @@ public class TaskScannerService : ITaskScanner
         // Keep both partitions on the same generation, even if a card moves
         // while this lookup is in flight.
         var publication = _indexCache?.GetSnapshotPublication();
+        return FindJob(publication, jobId, watchPath, usePublicationIndex);
+    }
+
+    internal TaskInfo? FindJobInPublication(TaskIndexPublication publication, string jobId)
+        => FindJob(publication, jobId, null, usePublicationIndex: true);
+
+    private TaskInfo? FindJob(TaskIndexPublication? publication, string jobId, string? watchPath, bool usePublicationIndex)
+    {
         IEnumerable<TaskInfo> live = publication is null ? ScanAllJobs()
             : usePublicationIndex ? publication.IdentityCandidates(jobId, archived: false)
             : publication.Live;
@@ -1374,6 +1388,21 @@ public class TaskScannerService : ITaskScanner
         return result;
     }
 
+    private static ExclusiveMark? ReadExclusiveMark(JsonElement raw)
+    {
+        if (!raw.TryGetProperty(ExclusiveMark.FieldName, out var mark) || mark.ValueKind != JsonValueKind.Object)
+            return null;
+        try
+        {
+            // An unreadable mark still holds the project: the card stays exclusive until the mark is cleared.
+            return mark.Deserialize<ExclusiveMark>(TaskJsonFile.ReadOpts) ?? new ExclusiveMark();
+        }
+        catch (JsonException)
+        {
+            return new ExclusiveMark { Reason = "The exclusive mark is unreadable; allow parallel runs to clear it." };
+        }
+    }
+
     private static OperatorPark? ReadOperatorPark(JsonElement raw)
     {
         if (!raw.TryGetProperty(OperatorPark.FieldName, out var park) || park.ValueKind != JsonValueKind.Object)
@@ -1433,7 +1462,7 @@ public class TaskScannerService : ITaskScanner
             return ConceptPromotionPlanRead.Refused(ConceptPromotionRefusals.NoConceptCard,
                 $"{label} is not a concept card. Only a concept card's reviewed Dossier proposes implementation cards.");
 
-        var publication = AgentStudio.Pipeline.ConceptWorkbenchStore.Read(info.FolderPath);
+        var publication = AgentStudio.Concept.ConceptWorkbenchStore.Read(info.FolderPath);
         if (publication == null || string.IsNullOrWhiteSpace(publication.RepoRelativeDirectory))
             return ConceptPromotionPlanRead.Refused(ConceptPromotionRefusals.NoReview,
                 $"Concept card {label} has not delivered a reviewed Dossier yet. Run the concept card; its delivery runs the concept review.");
@@ -1449,14 +1478,14 @@ public class TaskScannerService : ITaskScanner
                 publication.RepoRelativeDirectory);
 
         var documentRoot = repositoryRoot;
-        var review = AgentStudio.Pipeline.ConceptWorkbenchContract.ReviewDirectory(
+        var review = AgentStudio.Concept.ConceptWorkbenchContract.ReviewDirectory(
             documentRoot, publication.RepoRelativeDirectory, info.Key ?? info.Id,
             allowAccepted: true);
-        var placedCopy = AgentStudio.Pipeline.ConceptWorkbenchStore.SnapshotRoot(info.FolderPath);
+        var placedCopy = AgentStudio.Concept.ConceptWorkbenchStore.SnapshotRoot(info.FolderPath);
         if (!review.IsComplete && Directory.Exists(placedCopy))
         {
             documentRoot = placedCopy;
-            review = AgentStudio.Pipeline.ConceptWorkbenchContract.ReviewDirectory(
+            review = AgentStudio.Concept.ConceptWorkbenchContract.ReviewDirectory(
                 documentRoot, publication.RepoRelativeDirectory, info.Key ?? info.Id,
                 allowAccepted: true);
         }
@@ -1471,7 +1500,7 @@ public class TaskScannerService : ITaskScanner
             {
                 RepoRelativePath = publication.RepoRelativeEntrypoint,
                 Title = review.Descriptor.Title,
-                Decisions = AgentStudio.Pipeline.ConceptDecisionAssumptions.Read(
+                Decisions = AgentStudio.Concept.ConceptDecisionAssumptions.Read(
                     Path.Combine(documentRoot, publication.RepoRelativeDirectory, "index.html"),
                     Path.Combine(documentRoot, publication.RepoRelativeDirectory, "workbench.json")),
             },
@@ -1883,6 +1912,41 @@ public class TaskScannerService : ITaskScanner
     }
 
     /// <summary>
+    /// AGT-5018: a concept card in Human review waits for its concept review.
+    /// The sight-review marker (<c>steer-pending.json</c>, kind
+    /// <c>concept-sight-review</c>) adds the question and the wait start when
+    /// the delivery wrote it; a concept moved there another way still carries
+    /// the marker, so the decision desk lists every such card under Concept review.
+    /// </summary>
+    internal static ConceptReviewMarker? ReadConceptReview(string jobFolder, string state, string? mode)
+    {
+        if (!string.Equals(state, TaskStates.HumanReview, StringComparison.OrdinalIgnoreCase)
+            || !TaskModes.IsConcept(mode)) return null;
+        var path = Path.Combine(jobFolder, "steer-pending.json");
+        if (!TaskIndexWork.Exists(path)) return new(null, null);
+        try
+        {
+            var raw = TaskIndexWork.ReadBoundedText(path, BoundedFileRead.SidecarBytes);
+            if (raw is null) return new(null, null);
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("kind", out var kind) || kind.GetString() != "concept-sight-review")
+                return new(null, null);
+            var question = root.TryGetProperty("question", out var q) && q.ValueKind == JsonValueKind.String
+                ? q.GetString() : null;
+            DateTime? since = root.TryGetProperty("waitStartedAt", out var started)
+                && started.ValueKind == JsonValueKind.String && started.TryGetDateTime(out var at)
+                    ? at.ToUniversalTime() : null;
+            return new(question, since);
+        }
+        catch (Exception ex)
+        {
+            SilentCatch.Note(ex, "TaskScannerService: unreadable steer-pending.json - concept review without question");
+            return new(null, null);
+        }
+    }
+
+    /// <summary>
     /// AGT-2492: projects the durable park marker onto the card. Only the two
     /// human-decision lanes carry it, so a card that has moved on never shows a
     /// stale blocker even if its marker file outlives the park.
@@ -1894,9 +1958,14 @@ public class TaskScannerService : ITaskScanner
     }
 
     private ParkedBlockerStatus? ReadParkedBlocker(string jobFolder, string state)
-        => ParkedBlockerCatalog.IsParkedLane(state)
-            ? ReadParkedStatus(jobFolder)
+    {
+        if (ParkedBlockerCatalog.IsParkedLane(state) && ReadParkedStatus(jobFolder) is { } parked)
+            return parked;
+        return _pipelineLog is not null && (state == TaskStates.Completed || GateEnvironmentRetryFactsReader.Lanes.Contains(state))
+            ? AgentStudio.Integration.MergeIntoDevelopRunner.ReadRuntimePublicationBlocker(
+                _pipelineLog, jobFolder, state, DateTime.UtcNow)
             : null;
+    }
 
     private NeedsInputStatus? ReadNeedsInput(string jobFolder, string state)
     {
@@ -2709,6 +2778,7 @@ public class TaskScannerService : ITaskScanner
             OlderBriefDelivery = OlderBriefDeliveryStore.Read(jobDir),
             PostProcessingChecks = ReadPostProcessingChecks(jobDir, cached.State),
             SteerPendingSince = ReadSteerPendingSince(jobDir, cached.State),
+            ConceptReview = ReadConceptReview(jobDir, cached.State, cached.Mode),
             ParkedBlocker = ReadParkedBlocker(jobDir, cached.State),
             NeedsInput = ReadNeedsInput(jobDir, cached.State),
             Preview = AgentStudio.Deploy.CardPreviewStore.Read(jobDir)?.Preview,

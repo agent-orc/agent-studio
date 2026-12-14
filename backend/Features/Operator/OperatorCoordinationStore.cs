@@ -1,3 +1,4 @@
+using AgentStudio.DecisionRecords;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -18,6 +19,8 @@ public sealed record OperatorLogEntry(long Cursor, string Actor, DateTime TimeUt
     string Kind, string Text, IReadOnlyList<string> CardKeys, IReadOnlyList<string> AuditIds)
 {
     public OperatorJournalDecision? Decision { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DecisionId { get; init; }
     public OperatorJournalArticle? Article { get; init; }
     public bool ArticleRestricted { get; init; }
 }
@@ -26,7 +29,7 @@ public sealed record CardAttentionLease(string CardKey, string Holder, DateTime 
 
 /// <summary>Installation journal and short card attention leases under TaskRepository/.operator.</summary>
 public sealed class OperatorCoordinationStore(IConfiguration configuration, TimeProvider clock,
-    IHttpClientFactory? clients = null)
+    IHttpClientFactory? clients = null, StudioDecisionStore? decisions = null)
 {
     private static readonly Regex TokenPattern = new(@"(?<![A-Za-z0-9])(?:api|sat|oas|inv|rnr|enr|ssn|otl)\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{8,})?",
         RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
@@ -111,12 +114,13 @@ public sealed class OperatorCoordinationStore(IConfiguration configuration, Time
             || request.Kind?.Trim().ToLowerInvariant() is not ("observed" or "decided" or "did" or "handoff"))
             throw new ArgumentException("A project, valid kind and text up to 16000 characters are required.");
         if (clients is null || !UsesTaskServer) return Append(actor, request);
+        var id = RecordJournalDecision(actor, request);
         using var outbound = new HttpRequestMessage(HttpMethod.Post, "/api/v1/studio/operator-log")
         {
             Content = JsonContent.Create(new
             {
                 request.Project, request.Kind, Text = Redact(request.Text ?? ""), request.CardKeys,
-                request.AuditIds,
+                request.AuditIds, DecisionId = id,
             }),
         };
         outbound.Headers.TryAddWithoutValidation("X-Actor-Id", actor);
@@ -190,9 +194,27 @@ public sealed class OperatorCoordinationStore(IConfiguration configuration, Time
                 request.Project.Trim(), kind, Redact(request.Text.Trim()),
                 (request.CardKeys ?? []).Select(value => Redact(value.Trim())).Where(value => value.Length > 0).Distinct().Take(50).ToArray(),
                 (request.AuditIds ?? []).Select(value => Redact(value.Trim())).Where(value => value.Length > 0).Distinct().Take(50).ToArray());
+            entry = entry with { DecisionId = RecordJournalDecision(actor, request, entry.TimeUtc) };
             File.AppendAllText(LogPath, JsonSerializer.Serialize(entry) + "\n");
             return entry;
         }
+    }
+
+    private string? RecordJournalDecision(string actor, OperatorLogRequest write, DateTime? at = null)
+    {
+        if (decisions is null || !string.Equals(write.Kind?.Trim(), "decided", StringComparison.OrdinalIgnoreCase)
+            || write.Text is not { } rawText || write.Project is not { } project) return null;
+        var source = StudioDecisionWriter.Source("operator-journal", Guid.NewGuid().ToString("N"));
+        var text = Redact(rawText.Trim());
+        var step = StudioDecisionWriter.Step("operator-journal", at ?? clock.GetUtcNow().UtcDateTime,
+            "recorded", null, Redact(actor), StudioDecisionDecider.ActorKind(actor));
+        return decisions.Create(source, project.Trim() == "*" ? null : project.Trim(), text,
+            [new("recorded", "Recorded")],
+            new StudioDecisionPlaces
+            {
+                CardKeys = (write.CardKeys ?? []).Select(value => Redact(value.Trim()))
+                    .Where(value => value.Length > 0).Distinct().Take(50).ToArray(),
+            }, step);
     }
 
     public IReadOnlyList<OperatorLogEntry> Read(string? project, long after, int limit = 200, ProjectRecord? registered = null, string? kind = null)

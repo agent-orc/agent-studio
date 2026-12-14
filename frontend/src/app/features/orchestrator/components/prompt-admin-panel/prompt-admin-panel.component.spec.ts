@@ -94,7 +94,7 @@ function coverage(): PromptCoverageResponse {
     pendingSites: 2,
     items: [
       { component: 'backend/Features/Runner/ProjectRunner.cs', status: 'covered', detail: 'Migrated to templates.' },
-      { component: 'backend/Features/Runner/ReviewDecisionOrchestrator.cs', status: 'covered', detail: 'Template-backed.' },
+      { component: 'backend/Features/Review/ReviewDecisionOrchestrator.cs', status: 'covered', detail: 'Template-backed.' },
       { component: 'backend/Features/Runner/GlobalOrchestratorBootstrap.cs', status: 'covered', detail: 'Template-backed.' },
       { component: 'backend/Features/Drift/CodePatternDriftAnalysisService.cs', status: 'covered', detail: 'Template-backed.' },
       { component: 'backend/Features/Runner/OrchestratorChat.cs', status: 'pending', detail: 'Still inline.' },

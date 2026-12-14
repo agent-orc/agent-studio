@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Review;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -59,6 +60,46 @@ public sealed class EngineReviewGradeEvidenceTests : IDisposable
         // The engine owns the shared projection: no timeline rows, journal still open.
         Assert.Equal(timelineBefore, stack.Timeline.ReadAll(card.FolderPath).Count);
         Assert.False(RemoteReviewSettlementJournal.Read(card.FolderPath, attemptId).Entry!.EvidenceComplete);
+    }
+
+    [Theory]
+    [InlineData("ReviewInfra", "PlanCommitUnavailable", "Review plan commit a1 is unavailable.")]
+    [InlineData(Contract.ReviewOutcomeKinds.DeliveryPredatesReviewPlan, null,
+        "Review plan needs scripts/lint-repository.mjs, which this delivery predates; merge round sent.")]
+    public async Task Early_worker_reason_survives_required_test_settlement_and_projection(
+        string outcome, string? classification, string message)
+    {
+        var stack = Build();
+        var card = Seed(stack, "early-worker");
+        var attemptId = Assert.Single(card.ReviewAttemptIds);
+        const string filter = "FullyQualifiedName~Example.RequiredTests.";
+        var required = new Contract.ReviewCommandDto("verify-required", "build-tests", "sh",
+            ["-lc", $"dotnet test --filter \"{filter}\""], RequiredTests: new(filter, ["Example.RequiredTests"]));
+        var plan = new Contract.ReviewPlanDto([required], [required.Aspect], IntegrationRef: "develop");
+        var entry = Journal(stack, card, attemptId, normalize: report =>
+            ReviewMeasurementPolicy.NormalizeReport(report with
+            {
+                Outcome = outcome, FailureClassification = classification, Summary = message,
+            }, plan));
+        var persisted = RemoteReviewSettlementJournal.Read(card.FolderPath, attemptId).Entry!;
+
+        await stack.Worker.ProcessAsync(new RemoteReviewEvidenceProjectionRequest(
+            attemptId, card.TaskKey, stack.Authority.GetReview(attemptId)!, persisted.Report,
+            RemoteReviewReportEvidence.EvidenceFileName(attemptId), entry.ReportSha256,
+            ReceivedAt, ReceivedAt), CancellationToken.None);
+
+        Assert.Equal(outcome, persisted.Report.Outcome);
+        Assert.Equal(classification, persisted.Report.FailureClassification);
+        Assert.StartsWith(message, persisted.Report.Summary, StringComparison.Ordinal);
+        if (outcome == "ReviewInfra")
+            Assert.Equal(Contract.ReviewRequiredTestPolicy.Incomplete, Assert.Single(persisted.Report.Verdicts).Classification);
+        else
+            Assert.Empty(persisted.Report.Verdicts);
+
+        var attempt = Assert.Single(stack.Projections.Read(Task(stack, card)).Attempts);
+        var projection = JsonSerializer.SerializeToElement(attempt, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.StartsWith(message, projection.GetProperty("summary").GetString(), StringComparison.Ordinal);
+        Assert.Equal(classification, projection.GetProperty("failureClassification").GetString());
     }
 
     [Fact]
@@ -237,7 +278,8 @@ public sealed class EngineReviewGradeEvidenceTests : IDisposable
     }
 
     private static RemoteReviewSettlementEntry Journal(Stack stack, SeededCard card, string attemptId,
-        IReadOnlyList<Contract.ReviewVerdictDto>? verdicts = null)
+        IReadOnlyList<Contract.ReviewVerdictDto>? verdicts = null,
+        Func<Contract.ReviewReportRequest, Contract.ReviewReportRequest>? normalize = null)
     {
         var review = stack.Authority.GetReview(attemptId)!;
         var report = new Contract.ReviewReportRequest(
@@ -248,6 +290,7 @@ public sealed class EngineReviewGradeEvidenceTests : IDisposable
             new Contract.ReviewEnvironmentDto("review-host", "reviewer", "instance", "linux", "x64",
                 "10.0", new Dictionary<string, string>(), new Dictionary<string, string>()),
             [], [], verdicts ?? [], review.AuthorityEpoch);
+        report = normalize?.Invoke(report) ?? report;
         var entry = new RemoteReviewSettlementEntry
         {
             AttemptId = attemptId,

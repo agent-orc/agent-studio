@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
-using AgentStudio.Persistence;
+using AgentStudio.Infrastructure.Persistence;
 
 namespace AgentStudio.Operator;
 
@@ -88,7 +88,7 @@ internal sealed class OperatorAdmissionJournal(IConfiguration config, IAtomicJso
         try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
         catch (IOException ex)
         {
-            AgentStudio.Diagnostics.SilentCatch.Note(ex, "Operator admission journal lock unavailable");
+            AgentStudio.Shared.SilentCatch.Note(ex, "Operator admission journal lock unavailable");
             return null;
         }
     }

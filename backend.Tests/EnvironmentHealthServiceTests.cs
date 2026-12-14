@@ -808,6 +808,28 @@ public sealed class EnvironmentHealthServiceTests : IDisposable
         Assert.NotNull(Assert.Single(state.Environments["stage"].IncidentHistory).EndedAt);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Retention_keeps_completed_incidents_for_declared_and_removed_environments(bool declared)
+    {
+        var fixture = Build(extraDeclaration: declared ? Production() : null);
+        var opened = _clock.GetUtcNow().AddDays(-500);
+        var incident = new EnvironmentIncident("production/old", "production", "Production",
+            opened, opened.AddHours(1), EnvironmentKind: EnvironmentKinds.Production);
+        fixture.Store.Save(Project, new ProjectHealthState
+        {
+            Environments = new() { ["production"] = new() { IncidentHistory = [incident] } },
+        });
+
+        _target.Respond(HttpStatusCode.OK, "ok");
+        await fixture.Service.RunDueAsync();
+
+        var state = fixture.Store.Load(Project);
+        Assert.Equal(_clock.GetUtcNow(), state.LastRetentionAt);
+        Assert.Equal(incident, Assert.Single(state.Environments["production"].IncidentHistory));
+    }
+
     [Fact]
     public async Task ARemovedCheck_ClosesItsOpenIncident()
     {

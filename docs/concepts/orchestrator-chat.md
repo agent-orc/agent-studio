@@ -229,6 +229,89 @@ Markdown body. This is load-bearing for task microcards: they are host-hydrated
 inside rendered Markdown, so an unnecessary `safeHtml` refresh would discard
 and recreate only those enriched nodes while ordinary text appeared stable.
 
+## Streamed Chat Turns (CH-1)
+
+Slice CH-1 of the [Studio chat parity Dossier](../studio-chat-claude-code-parity/index.html)
+runs a chat turn asynchronously, publishes its steps while the model works,
+and lets the operator stop it. It implements decision CH-D1 option A, released
+by the owner on 13 December 2026: the turn still runs as one
+`codex exec --experimental-json` call with the same sandbox, quota admission
+and remote path; the backend reads its JSON lines as they arrive. The
+synchronous `POST .../orchestrator-chat` route above is unchanged for current
+clients.
+
+Routes, for `{contextKey}` of the form `project:<PROJ>`, `task:<PROJ>/<KEY>`
+and `workbench:<PROJ>/<KEY>`:
+
+- `POST /api/runner/{contextKey}/orchestrator-chat/turns` takes the same body
+  as the synchronous POST, with the same public-demo admission
+  (`WithPublicDemoExecutionDenied`) and envelope validation. It answers `202`
+  with `{ contextKey, turnId, status: "running" }` before the model finishes.
+  An envelope that disagrees with the route answers `400` with `code` and
+  `error`, and no turn is created.
+- `GET /api/runner/{contextKey}/orchestrator-chat/turns/{turnId}/events?after={seq}`
+  answers `{ contextKey, turnId, status, lastSeq, droppedEvents, events }`
+  with the turn's events whose `seq` is greater than `after` (default `0`).
+- `POST /api/runner/{contextKey}/orchestrator-chat/turns/{turnId}/stop` stops a
+  running turn and waits up to 5 s for it to end, then answers
+  `{ contextKey, turnId, status }`. Stopping an ended turn changes nothing and
+  returns its status, so the call is idempotent.
+
+An unknown turn id answers `404` on both turn routes.
+
+Every event carries `type`, `contextKey`, `turnId`, a `seq` that starts at 1
+and grows by one per event of the turn, `at`, and a short human `label`.
+Step events also carry `stepId` (the CLI item id), `kind` and `status`
+(`running`, `completed` or `failed`); text events carry `text`; terminal
+events carry `status` and, when a reply was stored, `replyTurnId`.
+
+| Codex frame | Chat event |
+|---|---|
+| `item.started` of a command, tool call, web search, file change or plan | `step.started` |
+| `item.completed` of the same items, and of a reasoning summary | `step.completed` (a reasoning summary has its `text`) |
+| `item.completed` of an `agent_message` | `text.completed` |
+| process ended with an answer | `turn.finished` |
+| stop requested before the answer | `turn.stopped` |
+| CLI error, timeout or refused admission | `turn.failed` |
+
+Kinds are `command`, `read`, `search`, `file_change`, `web_search`,
+`tool_call`, `reasoning`, `plan`, `error` and `other`. Codex reports file
+reads and searches as shell commands; the program of the unwrapped command
+selects `read` (`cat`, `sed`, `head`, ...) or `search` (`rg`, `grep`, `find`,
+`ls`, ...). The mapping is `CodexOutputRenderer.ReadItem`, the same mapping
+that renders Codex activity markers for card runs. Codex exec emits whole
+agent messages only, so the CLI produces `text.completed` and no
+`text.delta`; `text.delta` is reserved for a runtime that streams partial
+text. A `step.completed` can arrive without a `step.started` when the CLI
+reports an item only once.
+
+Events go to the project's group on the existing TaskHub connection as
+`orchestratorChatTurnEvent`, in `seq` order. The hub is a delivery path;
+the turn's event log is authoritative, so a client that reconnects reads the
+events route with the last `seq` it saw. The log keeps 500 step and text
+events per turn and counts later ones in `droppedEvents`; the terminal event
+is always kept. The service keeps the 200 most recent finished turns next to
+all running ones.
+
+Steps and turn status live only in that in-memory log. Stored transcript
+turns get no new fields in this slice, so transcripts written before CH-1
+load unchanged. A finished turn stores its reply exactly as the synchronous
+route does. A stopped turn cancels the turn's token, which kills the Codex
+process tree, and stores the agent message text seen so far as the reply
+through the same transcript persistence; a turn stopped before any answer
+text stores an empty reply with the error message "Stopped before the model
+answered." Turns are not kept across a backend restart: an earlier turn id
+answers `404`, so no turn from before a restart is ever reported as running.
+Host shutdown stops every running turn so no Codex process outlives the
+backend.
+
+Remote Runner turns stream no steps today: the Runner's chat completion
+returns only the final reply, so a remote turn emits only its terminal
+event. Stopping a remote turn before a Runner claims it removes the queued
+work; after the claim, the Runner finishes its CLI process and the result is
+discarded. When quota admission routes a turn to a CLI other than Codex, the
+turn likewise emits only its terminal event.
+
 ## Execution Location and Checkout Context
 
 ### Chat execution readiness
@@ -249,6 +332,21 @@ prepares a dedicated `project-chat-<slot>` worktree from the same per-project gi
 cache used by card runs, fetches the configured integration branch, and starts
 the selected CLI with that checkout as its working directory. A project without a remote
 assignment continues to use the local project root.
+
+Local turns pass a per-context gate (CH-4, decision CH-D5 option A). Turns of
+one context (`project:`, `task:`, `workbench:` or `global`) run one after
+another; turns of different contexts run at the same time, up to
+`Orchestrator:ChatMaxConcurrentTurns` turns on the host (default `2`, values
+below 1 fall back to the default). Waiting turns are admitted in arrival order,
+but a turn whose context is busy does not hold back a later turn of a free
+context. Quota admission still runs for every admitted turn. While a local turn
+waits, `GET /api/runner/project-chat/status?projectName=&contextKey=` returns
+`state: "queued"`, `runnerId: "local"`, its `queuedAt`, a `reason`, and a
+one-based `queuePosition` among all waiting local turns; the side sheet shows
+"Queued at position N". A running local turn returns `state: "running"`
+with `startedAt`; remote turns keep their broker status, and `queuePosition`
+is absent for them. Remote Runner turns bypass the gate; a turn that falls
+back to the workstation because its Runner is unreachable passes it.
 
 Studio never reaches into a Runner over SSH. The Runner pulls an opaque chat
 work item through claim, renew, and fenced completion endpoints. Interactive
@@ -519,7 +617,8 @@ TokenEconomy cost with its catalogue version. This applies to every context
 kind: project, task, and Dossier (`workbench:`) sessions share one send path,
 and a Dossier turn stores its metadata in its own isolated transcript. Queue time is measured from
 enqueue until claim; run time is measured from claim until completion. Local
-turns use the workstation host and the local session gate. Missing provider
+turns use the workstation host and the per-context chat gate; queue time is
+measured from send until the gate admits the turn. Missing provider
 fields remain absent rather than becoming zero. Workspace visibility defaults
 on; a project can override it, and the chat header has a user preference.
 The `coding-agent-chat` 0.5.0 metadata binding is gated by its exact package

@@ -127,34 +127,34 @@ backend/Host/Program.cs,Host,193,AddSingleton,AgentStudio.Runner.OrchestrationRo
 backend/Host/Program.cs,Host,194,AddSingleton,AgentStudio.Runner.MonolithOrchestrationStore,Runner,AgentStudio.Runner.MonolithOrchestrationStore,Runner,generic
 backend/Host/Program.cs,Host,195,AddSingleton,AgentStudio.Runner.OrchestratorDecisionStore,Runner,AgentStudio.Runner.OrchestratorDecisionStore,Runner,generic
 backend/Host/Program.cs,Host,196,AddSingleton,AgentStudio.Runner.DecisionRuleVersionStore,Runner,AgentStudio.Runner.DecisionRuleVersionStore,Runner,generic
-backend/Host/Program.cs,Host,198,AddSingleton,AgentStudio.Personas.PersonaCatalogue,Personas,AgentStudio.Personas.PersonaCatalogue,Personas,generic+factory
-backend/Host/Program.cs,Host,199,AddSingleton,AgentStudio.Personas.PersonaActivationStore,Personas,AgentStudio.Personas.PersonaActivationStore,Personas,generic
-backend/Host/Program.cs,Host,200,AddSingleton,AgentStudio.Personas.PersonaSchedulingService,Personas,AgentStudio.Personas.PersonaSchedulingService,Personas,generic
-backend/Host/Program.cs,Host,201,AddSingleton,AgentStudio.Personas.PersonaItemStore,Personas,AgentStudio.Personas.PersonaItemStore,Personas,generic
-backend/Host/Program.cs,Host,202,AddSingleton,AgentStudio.Personas.PersonaManagerService,Personas,AgentStudio.Personas.PersonaManagerService,Personas,generic
-backend/Host/Program.cs,Host,203,AddSingleton,AgentStudio.Personas.PersonaProposalLifecycle,Personas,AgentStudio.Personas.PersonaProposalLifecycle,Personas,generic
-backend/Host/Program.cs,Host,204,AddSingleton,AgentStudio.Personas.PersonaReportStore,Personas,AgentStudio.Personas.PersonaReportStore,Personas,generic
-backend/Host/Program.cs,Host,205,AddSingleton,AgentStudio.Personas.PersonaReportRatingStore,Personas,AgentStudio.Personas.PersonaReportRatingStore,Personas,generic
-backend/Host/Program.cs,Host,206,AddSingleton,AgentStudio.Personas.OpsPostureSnapshotStore,Personas,AgentStudio.Personas.OpsPostureSnapshotStore,Personas,generic
-backend/Host/Program.cs,Host,207,AddSingleton,AgentStudio.Personas.PersonaOccurrenceService,Personas,AgentStudio.Personas.PersonaOccurrenceService,Personas,generic
-backend/Host/Program.cs,Host,208,AddSingleton,AgentStudio.Personas.PersonaSweepCoordinator,Personas,AgentStudio.Personas.PersonaSweepCoordinator,Personas,generic
-backend/Host/Program.cs,Host,209,AddSingleton,AgentStudio.Personas.FleetDiagnosisGrounds,Personas,AgentStudio.Personas.FleetDiagnosisGrounds,Personas,generic
-backend/Host/Program.cs,Host,210,AddSingleton,AgentStudio.Personas.InstallationModelWatch,Personas,AgentStudio.Personas.InstallationModelWatch,Personas,generic
-backend/Host/Program.cs,Host,211,AddSingleton,AgentStudio.Personas.InstallationDuties,Personas,AgentStudio.Personas.InstallationDuties,Personas,generic
-backend/Host/Program.cs,Host,212,AddSingleton,AgentStudio.Personas.InstallationChiefOfStaff,Personas,AgentStudio.Personas.InstallationChiefOfStaff,Personas,generic+factory
-backend/Host/Program.cs,Host,218,AddSingleton,AgentStudio.Personas.InstallationTeam,Personas,AgentStudio.Personas.InstallationTeam,Personas,generic
-backend/Host/Program.cs,Host,219,AddSingleton,AgentStudio.Personas.InstallationOperationsDuty,Personas,AgentStudio.Personas.InstallationOperationsDuty,Personas,generic
-backend/Host/Program.cs,Host,220,AddSingleton,AgentStudio.Personas.InstallationOperationsSources,Personas,AgentStudio.Personas.InstallationOperationsSources,Personas,generic
-backend/Host/Program.cs,Host,221,AddSingleton,AgentStudio.Operator.IOperatorDecisionFactSource,Operator,AgentStudio.Personas.InstallationWardenHandoffs,Personas,generic
-backend/Host/Program.cs,Host,222,AddSingleton,AgentStudio.Personas.InstallationSpendSources,Personas,AgentStudio.Personas.InstallationSpendSources,Personas,generic
-backend/Host/Program.cs,Host,223,AddSingleton,AgentStudio.Personas.InstallationQualitySources,Personas,AgentStudio.Personas.InstallationQualitySources,Personas,generic
-backend/Host/Program.cs,Host,224,AddSingleton,AgentStudio.Personas.InstallationResearchCards,Personas,AgentStudio.Personas.InstallationResearchCards,Personas,generic
-backend/Host/Program.cs,Host,225,AddSingleton,AgentStudio.Personas.InstallationAssignments,Personas,AgentStudio.Personas.InstallationAssignments,Personas,generic
-backend/Host/Program.cs,Host,226,AddSingleton,AgentStudio.Personas.InstallationAssignmentModel,Personas,AgentStudio.Personas.InstallationAssignmentModel,Personas,generic
-backend/Host/Program.cs,Host,227,AddSingleton,AgentStudio.Personas.InstallationAssignmentFacts,Personas,AgentStudio.Personas.InstallationAssignmentFacts,Personas,generic
+backend/Host/Program.cs,Host,198,AddSingleton,AgentStudio.TeamMembers.TeamMemberCatalogue,Team members,AgentStudio.TeamMembers.TeamMemberCatalogue,Team members,generic+factory
+backend/Host/Program.cs,Host,199,AddSingleton,AgentStudio.TeamMembers.TeamMemberActivationStore,Team members,AgentStudio.TeamMembers.TeamMemberActivationStore,Team members,generic
+backend/Host/Program.cs,Host,200,AddSingleton,AgentStudio.TeamMembers.TeamMemberSchedulingService,Team members,AgentStudio.TeamMembers.TeamMemberSchedulingService,Team members,generic
+backend/Host/Program.cs,Host,201,AddSingleton,AgentStudio.TeamMembers.TeamMemberItemStore,Team members,AgentStudio.TeamMembers.TeamMemberItemStore,Team members,generic
+backend/Host/Program.cs,Host,202,AddSingleton,AgentStudio.TeamMembers.TeamMemberManagerService,Team members,AgentStudio.TeamMembers.TeamMemberManagerService,Team members,generic
+backend/Host/Program.cs,Host,203,AddSingleton,AgentStudio.TeamMembers.TeamMemberProposalLifecycle,Team members,AgentStudio.TeamMembers.TeamMemberProposalLifecycle,Team members,generic
+backend/Host/Program.cs,Host,204,AddSingleton,AgentStudio.TeamMembers.TeamMemberReportStore,Team members,AgentStudio.TeamMembers.TeamMemberReportStore,Team members,generic
+backend/Host/Program.cs,Host,205,AddSingleton,AgentStudio.TeamMembers.TeamMemberReportRatingStore,Team members,AgentStudio.TeamMembers.TeamMemberReportRatingStore,Team members,generic
+backend/Host/Program.cs,Host,206,AddSingleton,AgentStudio.TeamMembers.OpsPostureSnapshotStore,Team members,AgentStudio.TeamMembers.OpsPostureSnapshotStore,Team members,generic
+backend/Host/Program.cs,Host,207,AddSingleton,AgentStudio.TeamMembers.TeamMemberOccurrenceService,Team members,AgentStudio.TeamMembers.TeamMemberOccurrenceService,Team members,generic
+backend/Host/Program.cs,Host,208,AddSingleton,AgentStudio.TeamMembers.TeamMemberSweepCoordinator,Team members,AgentStudio.TeamMembers.TeamMemberSweepCoordinator,Team members,generic
+backend/Host/Program.cs,Host,209,AddSingleton,AgentStudio.TeamMembers.FleetDiagnosisGrounds,Team members,AgentStudio.TeamMembers.FleetDiagnosisGrounds,Team members,generic
+backend/Host/Program.cs,Host,210,AddSingleton,AgentStudio.TeamMembers.InstallationModelWatch,Team members,AgentStudio.TeamMembers.InstallationModelWatch,Team members,generic
+backend/Host/Program.cs,Host,211,AddSingleton,AgentStudio.TeamMembers.InstallationDuties,Team members,AgentStudio.TeamMembers.InstallationDuties,Team members,generic
+backend/Host/Program.cs,Host,212,AddSingleton,AgentStudio.TeamMembers.InstallationChiefOfStaff,Team members,AgentStudio.TeamMembers.InstallationChiefOfStaff,Team members,generic+factory
+backend/Host/Program.cs,Host,218,AddSingleton,AgentStudio.TeamMembers.InstallationTeam,Team members,AgentStudio.TeamMembers.InstallationTeam,Team members,generic
+backend/Host/Program.cs,Host,219,AddSingleton,AgentStudio.TeamMembers.InstallationOperationsDuty,Team members,AgentStudio.TeamMembers.InstallationOperationsDuty,Team members,generic
+backend/Host/Program.cs,Host,220,AddSingleton,AgentStudio.TeamMembers.InstallationOperationsSources,Team members,AgentStudio.TeamMembers.InstallationOperationsSources,Team members,generic
+backend/Host/Program.cs,Host,221,AddSingleton,AgentStudio.Operator.IOperatorDecisionFactSource,Operator,AgentStudio.TeamMembers.InstallationWardenHandoffs,Team members,generic
+backend/Host/Program.cs,Host,222,AddSingleton,AgentStudio.TeamMembers.InstallationSpendSources,Team members,AgentStudio.TeamMembers.InstallationSpendSources,Team members,generic
+backend/Host/Program.cs,Host,223,AddSingleton,AgentStudio.TeamMembers.InstallationQualitySources,Team members,AgentStudio.TeamMembers.InstallationQualitySources,Team members,generic
+backend/Host/Program.cs,Host,224,AddSingleton,AgentStudio.TeamMembers.InstallationResearchCards,Team members,AgentStudio.TeamMembers.InstallationResearchCards,Team members,generic
+backend/Host/Program.cs,Host,225,AddSingleton,AgentStudio.TeamMembers.InstallationAssignments,Team members,AgentStudio.TeamMembers.InstallationAssignments,Team members,generic
+backend/Host/Program.cs,Host,226,AddSingleton,AgentStudio.TeamMembers.InstallationAssignmentModel,Team members,AgentStudio.TeamMembers.InstallationAssignmentModel,Team members,generic
+backend/Host/Program.cs,Host,227,AddSingleton,AgentStudio.TeamMembers.InstallationAssignmentFacts,Team members,AgentStudio.TeamMembers.InstallationAssignmentFacts,Team members,generic
 backend/Host/Program.cs,Host,228,AddHttpClient,System.TimeSpan,(external),System.TimeSpan,(external),factory
-backend/Host/Program.cs,Host,231,AddSingleton,AgentStudio.Personas.ModelWatchInventory,Personas,AgentStudio.Personas.ModelWatchInventory,Personas,generic
-backend/Host/Program.cs,Host,232,AddSingleton,AgentStudio.Personas.ModelWatchSources,Personas,AgentStudio.Personas.ModelWatchSources,Personas,generic
+backend/Host/Program.cs,Host,231,AddSingleton,AgentStudio.TeamMembers.ModelWatchInventory,Team members,AgentStudio.TeamMembers.ModelWatchInventory,Team members,generic
+backend/Host/Program.cs,Host,232,AddSingleton,AgentStudio.TeamMembers.ModelWatchSources,Team members,AgentStudio.TeamMembers.ModelWatchSources,Team members,generic
 backend/Host/Program.cs,Host,233,AddHttpClient,void,(external),void,(external),factory
 backend/Host/Program.cs,Host,236,AddSingleton,AgentStudio.Magazine.WeeklyIssueStore,Magazine,AgentStudio.Magazine.WeeklyIssueStore,Magazine,generic
 backend/Host/Program.cs,Host,237,AddSingleton,AgentStudio.Magazine.WeeklyIssueEditor,Magazine,AgentStudio.Magazine.WeeklyIssueEditor,Magazine,generic
@@ -638,8 +638,8 @@ backend/Host/Program.cs,Host,1349,AddSingleton,AgentStudio.Pipeline.PostMergeRun
 backend/Host/Program.cs,Host,1350,AddSingleton,AgentStudio.Pipeline.PostMergeGateScheduler,Pipeline,AgentStudio.Pipeline.PostMergeGateScheduler,Pipeline,generic
 backend/Host/Program.cs,Host,1351,AddSingleton,AgentStudio.Pipeline.TestQuarantineStore,Pipeline,AgentStudio.Pipeline.TestQuarantineStore,Pipeline,generic+factory
 backend/Host/Program.cs,Host,1354,AddSingleton,AgentStudio.Security.IOperatorGateEvidence,Security,AgentStudio.Security.PostMergeGateEvidence,Security,generic
-backend/Host/Program.cs,Host,1357,AddSingleton,AgentStudio.Personas.ILineGuardianClassifier,Personas,AgentStudio.Personas.LineGuardianClassifier,Personas,generic
-backend/Host/Program.cs,Host,1358,AddSingleton,AgentStudio.Personas.LineGuardianStore,Personas,AgentStudio.Personas.LineGuardianStore,Personas,generic+factory
+backend/Host/Program.cs,Host,1357,AddSingleton,AgentStudio.TeamMembers.ILineGuardianClassifier,Team members,AgentStudio.TeamMembers.LineGuardianClassifier,Team members,generic
+backend/Host/Program.cs,Host,1358,AddSingleton,AgentStudio.TeamMembers.LineGuardianStore,Team members,AgentStudio.TeamMembers.LineGuardianStore,Team members,generic+factory
 backend/Host/Program.cs,Host,1361,AddSingleton,AgentStudio.Pipeline.PostMergeIncidentService,Pipeline,AgentStudio.Pipeline.PostMergeIncidentService,Pipeline,generic
 backend/Host/Program.cs,Host,1362,AddSingleton,AgentStudio.Pipeline.PostMergeModeService,Pipeline,AgentStudio.Pipeline.PostMergeModeService,Pipeline,generic
 backend/Host/Program.cs,Host,1364,AddSingleton,AgentStudio.Pipeline.IDevelopCoverageGit,Pipeline,AgentStudio.Pipeline.DevelopCoverageGit,Pipeline,generic
@@ -800,7 +800,7 @@ backend/Host/Program.cs,Host,1689,AddSingleton,AgentStudio.Watcher.IWatcherSigna
 backend/Host/Program.cs,Host,1690,AddSingleton,AgentStudio.Watcher.IWatcherSignalProbe,Watcher,AgentStudio.Watcher.OperationalStallProbe,Watcher,generic
 backend/Host/Program.cs,Host,1691,AddSingleton,AgentStudio.Watcher.WatcherHostedService,Watcher,AgentStudio.Watcher.WatcherHostedService,Watcher,generic
 backend/Host/Program.cs,Host,1694,AddHostedService,AgentStudio.Watcher.WatcherHostedService,Watcher,AgentStudio.Watcher.WatcherHostedService,Watcher,generic+factory
-backend/Host/Program.cs,Host,1695,AddHostedService,AgentStudio.Personas.InstallationAssignmentRunner,Personas,AgentStudio.Personas.InstallationAssignmentRunner,Personas,generic
+backend/Host/Program.cs,Host,1695,AddHostedService,AgentStudio.TeamMembers.InstallationAssignmentRunner,Team members,AgentStudio.TeamMembers.InstallationAssignmentRunner,Team members,generic
 backend/Host/Program.cs,Host,1701,AddSingleton,AgentStudio.Operator.OperatorDecisionOptions,Operator,AgentStudio.Operator.OperatorDecisionOptions,Operator,generic+factory
 backend/Host/Program.cs,Host,1702,AddSingleton,AgentStudio.Operator.OperatorCoordinationStore,Operator,AgentStudio.Operator.OperatorCoordinationStore,Operator,generic
 backend/Host/Program.cs,Host,1704,AddHostedService,AgentStudio.TaskServer.OperatorCaseRetentionService,(external),AgentStudio.TaskServer.OperatorCaseRetentionService,(external),generic+factory
@@ -848,10 +848,10 @@ backend/Host/Program.cs,Host,1799,AddSingleton,AgentStudio.Operator.DecisionDesk
 backend/Host/Program.cs,Host,1800,AddSingleton,AgentStudio.Tasks.AcceptanceDispositionAdapter,Tasks,AgentStudio.Tasks.AcceptanceDispositionAdapter,Tasks,generic
 backend/Host/Program.cs,Host,1801,AddSingleton,AgentStudio.Operator.OperatorDecisionPublisher,Operator,AgentStudio.Operator.OperatorDecisionPublisher,Operator,generic
 backend/Host/Program.cs,Host,1804,AddHostedService,AgentStudio.Operator.OperatorDecisionPublisher,Operator,AgentStudio.Operator.OperatorDecisionPublisher,Operator,generic+factory
-backend/Host/Program.cs,Host,1805,AddSingleton,AgentStudio.Personas.IFleetOperatorFacts,Personas,AgentStudio.Personas.FleetOperatorFacts,Personas,generic
-backend/Host/Program.cs,Host,1806,AddSingleton,AgentStudio.Personas.FleetOperatorScope,Personas,AgentStudio.Personas.FleetOperatorScope,Personas,generic
-backend/Host/Program.cs,Host,1807,AddSingleton,AgentStudio.Personas.FleetOperatorJournal,Personas,AgentStudio.Personas.FleetOperatorJournal,Personas,generic
-backend/Host/Program.cs,Host,1808,AddHostedService,AgentStudio.Personas.FleetOperatorSubscriber,Personas,AgentStudio.Personas.FleetOperatorSubscriber,Personas,generic
+backend/Host/Program.cs,Host,1805,AddSingleton,AgentStudio.TeamMembers.IFleetOperatorFacts,Team members,AgentStudio.TeamMembers.FleetOperatorFacts,Team members,generic
+backend/Host/Program.cs,Host,1806,AddSingleton,AgentStudio.TeamMembers.FleetOperatorScope,Team members,AgentStudio.TeamMembers.FleetOperatorScope,Team members,generic
+backend/Host/Program.cs,Host,1807,AddSingleton,AgentStudio.TeamMembers.FleetOperatorJournal,Team members,AgentStudio.TeamMembers.FleetOperatorJournal,Team members,generic
+backend/Host/Program.cs,Host,1808,AddHostedService,AgentStudio.TeamMembers.FleetOperatorSubscriber,Team members,AgentStudio.TeamMembers.FleetOperatorSubscriber,Team members,generic
 backend/Host/Program.cs,Host,1812,AddSingleton,AgentStudio.Watcher.StallInterventionStore,Watcher,AgentStudio.Watcher.StallInterventionStore,Watcher,generic
 backend/Host/Program.cs,Host,1813,AddSingleton,AgentStudio.Watcher.ProviderRouteExclusions,Watcher,AgentStudio.Watcher.ProviderRouteExclusions,Watcher,generic
 backend/Host/Program.cs,Host,1814,AddSingleton,AgentStudio.Watcher.IHostAdmissionControl,Watcher,AgentStudio.Watcher.ClientIdentityAdmissionControl,Watcher,generic

@@ -129,7 +129,7 @@ public sealed class ReadinessGitFacts(IReadinessGit git, TimeProvider clock)
             try { if (Directory.Exists(scratch)) Directory.Delete(scratch, recursive: true); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                AgentStudio.Diagnostics.SilentCatch.Note(error, "ReadinessGitFacts: scratch repository left behind");
+                AgentStudio.Shared.SilentCatch.Note(error, "ReadinessGitFacts: scratch repository left behind");
             }
         }
     }

@@ -46,7 +46,7 @@ public static class DispatchRegistration
             return Results.Ok(new { mode = settings.Get(project).DispatchMode });
         }).RequireStudioRole(StudioRoles.Owner).RequirePermission(IamPermissions.WorkspaceAdminister);
 
-        app.MapGet("/api/projects/{project}/dispatch/personas", (string project, HttpContext context,
+        app.MapGet("/api/projects/{project}/dispatch/team-members", (string project, HttpContext context,
             TaskScannerService scanner, ProjectRegistry projects, DispatchStore store) =>
         {
             var entry = scanner.GetWatchPaths().FirstOrDefault(e => e.Name.Equals(project, StringComparison.OrdinalIgnoreCase));

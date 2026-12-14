@@ -1,6 +1,7 @@
-<div class="studio app--vscode-layout"
-     [class.studio--sidebar-hidden]="!sidebarVisible()"
-     [class.studio--activitybar-right]="activityBarSide() === 'right'"
+<div class="studio"
+     [class.studio--rail]="uiPrefs.sidebarCollapsed()"
+     [class.studio--nav-open]="panelState.mobileNavOpen()"
+     [class.studio--telemetry-open]="featureFlags.protocolTelemetryOpen()"
      data-testid="app-root"
      data-studio="root">
   <!-- AGT-3833: skip links are the first Tab stops; Ctrl+K / Cmd+K lives here
@@ -8,582 +9,314 @@
   <app-studio-keyboard-entry [main]="studioMain"
                              [needsYouAvailable]="headerCockpit.shellAccess.operator()"
                              (searchShortcut)="globalSearchOpen.set(!globalSearchOpen())" />
-  <!-- ============ Titlebar ============ -->
-  <!-- One navigation row. Optional controls carry
-       `data-nav-inline-from`; below that tier they live in the text-only
-       More menu (`STUDIO_HEADER_NAV_ITEMS`). -->
-  <app-studio-navigation-header #cockpitHeader
-                            class="studio-titlebar"
-                            data-testid="studio-titlebar"
-                            [navItems]="headerCockpit.navItems()"
-                            (navSelect)="headerCockpit.onNav($event, cockpitHeader)">
-    <nav class="studio-titlebar__crumbs" aria-label="Breadcrumb" data-testid="studio-titlebar-crumbs"
-         data-nav-inline-from="desktop">
-      @if (activeWorkspaceName(); as workspaceName) {
-        <span class="studio-titlebar__crumb studio-titlebar__crumb--ws"
-              data-testid="studio-titlebar-active-workspace">{{ workspaceName }}</span>
-      }
-    </nav>
 
-    @if (activeWorkspaceName()) {
-      <span class="studio-titlebar__separator" data-nav-inline-from="desktop">/</span>
-    }
+  <!-- ============ Sidebar (Increment 3, AGT-5019) ============ -->
+  <app-studio-sidebar class="studio__nav"
+                      [activeItem]="navLocation().item"
+                      [operator]="headerCockpit.shellAccess.operator()"
+                      [collapsed]="uiPrefs.sidebarCollapsed()"
+                      [chatOpen]="chatOpen()"
+                      [counts]="navCounts()"
+                      (itemSelect)="onNavItem($event)"
+                      (collapsedChange)="uiPrefs.setSidebarCollapsed($event)" />
+  @if (panelState.mobileNavOpen()) {
+    <button type="button" class="studio__nav-backdrop" data-testid="studio-nav-backdrop"
+            aria-label="Close menu" (click)="closeMobileNav()"></button>
+  }
 
-    @if (headerCockpit.shellAccess.operator() && activeTab()?.kind === 'board') {
-      <app-develop-state-indicator [project]="activeProjectName()" />
-    }
-    @if (!productWithoutProject()) {
-      <div class="studio-titlebar__picker" data-testid="studio-project-picker" data-nav-inline-from="tablet">
-        <button #studioPickerTrigger
-                type="button"
-                class="studio-pill studio-pill--picker"
-                [class.studio-pill--active]="true"
-                [style.--studio-pill-color]="activeProjectColor()"
-                data-testid="studio-project-picker-trigger"
-                [cacTooltip]="activeProjectPickerLabel() + ' — click to switch project'"
-                (click)="togglePickerMenu($event)">
-          @if (activeProjectName(); as name) {
-            <span class="studio-pill__glyph"
-                  [style.background]="activeProjectColor()"
-                  aria-hidden="true">{{ activeProjectInitial() }}</span>
-            <span class="studio-pill__label">{{ name }}</span>
-            @if (archivedProjectNames().has(name)) {
-              <app-status-indicator tone="neutral" label="Archived" [compact]="true" />
-            }
-            <span class="studio-pill__count" aria-label="open tasks">{{ activeProjectTotalJobs() }}</span>
-          } @else {
-            <span class="studio-pill__glyph studio-pill__glyph--all" aria-hidden="true">
-              <app-studio-icon name="grid" [size]="11"></app-studio-icon>
-            </span>
-            <span class="studio-pill__label">All projects</span>
-          }
-          <span class="studio-pill__caret" aria-hidden="true">▾</span>
+  <div class="studio-main" data-testid="studio-body">
+    <!-- ============ Header ============ -->
+    <!-- Slot order: menu (phone), workspace / project scope, elevation,
+         search, deploy state, task defaults, theme, Needs you, account
+         (docs/quality/frontend/style-guide/header.md). -->
+    <header class="studio-topbar" data-testid="studio-titlebar">
+      <div class="studio-topbar__scope">
+        <button #navMenuButton type="button" class="studio-topbar__iconbtn studio-topbar__menu" data-testid="studio-nav-menu"
+                aria-label="Open menu" (click)="openMobileNav()">
+          <app-studio-icon name="list" [size]="15" />
         </button>
-
-        @if (headerCockpit.shellAccess.operator() && activeProjectName(); as name) {
-          <button type="button" class="studio-auto-toggle studio-auto-toggle--inline"
-                  [class.studio-auto-toggle--on]="autoModeFor(name) !== 'manual' && autoModeFor(name) !== 'paused'"
-                  data-testid="studio-titlebar-auto-toggle"
-                  [attr.aria-label]="autoModeLabelFor(name) + ', ' + autoToggleTooltip(name)"
-                  [cacTooltip]="autoToggleTooltip(name)"
-                  (click)="toggleAuto.emit(name)">
-            <span class="studio-auto-toggle__dot" aria-hidden="true"></span>
-            <span class="studio-auto-toggle__label">{{ autoModeLabelFor(name) }}</span>
-          </button>
+        @if (activeWorkspaceName(); as workspaceName) {
+          <span class="studio-topbar__workspace" data-testid="studio-titlebar-active-workspace">{{ workspaceName }}</span>
+          <span class="studio-topbar__sep" aria-hidden="true">/</span>
         }
-
-        <app-menu
-          [items]="projectPickerItems()"
-          [open]="pickerOpen()"
-          [anchorEl]="headerCockpit.pickerAnchor() ?? studioPickerTrigger"
-          placement="below"
-          testIdPrefix="studio-project-picker"
-          ariaLabel="Project picker"
-          [minWidth]="240"
-          (itemClick)="onProjectPickerItemClick($event)"
-          (closeRequest)="closePickerMenu()" />
-      </div>
-    }
-
-    <app-elevation-control />
-    <span class="studio-titlebar__spacer"></span>
-
-    <button type="button" class="studio-titlebar__search" data-testid="studio-global-search-trigger"
-            data-nav-inline-from="tablet"
-            cacTooltip="Search tasks, dossiers, wiki pages, commits, files (Ctrl+K)" (click)="globalSearchOpen.set(true)">
-      <app-studio-icon name="search" [size]="13"></app-studio-icon>
-      <span class="studio-titlebar__search-label" data-nav-inline-from="desktop">Search tasks, dossiers, wiki pages, commits, files…</span>
-      <span class="studio-titlebar__kbd" data-nav-inline-from="desktop">Ctrl K</span>
-    </button>
-
-    <div class="studio-titlebar__actions" data-testid="studio-titlebar-actions">
-      <button type="button" class="studio-titlebar__chatbtn" data-testid="studio-titlebar-team"
-              data-nav-inline-from="desktop" (click)="openTeam()">Team</button>
-      <button type="button" class="studio-titlebar__chatbtn" data-testid="studio-titlebar-magazine"
-              data-nav-inline-from="desktop" (click)="openInstallationMagazine()">Magazine</button>
-      @if (headerCockpit.shellAccess.operator()) {
-        @defer (on immediate) {
-          <app-task-defaults-control (cliChange)="defaultCliChange.emit($event)"
-                                     (modelChange)="defaultModelChange.emit($event)" />
-        }
-        <button type="button" class="studio-titlebar__chatbtn" data-testid="studio-titlebar-environment"
-                data-nav-inline-from="tablet" cacTooltip="Open live environment"
-                (click)="environmentOpen.set(true)">Environment</button>
-      }
-      <button type="button"
-              class="studio-titlebar__chatbtn"
-              data-testid="studio-titlebar-chat"
-              data-nav-inline-from="tablet"
-              cacTooltip="Open project chat"
-              (click)="chatToggle.emit()">
-        <app-studio-icon name="bot" [size]="14"></app-studio-icon>
-        <span>Project Chat</span>
-      </button>
-      <button type="button"
-              class="studio-titlebar__iconbtn"
-              data-testid="studio-titlebar-theme"
-              data-nav-inline-from="desktop"
-              [attr.aria-label]="theme() === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
-              [cacTooltip]="theme() === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
-              (click)="toggleTheme()">
-        <app-studio-icon [name]="theme() === 'light' ? 'moon' : 'sun'" [size]="14"></app-studio-icon>
-      </button>
-      @if (headerCockpit.shellAccess.operator()) {
-        @defer (on immediate) { <app-attention-control #attentionControl [deskActive]="activeTab()?.kind === 'decision-desk'"
-                                                       (deskOpened)="decisionDesk()?.focusSelection()" /> }
-      }
-      @if (headerCockpit.shellAccess.operator()) { <button type="button" class="studio-titlebar__chatbtn" data-testid="studio-titlebar-settings"
-              aria-label="Settings" cacTooltip="Workspace settings" (click)="toggleSettings.emit()">
-        <app-studio-icon name="settings" [size]="14" /><span>Settings</span>
-      </button> }
-      <app-account-control />
-    </div>
-  </app-studio-navigation-header>
-  @if (headerCockpit.shellAccess.operator()) { <app-workspace-quota-banner /> }
-  @defer (when headerCockpit.detailFocus() !== null) {
-  <app-usage-detail-surface surfaceId="studio-usage-detail"
-                            [snapshot]="headerCockpit.usage.snapshot()"
-                            [focus]="headerCockpit.detailFocus()"
-                            [returnTrigger]="headerCockpit.openRequest()?.section === 'details' ? 'details' : null"
-                            [now]="headerCockpit.detailNow()"
-                            (closed)="headerCockpit.closeDetail()" />
-  }
-  @defer (when globalSearchOpen()) {
-  <app-global-search
-    [tasks]="globalSearchTasks()"
-    [open]="globalSearchOpen()"
-    (openChange)="globalSearchOpen.set($event)"></app-global-search>
-  }
-  @if (environmentOpen()) {
-    @defer (on immediate) {
-    <app-environment-flow [tasks]="globalSearchTasks()" (closed)="environmentOpen.set(false)" />
-    }
-  }
-
-  <!-- ============ Body ============ -->
-  <!-- Grid columns are conditional on `sidebarVisible()`: when the
-       sidebar is hidden, the `<aside class="studio-sidebar">` is removed
-       from the DOM entirely (Angular `@if`), so the grid drops to two
-       columns (activitybar + editor). Keeping a 3rd `1fr` column while
-       only two children render pushed the editor into a 0px middle
-       slot and left the workspace painting empty — looked exactly like
-       the detail view had been closed. -->
-  <!-- The trailing `auto` track hosts the orchestrator rail projected
-       below via [studioOrchestratorRail]. The orchestrator-side-sheet
-       :host animates its own width 0 → panelWidth, and the `auto` grid
-       track shrinks/grows with it so the editor reclaims the space when
-       the rail is closed. Moving the rail inside studio-body keeps the
-       titlebar (above) and statusbar (below) spanning the full shell
-       width while activity bar + orchestrator anchor the left/right
-       edges — VS-Code-style panel layout. -->
-  <div class="studio-body" data-testid="studio-body"
-       [style.grid-template-columns]="sidebarVisible()
-           ? 'var(--studio-activitybar-w) minmax(0, ' + sidebarWidth() + 'px) minmax(0, 1fr) auto'
-           : 'var(--studio-activitybar-w) minmax(0, 1fr) auto'">
-    <!-- Activity bar -->
-    <app-studio-activity-bar
-      [items]="activityBarItems"
-      [activeKey]="activeActivityKey()"
-      [badgeCounts]="activityBarBadgeCounts()"
-      (panelToggle)="togglePanel($event)"
-      (openWorkbenchesRequest)="openWorkbenches(null)" />
-
-    <!-- Sidebar host -->
-    @if (sidebarVisible()) {
-      <!-- Width is owned by the grid track in .studio-body (minmax(0,
-           sidebarWidth)px). Setting [style.width.px] on the <aside> would
-           pin its layout width to sidebarWidth() even when the grid track
-           shrinks (e.g. the orchestrator side sheet opens and pushes the
-           studio-shell), so the sidebar would stick out past its track
-           and the editor content would clip via .app-shell overflow. -->
-      <aside class="studio-sidebar"
-             [attr.data-active-panel]="activePanel()"
-             data-testid="studio-sidebar">
-        <!-- Header per panel -->
-        <app-studio-sidebar-header [title]="activePanel()" testid="studio-sidebar-header">
-          @if (activePanel() === 'explorer') {
-            <button actions
+        @if (!productWithoutProject()) {
+          <div class="studio-titlebar__picker" data-testid="studio-project-picker">
+            <button #studioPickerTrigger
                     type="button"
-                    class="studio-sidebar-header__action"
-                    data-testid="studio-sidebar-add-workspace"
-                    cacTooltip="Create workspace"
-                    aria-label="Create workspace"
-                    (click)="onAddWorkspace()">
-              <app-studio-icon name="plus" [size]="14"></app-studio-icon>
+                    class="studio-pill studio-pill--picker studio-pill--active"
+                    [style.--studio-pill-color]="activeProjectColor()"
+                    data-testid="studio-project-picker-trigger"
+                    [cacTooltip]="activeProjectPickerLabel() + ' — click to switch project'"
+                    (click)="togglePickerMenu($event)">
+              @if (activeProjectName(); as name) {
+                <span class="studio-pill__glyph"
+                      [style.background]="activeProjectColor()"
+                      aria-hidden="true">{{ activeProjectInitial() }}</span>
+                <span class="studio-pill__label">{{ name }}</span>
+                @if (archivedProjectNames().has(name)) {
+                  <app-status-indicator tone="neutral" label="Archived" [compact]="true" />
+                }
+                <span class="studio-pill__count" aria-label="open tasks">{{ activeProjectTotalJobs() }}</span>
+              } @else {
+                <span class="studio-pill__glyph studio-pill__glyph--all" aria-hidden="true">
+                  <app-studio-icon name="grid" [size]="11"></app-studio-icon>
+                </span>
+                <span class="studio-pill__label">All projects</span>
+              }
+              <span class="studio-pill__caret" aria-hidden="true">▾</span>
             </button>
-            <button actions
-                    type="button"
-                    class="studio-sidebar-header__action"
-                    data-testid="studio-sidebar-refresh"
-                    cacTooltip="Refresh project list"
-                    aria-label="Refresh project list"
-                    (click)="onRefreshWorkspace()">
-              <app-studio-icon name="refresh" [size]="14"></app-studio-icon>
-            </button>
-            <button actions
-                    type="button"
-                    class="studio-sidebar-header__action"
-                    data-testid="studio-sidebar-collapse-all"
-                    cacTooltip="Collapse all navigation"
-                    aria-label="Collapse all navigation"
-                    (click)="onCollapseAllProjects()">
-              <app-studio-icon name="collapse" [size]="14"></app-studio-icon>
-            </button>
-          }
-          @if (activePanel() === 'filters' && boardFilters.hasActiveFiltersOrSearch()) {
-            <button actions
-                    type="button"
-                    class="studio-sidebar-header__action studio-sidebar-header__action--text"
-                    data-testid="studio-sidebar-filter-clear-all"
-                    cacTooltip="Clear all active filters"
-                    aria-label="Clear all filters"
-                    (click)="boardFilters.clearSearchAndFilters()">Clear all</button>
-          }
-        </app-studio-sidebar-header>
-        <div class="studio-sidebar__body">
-          @switch (activePanel()) {
-            @case ('explorer') {
-              <section class="studio-explorer">
-                <button type="button" class="studio-deployment-entry" data-testid="studio-open-deployment-dashboard"
-                        (click)="openDeploymentDashboard()">Deployment dashboard</button>
-                <button type="button" class="studio-deployment-entry" data-testid="studio-open-structure"
-                        (click)="openStructure()">Structure</button>
-                <!-- F46: two-level workspace → project tree. The flat
-                     project list is grouped under its registry workspace
-                     by <app-explorer-workspace-tree>; the shell keeps
-                     owning the data and the drag / open / expand actions.
-                     Management (rename / colour / move / delete) stays in
-                     the Settings panel (F47 / F66 / ADR-0048). -->
-                <!-- AGT-3668: without a project the editor says why; no empty tree. -->
-                @if (!productWithoutProject()) {
-                  <app-explorer-workspace-tree
-                    (workspaceMagazineRequest)="openWorkspaceMagazine($event.id, $event.label)"
-                    [projectRows]="projectRows()"
-                    [registryWorkspaces]="registryWorkspaces()"
-                    [registryProjects]="registryProjects()"
-                    [projectStorageByName]="projectStorageByName()"
-                    [expandedProjects]="expandedProjects()"
-                    [showAllActive]="activeProjectName() === null && activeTab()?.kind === 'board'"
-                    [activeProjectSurface]="activeProjectSurface()" [activeProjectName]="activeProjectName()"
-                    [activeWorkbench]="activeWorkbench()" [collapseAllVersion]="collapseAllVersion()"
-                    [metricView]="uiPrefs.treeMetricView()"
-                    [projectAutoPickupByName]="projectAutoPickupByName()"
-                    (showAll)="pickProject(null)"
-                    (toggleExpanded)="toggleProjectExpanded($event)"
-                    (openBoardRequest)="openBoard($event)"
-                    (openHubRequest)="openHub($event)"
-                    (openDeployRequest)="openProjectArea($event, 'deploy')"
-                    (openOperationsRequest)="openProjectArea($event, 'operations')"
-                    (openUrlPreviewRequest)="openUrlPreview($event)"
-                    (openWikiRequest)="openWiki($event)"
-                    (openWorkbenchesRequest)="openWorkbenches($event)"
-                    (openWorkbenchRequest)="openWorkbench($event)"
-                    (openSettingsRequest)="openProjectSettings($event)"
-                    (onboardProjectRequest)="onAddProjectToWorkspace($event)"
-                    (onboardWorkspaceRequest)="onAddWorkspace()"
-                    (renameWorkspace)="onTreeRenameWorkspace($event)"
-                    (renameProject)="onTreeRenameProject($event)"
-                    (deleteProject)="onTreeDeleteProject($event)"
-                    (projectDrop)="onProjectWorkspaceDrop($event)" />
-                }
-                @if (moveErrorMessage(); as msg) {
-                  <div class="studio-explorer__move-error"
-                       role="alert"
-                       data-testid="studio-explorer-move-error">{{ msg }}</div>
-                }
-                @if (tabs().length > 0) {
-                  <!-- F27: Open tabs header is collapsible too — shares the
-                       app-section-header collapsible mode with the
-                       Workspaces header. -->
-                  <app-section-header
-                    [collapsible]="true"
-                    [collapsed]="explorerSections.isCollapsed('open-tabs')"
-                    title="Open tabs"
-                    [count]="tabs().length"
-                    [divider]="true"
-                    testid="studio-explorer-open-tabs-head"
-                    (collapsedChange)="explorerSections.setCollapsed('open-tabs', $event)" />
 
-                  @if (!explorerSections.isCollapsed('open-tabs')) {
-                  @for (t of tabs(); track tabKey(t)) {
-                    <app-list-row
-                      [interactive]="true"
-                      [active]="activeKey() === tabKey(t)"
-                      [label]="tabLabel(t)"
-                      indent="var(--studio-explorer-row-glyph-x)"
-                      [testid]="'studio-explorer-open-tab-' + tabKey(t)"
-                      [appTaskStatusPopover]="tabJob(t)"
-                      [appTaskStatusPopoverOnlyTruncated]="false"
-                      (activated)="selectTab(tabKey(t))">
-                      <span trail class="studio-tree-row__close"
-                            (click)="closeTab(tabKey(t), $event)"
-                            aria-label="Close tab" tabindex="0" (keydown.enter)="closeTab(tabKey(t), $event)" (keydown.space)="closeTab(tabKey(t), $event); $event.preventDefault()">×</span>
-                    </app-list-row>
-                  }
-                  }
-                }
-              </section>
-            }
-            @case ('filters') {
-              <section class="studio-filters">
-                <!-- Inline filter UI is projected here from app.html
-                     (`[studioFilterPanel]` slot). Hosts the same search +
-                     task type + tags + owner + visibility controls as
-                     the right-edge faceted sheet, just inlined into the
-                     activity-bar filter panel so the user can scope the
-                     board without sliding a separate sheet out. -->
-                <ng-content select="[studioFilterPanel]"></ng-content>
-              </section>
-            }
-            @case ('cli') {
-              <section class="studio-cli">
-                <app-section-header title="Agents / CLI" />
-                @if (cliRows().length === 0) {
-                  <app-empty-state>No tasks loaded yet.</app-empty-state>
-                } @else {
-                  @for (row of cliRows(); track row.cli) {
-                    <app-list-row [label]="row.cli" [capitalize]="true">
-                      <span lead class="studio-cli__glyph" [style.background]="row.color" aria-hidden="true">
-                        {{ row.cli.charAt(0).toUpperCase() }}
-                      </span>
-                      <app-count-badge trail [value]="row.count" />
-                    </app-list-row>
-                  }
-                }
-                <app-section-header title="Tools" [divider]="true" />
-                <button type="button" class="studio-button studio-button--ghost"
-                        (click)="openCliAdmin.emit()">
-                  Open CLI admin
-                </button>
-                <!-- Per-project CLI permission modes lived on the removed Admin
-                     panel; this is now their only sidebar home, scoped to the
-                     active project. -->
-                <app-section-header title="Permission modes" [divider]="true" />
-                @if (activeProjectName(); as proj) {
-                  <div class="studio-cli__modes" data-testid="studio-cli-permission-modes">
-                    @defer (on immediate) { <app-project-detail [projectName]="proj" view="cli" /> }
-                  </div>
-                } @else {
-                  <p class="studio-empty studio-empty--note" data-testid="studio-cli-permission-modes-empty">
-                    Open a project to configure its CLI permission modes.
-                  </p>
-                }
-              </section>
-            }
-            @case ('activity') {
-              <section class="studio-activity">
-                <app-section-header title="Orchestrator" />
-                <button type="button" class="studio-button studio-button--primary"
-                        data-testid="studio-activity-open-orchestrator"
-                        (click)="openOrchFeed.emit()">
-                  Open project feed
-                </button>
-                <button type="button" class="studio-button studio-button--ghost"
-                        (click)="chatToggle.emit()">
-                  Open project chat
-                </button>
-                <button type="button" class="studio-button studio-button--ghost"
-                        (click)="openOrchSettings.emit()">
-                  Open orchestrator settings
-                </button>
-                <app-section-header title="Snapshots" [divider]="true" />
-                <button type="button" class="studio-button studio-button--ghost"
-                        (click)="openWorkspaceScreenshots.emit()">
-                  Workspace screenshots
-                </button>
-              </section>
-            }
-            @case ('chats') {
-              <!-- The one place that lists orchestrator chat sessions. Rows
-                   open in the orchestrator side sheet. -->
-              @defer (on immediate) {
-                <app-chat-sessions-panel class="studio-chats" [projects]="knownProjectNames()" />
-              }
-            }
-            @default {
-              <app-empty-state>Panel not implemented.</app-empty-state>
-            }
-          }
-        </div>
-        <div class="studio-sidebar__resize"
-             role="separator"
-             aria-orientation="vertical"
-             (mousedown)="startSidebarResize($event)"></div>
-      </aside>
-    }
-
-    <!-- Editor area with tabs -->
-    <section class="studio-editor"
-             data-testid="studio-editor">
-      <div class="studio-tabbar" data-testid="studio-tabbar">
-        <!-- The tablist owns only the tab buttons (aria-owns); each close
-             button sits beside its tab, outside the tablist (AGT-3835). -->
-        <div class="studio-tabbar__list"
-             data-testid="studio-tab-list"
-             (dragover)="onTabListDragOver($event)"
-             (drop)="onTabListDrop($event)">
-          <div class="studio-tabbar__tablist" role="tablist" aria-label="Open tabs"
-               data-testid="studio-tablist" [attr.aria-owns]="tabSelectIds() || null"></div>
-          @if (tabs().length === 0) {
-            <div class="studio-tab studio-tab--welcome studio-tab--active">
-              <span class="studio-tab__title">Welcome</span>
-            </div>
-          }
-          @for (t of tabs(); track tabKey(t)) {
-            <div #studioTab
-                 class="studio-tab"
-                 draggable="true"
-                 [class.studio-tab--active]="activeKey() === tabKey(t)"
-                 [class.studio-tab--dragging]="draggingTabKey() === tabKey(t)"
-                 [class.studio-tab--drop-before]="dragOverTabKey() === tabKey(t) && draggingTabKey() !== tabKey(t)"
-                 [appTooltip]="tabTooltip(t)"
-                 [attr.data-testid]="'studio-tab-' + tabKey(t)"
-                 [attr.data-tab-key]="tabKey(t)"
-                 [attr.data-tab-kind]="t.kind"
-                 (auxclick)="onTabAuxClick($event, tabKey(t))"
-                 (contextmenu)="openTabContextMenu($event, tabKey(t))"
-                 (dragstart)="onTabDragStart($event, tabKey(t))"
-                 (dragover)="onTabDragOver($event, tabKey(t))"
-                 (dragleave)="onTabDragLeave($event, tabKey(t))"
-                 (drop)="onTabDrop($event, tabKey(t))"
-                 (dragend)="onTabDragEnd($event)">
-              <button type="button" class="studio-tab__select" role="tab"
-                      [id]="'studio-tab-select-' + $index"
-                      [attr.aria-selected]="activeKey() === tabKey(t) ? 'true' : 'false'"
-                      [attr.aria-label]="tabName(t)"
-                      (click)="selectTab(tabKey(t))">
-              @if (tabDotColor(t); as dot) {
-                <span class="studio-tab__dot"
-                      [style.background]="dot"
-                      [attr.data-testid]="'studio-tab-dot'"
-                      aria-hidden="true"></span>
-              }
-              @if (tabPrefix(t); as prefix) {
-                <span class="studio-tab__prefix">{{ prefix }} </span>
-              }
-              @if (tabIcon(t); as icon) {
-                <app-studio-icon [name]="icon" [size]="13"></app-studio-icon>
-              }
-              <span class="studio-tab__title">{{ tabVisibleTitle(t) }}</span>
+            @if (headerCockpit.shellAccess.operator() && activeProjectName(); as name) {
+              <button type="button" class="studio-auto-toggle studio-auto-toggle--inline"
+                      [class.studio-auto-toggle--on]="autoModeFor(name) !== 'manual' && autoModeFor(name) !== 'paused'"
+                      data-testid="studio-titlebar-auto-toggle"
+                      [attr.aria-label]="autoModeLabelFor(name) + ', ' + autoToggleTooltip(name)"
+                      [cacTooltip]="autoToggleTooltip(name)"
+                      (click)="toggleAuto.emit(name)">
+                <span class="studio-auto-toggle__dot" aria-hidden="true"></span>
+                <span class="studio-auto-toggle__label">{{ autoModeLabelFor(name) }}</span>
               </button>
-            <button type="button"
-                    class="studio-tab__close"
-                    [attr.data-testid]="'studio-tab-close-' + tabKey(t)"
-                    [attr.aria-label]="'Close ' + tabLabel(t)"
-                    (click)="closeTab(tabKey(t), $event)">×</button>
-            </div>
-          }
-          <!-- Invisible spacer that catches drops past the last tab so users can
-               move a tab to the end without aiming for any specific neighbour. -->
-          @if (tabs().length > 0) {
-            <div class="studio-tab-end-drop"
-                 [class.studio-tab-end-drop--active]="dragOverTabKey() === '__end__' && draggingTabKey()"
-                 aria-hidden="true"></div>
-          }
-        </div>
-        @if (tabs().length > 1) {
-          <app-studio-tab-overflow [entries]="tabOverflowEntries()" [activeKey]="activeKey()" (tabSelect)="selectTab($event)" />
-        }
-        <div class="studio-tabbar__actions" data-testid="studio-tab-actions">
-          @if (!productWithoutProject()) {
-            <ng-content select="[studioTabActions]"></ng-content>
-          }
-        </div>
-      </div>
+            }
 
-      @if (headerCockpit.shellAccess.operator() && activeTab()?.kind === 'board') {
-        <app-capacity-line [project]="activeProjectName()" />
-      }
-      <div class="studio-editor__body">
-        <div #studioMain class="studio-editor__main" id="studio-main" tabindex="-1" data-testid="studio-main">
-        @if (activeArchivedProjectName(); as archivedName) {
-          <div class="studio-archived-project-notice" data-testid="studio-archived-project-notice" role="status">
-            <strong>Archived project</strong>
-            <span>{{ archivedName }} is archived. Restore it in Workspace Settings to resume work.</span>
+            <app-menu
+              [items]="projectPickerItems()"
+              [open]="pickerOpen()"
+              [anchorEl]="studioPickerTrigger"
+              placement="below"
+              testIdPrefix="studio-project-picker"
+              ariaLabel="Project picker"
+              [minWidth]="240"
+              (itemClick)="onProjectPickerItemClick($event)"
+              (closeRequest)="closePickerMenu()" />
           </div>
         }
-        <!--
-          Tab content is projected from the parent (app.html). The parent
-          owns the dashboard/detail bindings and just picks the right markup
-          per active tab kind — that lets us reuse the existing functional
-          components (and their already-wired drag-and-drop, triage, etc.)
-          inside the new shell without re-implementing handlers here.
-        -->
+        <app-elevation-control />
+      </div>
+
+      <div class="studio-topbar__actions" data-testid="studio-titlebar-actions">
+        <button type="button" class="studio-topbar__search" data-testid="studio-global-search-trigger"
+                aria-label="Search cards and records"
+                cacTooltip="Search tasks, dossiers, wiki pages, commits, files (Ctrl+K)" (click)="globalSearchOpen.set(true)">
+          <app-studio-icon name="search" [size]="13"></app-studio-icon>
+          <span class="studio-topbar__search-label">Search cards and records</span>
+          <span class="studio-topbar__kbd">Ctrl K</span>
+        </button>
+        @if (deployIdentityAvailable) { <app-update-version-badge /> }
+        @if (headerCockpit.shellAccess.operator()) {
+          <button type="button" class="studio-topbar__deploy" data-testid="studio-deploy-state"
+                  cacTooltip="Open Delivery" (click)="onNavItem('delivery')">
+            <app-develop-state-indicator [project]="activeProjectName()" />
+          </button>
+          @defer (on immediate) {
+            <app-task-defaults-control (cliChange)="defaultCliChange.emit($event)"
+                                       (modelChange)="defaultModelChange.emit($event)" />
+          }
+        }
+        <button type="button"
+                class="studio-topbar__iconbtn studio-topbar__iconbtn--bordered"
+                data-testid="studio-titlebar-theme"
+                [attr.aria-label]="theme() === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
+                [cacTooltip]="theme() === 'light' ? 'Switch to dark theme' : 'Switch to light theme'"
+                (click)="toggleTheme()">
+          <app-studio-icon [name]="theme() === 'light' ? 'moon' : 'sun'" [size]="15"></app-studio-icon>
+        </button>
+        @if (headerCockpit.shellAccess.operator()) {
+          @defer (on immediate) { <app-attention-control #attentionControl [deskActive]="activeTab()?.kind === 'decision-desk'"
+                                                         (deskOpened)="decisionDesk()?.focusSelection()" /> }
+        }
+        <app-account-control />
+      </div>
+    </header>
+    @if (headerCockpit.shellAccess.operator()) { <app-workspace-quota-banner /> }
+
+    <!-- ============ View bar ============ -->
+    <!-- Names the open view, switches between the views of the active
+         sidebar area, and hosts the view's own actions (board and task
+         toolbars projected from app.html). -->
+    <div class="studio-viewbar" data-testid="studio-viewbar">
+      <h1 class="studio-viewbar__title" data-testid="studio-view-title">
+        @if (viewPrefix(); as prefix) {
+          <span class="studio-viewbar__prefix">{{ prefix }}</span>
+        }
+        <span class="studio-viewbar__name">{{ viewTitle() }}</span>
+      </h1>
+      @if (areaViews().length > 1) {
+        <app-pane-tabs class="studio-viewbar__tabs"
+                       variant="header"
+                       [tabs]="areaViews()"
+                       [activeTabId]="navLocation().view ?? ''"
+                       panelId="studio-main"
+                       [ariaLabel]="activeNavItem().label + ' views'"
+                       (tabChange)="onAreaView($event)" />
+      }
+      <div class="studio-viewbar__actions" data-testid="studio-tab-actions">
         @if (!productWithoutProject()) {
-          <ng-content select="[studioContent]"></ng-content>
+          <ng-content select="[studioTabActions]"></ng-content>
         }
-        @if (activeTab(); as tab) {
-          @if (tab.kind === 'magazine') {
-            @if (magazineComponent(); as component) {
-              <ng-container *ngComponentOutlet="component; inputs: { scope: tab.scope, label: magazineLabel(tab), slug: tab.slug, revision: tab.revision, fromIssue: tab.fromIssue, fromProjectHub: tab.fromProjectHub ?? false, children: magazineChildren(tab.scope), projects: magazineProjects() }" />
-            }
+      </div>
+    </div>
+
+    @if (headerCockpit.shellAccess.operator() && activeTab()?.kind === 'board') {
+      <app-capacity-line [project]="activeProjectName()" />
+    }
+    <div #studioMain class="studio-editor__main" id="studio-main" tabindex="-1" data-testid="studio-main">
+      @if (activeArchivedProjectName(); as archivedName) {
+        <div class="studio-archived-project-notice" data-testid="studio-archived-project-notice" role="status">
+          <strong>Archived project</strong>
+          <span>{{ archivedName }} is archived. Restore it in Workspace Settings to resume work.</span>
+        </div>
+      }
+      <!--
+        View content is projected from the parent (app.html). The parent
+        owns the board and task bindings and picks the markup per active
+        view kind, so the existing feature components keep their handlers.
+      -->
+      @if (!productWithoutProject()) {
+        <ng-content select="[studioContent]"></ng-content>
+      }
+      @if (activeTab(); as tab) {
+        @if (tab.kind === 'magazine') {
+          @if (magazineComponent(); as component) {
+            <ng-container *ngComponentOutlet="component; inputs: { scope: tab.scope, label: magazineLabel(tab), slug: tab.slug, revision: tab.revision, fromIssue: tab.fromIssue, fromProjectHub: tab.fromProjectHub ?? false, children: magazineChildren(tab.scope), projects: magazineProjects() }" />
           }
         }
-        @if (activeTab(); as tab) {
-          @if (tab.kind === 'team') {
-            @if (teamComponent(); as component) {
-              <ng-container *ngComponentOutlet="component; inputs: { personaId: tab.personaId, requestedWorkspaceId: tab.workspaceId, issueId: tab.issueId, workspaces: registryWorkspaces() }" />
-            }
+        @if (tab.kind === 'team') {
+          @if (teamComponent(); as component) {
+            <ng-container *ngComponentOutlet="component; inputs: { teamMemberId: tab.teamMemberId, requestedWorkspaceId: tab.workspaceId, issueId: tab.issueId, reportId: tab.reportId, goalKey: tab.goalKey ?? null, workspaces: registryWorkspaces() }" />
           }
         }
-        @if (activeTab()?.kind === 'decision-desk') {
+        @if (tab.kind === 'decision-record') {
+          @defer (on immediate) {
+            <app-decision-record-view [id]="tab.id" />
+          }
+        }
+        @if (tab.kind === 'graph') {
+          @defer (on immediate) {
+            <app-focus-graph [projectName]="tab.projectName" [options]="tab.options" [projects]="knownProjectNames()" />
+          }
+        }
+        @if (tab.kind === 'welcome' && tab.page === 'projects' && !productWithoutProject()) {
+          <section class="studio-projects" data-testid="studio-projects">
+            <div class="studio-projects__actions">
+              <button type="button" class="studio-viewbar__action" data-testid="studio-projects-add-workspace"
+                      (click)="onAddWorkspace()">
+                <app-studio-icon name="plus" [size]="13" /><span>Create workspace</span>
+              </button>
+              <button type="button" class="studio-viewbar__action" data-testid="studio-projects-refresh"
+                      aria-label="Refresh project list" cacTooltip="Refresh project list" (click)="onRefreshWorkspace()">
+                <app-studio-icon name="refresh" [size]="13" />
+              </button>
+              <button type="button" class="studio-viewbar__action" data-testid="studio-projects-collapse-all"
+                      aria-label="Collapse all projects" cacTooltip="Collapse all projects" (click)="onCollapseAllProjects()">
+                <app-studio-icon name="collapse" [size]="13" />
+              </button>
+            </div>
+            <app-explorer-workspace-tree
+              (workspaceMagazineRequest)="openWorkspaceMagazine($event.id, $event.label)"
+              [projectRows]="projectRows()"
+              [registryWorkspaces]="registryWorkspaces()"
+              [registryProjects]="registryProjects()"
+              [projectStorageByName]="projectStorageByName()"
+              [expandedProjects]="expandedProjects()"
+              [showAllActive]="false"
+              [activeProjectSurface]="null" [activeProjectName]="activeProjectName()"
+              [activeWorkbench]="null" [collapseAllVersion]="collapseAllVersion()"
+              [metricView]="uiPrefs.treeMetricView()"
+              [projectAutoPickupByName]="projectAutoPickupByName()"
+              (showAll)="pickProject(null)"
+              (toggleExpanded)="toggleProjectExpanded($event)"
+              (openBoardRequest)="openBoard($event)"
+              (openHubRequest)="openHub($event)"
+              (openDeployRequest)="openProjectArea($event, 'deploy')"
+              (openOperationsRequest)="openProjectArea($event, 'operations')"
+              (openUrlPreviewRequest)="openUrlPreview($event)"
+              (openWikiRequest)="openWiki($event)"
+              (openWorkbenchesRequest)="openWorkbenches($event)"
+              (openWorkbenchRequest)="openWorkbench($event)"
+              (openSettingsRequest)="openProjectSettings($event)"
+              (onboardProjectRequest)="onAddProjectToWorkspace($event)"
+              (onboardWorkspaceRequest)="onAddWorkspace()"
+              (renameWorkspace)="onTreeRenameWorkspace($event)"
+              (renameProject)="onTreeRenameProject($event)"
+              (deleteProject)="onTreeDeleteProject($event)"
+              (projectDrop)="onProjectWorkspaceDrop($event)" />
+            @if (moveErrorMessage(); as msg) {
+              <div class="studio-explorer__move-error" role="alert" data-testid="studio-explorer-move-error">{{ msg }}</div>
+            }
+          </section>
+        }
+        @if (tab.kind === 'welcome' && tab.page === 'chats') {
+          @defer (on immediate) {
+            <app-chat-sessions-panel class="studio-chats" data-testid="studio-chats" [projects]="knownProjectNames()" />
+          }
+        }
+      }
+      @if (activeTab()?.kind === 'decision-desk') {
+        @defer (on immediate) {
           <app-decision-desk #decisionDesk [allowed]="headerCockpit.shellAccess.operator()"
                              (openShortcuts)="attentionControl()?.toggle()"
                              (openOwner)="attentionControl()?.act($event.item, $event.spec, $event.task)"
                              (openLinkedTask)="attentionControl()?.followDecisionTask($event.task, $event.event)"
                              (openStandingGrants)="attentionControl()?.openStandingGrants()" />
         }
-        @if (activeTab()?.kind === 'deployment-dashboard') {
-          @defer (on idle) {
-          <app-workspace-deployment-dashboard
-            [projectNames]="knownProjectNames()"
-            [projectStorageByName]="projectStorageByName()"
-            [workspaces]="registryWorkspaces()"
-            (openDeployment)="openProjectDeployment($event)"
-            (openCard)="openDeliveryCard($event)" />
+      }
+      @if (activeTab()?.kind === 'deployment-dashboard') {
+        @defer (on idle) {
+        <app-workspace-deployment-dashboard
+          [projectNames]="knownProjectNames()"
+          [projectStorageByName]="projectStorageByName()"
+          [workspaces]="registryWorkspaces()"
+          (openDeployment)="openProjectDeployment($event)"
+          (openCard)="openDeliveryCard($event)" />
+        }
+      }
+      @if (activeTab()?.kind === 'structure') {
+        @defer (when structureComponent()) {
+          @if (structureComponent(); as component) {
+            <ng-container *ngComponentOutlet="component; inputs: { projectName: $any(activeTab()).projectName ?? null, liveCanvas: true }" />
           }
+        } @placeholder { <p>Loading structure…</p> }
+      }
+      @if (welcomeVisible()) {
+        @defer (on immediate) {
+          <app-studio-welcome
+            [projects]="projectRows()"
+            [emptyMessage]="productWithoutProject() ? productNoProjectMessage : null"
+            (boardOpened)="openBoard($event)"
+            (deploymentDashboardOpened)="openDeploymentDashboard()"
+            (chatOpened)="chatToggle.emit()" />
         }
-        @if (activeTab()?.kind === 'structure') {
-          @defer (when structureComponent()) {
-            @if (structureComponent(); as component) {
-              <ng-container *ngComponentOutlet="component; inputs: { projectName: $any(activeTab()).projectName ?? null, liveCanvas: true }" />
-            }
-          } @placeholder { <p>Loading structure…</p> }
-        }
-        @if (activeTab() === null || (productWithoutProject() && activeTab()?.kind !== 'decision-desk')) {
-          @defer (on immediate) {
-            <app-studio-welcome
-              [projects]="projectRows()"
-              [emptyMessage]="productWithoutProject() ? productNoProjectMessage : null"
-              (boardOpened)="openBoard($event)"
-              (deploymentDashboardOpened)="openDeploymentDashboard()"
-              (chatOpened)="chatToggle.emit()" />
-          }
-        }
-        </div>
-      </div>
-    </section>
+      }
+    </div>
 
-    <!-- Orchestrator rail. Projected from app.html so the parent keeps
-         ownership of its @Input bindings + #orchSideSheet template ref.
-         The host element animates its own width; the trailing `auto`
-         grid track on .studio-body collapses to ~0 when the rail is
-         closed so the editor reclaims the full width. -->
-    <ng-content select="[studioOrchestratorRail]"></ng-content>
+    @defer (when headerCockpit.detailFocus() !== null) {
+    <app-usage-detail-surface surfaceId="studio-usage-detail"
+                              [snapshot]="headerCockpit.usage.snapshot()"
+                              [focus]="headerCockpit.detailFocus()"
+                              [returnTrigger]="headerCockpit.openRequest()?.section === 'details' ? 'details' : null"
+                              [now]="headerCockpit.detailNow()"
+                              (closed)="headerCockpit.closeDetail()" />
+    }
+    @defer (when globalSearchOpen()) {
+    <app-global-search
+      [tasks]="globalSearchTasks()"
+      [open]="globalSearchOpen()"
+      (openChange)="globalSearchOpen.set($event)"></app-global-search>
+    }
+    @if (environmentOpen()) {
+      @defer (on immediate) {
+      <app-environment-flow [tasks]="globalSearchTasks()" (closed)="environmentOpen.set(false)" />
+      }
+    }
   </div>
 
-  <!-- ============ Status bar slot (existing <app-status-bar> projected here by app.html) ============ -->
+  <!-- Orchestrator rail. Projected from app.html so the parent keeps
+       ownership of its inputs. The host animates its own width; the
+       trailing `auto` grid track collapses when the rail is closed. -->
+  <ng-content select="[studioOrchestratorRail]"></ng-content>
+
+  <!-- ============ Footer: weekly quota (<app-status-bar> projected by app.html) ============ -->
   <footer class="studio-statusbar" data-testid="studio-statusbar">
     <ng-content select="[studioStatusbar]"></ng-content>
   </footer>
-
-  <app-menu
-    [items]="tabCtxMenuItems()"
-    [open]="tabContextMenu() !== null"
-    [position]="tabCtxMenuPosition()"
-    testIdPrefix="studio-tab-ctx"
-    ariaLabel="Tab actions"
-    [minWidth]="180"
-    (itemClick)="onTabCtxMenuItemClick($event)"
-    (closeRequest)="closeTabContextMenu()" />
 </div>

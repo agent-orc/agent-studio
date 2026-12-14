@@ -6,8 +6,8 @@ import type { Page } from '@playwright/test';
 
 /**
  * AGT-4787: the Instructions view. One catalogue of prompts, skills, agent
- * docs and persona charters with owner and release history, filtered by
- * owner; a prompt detail with its history by release; and a persona page
+ * docs and team member charters with owner and release history, filtered by
+ * owner; a prompt detail with its history by release; and a team member page
  * listing the instructions it owns and reads. Runs against the isolated
  * backend, whose catalogue reads this checkout and its Git history.
  */
@@ -30,7 +30,7 @@ async function shoot(page: Page, name: string): Promise<void> {
   }
 }
 
-test('Instructions view filters by owner, shows release history, and links personas', async ({ page, devBackend }) => {
+test('Instructions view filters by owner, shows release history, and links team members', async ({ page, devBackend }) => {
   test.setTimeout(180_000);
   mkdirSync(resultsDir, { recursive: true });
 
@@ -76,18 +76,18 @@ test('Instructions view filters by owner, shows release history, and links perso
   await page.goto('/#/workspace/team/quality-lead', { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await dismissRecoveryPrompt(page);
   await page.getByRole('button', { name: 'Charter', exact: true }).click();
-  const personaInstructions = page.getByTestId('persona-instructions');
-  await expect(personaInstructions).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId('persona-instruction-owned-prompt:code-review-step.md')).toBeVisible();
-  await expect(page.getByTestId('persona-instruction-read-charter:quality-lead')).toBeVisible();
-  await expect(page.getByTestId('persona-instruction-read-prompt:mode-framing-research.md')).toBeVisible();
-  await personaInstructions.scrollIntoViewIfNeeded();
-  await shoot(page, 'instructions-persona-quality-lead');
+  const teamMemberInstructions = page.getByTestId('team-member-instructions');
+  await expect(teamMemberInstructions).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('team-member-instruction-owned-prompt:code-review-step.md')).toBeVisible();
+  await expect(page.getByTestId('team-member-instruction-read-charter:quality-lead')).toBeVisible();
+  await expect(page.getByTestId('team-member-instruction-read-prompt:mode-framing-research.md')).toBeVisible();
+  await teamMemberInstructions.scrollIntoViewIfNeeded();
+  await shoot(page, 'instructions-team-member-quality-lead');
 });
 
 /**
  * AGT-4817: product state on the Instructions view. The isolated backend has
- * no Studio deploy history, so the real catalogue, detail and persona answers
+ * no Studio deploy history, so the real catalogue, detail and team member answers
  * get deterministic AGT-4785 entries laid over them here: the code-review
  * prompt changed on develop after the release PROD runs, everything else in
  * the repository is live on PROD. InstructionCatalogTests covers the backend

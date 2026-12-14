@@ -95,7 +95,7 @@ public sealed class RemoteClaimFailureBudget
         return value.Deserialize<RemoteClaimFailureState>(TaskJsonFile.ReadOpts);
     }
 
-    private static string NormalizeReason(string? reason)
+    internal static string NormalizeReason(string? reason)
     {
         var value = (reason ?? string.Empty)
             .Replace('\r', ' ')
@@ -106,15 +106,6 @@ public sealed class RemoteClaimFailureBudget
         return value.Length <= 1000 ? value : value[..1000];
     }
 }
-
-public sealed record RemoteClaimFailureState(
-    [property: JsonPropertyName("attempts")] int Attempts,
-    [property: JsonPropertyName("reason")] string Reason,
-    [property: JsonPropertyName("lastFailureAtUtc")] DateTime LastFailureAtUtc,
-    [property: JsonPropertyName("fingerprint")] string? Fingerprint = null,
-    [property: JsonPropertyName("cause")] string? Cause = null,
-    [property: JsonPropertyName("host")] string? Host = null,
-    [property: JsonPropertyName("budgetExhausted")] bool? BudgetExhausted = null);
 
 public sealed record RemoteClaimFailureDecision(
     int Attempt,

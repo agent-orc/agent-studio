@@ -64,6 +64,10 @@ public sealed class ManagedRepositoryMutationService
     /// Runs inside the repository gate before <paramref name="write"/>; a non-null
     /// reason refuses the mutation with <see cref="ManagedRepositoryMutationResult.PreconditionFailed"/>.
     /// </param>
+    /// <param name="recoverDirtyPath">
+    /// Optional proof that an already-dirty target belongs to an interrupted
+    /// invocation. Runs under the repository gate before the write.
+    /// </param>
     public ManagedRepositoryMutationResult Execute(
         string projectName,
         string repositoryRoot,
@@ -72,7 +76,8 @@ public sealed class ManagedRepositoryMutationService
         IReadOnlyCollection<string> repositoryRelativePaths,
         Action write,
         bool requireCleanCheckoutAndPush = false,
-        Func<string?>? precondition = null)
+        Func<string?>? precondition = null,
+        Func<string, bool>? recoverDirtyPath = null)
     {
         ArgumentNullException.ThrowIfNull(write);
         if (string.IsNullOrWhiteSpace(repositoryRoot) || !Directory.Exists(repositoryRoot))
@@ -116,10 +121,12 @@ public sealed class ManagedRepositoryMutationService
             {
                 var alreadyDirty = RepositoryStatusPathPolicy.CoveredPaths(
                     before.Files.Select(file => file.Path), paths, PathComparer);
-                if (alreadyDirty.Count > 0)
+                var foreignChanges = recoverDirtyPath is null ? alreadyDirty :
+                    alreadyDirty.Where(path => !recoverDirtyPath(path)).ToArray();
+                if (foreignChanges.Count > 0)
                 {
                     return ManagedRepositoryMutationResult.Failed(
-                        $"Refusing to overwrite pre-existing changes: {string.Join(", ", alreadyDirty)}.");
+                        $"Refusing to overwrite pre-existing changes: {string.Join(", ", foreignChanges)}.");
                 }
             }
 
@@ -159,8 +166,9 @@ public sealed class ManagedRepositoryMutationService
                     $"Project repository status became unavailable after the write: {afterWrite.Error ?? "not a git repository"}.{suffix}".Trim());
             }
             var changed = RepositoryStatusPathPolicy.CoveredPaths(
-                afterWrite.Files.Select(file => file.Path), paths, PathComparer).Count > 0;
-            if (!changed)
+                afterWrite.Files.Select(file => file.Path), paths, PathComparer).Where(path =>
+                    Path.Exists(Path.Combine(root, path)) || _git.FileExistsAtCommit(root, "HEAD", path)).ToArray();
+            if (changed.Length == 0)
                 return new ManagedRepositoryMutationResult(true, false, false, null, false, null);
 
             var intent = pushRequest == null ? null : _pushQueue!.Prepare(pushRequest);
@@ -179,7 +187,7 @@ public sealed class ManagedRepositoryMutationService
                         ? $"{commitMessage}\n\n{ConceptAcceptanceTrailer}"
                         : $"{commitMessage}\n\n{ManagedWriteTrailer}";
             if (intent != null) recordedMessage += $"\n\n{intent.Marker}";
-            var commit = _git.CommitPaths(root, recordedMessage, paths);
+            var commit = _git.CommitPaths(root, recordedMessage, changed);
             if (!commit.Success || string.IsNullOrWhiteSpace(commit.Sha))
             {
                 // Retain the intent on an ambiguous Git failure: a commit may

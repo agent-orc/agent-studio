@@ -74,7 +74,7 @@ dd { margin: var(--studio-spacing-1) 0 0; overflow-wrap: anywhere; font-size: va
 
 .plan { border-top: 1px solid var(--studio-border); }
 .plan__doc { font-size: var(--studio-compat-type-30); font-weight: normal; }
-.card, .persona {
+.card, .teamMember {
   display: grid;
   grid-template-columns: 7rem minmax(0, 1fr) auto;
   gap: var(--studio-spacing-3);
@@ -84,7 +84,7 @@ dd { margin: var(--studio-spacing-1) 0 0; overflow-wrap: anywhere; font-size: va
 }
 .card__note { overflow-wrap: anywhere; }
 .card__note .muted { display: block; font-size: var(--studio-compat-type-30); }
-.persona { grid-template-columns: minmax(8rem, 14rem) minmax(0, 1fr) auto; }
+.teamMember { grid-template-columns: minmax(8rem, 14rem) minmax(0, 1fr) auto; }
 
 .table { display: grid; margin-block-start: var(--studio-spacing-3); }
 .row {
@@ -118,7 +118,7 @@ dd { margin: var(--studio-spacing-1) 0 0; overflow-wrap: anywhere; font-size: va
   .figures li { padding: var(--studio-spacing-2); }
   .card { grid-template-columns: 6rem minmax(0, 1fr); }
   .card > .muted:empty { display: none; }
-  .persona { grid-template-columns: minmax(0, 1fr); }
+  .teamMember { grid-template-columns: minmax(0, 1fr); }
   .row { grid-template-columns: minmax(0, 1fr) auto; }
   .row--head { display: none; }
   .row > :nth-child(n + 3):not(.num) { grid-column: 1 / -1; }

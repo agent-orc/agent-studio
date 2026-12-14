@@ -1,13 +1,14 @@
 # Runtime asset compatibility
 
-[RuntimeAssetContracts](../../../contracts/TaskServer.Contracts/RuntimeAssetContracts.cs) lists the path pattern, reader role, source, revision rule, failure scope, readable format majors and reader capabilities for each governed family. Select the reader as well as the path. A project definition can come from the task worktree, a specified Git tree, or the Task Server's digest-approved host copy. Studio binds a named runbook step to the Git blob at the definition commit, and a capable deploy host checks its installed copy against that digest before starting the run. A built-in persona comes from the running Studio assembly.
+[RuntimeAssetContracts](../../../contracts/TaskServer.Contracts/RuntimeAssetContracts.cs) lists the path pattern, reader role, source, revision rule, failure scope, readable format majors and reader capabilities for each governed family. Select the reader as well as the path. A project definition can come from the task worktree, a specified Git tree, or the Task Server's digest-approved host copy. Studio binds a named runbook step to the Git blob at the definition commit, and a capable deploy host checks its installed copy against that digest before starting the run. A built-in team member comes from the running Studio assembly.
 
 | Document | Readable form | Required semantics |
 | --- | --- | --- |
 | Project definition | YAML with `schemaVersion: 1` or `2` | `project.commands` interprets the declared command set. Project sections and deployment vocabulary retain their version checks. The existing `capabilities` list describes the execution environment. |
 | Quality analysis policy | JSON object with `schemaVersion: 1` and the v1 schema identity | `quality.step-overrides` applies boolean overrides for known steps. An incompatible policy makes the requested analysis unavailable. |
 | Review base | Unversioned array (major 1), or an object with `schemaVersion: 2` and a `checks` array | `review.required-classes` freezes the listed test classes into the plan and requires execution receipts. The presence of `requiredClasses` in either form carries this obligation. |
-| Persona descriptor | JSON object with `schemaVersion: 1` | `persona.operations` validates the operation catalogue and autonomy constraints. Descriptor values, including metadata, contribute to the revision digest. |
+| Merge-window checks | JSON object with `schemaVersion: 1` and a `checks` array | Matching rows prioritize declared suites in the affected window on the pinned integration tip. The asset is optional. See the [merge-window rules](../domains/pipeline.md#post-merge-develop-checks-t3-agt-3311). |
+| Team member descriptor | JSON object with `schemaVersion: 1` | `team-member.operations` validates the operation catalogue and autonomy constraints. Descriptor values, including metadata, contribute to the revision digest. |
 
 Within a supported object format, put informational additions in the top-level `extensions` mapping. Its contents have no effect on execution, authority, or proof. Declare mandatory reader behavior in the top-level `requiredCapabilities` list. Omission requires only the semantics of the fields already present. A capability name cannot grant permission or supply a test receipt. Each reader rejects unknown requirements before applying the document. YAML uses the existing bounded project syntax.
 
@@ -35,7 +36,7 @@ The [historical fixture runner](../../../scripts/test-historical-runtime-assets.
 Single-delivery, batch and standalone remote publication require a runtime compatibility
 receipt when the candidate exposes changed project definitions, referenced runtime files,
 fixed review checks or quality analysis policy. Classification uses the target and candidate
-Git objects, including removed paths. Built-in persona descriptors and installed named
+Git objects, including removed paths. Built-in team member descriptors and installed named
 runbook steps take effect through deployment and keep their installation contracts.
 
 The Studio observes its running build, registered local runners and pull-gate workers.
@@ -75,8 +76,12 @@ catalog, archives and receipt directory.
 The networked monolith deploy provisions this directory as
 `<STUDIO_DATA_DIR>/runtime-compatibility`. The API mounts it read-only at
 `/run/runtime-compatibility`. Before admission reopens, the deploy writes one record
-and archive for each Studio, gate and runner release it installed. It keeps the records
-of the previous deploy and prunes older deploy generations. The server switch records the
+and archive for each Studio, gate and runner release it installed. Retention follows the
+reader cohort of the operator catalog diagnostics read below (AGT-5032): the deploy keeps
+the generations of the candidate, of the exact rollback release and of every observed
+reader, and prunes the others only after that check. An unknown or unresolved reader, a
+missing rollback generation or an unresolved archive holds pruning. An unavailable cohort
+or an unresolved candidate reader keeps admission closed. The server switch records the
 SSH gate release together with the gate worker path it describes. The
 [networked deploy runbook](../../operations/setup/networked-deploy.md#runtime-compatibility-catalog)
 lists the record values, retention and the steps to rebuild the catalog by hand. At startup
@@ -99,6 +104,41 @@ identity. Single and standalone integration report the finding on the card.
 A batch refusal sends members through per-task fallback to attribute the
 finding to the responsible delivery. Unavailable compatibility evidence continues
 to hold publication.
+
+When Studio's merge-into-develop push refuses runtime compatibility, the verifier's
+cause appears as `detail` in the `merge-into-develop-push` log line and as `Reason`
+on the delivery's `push-finished` lane event. The card's `integration.detail` in
+the task and task Git detail reads includes the same cause. A pending catalog wait
+also includes the cause in `integration.failure.reason`. Older event records may
+have a null `Reason`.
+
+On delivered cards, the current publication refusal also appears in
+`parkedBlocker` on board and card detail reads, with `blockerType` set to
+`runtime-compatibility` and `reason` containing the refusal status and detail.
+This projection reads the existing push step and requires no card lane move.
+Deferred publication recovery uses the push step to back off while
+`catalog.json` is missing. The wait starts at 30 seconds after a failed push,
+doubles up to 10 minutes. The backstop checks Accepted cards every 15 seconds
+and bypasses the delay once the file exists.
+Reviewed catalog waits use the integration queue's existing six-hour deadline.
+
+### Operator catalog diagnostics
+
+`GET /api/operator/runtime-compatibility/readers` requires `workspace.operate`.
+Use `studio-op get /api/operator/runtime-compatibility/readers` after a publication
+refusal. The read takes no parameters and returns HTTP `200` with
+`catalogReadable` and `readers`. Each row includes `role`, `instance`, `release`,
+`revision`, `integrity`, `source` and `resolved` for one reader Studio observes
+during publication. Unreported identity fields are null. The source values are
+`build`, `runner-snapshot`, `review-lease`, `pull-gate`, `ssh-gate` and
+`task-server` for workers reported by a configured Task Server.
+
+`catalogReadable` is true when Studio can load and parse a structurally valid
+`catalog.json`. `resolved` is true when exactly one row matches the reader by
+publication's release, revision and integrity rules. An unreadable catalog
+yields `resolved: false` for every observed reader. An unavailable cohort returns
+HTTP `503` with a problem detail. This read checks catalog rows only. Publication
+also checks archive bytes and runtime probes.
 
 ### Reader-cohort API
 
@@ -156,7 +196,9 @@ legacy wire payload.
 
 The [prompt enrichment step](../domains/pipeline.md#mandatory-prompt-rules)
 loads platform defaults from the installed backend assembly and project blocks
-from the configured project repository. The backend validates every required
+from the installation's [Studio data repository](studio-data-repository.md#goals-and-rules-for-agents).
+Until a project's migration commit exists, it also reads the legacy blocks in
+`.agent-studio/prompt-rules/` of the configured project repository. The backend validates every required
 default before accepting work. A project rule read or validation failure is
 scoped to that file and appears as a typed warning in the enrichment report.
 The project file `card-writing-guide.md` is an addition to the platform

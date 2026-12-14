@@ -31,11 +31,11 @@ public sealed record ReleasePagePlan(string? DossierPath, string? DossierId, str
 public sealed record ReleaseCardPlan(string DossierPath, string? DossierId, string Title);
 
 public sealed record ReleasePageChanges(string State, string? Reason, IReadOnlyList<ReleaseChangedPath> Documents,
-    IReadOnlyList<ReleaseChangedPath> Instructions, IReadOnlyList<ReleasePersonaRevision> Personas);
+    IReadOnlyList<ReleaseChangedPath> Instructions, IReadOnlyList<ReleaseTeamMemberRevision> TeamMembers);
 
 /// <summary>
 /// What shipped in one release: where it is live, its cards grouped by plan
-/// with their notes, and the documents, instructions and personas that
+/// with their notes, and the documents, instructions and team members that
 /// changed since the previous release. <see cref="Preview"/> is true until
 /// the release succeeded in Production, as for the release notes.
 /// </summary>
@@ -116,7 +116,7 @@ public static class ReleasePageProjection
             : new ReleasePageChanges(ReleasePageChangeStates.Ready, null,
                 changes.Paths.Where(item => item.Group == ReleaseChangeGroups.Document).ToArray(),
                 changes.Paths.Where(item => item.Group == ReleaseChangeGroups.Instruction).ToArray(),
-                changes.Personas);
+                changes.TeamMembers);
 
     private static bool IsInstance(Release release)
         => release.Id.StartsWith(InstanceDeployService.ReleaseIdPrefix, StringComparison.Ordinal);

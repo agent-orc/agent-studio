@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using AgentStudio.State;
+using AgentStudio.Infrastructure.State;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;

@@ -230,6 +230,23 @@ interruption, inspect the batch result and card timelines before submitting
 again; never replay moves yourself. Ordinary green acceptance keeps the
 existing `studio-op accept <card>` path.
 
+## Manage workspace roles
+
+Run `studio-op role list --workspace ID` for role IDs, state, autonomy,
+weekly token allowance and last report. Omit `--workspace` to use the
+installation's default or sole workspace. Use the role ID in
+`studio-op role activate ID`, `studio-op role pause ID`,
+`studio-op role resume ID`, `studio-op role deactivate ID`, or
+`studio-op role set ID ATTRIBUTE=VALUE`. Any of these can carry
+`--workspace ID` and `--reason "why the role should change"`.
+
+Exit 12 (`approval-required`) means the request is in Needs you. Give
+the Owner the link and the exact change. The Owner confirms with a second
+factor. Repeat the same command with `--approval APPROVAL_ID` after
+approval, or pass `--wait` on the first request. Use the same arguments
+when redeeming the approval, and check the returned state. Supported
+attributes and examples are in the [Roles runbook](../../../docs/operations/setup/studio-op.md#roles).
+
 ## The watch loop
 
 Run the decision watcher as a background command and act on what wakes it:
@@ -248,7 +265,7 @@ event. All exit codes are in
 | Exit | Class | First step |
 |---:|---|---|
 | 20 | `escalation.opened` | Read the card and its timeline in Studio; continue with a precise prompt or leave it to the Owner. |
-| 21 | `human-review.ready` | `studio-op accept <card>`; on exit 7 log the reasons and leave the card. |
+| 21 | `human-review.ready` | `studio-op accept <card>`; on exit 7 log the reasons and leave the card. A concept card (`conceptReview` set on the card and on its attention item) waits for the Owner's concept review on its Concept tab, where approval also creates its cards: log it as `observed` and do not accept it. |
 | 22 | `decision-card.opened` | Owner decision. Log it as `observed`; do not act. |
 | 23 | `backend.stalled`, `progress.idle-with-ready`, `gate-host.unreachable` | `studio-op capacity`, then `studio-op triage`. For idle slots with Ready work, runbook "Stalled Ready queue". For an unreachable gate host the Owner brings it back or points `RemoteGate:SshHost` elsewhere; the gate resumes on its own. |
 | 24 | `batch.red`, `batch.isolating`, `batch.running-without-gate`, `batch.record-unreadable` | Runbook "Stuck batch flight", "Base-verdict quarantine" or "Unreadable batch record"; for `batch.running-without-gate` (a Running batch has had no live gate flight past its timeout), read `studio-op triage` and tell the Owner; the gate retries on its own tick. |
@@ -534,6 +551,10 @@ resets, while Codex keeps its quota. Running cards are never re-routed.
   waits for the Owner's confirmation (`data.delete`); started work goes to
   `studio-op archive`.
 - Title repair: `studio-op title <card> "<new title>"`.
+- Goals: `studio-op goal list --project <p>`, `goal show <key>`, `goal move
+  <key> --to <state> --reason "<why>"`; link a Dossier with `studio-op doc set
+  <dossier> --goal <key>`. Rank, hard limit and threshold confirmation stay
+  with the Owner ([goals](../../../docs/operations/goals.md)).
 - Capacity: `studio-op capacity` (quota per CLI, fallbacks, waits, pins).
 - Runner hosts: `studio-op hosts` (every runner identity with kind, mode,
   heartbeat, slots, load gate with threshold and source, model acceptance per

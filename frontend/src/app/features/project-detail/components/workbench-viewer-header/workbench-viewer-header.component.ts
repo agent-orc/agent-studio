@@ -30,6 +30,7 @@ import { NowTickService } from '../../../../services/now-tick.service';
 import { ProjectDocsService } from '../../../../services/project-docs.service';
 import { TaskService } from '../../../../services/task.service';
 import { WorkbenchDecisionPanelComponent } from '../workbench-decision-panel/workbench-decision-panel';
+import { DossierGoalLinksComponent } from '../dossier-goal-links/dossier-goal-links';
 import { focusLost } from '../workbench-decision-panel/workbench-decision-focus.util';
 import { WorkbenchReviewTagComponent } from '../workbench-review-tag/workbench-review-tag.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -50,6 +51,7 @@ const MAX_INLINE_TASKS = 8;
   imports: [
     AppTooltipDirective,
     CopyableTaskKeyComponent,
+    DossierGoalLinksComponent,
     StudioIconComponent,
     TaskReferenceMicrocardComponent,
     WorkbenchDecisionPanelComponent,

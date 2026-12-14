@@ -25,7 +25,12 @@ import * as F from './usage-chips.fixtures';
   styleUrl: './usage-chips-gallery.component.scss',
 })
 export class UsageChipsGalleryComponent {
-  readonly f = F;
+  /** The template reads these rows by name; listing them keeps the unused-export check aware of that use. */
+  readonly f = {
+    ...F,
+    CODEX_OVER: F.CODEX_OVER, CLAUDE_FRACTIONAL: F.CLAUDE_FRACTIONAL, LONG_PROVIDER: F.LONG_PROVIDER,
+    COST_LARGE: F.COST_LARGE, COST_HUGE: F.COST_HUGE, SLOTS: F.SLOTS,
+  };
   readonly theme = new URLSearchParams(location.search).get('theme') === 'light' ? 'light' : 'dark';
   readonly openCli = signal<string | null>(null);
   readonly costOpen = signal(false);

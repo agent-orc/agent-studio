@@ -108,6 +108,11 @@ is enabled by default on native Windows, where the workspace has many paths. It
 is left unchanged on other platforms. Set `WorkspaceRepository:CoreFsMonitor`
 to `false` if a Windows filesystem or Git build proves incompatible.
 
+The Studio API also checks the workspace repository for full garbage
+collection under its [repository maintenance policy](git/repository-maintenance.md).
+The local `gc.auto` setting applies to independent Git clients. Git
+processes started by the API receive the process-local override.
+
 Do not enable `feature.manyFiles` or `index.skipHash` on the workspace
 repository: with a split index, Git 2.43 reads the shared index as absent, and
 the index then looks empty.

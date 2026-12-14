@@ -1,0 +1,2010 @@
+{
+  "area": "Review plan and verdicts",
+  "developSha": "40f1888923802806e48f3442dc69ac64e3c25e22",
+  "entries": [
+    {
+      "id": "REV-1",
+      "files": [
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3772-3783",
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3803-3815"
+      ],
+      "decision": "Remote Review promotes a single literal tools-contract command using a hard-coded trigger list and baseline exception.",
+      "assumes": "repository",
+      "currentValue": "node tools/studio-op/tools-contract.mjs runs first, compares no baseline and is selected for unknown diffs or changes to tools/studio-op/, .nvmrc, .agent-studio/project.yml, frontend/package.json, frontend/package-lock.json, contracts/TaskServer.Contracts/TaskStates.cs, scripts/release/promotion-full-gate.sh or .github/workflows/release.yml.",
+      "breaksFor": "Renaming a Studio script or adding an equivalent CLI contract check to another project drops its special selection and changes verdict attribution.",
+      "proposedProjectData": "review.stages.tools-contract = {paths: ['tools/studio-op/**', '.nvmrc'], onUnknownDiff: run, priority: first, baseline: none}",
+      "platformMechanism": "Select the declared stage ID by impact, preserve order and apply its comparison mode.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "REV-2",
+      "files": [
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3730-3752",
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:164-200"
+      ],
+      "decision": "The fallback review planner inserts generated guards for a change under backend/.",
+      "assumes": "repository",
+      "currentValue": "When shared selection and fixed checks are absent, backend/ changes insert guards from the declared .NET commands before the first test or at the end.",
+      "breaksFor": "A service under src/api/ gets no review floor for its architecture checks, and a non-.NET service under backend/ cannot use its own guard selection.",
+      "proposedProjectData": "review.stageRules = [{paths: ['src/api/**'], require: [api-architecture], before: [routine-tests]}]",
+      "platformMechanism": "Insert required declared checks from path-based rules at a declared dependency position.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "REV-3",
+      "files": [
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:492-507",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:663-673"
+      ],
+      "decision": "Touching the Task Server project can force selection of a named Studio connector test class.",
+      "assumes": "repository",
+      "currentValue": "A changed task-server/TaskServer.csproj owner adds ConnectorNegativeMatrixTests when present and not type-level MachineBound.",
+      "breaksFor": "Moving the Studio service or adding an analogous compiled subprocess in another repository silently loses coverage.",
+      "proposedProjectData": "review.testSelection.overrides = [{paths: ['task-server/**'], testClasses: [ConnectorNegativeMatrixTests]}]",
+      "platformMechanism": "Union declared cross-component test obligations with the selected slice.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "REV-4",
+      "files": [
+        "orchestration-decisions/DeepReviewPolicy.cs:48-66",
+        "orchestration-decisions/DeepReviewPolicy.cs:96-104",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1149-1152"
+      ],
+      "decision": "Deep review maps Studio directories, tags and correctness-floor IDs to critical delivery risk.",
+      "assumes": "repository",
+      "currentValue": "Security/auth and attempt-authority path patterns, the p0 tag, security or data-loss tag substrings, and the sol-high route classify a delivery as critical.",
+      "breaksFor": "A payments project with sensitive migrations under db/ can miss extra review while unrelated matching tags incur it.",
+      "proposedProjectData": "review.deep.critical = {paths: ['db/migrations/**', 'payments/auth/**'], tags: [sev0, data-integrity], correctnessTier: high}",
+      "platformMechanism": "Measure changed paths and routing facts, apply declared critical-risk matches and record the grounds.",
+      "owningRole": "steering",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "REV-5",
+      "files": [
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:7147-7160"
+      ],
+      "decision": "Local build-failure follow-up tells the agent to execute fixed Studio build commands.",
+      "assumes": "repository",
+      "currentValue": "Run dotnet build backend/OrchestratorApi.csproj and optionally npm run build from frontend/ based on RanFrontendBuild.",
+      "breaksFor": "A Node-only repository receives a .NET command, and Studio can be told to run a different build from the failed stage.",
+      "proposedProjectData": "review.followUp.verification = {useFailedStageCommand: true, additionalStages: [api-build]}",
+      "platformMechanism": "Render the frozen failing stage and declared verification obligations in the follow-up.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "S"
+    },
+    {
+      "id": "REV-6",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:219-253",
+        "backend/Features/Review/ReviewInventoryChangePolicy.cs:9-72"
+      ],
+      "decision": "Remote Review uses Studio-specific paths and a test-project XML exception to decide which changes prevent batch deferral.",
+      "assumes": "repository",
+      "currentValue": "Watch .agent-studio/project.yml, frontend/package.json, frontend/angular.json, backend/OrchestratorApi.csproj and backend.Tests project files or shared Directory.Build.props/targets. Allow only additions or removals of recognized None, Content or EmbeddedResource items with supported copy metadata and no other XML delta.",
+      "breaksFor": "A Python project's pyproject.toml or a Node monorepo's package graph can change verification while remaining eligible for deferral.",
+      "proposedProjectData": "review.deferral.inventoryInputs = [{paths: ['pyproject.toml', 'uv.lock'], onChange: run-per-card}, {paths: ['backend.Tests/**/*.csproj'], classifier: scripts/check-test-inventory.sh}]",
+      "platformMechanism": "Apply declared invalidation paths or classifiers against immutable before and after content and report the matched rule.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "REV-7",
+      "files": [
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:135-208",
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3733-3751",
+        "backend/Features/Pipeline/GuardFirst/GuardFirstGatePlan.cs:16-41"
+      ],
+      "decision": "Fast review generates guard suites and partitions them from affected and required test slices using fixed guard selectors.",
+      "assumes": "team habit",
+      "currentValue": "Category=Guard or FullyQualifiedName~.Architecture. identifies guard coverage. The corresponding negative terms and fixed or required selectors are added to remaining invocations to avoid duplicate coverage.",
+      "breaksFor": "A project with pytest architecture markers or .NET tests named under a different namespace can leave the intended review floor uncovered.",
+      "proposedProjectData": "review.guards = [{suite: backend-routine, selector: 'Category=Guard|FullyQualifiedName~.Architecture.', separateFromAffected: true}]",
+      "platformMechanism": "Apply declared suite selectors and record the coverage assigned to each invocation.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "REV-8",
+      "files": [
+        "backend/Features/Pipeline/DeterministicTestScope.cs:288-336",
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:426-435",
+        "backend/Features/Pipeline/TestSelectionPlanner.cs:539-564",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:152-162",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:562-583"
+      ],
+      "decision": "Fast review injects the team's MachineBound exclusion and uses it to recognize broad commands and prune candidates.",
+      "assumes": "team habit",
+      "currentValue": "Category!=MachineBound is the implicit .NET baseline filter and is added to fast slices. A sole MachineBound exclusion counts as a whole-project filter and matching process-reference classes are dropped.",
+      "breaksFor": "A .NET project with a different tag vocabulary or whose machine-dependent checks are mandatory gets incorrect selection or baseline scope.",
+      "proposedProjectData": "review.testAdapters.vstest = {defaultFilter: 'Category!=MachineBound', wholeProjectFilters: ['Category!=MachineBound'], excludedTraits: ['Category=MachineBound']}",
+      "platformMechanism": "Pass declared filter and exclusion rules to the selected adapter and retain scope evidence.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "REV-9",
+      "files": [
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:30-43",
+        "backend/Features/Pipeline/PerCardVerifyPlanner.cs:182-225",
+        "backend/Features/Pipeline/TestSelectionPlanner.cs:336-388"
+      ],
+      "decision": "Focused frontend review replaces broad tests using npm and Angular command-shape heuristics.",
+      "assumes": "toolchain",
+      "currentValue": "An --include invocation is treated as narrow. Otherwise Node commands with frontend working subdir, ng test, and invocations containing npm, test and frontend can be classified as broad and omitted or replaced.",
+      "breaksFor": "A Node monorepo can lose a required unrelated test when its command resembles the frontend classifier.",
+      "proposedProjectData": "review.testSelectors.frontend.replaces = [frontend-unit-routine] when frontend-unit-focused is selected",
+      "platformMechanism": "Replace only the declared stage IDs and retain evidence of postponed checks.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "REV-10",
+      "files": [
+        "contracts/TaskServer.Contracts/ComposeRenderGatePolicy.cs:24-77",
+        "contracts/TaskServer.Contracts/ComposeRenderGatePolicy.cs:102-130",
+        "contracts/TaskServer.Contracts/ComposeRenderGatePolicy.cs:147-163",
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3820-3836"
+      ],
+      "decision": "Compose review owes two named Studio scripts when its fixed path policy detects a relevant delivery.",
+      "assumes": "repository",
+      "currentValue": "Run scripts/scenario.test.sh then scripts/compose-smoke-version.test.sh if either exists or is touched and the diff changes docker-compose.yml, deploy/compose/, testsupport/scenario/, Dockerfiles or scripts/compose-*.sh or scripts/scenario*.sh. Missing owed scripts fail. Script names imply Compose capability and the verdict directs operators to Linux.",
+      "breaksFor": "A project using compose.yaml and scripts under ops/ can merge a broken overlay without the intended render evidence.",
+      "proposedProjectData": "review.stages.compose-render = {paths: ['compose.yaml', 'ops/**'], command: 'bash ops/render.sh', capabilities: [compose-render], required: true}",
+      "platformMechanism": "Select declared checks by path, require advertised capabilities and surface missing commands.",
+      "owningRole": "release",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "REV-11",
+      "files": [
+        "backend/Features/Pipeline/DocsOnlyDeliveryPolicy.cs:25-76",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:478-505",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:779-809",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:963-969"
+      ],
+      "decision": "The review planner makes build, test and lint skippable based on a fixed documentation classifier.",
+      "assumes": "repository",
+      "currentValue": "Treat docs/, results/, attachments/ and otherwise .md as docs after excluding hard-coded runnable directories, extensions and manifests. For an eligible documentation review, skip build/tests/lint and preparation unless suites or required tests were selected.",
+      "breaksFor": "A documentation portal builds templates, notebooks or Markdown examples whose changes can break deployment despite matching the docs-only rule.",
+      "proposedProjectData": "review.pathClasses.documentation = {include: ['handbook/**/*.md'], exclude: ['handbook/examples/**'], skipStages: [api-tests]}",
+      "platformMechanism": "Classify the full immutable diff against declared patterns and apply stage exemptions only when mandatory proof survives.",
+      "owningRole": "review",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "REV-12",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:39-60",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:779-788",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:811-857"
+      ],
+      "decision": "Eligible docs-only review substitutes a single low-effort documentation reviewer for the usual semantic aspects.",
+      "assumes": "team habit",
+      "currentValue": "The stock requirement-fit step becomes documentation fit when enabled without a prompt override or non-blocking companion. Skip the other aspects and use low effort with a rubric that names workbench.json, links, includes, external resources and language.",
+      "breaksFor": "A policy documentation or regulated handbook project may require code-owner, accessibility or legal review even when the change consists of pages.",
+      "proposedProjectData": "review.profiles.documentation = {aspects: [{id: requirement-fit, rubric: .agent-studio/review/docs.md, effort: low}, {id: policy-signoff}]}",
+      "platformMechanism": "Resolve a declared review profile and evaluate its required evidence.",
+      "owningRole": "review",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "REV-13",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:48-54",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:551-569",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:753-783",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:935-969",
+        "contracts/TaskServer.Contracts/ConceptRemoteReviewPolicy.cs:9-55",
+        "backend/Features/Review/ConceptDossierReviewMaterial.cs:9-24"
+      ],
+      "decision": "Put a concept delivery confined to a recognized Dossier through concept-fit and bypass repository tool checks.",
+      "assumes": "team habit",
+      "currentValue": "The special case is a single docs/<topic>/ Dossier. Require concept-fit with its Dossier rubric and index/workbench.json evidence, omit tool commands and dependency preparation, and prevent batch deferral for concept cards.",
+      "breaksFor": "A design repository with a design/ catalogue and a mandatory schema check cannot express a concept-specific proof policy through the planner.",
+      "proposedProjectData": "review.profiles.concept = {paths: ['design/**'], inputs: ['index.md', 'decisions.yaml'], require: [concept-fit, check-design-schema]}",
+      "platformMechanism": "Select the declared profile, freeze evidence and enforce required aspects and stage outcomes.",
+      "owningRole": "review",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "REV-14",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:574-647",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:935-948"
+      ],
+      "decision": "Remote Review only defers certain per-card proofs when an eligible batch gate and model review are both planned.",
+      "assumes": "team habit",
+      "currentValue": "Prevent deferral for full-suite, unmapped or empty work-package test selection. Keep blocking scoped commands, relabel build-tests as review-verification, and restore an ordinary plan when no model review runs.",
+      "breaksFor": "A deterministic-only project with reliable pre-merge and merge-window proof cannot use the same staged deferral policy.",
+      "proposedProjectData": "review.deferral = {target: merge-window, requires: [mapped-impact, immutable-result], modelReviewRequired: false, fallback: full-per-card}",
+      "platformMechanism": "Evaluate declared eligibility and record the obligation migrated to another gate.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "REV-15",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:648-731",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1201-1249"
+      ],
+      "decision": "Fast review hard-codes how broad or unmapped test selection becomes a later verification obligation.",
+      "assumes": "team habit",
+      "currentValue": "A legacy affected slice drops unchanged whole-project commands, including non-targetable tests. When affected selection cannot apply, retain build/lint and fixed checks, leaving routine tests to the merge window. The optional budgeted .NET scope and its measurement are installation switches.",
+      "breaksFor": "A mixed Python/.NET project can defer Python checks it expects to block the card or use the same fast mode with a different required floor.",
+      "proposedProjectData": "review.profiles.fast = {retain: [build, lint, fixed], onUnmapped: require-post-merge, affectedSelectors: [vstest, pytest], measureSelector: true}",
+      "platformMechanism": "Apply the declared fallback and keep selected, omitted and deferred checks distinct in evidence.",
+      "owningRole": "integration",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "REV-16",
+      "files": [
+        "runner/RemoteReviewWorkspace.cs:1820-1833",
+        "runner/ReviewTestFailureAttribution.cs:15-75",
+        "contracts/TaskServer.Contracts/ReviewReportDiagnosisPolicy.cs:73-108"
+      ],
+      "decision": "Remote Review gives Studio backend tests a special test-failure attribution rule.",
+      "assumes": "repository",
+      "currentValue": "Match backend.Tests/ and inspect backend/ changes. Unchanged backend and named-test, assertion or differing-red-baseline evidence affect whether a failure can charge the card.",
+      "breaksFor": "A service moved to services/api or a different monorepo test suite loses ownership-based diagnosis or can have the wrong paths used as evidence.",
+      "proposedProjectData": "review.failureAttribution.suiteOwners = [{suite: api-tests, sourcePaths: ['services/api/**'], requireAssertionControl: true}]",
+      "platformMechanism": "Resolve declared suite ownership and attribute reproducible failures using immutable evidence.",
+      "owningRole": "review",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "REV-17",
+      "files": [
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:340-374",
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:407-433",
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:446-531"
+      ],
+      "decision": "A repository lacking explicit commands is given a known-toolchain verification inventory by convention.",
+      "assumes": "toolchain",
+      "currentValue": "Auto-discover .NET and npm and synthesize dotnet build, dotnet test, npm run build, npm test and npm run lint from solution or project files and package scripts.",
+      "breaksFor": "Python-only or Cargo-only projects can receive no verification while a secondary package.json can make a mixed repo look adequately covered.",
+      "proposedProjectData": "commands = {build: ['uv build'], test: ['uv run pytest'], lint: ['uv run ruff check .']}",
+      "platformMechanism": "Read and validate declared stages and surface missing verification without choosing a project's toolchain.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "REV-18",
+      "files": [
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:125-231",
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3730-3738"
+      ],
+      "decision": "Remote Review adds implicit compiler builds for certain changed languages when a compatible build is absent.",
+      "assumes": "toolchain",
+      "currentValue": "Resolve changed .NET paths to a solution or owning .csproj and synthesize dotnet build, or add npm run build for changed TypeScript, JSX, Vue, Svelte or preprocessor styles if no Node/custom build covers them.",
+      "breaksFor": "A pnpm/Turborepo workspace or a .NET repository with multiple build graphs can compile the wrong target or use the wrong resolver.",
+      "proposedProjectData": "review.buildOnChange = [{paths: ['apps/web/**'], stages: [web-typecheck]}, {paths: ['tools/dependency-map/**'], stages: [dependency-map-build]}]",
+      "platformMechanism": "Resolve affected build producers from the declared inventory and add their dependencies and evidence.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "REV-19",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewUnattributedTestFailurePolicy.cs:3-11",
+        "contracts/TaskServer.Contracts/ReviewReportDiagnosisPolicy.cs:175-217",
+        "runner/ReviewTestFailureAttribution.cs:45-75"
+      ],
+      "decision": "Certain new test failures without safe attribution can yield a non-blocking result.",
+      "assumes": "team habit",
+      "currentValue": "An Environment diagnosis with the unattributed evidence prefix is tolerated. The report can be coerced to Pass if the remaining grade is non-blocking.",
+      "breaksFor": "A safety-critical project that requires evidence for every red test can pass with unresolved failures.",
+      "proposedProjectData": "review.verdict.unattributedTests = require-human-review",
+      "platformMechanism": "Validate attribution evidence and map the observed failure class to the declared disposition.",
+      "owningRole": "review",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "REV-20",
+      "files": [
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:285-307",
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3754-3771",
+        "backend/Features/Pipeline/GatePreparationPlanner.cs:47-146",
+        "backend/Features/Pipeline/GatePreparationPlanner.cs:178-195"
+      ],
+      "decision": "Remote Review derives preparation from .NET and npm invocations instead of using the preparation command carried in the project plan.",
+      "assumes": "toolchain",
+      "currentValue": "An explicit build-profile install wins. Otherwise selected command text leads to root dotnet restore and npm ci for package directories with tracked package-lock.json or npm-shrinkwrap.json. FallbackPlan passes commands into the heuristic and does not forward the declared Prepare value.",
+      "breaksFor": "A pnpm or Python project can receive no install, and Studio can receive a different restore from its declared locked .agent-studio/prepare.",
+      "proposedProjectData": "review.preparation = [{id: restore-review, command: .agent-studio/prepare, requiredBy: [solution-build, frontend-tests]}]",
+      "platformMechanism": "Seal declared preparation dependencies and cache scopes and verify their completion before consuming stages.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "REV-21",
+      "files": [
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:285-307",
+        "backend/Features/Pipeline/VerifyCommandPlanner.cs:365-378",
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3803-3817",
+        "runner/RemoteReviewWorkspace.cs:151-175",
+        "runner/ReviewSlotAdmissionPolicy.cs:18-30"
+      ],
+      "decision": "Remote Review drops per-stage resource declarations when projecting commands to the executor.",
+      "assumes": "tuned number",
+      "currentValue": "Verify commands bind stages by kind and command, but the Remote Review DTO projection carries no stage memory, measured floor, peak margin, measurement group or stage environment. Workspace setup uses the tree-level environment and slot admission uses the host envelope.",
+      "breaksFor": "This repository's 16 GiB frontend-build reservation and GOMEMLIMIT=8GiB can remain active in gate execution while the same review invocation runs without that stage policy.",
+      "proposedProjectData": "stages[].resources = Use existing stages[].memory, measuredFloor, peakMarginPercent, measurementGroup and environment in the frozen review stage as declared",
+      "platformMechanism": "Carry resource and environment metadata into the sealed plan and admit, run and measure each stage against it.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "M"
+    },
+    {
+      "id": "REV-22",
+      "files": [
+        "backend/Features/Pipeline/DeterministicTestScope.cs:281-332",
+        "backend/Features/Pipeline/PerCardVerifyPlanner.cs:109-141",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1201-1223",
+        "tools/dependency-map/tests/DependencyMap.Tests.csproj:1-5"
+      ],
+      "decision": "The selector synthesizes a test command for an undeclared .NET project from the first declared .NET test.",
+      "assumes": "repository",
+      "currentValue": "Substitute the new project path, inherit non-target and non-filter flags such as --no-build plus the first command's shell and stage, and use the planner's filter.",
+      "breaksFor": "This repository's tools/dependency-map/tests/DependencyMap.Tests.csproj can be selected without a build that produces its outputs, as in AGT-4860.",
+      "proposedProjectData": "review.testTargets = [{id: dependency-map, command: 'dotnet test tools/dependency-map/tests/DependencyMap.Tests.csproj --no-build', dependsOn: [dependency-map-build]}]",
+      "platformMechanism": "Resolve selected target IDs to declared invocations, dependencies and resource metadata.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "L"
+    },
+    {
+      "id": "REV-23",
+      "files": [
+        "runner/RemoteReviewWorkspace.cs:3652-3677",
+        "runner/ReviewTargetedRerunPolicy.cs:105-109",
+        "runner/RemoteReviewWorkspace.VerifyReceipts.cs:314-334",
+        "contracts/TaskServer.Contracts/ReviewReportDiagnosisPolicy.cs:76-89"
+      ],
+      "decision": "The runner infers the build prerequisite for isolated tests and receipt replay from .NET command text.",
+      "assumes": "toolchain",
+      "currentValue": "A substring --no-build requires the last preceding dotnet or shell step whose arguments contain dotnet build or the literal build, with no check that it produces the test target's outputs.",
+      "breaksFor": "A multi-solution .NET repository can rebuild the wrong solution, and a Bazel test consuming an artifact may have its producer skipped during replay.",
+      "proposedProjectData": "review.stages[].dependsOn = [dependency-map-build] on dependency-map-tests, with the same producer relationship for repeats and receipts",
+      "platformMechanism": "Replay the dependency graph in an isolated tree and reuse a receipt only when downstream inputs remain available.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "L"
+    },
+    {
+      "id": "REV-24",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:385-388",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:432-441",
+        "contracts/TaskServer.Contracts/ReviewToolStepDependencies.cs:57-77",
+        "contracts/TaskServer.Contracts/ReviewToolStepDependencies.cs:114-157"
+      ],
+      "decision": "The review planner infers which tool steps can overlap from executable names and .NET test flags.",
+      "assumes": "toolchain",
+      "currentValue": "Default on. Node tools serialize together, .NET build or restore serializes with .NET tests, and --no-build tests can overlap for different project keys. Opaque steps serialize with everything.",
+      "breaksFor": "A Node codegen step consumed by a .NET build can overlap its consumer, while unrelated Cargo checks stay serial.",
+      "proposedProjectData": "review.stages[].dependsOn = [generate-client] on build-api, with [] on independent lint",
+      "platformMechanism": "Validate declared dependencies, preserve conservative serial execution for unspecified edges and start ready stages.",
+      "owningRole": "build",
+      "impact": "high",
+      "effort": "L"
+    },
+    {
+      "id": "REV-25",
+      "files": [
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:33-77",
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:135-205",
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:398-435",
+        "contracts/TaskServer.Contracts/ReviewRequiredTestPolicy.cs:13-72",
+        "runner/RemoteReviewWorkspace.cs:2004-2029"
+      ],
+      "decision": "Fixed and required review checks can only select classes and categories within one targetable VSTest project invocation.",
+      "assumes": "toolchain",
+      "currentValue": "Suite must be routine, appear in commands.test and resolve to exactly one .csproj argument. .NET Category and FullyQualifiedName expressions enforce dot-qualified required classes, with candidate proof from sh and TRX evidence.",
+      "breaksFor": "A Go, pytest or Node project cannot declare equivalent individually required test execution in this review path.",
+      "proposedProjectData": "review.requiredChecks = [{stage: api-tests, selector: api_contract, evidenceAdapter: junit, mustExecute: true}]",
+      "platformMechanism": "Bind declared identities to test-run evidence on the reviewed tree and reject missing execution.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "L"
+    },
+    {
+      "id": "REV-26",
+      "files": [
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:14-54",
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:95-103",
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:115-151",
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:272-319",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1370-1387"
+      ],
+      "decision": "The frontend review slice reads and runs a single fixed Angular workspace and script layout.",
+      "assumes": "repository",
+      "currentValue": "Use frontend/{src,projects}, frontend/package.json and frontend/tsconfig.json, prefer test:ci then test when the body contains ng test or exactly node scripts/run-unit-tests.mjs, and invoke npm from frontend with --include plus --watch=false and --progress=false for test.",
+      "breaksFor": "A pnpm React workspace under apps/web or a second Angular project cannot supply equivalent focused coverage through this path.",
+      "proposedProjectData": "review.testSelectors.frontend = {root: apps/web, command: 'pnpm exec vitest run', selectorScript: scripts/select-web-tests.mjs}",
+      "platformMechanism": "Run the declared selector over the pinned file inventory and bind its bounded selection to a declared command.",
+      "owningRole": "test",
+      "impact": "high",
+      "effort": "L"
+    },
+    {
+      "id": "REV-27",
+      "files": [
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:17-22",
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:85-93"
+      ],
+      "decision": "Every focused Angular review includes three Studio collision specs when they exist.",
+      "assumes": "repository",
+      "currentValue": "Always add src/app/app.spec.ts, src/app/features/studio-shell/studio-shell.component.spec.ts and src/app/features/task-detail/task-detail.spec.ts under frontend/.",
+      "breaksFor": "A separate frontend has different cross-cutting regressions and gets missing-path evidence for another application's checks.",
+      "proposedProjectData": "review.testSelectors.frontend.alwaysInclude = [src/app/app.spec.ts, src/app/features/studio-shell/studio-shell.component.spec.ts, src/app/features/task-detail/task-detail.spec.ts]",
+      "platformMechanism": "Union declared mandatory coverage with the affected selection and report missing files.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-28",
+      "files": [
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:85-111"
+      ],
+      "decision": "The Angular selector adds all touched-feature specs only when their combined count is within a fixed budget.",
+      "assumes": "tuned number",
+      "currentValue": "At most 8 feature specs across the diff. The budget excludes mandatory companions, consumers and collision specs.",
+      "breaksFor": "A frontend with nine inexpensive feature specs skips their feature-wide slice, while eight slow specs can exceed the review window.",
+      "proposedProjectData": "review.testSelectors.frontend.featureSpecBudget = 8",
+      "platformMechanism": "Measure candidate scope and report the stage responsible for omitted checks.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-29",
+      "files": [
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:274-283",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:521-550"
+      ],
+      "decision": "The legacy .NET reference selector falls back to a whole project above a fixed selected-class share.",
+      "assumes": "tuned number",
+      "currentValue": "More than 0.5 of the discovered classes triggers whole-project fallback.",
+      "breaksFor": "An integration-heavy suite can benefit from running a 60 percent slice, while a small suite may be cheaper whole at a lower fraction.",
+      "proposedProjectData": "review.testAdapters.vstest.maxSelectedShare = 0.5",
+      "platformMechanism": "Measure the selected share and apply the declared threshold and fallback.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-30",
+      "files": [
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:279-283",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:539-550",
+        "backend/Features/Pipeline/PerCardVerifyPlanner.cs:109-130",
+        "backend/Features/Pipeline/DotNetReviewPilot.cs:38-58"
+      ],
+      "decision": "Reference selection, required slicing and pilot evidence share a fixed VSTest filter size threshold.",
+      "assumes": "tuned number",
+      "currentValue": "16,384 characters. Legacy selection switches to the whole project, mandatory generation splits batches by estimated length, and the optional pilot drops an overflow.",
+      "breaksFor": "A shell or launcher with a smaller argument limit still fails, while a runner using response files can safely use more selection terms.",
+      "proposedProjectData": "review.testAdapters.vstest.maxFilterCharacters = 16384",
+      "platformMechanism": "Measure composed arguments, batch or fall back using an adapter limit and expose omissions.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-31",
+      "files": [
+        "backend/Features/Pipeline/PerCardVerifyPlanner.cs:15-17",
+        "backend/Features/Pipeline/PerCardVerifyPlanner.cs:55-68",
+        "backend/Features/Pipeline/PerCardVerifyPlanner.cs:135-143",
+        "backend/Features/Pipeline/DotNetReviewPilot.cs:12-33"
+      ],
+      "decision": "Fast review budgets optional .NET references by a fixed count of distinct source files.",
+      "assumes": "tuned number",
+      "currentValue": "32 optional source files across projects. Above the budget optional coverage is omitted or deferred, while mandatory classes are still planned.",
+      "breaksFor": "A project with generated test wrappers or skewed test costs can omit cheap impactful tests and retain a costly optional slice.",
+      "proposedProjectData": "review.testSelectors.dotnet.optionalSourceFileBudget = 32",
+      "platformMechanism": "Measure the declared budget unit, protect required checks and report omitted coverage.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-32",
+      "files": [
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:285-286",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:467-475",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:801-817",
+        "backend/Features/Pipeline/DotNetWorkPackagePlanner.cs:28-34",
+        "backend/Features/Pipeline/DotNetWorkPackagePlanner.cs:97-107"
+      ],
+      "decision": "Reference review expands changed test directories to siblings only below a fixed size.",
+      "assumes": "tuned number",
+      "currentValue": "Include siblings when the directory has at most 20 indexed files.",
+      "breaksFor": "A flat suite with 21 related files loses sibling selection even when the tests are small and tightly coupled.",
+      "proposedProjectData": "review.testAdapters.vstest.maxSiblingFiles = 20",
+      "platformMechanism": "Apply the declared sibling expansion threshold and report the resulting selection.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-33",
+      "files": [
+        "runner/ReviewTargetedRerunPolicy.cs:8-25",
+        "runner/ReviewTargetedRerunPolicy.cs:94-101",
+        "contracts/TaskServer.Contracts/ReviewRepeatFilterPolicy.cs:76-120"
+      ],
+      "decision": "The targeted repeat selector uses fixed limits for failed names and test classes.",
+      "assumes": "tuned number",
+      "currentValue": "Only target up to 10 failed tests in up to 5 classes when the names are supported.",
+      "breaksFor": "A cheap suite with eleven known failures reruns broadly, which may exceed the review budget.",
+      "proposedProjectData": "review.repeat.targetLimits = {failedTests: 10, classes: 5}",
+      "platformMechanism": "Measure repeat scope, apply declared limits and record any full-repeat fallback.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-34",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewRepeatFilterPolicy.cs:70-76",
+        "contracts/TaskServer.Contracts/ReviewReportDiagnosisPolicy.cs:101-116",
+        "runner/RemoteReviewWorkspace.cs:3282-3299"
+      ],
+      "decision": "Review runs at most three assertion-control checks per affected test invocation.",
+      "assumes": "tuned number",
+      "currentValue": "Take the first 3 tests for clean assertion controls and reject reports exceeding the cap.",
+      "breaksFor": "A flaky integration suite with four independently altered assertions lacks proof for part of its failure set.",
+      "proposedProjectData": "review.repeat.maxAssertionControls = 3",
+      "platformMechanism": "Enforce a declared control budget and verify that the report describes controls actually observed.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-35",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1422-1433",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1483-1496",
+        "backend/Features/Review/RemoteReviewPlanBuilder.MergeOnlyRound.cs:113-116",
+        "backend/Features/Review/RemoteReviewPlanBuilder.MergeOnlyRound.cs:143-148"
+      ],
+      "decision": "Scoped review defaults to reuse after a finding with a fixed maximum delta.",
+      "assumes": "tuned number",
+      "currentValue": "Project settings can override the default enabled policy and its 20-file limit. Larger or unverified deltas require new review.",
+      "breaksFor": "A high-assurance project or a repository with generated file fan-out needs a different carry-over threshold.",
+      "proposedProjectData": "review.reuse.scoped = {enabled: true, maxDeltaFiles: 10}",
+      "platformMechanism": "Measure the delta and enforce the frozen rule and identity checks.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-36",
+      "files": [
+        "backend/Features/Review/Observations/ReviewObservationPolicy.cs:40-50",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:989-1007"
+      ],
+      "decision": "Remote review forces full review when a model-and-reasoning cohort crosses a fixed miss threshold.",
+      "assumes": "tuned number",
+      "currentValue": "At least 20 eligible approvals, at least 4 misses and at least a 20 percent miss rate in any matching cohort.",
+      "breaksFor": "A low-volume project can accumulate meaningful misses without reaching the sample floor, while a high-risk project may act at a lower miss rate.",
+      "proposedProjectData": "review.reuse.missThreshold = {minApprovals: 20, minMisses: 4, minRate: 0.2}",
+      "platformMechanism": "Measure cohort outcomes, compare them to the frozen threshold and report why reuse was disabled.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-37",
+      "files": [
+        "orchestration-decisions/DeepReviewPolicy.cs:40-42",
+        "orchestration-decisions/DeepReviewPolicy.cs:50-90",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:895-923",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1125-1170"
+      ],
+      "decision": "Deep review has a fixed default diff cutoff, round ceiling and amount of prior finding context.",
+      "assumes": "tuned number",
+      "currentValue": "500 changed lines is a large diff, maximum 3 deep rounds even with a higher supplied budget, and include at most 2 prior deep blocks. Prior blocks, gate failures and critical-risk signals also select by default. Unknown size adds a recorded ground.",
+      "breaksFor": "A small infrastructure repo might need deep review at 50 lines, while generated diffs can repeatedly trigger it without risk.",
+      "proposedProjectData": "review.deep.thresholds = {changedLines: 500, maxRounds: 3, priorFindings: 2, selectOnUnknownDiff: true}",
+      "platformMechanism": "Measure sizes, retain bounded history and evaluate declared dispatch thresholds.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-38",
+      "files": [
+        "contracts/TaskServer.Contracts/ProjectTestSelectionPolicy.cs:42-57",
+        "contracts/TaskServer.Contracts/ProjectTestSelectionPolicy.cs:64-99",
+        "backend/Features/Pipeline/ProjectAffectedVerifyPlanner.cs:8-14",
+        "backend/Features/Pipeline/ProjectAffectedVerifyPlanner.cs:38-55"
+      ],
+      "decision": "Project-declared affected selection still treats a fixed .NET-heavy set of paths as globally invalidating.",
+      "assumes": "repository",
+      "currentValue": "Changes under .agent-studio/, Directory.Build.*, *.props/targets/proj/csproj/sln/slnx/slnf, root global.json and NuGet.config force full verification before matching declared rows.",
+      "breaksFor": "A mixed repository can trigger all checks for an unrelated .props fixture while a Python lockfile has no equivalent built-in rule.",
+      "proposedProjectData": "testSelection = [{paths: ['.agent-studio/', 'uv.lock'], suites: ['*']}]",
+      "platformMechanism": "Apply project-declared global fallbacks and invalidate stale command inventory.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-39",
+      "files": [
+        "backend/Features/Review/ReviewConcernMetrics.cs:27-70",
+        "backend/Features/Review/ReviewDecisionOrchestrator.MachineBlockers.cs:163-175",
+        "backend/Features/Review/ReviewDecisionOrchestrator.MachineBlockers.cs:233-242",
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:3458-3474",
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:3503-3514",
+        "backend/Features/Runner/ReviewBaselineBranchPolicy.cs:62-90"
+      ],
+      "decision": "Review metrics and fallback target resolution assume the Studio integration branch name.",
+      "assumes": "repository",
+      "currentValue": "Concern metrics count direct and batch results only on develop. Machine-blocker and review paths also fall back to develop, with the baseline resolver preferring project, repository default, then card branch.",
+      "breaksFor": "A trunk-based project using main gets false deployment-coverage metrics or a nonexistent target in a recovery review.",
+      "proposedProjectData": "review.integrationRef = refs/heads/main, defaulting to the already-declared project integration target",
+      "platformMechanism": "Resolve the project's target and compute attribution against the recorded ref and immutable result.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-40",
+      "files": [
+        "backend/Features/Review/RequirementAcceptanceScope.cs:14-55",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1837-1839"
+      ],
+      "decision": "Review infers legacy bounded-slice acceptance from specific English phrases.",
+      "assumes": "team habit",
+      "currentValue": "Six variants of partial delivery is success or one slice per delivery override full scope when structured acceptance is absent.",
+      "breaksFor": "A project using other wording or languages can have intentionally sliced deliveries measured against the full parent.",
+      "proposedProjectData": "review.acceptance.legacySlicePhrases = ['one slice per delivery'], with structured acceptanceScope remaining authoritative",
+      "platformMechanism": "Read structured acceptance and apply a declared compatibility rule to older cards.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-41",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewAspectBudgetPolicy.cs:29-60",
+        "contracts/TaskServer.Contracts/ReviewAspectBudgetPolicy.cs:84-107",
+        "contracts/TaskServer.Contracts/ReviewAspectBudgetPolicy.cs:118-132",
+        "backend/Features/Review/ReviewAspectTimeoutPolicy.cs:46-83"
+      ],
+      "decision": "Aspect deadline calculation has fixed CLI base budgets and a fixed prompt-size surcharge.",
+      "assumes": "tuned number",
+      "currentValue": "Codex 120 s, Claude 240 s, Gemini 180 s and fallback 120 s. Add 0.5 s per 1,000 characters, cap the addition at 600 s and the total at 60 to 7,200 s. Installation configuration can set the base.",
+      "breaksFor": "A project running large evidence bundles through a slower approved proxy can time out repeatedly despite reasonable task size.",
+      "proposedProjectData": "review.budget = {baseSeconds: {codex: 120, claude: 240, gemini: 180}, secondsPerKChar: 0.5, maxMaterialSeconds: 600, minSeconds: 60, maxSeconds: 7200}",
+      "platformMechanism": "Measure material, derive a deadline from the declared coefficients and enforce the installation ceiling.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-42",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewAspectBudgetPolicy.cs:46-60",
+        "contracts/TaskServer.Contracts/ReviewAspectBudgetPolicy.cs:139-170"
+      ],
+      "decision": "Aspect deadline calculation uses fixed multipliers for model names and reasoning levels.",
+      "assumes": "tuned number",
+      "currentValue": "Economy/mid/flagship/unknown weights 1.0/1.25/2.0/1.5 via name matching. low/medium/high/xhigh/max/ultra weights 1.0/1.2/1.4/1.7/2.0/2.3.",
+      "breaksFor": "A private model named like a slower family or with a different thinking configuration can be allotted the wrong deadline.",
+      "proposedProjectData": "review.budget.weights = {models: {internal-review: 1.8}, effort: {low: 1, high: 1.5}, unknown: 1.5}",
+      "platformMechanism": "Apply declared latency weights when deriving and explaining deadlines.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-43",
+      "files": [
+        "runner/RemoteReviewWorkspace.cs:2766-2815",
+        "runner/RunnerOptions.cs:139-155"
+      ],
+      "decision": "The runner's review watchdog uses fixed fractions and polling bounds to decide when progress has stalled.",
+      "assumes": "tuned number",
+      "currentValue": "No-CPU window is max(900 s default floor, 50 percent of step budget) when enabled. Silence detection is disabled when its window is at least the command budget and polls at window divided by 20, clamped to 1 to 30 s.",
+      "breaksFor": "A project with long network integration waits can be killed while working, and short CPU-heavy commands may stall too long.",
+      "proposedProjectData": "review.stages[].watchdog = {noCpuFloorSeconds: 1200, noCpuBudgetFraction: 0.5, silenceSeconds: 1800}",
+      "platformMechanism": "Measure progress and enforce stage watchdog limits under the worker's safety caps.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-44",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1818-1851"
+      ],
+      "decision": "Brief loading uses a fixed complete-source limit and prompt head/tail allocation.",
+      "assumes": "tuned number",
+      "currentValue": "4 MiB complete source or refuse plan creation. Cap the displayed brief at 64,000 UTF-16 units, preserve 48,000 at the head and use the remaining tail minus 512 units reserved for metadata.",
+      "breaksFor": "A specification-heavy project can lose the middle of its requirements or be unable to freeze review for a large brief.",
+      "proposedProjectData": "review.evidence.brief = {sourceMaxBytes: 4194304, maxChars: 64000, headChars: 48000, metadataReserveChars: 512}",
+      "platformMechanism": "Read and hash the complete bounded source, fit the declared view and report the omitted span.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-45",
+      "files": [
+        "runner/VisualReviewScreenshotBundle.cs:19-25",
+        "runner/VisualReviewScreenshotBundle.cs:73-88",
+        "runner/VisualReviewScreenshotBundle.cs:212-220",
+        "backend/Features/Review/LocalVisualScreenshotEvidence.cs:12-43"
+      ],
+      "decision": "Local and remote visual reviewers use different hard-coded screenshot quotas.",
+      "assumes": "tuned number",
+      "currentValue": "Remote allows 12 images, 2 MiB per image, 100 MiB combined, 80 million pixels and at most 8 failure details. Local allows 8 images, 8 MiB each and 80 million pixels.",
+      "breaksFor": "A project with high-DPI review proofs can pass local validation while remote review drops the same screenshots.",
+      "proposedProjectData": "review.visual.screenshotBudget = {maxImages: 12, maxImageBytes: 2097152, maxTotalBytes: 104857600, maxPixels: 80000000, maxFailureDetails: 8}",
+      "platformMechanism": "Validate image type and dimensions, admit evidence within declared limits and disclose omission.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-46",
+      "files": [
+        "runner/RemoteReviewWorkspace.cs:982-1043",
+        "runner/RemoteReviewWorkspace.cs:1116-1150",
+        "runner/RemoteReviewWorkspace.cs:3045-3069"
+      ],
+      "decision": "The runner has fixed one-repeat recovery paths for malformed verdicts and missing test reports.",
+      "assumes": "tuned number",
+      "currentValue": "Retry an unparseable agent aspect once, and allow one appropriate recovery/repeat for missing candidate or baseline test reports.",
+      "breaksFor": "A costly human-supervised reviewer may require triage immediately, while a remote report service can recover only after a longer bounded retry.",
+      "proposedProjectData": "review.retries.missingEvidence = {unparseableAspect: 1, candidateTestReport: 1, baselineTestReport: 1}",
+      "platformMechanism": "Retry a typed recoverable outcome within a frozen budget and retain every receipt.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-47",
+      "files": [
+        "runner/ReviewBaselineResultCache.cs:70-76",
+        "runner/ReviewBaselineResultCache.cs:113-123",
+        "contracts/TaskServer.Contracts/ReviewVerifyReceiptContracts.cs:157-170"
+      ],
+      "decision": "Review baseline and verification-receipt reuse have fixed default freshness windows.",
+      "assumes": "tuned number",
+      "currentValue": "Baseline cache lifetime 24 hours, verify receipt default age 14 days. The receipt contract also limits batch size to 256 and conflict output to 10.",
+      "breaksFor": "A repository depending on rotating external test data can reuse stale evidence despite unchanged tree identity.",
+      "proposedProjectData": "review.reuse.freshness = {baselineMaxHours: 24, verifyReceiptMaxDays: 14, maxConflictsShown: 10}",
+      "platformMechanism": "Check evidence age and identity before reuse and bound the transport independently.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-48",
+      "files": [
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:110-115",
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:1313-1325",
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:7611-7623",
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:7682-7693",
+        "backend/Features/Review/ResultFinalizationPolicy.cs:83-89"
+      ],
+      "decision": "Review and finalization recovery use fixed default waiting periods before backfill or operator attention.",
+      "assumes": "tuned number",
+      "currentValue": "Wait at least 10 minutes for verdictless backfill, 15 minutes by default for missing or stale local verdicts, and 15 minutes for finalization admission attention.",
+      "breaksFor": "A project with long indexing or queue latency can be reopened prematurely, while an interactive delivery stays stale too long.",
+      "proposedProjectData": "review.recovery = {backfillMinAgeSeconds: 600, noVerdictGraceSeconds: 900, staleVerdictGraceSeconds: 900, admissionAttentionSeconds: 900}",
+      "platformMechanism": "Measure wait duration, use the configured recovery rule and retain the original attempt evidence.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-49",
+      "files": [
+        "runner/RemoteReviewWorkspace.cs:1175-1200",
+        "runner/RemoteReviewWorkspace.cs:1391-1411"
+      ],
+      "decision": "Review uses a fixed third observation to resolve a first failure followed by a passing clean repeat.",
+      "assumes": "tuned number",
+      "currentValue": "When an ordinary candidate failure with named tests has a passing baseline and a passing first repeat, run one confirmation. Two observed passing repeats permit a non-blocking environment diagnosis, while a reproduced failure can still charge the card.",
+      "breaksFor": "A high-assurance project may require more consecutive passing controls or keep any intermittent failure blocking.",
+      "proposedProjectData": "review.repeat.confirmation = {requiredPassingRepeats: 2, maxCandidateObservations: 3, onSplit: assess-attribution}",
+      "platformMechanism": "Measure repeated results on the same immutable tree and apply declared disposition thresholds.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-50",
+      "files": [
+        "backend/Features/Pipeline/DotNetWorkPackagePlanner.cs:34-59",
+        "backend/Features/Pipeline/DotNetWorkPackagePlanner.cs:72-95",
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:91-118",
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:139-148"
+      ],
+      "decision": "The review planner's .NET eligibility classifier uses a fixed suffix list for choosing fixed tests and work-package checks.",
+      "assumes": "toolchain",
+      "currentValue": "Treat .cs, .csproj, .fsproj, .vbproj, .props, .targets, .sln, .slnx, .razor, .cshtml and .resx as managed inputs. Apply fixed suite path rules only on files matching the classifier.",
+      "breaksFor": "A .NET project with source generators reading .proto files or a configuration-driven service misses required tests on those inputs.",
+      "proposedProjectData": "review.testAdapters.vstest.impactPaths = ['**/*.cs', '**/*.proto', 'config/**']",
+      "platformMechanism": "Match project-declared build and test inputs and evaluate applicable fixed suites.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-51",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewFollowUpPolicy.cs:75-121",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1483-1497",
+        "runner/RemoteReviewWorkspace.cs:1855-1875"
+      ],
+      "decision": "Scoped review overrides verdict reuse using fixed path patterns for contract changes and removed tests.",
+      "assumes": "repository",
+      "currentValue": "Rerun documentation-impact for contracts/ or schemas/ at any level, .schema.json or openapi.json. Rerun tests-and-evidence for removed tests/ or test/ paths, .tests/ subtrees and .spec.ts or .test.ts files.",
+      "breaksFor": "A protobuf service under api/ or a Python project that puts test_*.py beside implementation can carry stale approval.",
+      "proposedProjectData": "review.reuse.rerunRules = [{aspect: documentation-impact, changed: ['api/**/*.proto']}, {aspect: tests-and-evidence, removed: ['**/test_*.py']}]",
+      "platformMechanism": "Evaluate declared invalidation patterns against the immutable delta before carrying a verdict.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-52",
+      "files": [
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:285-289",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:521-535",
+        "backend/Features/Pipeline/DeterministicTestScope.cs:122-133",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:593-615"
+      ],
+      "decision": "The reference selector can emit no test command for a mapped project when no class matches.",
+      "assumes": "team habit",
+      "currentValue": "No selected class yields NoCommand and drops the target from the affected slice, with later full verification expected. Batch deferral refuses an entirely empty work-package test selection.",
+      "breaksFor": "A message-driven service with runtime dependencies can have no lexical matches even though its integration suite should run before merge.",
+      "proposedProjectData": "review.testSelectors.dotnet.onNoMatches = run-declared-smoke or defer-to-full-suite",
+      "platformMechanism": "Record zero candidates and apply a declared fallback to the selected target.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "S"
+    },
+    {
+      "id": "REV-53",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewToolStepDependencies.cs:119-129",
+        "contracts/TaskServer.Contracts/ReviewToolStepDependencies.cs:189-218",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:432-441"
+      ],
+      "decision": "Parallel review recognizes two particular project shell wrappers by their entire checked-in body.",
+      "assumes": "repository",
+      "currentValue": "Recognize the Release .csproj build loop with --no-restore and UseSharedCompilation=false and the frontend wrapper that cds to frontend and execs corepack npm. Playwright, e2e, Docker, Podman, Compose and publish tokens make invocations opaque.",
+      "breaksFor": "A repository that changes the wrapper to pnpm or adds harmless setup loses classification, and a copied wrapper can acquire coordination rules through text alone.",
+      "proposedProjectData": "review.stages[].outputs = [release-binaries] for release-build and [frontend-assets] for frontend-build, paired with declared dependencies",
+      "platformMechanism": "Schedule using declared dependency and resource metadata and preserve command text when sealing.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-54",
+      "files": [
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:56-90",
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:139-177",
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:187-294"
+      ],
+      "decision": "Angular impact selection uses the Studio feature layout and source companion conventions.",
+      "assumes": "repository",
+      "currentValue": "Changed specs, component resource owners, sibling .spec.ts files, named references and immediate consumers are selected using TypeScript imports/exports and path aliases. Features are the first directory below frontend/src/app/features/.",
+      "breaksFor": "An Angular monorepo with colocated integration tests or domain folders outside that path may miss companion or consumer checks.",
+      "proposedProjectData": "review.testSelectors.frontend.impactRules = {featureRoot: src/app/features, specSuffix: .spec.ts, includeImmediateConsumers: true}",
+      "platformMechanism": "Run the declared impact adapter and report evidence for each selected test.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-55",
+      "files": [
+        "contracts/TaskServer.Contracts/VisualReviewEvidence.cs:5-55",
+        "backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:15-28",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:821-825",
+        "backend/Features/Review/AspectRunnerService.cs:548-579"
+      ],
+      "decision": "Visual review and screenshot obligations are keyed to Studio frontend templates and styles.",
+      "assumes": "repository",
+      "currentValue": "Match frontend/ HTML, SCSS and CSS changes, with a separate frontend HTML/SCSS/CSS citation fallback in local review, and ask for delivered after screenshots under results/.",
+      "breaksFor": "A React app whose UI lives in .tsx or a native UI under app/ can change visually without activating the screenshot requirement.",
+      "proposedProjectData": "review.visual = {paths: ['apps/web/**/*.tsx', 'apps/web/**/*.css'], evidence: ['results/screenshots/after-*.png']}",
+      "platformMechanism": "Match declared UI paths and validate, attach and cite screenshot evidence.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-56",
+      "files": [
+        "backend/Features/Pipeline/DeterministicTestScope.cs:91-107",
+        "backend/Features/Pipeline/DeterministicTestScope.cs:193-218",
+        "backend/Features/Pipeline/DeterministicTestScope.cs:255-271",
+        "backend/Features/Pipeline/DeterministicTestScope.cs:445-469",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:628-629",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:857-860"
+      ],
+      "decision": "Folder-based review uses a fixed definition of test source, owning target and generated folders.",
+      "assumes": "toolchain",
+      "currentValue": "Recognize added test files with the built-in .NET or JS name patterns, use .csproj or an equal working directory as a target, and ignore bin, obj and node_modules when checking mapped source roots.",
+      "breaksFor": "pytest test modules and generated Rust target/ children can trigger broad fallbacks or evade the ownership check.",
+      "proposedProjectData": "review.testSelection.layout = {testFiles: ['tests/**/test_*.py'], generatedDirectories: ['.venv', '__pycache__'], ownerKey: stage-id}",
+      "platformMechanism": "Validate declared roots and test ownership and fall back when discovered tests lack a mapping.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-57",
+      "files": [
+        "backend/Features/Pipeline/DeterministicTestScope.cs:46-91",
+        "backend/Features/Pipeline/DeterministicTestScope.cs:110-148",
+        "backend/Features/Pipeline/DeterministicTestScope.cs:152-163"
+      ],
+      "decision": "Folder mapping uses the longest match for each changed path and falls back to full verification if any selection is incomplete.",
+      "assumes": "team habit",
+      "currentValue": "Most-specific folder wins, mapped targets are unioned, and missing diff, missing targets, empty mappings, stale maps or unmapped paths require a full suite.",
+      "breaksFor": "A repository that requires both parent and child suite coverage can silently lose the parent suite with nested mappings.",
+      "proposedProjectData": "review.testSelection.mapping = {matching: all, onMissingCoverage: full}",
+      "platformMechanism": "Match declared ownership rules, validate selected targets and record fallback reasons.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-58",
+      "files": [
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:291-300",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:330-343",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:407-444",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:744-760"
+      ],
+      "decision": "Reference slicing recognizes specific MSBuild inputs, composition roots and shared test infrastructure as whole-project triggers.",
+      "assumes": "toolchain",
+      "currentValue": "Directory.Build.props/targets/rsp, Directory.Packages.props, global.json and NuGet.config are global. Program.cs, Startup.cs and Host/ composition paths, non-C# or deleted sources, missing top-level declarations and shared test helpers cause broad selection.",
+      "breaksFor": "A .NET service that wires startup through Bootstrap/ can select too few tests, while a repository with an unrelated Program.cs can over-select.",
+      "proposedProjectData": "review.testAdapters.vstest.fullProjectInputs = ['Bootstrap/**', '**/Directory.Build.*', '**/TestFixtures/**']",
+      "platformMechanism": "Apply declared invalidation triggers and report why source slicing was deemed incomplete.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-59",
+      "files": [
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:135-154",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:395-405",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:477-491",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:568-600",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:657-673",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:697-735"
+      ],
+      "decision": "Fast .NET review distinguishes mandatory test candidates from optional references by Studio class, file and process conventions.",
+      "assumes": "team habit",
+      "currentValue": "Changed tests, companion names <Type>Test or <Type>Tests, and class-level ProcessReference traits for project names (for process-only references) are mandatory. Direct identifier matches are optional, partial types are joined and inherited facts are considered via abstract test-base tokens.",
+      "breaksFor": "A project with integration test names such as ApiContractSpecs or an external microservice relationship can miss its required slice.",
+      "proposedProjectData": "review.testAdapters.vstest = {companionPatterns: ['{type}ContractSpecs'], processOwnerTrait: ProcessReference, mandatoryRules: [changed-test, matching-process-owner]}",
+      "platformMechanism": "Combine required and optional sets supplied by the declared adapter and carry their provenance into evidence.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-60",
+      "files": [
+        "backend/Features/Pipeline/DotNetReviewPilot.cs:60-114",
+        "backend/Features/Pipeline/DotNetReviewCase.cs:32-103",
+        "backend/Features/Pipeline/DotNetReviewSource.cs:26-60",
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:362-396"
+      ],
+      "decision": "The pilot estimates cases and proves selector pruning using specific xUnit and MSBuild source conventions.",
+      "assumes": "toolchain",
+      "currentValue": "Count Fact/SkippableFact/Theory/SkippableTheory, InlineData, MemberData and ClassData and Category traits. Compile completeness assumes Microsoft.NET.Sdk and no Import, Compile or UsingTask overrides in project and ancestor inputs.",
+      "breaksFor": "A test project using NUnit, custom SDK imports or source-generated data rows gets an unsupported or misleading estimate.",
+      "proposedProjectData": "review.testAdapters.vstest.caseInventory = {script: scripts/list-review-cases.sh, format: named-test-manifest}",
+      "platformMechanism": "Measure case counts and completeness from a declared inventory provider, and require proof before pruning.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-61",
+      "files": [
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3784-3817",
+        "contracts/TaskServer.Contracts/ReviewFailureAttributionPolicy.cs:104-125"
+      ],
+      "decision": "Fallback review uses a predetermined baseline comparison mode per command kind.",
+      "assumes": "team habit",
+      "currentValue": "All ordinary deterministic checks compare against the merge base. Test uses failure identities and build/lint use exit status. The tools contract is exempt.",
+      "breaksFor": "A lint tool that emits stable diagnostic identities loses detection of newly introduced warnings on a red baseline, or an external test service is repeated unnecessarily.",
+      "proposedProjectData": "review.stages[].baseline = {mode: diagnostic-identities, evidenceAdapter: sarif} on lint, or {mode: none} for a one-off check",
+      "platformMechanism": "Run the selected comparison and attribute changes using the declared report format.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-62",
+      "files": [
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3754-3770",
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3803-3817",
+        "runner/RemoteReviewWorkspace.cs:2004-2021"
+      ],
+      "decision": "Review stage wrappers choose POSIX shell launchers instead of carrying the declared invocation shell through.",
+      "assumes": "toolchain",
+      "currentValue": "Preparation uses bash -lc and verify commands use sh -lc. Required test execution additionally requires sh for its wrapper.",
+      "breaksFor": "A PowerShell-only build or a command written for cmd.exe can fail or change argument quoting in review.",
+      "proposedProjectData": "review.stages[].invocation = {executable: pwsh, args: ['-File', 'scripts/check.ps1']}",
+      "platformMechanism": "Seal executable and argv, validate supported capabilities and run the exact declared invocation.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-63",
+      "files": [
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3758-3769",
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3788-3815",
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:3827-3836",
+        "runner/RemoteReviewWorkspace.cs:2091-2098",
+        "contracts/TaskServer.Contracts/ReviewLibraryStepPolicy.cs:225-236"
+      ],
+      "decision": "Review assigns default wall-clock limits by command kind and clamps every tool launch to the same maximum.",
+      "assumes": "tuned number",
+      "currentValue": "7,200 s preparation/build/test/lint, 1,800 s Compose render, 1 to 7,200 s accepted or enforced by the library/runner.",
+      "breaksFor": "A large build that legitimately runs for three hours cannot declare the needed time, and a short linter can consume a two-hour budget.",
+      "proposedProjectData": "review.stages[].timeoutSeconds = 240 for lint, 10800 for a long integration stage within the installation ceiling",
+      "platformMechanism": "Validate declared deadlines against an installation safety envelope and enforce them with evidence.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-64",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewPlanResourcePolicy.cs:47-67",
+        "contracts/TaskServer.Contracts/ReviewPlanResourcePolicy.cs:97-217",
+        "contracts/TaskServer.Contracts/ReviewPlanResourcePolicy.cs:224-225",
+        "contracts/TaskServer.Contracts/ReviewContracts.cs:41-46"
+      ],
+      "decision": "Review rewrites .NET resource and diagnostics arguments before sealing and adjusts the frozen CPU cap to the runtime envelope.",
+      "assumes": "toolchain",
+      "currentValue": "Default 2 MSBuild CPUs and -nodeReuse:false. Strip existing CPU, reuse, collection-parallelism, logger and hang settings. Add console verbosity=normal, TRX LogFilePrefix=review-timing and --blame-hang-timeout 10m --blame-hang-dump-type none for tests.",
+      "breaksFor": "A test repository whose hang budget, parallelism and diagnostics are part of its verified invocation has those choices silently replaced.",
+      "proposedProjectData": "review.testAdapters.vstest.invocationPolicy = {maxBuildCores: 2, nodeReuse: false, hangTimeout: 10m, hangDumpType: none, reporters: [console, trx]}",
+      "platformMechanism": "Admit by declared resource requests, enforce attempt isolation and pass limits to the declared adapter.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-65",
+      "files": [
+        "runner/RemoteReviewWorkspace.cs:151-175",
+        "runner/RemoteReviewWorkspace.cs:3916-3940",
+        "runner/ReviewBuildServerIsolation.cs:26-55"
+      ],
+      "decision": "Review workspaces impose a fixed set of tool-specific cache and build-server environment overrides.",
+      "assumes": "toolchain",
+      "currentValue": "Set NUGET_PACKAGES/NUGET_SCRATCH, npm_config_cache, Compose project naming and a PORT alias. Clean baseline adds per-command npm, pip, Cargo, Gradle and dotnet locations and applies forced .NET build-server isolation.",
+      "breaksFor": "A Maven project gets no dedicated cache policy while projects that already manage their NuGet cache can have declarations overridden.",
+      "proposedProjectData": "review.environmentBindings = {cache: {MAVEN_USER_HOME: '{attemptCache}/maven'}, namespace: {PORT: '{portBase}'}, adapters: [dotnet-isolated]}",
+      "platformMechanism": "Allocate isolated paths and runtime values and render declared bindings within a protected environment.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-66",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewLibraryStepPolicy.cs:52-63",
+        "contracts/TaskServer.Contracts/ReviewLibraryStepPolicy.cs:153-172",
+        "contracts/TaskServer.Contracts/ReviewLibraryStepPolicy.cs:192-224"
+      ],
+      "decision": "Library review infers required execution capabilities from a fixed executable dictionary and invocation text.",
+      "assumes": "toolchain",
+      "currentValue": "A built-in table recognizes .NET, Node/npm/npx and other known tools by token, plus special Compose recognition.",
+      "breaksFor": "A Python environment behind uv or a project-specific wrapper can be admitted to a runner lacking its dependencies.",
+      "proposedProjectData": "review.stages[].capabilities = [python-3.13, uv, loopback-network]",
+      "platformMechanism": "Match stage requirements against runner capabilities and explain missing capacity.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-67",
+      "files": [
+        "runner/ReviewTargetedRerunPolicy.cs:8-93",
+        "contracts/TaskServer.Contracts/ReviewRepeatFilterPolicy.cs:77-136",
+        "runner/RemoteReviewWorkspace.cs:3180-3237"
+      ],
+      "decision": "Clean repeats narrow .NET failures with VSTest class expressions and use tool-specific passing evidence.",
+      "assumes": "toolchain",
+      "currentValue": "Filter by FullyQualifiedName, conjunct an existing supported filter, switch .NET console verbosity to normal for passing names, and use JavaScript file/name observation when applicable.",
+      "breaksFor": "A Python suite could rerun exact node IDs but instead runs a whole repeat or produces insufficient proof.",
+      "proposedProjectData": "review.stages[].repeat = {selectorAdapter: pytest-nodeid, passedEvidence: junit, fallback: full}",
+      "platformMechanism": "Dispatch declared repeat mode, verify identical test identity and tree, and report proof.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-68",
+      "files": [
+        "runner/RemoteReviewWorkspace.VerifyReceipts.cs:184-208",
+        "runner/RemoteReviewWorkspace.VerifyReceipts.cs:238-256",
+        "runner/RemoteReviewWorkspace.cs:3866-3875"
+      ],
+      "decision": "Review receipt and baseline identity fingerprints give built-in toolchains special treatment.",
+      "assumes": "toolchain",
+      "currentValue": "Sample dotnet and node versions for verify receipts. Baseline identity also derives from the invocation, executable and workspace/toolchain facts.",
+      "breaksFor": "A Python or Java repository can reuse evidence across an interpreter upgrade that its receipt fingerprint never samples.",
+      "proposedProjectData": "review.receipts.toolProbes = [{tool: python, args: ['--version'], timeoutSeconds: 10}, {tool: uv, args: ['--version']}]",
+      "platformMechanism": "Probe declared identity inputs, hash them with the immutable tree and refuse stale or contradictory receipts.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-69",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:39-46",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:779-788",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1627-1637",
+        "backend/Features/Review/AspectRunnerService.cs:183-216",
+        "contracts/TaskServer.Contracts/ContentVerdictPolicy.cs:12-36"
+      ],
+      "decision": "The default review roster and content authority are fixed to Studio's semantic aspects and rubrics.",
+      "assumes": "team habit",
+      "currentValue": "Default to requirement-fit, code-quality, documentation-impact, tests-and-evidence and visual-review. Coding content authority is requirement-fit and concept authority is concept-fit. Fallback rubrics name AGENTS.md, ROADMAP, ADRs, cli-skills and docs/start/README.md.",
+      "breaksFor": "A regulated project may need required safety/privacy signoff, or use different handbook and contract locations.",
+      "proposedProjectData": "review.aspects = [{id: acceptance, required: true, serves: content, rubric: .agent-studio/review/acceptance.md}, {id: privacy, required: true}]",
+      "platformMechanism": "Schedule declared reviewers and enforce the declared proof/designation on the sealed plan.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-70",
+      "files": [
+        "contracts/TaskServer.Contracts/CodeQualityReviewPolicy.cs:19-44",
+        "contracts/TaskServer.Contracts/CodeQualityReviewPolicy.cs:46-118",
+        "contracts/TaskServer.Contracts/ReviewDiffEvidencePolicy.cs:8-42",
+        "contracts/TaskServer.Contracts/ReviewContracts.cs:909-960"
+      ],
+      "decision": "Review uses a particular policy to demote semantic blockers and to carry a code-quality finding forward.",
+      "assumes": "team habit",
+      "currentValue": "Require a meaningful citation to recognize a semantic block, downgrade absent delivery-diff evidence where applicable, and in the current quality protocol require confirmed/rechecked/independent evidence while keeping a prior finding when its recheck is inconclusive.",
+      "breaksFor": "A project that requires schema-level or executable reproduction evidence can block or accept on a different proof standard than it intends.",
+      "proposedProjectData": "review.aspects.code-quality.verdictPolicy = {blockRequires: [changed-location, reproducible-consequence], missingEvidence: concerns, recheckPrevious: required}",
+      "platformMechanism": "Validate typed proof against an immutable reviewed change and apply the declared action.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-71",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewGradingPolicy.cs:29-61"
+      ],
+      "decision": "The review verdict vocabulary maps any blocking aspect to failure and treats concerns as a passing grade.",
+      "assumes": "team habit",
+      "currentValue": "block/blocked/fail outrank everything, concern/concerns resolve to PassWithConcerns, and no recognized findings resolves to Pass.",
+      "breaksFor": "A project requiring two independent approvals or that escalates unresolved regulatory concerns cannot express that admission threshold.",
+      "proposedProjectData": "review.verdict.aggregation = {approvalQuorum: 2, blockingStatuses: [block, fail], concernDisposition: human-review}",
+      "platformMechanism": "Aggregate typed results and require the declared approval and blocking criteria.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-72",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1036-1095",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1422-1433",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1499-1529",
+        "backend/Features/Review/RemoteReviewPlanBuilder.MergeOnlyRound.cs:137-179",
+        "runner/RemoteReviewWorkspace.cs:1836-1910"
+      ],
+      "decision": "Equivalent delivery, scoped review and merge-only review embed fixed choices over which verdicts can be reused.",
+      "assumes": "team habit",
+      "currentValue": "Treat status.md and paths under results/ as evidence. Equivalent code with changed evidence carries code-quality and documentation-impact, while equal evidence can carry the default nonvisual roster. Scoped review excludes deep-review and visual carry-over and keeps non-blocking companion steps live. Merge-only prioritizes code-quality to check resolutions.",
+      "breaksFor": "A repository putting evidence in artifacts/ or requiring security review on every merge-only resolution can carry the wrong verdicts.",
+      "proposedProjectData": "review.reuse = {evidencePaths: ['artifacts/**'], rerunOnEvidenceChange: [acceptance, tests-and-evidence], alwaysRerun: [visual-review, deep-review], mergeResolutionAspect: security}",
+      "platformMechanism": "Compare immutable inputs and reviewed ranges, apply declared reuse eligibility and cite carried verdicts.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-73",
+      "files": [
+        "orchestration-decisions/DeepReviewPolicy.cs:40-42",
+        "orchestration-decisions/DeepReviewPolicy.cs:63-65",
+        "orchestration-decisions/DeepReviewPolicy.cs:83-92",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:915-929",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1143-1170"
+      ],
+      "decision": "Deep review chooses a built-in model, effort policy and binary mapping.",
+      "assumes": "toolchain",
+      "currentValue": "Use the Codex standard model by default and for critical work, force critical effort to high, resolve model-specific thinking, infer CLI from claude- prefix with Codex otherwise, and use shadow mode unless globally activated.",
+      "breaksFor": "A project allowed to use only an internal reviewer or a different CLI may never dispatch or may dispatch to the wrong service.",
+      "proposedProjectData": "review.deep.route = {mode: active, cli: claude, model: claude-sonnet, effort: high}",
+      "platformMechanism": "Resolve approved routes, assess availability and quota, and retain route evidence.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-74",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:169-180",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:478-505",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:768-777",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:954-974",
+        "backend/Features/Review/RemoteReviewPlanBuilder.MergeOnlyRound.cs:47-67"
+      ],
+      "decision": "A contained result normally skips deterministic review, while an equivalent re-delivery uses its previous change scope for fresh verification.",
+      "assumes": "team habit",
+      "currentValue": "No-change requires an empty integration diff plus result ref and SHA. Skip build-tests, lint, review-verification and preparation, except where a prior eligible reviewed range supplies the re-delivery verification scope.",
+      "breaksFor": "A project with external dependency or environment checks tied to each delivery can lose a required revalidation even on the same tree.",
+      "proposedProjectData": "review.profiles.contained = {skipStages: [compile], alwaysRun: [deployment-policy], reverifyReviewedRangeOnRedelivery: true}",
+      "platformMechanism": "Measure containment and earlier reviewed scope and apply declared stage skip and revalidation rules.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-75",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:201-216",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:559-569",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:589-607"
+      ],
+      "decision": "Batch deferral assumes a particular integration mode and a build-only or work-package review floor.",
+      "assumes": "team habit",
+      "currentValue": "No deferral when batch is disabled, post-merge, concept/report-only, diff is unavailable or empty, batch scope does not cover code, or immutable subject is missing. Docs-only or configured build-only picks build-only in legacy selection, otherwise work-package.",
+      "breaksFor": "A project with post-merge proof and a mandatory single deploy smoke stage can use a different division of obligations.",
+      "proposedProjectData": "review.deferral.eligibleProfiles = [{profile: coding, target: merge-window, perCardLevel: affected}, {profile: docs, perCardLevel: docs-lint}]",
+      "platformMechanism": "Check target gate availability and immutable subject prerequisites before assigning declared stage ownership.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-76",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:450-475"
+      ],
+      "decision": "A coding review's missing-definition warning uses hard-coded exemption types and stage aspect names.",
+      "assumes": "team habit",
+      "currentValue": "Report-only and concept, deferred gates, a build-tests/lint/review-verification command, a zero or docs-only diff, or editing the project definition itself bypass the warning.",
+      "breaksFor": "A compliance project can need executable proof for a definition-only change or a test-free project may have its declared proof type ignored.",
+      "proposedProjectData": "review.definitionAdmission = {requiresAnyOf: [verification, compliance-check], exemptProfiles: [report-only], bootstrapPaths: ['.agent-studio/project.yml']}",
+      "platformMechanism": "Detect missing declared verification and attach a typed finding with the matched exemption.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-77",
+      "files": [
+        "runner/RemoteReviewWorkspace.cs:21-23",
+        "runner/RemoteReviewWorkspace.cs:4014-4076",
+        "contracts/TaskServer.Contracts/SourceFactsContracts.cs:33-44",
+        "backend/Features/Review/Baseline/ReviewWaveCensus.cs:38-42"
+      ],
+      "decision": "Review diff material uses fixed file and line budgets.",
+      "assumes": "tuned number",
+      "currentValue": "Select review material with limits of 200 files and 12,000 lines. The shared source object and review waves use the same defaults.",
+      "breaksFor": "A generated-schema or bulk-migration project can lose material needed for a reliable verdict.",
+      "proposedProjectData": "review.evidence.diff = {maxFiles: 200, maxLines: 12000}",
+      "platformMechanism": "Freeze material limits into the diff request and cache identity and surface every omission.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-78",
+      "files": [
+        "runner/ReviewAspectInputBudget.cs:10-23",
+        "runner/ReviewAspectInputBudget.cs:62-102",
+        "runner/ReviewAspectInputBudget.cs:143-160",
+        "runner/ReviewAspectInputBudget.cs:186-218",
+        "runner/RemoteReviewWorkspace.cs:1519-1545"
+      ],
+      "decision": "Prompt fitting reserves a fixed allocation for each category of remote review material.",
+      "assumes": "tuned number",
+      "currentValue": "800,000 total characters, 120,000 authored context, 580,000 diff, 40,000 per file and 24,000 screenshot text, with reserved space for omission notes.",
+      "breaksFor": "A project that needs large per-file policy migrations loses more relevant content than a similarly sized many-file change.",
+      "proposedProjectData": "review.evidence.aspectInput = {totalChars: 800000, diffChars: 580000, perFileChars: 40000, contextChars: 120000, screenshotChars: 24000}",
+      "platformMechanism": "Fit measured evidence into declared and model-supported limits and render explicit omissions.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-79",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1092-1095",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1639-1678",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1688-1694",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1724-1769"
+      ],
+      "decision": "Stock semantic review fixes report and summary precedence by card mode.",
+      "assumes": "team habit",
+      "currentValue": "Concept prefers a generated root status.md when present. Coding includes the results/status.md report first and gives the summary remaining room. The inventory excludes the duplicate excerpt and a summary link can trigger a requirement note.",
+      "breaksFor": "A project whose signed test manifest is authoritative can have a narrative summary prioritized above its verifiable proof.",
+      "proposedProjectData": "review.evidence.statusSources = [{artifact: results/verification.json, priority: 1}, {artifact: status.md, priority: 2}]",
+      "platformMechanism": "Read declared evidence inputs and enforce priority, deduplication and safe path handling.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-80",
+      "files": [
+        "backend/Features/Runner/ReviewRoundBudget.cs:65-75",
+        "orchestration-decisions/ReviewRoundBudgetPolicy.cs:30-34",
+        "orchestration-decisions/ReviewRoundBudgetPolicy.cs:125-160",
+        "backend/Features/Review/V1ReviewPlaneEndpoints.cs:1744-1757"
+      ],
+      "decision": "Review follow-up has fixed defaults for total rounds and repeated blocks.",
+      "assumes": "tuned number",
+      "currentValue": "Default 4 delivered rounds, with a 2-consecutive-block default by aspect. Project settings can supply a lifetime maximum, while remote reports pass the baked-in recurrence limit.",
+      "breaksFor": "A project with slower multi-stage acceptance or a stricter one-strike rule cannot express both spending policies through its repository.",
+      "proposedProjectData": "review.roundBudget = {maxDelivered: 4, maxConsecutiveBlocks: 2}",
+      "platformMechanism": "Count only eligible delivered rounds, evaluate the frozen limits and expose the finding that spent the budget.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-81",
+      "files": [
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:89-91",
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:7730-7751"
+      ],
+      "decision": "The local review loop bounds automatic reissues by fixed fallback and clamp values.",
+      "assumes": "tuned number",
+      "currentValue": "Default 2 automatic reissues, clamped to 0 through 20 for named projects. Legacy repeated-block configuration clamps to 1 through 20.",
+      "breaksFor": "A conservative project may require human triage on the first failure, or a staged research project may use a distinct retry budget by cause.",
+      "proposedProjectData": "review.reissues = {byCause: {lint: 1, noVerdict: 0, aspectBlock: 2}, maxConsecutiveAspectBlocks: 2}",
+      "platformMechanism": "Resolve a typed reason and apply a declared bounded retry budget.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-82",
+      "files": [
+        "backend/Features/Review/AttemptAuthorityService.cs:111-131",
+        "backend/Features/Runner/ReviewInfrastructureRetryScheduler.cs:19-23",
+        "backend/Features/Runner/ReviewInfrastructureRetryScheduler.cs:116-128",
+        "orchestration-decisions/ReviewInfrastructureRepeatPolicy.cs:40-54",
+        "orchestration-decisions/ReviewCheckoutRetryPolicy.cs:5-23"
+      ],
+      "decision": "Remote review infrastructure and checkout retries have fixed attempt budgets and delays.",
+      "assumes": "tuned number",
+      "currentValue": "Infrastructure budget is 2 retries and backoff table is 1, 3 and 9 minutes. The missing-attempt timeout defaults to 30 minutes. Repeated infrastructure diagnosis threshold is 2, and checkout retry has a 3-attempt ceiling.",
+      "breaksFor": "A project on intermittently provisioned hosts exhausts quickly, while a deadline-driven project retains parked retries too long.",
+      "proposedProjectData": "review.retries.infrastructure = {maxAttempts: 2, backoffSeconds: [60, 180], checkoutMaxAttempts: 3, missingAttemptTimeoutSeconds: 1800, diagnosisThreshold: 2}",
+      "platformMechanism": "Persist attempt identity, enforce declared bounded retries, and escalate with evidence when the budget is spent.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-83",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewPackageContracts.cs:66-73",
+        "backend/Features/Review/Packages/ReviewPackageFormationService.cs:27-31",
+        "backend/Features/Review/Packages/ReviewPackageFormationService.cs:76-91",
+        "backend/Features/Review/Baseline/ReviewWaveCensus.cs:38-56",
+        "orchestration-decisions/ReviewPackageFormationPolicy.cs:43-64"
+      ],
+      "decision": "Review package formation and its adoption census use fixed size and time limits.",
+      "assumes": "tuned number",
+      "currentValue": "60 minute window, 4 members, 200 changed files and 12,000 changed lines, with a 24-hour candidate lookback and 30 percent wave-share threshold.",
+      "breaksFor": "A project delivering larger coordinated stacks or weekly review batches can never form useful packages under these defaults.",
+      "proposedProjectData": "review.packages.formation = {windowMinutes: 60, maxMembers: 4, maxFiles: 200, maxLines: 12000, lookbackHours: 24, waveShareThreshold: 0.30}",
+      "platformMechanism": "Measure candidate stacks, apply declared limits and report package formation and observed coverage.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-84",
+      "files": [
+        "runner/RunnerOptions.cs:157-181",
+        "runner/ReviewToolStepScheduler.cs:31-48",
+        "runner/ReviewSlotAdmissionPolicy.cs:34-40",
+        "runner/ReviewAspectFanOut.cs:13-19"
+      ],
+      "decision": "Review concurrency defaults and workspace sizing are fixed independently of stage requests.",
+      "assumes": "tuned number",
+      "currentValue": "Default and cap 4 concurrent semantic aspects, default 3 tool lanes clamped to cores and at most 4 lanes from an 8-port block, and 2 cores per review worker.",
+      "breaksFor": "A metrics-heavy project whose stages need several ports per command or 8 cores per review may over-admit work.",
+      "proposedProjectData": "review.resources = {aspectParallelism: 2, toolParallelism: 2, minCores: 4, portsPerAttempt: 12}",
+      "platformMechanism": "Allocate leases and admit ready work against project requests and platform host limits.",
+      "owningRole": "integration",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-85",
+      "files": [
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:4542-4576",
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:7271-7278",
+        "backend/Features/Pipeline/LintScssRunner.cs:76-82",
+        "backend/Features/Pipeline/LintScssRunner.cs:97-136"
+      ],
+      "decision": "Local review has a dedicated stylelint path with Studio workspace and follow-up conventions.",
+      "assumes": "repository",
+      "currentValue": "Resolve frontend/ or root Angular, skip when stylelint cannot start, default to 120 s, cap output at 50 lines and tell the agent to run npm run lint:scss from the frontend tree.",
+      "breaksFor": "A Vue monorepo using pnpm and CSS modules can get skipped lint or remediation for an unrelated command.",
+      "proposedProjectData": "review.stages.stylelint = {command: 'pnpm lint:styles', workingDirectory: apps/web, timeoutSeconds: 120, outputLines: 50, onUnavailable: block}",
+      "platformMechanism": "Run the declared lint stage and turn its typed result into actionable evidence.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-86",
+      "files": [
+        "contracts/TaskServer.Contracts/VisualReviewEvidence.cs:15-53",
+        "backend/Features/Review/LocalVisualScreenshotEvidence.cs:14-25",
+        "runner/RemoteReviewWorkspace.cs:1494-1500"
+      ],
+      "decision": "Visual verdicts infer evidence role from screenshot filename and always treat missing proof as a concern unless already blocked.",
+      "assumes": "team habit",
+      "currentValue": "Accept PNG/JPG/JPEG/WebP candidates. A path component with the before token is before evidence. Unmarked screenshots count as after, and a missing readable after screenshot yields concerns.",
+      "breaksFor": "A project with named viewport, theme or before/after requirements can satisfy the gate using a single mislabeled image.",
+      "proposedProjectData": "review.visual.evidencePolicy = {required: [after-desktop-light, after-mobile-dark], missing: block, roleSource: manifest}",
+      "platformMechanism": "Verify declared evidence roles against image metadata and apply the declared missing-evidence disposition.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-87",
+      "files": [
+        "backend/Features/Review/ConceptDossierReviewMaterial.cs:9-45",
+        "backend/Features/Pipeline/ConceptSmallStoryContract.cs:42-47",
+        "backend/Features/Pipeline/ConceptSmallStoryContract.cs:78-98",
+        "contracts/TaskServer.Contracts/ConceptRemoteReviewPolicy.cs:59-90"
+      ],
+      "decision": "Concept review applies Studio's small-story format and detects missing Dossier evidence using fixed phrases.",
+      "assumes": "team habit",
+      "currentValue": "Use a card result declaration plus attached HTML for one UI wish, at most 5 implementation cards and no open decision. Fixed missing-evidence phrases can turn a blocked concept verdict into material unavailable.",
+      "breaksFor": "A team using prototypes in another format or six low-risk cards cannot declare its own concept package and missing-material criteria.",
+      "proposedProjectData": "review.profiles.smallStory = {maxImplementationCards: 5, acceptedEvidence: [story-manifest, prototype], openDecisionDisposition: block}",
+      "platformMechanism": "Validate declared concept evidence and distinguish unavailable proof from a grounded product verdict.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-88",
+      "files": [
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:95-115",
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:435-490",
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:523-534"
+      ],
+      "decision": "Automatic local review uses installation defaults for call rate, parallelism and polling.",
+      "assumes": "tuned number",
+      "currentValue": "Default 120 calls per hour and 4 concurrent reviews, 5 s initial delay and 30 s polls.",
+      "breaksFor": "A small project can overwhelm its provisioned reviewer while a time-sensitive queue waits on a global policy set for other projects.",
+      "proposedProjectData": "review.admission = {callsPerHour: 60, maxConcurrent: 2, pollSeconds: 30}",
+      "platformMechanism": "Meter declared project requests within a host-wide quota and surface pending work.",
+      "owningRole": "steering",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-89",
+      "files": [
+        "backend/Features/Review/RemoteResultFinalizationService.cs:31-38",
+        "backend/Features/Review/SummaryGenerationService.cs:21-26",
+        "backend/Features/Review/SummaryGenerationService.cs:121-128",
+        "backend/Features/Review/SummaryGenerationService.cs:750-768",
+        "backend/Features/Review/ResultSummaryRetryScheduler.cs:11-43"
+      ],
+      "decision": "Review result finalization uses fixed default acknowledgement, retry and model-call budgets.",
+      "assumes": "tuned number",
+      "currentValue": "20 s acknowledgement, 60 s retry delay, 5 retries and a 900 s retry-delay ceiling. Summary generation defaults to 3 attempts with a 1 to 10 clamp and 180 s model calls, with retry scheduling every 30 s by default.",
+      "breaksFor": "A project with an external summary provider or stricter review SLA cannot tune the end-of-delivery wait through versioned project data.",
+      "proposedProjectData": "review.finalization = {ackSeconds: 20, retrySeconds: 60, maxRetries: 5, maxRetryDelaySeconds: 900, summaryModelSeconds: 180, summaryMaxAttempts: 3}",
+      "platformMechanism": "Make finalization idempotent and apply the declared bounded post-review retry policy.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-90",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewReportLimits.cs:3-9",
+        "runner/ReviewReportArtifactBudget.cs:16-42",
+        "runner/ReviewReportPayloadPolicy.cs:7-22",
+        "runner/ReviewReportSubmissionPolicy.cs:16-22",
+        "runner/ReviewReportSubmissionPolicy.cs:65-89"
+      ],
+      "decision": "Review report fitting and submission use fixed budgets below the transport envelope.",
+      "assumes": "tuned number",
+      "currentValue": "Prepare toward a 24 MiB request target within a 25 MiB transport cap, 8 MiB per embedded artifact and 16 MiB inline artifact wire budget. Reduced reports allow 5 transient failures and transport backoff of 1 through 60 s.",
+      "breaksFor": "An evidence-heavy project can lose inline proof or repeatedly retry a reduced report when it would prefer artifact references and lower latency.",
+      "proposedProjectData": "review.report = {targetBytes: 25165824, embeddedArtifactBytes: 8388608, inlineWireBytes: 16777216, reducedReportRetries: 5, retryBackoffSeconds: [1, 60]}",
+      "platformMechanism": "Fit declared evidence budgets inside the platform transport cap and replay report delivery idempotently.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-91",
+      "files": [
+        "runner/RemoteReviewWorkspace.cs:2626-2669"
+      ],
+      "decision": "Review detects plan drift by extracting a narrow class of paths from raw command text.",
+      "assumes": "tuned number",
+      "currentValue": "Only slash-delimited strings of ASCII letters, digits, dot, underscore and hyphen are probed, with an optional leading ./, comparing candidate and plan blobs.",
+      "breaksFor": "Projects using root-only, space-containing or generated inputs can execute a stale plan without the intended drift finding.",
+      "proposedProjectData": "review.stages[].requiredPaths = ['tools/build.sh', 'Test Plans/fixtures.json']",
+      "platformMechanism": "Read declared required inputs from both immutable trees and report a typed stale plan.",
+      "owningRole": "build",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-92",
+      "files": [
+        "runner/ReviewTestFailureAttribution.cs:14-25",
+        "runner/RemoteReviewWorkspace.cs:1082-1089",
+        "runner/RemoteReviewWorkspace.cs:1337-1369",
+        "runner/ReviewTestReportPolicy.cs:8-42"
+      ],
+      "decision": "Failure diagnosis and missing-report handling decide whether a command is a test from built-in tool and subcommand text.",
+      "assumes": "team habit",
+      "currentValue": "The runner identifies test commands from dotnet test, node --test, npm test, ng test, run test, Jest or Vitest markers, even where an opaque declared stage has test semantics.",
+      "breaksFor": "An opaque Bash wrapper for pytest or a command using go test can receive different test-report or diagnosis requirements.",
+      "proposedProjectData": "review.stages[].kind = test, paired with a declared test report adapter and path",
+      "platformMechanism": "Carry the declared stage category to the runner and enforce evidence requirements for that category.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-93",
+      "files": [
+        "runner/ReviewFlakyTestIndex.cs:13-21",
+        "runner/ReviewFlakyTestIndex.cs:34-60",
+        "runner/ReviewFlakyTestIndex.cs:62-116",
+        "runner/ReviewFlakyTestIndex.cs:164-170",
+        "runner/RemoteReviewWorkspace.cs:5283-5311"
+      ],
+      "decision": "Remote review recognizes one xUnit flaky marker and one compiled artifact layout as quarantine evidence.",
+      "assumes": "toolchain",
+      "currentValue": "Search DLLs under bin excluding ref/refint/runtimes and match Xunit.TraitAttribute Category=ReviewFlaky on types or methods. A successful repeat can quarantine known failures separately from the project quarantine file.",
+      "breaksFor": "A Rust or pytest suite with declared historical flaky markers gets no equivalent classification through its test report.",
+      "proposedProjectData": "review.flakeEvidence = {adapter: vstest, marker: 'Category=ReviewFlaky', artifactPaths: ['**/bin/**'], requirePassingRepeat: true}",
+      "platformMechanism": "Read flaky markers from a declared adapter and validate same-tree repeat evidence before changing the verdict.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-94",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewPackageContracts.cs:41-60",
+        "backend/Features/Review/Packages/ReviewPackagePlanBuilder.cs:20-25",
+        "backend/Features/Review/Packages/ReviewPackagePlanBuilder.cs:42-72",
+        "backend/Features/Review/Packages/ReviewPackagePlanBuilder.cs:116-132"
+      ],
+      "decision": "Package review assigns a fixed semantic roster and derives its route from member card plans.",
+      "assumes": "team habit",
+      "currentValue": "Run code-quality, documentation-impact, tests-and-evidence and cross-card-consistency with stock package prompts, borrowing CLI/model/thinking/timeout from matching member steps. Requirement fit and deterministic checks stay at card level.",
+      "breaksFor": "A package requiring an independent integration reviewer or combined external test cannot express its own package profile.",
+      "proposedProjectData": "review.packages.profile = {aspects: [code-quality, cross-card-consistency, integration-contract], route: package-reviewer}",
+      "platformMechanism": "Seal declared per-card and package review stages and attribute each verdict to members.",
+      "owningRole": "review",
+      "impact": "medium",
+      "effort": "M"
+    },
+    {
+      "id": "REV-95",
+      "files": [
+        "backend/Features/Pipeline/GeneratedTestProjectMap.cs:48-70",
+        "backend/Features/Pipeline/GeneratedTestProjectMap.cs:90-155",
+        "backend/Features/Pipeline/GeneratedTestProjectMap.cs:183-200",
+        "backend/Features/Pipeline/DeterministicTestScope.cs:69-106"
+      ],
+      "decision": "Deterministic review infers project and special suite ownership from a .NET graph and local naming conventions.",
+      "assumes": "toolchain",
+      "currentValue": "Discover .csproj files, derive ownership from directory layout and project references, and bind non-.NET routine suite IDs by their package directory prefix. Treat Directory.Build.*, global.json, .agent-studio/ and testsupport/ as global inputs and .csproj edits as graph-stale.",
+      "breaksFor": "A Python monorepo or a pnpm package with a differently named suite cannot reliably use the inferred coverage.",
+      "proposedProjectData": "review.impactMap = [{paths: ['testsupport/**', 'global.json'], suites: ['backend-routine', 'runner-routine']}, {paths: ['apps/docs/**'], suites: [site-smoke]}]",
+      "platformMechanism": "Apply declared ownership and graph invalidation or invoke a configured graph adapter.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "L"
+    },
+    {
+      "id": "REV-96",
+      "files": [
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:135-205",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:209-244",
+        "backend/Features/Pipeline/DotNetReferenceSelection.cs:763-799",
+        "backend/Features/Pipeline/DotNetWorkPackagePlanner.cs:42-50",
+        "backend/Features/Pipeline/DotNetWorkPackagePlanner.cs:129-149"
+      ],
+      "decision": "The .NET reference selector treats Studio's C# layout and textual tokens as test-discovery and impact signals.",
+      "assumes": "toolchain",
+      "currentValue": "Column-zero top-level types and Fact/Theory (including Skippable variants) or test-like class names identify candidates. Raw identifiers in strings and comments count, Attribute suffixes also match short names, and closure can follow further types declared in matching files.",
+      "breaksFor": "Projects using block namespaces, nested tests, source generation or NUnit may get incomplete or oversized selections.",
+      "proposedProjectData": "review.testAdapters.vstest.sourceSelector = {engine: roslyn, frameworks: [xunit], referenceMode: declared-adapter}",
+      "platformMechanism": "Read pinned sources, run a declared selector and record seed, closure and fallback evidence.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "L"
+    },
+    {
+      "id": "REV-97",
+      "files": [
+        "runner/RemoteReviewWorkspace.cs:4847-4927",
+        "runner/RemoteReviewWorkspace.cs:4956-5006",
+        "runner/ReviewBaselineTestResultPolicy.cs:9-45",
+        "runner/ReviewRepeatObservationPolicy.cs:21-63"
+      ],
+      "decision": "Failure, completed-run and repeat evidence relies on a fixed set of test-tool output patterns.",
+      "assumes": "toolchain",
+      "currentValue": "Recognize .NET/VSTest, Karma, Jest, Node TAP/spec and npm fallback failures, and use known summaries or file/name lines from .NET, frontend reporters and Playwright as proof.",
+      "breaksFor": "pytest, Cargo, custom reporters or localized CLI output can turn a reproducible test failure into missing or unattributed evidence.",
+      "proposedProjectData": "review.stages[].testEvidence = {adapter: junit, report: results/pytest.xml, identity: testcase}",
+      "platformMechanism": "Digest report artifacts, normalize identities and report incomplete observation when the adapter lacks proof.",
+      "owningRole": "test",
+      "impact": "medium",
+      "effort": "L"
+    },
+    {
+      "id": "REV-98",
+      "files": [
+        "backend/Features/Review/ConceptDossierReviewMaterial.cs:26-45",
+        "backend/Features/Review/ConceptDossierReviewMaterial.cs:51-66"
+      ],
+      "decision": "Small-story review clips every embedded Dossier substitute to a fixed size.",
+      "assumes": "tuned number",
+      "currentValue": "First 120,000 characters per declaration or attached page.",
+      "breaksFor": "A project with a large generated prototype can omit decision-relevant material that appears below the cut.",
+      "proposedProjectData": "review.evidence.smallStory.maxFileChars = 120000",
+      "platformMechanism": "Bound reads and report omitted material with a pointer to the full artifact.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "REV-99",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1705-1734",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1749-1765",
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1785-1807"
+      ],
+      "decision": "Status report composition has fixed combined and per-part truncation settings.",
+      "assumes": "tuned number",
+      "currentValue": "Use 16,000 combined characters, keep a 1,000-character report head plus a tail, and retain trimmed summary text only when at least 200 characters fit.",
+      "breaksFor": "A project that puts most structured validation evidence in the middle of the report can lose important proof.",
+      "proposedProjectData": "review.evidence.reportExcerpt = {maxChars: 16000, headChars: 1000, minSummaryChars: 200}",
+      "platformMechanism": "Compose bounded excerpts and report missing sections without changing evidence provenance.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "REV-100",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1861-1893",
+        "backend/Features/Review/ReviewDecisionEvidenceReader.cs:12-24",
+        "backend/Features/Review/ReviewDecisionEvidenceReader.cs:61-113"
+      ],
+      "decision": "Review prompt construction imposes fixed activity and decision-log excerpts.",
+      "assumes": "tuned number",
+      "currentValue": "Remote activity reads the last 16,000 characters and searches for the Studio CLI start marker. Decision evidence reads a 256 KiB source window with 80 prompt lines, 8 KiB prompt text and 512-character rendered reasons.",
+      "breaksFor": "A long build or a different CLI transcript format can exclude the relevant invocation or mix evidence from several runs.",
+      "proposedProjectData": "review.evidence.activity = {tailChars: 16000, sourceWindowBytes: 262144, maxLines: 80, maxPromptBytes: 8192, reasonChars: 512}",
+      "platformMechanism": "Select declared bounded log excerpts, redact them and annotate attempt provenance.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "REV-101",
+      "files": [
+        "backend/Features/Review/ReviewEvidenceContext.cs:26-55",
+        "backend/Features/Review/ReviewEvidenceContext.cs:60-140",
+        "backend/Features/Review/ReviewEvidenceContext.cs:253-264"
+      ],
+      "decision": "Results inventory rendering assigns fixed file, folder and excerpt limits to review.",
+      "assumes": "tuned number",
+      "currentValue": "Review shows up to 40 files, 20 folders, 12 excerpts, 4,000 characters per excerpt and 24,000 total excerpt characters. Report mode permits 12,000 per excerpt and 64,000 total.",
+      "breaksFor": "A report-only project delivering dozens of files or large machine output can lose evidence before review.",
+      "proposedProjectData": "review.evidence.resultsInventory = {files: 40, folders: 20, excerpts: 12, perExcerptChars: 4000, totalExcerptChars: 24000}",
+      "platformMechanism": "Enumerate and hash bounded evidence, prioritize declared artifacts and report omissions.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "REV-102",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:1562-1577",
+        "runner/RemoteReviewWorkspace.VerifyReceipts.cs:287-300"
+      ],
+      "decision": "Review source and executable identity reads use fixed subprocess timeouts.",
+      "assumes": "tuned number",
+      "currentValue": "Plan Git subprocesses have a 10 s timeout and version probes have a 60 s timeout.",
+      "breaksFor": "A multi-million-file checkout or slowly provisioned tool image can produce incomplete verification identity without a way to tune the read.",
+      "proposedProjectData": "review.evidence.probeTimeouts = {gitSeconds: 10, toolVersionSeconds: 60}",
+      "platformMechanism": "Apply declared bounded probe timeouts and report which evidence could not be collected.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "REV-103",
+      "files": [
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:71-77",
+        "backend/Features/Pipeline/ReviewBaseChecks.cs:276-283"
+      ],
+      "decision": "Fixed-check inventory parsing imposes a hard-coded input length.",
+      "assumes": "tuned number",
+      "currentValue": "Reject .agent-studio/review-base.json above 64,000 bytes.",
+      "breaksFor": "A monorepo declaring a long list of individually required classes can make the review inventory unreadable.",
+      "proposedProjectData": "review.fixedChecks.inventoryMaxBytes = 64000 within a platform parsing ceiling",
+      "platformMechanism": "Validate the project inventory size and report the failed input without discarding mandatory checks silently.",
+      "owningRole": "test",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "REV-104",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewPackageContracts.cs:725-743"
+      ],
+      "decision": "Review package leases abandon after a fixed number of attempts.",
+      "assumes": "tuned number",
+      "currentValue": "Maximum 2 shadow attempts with each lease duration clamped to 60 through 3,600 seconds.",
+      "breaksFor": "A slow package review can exceed the assumed lease range or a transient executor loss can use up the project's available review.",
+      "proposedProjectData": "review.packages.retryBudget = {maxAttempts: 2, requestedLeaseSeconds: 1200}",
+      "platformMechanism": "Fence lease ownership and apply a bounded project retry and lease request within platform safety limits.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "REV-105",
+      "files": [
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:358-366",
+        "backend/Features/Runner/AutoReviewStatusSnapshot.cs:13-17",
+        "backend/Features/Review/ReviewConcernMetrics.cs:27-32",
+        "backend/Features/Review/Baseline/ReviewFixedShareEstimator.cs:22-28"
+      ],
+      "decision": "Review metrics apply fixed alert sample thresholds and reporting bounds.",
+      "assumes": "tuned number",
+      "currentValue": "Default escalation alert 50 percent with 3 decisions, concern reporting up to 90 days, and a 3-sample minimum for the fixed-share estimator.",
+      "breaksFor": "A low-throughput project receives volatile alerts, while a longer reporting cycle loses context beyond the fixed window.",
+      "proposedProjectData": "review.metrics = {escalationRate: 0.5, escalationMinDecisions: 3, maxConcernWindowDays: 90, fixedShareMinSamples: 3}",
+      "platformMechanism": "Compute metrics from immutable outcomes and report configured alert and sampling bounds.",
+      "owningRole": "steering",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "REV-106",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewInfrastructureDiagnosis.cs:34-44",
+        "contracts/TaskServer.Contracts/ReviewFindingIdentity.cs:21-28",
+        "contracts/TaskServer.Contracts/ReviewContracts.cs:685-699",
+        "runner/ReviewTestReportPolicy.cs:55-68"
+      ],
+      "decision": "Verdict diagnostics and selected-test display have fixed text bounds.",
+      "assumes": "tuned number",
+      "currentValue": "A 400-character infrastructure fact limit, 500-character finding identity field limit, 4,096-character repeat filter evidence limit and 256 displayed test entries.",
+      "breaksFor": "Projects with long generated test names and deeply nested paths can see truncated findings or diagnostic evidence.",
+      "proposedProjectData": "review.evidence.diagnosticsBudget = {infrastructureFactChars: 400, findingFieldChars: 500, repeatFilterChars: 4096, shownTests: 256}",
+      "platformMechanism": "Bound rendered evidence and preserve a stable full-artifact identity where needed.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "REV-107",
+      "files": [
+        "backend/Features/Review/CodeReviewStepService.cs:556-571",
+        "backend/Features/Review/CodeReviewGrade.cs:152-164",
+        "backend/Features/Review/ReviewDecisionOrchestrator.cs:5578-5589"
+      ],
+      "decision": "Local code grading has a built-in default execution and summary budget and a fixed failing grade.",
+      "assumes": "tuned number",
+      "currentValue": "Default 10-minute code review step request timeout, grade summary clipped to 200 characters, and grade D marks the local grade step failed.",
+      "breaksFor": "A project using a different grade rubric or requiring detailed citation summaries could get the wrong automated action.",
+      "proposedProjectData": "review.codeGrade = {timeoutSeconds: 600, maxSummaryChars: 200, failingGrades: [D]}",
+      "platformMechanism": "Run the declared grading rubric and convert its assessment to typed stage status.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "S"
+    },
+    {
+      "id": "REV-108",
+      "files": [
+        "runner/RemoteReviewWorkspace.cs:178-201",
+        "runner/RemoteReviewWorkspace.cs:2091-2103",
+        "runner/RemoteReviewWorkspace.cs:2742-2763"
+      ],
+      "decision": "Review execution retains fixed amounts of command output and snapshot listing.",
+      "assumes": "tuned number",
+      "currentValue": "2 MiB-equivalent 2,097,152-character listing guard, 2 Mi characters stdout, 256 Ki characters stderr and 1,000 characters for short failure detail.",
+      "breaksFor": "A large monorepo can fail a complete tree listing or lose diagnostic context in a verbose test suite.",
+      "proposedProjectData": "review.evidence.commandOutput = {stdoutChars: 2097152, stderrChars: 262144, failureDetailChars: 1000, treeListingChars: 2097152}",
+      "platformMechanism": "Bound capture, detect truncation and route verbose evidence to digest-checked artifacts.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "M"
+    },
+    {
+      "id": "REV-109",
+      "files": [
+        "backend/Features/Review/RemoteReviewPlanBuilder.cs:879-887",
+        "backend/Features/Review/ReviewAspectCachePrompt.cs:11-38",
+        "backend/Features/Review/ReviewAspectCachePrompt.cs:48-91",
+        "runner/RemoteReviewWorkspace.cs:1580-1640"
+      ],
+      "decision": "Stock coding review prompt sharing is keyed to a fixed CLI and built-in aspects.",
+      "assumes": "team habit",
+      "currentValue": "Shared prompt shaping applies to Claude and Codex stock requirement-fit, code-quality, documentation-impact and tests-and-evidence. It uses fixed evidence ordering and adds activity when the stock template consumes it. Claude has separate prefix-launch coordination. Overrides and special doc/concept prompts use a different path.",
+      "breaksFor": "A project using a different cache-aware provider or requiring activity for a different rubric cannot choose equivalent prompt reuse.",
+      "proposedProjectData": "review.promptSharing = {cli: claude, sharedInputs: [brief, results, diff], aspectInputs: {tests-and-evidence: [activity]}}",
+      "platformMechanism": "Compose deterministic common evidence, keep aspect-specific inputs and measure cache reuse.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "M"
+    },
+    {
+      "id": "REV-110",
+      "files": [
+        "backend/Features/Review/SummaryGenerationService.cs:21-26",
+        "backend/Features/Review/SummaryAssessment/SummaryPromptFit.cs:37-58",
+        "backend/Features/Review/SummaryAssessment/SummaryEvidenceAssembler.cs:16-23",
+        "backend/Features/Review/SummaryAssessment/SummaryEvidenceAssembler.cs:151-159",
+        "backend/Features/Review/SummaryAssessment/SummaryAssessmentParser.cs:10-23"
+      ],
+      "decision": "Summary review uses fixed evidence fitting and inconsistency budgets.",
+      "assumes": "tuned number",
+      "currentValue": "Read at most 256 KiB for the task prompt and 8 KiB for delta. Fit 3 KiB task prompt, 1 KiB status, 1,536 bytes deliverables, 6 KiB final messages and 12 KiB structured evidence. Cap displayed deliverables at 40, final messages at 3 and status lines at 8. Retain up to 12 lane transitions, 20 commits and 5 salvage refs. Accept at most 8 inconsistency records with 600 characters per field.",
+      "breaksFor": "A project with extensive acceptance obligations or detailed scientific evidence can get a summary judged on an undersized material window.",
+      "proposedProjectData": "review.finalization.evidenceBudget = {taskPromptBytes: 3072, evidenceBytes: 12288, maxDeliverables: 40, maxCommits: 20, maxInconsistencies: 8}",
+      "platformMechanism": "Prioritize declared summary inputs and bound rendering and parser acceptance with omission evidence.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "M"
+    },
+    {
+      "id": "REV-111",
+      "files": [
+        "backend/Features/Review/ReviewQueueEvidence.cs:24-50",
+        "backend/Features/Review/ReviewAttemptChainSummary.cs:116-125",
+        "backend/Features/Review/ReviewAttemptChainSummary.cs:442-453",
+        "contracts/TaskServer.Contracts/ReviewContracts.cs:456-462"
+      ],
+      "decision": "Review queue and history render bounded diagnostic samples with fixed display counts.",
+      "assumes": "tuned number",
+      "currentValue": "24-hour queue history and 2,048 retained observations, at most 32 missing capability keys and 64 step requirements, 12 displayed attempts and 240 characters in short chain summaries. A claim response names at most 20 attempts.",
+      "breaksFor": "A larger regulated project may need a longer history and more visible blockers to account for every stalled review.",
+      "proposedProjectData": "review.diagnostics = {historyHours: 24, observations: 2048, capabilityKeys: 32, requirements: 64, attemptsShown: 12, summaryChars: 240}",
+      "platformMechanism": "Paginate durable evidence and apply configured display and retention bounds.",
+      "owningRole": "review",
+      "impact": "low",
+      "effort": "M"
+    },
+    {
+      "id": "REV-112",
+      "files": [
+        "contracts/TaskServer.Contracts/ReviewContracts.cs:405-440",
+        "backend/Features/Review/ReviewHostPlacement.cs:32-49",
+        "backend/Features/Review/ReviewHostPlacement.cs:89-94",
+        "backend/Features/Review/ReviewClaimStagnation.cs:77-82"
+      ],
+      "decision": "Review host placement preference and diagnostic retention use fixed duration thresholds.",
+      "assumes": "tuned number",
+      "currentValue": "Wait 5 minutes for a preferred different host, treat host telemetry as fresh for 3 minutes, and retain host-placement and stagnation diagnostics for 6 hours.",
+      "breaksFor": "A project requiring more time to start a separate worker can lose its preference window while a short-lived runner keeps stale evidence too long.",
+      "proposedProjectData": "review.hostPlacement = {differentHostPreferenceWaitSeconds: 300, telemetryFreshSeconds: 180, diagnosticRetentionHours: 6}",
+      "platformMechanism": "Apply declared placement preferences against live telemetry while enforcing strict separation where required.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "M"
+    },
+    {
+      "id": "REV-113",
+      "files": [
+        "backend/Features/Review/AttemptAuthorityService.cs:101-115",
+        "backend/Features/Review/AttemptAuthorityService.cs:130-137",
+        "backend/Features/Review/AttemptAuthorityService.cs:4864-4870"
+      ],
+      "decision": "Review attempt retention and lease timing use fixed service defaults.",
+      "assumes": "tuned number",
+      "currentValue": "Keep at least 128 terminal records by default with a 24-hour age threshold and hourly compaction, retain 20 restart notifications, and use a 2-minute default lease bounded by 30 seconds to 10 minutes plus a 15-minute legacy grace.",
+      "breaksFor": "A research project with long disconnected reviewers can experience premature lease loss, or a busy project may need a longer online evidence window.",
+      "proposedProjectData": "review.attempts = {requestTtlSeconds: 120, onlineRetentionHours: 24, onlineMinimumCount: 128, restartHistoryLimit: 20}",
+      "platformMechanism": "Fence lease ownership using platform limits and honor declared evidence retention within deployment storage constraints.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "M"
+    },
+    {
+      "id": "REV-114",
+      "files": [
+        "backend/Features/Review/AttemptAuthorityService.SubjectCache.cs:14-23",
+        "backend/Features/Review/AttemptAuthorityService.ArchiveReadCache.cs:17-46"
+      ],
+      "decision": "Review authority caches use fixed per-reader memory defaults and archive idle lifetime.",
+      "assumes": "tuned number",
+      "currentValue": "Subject cache default 64 MiB with a 512-byte per-subject allowance, archive card cache 64 MiB, archive shard cache 256 MiB and 10-minute idle eviction.",
+      "breaksFor": "A host reviewing large subjects from one project can churn cache state with the same allocation as a small repository.",
+      "proposedProjectData": "review.resources.cache = {subjectBytes: 67108864, archiveCardBytes: 67108864, archiveShardBytes: 268435456, archiveIdleSeconds: 600}",
+      "platformMechanism": "Size shared caches by measured objects and constrain project allowances by deployment memory.",
+      "owningRole": "integration",
+      "impact": "low",
+      "effort": "M"
+    }
+  ],
+  "alreadyProjectData": [
+    "commands.build, commands.test, commands.lint (including agent-taskboard.sln, check-release-build.sh, npm-frontend.sh, the routine .NET targets and their literal --no-build flags) -> backend/Features/Pipeline/VerifyCommandPlanner.cs:285-307 and backend/Features/Review/V1ReviewPlaneEndpoints.cs:3730-3738,3784-3817",
+    "commands.prepare = .agent-studio/prepare, with locked .NET restore, the frontend install wrapper and Playwright handling in the project script -> contracts/TaskServer.Contracts/ProjectPreparation.cs:1481-1495; backend/Features/Pipeline/VerifyCommandPlanner.cs:303-307 carries Prepare into the verify plan",
+    "scripts/npm-frontend.sh working directory and Corepack npm choice, scripts/check-release-build.sh Release project list and build flags, and scripts/base-product-start.sh startup proof and Playwright spec -> script bodies invoked from declared commands.build or testSuites in .agent-studio/project.yml",
+    "testSuites[].id/category/command including the three base suites and five routine .NET suites -> backend/Features/Pipeline/ReviewBaseChecks.cs:61-68 resolves fixed checks against declared routine commands and runner/PostMergeRunPlan.cs:64-66,91-104 reads the merge-window, base and routine inventory",
+    "testSuites[].shards and expectedDurationSeconds -> backend/Features/Pipeline/BuildTestGateRunner.Sharding.cs:140-144 and backend/Features/Pipeline/GateSharding/ShardedRemoteGateTransport.cs:52-56 use project-declared estimates and shard counts for gate slices",
+    "stages[].command/memory/environment/measuredFloor/peakMarginPercent/measurementGroup including frontend-build 16 GiB and GOMEMLIMIT=8GiB -> backend/Features/Pipeline/VerifyCommandPlanner.cs:365-378 binds project stages, backend/Features/Pipeline/GateHostMemory.cs consumes stage resources, and backend/Features/Pipeline/BuildTestGateRunner.cs applies stage environment in gate execution",
+    "environment (DOTNET_NOLOGO, NUGET_XMLDOC_MODE and SystemRoot) -> runner/RemoteReviewWorkspace.cs:178-201 reads the .agent-studio/project.yml environment at the pinned tree",
+    "toolVersions.node and toolVersions.dotnetSdk (.nvmrc and global.json) -> contracts/TaskServer.Contracts/ProjectPreparation.cs:1481-1483,2036-2049 reads tool inputs and versions for project preparation",
+    ".agent-studio/review-base.json checks[].suite/paths/category/classes/requiredClasses (including ReviewBase and the standalone review-loop cutover class) -> backend/Features/Pipeline/ReviewBaseChecks.cs:33-77,135-160,276-285 reads the declared values and matches them to project.yml suites",
+    ".agent-studio/test-quarantine.json tests[].test/card/expiresOn/resolvedOn -> backend/Features/Review/RemoteReviewPlanBuilder.cs:393-405 reads declaration issues and runner/RemoteReviewWorkspace.cs:4710-4727 reads and applies declared quarantine to findings",
+    ".agent-studio/merge-window-checks.json checks[].paths and checks[].suites -> runner/PostMergeRunPlan.cs:46-79 reads the mapping for merge-window execution",
+    "frontend/package.json scripts.test:ci and frontend/scripts/run-unit-tests.mjs test runner and zero-test handling -> backend/Features/Pipeline/FrontendWorkPackagePlanner.cs:298-319 reads the defined script body and the project test command invokes it"
+  ],
+  "openQuestions": []
+}

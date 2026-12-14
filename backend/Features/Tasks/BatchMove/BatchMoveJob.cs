@@ -182,7 +182,7 @@ public sealed class BatchMoveItemExecutor(
     RunLeaseService leases,
     AttemptAuthorityService authority,
     TimelineLog timeline,
-    AgentStudio.Pipeline.BatchIsolationGuard isolation) : IBatchMoveItemExecutor
+    AgentStudio.Gates.BatchIsolationGuard isolation) : IBatchMoveItemExecutor
 {
     internal SemaphoreSlim ClaimGate { get; init; } = LeaseEndpoints.ClaimGate;
 
@@ -196,13 +196,13 @@ public sealed class BatchMoveItemExecutor(
         {
             var card = scanner.FindJob(item.JobId, item.WatchPath);
             if (card is not null
-                && AgentStudio.Pipeline.BatchIsolationGuardPolicy.IsRequeue(card.State, item.TargetState)
+                && AgentStudio.Gates.BatchIsolationGuardPolicy.IsRequeue(card.State, item.TargetState)
                 && isolation.Find(card) is { } isolating)
                 return new BatchMoveItemResult
                 {
                     JobId = item.JobId,
                     Status = "rejected",
-                    Message = $"{AgentStudio.Pipeline.BatchIsolationGuardPolicy.Code}: flight {isolating.FlightId}",
+                    Message = $"{AgentStudio.Gates.BatchIsolationGuardPolicy.Code}: flight {isolating.FlightId}",
                 };
             var live = card is not null && item.TargetState != card.State
                 ? leases.Peek(card.TaskKey).Lease : null;

@@ -47,7 +47,7 @@ sibling container would be untracked content in that outer repository.
 
 [backend/Features/Git/IntegrationWorktreeProvider.cs](../../../backend/Features/Git/IntegrationWorktreeProvider.cs)
 prepares the slot before every integration, and
-[backend/Features/Pipeline/MergeIntoDevelopRunner.cs](../../../backend/Features/Pipeline/MergeIntoDevelopRunner.cs)
+[backend/Features/Pipeline/MergeIntoDevelopRunner.cs](../../../backend/Features/Integration/MergeIntoDevelopRunner.cs)
 runs the whole merge - origin synchronization, merge, build gate, rollback -
 against the returned path.
 
@@ -253,9 +253,9 @@ branch when Git allows it, otherwise leave its ref and files untouched.
   review applications. Use the reported owner and its lane to diagnose any
   remaining hold before considering a restart.
 - Check the owning card when claims say a linked integration conflict is
-  owned by another card. Confirm whether its repair is still active, since
-  the claim message can outlive integration and acceptance (measured
-  08.12.2026: eight hours).
+  owned by another card. Check the [linked conflict ownership rules](merge-and-integration.md#linked-conflict-ownership)
+  to confirm whether the owner still holds the conflict. Since AGT-4835, a
+  new claim or continuation clears a stale owner when it reads the record.
 
 ## Related
 

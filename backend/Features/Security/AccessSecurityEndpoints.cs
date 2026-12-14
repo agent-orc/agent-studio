@@ -363,7 +363,8 @@ public static class AccessSecurityEndpoints
         app.MapPost(RunnerCredentialRenewalProtocol.Path, (RunnerCredentialRenewalRequest request,
             HttpContext context, AccessSecurityStore store) => Execute(() =>
         {
-            if (context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is not RunnerPrincipal runner)
+            if (context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is not RunnerPrincipal
+                { AuthenticationMode: HostCertificateProtocol.Bearer } runner)
                 return Results.Json(new { error = "runner-authentication-required" }, statusCode: StatusCodes.Status401Unauthorized);
             store.RenewRunnerCredential(runner, request);
             if (request.SuccessorId is { } id)
@@ -408,7 +409,7 @@ public static class AccessSecurityEndpoints
             }));
 
         auth.MapDelete("/runners/{id}", (string id, HttpContext context, AccessSecurityStore store,
-            AgentStudio.Runner.V1ReviewExecutorRegistry registry) =>
+            AgentStudio.Review.V1ReviewExecutorRegistry registry) =>
             Execute(() =>
             {
                 RequireOwner(context, store);
@@ -589,6 +590,7 @@ public static class AccessSecurityEndpoints
         runner.Id, runner.Name, runner.CreatedAt, runner.RevokedAt,
         runner.DrainRequestedAt, runner.RetireRequestedAt, runner.RetiredAt,
         runner.LastSeenAt, runner.LastClaimAt, runner.LastReportAt, runner.ActiveSlots, runner.AvailableSlots,
+        runner.AuthenticationMode,
         projects = runner.Projects ?? [RunnerProjectBinding.AllProjects],
         projectsNotice = runner.Projects is null ? RunnerProjectsNotice : null,
         renewal = store.DescribeRunnerRenewal(runner),

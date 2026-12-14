@@ -17,8 +17,8 @@ import { ClientDefaultsService } from '../../../../services/client-defaults.serv
 import { QuotaApiService, type ProjectCliQuotaWaitPolicy } from '../../../../features/quota';
 // Service-only direct import avoids evaluating the heavy shell component barrel,
 // which closes a runtime cycle when Project Settings mounts in Project Hub.
-import { WorkspaceOverlaysService } from '../../../shell/state/workspace-overlays.service';
-import { StudioTabStateService } from '../../../studio-shell/services/studio-tab-state.service';
+import { WorkspaceOverlaysService } from '../../../../core/workspace/workspace-overlays.service';
+import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import type { CliType } from '../../../../models/task.model';
 import { CLI_TYPES } from '../../../../models/task.model';
 import { cliTypeIcon, cliTypeLabel } from '../../../../services/format.util';
@@ -46,6 +46,7 @@ import { AUTONOMY_STOPS } from '../autonomy-slider/autonomy-slider';
 import { WorkspaceQuotaComponent } from '../../../quota/components/workspace-quota/workspace-quota.component';
 import { QualityStudioConnectionSettingsComponent } from '../quality-studio-connection-settings/quality-studio-connection-settings.component';
 import { IncidentWebhookSettingsComponent } from '../incident-webhook-settings/incident-webhook-settings.component';
+import { WorkloadTrustSettingsComponent } from '../workload-trust-settings/workload-trust-settings.component';
 import { ServerCheckoutStore } from '../../../server-checkout';
 const STORAGE_DEFAULT_CLI = 'defaultCliType';
 const STORAGE_DEFAULT_MODEL_PREFIX = 'defaultModel:';
@@ -89,6 +90,7 @@ interface WorkspaceListItemLite {
     WorkspaceQuotaComponent,
     QualityStudioConnectionSettingsComponent,
     IncidentWebhookSettingsComponent,
+    WorkloadTrustSettingsComponent,
   ],
   templateUrl: './project-settings-panel.component.html',
   styleUrl: './project-settings-panel.component.scss',

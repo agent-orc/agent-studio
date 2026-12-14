@@ -108,7 +108,7 @@ public sealed class ReviewRepositoryAccessPolicyTests : IDisposable
         Assert.Equal([WebsiteKey], response.MissingCapabilities);
         Assert.Contains("private repository 'github.com/robertmischke/agent-studio-for-software-website'",
             response.Message, StringComparison.Ordinal);
-        Assert.Contains(ReviewRepositoryCredentials.FileVariable, response.Message, StringComparison.Ordinal);
+        Assert.Contains("GitHub App coverage", response.Message, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -290,9 +290,10 @@ public sealed class ReviewRepositoryAccessPolicyTests : IDisposable
         var spec = new DetachedReviewSpec(
             null!, new ReviewLeaseDto("lease", "attempt", "subject", "executor", "instance", "host", 1,
                 DateTime.UnixEpoch, DateTime.UnixEpoch, "active", "ns", 24000),
-            _root, [], ReviewGitCredentialsFile: path);
+            _root, [], ReviewGitCredentialsFile: path, EnrolledRepositoryIdentity: false);
 
         Assert.Equal(path, DurableReviewProcess.WorkerOptions(spec).ReviewGitCredentialsFile);
+        Assert.Null(DurableReviewProcess.WorkerOptions(spec with { EnrolledRepositoryIdentity = null }).ReviewGitCredentialsFile);
     }
 
     private string WriteCredentials(UnixFileMode mode)

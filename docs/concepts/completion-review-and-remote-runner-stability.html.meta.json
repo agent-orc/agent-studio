@@ -153,10 +153,10 @@
     "type": "html",
     "fingerprint": {
       "algorithm": "sha256",
-      "hash": "a50fa7da24924ab90b84895f889cd0708612d27e2f5c9f30a7d5c4c6f00ae0e3",
-      "sizeBytes": 115226,
-      "lineCount": 1530,
-      "capturedAt": "2026-07-24T17:29:50.000Z"
+      "hash": "ba1cdd78875d757736bd88f4598fcff29a6212a1954d07e0d308038f4983cab9",
+      "sizeBytes": 130168,
+      "lineCount": 1544,
+      "capturedAt": "2026-12-09T17:59:31.640Z"
     }
   },
   "classification": {

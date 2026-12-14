@@ -9,12 +9,11 @@ import {
   resolveProjectSection,
   withProjectHubRoute,
 } from '../../project-detail/route';
-import { WorkspaceManagerService } from '../../shell';
-import { FeatureFlagsService } from '../../../services/feature-flags.service';
+import { WorkspaceManagerService } from '../../../core/workspace/workspace-manager.service';
 import { TaskService } from '../../../services/task.service';
-import { withRouteSegment } from '../../../services/url-hash.util';
-import type { StudioTab, StudioTabReusePolicy, WikiTabTarget } from '../studio-shell.types';
-import { StudioTabStateService } from './studio-tab-state.service';
+import { withRouteSegment } from '../../../core/navigation/url-hash.util';
+import type { StudioTab, StudioTabReusePolicy, WikiTabTarget } from '../../../core/navigation/studio-tab';
+import { StudioTabStateService } from '../../../core/navigation/studio-tab-state.service';
 
 /**
  * Owns the canonical Project Hub route in Studio mode. Keeping registry
@@ -23,7 +22,6 @@ import { StudioTabStateService } from './studio-tab-state.service';
  */
 @Injectable({ providedIn: 'root' })
 export class ProjectHubUrlService {
-  private readonly featureFlags = inject(FeatureFlagsService);
   private readonly tabs = inject(StudioTabStateService);
   private readonly tasks = inject(TaskService);
   private readonly workspaceManager = inject(WorkspaceManagerService);
@@ -37,12 +35,11 @@ export class ProjectHubUrlService {
 
   constructor() {
     effect(() => {
-      const studio = this.featureFlags.vsCodeLayout();
       const started = this.started();
       const loaded = this.registryLoaded();
       this.projects();
       const tab = this.tabs.activeTab();
-      if (!studio || !started || !loaded) return;
+      if (!started || !loaded) return;
       untracked(() => {
         if (!this.routeInitialized) {
           this.routeInitialized = true;
@@ -118,7 +115,7 @@ export class ProjectHubUrlService {
 
     if (target.legacySlug || target.legacySection) {
       const canonicalRoute = target.section === 'workbenches'
-        ? projectDossierRoute(target.project.id, target.workbenchId) + target.query
+        ? projectDossierRoute(target.project.id, target.workbenchId, target.objectFocus) + target.query
         : projectHubRoute(target.project.id, target.section) + target.query;
       this.writeHash(withRouteSegment(window.location.hash, canonicalRoute), 'replace');
     }
@@ -130,7 +127,7 @@ export class ProjectHubUrlService {
     if (target.workbenchId) {
       openRouteTab({
         kind: 'workbench', projectName: target.project.displayName,
-        projectId: target.project.id, workbenchId: target.workbenchId,
+        projectId: target.project.id, workbenchId: target.workbenchId, objectFocus: target.objectFocus,
       });
     } else if (target.section === 'workbenches') {
       this.tabs.open({ kind: 'workbenches', projectName: target.project.displayName });
@@ -162,6 +159,8 @@ export class ProjectHubUrlService {
   }
 
   private publish(tab: StudioTab | null): void {
+    // The graph owns its focus query and pushes its destination in the app route mirror.
+    if (tab?.kind === 'graph') return;
     const current = parseProjectHubRoute(window.location.hash, this.projects());
     if (tab?.kind === 'hub') {
       const project = this.projects().find(candidate => candidate.displayName === tab.projectName);
@@ -182,7 +181,7 @@ export class ProjectHubUrlService {
     if (tab?.kind === 'workbench') {
       const project = this.projects().find(candidate => candidate.displayName === tab.projectName);
       if (!project) return;
-      const route = projectDossierRoute(project.id, tab.workbenchId);
+      const route = projectDossierRoute(project.id, tab.workbenchId, tab.objectFocus);
       this.writeHash(withRouteSegment(window.location.hash, route), 'push');
       return;
     }
@@ -214,9 +213,9 @@ export class ProjectHubUrlService {
   }
 }
 
-function projectDossierRoute(projectId: string, workbenchId: string | null): string {
+function projectDossierRoute(projectId: string, workbenchId: string | null, objectFocus?: string): string {
   const base = `/projects/${encodeURIComponent(projectId.trim().toUpperCase())}/workbenches`;
-  return workbenchId ? `${base}/${encodeURIComponent(workbenchId)}` : base;
+  return workbenchId ? `${base}/${encodeURIComponent(workbenchId)}${objectFocus ? `/items/${encodeURIComponent(objectFocus)}` : ''}` : base;
 }
 
 function wikiTargetFromQuery(query: string): WikiTabTarget {

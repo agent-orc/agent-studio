@@ -23,16 +23,16 @@ public sealed class DispatchLeaseTests : IDisposable
     public void Windows_alternate_once_per_project_wave_and_retain_assignment_when_revisited()
     {
         var first = DispatchLeasePolicy.Decide(new(), Facts());
-        Assert.Equal("queue-keeper", first.Persona);
+        Assert.Equal("queue-keeper", first.TeamMember);
         Assert.Equal("area-warden", first.State.Challenger);
         var repeated = DispatchLeasePolicy.Decide(first.State, Facts() with { Now = At.AddHours(2) });
         Assert.Equal(first.State, repeated.State);
         var second = DispatchLeasePolicy.Decide(repeated.State, Facts("two"));
-        Assert.Equal("area-warden", second.Persona);
+        Assert.Equal("area-warden", second.TeamMember);
         var oldWave = DispatchLeasePolicy.Decide(second.State, Facts());
-        Assert.Equal("queue-keeper", oldWave.Persona);
+        Assert.Equal("queue-keeper", oldWave.TeamMember);
         Assert.Equal(2, oldWave.State.Windows.Count);
-        Assert.Equal("queue-keeper", DispatchLeasePolicy.Decide(new(), Facts("two")).Persona);
+        Assert.Equal("queue-keeper", DispatchLeasePolicy.Decide(new(), Facts("two")).TeamMember);
     }
 
     [Theory]
@@ -42,13 +42,13 @@ public sealed class DispatchLeaseTests : IDisposable
     public void Paused_assignment_survives_a_new_window_and_owner_controls(bool stopped, bool pinned)
     {
         var state = new DispatchLeaseState("area-warden", Stopped: stopped, Pinned: pinned ? "area-warden" : null);
-        var paused = Facts() with { CurrentPersona = "area-warden", Available = ["queue-keeper"], Challengers = [] };
+        var paused = Facts() with { CurrentTeamMember = "area-warden", Available = ["queue-keeper"], Challengers = [] };
         var fallback = DispatchLeasePolicy.Decide(state, paused);
-        Assert.Equal("queue-keeper", fallback.Persona);
-        Assert.Equal("assigned-persona-unavailable", fallback.Reason);
+        Assert.Equal("queue-keeper", fallback.TeamMember);
+        Assert.Equal("assigned-team-member-unavailable", fallback.Reason);
         var resumed = DispatchLeasePolicy.Decide(fallback.State, paused with
-            { CurrentPersona = "queue-keeper", Available = ["queue-keeper", "area-warden"] });
-        Assert.Equal("area-warden", resumed.Persona);
+            { CurrentTeamMember = "queue-keeper", Available = ["queue-keeper", "area-warden"] });
+        Assert.Equal("area-warden", resumed.TeamMember);
         Assert.Equal(stopped, resumed.State.Stopped);
         Assert.Equal(state.Pinned, resumed.State.Pinned);
     }
@@ -58,8 +58,8 @@ public sealed class DispatchLeaseTests : IDisposable
     {
         var first = DispatchLeasePolicy.Decide(new(), Facts(null) with { Now = At.ToOffset(TimeSpan.FromHours(12)) });
         Assert.Equal("day:2026-11-20", first.Window);
-        Assert.Equal("queue-keeper", DispatchLeasePolicy.Decide(first.State, Facts(null)).Persona);
-        Assert.Equal("area-warden", DispatchLeasePolicy.Decide(first.State, Facts(null) with { Now = At.AddDays(1) }).Persona);
+        Assert.Equal("queue-keeper", DispatchLeasePolicy.Decide(first.State, Facts(null)).TeamMember);
+        Assert.Equal("area-warden", DispatchLeasePolicy.Decide(first.State, Facts(null) with { Now = At.AddDays(1) }).TeamMember);
     }
 
     [Theory]
@@ -93,8 +93,8 @@ public sealed class DispatchLeaseTests : IDisposable
     {
         var state = DispatchLeasePolicy.Decide(new(), Facts()).State;
         for (var i = 1; i < rounds * 2; i++) state = DispatchLeasePolicy.Decide(state, Facts("wave-" + i)).State;
-        var results = state.Windows.Select((w, i) => new DispatchLiveWaveResult(w.Key, w.Epoch, w.Persona,
-            w.Persona == "queue-keeper" ? 60 : lose && i == 3 ? 59 : 65, true)).ToArray();
+        var results = state.Windows.Select((w, i) => new DispatchLiveWaveResult(w.Key, w.Epoch, w.TeamMember,
+            w.TeamMember == "queue-keeper" ? 60 : lose && i == 3 ? 59 : 65, true)).ToArray();
         var result = DispatchLeasePolicy.Decide(state, Facts("next") with { Results = results, Challengers = [] });
         Assert.Equal(promoted ? "area-warden" : "queue-keeper", result.State.Champion);
         if (promoted) Assert.Null(result.State.Challenger);
@@ -107,8 +107,8 @@ public sealed class DispatchLeaseTests : IDisposable
     {
         var state = DispatchLeasePolicy.Decide(new(), Facts()).State;
         for (var i = 1; i < 8; i++) state = DispatchLeasePolicy.Decide(state, Facts("wave-" + i)).State;
-        var results = state.Windows.Select(w => new DispatchLiveWaveResult(w.Key, w.Epoch, w.Persona,
-            w.Persona == "queue-keeper" ? 60 : 70, true)).ToArray();
+        var results = state.Windows.Select(w => new DispatchLiveWaveResult(w.Key, w.Epoch, w.TeamMember,
+            w.TeamMember == "queue-keeper" ? 60 : 70, true)).ToArray();
         var next = DispatchLeasePolicy.Decide(state, Facts("next") with
             { Results = results, Challengers = [Candidate("surveyor", DispatchStrategies.FileOverlap)] });
         Assert.Equal("area-warden", next.State.Champion);
@@ -119,47 +119,47 @@ public sealed class DispatchLeaseTests : IDisposable
     public void Guard_is_t1_importance_70_and_owner_undo_is_fenced_by_guard_id_and_sample()
     {
         var state = new DispatchLeaseState("area-warden", Pinned: "area-warden", Stopped: true);
-        var facts = Facts() with { CurrentPersona = "area-warden", Guard = new("sample", 20, 15, 5, true) };
+        var facts = Facts() with { CurrentTeamMember = "area-warden", Guard = new("sample", 20, 15, 5, true) };
         var fallback = DispatchLeasePolicy.Decide(state, facts);
-        Assert.Equal("queue-keeper", fallback.Persona);
+        Assert.Equal("queue-keeper", fallback.TeamMember);
         Assert.True(fallback.CanApplyWith(new(state, facts, 1, At.AddHours(1)), new HashSet<string> { "area-warden" }));
         Assert.Equal("T1", fallback.AuthorityTier);
         Assert.Equal(70, fallback.FeedImportance);
         Assert.NotNull(fallback.State.Guard);
         Assert.False(DispatchLeasePolicy.Decide(fallback.State, facts with { OwnerAction = "undo-guard", ExpectedGuard = "stale" }).Allowed);
         var undone = DispatchLeasePolicy.Decide(fallback.State, facts with
-            { CurrentPersona = "queue-keeper", OwnerAction = "undo-guard", ExpectedGuard = fallback.State.Guard.Id });
-        Assert.Equal("area-warden", undone.Persona);
+            { CurrentTeamMember = "queue-keeper", OwnerAction = "undo-guard", ExpectedGuard = fallback.State.Guard.Id });
+        Assert.Equal("area-warden", undone.TeamMember);
         Assert.Null(undone.State.Guard);
-        Assert.Equal("area-warden", DispatchLeasePolicy.Decide(undone.State, facts).Persona);
+        Assert.Equal("area-warden", DispatchLeasePolicy.Decide(undone.State, facts).TeamMember);
         Assert.Equal("queue-keeper", DispatchLeasePolicy.Decide(undone.State, facts with
-            { Guard = facts.Guard with { Digest = "new-sample" } }).Persona);
+            { Guard = facts.Guard with { Digest = "new-sample" } }).TeamMember);
         Assert.Null(DispatchLeasePolicy.Decide(state, facts with { Guard = facts.Guard with { SameCards = false } }).State.Guard);
         Assert.Null(DispatchLeasePolicy.Decide(state, facts with { Guard = facts.Guard with { Cards = 19 } }).State.Guard);
         Assert.Null(DispatchLeasePolicy.Decide(state, facts with { Guard = facts.Guard with { LiveConflictsPer100 = 14.99 } }).State.Guard);
         var alternating = DispatchLeasePolicy.Decide(new("area-warden"), facts);
         var restored = DispatchLeasePolicy.Decide(alternating.State, facts with { OwnerAction = "undo-guard",
-            ExpectedGuard = alternating.State.Guard!.Id, CurrentPersona = "queue-keeper" });
+            ExpectedGuard = alternating.State.Guard!.Id, CurrentTeamMember = "queue-keeper" });
         Assert.False(restored.State.Stopped);
         Assert.Null(restored.State.Pinned);
-        Assert.Equal("area-warden", restored.Persona);
+        Assert.Equal("area-warden", restored.TeamMember);
     }
 
     [Fact]
-    public void Owner_can_pin_or_stop_but_cannot_pin_an_unauthorized_persona_or_disable_guard()
+    public void Owner_can_pin_or_stop_but_cannot_pin_an_unauthorized_teamMember_or_disable_guard()
     {
         var first = DispatchLeasePolicy.Decide(new(), Facts());
-        var pinned = DispatchLeasePolicy.Decide(first.State, Facts() with { OwnerAction = "pin", OwnerPersona = "area-warden" });
-        Assert.Equal("area-warden", pinned.Persona);
-        Assert.Equal("area-warden", DispatchLeasePolicy.Decide(pinned.State, Facts("two")).Persona);
+        var pinned = DispatchLeasePolicy.Decide(first.State, Facts() with { OwnerAction = "pin", OwnerTeamMember = "area-warden" });
+        Assert.Equal("area-warden", pinned.TeamMember);
+        Assert.Equal("area-warden", DispatchLeasePolicy.Decide(pinned.State, Facts("two")).TeamMember);
         Assert.True(pinned.State.Stopped);
-        Assert.False(DispatchLeasePolicy.Decide(first.State, Facts() with { OwnerAction = "pin", OwnerPersona = "unknown" }).Allowed);
+        Assert.False(DispatchLeasePolicy.Decide(first.State, Facts() with { OwnerAction = "pin", OwnerTeamMember = "unknown" }).Allowed);
         var stopped = DispatchLeasePolicy.Decide(first.State, Facts() with { OwnerAction = "stop" });
-        Assert.Equal("queue-keeper", DispatchLeasePolicy.Decide(stopped.State, Facts("two")).Persona);
+        Assert.Equal("queue-keeper", DispatchLeasePolicy.Decide(stopped.State, Facts("two")).TeamMember);
         var guarded = DispatchLeasePolicy.Decide(pinned.State, Facts() with
-            { CurrentPersona = "area-warden", Guard = new("s", 20, 20, 0, true) });
+            { CurrentTeamMember = "area-warden", Guard = new("s", 20, 20, 0, true) });
         Assert.Equal("queue-keeper", DispatchLeasePolicy.Decide(guarded.State, Facts() with
-            { OwnerAction = "pin", OwnerPersona = "area-warden" }).Persona);
+            { OwnerAction = "pin", OwnerTeamMember = "area-warden" }).TeamMember);
     }
 
     [Fact]
@@ -171,13 +171,13 @@ public sealed class DispatchLeaseTests : IDisposable
         Assert.Equal(1, lease.Fence);
         Assert.Equal("area-warden", Store.ReadLease("P")!.Rollout!.Challenger);
         Assert.Null(Store.ReadLease("other"));
-        var pinned = DispatchLeasePolicy.Decide(first.State, Facts() with { OwnerAction = "pin", OwnerPersona = "area-warden" });
+        var pinned = DispatchLeasePolicy.Decide(first.State, Facts() with { OwnerAction = "pin", OwnerTeamMember = "area-warden" });
         var next = Store.ApplyLeaseDecision("p", 1, pinned, At, "owner")!;
         Assert.Equal("owner", next.Actor);
         Assert.Equal(2, next.Fence);
         Assert.Null(store.ApplyLeaseDecision("p", 1, first, At, "platform"));
         Assert.Null(store.AcquireLease("p", "queue-keeper", 2, At.AddDays(2), TimeSpan.FromHours(1), true, true, true));
-        Assert.Equal("area-warden", Store.ReadLease("p")!.Persona);
+        Assert.Equal("area-warden", Store.ReadLease("p")!.TeamMember);
     }
 
     [Fact]
@@ -192,14 +192,14 @@ public sealed class DispatchLeaseTests : IDisposable
         var monolith = gateway.Submit(new("p", "dispatch:p", "dispatch-lease", payload, null)).MonolithDecision!;
         Assert.Equal(AiOperatorDisposition.Act, decision.Disposition);
         Assert.Equal(AutonomyClass.A1, decision.Autonomy);
-        Assert.Equal(monolith.DispatchLease!.Persona, decision.DispatchLease!.Persona);
+        Assert.Equal(monolith.DispatchLease!.TeamMember, decision.DispatchLease!.TeamMember);
         Assert.Equal("area-warden", decision.DispatchLease.State.Challenger);
         var receipt = AiOperatorDecisionGateway.ReadDecision(JsonSerializer.Serialize(new { operatorDecision = decision },
             new JsonSerializerOptions(JsonSerializerDefaults.Web)));
-        Assert.Equal(decision.DispatchLease.Persona, receipt.DispatchLease!.Persona);
+        Assert.Equal(decision.DispatchLease.TeamMember, receipt.DispatchLease!.TeamMember);
         var state = decision.DispatchLease.State;
         var heldPayload = payload with { DispatchLease = occurrence with { State = state,
-            LeaseExpiresAt = At.AddHours(24), Facts = Facts() with { CurrentPersona = "queue-keeper" } } };
+            LeaseExpiresAt = At.AddHours(24), Facts = Facts() with { CurrentTeamMember = "queue-keeper" } } };
         Assert.Equal(AiOperatorDisposition.Hold, gateway.Preview(heldPayload).Disposition);
     }
 
@@ -207,9 +207,9 @@ public sealed class DispatchLeaseTests : IDisposable
     public void Card_keeps_original_admission_and_conflict_belongs_to_later_card_even_if_earlier_card_merges_last()
     {
         var store = Store;
-        var baseline = DispatchPlanPolicy.Plan(new("p", At, [], [], 1, DispatchLedgerSummary.Empty, [], Persona: "queue-keeper"), DispatchStrategies.Starter(DispatchStrategies.LaneEntry));
+        var baseline = DispatchPlanPolicy.Plan(new("p", At, [], [], 1, DispatchLedgerSummary.Empty, [], TeamMember: "queue-keeper"), DispatchStrategies.Starter(DispatchStrategies.LaneEntry));
         store.AppendShadow(new("e", "earlier", "digest", At, "local", baseline, false));
-        store.AppendShadow(new("f", "later", "digest", At.AddMinutes(1), "remote-claim", baseline with { Persona = "area-warden" }, false));
+        store.AppendShadow(new("f", "later", "digest", At.AddMinutes(1), "remote-claim", baseline with { TeamMember = "area-warden" }, false));
         store.AppendRunDecision("p", new("earlier", "A", At, "local", true, "admit", null));
         store.BindRun("p", "A", "earlier", "attempt-a");
         store.AppendRunDecision("p", new("later", "B", At.AddMinutes(1), "remote-claim", true, "admit", null));
@@ -221,8 +221,8 @@ public sealed class DispatchLeaseTests : IDisposable
         Assert.True(store.AppendConflict(conflict));
         var recorded = Assert.Single(Store.ReadConflicts("p"));
         Assert.Equal("B", recorded.AdmittedLaterCard);
-        Assert.Equal("area-warden", recorded.PersonaId);
-        Assert.Equal("live", recorded.PersonaMode);
+        Assert.Equal("area-warden", recorded.TeamMemberId);
+        Assert.Equal("live", recorded.TeamMemberMode);
         Assert.Equal("later", Store.ConflictAdmission("p", recorded)!.DecisionId);
         Assert.False(store.AppendConflict(conflict with { At = At.AddDays(1) }));
     }
