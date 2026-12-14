@@ -60,8 +60,9 @@ read-only sandbox. The results are kept only as text in the comparison; they
 are never parsed into items, reports, cards or decisions.
 
 Neither replayable step has a review rubric of its own, so a judge run
-scores every case (`scoring: "judge"`). It sees the input with the compared
-text left out (shortened to 12,000 characters) and both results (8,000 each)
+scores every case (`scoring: "judge"`) using the `change-comparison-judge.md`
+[runtime prompt](runtime-prompts.md#sources-and-precedence). It sees the
+input with the compared text left out (shortened to 12,000 characters) and both results (8,000 each)
 as A and B; which version
 is A is fixed per case from a hash of the change and the run, so the judge
 does not know it. It returns a score from 1 to 5 and a one-sentence note for
