@@ -1,0 +1,58 @@
+<section class="progress" data-testid="progress-story" [attr.data-project]="store.project()" [attr.data-filter]="store.filter()"
+         aria-labelledby="progress-title">
+  <header class="progress__head">
+    <div>
+      <h1 class="progress__title" id="progress-title">Progress &amp; Story</h1>
+      <p class="progress__meta" data-testid="progress-meta">
+        @if (store.project(); as project) { Milestones of <strong>{{ project }}</strong> · }
+        The Chronicler proposes milestones, the team lead confirms them. Nothing here blocks the team.
+      </p>
+    </div>
+  </header>
+
+  @if (!allowed()) {
+    <p class="progress__empty" data-testid="progress-not-allowed">Progress &amp; Story is for owner and operator sessions.</p>
+  } @else if (!store.project()) {
+    <p class="progress__empty" data-testid="progress-no-project">Choose a project in the project picker to see its milestones.</p>
+  } @else if (store.list(); as list) {
+    <app-progress-digest-header [summary]="list.summary" [listed]="listed()" />
+
+    <div class="progress__toolbar">
+      <app-segmented-control [options]="filters()" [value]="store.filter()" ariaLabel="Milestone filter" (valueChange)="setFilter($event)" />
+      @if (store.loading()) { <span class="progress__hint" role="status">Loading…</span> }
+    </div>
+
+    @if (store.error(); as error) { <p class="progress__error" role="alert" data-testid="progress-error">{{ error }}</p> }
+
+    @for (chapter of chapters(); track chapter.day.date) {
+      <section class="chapter" data-testid="progress-day" [attr.data-date]="chapter.day.date" [attr.aria-label]="dayTitle(chapter.day.date, now)">
+        <header class="chapter__head">
+          <h2 class="chapter__title" data-testid="progress-day-title">{{ dayTitle(chapter.day.date, now) }}</h2>
+          <p class="chapter__facts" data-testid="progress-day-facts">
+            <span data-testid="progress-day-count">{{ chapter.day.milestoneCount }} {{ chapter.day.milestoneCount === 1 ? 'milestone' : 'milestones' }}</span>
+            <span data-testid="progress-day-lines">+{{ count(chapter.day.linesAdded) }} / −{{ count(chapter.day.linesRemoved) }} lines</span>
+            <span data-testid="progress-day-views">{{ chapter.day.viewsChanged }} {{ chapter.day.viewsChanged === 1 ? 'view' : 'views' }} changed</span>
+          </p>
+          <span class="chapter__usage" data-testid="progress-day-usage">
+            {{ tokens(chapter.day.tokens) }} · {{ cost(chapter.day.cost) }} · {{ models(chapter.day.models) }}
+          </span>
+        </header>
+        <div class="chapter__rail">
+          @for (milestone of chapter.milestones; track milestone.id) {
+            <app-milestone-card [milestone]="milestone" />
+          }
+        </div>
+      </section>
+    } @empty {
+      <p class="progress__empty" data-testid="progress-empty">
+        @if (store.filter() === 'all') { No milestones yet. They appear here once they are proposed. }
+        @else { No milestones for this filter. }
+      </p>
+    }
+  } @else if (store.error(); as error) {
+    <p class="progress__error" role="alert" data-testid="progress-error">{{ error }}</p>
+    <button type="button" class="progress__retry" (click)="store.reload()">Try again</button>
+  } @else {
+    <p class="progress__hint" role="status">Loading milestones…</p>
+  }
+</section>

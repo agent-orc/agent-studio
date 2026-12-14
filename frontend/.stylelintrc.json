@@ -92,6 +92,7 @@
                 "src/app/features/team-member-team/team-scope-navigation/*.scss",
                 "src/app/features/project-detail/components/dossier-goal-links/*.scss",
                 "src/app/features/work-area/**/*.scss",
+                "src/app/features/progress-story/**/*.scss",
                 "src/app/features/operator-attention/decisions-area/*.scss",
                 "src/app/features/board/components/board-headline/*.scss",
                 "src/app/features/board/components/board-task-list/*.scss",
