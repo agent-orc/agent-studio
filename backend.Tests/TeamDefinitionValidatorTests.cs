@@ -81,6 +81,30 @@ public sealed class TeamDefinitionValidatorTests
     }
 
     [Theory]
+    [InlineData("design-lead", TeamMemberAutonomy.Propose, true)]
+    [InlineData("design-lead", TeamMemberAutonomy.Observe, false)]
+    [InlineData("chief-of-staff", TeamMemberAutonomy.Propose, false)]
+    public void Design_rights_require_both_the_role_operations_and_A1(string role, string autonomy, bool allowed)
+    {
+        var kinds = new[] { OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi };
+        var team = Team with { Rights = kinds.Select(kind => new TeamDecisionRight(kind, TeamDecisionRight.Alone, "@lead", Scope)).ToArray() };
+        var issues = TeamDefinitionValidator.CheckMembers(team, Members(autonomy, role), null).Issues;
+
+        if (allowed)
+            Assert.Empty(issues);
+        else
+            Assert.Collection(issues,
+                issue => CheckRoleLimit(issue, OperatorOperationIds.DesignRuleChange),
+                issue => CheckRoleLimit(issue, OperatorOperationIds.DesignReviewUi));
+
+        static void CheckRoleLimit(TeamDefinitionIssue issue, string kind)
+        {
+            Assert.Equal(("error", "role-limit"), (issue.Severity, issue.Code));
+            Assert.Contains(kind, issue.Message);
+        }
+    }
+
+    [Theory]
     [InlineData("team-member.activate", TeamDecisionRight.Alone)]
     [InlineData("team-member.change-request", TeamDecisionRight.WithSecondOpinion)]
     [InlineData("uncatalogued", TeamDecisionRight.Alone)]
@@ -143,13 +167,14 @@ public sealed class TeamDefinitionValidatorTests
         Rights = [new(kind, right, holder, Scope)],
     };
 
-    private static Dictionary<string, TeamMemberActivationV1> Members(string leadAutonomy = TeamMemberAutonomy.Decide)
+    private static Dictionary<string, TeamMemberActivationV1> Members(
+        string leadAutonomy = TeamMemberAutonomy.Decide, string leadRole = "chief-of-staff")
     {
         var catalogue = new TeamMemberCatalogue();
         return new()
         {
             ["cost"] = Activation("cost", "cost-controller", TeamMemberAutonomy.Observe),
-            ["lead"] = Activation("lead", "chief-of-staff", leadAutonomy),
+            ["lead"] = Activation("lead", leadRole, leadAutonomy),
             ["reviewer"] = Activation("reviewer", "cost-controller", TeamMemberAutonomy.Observe),
         };
 
