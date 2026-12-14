@@ -21,6 +21,18 @@
         <div class="studio-nav__group-label" [id]="'studio-nav-group-' + group.id">{{ group.label }}</div>
         @for (item of group.items; track item.id) {
           @let count = counts()[item.id];
+          @if (item.href; as href) {
+            <!-- AGT-5022: Style system is the component catalogue, a separate page beside the Studio. -->
+            <a class="studio-nav__item" [href]="href" target="_blank" rel="noopener"
+               [attr.aria-label]="item.label + ' (opens in a new tab)'"
+               [attr.data-testid]="'studio-nav-' + item.id"
+               [attr.data-nav-item]="item.id"
+               [appTooltip]="collapsed() ? item.label : 'Opens in a new tab'"
+               (click)="linkOpened.emit()">
+              <app-studio-nav-icon [name]="item.id" />
+              <span class="studio-nav__label">{{ item.label }}</span>
+            </a>
+          } @else {
           <button type="button" class="studio-nav__item"
                   [class.studio-nav__item--active]="item.id === 'chat' ? chatOpen() : activeItem() === item.id"
                   [attr.aria-current]="item.id !== 'chat' && activeItem() === item.id ? 'page' : null"
@@ -37,6 +49,7 @@
                     [attr.data-testid]="'studio-nav-count-' + item.id">{{ count.value }}</span>
             }
           </button>
+          }
         }
       </div>
     }

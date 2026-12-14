@@ -18,6 +18,7 @@
                       [chatOpen]="chatOpen()"
                       [counts]="navCounts()"
                       (itemSelect)="onNavItem($event)"
+                      (linkOpened)="closeMobileNav()"
                       (collapsedChange)="uiPrefs.setSidebarCollapsed($event)" />
   @if (panelState.mobileNavOpen()) {
     <button type="button" class="studio__nav-backdrop" data-testid="studio-nav-backdrop"

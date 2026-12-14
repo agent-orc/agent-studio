@@ -80,7 +80,7 @@ import {
 } from './features/shell';
 import { UiPreferencesService } from './core/workspace/ui-preferences.service';
 import { WorkspaceManagerService } from './core/workspace/workspace-manager.service';
-import { WorkspaceOverlaysService, type WorkspaceSettingsSection } from './core/workspace/workspace-overlays.service';
+import { WorkspaceOverlaysService, workspaceSettingsPage, type WorkspaceSettingsSection } from './core/workspace/workspace-overlays.service';
 import {
   OnboardProjectDialogComponent,
   WorkspaceCreateDialogComponent,
@@ -302,6 +302,9 @@ export class App implements OnInit, OnDestroy {
   readonly costBreakdownOpen = inject(CostBreakdownService).open;
   readonly mediaLightboxOpen = inject(MediaLightboxService).active;
   readonly workspaceOverlaysOpen = inject(WorkspaceOverlaysService).anyOpen;
+  /** AGT-5022: the System tools menu belongs to the Workspace settings page, not to Users, Installation or Instructions. */
+  readonly workspaceSettingsPageActive = computed(() => this.studioTabState.activeTab()?.kind === 'workspace-settings'
+    && workspaceSettingsPage(this.workspaceOverlays.section()) === 'settings');
   readonly codexSignInRequest = inject(CodexSignInDialogService).request;
   readonly claudeSignInRequest = inject(ClaudeSignInDialogService).request;
   readonly chatProjectRequest = signal<{ projectName: string } | null>(null);

@@ -71,8 +71,17 @@
       @if (row.label) {
         <h2 class="row-title" [attr.data-kind]="row.id">{{ row.label }} <app-count-badge [value]="row.count" /></h2>
       }
-      <div class="board-columns">
+      <div class="board-columns" [style.--document-board-tracks]="columnTracks()">
         @for (cell of row.cells; track cell.column) {
+          @if (cell.rail) {
+            <section class="board-cell board-rail" [class.drop-target]="dropTarget() === cell"
+                     [attr.aria-label]="cell.label + ', no documents'" [attr.data-document-column]="cell.column"
+                     data-testid="document-board-draft-rail"
+                     (dragover)="dragOver($event, cell, row.id)" (dragleave)="dragLeave($event, cell)"
+                     (drop)="drop($event, cell, row.id)">
+              <h3 class="rail-title"><span>{{ cell.label }}</span><app-count-badge [value]="0" /></h3>
+            </section>
+          } @else {
           @let collapsed = cell.column === 'archived' && !expandedArchive().has(row.id);
           <section class="board-cell" [class.unavailable]="cell.unavailable" [class.archive-collapsed]="collapsed && !cell.unavailable"
                    [class.drop-target]="dropTarget() === cell"
@@ -146,6 +155,7 @@
               </div>
             }
           </section>
+          }
         }
       </div>
     </section>

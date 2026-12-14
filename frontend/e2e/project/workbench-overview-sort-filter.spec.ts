@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
 import { serverDocumentState } from '../../src/app/models/testing/document-lifecycle.fixtures';
 import type { WorkbenchStatus } from '../../src/app/models/project-docs.model';
-import { openProjectDirectory, openSidebarItem } from '../helpers/studio-nav';
+import { openProjectDirectory, openDocumentsList } from '../helpers/studio-nav';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT = 'Dossier Demo';
@@ -214,7 +214,7 @@ test('Dossier sort and live filter share URL and session state across both overv
   await installMocks(page);
   await page.goto('/');
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
-  await openSidebarItem(page, 'documents');
+  await openDocumentsList(page);
   await expect(page.getByTestId('workbench-overview')).toBeVisible();
   await expect(page.getByTestId('workbench-overview-sort-select')).toBeVisible();
 
@@ -494,7 +494,7 @@ test('Dossier cards keep long and short summaries readable across widths and the
     await page.setViewportSize({ width, height: 1100 });
     await page.goto('/');
     await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
-    await openSidebarItem(page, 'documents');
+    await openDocumentsList(page);
     const longCard = page.getByTestId(`workbench-overview-item-${PROJECT}-isolated-execution`);
     await expect(longCard).toBeVisible();
     if (phase === 'before') {
@@ -574,7 +574,7 @@ test('Dossier cards keep long and short summaries readable across widths and the
   await page.setViewportSize({ width: 720, height: 900 });
   await page.goto('/');
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
-  await openSidebarItem(page, 'documents');
+  await openDocumentsList(page);
   const narrowActions = page.getByTestId(
     `workbench-overview-actions-${PROJECT}-isolated-execution`,
   );
