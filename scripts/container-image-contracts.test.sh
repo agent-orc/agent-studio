@@ -14,6 +14,10 @@ dockerfiles=(
 
 for relative in "${dockerfiles[@]}"; do
     dockerfile="$repo_root/$relative"
+    if grep -Fq '@google/gemini-cli' "$dockerfile"; then
+        echo "$relative references the retired @google/gemini-cli package" >&2
+        exit 1
+    fi
     runtime_user="$(sed -n 's/^USER[[:space:]]\+//p' "$dockerfile" | tail -n 1)"
     if [ -z "$runtime_user" ] || [ "$runtime_user" = root ] || [ "$runtime_user" = "0" ]; then
         echo "$relative does not declare a non-root runtime user" >&2

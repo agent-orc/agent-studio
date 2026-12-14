@@ -113,7 +113,7 @@ Hand edits and Studio changes use the same validator. Incoming errors keep the l
 ## Design decision rights
 
 The Design lead descriptor includes both operations starting at revision
-`2026.12.6`. A member can hold either right as `alone` or
+`2026.12.7`. A member can hold either right as `alone` or
 `with-second-opinion` when their adopted descriptor lists the operation and
 their effective autonomy is A1 or higher. Existing activations can adopt the
 new role revision before a team grants either right.

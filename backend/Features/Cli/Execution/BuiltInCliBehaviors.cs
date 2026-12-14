@@ -1001,7 +1001,6 @@ internal static class BuiltInCliBehaviors
         CliType = CliTypes.Gemini,
         GetCliPath = ctx => ctx.CliPathOverride
                             ?? ctx.Configuration["AntigravityCli:Path"]
-                            ?? ctx.Configuration["GeminiCli:Path"]
                             ?? "agentapi",
         IsCompatibleSessionName = (ctx, sessionName)
             => !string.IsNullOrWhiteSpace(sessionName) && GeminiUuidRegex.IsMatch(sessionName),
