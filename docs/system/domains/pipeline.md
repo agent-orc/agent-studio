@@ -705,7 +705,8 @@ selected builds and before lint and other tests. A `merge-window` suite runs
 only through a matching rule. Invalid rules stop planning before the worker
 posts a run. Recovered runs keep the command list recorded at admission.
 
-Studio prioritizes the full frontend unit suite for changes under `frontend/`
+Studio prioritizes the full frontend unit suite for changes under `frontend/`,
+the `k8s-package` check for changes under `deploy/k8s/` (AGT-5030)
 and focused project-definition readers for changes to `.agent-studio/project.yml`.
 The post-merge receipt records their suite IDs and failing test names. A typed
 incident records the original card key when the attribution decision confirms
@@ -5126,6 +5127,26 @@ Rules an agent must follow when it writes the file:
   Playwright caches.
 - Empty `build`, `test` and `lint` lists are valid. The gate then has no
   verify command and records `NotApplicable` (`No build/test defined`).
+- `preparation.timeoutSeconds` is optional (AGT-4997). It is how long the
+  prepare script of a coding checkout may run, in the local `ProjectRunner`
+  and the remote runner. A positive whole number of seconds; anything else is
+  `preparation-timeout-invalid`, and other fields under `preparation` are
+  `unknown-field`. The host bounds the value by
+  `ProjectPreparationTimeout.HostUpperLimitSeconds` (7200, 2 hours); a missing
+  field keeps `ProjectPreparationTimeout.DefaultSeconds` (1200, 20 minutes).
+  `ProjectPreparationExecutor.RunCodingCheckoutAsync` applies it, also when
+  the run is prepared with the integration target's definition, and reports
+  the applied budget as `ProjectPreparationResult.Timeout` and in the
+  `project-prepare started ... timeout=<seconds>s` log line. Build-test gates
+  and work containers keep their own budgets. A reader older than AGT-4997
+  rejects the section as `unknown-field`, so declare it only after every
+  runner and gate host runs the new reader. Agent Studio's own definition
+  omits it.
+
+  ```yaml
+  preparation:
+    timeoutSeconds: 3600
+  ```
 
 An invalid definition is a code failure of the delivery that carries it, in
 every gate path. A coding run on a card checkout is the one exception that may
@@ -5849,6 +5870,28 @@ Restore still validates .NET lockfiles and project references. Shared pipeline
 and build-script changes retain the complete build because they can alter
 both build contracts. Cold workers and invalidated package/tool inputs also
 require preparation. Promotion retains its full verification.
+
+When integration verification cannot fence a contained delivery's diff (no
+review subject, or no readable delivery range), scope recovery adds the
+existing stack entry points to the changed paths so a docs-only visible diff
+cannot write a false NotApplicable receipt for earlier code. The defaults are
+top-level `*.sln` and `*.slnx` files and `frontend/package.json`. A repository
+whose build inputs live elsewhere, such as a Python or nested .NET project,
+declares further anchors in `.agent-studio/project.yml` (GAT-1):
+
+```yaml
+integration:
+  buildAnchors:
+    - pyproject.toml
+    - service/pyproject.toml
+```
+
+Each entry is a repository-relative file path; recovery adds it when the file
+exists in the integration checkout. A missing `integration` section declares
+no anchors and keeps the defaults. An absolute path, `.` or `..` segment,
+backslash, trailing slash or wildcard is refused as `build-anchor-invalid`;
+other fields under `integration` are reported as `unknown-field`. Agent
+Studio's own definition omits the field because the defaults cover it.
 
 A green Remote Review for the exact integration tree can supply the build
 verdict without another command. Under a compile-only strategy, changed commit

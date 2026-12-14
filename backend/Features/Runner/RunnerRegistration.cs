@@ -35,6 +35,8 @@ internal static class RunnerRegistration
         registrations.AddSingleton<OrchestratorChat>();
         registrations.AddSingleton<RemoteChatWorkBroker>();
         registrations.AddSingleton<LocalChatUsageTracker>();
+        registrations.AddSingleton(services =>
+            new OrchestratorChatTurnGate(services.GetRequiredService<IConfiguration>()));
         registrations.AddSingleton<OrchestratorChatService>();
         registrations.AddSingleton<OrchestratorChatTurnService>();
         registrations.AddSingleton<OrchestratorRunner>(sp => new OrchestratorRunner(

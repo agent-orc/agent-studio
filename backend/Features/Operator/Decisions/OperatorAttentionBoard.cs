@@ -55,6 +55,14 @@ public sealed class OperatorAttentionBoard
         };
     }
 
+    /// <summary>
+    /// AGT-5018 (owner decision E3): a Human review occurrence of a concept card that
+    /// waits for its concept review. The desk lists it under Concept review.
+    /// </summary>
+    public bool IsConceptReview(OperatorDecisionFact fact) =>
+        fact.Type == OperatorDecisionTypes.HumanReviewReady && fact.Project is not null && fact.CardKey is { } key
+        && _projects.GetValueOrDefault(fact.Project)?.GetValueOrDefault(key) is { ConceptReview: not null };
+
     private string? WaitingBatch(TaskInfo card)
     {
         if (!_owners.TryGetValue(card, out var owner)) _owners[card] = owner = _waitingBatch(card);

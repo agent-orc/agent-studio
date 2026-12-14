@@ -17,7 +17,6 @@ const RESULT_DIR = process.env.JOB_RESULTS_DIR
 const ROUTE = '/#/workspace/settings/tokens/analysis';
 
 async function open(page: Page, hash = ROUTE): Promise<void> {
-  await page.addInitScript(() => { localStorage.setItem('atp.flag.vsCodeLayout', '0'); });
   await page.goto(hash);
   await dismissDevErrorDialog(page);
   await expect(page.getByTestId('token-analysis-view')).toBeVisible({ timeout: 30_000 });

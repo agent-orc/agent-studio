@@ -286,7 +286,7 @@ test('Created and reissued owner rows show project codes and display keys at 128
   await page.screenshot({ path: join(evidenceDir(testInfo), 'owner-created-reissued-390.png'), fullPage: true });
 });
 
-test('Activity shortcut focuses the workspace tab and clears its badge', async ({ page }, testInfo) => {
+test('the Overview Activity view tab focuses the workspace feed', async ({ page }, testInfo) => {
   const entries = buildEntries().slice(0, 3);
   await page.addInitScript(() => {
     localStorage.setItem('atp.orchestrator-feed.alerts-seen-at', '2026-01-01T00:00:00Z');
@@ -296,21 +296,22 @@ test('Activity shortcut focuses the workspace tab and clears its badge', async (
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await dismissDevErrorDialog(page);
 
-  const activityShortcut = page.getByTestId('studio-ab-activity');
-  await expect(activityShortcut).not.toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId('studio-ab-badge-activity')).toHaveText('3');
-  await activityShortcut.click();
+  // AGT-5019: the feed is the Activity view tab of the sidebar Overview area.
+  await page.getByTestId('studio-nav-overview').click();
+  const activityTab = page.getByTestId('studio-view-tab-feed');
+  await expect(activityTab).toHaveAttribute('aria-selected', 'false');
+  await activityTab.click();
 
   await expect(page).toHaveURL(/#\/feed$/);
-  await expect(page.getByTestId('studio-tab-feed')).toContainText('Activity across projects');
+  await expect(page.getByTestId('studio-view-title')).toContainText('Activity across projects');
   await expect(page.getByTestId('orchestrator-feed')).toHaveAttribute('data-mode', 'embedded');
   await expect(page.locator('app-project-overlays app-orchestrator-feed')).toHaveCount(0);
-  await expect(activityShortcut).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId('studio-ab-badge-activity')).toHaveCount(0);
+  await expect(activityTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('studio-nav-overview')).toHaveAttribute('aria-current', 'page');
 
-  await activityShortcut.click();
+  await activityTab.click();
   await expect(page).toHaveURL(/#\/feed$/);
-  await expect(page.getByTestId('studio-tab-feed')).toHaveCount(1);
+  await expect(page.getByTestId('orchestrator-feed')).toHaveCount(1);
   await expect(page.locator('app-project-overlays app-orchestrator-feed')).toHaveCount(0);
   await page.screenshot({ path: join(evidenceDir(testInfo), 'activity-shortcut-tab.png'), fullPage: false });
 });
@@ -378,15 +379,14 @@ test('Feed main view: route, Activity icon, fresh-alert badge, windowing, live s
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await dismissDevErrorDialog(page);
 
-  const activityIcon = page.getByTestId('studio-ab-activity');
-  await expect(activityIcon).toBeVisible();
-  await expect(page.getByTestId('studio-ab-badge-activity')).toHaveText('3');
+  await page.getByTestId('studio-nav-overview').click();
+  const activityTab = page.getByTestId('studio-view-tab-feed');
+  await expect(activityTab).toBeVisible();
 
-  await activityIcon.click();
+  await activityTab.click();
   await expect(page).toHaveURL(/#\/feed$/);
   await expect(page.getByTestId('orchestrator-feed')).toHaveAttribute('data-mode', 'embedded');
-  await expect(activityIcon).toHaveClass(/studio-ab__btn--active/);
-  await expect(page.getByTestId('studio-ab-badge-activity')).toHaveCount(0);
+  await expect(activityTab).toHaveAttribute('aria-selected', 'true');
 
   const renderedEntries = page.getByTestId('orchestrator-feed-entry');
   await expect(renderedEntries).toHaveCount(100);
@@ -512,9 +512,9 @@ test('Feed main view: route, Activity icon, fresh-alert badge, windowing, live s
     });
   }
 
-  await page.getByTestId('studio-ab-explorer').click();
-  await expect(page.getByTestId('studio-sidebar')).toHaveCount(0);
+  // Below 820 px the sidebar is a closed drawer, so the feed takes the width.
   await page.setViewportSize({ width: 760, height: 1000 });
+  await expect(page.getByTestId('studio-sidebar')).toBeHidden();
   await expect(page.getByTestId('global-orchestrator-scope')).toBeVisible();
   await expect(page.getByTestId('global-orchestrator-model')).toBeVisible();
   await expect(page.getByTestId('global-orchestrator-booted')).toBeVisible();

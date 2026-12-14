@@ -149,7 +149,7 @@ test.describe.serial('Dossier slice position (AGT-3702)', () => {
     }
 
     await link.click();
-    await expect(page.getByTestId('studio-tab-list')).toContainText('Sliced flow');
+    await expect(page.getByTestId('studio-view-title')).toContainText('Sliced flow');
   });
 
   test('the detail line stays readable at 390 px', async ({ page }) => {

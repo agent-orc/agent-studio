@@ -47,11 +47,32 @@ public sealed partial class RemoteReviewWorkspace
     // preparation, prerequisite builds, report retries and clean controls.
     private sealed class CommandEnvironment(
         IReadOnlyDictionary<string, string> declared,
-        IReadOnlyDictionary<string, string?> variables)
+        IReadOnlyDictionary<string, string?> variables,
+        Func<IReadOnlyDictionary<string, string>, CommandEnvironment> rebuild)
         : Dictionary<string, string?>(variables, StringComparer.OrdinalIgnoreCase)
     {
         public IReadOnlyDictionary<string, string> Declared { get; } = declared;
+
+        /// <summary>
+        /// AGT-4990: this environment with a stage's declared variables layered
+        /// over the tree-level declaration. It is built again through the same
+        /// steps, so every runner-owned variable (paths, ports, the build-server
+        /// fence) still wins over both declarations.
+        /// </summary>
+        public CommandEnvironment WithStage(IReadOnlyDictionary<string, string>? stage)
+            => stage is { Count: > 0 } ? rebuild(ProjectExecutionStagePolicy.MergeEnvironment(Declared, stage)) : this;
+
+        /// <summary>The same environment with <paramref name="name"/> set on top, kept when a stage rebuilds it.</summary>
+        public CommandEnvironment With(string name, string value)
+            => new(Declared, this, merged =>
+            {
+                var rebuilt = rebuild(merged);
+                return rebuilt.With(name, value);
+            }) { [name] = value };
     }
+
+    // AGT-4990: one budget per attempt, shared by its tool steps.
+    internal ReviewCommandMemoryBudget CommandMemory { get; set; }
 
     public RemoteReviewWorkspace(
         RunnerOptions options,
@@ -79,6 +100,7 @@ public sealed partial class RemoteReviewWorkspace
             AttemptRoot);
         TempPath = ReviewAttemptTemp.Candidate(TempRoot);
         HomePath = Path.Combine(AttemptRoot, "home");
+        CommandMemory = ReviewCommandMemoryBudget.ForWorker(options);
         BaselineCacheRoot = Path.Combine(root, ".baseline-cache");
         DependencyCacheRoot = Path.Combine(root, ".dependency-cache");
         NuGetPackagesPath = Path.Combine(DependencyCacheRoot, NuGetPackagesDirectoryName);
@@ -172,7 +194,7 @@ public sealed partial class RemoteReviewWorkspace
         // compiler server that keeps the working directory of whichever attempt
         // started it. No later configuration may weaken the fence.
         ReviewBuildServerIsolation.ApplyTo(environment, temp);
-        return new CommandEnvironment(declared, environment);
+        return new CommandEnvironment(declared, environment, ProcessEnvironment);
     }
 
     private async Task<IReadOnlyDictionary<string, string>> DeclarationAtAsync(
@@ -1987,11 +2009,25 @@ public sealed partial class RemoteReviewWorkspace
         bool concurrent = false)
     {
         var directory = ResolveWorkingDirectory(workingDirectory, command.WorkingSubdir);
+        // AGT-4990: the stage's declared environment over the tree-level one.
+        if (command.StageEnvironment is { Count: > 0 } stageEnvironment)
+            environment = (environment ?? CandidateProcessEnvironment()).WithStage(stageEnvironment);
+        // AGT-4990: admitted with the stage's declared memory, outside the
+        // step's turn, and released as soon as the process has ended.
+        async Task<CommandExecution> Admitted(Func<Task<CommandExecution>> run)
+        {
+            using var reservation = await CommandMemory.AcquireAsync(command.StageMemory, ct);
+            if (command.StageMemory is not null || command.StageEnvironment is { Count: > 0 })
+                _log($"review-command-stage step={command.StepId} {reservation.Describe()} " +
+                     $"measurementGroup={command.StageMemory?.MeasurementGroup ?? "none"} " +
+                     $"environment={string.Join(',', (command.StageEnvironment ?? TestEnvelope.EmptyEnvironment).Keys.Order(StringComparer.Ordinal))}");
+            return await run();
+        }
         Task<CommandExecution> Outside(Func<Task<CommandExecution>> run)
             => concurrent && _toolStep.Value is { } step
                 ? step.Turn.OutsideAsync(async () =>
                 {
-                    var execution = await run();
+                    var execution = await Admitted(run);
                     // A failed step handles its failure (baseline comparison,
                     // repeats, the attempt-wide repeat budget) only after every
                     // earlier step has finished, so those decisions keep the
@@ -2000,7 +2036,7 @@ public sealed partial class RemoteReviewWorkspace
                         await step.EarlierUnitsFinished.WaitAsync(ct);
                     return execution;
                 })
-                : run();
+                : Admitted(run);
         if (command.RequiredTests is null)
             return await Outside(() => RunCommandAsync(command.StepId, command.FileName, command.Arguments,
                 command.TimeoutSeconds, directory, ct, environment));
@@ -3186,10 +3222,7 @@ public sealed partial class RemoteReviewWorkspace
             var command = selectedCommand;
             // AGT-3650: the repeat must show that the failed tests ran. Vitest
             // and dotnet test name passing tests only when asked to.
-            var repeatEnvironment = new CommandEnvironment(environment.Declared, environment)
-            {
-                [ReviewRepeatObservationPolicy.VitestReporterVariable] = "verbose",
-            };
+            var repeatEnvironment = environment.With(ReviewRepeatObservationPolicy.VitestReporterVariable, "verbose");
             var execution = await RunCommandAsync(
                 ReviewTargetedRerunPolicy.WithPassedTestNames(command), path, ct, repeatEnvironment);
             string? repeatFilter = null;
@@ -3937,7 +3970,7 @@ public sealed partial class RemoteReviewWorkspace
         environment["GRADLE_USER_HOME"] = Path.Combine(cache, "gradle");
         environment["DOTNET_CLI_HOME"] = Path.Combine(cache, "dotnet");
         ReviewBuildServerIsolation.ApplyTo(environment, temp);
-        return environment;
+        return new CommandEnvironment(declared, environment, merged => BaselineProcessEnvironment(commandHash, merged));
     }
 
     /// <summary>
@@ -4947,6 +4980,9 @@ public sealed partial class RemoteReviewWorkspace
         foreach (var argument in command.Arguments)
             text.Append('\0').Append(argument);
         text.Append('\0').Append(command.WorkingSubdir);
+        // AGT-4990: a stage environment changes what runs; without one the hash is unchanged.
+        if (command.StageEnvironment is { Count: > 0 } stage)
+            text.Append("\0stage-environment=").Append(TestEnvelope.DeclaredDigest(stage));
         // The comparison mode decides what the cached baseline entry means
         // (failure names versus exit status only), so it belongs in the key.
         text.Append('\0').Append(command.BaselineMode);

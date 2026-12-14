@@ -1,0 +1,17 @@
+# One-time cluster-scoped setup of the dev environment, applied by the operator:
+#   kubectl apply -k deploy/k8s/cluster/dev
+# See docs/operations/setup/k3s-install.md. Flux never applies this folder.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespaces.yaml
+  - ../applier
+  - applier.yaml
+patches:
+  - target:
+      kind: Role
+      name: studio-applier
+    patch: |-
+      - op: add
+        path: /metadata/namespace
+        value: studio-dev

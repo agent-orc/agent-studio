@@ -4,18 +4,19 @@ import { test, expect, Page } from '@playwright/test';
  * F27 regression: every Explorer-tree folder header is collapsible via
  * chevron OR label click, persists across reloads, and project-row
  * label-click toggles the lane children (open-board moves to double-
- * click; the Hub stays reachable via the existing hub-link icon).
+ * click; the Hub stays reachable via the existing hub-link icon). Since
+ * AGT-5019 the tree is the Projects page (`#/projects`).
  *
  * Runs against the live backend's project list. Each test resets the
  * localStorage keys it owns so the spec starts from the documented
  * default (everything expanded). When the configured board has zero
  * projects the project-row contract assertions short-circuit; the
- * workspace + open-tabs mechanics still run.
+ * workspace mechanics still run.
  */
 
 async function gotoStudio(page: Page): Promise<void> {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
+  await page.goto('/#/projects');
   await page.waitForLoadState('domcontentloaded');
   await page.evaluate(() => {
     try { localStorage.removeItem('atp.studio.explorerSections'); } catch { /* ignore */ }
@@ -23,7 +24,7 @@ async function gotoStudio(page: Page): Promise<void> {
   });
   await page.reload();
   await page.waitForLoadState('domcontentloaded');
-  await expect(page.getByTestId('studio-sidebar')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('studio-projects')).toBeVisible({ timeout: 10_000 });
 }
 
 test.describe('F27: Explorer-tree folder headers are all collapsible', () => {
@@ -125,41 +126,14 @@ test.describe('F27: Explorer-tree folder headers are all collapsible', () => {
     const hubLink = projectRow.locator('.studio-tree-row__hub-link').first();
     await expect(hubLink).toBeVisible();
     await hubLink.click();
-    const projectName = (await projectRow.getAttribute('data-project-name')) ?? '';
-    await expect(page.getByRole('tab', { name: `${projectName} · Hub` })).toHaveAttribute('aria-selected', 'true', { timeout: 5_000 });
+    // The project hub opens as the one visible view (its overview is the Deck).
+    await expect(page.getByTestId('studio-view-title')).toContainText('Deck', { timeout: 5_000 });
+    await expect(page.getByTestId('studio-projects')).toHaveCount(0);
     // Note: the row itself may auto-expand because activating a project
     // makes it the "current project" in the explorer tree (the studio
     // shell has an effect that mirrors active project → expanded). That
     // side-effect is unrelated to the click handler; the click itself
     // stopPropagation()s so the chevron-toggle path is not taken. The
-    // active-tab assertion above is the load-bearing check.
-  });
-
-  test('Open-tabs header collapses the open-tabs list', async ({ page }) => {
-    await gotoStudio(page);
-    // Force at least one tab to exist by opening a project hub if any
-    // project is available; otherwise short-circuit.
-    const projectRow = page.locator('[data-testid^="studio-explorer-project-row-"]').first();
-    if ((await projectRow.count()) === 0) {
-      test.skip(true, 'No projects loaded — open-tabs contract skipped.');
-      return;
-    }
-    const hubLink = projectRow.locator('.studio-tree-row__hub-link').first();
-    await hubLink.click();
-
-    const tabsHeader = page.getByTestId('studio-explorer-open-tabs-head');
-    await expect(tabsHeader).toBeVisible({ timeout: 5_000 });
-    await expect(tabsHeader).toHaveAttribute('aria-expanded', 'true');
-
-    // Click → collapses
-    await tabsHeader.click();
-    await expect(tabsHeader).toHaveAttribute('aria-expanded', 'false');
-
-    const stored = await page.evaluate(() => localStorage.getItem('atp.studio.explorerSections'));
-    expect(stored).toContain('"open-tabs":true');
-
-    // Click again → expands
-    await tabsHeader.click();
-    await expect(tabsHeader).toHaveAttribute('aria-expanded', 'true');
+    // open-view assertion above is the load-bearing check.
   });
 });

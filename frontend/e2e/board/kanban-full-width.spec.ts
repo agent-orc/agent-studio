@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 /**
  * Locks in that the kanban dashboard fills 100% of the available
  * horizontal space at the three reference viewport widths the user
@@ -76,6 +77,7 @@ async function installBoardMocks(page: Page): Promise<void> {
     }
     await route.fallback();
   });
+  await stubMockedStudioSession(page);
   await page.route('**/api/watch-paths', async (route) => {
     await route.fulfill({ status: 200, contentType: 'application/json',
       body: JSON.stringify([{ name: FIXTURE_PROJECT, path: FIXTURE_WATCH, rootPath: FIXTURE_WATCH }]) });
@@ -133,7 +135,7 @@ interface BoardMetrics {
 
 async function readBoardMetrics(page: Page): Promise<BoardMetrics> {
   return await page.evaluate(() => {
-    const dashboard = document.querySelector('[data-testid="kanban-dashboard"]') as HTMLElement | null;
+    const dashboard = document.querySelector('[data-testid="studio-board"]') as HTMLElement | null;
     if (!dashboard) return { dashboardWidth: 0, parentWidth: 0, scrollWidth: 0, columnWidths: [] };
     const dashboardRect = dashboard.getBoundingClientRect();
     const parent = dashboard.parentElement;
@@ -151,7 +153,7 @@ async function readBoardMetrics(page: Page): Promise<BoardMetrics> {
 
 async function gotoBoard(page: Page): Promise<void> {
   await page.goto('/');
-  await expect(page.getByTestId('kanban-dashboard')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('studio-board')).toBeVisible({ timeout: 10_000 });
   // Give the first poll cycle a moment to settle so column widths reflect
   // post-paint flex distribution rather than the initial render frame.
   await page.waitForTimeout(300);

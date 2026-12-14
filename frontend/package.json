@@ -17,8 +17,6 @@
     "build:mockup:planning": "ng build planning-visibility-mockup",
     "mockup:usage": "ng serve usage-chips-mockup --port 4034 --host 127.0.0.1",
     "build:mockup:usage": "ng build usage-chips-mockup",
-    "mockup:usage-header": "ng serve usage-header-mockup --port 4035 --host 127.0.0.1",
-    "build:mockup:usage-header": "ng build usage-header-mockup",
     "postinstall": "node scripts/patch-coding-agent-chat-model-selector.mjs && node scripts/patch-coding-agent-chat-technical-blocks.mjs",
     "test": "ng test",
     "test:ci": "node scripts/run-unit-tests.mjs",
@@ -56,7 +54,8 @@
     "ui:test": "ng test studio-ui --watch=false --progress=false",
     "ui:catalogue:build": "ng build studio-ui-catalogue",
     "ui:catalogue:check": "npm run ui:catalogue:build && playwright test --config=projects/studio-ui-catalogue/playwright.config.ts",
-    "lint:tokens": "node scripts/lint/run.mjs tokens"
+    "lint:tokens": "node scripts/lint/run.mjs tokens",
+    "lint:design": "node scripts/lint/run.mjs design"
   },
   "private": true,
   "packageManager": "npm@11.21.1",

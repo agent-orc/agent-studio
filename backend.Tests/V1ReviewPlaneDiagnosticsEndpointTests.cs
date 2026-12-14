@@ -803,6 +803,89 @@ public sealed class V1ReviewPlaneDiagnosticsEndpointTests
     }
 
     [Fact]
+    public async Task Capability_advertisement_by_post_and_by_put_reaches_the_same_handler()
+    {
+        var factory = Ready();
+        using var http = factory.CreateClient();
+        var now = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        await RegisterReviewExecutorAsync(http);
+        var advertisement = new Contract.CapabilityAdvertisementRequest(
+            RunnerId,
+            Instance,
+            Contract.CapabilityProtocol.CurrentSchemaVersion,
+            now,
+            180,
+            1,
+            [new Contract.AdvertisedCapabilityDto(Contract.CapabilityProtocol.DotNet, "toolchain")]);
+
+        var posted = await http.PostAsJsonAsync($"/api/v1/runners/{RunnerId}/capabilities", advertisement);
+        var put = await http.PutAsJsonAsync($"/api/v1/runners/{RunnerId}/capabilities",
+            advertisement with { Generation = 2 });
+
+        foreach (var response in new[] { posted, put })
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var snapshot = await response.Content.ReadFromJsonAsync<Contract.RunnerCapabilitySnapshotDto>();
+            Assert.Equal(RunnerId, snapshot!.RunnerId);
+            // Only the capabilities handler stamps the claim load threshold onto the registry answer.
+            Assert.NotNull(snapshot.ClaimLoadThreshold);
+        }
+        var mismatch = await http.PutAsJsonAsync($"/api/v1/runners/{RunnerId}/capabilities",
+            advertisement with { RunnerId = "a-different-runner" });
+        Assert.Equal(HttpStatusCode.BadRequest, mismatch.StatusCode);
+        Assert.Equal("runner-id-mismatch", (await mismatch.Content.ReadFromJsonAsync<Contract.ApiError>())!.Code);
+    }
+
+    [Fact]
+    public async Task Runner_support_and_lease_routes_reject_a_foreign_runner_principal()
+    {
+        var factory = Ready(runnerPrincipalId: "another-runner");
+        using var http = factory.CreateClient();
+        var now = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        var advertisement = new Contract.CapabilityAdvertisementRequest(
+            RunnerId,
+            Instance,
+            Contract.CapabilityProtocol.CurrentSchemaVersion,
+            now,
+            180,
+            1,
+            [new Contract.AdvertisedCapabilityDto(Contract.CapabilityProtocol.DotNet, "toolchain")]);
+
+        var responses = new Dictionary<string, HttpResponseMessage>
+        {
+            ["register"] = await http.PutAsJsonAsync($"/api/v1/runners/{RunnerId}", Registration(Instance)),
+            ["checkout-read-probe"] = await http.PutAsJsonAsync(
+                $"/api/v1/runners/{RunnerId}/checkout-read-probe", new Contract.CheckoutReadProbeRequest(Instance)),
+            ["quota claim"] = await http.PostAsJsonAsync(
+                $"/api/v1/runners/{RunnerId}/quota/claim",
+                new Contract.HostQuotaClaimRequest(Instance, "claude", "subscription")),
+            ["quota report"] = await http.PutAsJsonAsync(
+                $"/api/v1/runners/{RunnerId}/quota/report",
+                new Contract.HostQuotaReportRequest(
+                    Instance, "claude", "subscription", "probe-1", now, null, null, [], null)),
+            ["capabilities POST"] = await http.PostAsJsonAsync(
+                $"/api/v1/runners/{RunnerId}/capabilities", advertisement),
+            ["capabilities PUT"] = await http.PutAsJsonAsync(
+                $"/api/v1/runners/{RunnerId}/capabilities", advertisement),
+            ["lease renew"] = await http.PostAsJsonAsync(
+                "/api/v1/reviews/attempts/rat_foreign/lease/renew",
+                new Contract.ReviewLeaseRenewRequest(RunnerId, Instance, "rls_foreign", 1, "renew-foreign")),
+            ["reclaim"] = await http.PostAsJsonAsync(
+                "/api/v1/reviews/attempts/rat_foreign/reclaim",
+                new Contract.ReviewReClaimRequest(RunnerId, Instance, "rls_foreign", 1, "reclaim-foreign")),
+            ["cleanup"] = await http.PostAsJsonAsync(
+                "/api/v1/reviews/attempts/rat_foreign/cleanup",
+                new Contract.ReviewCleanupRequest(RunnerId, Instance, "rls_foreign", 1, "cleanup-foreign", true)),
+        };
+
+        Assert.All(responses, pair => Assert.True(
+            pair.Value.StatusCode == HttpStatusCode.Unauthorized,
+            $"{pair.Key} answered {(int)pair.Value.StatusCode} instead of 401."));
+        Assert.DoesNotContain(factory.Services.GetRequiredService<V1ReviewExecutorRegistry>().ListCapabilitySnapshots(),
+            snapshot => snapshot.RunnerId == RunnerId);
+    }
+
+    [Fact]
     public async Task Second_restart_reports_a_missing_worker_from_the_original_lease_generation()
     {
         const string taskKey = "AGT-RESTART-PERSISTED";

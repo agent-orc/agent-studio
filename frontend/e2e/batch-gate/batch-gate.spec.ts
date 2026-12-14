@@ -3,6 +3,8 @@ import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import { createHash } from 'node:crypto';
 import { auditModal } from '../helpers/audit-modal';
+import { openSidebarItem } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -50,7 +52,7 @@ test('batch history names an infrastructure shard hang', async ({ page }) => {
     runs: [{ ...state.batches[0].runs[0], classification: 'infrastructure-red', hang }] }] };
   await routeBoard(page, hungState);
   await page.goto('/?includeFixtures=true');
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await openSidebarItem(page, 'taskboard');
   await page.getByTestId('batch-lane-indicator').first().click();
   const panel = page.getByTestId('batch-panel');
   const hangDetail = panel.getByTestId('batch-shard-hang');
@@ -80,6 +82,7 @@ async function routeBoard(page: import('@playwright/test').Page, batchState: unk
   await page.route('**/api/**', route => (realBatch && /\/batch-gate\/state|\/api\/operator\/attention/.test(route.request().url()))
     || (batchState === null && route.request().url().includes('/batch-gate/state?history=10'))
     ? route.continue() : json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => json(route, { profile: 'local', bootstrapRequired: false, authenticated: true, user: null }));
   await page.route('**/api/v1/management/credential-inventory', route => json(route, { items: [] }));
   await page.route('**/api/v1/studio/board**', route => json(route, board));
@@ -237,7 +240,7 @@ test('stale running batch from the real backend shows timing and attention', asy
       await page.evaluate(value => { localStorage.setItem('atp.studio.theme', value); }, theme);
       await page.reload();
       await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);
-      await page.getByRole('tab', { name: 'All projects · Board' }).click();
+      await openSidebarItem(page, 'taskboard');
       if (width === 390)
         await page.getByTestId('mobile-lane-picker').getByRole('combobox', { name: 'Board lane' })
           .selectOption('4-auto-review');
@@ -264,13 +267,8 @@ for (const width of [1280, 390]) {
   test(`batch panel contains keyboard focus and restores it on Escape at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await routeBoard(page, state);
-    await page.goto('/?includeFixtures=true');
-    const boardTab = page.getByRole('tab', { name: 'All projects · Board' });
-    // AGT-3836: at 390 px only the active tab shows; the others open from the tab overflow menu.
-    if (width === 390 && !await boardTab.isVisible()) {
-      await page.getByTestId('studio-tab-overflow').click();
-      await page.getByTestId('studio-tab-overflow-menu-item-board:__all__').click();
-    } else await boardTab.click();
+    await page.goto('/?includeFixtures=true#/board');
+    await expect(page.getByTestId('studio-board')).toBeVisible();
     if (width === 390) await page.getByRole('combobox', { name: 'Board lane' })
       .selectOption({ label: 'Post Processing' });
     const opener = page.getByTestId('batch-lane-indicator').first();
@@ -311,7 +309,7 @@ test('F14: the lane pill and the panel lead with the red batch at 1280 light, 39
     projectName: 'Demo App', watchPath: '/tmp/demo-app', folderPath: '/tmp/demo-app/tasks/DEMO-1' };
   await routeBoard(page, red, undefined, { ...grouped, autoReview: [other, task] });
   await page.goto('/?includeFixtures=true');
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await openSidebarItem(page, 'taskboard');
   const evidence = process.env.JOB_RESULTS_DIR;
   for (const [width, theme] of [[1280, 'light'], [390, 'light'], [1280, 'dark']] as const) {
     await page.setViewportSize({ width, height: 850 });
@@ -356,7 +354,7 @@ test('recovered batch shows members, interrupted run and detached deadline in bo
     detachedFlights: [{ batchId: batch.batchId, project, startedAtUtc: '2026-11-10T09:00:00Z',
       detachedAtUtc: '2026-11-10T12:49:00Z', deadlineMinutes: 90, reason: 'lease deadline' }] });
   await page.goto('/?includeFixtures=true');
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await openSidebarItem(page, 'taskboard');
   const chip = page.getByTestId('batch-lane-indicator').first();
   await expect(chip).toContainText('0 running');
   await chip.click();
@@ -382,8 +380,8 @@ test('board badge, batch panel and project settings save use batch contract', as
     sinceUtc: '2026-10-11T13:00:00Z', ageAlert: true, ageMinutes: 4.5,
   } }, () => { saved = true; });
   await page.goto('/?includeFixtures=true');
-  await expect(page.getByRole('tab', { name: 'All projects · Board' })).toBeVisible({ timeout: 30_000 });
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await expect(page.getByTestId('studio-titlebar')).toBeVisible({ timeout: 30_000 });
+  await openSidebarItem(page, 'taskboard');
   // This route-only fixture has no SignalR server; keep its offline banner out of the target surface.
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
   const card = page.getByTestId('task-card').filter({ hasText: 'Batch fixture task' });
@@ -569,7 +567,7 @@ test('failed-test ranking stays readable at wide and mobile widths in both theme
     }],
   }));
   await page.goto('/?includeFixtures=true');
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await openSidebarItem(page, 'taskboard');
   await page.getByTestId('batch-lane-indicator').first().click();
   await expect(page.getByTestId('batch-failed-tests')).toContainText('Product.Tests.Unstable');
   const evidence = process.env.JOB_RESULTS_DIR;
@@ -612,7 +610,7 @@ test('ejected batch member badge names why it went to the per-task gate', async 
     members: { 'AGT-2': { status: 'fallback', batchId: 'batch-8', phase: 'running', position: 1, size: 1, reason: 'unattributable', reasonDetail: detail } },
   });
   await page.goto('/?includeFixtures=true');
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await openSidebarItem(page, 'taskboard');
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
   const card = page.getByTestId('task-card').filter({ hasText: 'Batch fixture task' });
   const badge = card.getByTestId('batch-member-badge');
@@ -644,7 +642,7 @@ test('batch panel shows pending eject and its released outcome', async ({ page }
     return json(route, { accepted: true }, 202);
   });
   await page.goto('/?includeFixtures=true');
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await openSidebarItem(page, 'taskboard');
   await page.getByTestId('batch-lane-indicator').first().click();
   await page.getByRole('button', { name: `Eject ${key}` }).click();
   await page.getByTestId('batch-eject-reason').fill('Inspect this card alone');
@@ -663,7 +661,7 @@ test('batch panel shows pending eject and its released outcome', async ({ page }
   phase = 'released';
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.reload();
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await openSidebarItem(page, 'taskboard');
   await page.getByTestId('batch-lane-indicator').first().click();
   await expect(page.getByTestId(`batch-eject-${key}`)).toContainText('Released from batch');
   await expect(page.getByTestId(`batch-eject-${key}`)).toContainText('Operator: Inspect this card alone');
@@ -705,7 +703,7 @@ test('paused batch shows its ordered per-task handoff on the board', async ({ pa
     autoReview: [{ ...task, liveStatus: { attempt: 1, activeStep: null, nextSteps: [], queue: { kind: 'review' } } }],
   });
   await page.goto('/?includeFixtures=true');
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await openSidebarItem(page, 'taskboard');
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
   const card = page.getByTestId('task-card').filter({ hasText: 'Batch fixture task' });
   await expect(card.getByTestId('task-live-current')).toContainText(
@@ -808,7 +806,7 @@ test('paused batch handoff is read from the real backend store', async ({ page, 
       projectName, liveStatus: { attempt: 1, activeStep: null, nextSteps: [], queue: { kind: 'review' } },
     }] }, false, projectName);
     await page.goto('/?includeFixtures=true');
-    await page.getByRole('tab', { name: 'All projects · Board' }).click();
+    await openSidebarItem(page, 'taskboard');
     const card = page.getByTestId('task-card').filter({ hasText: 'Batch fixture task' });
     await expect(card.getByTestId('task-live-current')).toContainText(
       `Per-task gate queued (2 of 4) after ${event}`);
@@ -848,7 +846,7 @@ test('review concern fix wait is visible on the card and batch gate', async ({ p
       reasonDetail: 'Review review-7 found a behavior gap in code-quality. Fix round 1 of 1 must finish before batch admission.' } },
   }, () => undefined, { ...grouped, ready: [{ ...task, state: '2-ready' }], autoReview: [] });
   await page.goto('/?includeFixtures=true');
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await openSidebarItem(page, 'taskboard');
   const card = page.getByTestId('task-card').filter({ hasText: 'Batch fixture task' });
   await expect(card.getByTestId('batch-member-badge')).toContainText('Review fix before batch');
   if (evidence) {
@@ -876,7 +874,7 @@ test('refused per-card suite and a suite held for the batch lane are visible on 
     members: { 'AGT-2': { status: 'pending', reason: 'per-task-suite-refused', reasonDetail: reason } },
   }, () => undefined, grouped);
   await page.goto('/?includeFixtures=true');
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await openSidebarItem(page, 'taskboard');
   const card = page.getByTestId('task-card').filter({ hasText: 'Batch fixture task' });
   await expect(card.getByTestId('batch-member-badge')).toContainText('Batch pending · per-card suite not started');
   await expect(card.getByTestId('batch-member-badge')).toHaveAttribute('title', reason);

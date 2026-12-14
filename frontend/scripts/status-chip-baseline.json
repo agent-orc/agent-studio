@@ -18,12 +18,6 @@
         "77aacb5e1f80c9ed"
       ]
     },
-    "src/app/features/board/components/filters-dropdown/filters-dropdown.component.html": {
-      "reason": "Task type filter pills are interactive filters, not states.",
-      "signatures": [
-        "e157d961e00a4af3"
-      ]
-    },
     "src/app/features/board/components/task-card/task-card.component.html": {
       "reason": "Task mode is a tag; the four pipeline step dots are a dense progress mark with per-dot tooltips (inventory row kept, AGT-3403).",
       "signatures": [

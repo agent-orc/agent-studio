@@ -145,6 +145,21 @@ public sealed class NetworkedCutoverContractTests
         Assert.Equal(expected, NetworkedLoginAddressHealth.IsInvalid(System.Net.IPAddress.Parse(raw), configuration));
     }
 
+    [Theory]
+    [InlineData("10.42.3.9", true)]
+    [InlineData("198.51.100.7", true)]
+    [InlineData("203.0.113.15", false)]
+    [InlineData("2001:db8:5::1", true)]
+    [InlineData("2001:db8:6::1", false)]
+    public void Login_address_diagnostic_treats_addresses_in_a_trusted_range_as_proxies(string raw, bool expected)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Security:TrustedProxyAddresses"] = "10.42.0.0/16, 198.51.100.0/24, 2001:db8:5::/48"
+        }).Build();
+        Assert.Equal(expected, NetworkedLoginAddressHealth.IsInvalid(System.Net.IPAddress.Parse(raw), configuration));
+    }
+
     private static string FindRepositoryRoot()
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)

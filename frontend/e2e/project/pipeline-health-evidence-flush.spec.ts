@@ -2,6 +2,8 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import { setTheme } from '../helpers/theme';
+import { openProjectDirectory } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-3000 evidence: a workspace evidence flush that keeps failing (the
@@ -30,6 +32,7 @@ async function installMocks(page: Page): Promise<void> {
   // Broad fallbacks first; Playwright runs later-registered routes first.
   await page.route('**/api/**', (route: Route) =>
     route.fulfill(json(route.request().method() === 'GET' ? [] : {})));
+  await stubMockedStudioSession(page);
   await page.route('**/hubs/**', (route: Route) => route.abort());
   await page.route('**/api/crash-recovery/pending', r => r.fulfill(json({ pending: [] })));
   await page.route('**/api/v1/studio/auth/status', r => r.fulfill(json({
@@ -184,6 +187,7 @@ test('pipeline health shows a stalled workspace evidence flush with repository a
   });
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
   await expect(page.getByTestId('studio-sidebar')).toBeVisible({ timeout: 15_000 });
+  await openProjectDirectory(page);
 
   const hubRow = page.getByTestId(`studio-explorer-project-deploy-${PROJECT}`);
   if (!(await hubRow.count()) || !(await hubRow.isVisible())) {

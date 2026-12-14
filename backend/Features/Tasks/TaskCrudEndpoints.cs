@@ -1418,6 +1418,24 @@ public static partial class TaskCrudEndpoints
             return OperatorParkResult(context, mutations.SetOperatorPark(jobId, watchPath, null, OperatorActor(context), _ => null));
         }).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
 
+        // AGT-5029: the operator mark "run alone in this project". Setting needs a
+        // one-line reason; clearing needs none. Both append one timeline row.
+        group.MapPut("/{jobId}/exclusive", (HttpContext context, string jobId, SetExclusiveMarkRequest? req,
+            TaskMutationService mutations) =>
+        {
+            if (req?.Exclusive is not bool exclusive)
+                return Results.BadRequest(new { error = "exclusive-required",
+                    message = "Send exclusive: true with a reason to mark the card, or exclusive: false to clear the mark." });
+            var reason = req.Reason?.Trim();
+            if (exclusive && (string.IsNullOrEmpty(reason) || reason.Length > ExclusiveMark.ReasonMaxLength
+                || reason.Contains('\n') || reason.Contains('\r')))
+                return Results.BadRequest(new { error = "exclusive-reason-required",
+                    message = $"Give one line of 1 to {ExclusiveMark.ReasonMaxLength} characters saying why the card runs alone." });
+            var watchPath = AddressedTaskProject(context)?.WatchPath;
+            var outcome = mutations.SetExclusiveMark(jobId, watchPath, exclusive ? reason : null, OperatorActor(context));
+            return ExclusiveMarkResult(context, outcome);
+        }).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
+
         group.MapPut("/{jobId}/task-type", (HttpContext context, string jobId, string? project, string? watchPath, SetJobTaskTypeRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             if (req is null || string.IsNullOrWhiteSpace(req.TaskType))
@@ -1751,6 +1769,28 @@ public static partial class TaskCrudEndpoints
             OperatorParkStatus.Busy => Results.Conflict(new { error = "card-park-busy", message = outcome.Message }),
             OperatorParkStatus.RunLive => Results.Conflict(new { error = "run-live", message = outcome.Message }),
             OperatorParkStatus.Terminal => Results.Conflict(new { error = "card-terminal", message = outcome.Message }),
+            _ => TaskWriteError(outcome.Write),
+        };
+    }
+
+    private static IResult ExclusiveMarkResult(HttpContext context, ExclusiveMarkOutcome outcome)
+    {
+        var card = outcome.Card;
+        if (card is not null && outcome.Status is ExclusiveMarkStatus.Done or ExclusiveMarkStatus.Unchanged)
+            context.Response.Headers.ETag = AgentStudio.Operator.OperatorCoordinationStore.Revision(card.FolderPath);
+        return outcome.Status switch
+        {
+            ExclusiveMarkStatus.Done or ExclusiveMarkStatus.Unchanged => Results.Ok(new
+            {
+                key = card!.Key ?? card.Id,
+                state = card.State,
+                exclusive = outcome.Mark,
+                changed = outcome.Status == ExclusiveMarkStatus.Done,
+            }),
+            ExclusiveMarkStatus.NotFound => Results.NotFound(),
+            ExclusiveMarkStatus.Busy => Results.Conflict(new { error = "card-exclusive-busy", message = outcome.Message }),
+            ExclusiveMarkStatus.Terminal => Results.Conflict(new { error = "card-terminal", message = outcome.Message }),
+            ExclusiveMarkStatus.ReadOnly => Results.Conflict(new { error = "card-read-only", message = outcome.Message }),
             _ => TaskWriteError(outcome.Write),
         };
     }

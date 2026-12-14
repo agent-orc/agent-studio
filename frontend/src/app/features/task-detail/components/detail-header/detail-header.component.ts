@@ -43,6 +43,7 @@ import { batchIsolationHold } from '../../../../models/batch-isolation-hold';
 import { isHeldRequeue } from './isolation-requeue';
 import { contentRefusalOf } from './content-refusal';
 import { injectAcceptanceRefusalTooltip } from '../../state/acceptance-refusal.model';
+import { exclusiveMenuItems, exclusiveTriageButton } from '../../state/exclusive-mark-actions.service';
 /** Task detail title, lane pager and primary and overflow actions. */
 @Component({
   selector: 'app-detail-header',
@@ -293,7 +294,7 @@ export class DetailHeaderComponent {
       danger: b.variant === 'danger',
       ...triageDecisionRowState(this.info(), b),
       disabled: disabled || this.isHeldRequeue(b) || !!triageDecisionRowState(this.info(), b).disabled,
-    }));
+    })).concat(exclusiveMenuItems(this.info(), disabled, this.triageOverflow().length > 0)); // AGT-5029: run alone
     if (this.commitActionsAvailable()) {
       if (items.length > 0) items.push({ kind: 'separator' });
       items.push(
@@ -371,7 +372,7 @@ export class DetailHeaderComponent {
       this.addCommit.emit();
       return;
     }
-    const button = this.triageOverflow().find(b => b.id === ev.id);
+    const button = exclusiveTriageButton(ev.id) ?? this.triageOverflow().find(b => b.id === ev.id);
     if (!button || this.isHeldRequeue(button)) return;
     // Delete keeps its dedicated output (boardMutations.deleteFromDetail
     // owns the confirm dialog + pager-aware advance). The rest of the lane

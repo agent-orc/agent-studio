@@ -16,5 +16,5 @@ Imports via `from './features/screenshots'`. See [`index.ts`](./index.ts).
 ## Notable
 
 - All `relativePath` values begin with `results/` (relative to the job folder).
-- Workspace overlay open/close + URL hash sync lives in `features/shell/state/workspace-overlays.service.ts`.
+- Workspace overlay open/close + URL hash sync lives in `core/workspace/workspace-overlays.service.ts`.
 - Polling: `features/polling/services/screenshots-poll.service.ts` (10 s).

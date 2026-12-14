@@ -85,17 +85,16 @@
           }
         </span>
       }
-      @if (featureFlags.vsCodeLayout()) {
-        <button type="button"
-                class="pane-header__btn"
-                data-testid="pane-meta-toggle"
-                (click)="toggleVsCodeMeta()"
-                [class.pane-header__btn--active]="featureFlags.vsCodeMetaOpen()"
-                [cacTooltip]="featureFlags.vsCodeMetaOpen() ? 'Hide telemetry chips' : 'Show telemetry chips'"
-                aria-label="Toggle telemetry chips">
-          i
-        </button>
-      }
+      <button type="button"
+              class="pane-header__btn"
+              data-testid="pane-meta-toggle"
+              (click)="toggleTelemetry()"
+              [class.pane-header__btn--active]="featureFlags.protocolTelemetryOpen()"
+              [attr.aria-pressed]="featureFlags.protocolTelemetryOpen()"
+              [cacTooltip]="featureFlags.protocolTelemetryOpen() ? 'Hide telemetry chips' : 'Show telemetry chips'"
+              aria-label="Toggle telemetry chips">
+        i
+      </button>
     </ng-container>
   </app-pane-header>
   <div class="pane__body"

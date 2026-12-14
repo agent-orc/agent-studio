@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 /**
  * ADR-0025 plus the orchestrator post-processing lane regression spec.
  *
@@ -82,6 +83,7 @@ async function installBoardMocks(page: Page): Promise<void> {
     }
     await route.fallback();
   });
+  await stubMockedStudioSession(page);
 
   await page.route('**/api/watch-paths', async (route) => {
     await route.fulfill({ status: 200, contentType: 'application/json',
@@ -148,7 +150,7 @@ test.describe('ADR-0025 seven-lane kanban', () => {
     // 6-completed joins the rail set because the lane-overlap fix
     // (`bug-lane-overlap-and-sluggish-with-many-lanes`) restored the
     // 220 px min-width contract for expanded columns. Five expanded
-    // columns no longer fit alongside the task-nav at 1440 px without
+    // columns no longer fit alongside the sidebar at 1440 px without
     // horizontal scroll; the previous "fits at 1440" was a side effect
     // of lane-groups silently shrinking past their content's min-width
     // and visually leaking lanes into each other.
@@ -162,7 +164,7 @@ test.describe('ADR-0025 seven-lane kanban', () => {
 
   test('renders all seven lanes and stays within the 1440x900 viewport', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+    await expect(page.locator('[data-testid="studio-board"]').first())
       .toBeVisible({ timeout: 10_000 });
 
     // Every ADR-0025 lane must be visible somewhere on the board (either
@@ -208,7 +210,7 @@ test.describe('ADR-0025 seven-lane kanban', () => {
     // 2-ready in the Backlog group plus 3-progress, 4-auto-review in
     // Active and 5-human-review, 6-completed, 7-archive in
     // Done & Decide - nine columns at minimum. Five expanded columns at 220 px floor no
-    // longer fit at 1440 px next to the task-nav (the previous "fits"
+    // longer fit at 1440 px next to the sidebar (the previous "fits"
     // was a side effect of the lane-group min-width: 0 bug in
     // `bug-lane-overlap-and-sluggish-with-many-lanes`); horizontal
     // scroll is the correct behavior. The invariant we still need is

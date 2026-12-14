@@ -81,8 +81,38 @@ public sealed record StudioDecisionStep(string Kind, DateTime AtUtc, string Stat
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioChangePreview? ConsequencesShown { get; init; }
 
-    internal bool IsAdvisory => Kind is "brief-check-shadow" or "brief-check-shadow-unavailable";
+    /// <summary>One step of a team decision flow: right, team version, role and comparison (AGT-4982).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioTeamDecisionStep? TeamDecision { get; init; }
+
+    internal bool IsAdvisory => Kind is "brief-check-shadow" or "brief-check-shadow-unavailable"
+        || TeamDecision is { Shadow: true };
 }
+
+/// <summary>
+/// A step written by the team decision coordinator. <c>Flow</c> is the target revision the
+/// flow decides; <c>Plan</c> appears only on the start step and pins the team version (E33).
+/// </summary>
+public sealed record StudioTeamDecisionStep(string Flow, string Role, string DecisionKind, string Right,
+    string? TeamVersion, string Target, string TargetRevision, bool Shadow)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioTeamDecisionPlan? Plan { get; init; }
+    /// <summary><c>agree</c> or <c>split</c> on a comparison step.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Comparison { get; init; }
+    /// <summary>The role of a check that ended with a model or transport error.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? UnavailableRole { get; init; }
+    /// <summary>The member a check, proposal or dispute step was asked of.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? MemberId { get; init; }
+}
+
+/// <summary>The rights and relations a team decision uses until it ends, read once from the team file.</summary>
+public sealed record StudioTeamDecisionPlan(string MemberId, string Right, string? SecondOpinionGiver,
+    string? DisputeDecider, string? ReportsTo, IReadOnlyList<string> EscalationPath, IReadOnlyList<string> Outcomes,
+    string? WorkspaceTeamVersion = null, string? Note = null);
 
 public sealed record StudioTeamChange(string WorkspaceId, string? ProjectId, string Action,
     JsonElement? Before, JsonElement? After, decimal WeeklyCostChangeUsd, string? MemberId = null,

@@ -1,0 +1,219 @@
+# Compose service api. One serving process owns the workspace, so the API runs
+# one replica and is replaced with Recreate: the old pod releases the serving
+# lock before the new one starts (docs/operations/setup/networked-deploy.md,
+# "Serving generation").
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  annotations:
+    agent-studio/compose-services: api
+  labels:
+    app.kubernetes.io/name: api
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: api
+        agent-studio/data-volume: studio-data
+    spec:
+      serviceAccountName: agent-studio
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 1654
+        fsGroup: 1654
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  agent-studio/data-volume: studio-data
+      initContainers:
+        # Prepares the API folders as the API user, like setup.sh does for the
+        # Compose data directory, and waits for the Operations client token, as
+        # Compose starts the API after operations-bootstrap completed. The
+        # Operations folders and runtime-compatibility/ belong to UID 1654 and
+        # are created by the Operations Server pod.
+        - name: prepare-volume
+          image: ghcr.io/agent-orc/agent-studio-api@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              mkdir -p /volume/workspace /volume/projects /volume/home /volume/api-tmp \
+                /volume/host-certificates /volume/backups
+              if [ ! -d /volume/workspace/.git ]; then
+                git -C /volume/workspace init -q -b main
+                # .security/ holds access state and secrets; it stays out of every commit.
+                printf '%s\n' '/.security/' > /volume/workspace/.gitignore
+                git -C /volume/workspace add .gitignore
+                git -C /volume/workspace -c user.name='Studio Installer' -c user.email='installer@studio.invalid' \
+                  -c commit.gpgsign=false commit -qm 'Initialize Studio workspace'
+              fi
+              exclude="/volume/workspace/.git/info/exclude"
+              mkdir -p "$(dirname "$exclude")"
+              grep -qxF '/.security/' "$exclude" 2>/dev/null || printf '%s\n' '/.security/' >> "$exclude"
+              until test -s /volume/operations/client-secret/token; do
+                echo 'waiting for the Operations bootstrap'
+                sleep 2
+              done
+          securityContext: &hardened
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          env:
+            - name: HOME
+              value: /volume/home
+          volumeMounts:
+            - name: studio-data
+              mountPath: /volume
+      containers:
+        - name: api
+          image: ghcr.io/agent-orc/agent-studio-api@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          ports:
+            - name: http
+              containerPort: 5031
+          envFrom:
+            - configMapRef:
+                name: studio-api
+          env:
+            - name: Security__BootstrapCode
+              valueFrom:
+                secretKeyRef:
+                  name: studio-bootstrap
+                  key: code
+          securityContext: *hardened
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+            limits:
+              cpu: "4"
+              # .NET caps its heap at 75 % of this limit (docs/operations/api-memory.md).
+              memory: 20Gi
+          # The API answers /healthz/container only on loopback, so the probes
+          # run inside the container like the Compose health check.
+          startupProbe:
+            exec:
+              command: [sh, -c, 'curl --fail --silent --max-time 3 -H "Host: $STUDIO_DOMAIN" http://127.0.0.1:5031/healthz/container']
+            periodSeconds: 5
+            timeoutSeconds: 4
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: [sh, -c, 'curl --fail --silent --max-time 3 -H "Host: $STUDIO_DOMAIN" http://127.0.0.1:5031/healthz/container']
+            periodSeconds: 5
+            timeoutSeconds: 4
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command: [sh, -c, 'curl --fail --silent --max-time 3 -H "Host: $STUDIO_DOMAIN" http://127.0.0.1:5031/healthz/container']
+            periodSeconds: 20
+            timeoutSeconds: 4
+            failureThreshold: 6
+          volumeMounts:
+            - name: studio-secrets-kek
+              mountPath: /run/secrets/studio-secrets.kek
+              subPath: studio-secrets.kek
+              readOnly: true
+            - name: studio-data
+              subPath: workspace
+              mountPath: /data/workspace
+            - name: studio-data
+              subPath: projects
+              mountPath: /data/projects
+            - name: studio-data
+              subPath: home
+              mountPath: /data/home
+            # Agent CLIs and build gates write scratch files to /tmp; a
+            # volume-backed folder keeps them out of the memory limit.
+            - name: studio-data
+              subPath: api-tmp
+              mountPath: /tmp
+            - name: studio-data
+              subPath: operations/client-secret
+              mountPath: /run/operations/client
+              readOnly: true
+            - name: studio-host-ca
+              mountPath: /run/host-ca
+              readOnly: true
+            - name: studio-data
+              subPath: host-certificates
+              mountPath: /data/host-certificates
+            - name: studio-data
+              subPath: backups
+              mountPath: /data/backups
+            - name: studio-data
+              subPath: runtime-compatibility
+              mountPath: /run/runtime-compatibility
+              readOnly: true
+            - name: studio-backup-key
+              mountPath: /run/secrets/studio-backup
+              readOnly: true
+            - name: studio-backup-target
+              mountPath: /run/backup-target
+              readOnly: true
+            - name: studio-data
+              subPath: operations
+              mountPath: /run/backup-sources/operations
+              readOnly: true
+      volumes:
+        - name: studio-data
+          persistentVolumeClaim:
+            claimName: studio-data
+        # Secret references only; the operator creates the values
+        # (docs/operations/setup/k3s-install.md, "Secrets").
+        - name: studio-secrets-kek
+          secret:
+            secretName: studio-secrets-kek
+            defaultMode: 0440
+        - name: studio-host-ca
+          secret:
+            secretName: studio-host-ca
+            defaultMode: 0440
+        - name: studio-backup-key
+          secret:
+            secretName: studio-backup-key
+            defaultMode: 0440
+        - name: studio-backup-target
+          secret:
+            secretName: studio-backup-target
+            optional: true
+            defaultMode: 0440
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  labels:
+    app.kubernetes.io/name: api
+spec:
+  selector:
+    app.kubernetes.io/name: api
+  ports:
+    - name: http
+      port: 5031
+      targetPort: http

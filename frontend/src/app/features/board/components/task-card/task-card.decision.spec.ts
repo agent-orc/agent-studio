@@ -11,6 +11,7 @@ import { NotificationService } from '@studio/ui/services/notification.service';
 import { TaskService } from '../../../../services/task.service';
 import { TaskSelectionService } from '../../../task-detail/runtime';
 import type { ClientSummary, DecisionContent, TaskInfo } from '../../../../models/task.model';
+import { WORKSPACE_DIRECTORY_PROVIDER } from '../../../../services/workspace-directory.provider';
 
 /**
  * AGT-2795: a decision card reads as a decision on the board (kind badge plus
@@ -22,6 +23,7 @@ describe('TaskCardComponent decision cards (AGT-2795)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),

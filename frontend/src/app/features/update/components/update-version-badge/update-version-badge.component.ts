@@ -5,8 +5,8 @@ import { UpdateClientService } from '../../../../services/update.service';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 /**
  * Tiny header chip: deploy identity + commit, plus an orange dot when origin/main
- * has moved past stable. Click opens the Update Center drawer. Designed
- * to sit in the top header rail next to the project tabs.
+ * has moved past stable. Click opens the Update Center drawer. It is the deploy
+ * state of the Studio header (AGT-5019).
  */
 @Component({
   selector: 'app-update-version-badge',

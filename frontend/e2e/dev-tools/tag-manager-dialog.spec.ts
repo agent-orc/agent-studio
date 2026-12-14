@@ -1,14 +1,16 @@
 /**
  * Tag manager dialog (slice E follow-up to backlog-lane-task-types-and-tags).
  *
- * Drives the dev-tools menu → Tag manager flow end-to-end against dev's
- * backend via the `dev-backend` fixture. Asserts the acceptance bullets:
- *   - the DevTools menu has a `Tag manager` entry that opens the dialog
+ * Drives the System tools menu → Tag manager flow end-to-end against dev's
+ * backend via the `dev-backend` fixture. The System tools menu (the legacy
+ * header Dev tools menu) sits in the Workspace settings view bar of the
+ * Increment 3 shell (AGT-5019). Asserts the acceptance bullets:
+ *   - the System tools menu has a `Tag manager` entry that opens the dialog
  *   - the dialog lists every registered tag with its colour, label, id
- *   - the Add form creates a tag visible immediately in the kanban filter
- *     dropdown (no reload), and inline error surfaces 409 on duplicate id
+ *   - the Add form creates a tag visible immediately in the board filter
+ *     panel (no reload), and inline error surfaces 409 on duplicate id
  *   - the Delete flow soft-removes the tag from the registry; immediate
- *     re-list confirms it's gone (filter dropdown no longer shows it)
+ *     re-list confirms it's gone (filter panel no longer shows it)
  *   - the Edit flow swaps label/colour/description for the same id and
  *     the result persists across a reload
  *
@@ -19,7 +21,9 @@
  *
  * Cleanup deletes any custom tags created by the test (best-effort).
  */
+import type { Page } from '@playwright/test';
 import { test, expect } from '../fixtures/dev-backend';
+import { openBoardFilters, openWorkspaceSettings } from '../helpers/studio-nav';
 
 const CLIENT_ID = 'local-default';
 const TEST_TAG_ID = 'e2e-tagmgr-new';
@@ -56,17 +60,18 @@ async function deleteJobViaApi(baseUrl: string, id: string, watchPath: string): 
   );
 }
 
+/** Workspace settings → System tools → Tag manager. */
+async function openTagManager(page: Page): Promise<void> {
+  await openWorkspaceSettings(page);
+  await page.getByTestId('devtools-menu-trigger').click();
+  await page.getByTestId('devtools-menu-item-tag-manager').click();
+}
+
 test.describe('Tag manager dialog', () => {
-  test.beforeEach(async ({ devBackend, page }) => {
+  test.beforeEach(async ({ devBackend }) => {
     const wp = await firstWatchPath(devBackend.baseUrl);
     await deleteTagViaApi(devBackend.baseUrl, TEST_TAG_ID);
     await deleteJobViaApi(devBackend.baseUrl, TEST_JOB_ID, wp.path).catch(() => {});
-    // The devtools menu is currently rendered only in the legacy header
-    // (`@else` branch of app.html). The vsCodeLayout flag is default-on,
-    // so flip it off for the test session before the first paint.
-    await page.addInitScript(() => {
-      try { localStorage.setItem('atp.flag.vsCodeLayout', '0'); } catch { /* noop */ }
-    });
   });
 
   test.afterAll(async ({ devBackend }) => {
@@ -75,10 +80,11 @@ test.describe('Tag manager dialog', () => {
     await deleteJobViaApi(devBackend.baseUrl, TEST_JOB_ID, wp.path).catch(() => {});
   });
 
-  test('opens from dev-tools menu and lists registered tags', async ({ page }) => {
+  test('opens from the System tools menu and lists registered tags', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByTestId('app-root')).toBeVisible({ timeout: 10_000 });
 
+    await openWorkspaceSettings(page);
     await page.getByTestId('devtools-menu-trigger').click();
     const menuItem = page.getByTestId('devtools-menu-item-tag-manager');
     await expect(menuItem).toBeVisible();
@@ -105,8 +111,7 @@ test.describe('Tag manager dialog', () => {
     await page.goto('/');
     await expect(page.getByTestId('app-root')).toBeVisible({ timeout: 10_000 });
 
-    await page.getByTestId('devtools-menu-trigger').click();
-    await page.getByTestId('devtools-menu-item-tag-manager').click();
+    await openTagManager(page);
     await expect(page.getByTestId('tag-manager-dialog')).toBeVisible();
 
     await page.getByTestId('tag-manager-add-toggle').click();
@@ -123,10 +128,9 @@ test.describe('Tag manager dialog', () => {
 
     await page.getByTestId('tag-manager-close').click();
 
-    // Confirm the new tag is exposed via the kanban filter without a reload.
-    await page.getByTestId('filters-dropdown-trigger').click();
-    await expect(page.getByTestId('filters-dropdown-panel')).toBeVisible();
-    await expect(page.getByTestId(`tag-filter-row-${TEST_TAG_ID}`)).toBeVisible();
+    // Confirm the new tag is exposed via the board filter panel without a reload.
+    const filters = await openBoardFilters(page);
+    await expect(filters.getByTestId(`kanban-filter-tag-${TEST_TAG_ID}`)).toBeVisible();
   });
 
   test('duplicate id → inline 409 error', async ({ page, devBackend }) => {
@@ -139,8 +143,7 @@ test.describe('Tag manager dialog', () => {
 
     await page.goto('/');
     await expect(page.getByTestId('app-root')).toBeVisible({ timeout: 10_000 });
-    await page.getByTestId('devtools-menu-trigger').click();
-    await page.getByTestId('devtools-menu-item-tag-manager').click();
+    await openTagManager(page);
 
     await page.getByTestId('tag-manager-add-toggle').click();
     await page.getByTestId('tag-manager-add-label').fill('Conflicting label');
@@ -175,8 +178,7 @@ test.describe('Tag manager dialog', () => {
 
     await page.goto('/?includeFixtures=true');
     await expect(page.getByTestId('app-root')).toBeVisible({ timeout: 10_000 });
-    await page.getByTestId('devtools-menu-trigger').click();
-    await page.getByTestId('devtools-menu-item-tag-manager').click();
+    await openTagManager(page);
     await expect(page.getByTestId(`tag-manager-row-${TEST_TAG_ID}`)).toBeVisible();
 
     await page.getByTestId(`tag-manager-delete-${TEST_TAG_ID}`).click();
@@ -191,15 +193,15 @@ test.describe('Tag manager dialog', () => {
     expect(tags.some((t) => t.id === TEST_TAG_ID)).toBe(false);
 
     await page.getByTestId('tag-manager-close').click();
-    const card = page.locator('[data-testid="job-card"]', { hasText: 'Tag manager ghost card' }).first();
+    const filters = await openBoardFilters(page);
+    const card = page.locator('[data-testid="task-card"]', { hasText: 'Tag manager ghost card' }).first();
     await expect(card).toBeVisible();
     const ghost = card.locator(`[data-tag-id="${TEST_TAG_ID}"]`);
     await expect(ghost).toBeVisible();
     await expect(ghost).toContainText(TEST_TAG_ID);
     await expect(ghost).toHaveClass(/task-card__tag-chip--ghost/);
 
-    await page.getByTestId('filters-dropdown-trigger').click();
-    await expect(page.getByTestId(`tag-filter-row-${TEST_TAG_ID}`)).toHaveCount(0);
+    await expect(filters.getByTestId(`kanban-filter-tag-${TEST_TAG_ID}`)).toHaveCount(0);
   });
 
   test('Edit tag → new label persists across reload', async ({ page, devBackend }) => {
@@ -210,8 +212,7 @@ test.describe('Tag manager dialog', () => {
 
     await page.goto('/');
     await expect(page.getByTestId('app-root')).toBeVisible({ timeout: 10_000 });
-    await page.getByTestId('devtools-menu-trigger').click();
-    await page.getByTestId('devtools-menu-item-tag-manager').click();
+    await openTagManager(page);
     await expect(page.getByTestId(`tag-manager-row-${TEST_TAG_ID}`)).toBeVisible();
 
     await page.getByTestId(`tag-manager-edit-${TEST_TAG_ID}`).click();
@@ -233,8 +234,7 @@ test.describe('Tag manager dialog', () => {
     // Reload and re-open the dialog: the change must still be present.
     await page.reload();
     await expect(page.getByTestId('app-root')).toBeVisible({ timeout: 10_000 });
-    await page.getByTestId('devtools-menu-trigger').click();
-    await page.getByTestId('devtools-menu-item-tag-manager').click();
+    await openTagManager(page);
     await expect(page.getByTestId(`tag-manager-row-${TEST_TAG_ID}`)).toContainText('new label');
   });
 });

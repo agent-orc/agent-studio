@@ -231,7 +231,7 @@ test.describe('Search result task detail loading', () => {
       await expect(page.getByText('Loading task details…')).toHaveCount(0);
       await persistScreenshot(page, 'task-detail-error-retry.png');
 
-      await page.getByTestId('studio-titlebar-actions').locator('.studio-titlebar__iconbtn').first().click();
+      await page.getByTestId('studio-titlebar-theme').click();
       await expect(page.locator('html')).toHaveAttribute('data-studio-theme', 'dark');
       await expect(error).toBeVisible();
       await persistScreenshot(page, 'task-detail-error-retry-dark.png');

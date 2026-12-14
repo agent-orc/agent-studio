@@ -1470,11 +1470,13 @@ public sealed partial class TaskServerStore
         await using var command = Command(connection, """
             SELECT id, subject_id, task_id, attempt_number, status, executor_id,
                    host_id, fence, created_at, reported_at, cleaned_at, outcome,
-                   failure_classification
+                   failure_classification, execution_choice_json
               FROM review_attempts WHERE id = $attempt;
             """, ("$attempt", attemptId));
         await using var reader = await command.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? ReadReviewAttempt(reader) : null;
+        return await reader.ReadAsync(ct)
+            ? ReadReviewAttempt(reader) with { Execution = ReadExecutionChoice(reader, 13) }
+            : null;
     }
 
     private static void ValidateReviewSubjectRequest(CreateReviewSubjectRequest request)

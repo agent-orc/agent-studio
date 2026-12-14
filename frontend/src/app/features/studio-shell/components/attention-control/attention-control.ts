@@ -23,8 +23,7 @@ import {
   type DecisionTaskLink,
   type OperatorAttentionItem,
 } from '../../../operator-attention';
-import { WorkspaceOverlaysService, type WorkspaceSettingsSection } from '../../../shell';
-import { StudioPanelStateService } from '../../../../core/navigation/studio-panel-state.service';
+import { WorkspaceOverlaysService, type WorkspaceSettingsSection } from '../../../../core/workspace/workspace-overlays.service';
 import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { nameWithVisibleText } from '@studio/ui/utils/accessible-name';
 
@@ -46,7 +45,6 @@ export class AttentionControlComponent {
   private readonly clock = inject(NowTickService);
   private readonly overlays = inject(WorkspaceOverlaysService);
   private readonly tabs = inject(StudioTabStateService);
-  private readonly panels = inject(StudioPanelStateService);
   private readonly modalStack = inject(ModalStackService);
   private readonly injector = inject(Injector);
   private readonly projects = inject(ProjectLookupService);
@@ -103,7 +101,6 @@ export class AttentionControlComponent {
   openDesk(): void {
     this.attention.refresh();
     this.tabs.open({ kind: 'decision-desk' });
-    this.panels.noteEditorActivation();
     this.deskOpened.emit();
   }
 
@@ -199,7 +196,6 @@ export class AttentionControlComponent {
           this.tabs.open({ kind: 'workbench', projectName: item.project, workbenchId: item.dossierId,
             title: item.title || 'Dossier', key: item.cardKey || undefined });
         } else this.tabs.open({ kind: 'workbenches', projectName: item.project });
-        this.panels.noteEditorActivation();
         return;
       case 'backups':
         this.openSettings('operations');
@@ -231,13 +227,11 @@ export class AttentionControlComponent {
     if (!item.project) return;
     this.close(false);
     this.tabs.open({ kind: 'hub', projectName: item.project, section: 'operations' });
-    this.panels.noteEditorActivation();
   }
 
   openActivity(): void {
     this.close(false);
     this.tabs.open({ kind: 'feed' });
-    this.panels.noteEditorActivation();
   }
 
   openLinkedTask(task: DecisionTaskLink, focusDecision = false): boolean {

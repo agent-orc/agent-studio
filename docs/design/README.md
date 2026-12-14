@@ -38,3 +38,67 @@ For example, run `npx http-server docs/design -p 4044`.
 | E7 | The story of the development lives in its own menu item "Progress" in the Work group. |
 | E8 | The role that tells it is called "Chronicler". |
 | E9 | The Chronicler proposes milestones from a release, an approved concept or a reached goal; the team lead confirms them. |
+
+## Shell mapping
+
+AGT-5019 replaced both Studio layouts with the Increment 3 shell: the sidebar (212 px, or a 56 px icon rail stored as a UI preference), the header and the weekly-quota footer. One view shows at a time. Until its area card (AGT-5020 to AGT-5023) replaces it, each sidebar item opens an existing view. An area with more than one view shows the others as view tabs in the view bar, so every view of the retired activity bar, Explorer tree, tab strip and header More menu stays reachable. The mapping lives in `frontend/src/app/features/studio-shell/studio-nav.model.ts`.
+
+"Scoped project" is the project of the open view or the header project picker; without one, project views use the first project.
+
+| Group | Item | Opens (first view tab) | Other view tabs | Hash route |
+| --- | --- | --- | --- | --- |
+| Work | Overview | Welcome page; the project hub overview when a project is scoped | Activity (orchestrator feed), Chat sessions, Magazine (installation) | `#/overview`, `#/projects/<id>`, `#/feed`, `#/chats`, `#/magazine/installation` |
+| Work | Taskboard | Board of the scoped project, else all projects | none | `#/board`, `#/projects/<id>/board` |
+| Work | Projects | Project directory: every workspace with its projects; each project opens its hub, board, deploy, operations, URL previews, wiki, Dossiers and settings | none | `#/projects` |
+| Work | Decisions | Decision desk | none | `#/decision-desk`, `#/decisions/<id>` |
+| Work | Chat | Toggles the orchestrator side sheet beside the open view | none | none |
+| Context | Documents | Dossier overview | none | `#/workbenches` |
+| Context | Wiki | Project hub, Wiki section | none | `#/projects/<id>/wiki` |
+| Context | Goals | Team page, Goals of the scoped project | none | `#/workspace/team/goals:<id>` |
+| Context | Team | Team page | none | `#/workspace/team` |
+| Context | Instructions | Workspace settings, Prompts section | none | `#/workspace/settings/prompts` |
+| Run | Development | Project hub, Integration section | Git, Project URLs | `#/projects/<id>/integration` |
+| Run | Delivery | Deployment dashboard | Project deploy, Releases | `#/workspace/deployments` |
+| Run | Operations | Structure | Remote hosts (settings), Project operations, Environment (dialog) | `#/workspace/operations/structure` |
+| Run | Insights | Project hub, Throughput and cycle time section | Token usage, Graph | `#/projects/<id>/cycle-time` |
+| Administration | Users | Workspace settings, Access section | none | `#/workspace/settings/access` |
+| Administration | Installation | Workspace settings, First run section | none | `#/workspace/settings/first-run` |
+| Administration | Workspace settings | Workspace settings overview; the System tools menu (tag manager, update center, E2E cleanup) sits in its view bar | none | `#/workspace/settings` |
+| Administration | Style system | Workspace settings, Appearance section (theme, token set, sidebar) | none | `#/workspace/settings/appearance` |
+
+The per-project CLI permission modes of the retired Agents / CLI panel sit in the project hub's Settings section (`#/projects/<id>/settings`).
+
+Product and approver sessions see Overview, Taskboard, Projects, Chat, Documents, Wiki, Goals and Team; the other items were operator surfaces before.
+
+Deviation: the card maps Style system to the component catalogue. The catalogue is a separate build (`ng build studio-ui-catalogue`) that the Studio does not serve, so Style system opens the Appearance settings until the catalogue is served by the app (follow-up card "Serve the component catalogue from the Studio").
+
+The header carries, in order: the phone menu button, the workspace name and project picker (with the auto-pickup toggle), the elevation control, global search (Ctrl K), the deploy state (the Studio deploy identity chip and the develop state), the new-task defaults, the theme switch, Needs you and the account control. The footer is the subscription usage of `<app-status-bar>` with the weekly quota.
+
+## Token mapping
+
+AGT-5019 set the existing semantic tokens in `frontend/projects/studio-ui/src/styles/_tokens-semantic.scss` from `prototype-inc3/styles.css` (lines 14 to 150). Token names did not change, so components follow without edits. All names carry the `--studio-` prefix except the `--lane-*` rows.
+
+| Token | Increment 3 source | Light | Dark |
+| --- | --- | --- | --- |
+| `bg-editor` | `--bg-canvas` | #f8f8f9 | #0f0f1a |
+| `bg-surface`, `bg-titlebar`, `bg-sidebar`, `bg-activitybar`, `bg-tab-active` | `--bg-surface` | #ffffff | #181825 |
+| `bg-elevated`, `bg-tab-inactive` | `--bg-subtle` | #f3f4f6 | #1e1e2e |
+| `bg-muted` (new) | `--bg-muted` | #eceef2 | #252537 |
+| `bg-hover` | `--bg-hover` | rgba(15,23,42,.045) | rgba(205,214,244,.055) |
+| `bg-selected`, `nav-active-bg` | `--bg-selected` | rgba(182,95,68,.11) | rgba(217,119,87,.16) |
+| `border`, `border-strong`, `border-muted` | `--border`, `--border-strong`, `--border-subtle` | #e4e6ec, #d1d5df, #edf0f5 | #2a2b3d, #3b3d54, #212233 |
+| `fg-strong`, `fg`, `fg-dim` | same names | #111827, #2c3444, #5e687a | #f1f5f9, #cdd6f4, #9aa3bd |
+| `fg-muted` | `--fg-dim` (kept readable as text) | #5e687a | #9aa3bd |
+| `fg-faint` (new) | `--fg-faint` | #848e9f | #6f7791 |
+| `accent`, `accent-strong`, `on-accent` | `--accent`, `--accent-strong`, `--accent-fg` | #b65f44, #9b4b33, #ffffff | #e08263, #ed9b7f, #11111b |
+| `accent-soft`, `accent-border` (new) | same names | rgba(182,95,68,.10), .30 | rgba(224,130,99,.15), .34 |
+| `chart-primary`, `chart-soft` (new) | same names | #3b63d6, rgba(59,99,214,.14) | #7ca7ff, rgba(124,167,255,.18) |
+| `accent-6`, `severity-high`, `state-danger` (+ `-bg`, `-border`) | `--state-danger` | #c6362b | #f38ba8 |
+| `accent-warn`, `severity-warn`, `state-warn` (+ `-bg`, `-border`) | `--state-warn` | #b05c0d | #fab387 |
+| `accent-success`, `severity-pass`, `state-ok` (+ `-bg`, `-border`) | `--state-ok` | #1d7a46 | #a6e3a1 |
+| `accent-3`, `severity-info`, `state-info` (+ `-bg`, `-border`) | `--state-info` | #2e59c7 | #89b4fa |
+| `--lane-backlog`, `-ready`, `-progress`, `-human-review`, `-escalated` | `--lane-*-dot` and `--lane-*-bg` | Increment 3 values | Increment 3 values |
+| `--lane-prep` | `inc3-core.js` line 18, backlog tone | #94a3b8, backlog tint | #94a3b8, backlog tint |
+| `--lane-auto-review` | `inc3-core.js` line 21, review tone | #7c9ae8, review tint | #89b4fa, review tint |
+
+Completed, Archive and Failed keep their values; Increment 3 defines no token for them. `fg-muted` keeps the readable `--fg-dim` value because `--fg-faint` does not reach 4.5:1 for text on either surface; the fainter tone is the new `fg-faint`, used for the sidebar group labels. Inter (100 to 900) and JetBrains Mono (100 to 800) ship as woff2 files under `frontend/src/assets/fonts/` with their SIL Open Font License files; the Studio requests no font from another host.

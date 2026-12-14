@@ -13,8 +13,8 @@ import { setTheme } from '../helpers/theme';
  *    primary "+ Add task") live in a single `studio-board-actions` flex row
  *    with an in-cluster separator before the primary, instead of loose
  *    whitespace-spaced buttons; and
- *  - the titlebar actions (Project Chat + theme + Notifications) stay a
- *    grouped, evenly-spaced trio.
+ *  - the header actions (search, theme, Needs you, account) stay one grouped
+ *    cluster. Project Chat moved to the sidebar Chat item (AGT-5019).
  *
  * Visual deliverable: screenshots of the header region with the toggles in
  * both rest and active states, copied into the job's results/ folder by the
@@ -72,8 +72,7 @@ test.describe('Header toolbar polish', () => {
     await page.setViewportSize({ width: 1600, height: 1000 });
     await gotoBoard(page);
 
-    const chatButton = page.getByTestId('studio-titlebar-chat');
-    await expect(chatButton).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('studio-titlebar-theme')).toBeVisible({ timeout: 20_000 });
 
     // Board cluster wrapper present with its controls inside it. (AGT-2035
     // removed the Full/Compact toggle along with the abolished card density,
@@ -91,10 +90,12 @@ test.describe('Header toolbar polish', () => {
     // The Lanes/Dossiers toggle exposes a pressed state so it reads as a switch.
     await expect(dossierToggle).toHaveAttribute('aria-pressed', /true|false/);
 
-    // Titlebar action trio is grouped together.
+    // Header actions are grouped together; Project Chat is a sidebar item now.
     const titleActions = page.getByTestId('studio-titlebar-actions');
     await expect(titleActions).toBeVisible();
-    await expect(titleActions.getByTestId('studio-titlebar-chat')).toHaveCount(1);
+    await expect(titleActions.getByTestId('studio-titlebar-theme')).toHaveCount(1);
+    await expect(titleActions.getByTestId('studio-global-search-trigger')).toHaveCount(1);
+    await expect(page.getByTestId('studio-nav-chat')).toBeVisible();
 
     // --- Screenshots: header region + clusters in rest state -------------
     await page.screenshot({ path: 'test-results/header-toolbar-full.png', clip: { x: 0, y: 0, width: 1600, height: 76 } });
@@ -143,12 +144,6 @@ test.describe('Header toolbar polish', () => {
 
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
       await dismissTransientErrors(page);
-
-      const chatButton = page.getByTestId('studio-titlebar-chat');
-      if ((await chatButton.count()) === 0) {
-        test.skip(true, 'vsCodeLayout shell not active; task-tab pane buttons only exist there');
-        return;
-      }
 
       const prompt = page.getByTestId('studio-pane-toggle-prompt');
       const protocol = page.getByTestId('studio-pane-toggle-protocol');

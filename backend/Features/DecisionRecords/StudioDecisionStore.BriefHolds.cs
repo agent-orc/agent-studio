@@ -27,12 +27,16 @@ public sealed partial class StudioDecisionStore
         return rows;
     }
 
-    internal void CompleteBriefHold(string id, StudioDecisionStep step)
+    /// <summary>
+    /// Removes the pending hold input. With a step, the advisory entry is written in the same
+    /// transaction; without one, the team decision flow already recorded its steps.
+    /// </summary>
+    internal void CompleteBriefHold(string id, StudioDecisionStep? step)
     {
         using var connection = Open();
         using var transaction = connection.BeginTransaction(deferred: false);
         using var pending = Command(connection, transaction, "DELETE FROM brief_hold_reviews WHERE id = $id", ("$id", id));
-        if (pending.ExecuteNonQuery() != 0)
+        if (pending.ExecuteNonQuery() != 0 && step is not null)
             AddStep(connection, transaction, id, "brief-check-shadow", step);
         transaction.Commit();
     }
