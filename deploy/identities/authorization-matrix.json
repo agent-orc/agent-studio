@@ -9,7 +9,7 @@
   ],
   "runbook": "docs/operations/setup/dev-prod-identities.md",
   "environments": {
-    "dev": { "installation": "AGT-DEV", "origin": "https://studio-dev.example.test", "meterLabel": "agt-dev" },
+    "dev": { "installation": "AGT-DEV", "origin": "https://studio-dev.kori.internal", "meterLabel": "agt-dev" },
     "prod": { "installation": "AGT-PROD", "origin": "https://studio.example.test", "meterLabel": "agt-prod" },
     "release": { "installation": "release build", "origin": null, "meterLabel": null }
   },
@@ -46,7 +46,7 @@
     },
     {
       "id": "agt-dev-github-app", "environment": "dev", "kind": "github-app",
-      "credential": { "custody": "AGT-DEV Task Server secret store (private key and client secret)", "callback": "https://studio-dev.example.test/github-app/callback" },
+      "credential": { "custody": "AGT-DEV Task Server secret store (private key and client secret)", "callback": "https://studio-dev.kori.internal/github-app/callback" },
       "grants": [ { "action": "repository.write", "resource": "github:dev-rehearsal-repositories" } ]
     },
     {

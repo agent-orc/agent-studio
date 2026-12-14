@@ -25,13 +25,16 @@ import tempfile
 SCHEMA_VERSION = 1
 REGISTRY = "ghcr.io/agent-orc"
 # Image key -> (repository, release.env setting). These are the images of the
-# networked Compose stack that the release builds; the Compose edge (Caddy) is
-# replaced by the cluster's ingress controller and is not a release image.
+# networked Compose stack that the release builds, and the runner image of the
+# DEV runner roles (AGT-5033): on k3s a worker release is that image by digest.
+# The Compose edge (Caddy) is replaced by the cluster's ingress controller and
+# is not a release image.
 IMAGES = {
     "api": (f"{REGISTRY}/agent-studio-api", "STUDIO_API_DIGEST"),
     "web": (f"{REGISTRY}/agent-studio-web", "STUDIO_WEB_DIGEST"),
     "operations-server": (f"{REGISTRY}/agent-operations-server", "STUDIO_OPERATIONS_SERVER_DIGEST"),
     "operations-agent": (f"{REGISTRY}/agent-operations-agent", "STUDIO_OPERATIONS_AGENT_DIGEST"),
+    "runner": (f"{REGISTRY}/agent-host", "STUDIO_RUNNER_DIGEST"),
 }
 UNRELEASED = "unreleased"
 UNRELEASED_DIGEST = "sha256:" + "0" * 64

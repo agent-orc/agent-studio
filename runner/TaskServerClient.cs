@@ -198,6 +198,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             _supportsCredentialHealthV2 = false;
             _supportsLiveProbeAdmission = false;
             _supportsHostOrchestrator = false;
+            ServerVersion = null;
             return;
         }
 
@@ -207,6 +208,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         var compatibility = JsonSerializer.Deserialize<Contract.ProtocolCompatibilityResponse>(detail, Json);
         if (compatibility?.Supported != true || compatibility.Server.Current < RunnerOptions.ProtocolVersion)
             throw new TaskServerException(426, compatibility?.Reason ?? "Task Server protocol is not compatible.");
+        ServerVersion = compatibility.Server.ServerVersion;
         var serverCapabilities = compatibility.Server.Capabilities ?? [];
         SupportsHostPlacementObservation = serverCapabilities.Contains(Contract.HostPlacementProtocol.Capability, StringComparer.Ordinal);
         UsesStandaloneTaskServer = serverCapabilities.Contains("management-plane", StringComparer.Ordinal);
@@ -227,6 +229,13 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     }
 
     internal string? CheckoutReadProbeToken { get; private set; }
+
+    /// <summary>
+    /// The release version the server answered in protocol negotiation; null
+    /// before negotiation and for a server without the endpoint. A runner pod
+    /// compares it with its own before it opens admission (AGT-5033).
+    /// </summary>
+    internal string? ServerVersion { get; private set; }
 
     /// <summary>
     /// Register the runner as a client identity and adopt the server-assigned id as

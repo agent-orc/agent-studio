@@ -9,6 +9,28 @@ compares the role's commit and image with Stable. An idle role still uses the
 host release watchdog's grace period. A fresh heartbeat reporting the expected
 commit and image clears the attention fact.
 
+## Runner pods on k3s
+
+A coding or review role on k3s runs as a pod (AGT-5033, DEV on KORI). Pod
+mode is on when `RUNNER_POD_RELEASE_IMAGE` is set; the Downward API fills it,
+`RUNNER_REVIEW_IMAGE_REF` and `RUNNER_POD_NAME` from the pod.
+`RUNNER_POD_SLOTS_DIR` holds one folder per enrolled slot identity
+(`RUNNER_POD_SLOTS`, default `a,b`) with the enrollment output
+(`installation.env`, `runner.token`) and the slot's state and work folders.
+The `--poll` daemon claims a slot through an owner record renewed every 30
+seconds: its own slot after a container restart, then a slot whose owner
+went stale for 5 minutes (its attempts are adopted), then a free one. It
+clears drain markers left in the slot and starts with claim admission closed
+until `RunnerPodRelease` acknowledges the exact release: pinned image, the
+image and commit the runner reports, and the control plane's version from
+protocol negotiation equal to the runner's. Only then does the daemon start.
+`agent-host pod-ready` is the readiness probe (the acknowledgement names the
+pod and its image); `agent-host pod-drain` is the preStop hook (the review or
+coding drain barrier, bounded by `RUNNER_DRAIN_TIMEOUT_SECONDS`). A daemon
+that stops with no persisted attempts frees its slot. Separate slot identities
+keep the old pod's leases valid while the new pod registers. Runbook:
+[Install AGT-DEV](../../operations/agt-dev/install.md#worker-rollout).
+
 ## Installation assignment execution
 
 Studio's installation assignment runner consumes one linked Backlog card at a

@@ -50,3 +50,5 @@ spec:
       digest: replaced-from-release-env
     - name: ghcr.io/agent-orc/agent-operations-agent
       digest: replaced-from-release-env
+    - name: ghcr.io/agent-orc/agent-host
+      digest: replaced-from-release-env
