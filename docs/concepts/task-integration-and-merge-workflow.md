@@ -272,6 +272,21 @@ HTTP `200` with the usual delivery SHA, integration branch, `rung: 0`, and
 with `replayState: queued` if the replay is still pending when the request
 returns. Current-review and in-flight acceptance checks still apply.
 
+### Runtime asset fixture limit (AGT-5045)
+
+The runtime asset check writes a fixture from the candidate commit and runs
+each deployed reader over it. Only the files the readers read by content count
+against the 2 MiB input limit: the project definition, the review and quality
+policies, and the scripts the verifier scans for references. Every other
+referenced file, such as data a check script names or a `global.json` named in
+`toolVersions`, is only checked for existence. Its receipt digest is the Git
+blob id and the fixture holds it as an empty file. A fixture above the input
+count or size limit can never pass, so publication is refused at once with
+`runtime-asset-fixture-limit`. The message names the limit, the measured
+total and the three largest files. The card escalates with failure code
+`runtime-asset-fixture-limit`; it does not start or extend a runtime catalog
+wait.
+
 ### Gate environment retry (AGT-2824)
 
 On 15.09.2026 three cards passed Remote Review and then lost their merge gate to
