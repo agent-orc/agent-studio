@@ -6,6 +6,7 @@ Static click prototypes for the next Studio version. They have no build step and
 | --- | --- |
 | `prototype-inc3/` | Increment 3. This is the reference for the new look and navigation: a sidebar with the groups Work, Context, Run and Administration, colour tokens for light and dark in `styles.css`, and the views in `inc3-core.js` and `inc3-pages.js`. `prototype-inc3/README.md` lists the files. |
 | `prototype-inc2/` | Increment 2. It holds what Increment 3 did not take over: the concept card review with the team lead's autonomy mode, the owner's course correction and two embedded browser frames for preview comparison (`concept-workbench.js`, route `#tasks/AGT-5017`); the team member chat (`agent-chat.js`); the Progress & Story view with milestones, before and after, code change by area and the owner's seen and veto actions (`evolution-story.js`, route `#progress`); and the token, cost and decision hover inspector (`hover-telemetry.js`). |
+| `reference/` | Increment 3 views rendered at 1440 px in light and dark, with `routes.json` mapping Studio routes to them. The visual review attaches them as references (AGT-5041); `reference/README.md` explains matching and regeneration. |
 | `prototype-review.html` | The owner's review of Increments 0 to 3 in German: the hard rules R1 to R9 (R6 does not exist), the 30 improvements and the Increment 3 findings. Links to Increments 0 and 1 do not resolve here. |
 
 ## Open the prototypes

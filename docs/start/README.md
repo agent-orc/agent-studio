@@ -248,6 +248,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Managed project manifest map | [architecture/project-map.md](../system/architecture/project-map.md) |
 | Agent message bus | [architecture/bus/agent-message-bus.md](../system/architecture/bus/agent-message-bus.md) |
 | Studio design rules (prompt-known; owner, ids, hard and soft rules, checks) | [design/studio-design-rules.md](../quality/design/studio-design-rules.md) |
+| Increment 3 reference images for the visual review: route mapping, screenshot matching and regeneration (AGT-5041) | [design/reference/README.md](../design/reference/README.md) |
 | Former R1 to R9 hard-rule numbers mapped to design rule ids | [design/style-guide-hard-rules.md](../quality/design/style-guide-hard-rules.md) |
 | Living frontend styling rules and compact prompt context | [living rules](../quality/frontend/style-guide/living-rules.md) · [styling context](../quality/frontend-styling.md) |
 | Project Deck visual audit and Deck-Panel v1 recommendation | [interactive Deck Audit](../concepts/visual-style-guide/deck-audit.html) · [implementation contract](../concepts/visual-style-guide/deck-panel-v1.md) |
