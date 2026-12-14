@@ -8,6 +8,10 @@
     {
       "paths": ["frontend/"],
       "suites": ["frontend-unit"]
+    },
+    {
+      "paths": ["deploy/k8s/"],
+      "suites": ["k8s-package"]
     }
   ]
 }

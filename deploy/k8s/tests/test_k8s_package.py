@@ -7,8 +7,10 @@ kubeconform against the Kubernetes 1.37 and Flux schemas, and checks the
 package contracts: images only by digest, every Compose service mapped or
 listed in the runbook, nothing cluster-scoped in a Studio overlay, and the DEV
 caps. K8S_TOOLS names the folder of tools.sh; without it the test runs tools.sh.
+YAML is read through the pinned yq, so the host needs no YAML package.
 """
 
+import json
 import os
 from pathlib import Path
 import re
@@ -17,8 +19,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-
-import yaml
 
 PACKAGE = Path(__file__).resolve().parents[1]
 REPOSITORY = PACKAGE.parents[1]
@@ -92,7 +92,18 @@ def kustomize(path):
 
 
 def documents(text):
-    return [document for document in yaml.safe_load_all(text) if document]
+    """The non-empty YAML documents of text, read with the pinned yq."""
+    result = subprocess.run([str(TOOLS / "yq"), "eval-all", "--output-format=json", "--indent=0", "[explode(.)]", "-"],
+                            input=text, capture_output=True, text=True)
+    if result.returncode:
+        raise AssertionError(f"yq could not read YAML: {result.stderr}")
+    return [document for document in json.loads(result.stdout) if document]
+
+
+def load(path):
+    """The single YAML document of path."""
+    [document] = documents(path.read_text())
+    return document
 
 
 def kubeconform(text):
@@ -230,7 +241,7 @@ class KubernetesPackageTests(unittest.TestCase):
                 # What kustomize-controller does with spec.images on the overlay of that commit.
                 consumer = scratch / f"{environment}-consumer"
                 consumer.mkdir()
-                (consumer / "kustomization.yaml").write_text(yaml.safe_dump({
+                (consumer / "kustomization.yaml").write_text(json.dumps({
                     "apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization",
                     "resources": [os.path.relpath(PACKAGE / "overlays" / environment, consumer)],
                     "images": images}))
@@ -240,7 +251,7 @@ class KubernetesPackageTests(unittest.TestCase):
     def test_environment_folders_and_their_root(self):
         for environment in release_images.ENVIRONMENTS:
             with self.subTest(environment=environment):
-                root = yaml.safe_load((ENVIRONMENT_TEMPLATE / "clusters" / environment / "kustomization.yaml").read_text())
+                root = load(ENVIRONMENT_TEMPLATE / "clusters" / environment / "kustomization.yaml")
                 self.assertEqual(["flux-system", "studio"], root["resources"])
                 kinds = sorted(d["kind"] for d in self.docs[f"flux/environment-repository/clusters/{environment}/studio"])
                 self.assertEqual(["ConfigMap", "GitRepository", "Kustomization"], kinds)
@@ -249,10 +260,10 @@ class KubernetesPackageTests(unittest.TestCase):
         self.assertIn("| `clusters/prod/studio/release.env` | Only an approved promotion", readme)
 
     def test_every_compose_service_maps_to_a_workload_or_the_runbook(self):
-        services = set(yaml.safe_load((COMPOSE / "compose.yaml").read_text())["services"])
-        services |= set(yaml.safe_load((COMPOSE / "runtime-compatibility.yaml").read_text())["services"])
+        services = set(load(COMPOSE / "compose.yaml")["services"])
+        services |= set(load(COMPOSE / "runtime-compatibility.yaml")["services"])
         for overlay in ("compose.runner-host.yaml", "compose.backup-mount.yaml"):
-            self.assertLessEqual(set(yaml.safe_load((COMPOSE / overlay).read_text())["services"]), services)
+            self.assertLessEqual(set(load(COMPOSE / overlay)["services"]), services)
         left_out = runbook_left_out()
         for environment in release_images.ENVIRONMENTS:
             with self.subTest(environment=environment):
@@ -394,7 +405,7 @@ class KubernetesPackageTests(unittest.TestCase):
         self.assertIn("trusted_proxies static {$STUDIO_TRUSTED_PROXIES}", (PACKAGE / "base/Caddyfile.frontend").read_text())
 
     def test_api_carries_every_compose_setting_or_names_why_not(self):
-        compose = yaml.safe_load((COMPOSE / "compose.yaml").read_text())["services"]["api"]["environment"]
+        compose = load(COMPOSE / "compose.yaml")["services"]["api"]["environment"]
         docs = self.overlay("dev")
         api = by_kind(docs, "Deployment")["api"]["spec"]["template"]["spec"]["containers"][0]
         carried = set(config_map(docs, "studio-api")) | {variable["name"] for variable in api["env"]}

@@ -19,7 +19,7 @@ follow in AGT-5033, and the pull, source and deploy identities in AGT-5031.
 | `deploy/k8s/overlays/dev/`, `deploy/k8s/overlays/prod/` | Namespace, hostname, ingress, storage and runtime class, replicas, resources; DEV quota and slots | Flux |
 | `deploy/k8s/cluster/dev/`, `deploy/k8s/cluster/prod/` | Namespaces and the namespace-scoped applier identity of Flux | Operator, once |
 | `deploy/k8s/flux/environment-repository/` | Template of the private environment repository (`clusters/dev/`, `clusters/prod/`) | Operator copies it once |
-| `deploy/k8s/release-images.json` | Release image digests, format in [`release-images.md`](../../../deploy/k8s/release-images.md) | Release workflow |
+| `deploy/k8s/release-images.json` | Release image digests, format in [`release-images.md`](../../../deploy/k8s/release-images.md) | Release workflow step, applied by the owner ([deploy](#deploy)) |
 
 ## Prerequisites
 
@@ -161,10 +161,16 @@ Compose ([backup and restore](studio-backup-restore.md)).
 ## Deploy
 
 Each release builds its images once and tags them with its release id
-`v<version>`. The release workflow records their digests in
+`v<version>`. A step of the release workflow records their digests in
 `release-images.json` and attaches the file to the GitHub release
-([format](../../../deploy/k8s/release-images.md)). A deploy turns that record
-into one commit of the environment repository:
+([format](../../../deploy/k8s/release-images.md)). Agents may not change
+`.github/workflows/`, so the owner applies that step from the patch handed over
+with AGT-5030. The step calls `deploy/k8s/release_images.py record` to write
+the record and `deploy/k8s/release_images.py check --released` to refuse an
+unreleased or malformed one
+([commands](../../../deploy/k8s/release-images.md)). For a release made before
+the patch is applied, run the same two commands by hand and attach the file.
+A deploy turns that record into one commit of the environment repository:
 
 ```sh
 python3 deploy/k8s/release_images.py environment ./release-images.json \

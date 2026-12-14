@@ -705,7 +705,8 @@ selected builds and before lint and other tests. A `merge-window` suite runs
 only through a matching rule. Invalid rules stop planning before the worker
 posts a run. Recovered runs keep the command list recorded at admission.
 
-Studio prioritizes the full frontend unit suite for changes under `frontend/`
+Studio prioritizes the full frontend unit suite for changes under `frontend/`,
+the `k8s-package` check for changes under `deploy/k8s/` (AGT-5030)
 and focused project-definition readers for changes to `.agent-studio/project.yml`.
 The post-merge receipt records their suite IDs and failing test names. A typed
 incident records the original card key when the attribution decision confirms

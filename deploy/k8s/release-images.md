@@ -1,10 +1,25 @@
 # release-images.json
 
 The digests of the images one Studio release built once and tagged with its
-release id `v<version>`. The release workflow writes the file with
-`release_images.py record` after the images are promoted and attaches it to the
-GitHub release. A deploy reads it with `release_images.py environment`
+release id `v<version>`. A step of the release workflow writes the file after
+the images are promoted and attaches it to the GitHub release. A deploy reads it
+with `release_images.py environment`
 ([deploy flow](../../docs/operations/setup/k3s-install.md#deploy)).
+
+Agents may not change `.github/workflows/`, so the owner applies that release
+workflow step from the patch handed over with AGT-5030. The step calls the two
+commands of this folder:
+
+```sh
+python3 deploy/k8s/release_images.py record --release v<version> \
+  --commit <release commit SHA> --output release-images.json
+python3 deploy/k8s/release_images.py check --released release-images.json
+```
+
+`record` resolves the digest of each release image tagged `v<version>` with
+`regctl image digest`; `check --released` refuses a malformed or unreleased
+record before the file is attached. The same commands can be run by hand for a
+release made before the patch is applied.
 
 ```json
 {

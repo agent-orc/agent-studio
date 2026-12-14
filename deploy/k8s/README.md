@@ -20,10 +20,14 @@ services left out of the cluster are in
 bash deploy/k8s/tests/k8s-package.test.sh
 ```
 
-The test downloads the pinned `kustomize` and `kubeconform` (checksums in
-[`tests/tools.sh`](tests/tools.sh)) into `~/.cache/agent-studio/k8s-tools`,
+The test downloads the pinned `kustomize`, `kubeconform` and `yq` (checksums
+in [`tests/tools.sh`](tests/tools.sh)) into `~/.cache/agent-studio/k8s-tools`,
 renders both overlays, the cluster setup and the environment template,
 validates them against the Kubernetes 1.37 and Flux schemas at pinned
-commits, and asserts that every image is referenced by digest. The
-[k8s package workflow](../../.github/workflows/k8s-package.yml) runs it on
-every change of the package.
+commits, and asserts that every image is referenced by digest. It needs
+`python3`, `curl` and network access, and no YAML package. The command is the
+`k8s-package` test suite of [`.agent-studio/project.yml`](../../.agent-studio/project.yml),
+a declared test command. `deploy/k8s/` lies outside every mapped source
+folder, so the review of a change there keeps the full declared test plan and
+runs it; `merge-window-checks.json` also runs it first after a merge that
+touches `deploy/k8s/`.

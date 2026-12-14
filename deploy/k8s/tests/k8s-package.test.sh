@@ -5,10 +5,6 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
-python3 -c 'import yaml' 2>/dev/null || {
-  echo 'The k8s package checks need PyYAML (Debian and Ubuntu: python3-yaml).' >&2
-  exit 2
-}
 K8S_TOOLS="$(bash "$here/tools.sh")"
 export K8S_TOOLS
 python3 -I "$here/test_release_images.py"
