@@ -252,6 +252,8 @@ function cases({ prompt, file, article: articleFile }) {
     'doc publish': { studio: 'fake', success: [page, ...demo, '--new', '--title', 'JSON page'], failure: [page, ...demo, '--id', 'missing'] },
     'doc set': { studio: 'fake', success: ['seeded', ...demo, '--area', 'token-economy'], failure: ['seeded', ...demo, '--title', 'X', '--revision', 'stale'] },
     'doc move': { studio: 'fake', success: ['seeded', ...demo, '--to', 'decided', '--reason', 'Accepted.'], failure: ['seeded', ...demo, '--to', 'decided'] },
+    // CH-8: deletes the Draft `doc new` created above; the seeded Dossier is no Draft and is refused with not-draft.
+    'doc delete': { studio: 'fake', success: ['json-draft', ...demo], failure: ['seeded', ...demo] },
     'doc decide': { studio: 'fake', success: ['seeded', 'D1', ...demo, '--option', 'A'], failure: ['seeded'] },
     'doc confirm-assumed': { studio: 'fake', success: ['seeded', ...demo, '--all'], failure: ['missing', ...demo] },
     'doc list': { studio: 'fake', success: demo, failure: ['extra'] },
