@@ -64,9 +64,23 @@ credential warnings. Both counts equal the rows in their respective sections
 by known blocked cards, then occurrence age and identity. The selected decision
 reads its evidence separately from queue membership. Notices open on demand.
 Attention shortcuts retains the grouped list and its guarded actions. Below
-720 px the label hides and the bell icon and count stay. The workspace quota banner follows the top row and renders only
-when the workspace cap has an actionable finding (`a98537a193`). Usage totals
-belong in the footer (AGT-3356), not this row.
+768 px the Agent Studio mark opens the sidebar drawer, and the project picker and Needs you remain in the header. More exposes auto-pickup for a
+selected project, session elevation when active, search, deploy identity and
+develop state, task defaults, theme, Sessions and account controls under the
+same access conditions as desktop. From 768 to 1150 px the search button
+uses its icon and accessible name. Search retains its keyboard shortcut at
+every width.
+The connection warning sits in flow immediately below the top bar in the
+main column, followed by the workspace quota banner when the cap has an
+actionable finding (`a98537a193`).
+
+Usage totals belong in the footer (AGT-3356). Below 768 px, a single line
+shows pending recoveries, review state and the lowest remaining quota and
+opens the full status details. At every width the footer gives a stale
+subscription count when a reading is older than seven days and all known
+reset times for that subscription have passed. A subscription needs at
+least one known reset time to qualify. The details retain each stale
+subscription's identity, readings, and probe state.
 
 The document viewer header owns the separate Open and Assumed decision
 counts. The Decisions view switch sits below the header so the counts keep

@@ -51,9 +51,13 @@
   .attention-control__trigger { min-height: var(--studio-target-coarse-min); }
 }
 
-@media (max-width: 720px) {
-  .attention-control__trigger { min-width: var(--studio-target-coarse-min); justify-content: center; }
-  .attention-control__label { display: none; }
+@media (width < 768px) {
+  .attention-control__trigger {
+    min-height: var(--studio-target-coarse-min);
+  }
+
+  .attention-control__notices,
+  .attention-control__drift { display: none; }
 }
 
 // The list inside the shared dialog.
