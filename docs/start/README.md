@@ -314,6 +314,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Team member descriptor schema, starter catalogue and workspace activation (PT-1) | [schemas/team-member.schema.json](../app/schemas/team-member.schema.json) · [tasks domain](../system/domains/tasks.md#team-member-catalogue-and-workspace-activation-pt-1) · [Dossier](../persona-team/index.html) |
 | People partner hiring, candidate cost, trial and Shadow probation (AGT-4970) | [hiring.md](../system/contracts/hiring.md) |
 | Project milestones: storage, code, UI and usage comparison with the previous confirmed milestone, decision trail, seen marks, course corrections, filters, summary and day rollup, propose, confirm and reject API (AGT-5024) | [milestones.md](../system/contracts/milestones.md) |
+| Chronicler role: release, approved concept and reached goal triggers, milestone story of at most 150 words, team lead confirmation through the team decision coordinator (AGT-5025) | [chronicler.md](../system/contracts/chronicler.md) |
 | People partner monthly review, proposals as open decisions, retirement with handover of notes, goals and relations (AGT-4984) | [people-partner-review.md](../system/contracts/people-partner-review.md) |
 | Team member project notes, daily Git batches, grounds and Owner operations (AGT-4907) | [team-member-notes.md](../system/contracts/team-member-notes.md) |
 | Studio data repository layout, validation, migration, backup and project Git write inventory (AGT-4961) | [system/contracts/studio-data-repository.md](../system/contracts/studio-data-repository.md) |
