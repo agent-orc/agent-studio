@@ -5,7 +5,7 @@ import {
   ConfirmWorkbenchDecisionRequest,
   PrepareWorkbenchDecisionRequest,
   WorkbenchDecisionResult,
-} from '../../../models/project-docs.model';
+} from '../models/project-docs.model';
 
 export interface WorkbenchDecisionRequestState {
   pending: 'prepare' | 'confirm' | null;

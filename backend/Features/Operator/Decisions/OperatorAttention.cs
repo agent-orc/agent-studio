@@ -31,6 +31,8 @@ public sealed record OperatorAttentionItem(
         or OperatorDecisionTypes.PushBlocked or OperatorDecisionTypes.BatchRecordUnreadable or DecisionDeskPersonSteps.HostHandoffType || options is { Count: > 0 } || requiresApproval;
     internal bool RequiresPersonalApproval { get; init; }
     public bool CanDismiss { get; init; }
+    /// <summary>AGT-5018: a Human review occurrence of a concept card waiting for its concept review.</summary>
+    public bool ConceptReview { get; init; }
     public string? DecisionId { get; init; }
 }
 
@@ -75,7 +77,10 @@ public static class OperatorAttention
             .Select(fact => new OperatorAttentionItem(fact.Key, fact.Type, fact.Project, fact.CardKey,
                 fact.Cards ?? (fact.CardKey is { } card ? [card] : []), fact.Reason, fact.ObservedAtUtc,
                 OperatorOperations.For(fact.Type), fact.Evidence, fact.Title, fact.OwnerOptions)
-            { RequiresPersonalApproval = fact.RequiresPersonalApproval })
+            {
+                RequiresPersonalApproval = fact.RequiresPersonalApproval,
+                ConceptReview = board?.IsConceptReview(fact) == true,
+            })
             .ToArray();
         return new OperatorAttentionResponse(items, items.Length);
     }

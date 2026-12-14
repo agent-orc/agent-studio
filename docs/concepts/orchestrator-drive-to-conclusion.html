@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-5018-concept-review-not-escalated">
+          <td>2026-12-13</td>
+          <td><code>AGT-5018</code><br><span class="small">concept-review-not-escalated</span></td>
+          <td>No CLI crashed. A delivered concept card whose agent ended with <code>NeedsInput</code> over its open Dossier decisions, or whose concept review found gaps, reached <span class="lane">5e-escalated</span> although it only waited for the owner&#39;s concept review (owner decision E3).</td>
+          <td>The Remote completion lane mapped every <code>NeedsInput</code> to Escalated, the local concept review escalated a Dossier with gaps, and a concept-fit block at the round limit escalated like a code block.</td>
+          <td>A concept with a delivered result that reports <code>NeedsInput</code> completes as <code>Done</code> (the timeline keeps <code>reportedStatus</code>, the question stays in <code>results/needs-input.md</code>); a review with gaps and a repeated concept-fit block wait in <span class="lane">5-human-review</span> with the concept review marker. A run without a delivery, a refused placement, an unreadable Dossier and review infrastructure failures still escalate.</td>
+        </tr>
         <tr id="case-agt-4940-runtime-catalog-wait">
           <td>2026-12-10</td>
           <td><code>AGT-4940</code><br><span class="small">runtime-catalog-wait</span></td>

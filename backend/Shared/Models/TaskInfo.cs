@@ -607,6 +607,13 @@ public record TaskInfo
     public ConceptDossierSummary? ConceptDossier { get; init; }
 
     /// <summary>
+    /// AGT-5018: set on a concept card in Human review. The card waits for its
+    /// concept review there and the decision desk lists it under Concept review.
+    /// Null in every other lane and mode.
+    /// </summary>
+    public ConceptReviewMarker? ConceptReview { get; init; }
+
+    /// <summary>
     /// AGT-2795: structured content of a <see cref="TaskKinds.Decision"/> card -
     /// the question, options, recommendation, decider, due date, blocked cards,
     /// and the recorded choice/rationale once decided. Persisted as the
