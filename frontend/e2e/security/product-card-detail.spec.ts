@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { test, expect, request as playwrightRequest, type APIRequestContext, type Page, type Request } from '@playwright/test';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { openPaneTab } from '../helpers/task-panes';
 
 /**
  * AGT-3669: a Product session opens cards on the networked profile behind
@@ -99,7 +100,7 @@ async function expectDeliveryAndReview(page: Page): Promise<void> {
 
 /** The prompt lives on the inspector's Task tab. */
 async function showPrompt(page: Page): Promise<void> {
-  await page.getByTestId('inspector-tab-task').click();
+  await openPaneTab(page, 'prompt');
   await expect(page.getByTestId('studio-task').getByText('Pinned demo data').first()).toBeVisible();
 }
 

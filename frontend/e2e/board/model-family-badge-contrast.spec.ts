@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { contrastRatio } from '../helpers/contrast';
 import { dismissDevErrorDialog, setTheme, type Theme } from '../helpers/theme';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { openPane } from '../helpers/task-panes';
 
 const PROJECT = 'Model family contrast';
 const WATCH_PATH = 'C:/fixtures/model-family-contrast';
@@ -275,7 +276,7 @@ test('Candidate A keeps model-family badges AA-safe across Studio surfaces and p
   await page.goto(`/?job=${encodeURIComponent(PRIMARY_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
   await expect(page.getByTestId('studio-task')).toBeVisible();
 
-  await page.getByTestId('inspector-tab-activity').click();
+  await openPane(page, 'runs');
   const activity = page.getByTestId('activity-panel');
   await expect(activity.getByTestId('conversation-view')).toBeVisible();
   for (const theme of ['light', 'dark'] as const) {

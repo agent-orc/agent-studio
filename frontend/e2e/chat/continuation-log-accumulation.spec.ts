@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { listJobs } from '../helpers/jobs';
 import { api, BACKEND } from '../helpers/api';
+import { openPane } from '../helpers/task-panes';
 
 interface CliOutputLine {
   timestamp: string;
@@ -68,6 +69,7 @@ test.describe('Continuation log accumulation', () => {
 
     await page.goto(`/?job=${encodeURIComponent(target.id)}&watchPath=${encodeURIComponent(target.watchPath)}`);
 
+    await openPane(page, 'runs');
     const activityTab = page.getByTestId('inspector-tab-activity');
     await expect(activityTab).toBeVisible({ timeout: 10_000 });
     await activityTab.click();
@@ -106,6 +108,7 @@ test.describe('Continuation log accumulation', () => {
 
     await page.goto(`/?job=${encodeURIComponent(target.id)}&watchPath=${encodeURIComponent(target.watchPath)}`);
 
+    await openPane(page, 'runs');
     const activityTab = page.getByTestId('inspector-tab-activity');
     await expect(activityTab).toBeVisible({ timeout: 10_000 });
     await activityTab.click();

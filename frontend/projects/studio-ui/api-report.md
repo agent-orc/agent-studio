@@ -102,9 +102,10 @@ export declare class NotificationStackComponent {
 }
 /**
  * The viewport y below which a below-toolbar toast may sit: under the task
- * tab bar (`studio-tabbar`, which carries the toolbar), and under the card's
- * refusal banner and the open override form while they are on screen. Null
- * when no tab bar renders.
+ * header (`task-header`, which carries the task's actions since AGT-5021; the
+ * older `studio-tabbar` still counts), and under the card's refusal banner and
+ * the open override form while they are on screen. A header scrolled out of
+ * view docks the toast at the top. Null when neither bar renders.
  */
 export declare function toolbarDockTop(root: ParentNode, viewportHeight: number): number | null;
 ```

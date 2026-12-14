@@ -1,6 +1,7 @@
 import { expect, Page, test } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
+import { openPane, openPaneTab } from '../helpers/task-panes';
 
 const SHOTS_DIR = process.env['JOB_RESULTS_DIR']
   ?? path.resolve(__dirname, '../../results/AGT-2437');
@@ -592,7 +593,7 @@ test(`AGT-3543 gallery uses original images and large placeholders in ${theme}`,
   await installRoutes(page);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`/?job=${encodeURIComponent(TARGET.id)}&watchPath=${encodeURIComponent(TARGET.watchPath)}`);
-  await page.getByTestId('inspector-tab-activity').click();
+  await openPane(page, 'runs');
   const gallery = page.getByTestId('activity-panel').getByTestId('conversation-artifact-gallery');
   const tiles = gallery.getByTestId('artifact-gallery-thumbnail');
   await expect(tiles).toHaveCount(8);
@@ -639,8 +640,8 @@ test(`Activity renders structured tool payloads and runner events quietly in ${t
   await page.goto(
     `/?job=${encodeURIComponent(TARGET.id)}&watchPath=${encodeURIComponent(TARGET.watchPath)}`,
   );
-  await expect(page.getByTestId('pane-protocol')).toBeVisible({ timeout: 30_000 });
-  await page.getByTestId('inspector-tab-activity').click();
+  await expect(page.getByTestId('task-header')).toBeVisible({ timeout: 30_000 });
+  await openPane(page, 'runs');
 
   const panel = page.getByTestId('activity-panel');
   await expect(panel).toBeVisible();
@@ -800,7 +801,7 @@ test('Activity, Task, and Result links bind task artifacts to the open card', as
   );
   const artifactHref = `/api/tasks/${encodeURIComponent(TARGET.id)}/results/report.html?watchPath=${encodeURIComponent(TARGET.watchPath)}`;
 
-  await page.getByTestId('inspector-tab-activity').click();
+  await openPane(page, 'runs');
   const activityReport = page.getByTestId('activity-panel').getByRole('link', {
     name: 'Konzeptbericht öffnen',
   });
@@ -812,12 +813,12 @@ test('Activity, Task, and Result links bind task artifacts to the open card', as
   await expect(activityPopup.getByRole('heading', { name: 'Artifact opened' })).toBeVisible();
   await activityPopup.close();
 
-  await page.getByTestId('inspector-tab-task').click();
+  await openPaneTab(page, 'prompt');
   const taskReport = page.getByTestId('task-tab-content').getByRole('link', { name: 'Task report' });
   await expect(taskReport).toHaveAttribute('href', artifactHref);
   await expect(taskReport).toHaveAttribute('target', '_blank');
 
-  await page.getByTestId('inspector-tab-protocol').click();
+  await openPane(page, 'result');
   const result = page.getByTestId('protocol-beautiful-results');
   await expect(result).toBeVisible();
   const wiki = result.getByRole('link', { name: 'Open quality/angular-components.md in project Wiki' });
@@ -849,8 +850,8 @@ test('Activity, Task, and Result links bind task artifacts to the open card', as
   })).toBe('quality/angular-components.md');
 
   await page.goto(`/?job=${encodeURIComponent(TARGET.id)}&watchPath=${encodeURIComponent(TARGET.watchPath)}`);
-  await expect(page.getByTestId('pane-protocol')).toBeVisible({ timeout: 30_000 });
-  await page.getByTestId('inspector-tab-protocol').click();
+  await expect(page.getByTestId('task-header')).toBeVisible({ timeout: 30_000 });
+  await openPane(page, 'result');
   await page.getByTestId('protocol-beautiful-results').getByRole('link', { name: 'Open task ASS-4242' }).click();
   await expect(page).toHaveURL(/#\/tasks\/ASS-4242/);
 });
@@ -878,7 +879,7 @@ test(`Activity names each runner fact and gives each one its own trace in ${them
   await page.goto(
     `/?job=${encodeURIComponent(TARGET.id)}&watchPath=${encodeURIComponent(TARGET.watchPath)}`,
   );
-  await page.getByTestId('inspector-tab-activity').click();
+  await openPane(page, 'runs');
 
   const panel = page.getByTestId('activity-panel');
   const group = panel.locator('[data-testid="conversation-system-status"][data-category="runner-group"]');

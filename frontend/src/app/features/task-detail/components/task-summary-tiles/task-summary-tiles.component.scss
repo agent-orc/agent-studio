@@ -1,0 +1,71 @@
+@use '../../../../../styles/mixins' as m;
+
+// Summary tiles of the Increment 3 task detail (AGT-5021, prototype
+// `.td-clarity-summary`): flat bordered tiles, no coloured edge (R1), tokens
+// only (R5), tabular numbers for comparable values.
+:host { display: block; min-width: 0; }
+
+.td-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--studio-spacing-3);
+
+  @media (width < 1100px) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @media (width < 520px) { grid-template-columns: minmax(0, 1fr); }
+}
+
+.td-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-compat-radius-3);
+  background: var(--studio-bg-surface);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover { background: var(--studio-bg-hover); }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
+.td-tile__label { @include m.type-label; }
+
+.td-tile__value {
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-md);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.td-tile__detail {
+  overflow: hidden;
+  color: var(--studio-fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--studio-compat-type-4);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.td-tile__steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-compat-space-2);
+}
+
+.td-tile__step {
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-radius-pill);
+  background: var(--studio-bg-elevated);
+
+  &[data-step-tone='ok'] { border-color: var(--studio-state-ok-border); background: var(--studio-state-ok); }
+  &[data-step-tone='active'] { border-color: var(--studio-state-info-border); background: var(--studio-state-info); }
+  &[data-step-tone='fail'] { border-color: var(--studio-state-danger-border); background: var(--studio-state-danger); }
+  &[data-step-tone='off'] { opacity: 0.45; }
+}

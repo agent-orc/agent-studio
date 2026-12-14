@@ -1,5 +1,6 @@
 import { expect, Page, test } from '@playwright/test';
 import * as path from 'path';
+import { openPipeline } from '../helpers/task-panes';
 
 /**
  * Overview tab — Agent Work drill-down (grouped, expandable tool detail).
@@ -107,9 +108,8 @@ async function openOverview(page: Page, job: { id: string; watchPath: string }):
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(job.watchPath)}`);
   await expect(page.getByTestId('detail-panes')).toBeVisible({ timeout: 20_000 });
-  const overviewTab = page.getByTestId('prompt-tab-overview');
-  await expect(overviewTab).toBeVisible({ timeout: 20_000 });
-  await overviewTab.click();
+  // AGT-5021: Agent Work sits in the Runs pane's Pipeline tab.
+  await openPipeline(page, 20_000);
   await expect(page.getByTestId('overview-tab')).toBeVisible();
 }
 

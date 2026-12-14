@@ -4,6 +4,7 @@ import * as path from 'path';
 import { api, BACKEND } from '../helpers/api';
 import { createJob, getJob, moveJob } from '../helpers/jobs';
 import { dismissDevErrorDialog, setTheme, type Theme } from '../helpers/theme';
+import { openPaneTab } from '../helpers/task-panes';
 
 /**
  * AGT-3621 - newcomer playthrough AGT-3560, finding H5. The first card in
@@ -133,6 +134,8 @@ test.describe('First Human Review card is accepted with one click (AGT-3621)', (
 
         const elapsed = await openAndTimeAccept(page, jobId, wp.path);
         expect(elapsed, `Accept became clickable after ${elapsed} ms`).toBeLessThan(PENDING_CONTRACT_MS);
+        // A Human Review card opens on Result; its status reads in Brief (AGT-5021).
+        await openPaneTab(page, 'overview', 30_000);
         await expect(page.getByTestId('overview-status')).toBeVisible({ timeout: 30_000 });
         await expect(page.getByTestId('parked-blocker')).toHaveCount(0);
         await expect(page.getByTestId('integration-dead-end')).toHaveCount(0);

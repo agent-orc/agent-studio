@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { api, BACKEND } from '../helpers/api';
 import { createJob, waitForJob } from '../helpers/jobs';
+import { openPaneTab } from '../helpers/task-panes';
 
 /**
  * Capture-only spec for the density polish task. Produces "after" screenshots
@@ -33,7 +34,7 @@ function uid(suffix: string) {
 async function openTaskDirectly(page: Page, jobId: string, watchPath: string): Promise<void> {
   await page.goto(`/?job=${encodeURIComponent(jobId)}&watchPath=${encodeURIComponent(watchPath)}`);
   await expect(page.getByTestId('detail-panes')).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId('prompt-tab-overview')).toBeVisible({ timeout: 10_000 });
+  await openPaneTab(page, 'overview', 10_000);
 }
 
 test.describe('Row density — overview screenshots', () => {

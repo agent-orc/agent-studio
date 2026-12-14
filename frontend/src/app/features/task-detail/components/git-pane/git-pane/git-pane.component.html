@@ -1,6 +1,5 @@
 <section class="pane pane--git"
-         [class.pane--git-split]="maximized()"
-         [style.--pane-weight]="maximized() ? '1 1 100%' : weight()"
+         [class.pane--git-split]="wide()"
          data-testid="pane-git"
          [attr.data-active-job]="isActiveJob() ? 'true' : 'false'">
   <header class="pane__header">
@@ -8,16 +7,9 @@
     @if (git.viewMode() === 'worktree' && isActiveJob()) {
       <button class="btn-sm" (click)="git.refresh()" [disabled]="git.loading()" [cacTooltip]="'Refresh git status'">↻</button>
     }
-    <button class="pane__maximize"
-            data-testid="pane-maximize-git"
-            (click)="maximizeToggle.emit()"
-            [cacTooltip]="maximized() ? 'Restore layout' : 'Maximize'">
-      {{ maximized() ? '⤡' : '⤢' }}
-    </button>
-    <button class="pane__hide" (click)="hide.emit()" [cacTooltip]="'Hide panel'">×</button>
   </header>
   <div class="pane__body git-view"
-       [class.git-view--split]="maximized()"
+       [class.git-view--split]="wide()"
        data-testid="git-view-body">
     @if (git.viewMode() === 'commit') {
       @if (git.provenance() || git.commitChain().length > 1 || git.commitDetail()?.commit) {
@@ -162,7 +154,7 @@
               <app-git-file-tree
                 [files]="git.commitFiles()"
                 [selected]="git.selectedDiffPath()"
-                [fill]="maximized()"
+                [fill]="wide()"
                 (selectRequest)="git.selectDiffPath($event)" />
             </div>
 
@@ -179,7 +171,7 @@
 
             @if (git.selectedDiffPath()) {
               <ng-container [ngTemplateOutlet]="diffPanel" />
-            } @else if (maximized()) {
+            } @else if (wide()) {
               <div class="git-view__diff-col git-view__diff-col--empty" data-testid="git-diff-col">
                 <div class="git-view__empty">Select a file on the left to view its diff.</div>
               </div>
@@ -226,7 +218,7 @@
               <app-git-file-tree
                 [files]="g.files"
                 [selected]="git.selectedDiffPath()"
-                [fill]="maximized()"
+                [fill]="wide()"
                 (selectRequest)="git.selectDiffPath($event)" />
             </div>
 
@@ -243,7 +235,7 @@
 
             @if (git.selectedDiffPath()) {
               <ng-container [ngTemplateOutlet]="diffPanel" />
-            } @else if (maximized()) {
+            } @else if (wide()) {
               <div class="git-view__diff-col git-view__diff-col--empty" data-testid="git-diff-col">
                 <div class="git-view__empty">Select a file on the left to view its diff.</div>
               </div>
@@ -270,7 +262,7 @@
   <div class="git-view__diff-col" data-testid="git-diff-col">
     <div class="git-view__diff-wrap"
          [class.git-view__diff-wrap--maximized]="diffMaximized()"
-         [class.git-view__diff-wrap--inline]="maximized()"
+         [class.git-view__diff-wrap--inline]="wide()"
          data-testid="git-diff-wrap">
       <div class="git-view__diff-toolbar">
         <span class="git-view__diff-path">{{ git.selectedDiffPath() }}</span>
@@ -282,7 +274,7 @@
           <app-segmented-control [options]="diffViewOptions" [value]="diffViewMode()"
             ariaLabel="Diff layout" (valueChange)="setDiffViewMode($event)" />
         }
-        @if (!maximized()) {
+        @if (!wide()) {
           <button class="pane__maximize"
                   data-testid="git-diff-maximize"
                   (click)="toggleDiffMaximize()"

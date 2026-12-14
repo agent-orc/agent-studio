@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import * as path from 'node:path';
 import { api } from '../helpers/api';
 import { createJob, getJobDetail } from '../helpers/jobs';
+import { openPane } from '../helpers/task-panes';
 
 const EVIDENCE_DIR = process.env.JOB_RESULTS_DIR?.trim()
   ? path.join(process.env.JOB_RESULTS_DIR, 'task-detail-simple-chat')
@@ -39,6 +40,8 @@ function taskDetailUrl(id: string): string {
 
 async function openActivity(page: Page, id: string): Promise<void> {
   await page.goto(taskDetailUrl(id));
+  // AGT-5021: Activity sits beside the Pipeline in the Runs pane.
+  await openPane(page, 'runs');
   const activityTab = page.getByTestId('inspector-tab-activity');
   await expect(activityTab).toBeVisible({ timeout: 15_000 });
   await activityTab.click();

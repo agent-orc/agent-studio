@@ -81,12 +81,12 @@ Never select by CSS class names; they belong to styling and change often.
 - Standalone components only. No NgModules.
 - State via Angular signals; service singletons go in `app/services/`.
 - Keep the dark Catppuccin-inspired direction.
-- The detail view is a simple protocol view — don't add tabs or metrics grids unless the product direction changes.
+- The task detail uses the single Increment 3 layout (AGT-5021, owner decision of 13 December 2026): task header, notices, deck, four summary tiles and one pane at a time under the pane tabs Brief, Runs, Review, Changes, Relations and Result (Concept for concept cards), each on `#/tasks/<key>/<pane>`. Put new task content into the pane that owns its fact (`docs/design/README.md`, "Task detail"); do not add another tab row or metrics grid.
 - **Menus are text-only.** `<app-menu>` rows never carry decorative icons. The `MenuRow` type has no `icon` field and the template renders no icon span. The single allowed leading affordance is `leadingGlyph` (the coloured-initial chip used by the project picker). Icons elsewhere (toolbars, chips, lane glyphs, the chat model badge pill) are fine. Full rationale in the root AGENTS.md under "Menu surfaces are text-only".
 
 ## Run-Switcher UI contract
 
-The task detail view treats every re-open, transition back to Ready, and Post Processing reissue as a new run. The Timeline tab renders chronological run cards with the transition between adjacent runs. The Overview pipeline block renders the current run first, then older archived attempts through the Run-Switcher (`Run #1`, `Run #2`, etc.).
+The task detail view treats every re-open, transition back to Ready, and Post Processing reissue as a new run. The Runs pane's Timeline tab renders chronological run cards with the transition between adjacent runs. The Runs pane's Pipeline block renders the current run first, then older archived attempts through the Run-Switcher (`Run #1`, `Run #2`, etc.).
 
 When changing run history or pipeline display code, keep the Run-Switcher backed by archived pipeline execution records, not by the current in-memory record alone. Tests must cover that older runs stay selectable and that the current run remains the active/default pipeline view.
 
@@ -237,12 +237,12 @@ When you add a new right-edge side sheet, follow the same three-piece contract a
 
 ## Detail-view lane control: dropdown navigates, context menu moves
 
-The task-detail header carries a lane `<select>` (studio shell: `data-testid="studio-lane-select"`; legacy kanban header: the projected `<app-detail-header>` lane select). It is **navigation-only**: picking a lane re-points the Prev/Next pager at that lane and pages to a task already living there — it never changes the current task's lane. The single source of this behaviour is `TaskSelectionService.navigateToLane` (`features/task-detail/state/task-selection.service.ts`); the studio shell wires it through `App.onStudioLaneChange`.
+The task header (`app-task-header`, AGT-5021) carries a lane `<select>` (`data-testid="studio-lane-select"`). It is **navigation-only**: picking a lane re-points the Prev/Next pager at that lane and pages to a task already living there, it never changes the current task's lane. The single source of this behaviour is `TaskSelectionService.navigateToLane` (`features/task-detail/state/task-selection.service.ts`); the studio shell wires it through `App.onStudioLaneChange`.
 
-**Moving a task to another lane** lives in the `⋯` overflow context menu (`data-testid="triage-overflow-btn"` → `triage-overflow-item-*`), built by `overflowActionsFor` in `features/task-detail/state/triage-actions.model.ts`. Per the menu-text-only rule above, these rows carry no icons.
+**Moving a task to another lane** lives in the task header's `⋯` overflow context menu (`data-testid="studio-triage-overflow-btn"` → `studio-triage-overflow-item-*`), built by `overflowActionsFor` in `features/task-detail/state/triage-actions.model.ts`. Per the menu-text-only rule above, these rows carry no icons.
 
 **Orchestrator-controlled lanes are never manual targets.** `3-progress` (In Progress) and `4-auto-review` (Post Processing, compatibility key) are owned by the runner / `ReviewDecisionOrchestrator` - a task lands there because it was picked up or is being judged, never because an operator parked it. They are therefore excluded from **both** surfaces:
-- the navigation dropdown options (`App.studioLaneOptions`, and the legacy `DetailHeaderComponent.laneOptions`) omit them;
+- the navigation dropdown options (`App.studioLaneOptions`) omit them;
 - the context-menu move targets are stripped by `overflowActionsFor`, which filters any move action whose target is in `ORCHESTRATOR_CONTROLLED_LANES` (the canonical set in `triage-actions.model.ts`).
 
 When you add a new manual-target lane or a new move affordance, route it through `ORCHESTRATOR_CONTROLLED_LANES` / `studioLaneOptions` rather than re-deriving the exclusion list inline, so the two surfaces stay in lockstep.

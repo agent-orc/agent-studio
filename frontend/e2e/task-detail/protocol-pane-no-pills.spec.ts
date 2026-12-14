@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { listJobs } from '../helpers/jobs';
 import { api } from '../helpers/api';
+import { openPane } from '../helpers/task-panes';
 
 interface JobDetail {
   info: { id: string; watchPath: string };
@@ -38,6 +39,7 @@ test.describe('Protocol pane — no Rendered/Raw pills (F63)', () => {
       `/?job=${encodeURIComponent(detail.info.id)}&watchPath=${encodeURIComponent(detail.info.watchPath)}`
     );
 
+    await openPane(page, 'result');
     const protocolTab = page.getByTestId('inspector-tab-protocol');
     await expect(protocolTab).toBeVisible({ timeout: 10_000 });
     await protocolTab.click();

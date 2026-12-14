@@ -149,6 +149,24 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
       .toContain('Archived Library is archived');
   });
 
+  it('gives the view bar to the task header only once the task header shows (AGT-5021)', () => {
+    TestBed.configureTestingModule({
+      imports: [StudioShellComponent],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    });
+    const fixture = TestBed.createComponent(StudioShellComponent);
+    const viewbar = () => (fixture.nativeElement as HTMLElement).querySelector('[data-testid="studio-viewbar"]');
+    TestBed.inject(StudioTabStateService).open({ kind: 'task', taskKey: 'store::TLY-1',
+      scope: { kind: 'project', projectName: 'Current Project' } });
+    fixture.detectChanges();
+    // Loading, or the task failed to load: the view bar still names the task.
+    expect(viewbar()).not.toBeNull();
+
+    fixture.componentRef.setInput('taskHeaderShown', true);
+    fixture.detectChanges();
+    expect(viewbar()).toBeNull();
+  });
+
   it('resolves the concrete workspace by normalized project storage path', () => {
     TestBed.configureTestingModule({
       imports: [StudioShellComponent],

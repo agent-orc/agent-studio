@@ -3,6 +3,7 @@ import { mkdirSync } from 'fs';
 import * as path from 'path';
 import { api } from '../helpers/api';
 import { createJob, getJob, moveJob } from '../helpers/jobs';
+import { openPane } from '../helpers/task-panes';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 
 interface WatchPath { path: string; }
@@ -41,10 +42,11 @@ test('390 px card detail uses one page scroll, a pane switcher, and a full-width
     await expect(page.getByTestId('studio-task').locator('app-job-detail')).toBeVisible({ timeout: 30_000 });
     await dismissDevErrorDialog(page);
 
-    const switcher = page.getByTestId('detail-mobile-pane-switcher');
+    // AGT-5021: the pane tab row is the phone's pane switcher; a concept card has no Changes pane.
+    const switcher = page.getByTestId('task-pane-tab-brief');
     const action = page.getByTestId('studio-mobile-triage-action-mark-done');
     await expect(switcher).toBeVisible();
-    await expect(page.getByTestId('detail-mobile-pane-git')).toHaveCount(0);
+    await expect(page.getByTestId('task-pane-tab-changes')).toHaveCount(0);
     await expect(action).toBeVisible();
     await expect(action).toContainText('Accept');
     await expect(page.getByTestId('studio-triage-action-mark-done')).toBeHidden();
@@ -54,6 +56,7 @@ test('390 px card detail uses one page scroll, a pane switcher, and a full-width
     expect(buttonBox!.width).toBeGreaterThan(paneBox!.width - 32);
     expect(await action.evaluate(button => getComputedStyle(button).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
 
+    await openPane(page, 'brief');
     await expect(page.getByTestId('pane-prompt')).toBeVisible();
     await expect(page.getByTestId('pane-protocol')).toBeHidden();
     await expect(page.getByTestId('pane-git')).toBeHidden();
@@ -84,17 +87,17 @@ test('390 px card detail uses one page scroll, a pane switcher, and a full-width
       await setTheme(page, theme);
       await page.screenshot({ path: path.join(shots, `mobile-card-overview-${theme}--real.png`), animations: 'disabled' });
 
-      await page.getByTestId('detail-mobile-pane-result').click();
+      await openPane(page, 'result');
       await expect(page.getByTestId('pane-protocol')).toBeVisible();
       await expect(page.getByTestId('pane-prompt')).toBeHidden();
       await expect(page.getByTestId('pane-git')).toBeHidden();
       await expect(page.getByTestId('pane-protocol-body')).toHaveCSS('overflow-y', 'visible');
       await page.screenshot({ path: path.join(shots, `mobile-card-result-${theme}--real.png`), animations: 'disabled' });
 
-      await page.getByTestId('detail-mobile-pane-overview').click();
+      await openPane(page, 'brief');
     }
     await page.setViewportSize({ width: 600, height: 844 });
-    await expect(switcher).toBeHidden();
+    await expect(switcher).toBeVisible();
     await expect(action).toBeHidden();
     await expect(page.getByTestId('studio-triage-action-mark-done')).toBeVisible();
     await page.setViewportSize({ width: 1024, height: 844 });

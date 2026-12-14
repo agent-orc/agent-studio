@@ -12,6 +12,7 @@ import {
   pipelineDefinitionFixture,
 } from '../../src/app/features/project-detail/testing/deploy-fixtures';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { openPipeline } from '../helpers/task-panes';
 
 /**
  * Acceptance evidence for AGT-3403: every status renders through the shared
@@ -496,6 +497,7 @@ test.describe('Status indicator surfaces (mocked)', () => {
   test('card detail shows pipeline steps and run history through the shared indicator', async ({ page }) => {
     await openBoard(page);
     await card(page, MERGED.title).first().click();
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     const overviewTab = page.getByTestId('prompt-tab-overview');
     if (!(await pipeline.isVisible().catch(() => false))) {
@@ -503,6 +505,7 @@ test.describe('Status indicator surfaces (mocked)', () => {
       await overviewTab.click();
     }
     await expect(pipeline).toBeVisible({ timeout: 30_000 });
+    await openPipeline(page);
     await expect(page.getByTestId('overview-pipeline-run-switcher')).toBeVisible();
     const liveHeadline = page.getByTestId('task-live-headline');
     await expect(liveHeadline).toContainText('Waiting for owner review');

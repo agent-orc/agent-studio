@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { api, BACKEND } from '../helpers/api';
 import { createJob, waitForJob } from '../helpers/jobs';
+import { openPaneTab } from '../helpers/task-panes';
 
 interface WatchPath { name: string; path: string; rootPath: string; }
 
@@ -23,7 +24,7 @@ function uid(suffix: string) {
 async function openTaskDirectly(page: Page, jobId: string, watchPath: string): Promise<void> {
   await page.goto(`/?job=${encodeURIComponent(jobId)}&watchPath=${encodeURIComponent(watchPath)}`);
   await expect(page.getByTestId('detail-panes')).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId('prompt-tab-overview')).toBeVisible({ timeout: 10_000 });
+  await openPaneTab(page, 'overview', 10_000);
 }
 
 /**
@@ -115,10 +116,10 @@ test.describe('Row spacing compact density', () => {
       // Overview rows (`.ov-row`) read the pane's local row-min-h override
       // (16 px) on top of the global compact default via the CSS-variable
       // cascade, and lay out as a fixed two-column grid (label | value). The
-      // label track is pinned to `--ov-label-col` so STATUS and AGENT values
-      // land on one shared second-column edge — the alignment this pane owns.
+      // label track is pinned to `--ov-label-col` so the Status values land on
+      // one shared second-column edge, the alignment this pane owns. The
+      // Agent rows moved into the deck (AGT-5021).
       const status = page.getByTestId('overview-status');
-      const agent = page.getByTestId('overview-agent');
       const rows = status.locator('.ov-row');
       const count = await rows.count();
       expect(count).toBeGreaterThanOrEqual(2);
@@ -140,14 +141,12 @@ test.describe('Row spacing compact density', () => {
       // Fixed label column is the single source of truth for both sections.
       expect(inspected.labelCol).toMatch(/100px/);
 
-      // STATUS and AGENT value cells must start at the same x.
-      const valueLeft = (loc: ReturnType<typeof page.getByTestId>) =>
-        loc.locator('.ov-value').first().evaluate(
+      // The Status value cells start at the same x.
+      const valueLeft = (index: number) =>
+        status.locator('.ov-value').nth(index).evaluate(
           (el) => Math.round((el as HTMLElement).getBoundingClientRect().left),
         );
-      const statusValueLeft = await valueLeft(status);
-      const agentValueLeft = await valueLeft(agent);
-      expect(Math.abs(statusValueLeft - agentValueLeft)).toBeLessThanOrEqual(1);
+      expect(Math.abs(await valueLeft(0) - await valueLeft(1))).toBeLessThanOrEqual(1);
     } finally {
       await deleteJob(id, wp.path);
     }

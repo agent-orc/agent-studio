@@ -18,6 +18,7 @@ import {
 import { ProjectLookupService } from '../../../services/project-lookup.service';
 import { TaskSectionAccessService } from '../../../services/task-section-access.service';
 import { parseStudioRoute } from '../../../core/navigation/studio-route';
+import { subTabsOfPane } from '../../../core/navigation/task-detail-pane';
 import { taskCoreKey, type TaskCore, type TaskCoreResult, type TaskDocumentData, type TaskResource,
   type ResourceName, type TaskUsageData, type TaskReviewData, type TaskHistoryData,
   type TaskGitData, type TaskOverviewData } from '../../../models/task-core.model';
@@ -1383,7 +1384,7 @@ export class TaskSelectionService {
     }
 
     const route = parseStudioRoute(currentUrl.hash);
-    this.expandedTab = route?.kind === 'task' ? route.tab : null;
+    this.expandedTab = route?.kind === 'task' ? route.subTab ?? subTabsOfPane(route.pane)[0] ?? null : null;
     const token = ++this.openDetailToken;
     this.prepareDetailLoad(() => this.restoreFromUrl(fromPopState));
     this.cancelRequests();

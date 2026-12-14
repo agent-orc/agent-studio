@@ -138,12 +138,6 @@
         "30daa270f594a2f7"
       ]
     },
-    "src/app/features/task-detail/components/detail-header/detail-header.component.html": {
-      "reason": "Task mode badge is a tag, not a state.",
-      "signatures": [
-        "06bf1bd73ad0ebbd"
-      ]
-    },
     "src/app/features/task-detail/components/prompt-pane/overview-pane/overview-title-block/overview-title-block.component.html": {
       "reason": "Lane pill: the lane word and tone come from lane-presentation.ts (R9).",
       "signatures": [

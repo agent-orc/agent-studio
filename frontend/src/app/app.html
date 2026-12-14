@@ -18,6 +18,7 @@
       <app-studio-shell #studioShell data-testid="studio-shell-root"
                         [knownProjectNames]="projectNames()"
                         [openTaskProjectName]="selectedJob()?.info?.projectName ?? detailPreview()?.projectName ?? null"
+                        [taskHeaderShown]="!detailPreview() && !!selectedJob()"
                         [pickupModes]="jobService.projectPickupModes()"
                         [projectWatchPaths]="watchPaths()"
                         (projectDeleted)="loadWatchPaths()"
@@ -83,22 +84,10 @@
               [filterCount]="filterBadgeCount()"
               [groupByDossier]="groupByDossier()"
               [mutationsBlocked]="updateClient.mutationsBlocked()"
-              [task]="studioTabActionsTask()"
-              [runActivity]="studioRunActivityBadge()"
-              [panes]="shellPanesVisible()"
-              [pager]="studioTabActionsPager()"
-              [laneOptions]="studioLaneOptions"
-              [triage]="studioTabActionsTriage()"
               (navigateDocumentHistory)="projectHubUrls.navigateDocumentHistory($event)"
               (toggleFilters)="studioPanelState.toggleFilters()"
               (toggleGroupByDossier)="toggleGroupByDossier()"
-              (addTask)="openCreate()"
-              (togglePane)="onShellTogglePane($event)"
-              (previousTask)="onStudioPagerPrev()"
-              (nextTask)="onStudioPagerNext()"
-              (laneChange)="onStudioLaneChange($event)"
-              (triagePrimary)="onStudioTriagePrimary()"
-              (triageMenuItem)="onStudioTriageMenuItemClick($event)" />
+              (addTask)="openCreate()" />
           }
         </div>
         <div studioContent class="studio-projected-content" [class.studio-projected-content--hidden]="studioProjectedContentHidden()">
@@ -258,16 +247,14 @@
                                   [detail]="detail"
                                   [mobilePrimary]="studioTabActionsTriage()"
                                   [watchPaths]="watchPaths()"
-                                  [lanePeers]="triageLanePeers()"
                                   [mutationsBlocked]="updateClient.mutationsBlocked()"
+                                  [routePane]="routeTaskPane()"
                                   [routeDetailTab]="routeDetailTab()"
-                                  [routeInspectorTab]="routeInspectorTab()"
+                                  [toolbar]="studioTaskToolbar()"
                                   (back)="closeDetail()"
                                   (mobilePrimaryRequest)="onStudioTriagePrimary()"
                                   (fileSaved)="onFileSaved()"
                                   (projectChanged)="onProjectChanged($event)"
-                                  (deleteRequested)="onDeleteFromDetail(detail.info)"
-                                  (navigateLaneRequested)="onNavigateLane($event)"
                                   (triageMoveRequested)="onTriageMove(detail.info, $event)"
                                   (triageMoveToTopRequested)="onTriageMoveToTop(detail.info, $event)"
                                   (triageDeleteRequested)="onTriageDelete(detail.info, $event)"
@@ -275,7 +262,11 @@
                                   (nextInLaneRequested)="onTriageNext(detail.info)"
                                   (prevInLaneRequested)="onTriagePrev(detail.info)"
                                   (detailTabChange)="onTaskDetailTabChange($event)"
-                                  (inspectorTabChange)="onTaskInspectorTabChange($event)" />
+                                  (paneChange)="onTaskPaneChange($event)"
+                                  (laneSelectChange)="onStudioLaneChange($event)"
+                                  (triagePrimaryRequested)="onStudioTriagePrimary()"
+                                  (triagePrimaryShortcut)="onStudioTriagePrimaryShortcut()"
+                                  (triageMenuItemRequested)="onStudioTriageMenuItemClick($event)" />
                 </main>
               } @else if (detailLoading()) {
                 <app-loading-surface kind="task-detail" label="Loading task details…" />

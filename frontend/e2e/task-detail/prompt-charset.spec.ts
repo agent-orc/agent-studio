@@ -1,6 +1,7 @@
 import { test, expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { openPaneTab } from '../helpers/task-panes';
 
 const JOB_ID = 'charset-utf8-fixture';
 const WATCH_PATH = 'C:/fixtures/charset-project';
@@ -298,7 +299,7 @@ test.describe('Task prompt charset rendering', () => {
     await captureEvidence(page, testInfo, 'charset-after-overview-prompt.png', promptModal);
     await page.getByTestId('overview-prompt-popover-close').click();
 
-    await page.getByTestId('prompt-tab-description').click();
+    await openPaneTab(page, 'description');
     const promptCard = page.getByTestId('file-card-prompt.md');
     await expect(promptCard).toBeVisible();
     await assertNoMojibake(promptCard);

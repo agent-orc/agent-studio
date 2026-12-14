@@ -45,7 +45,10 @@ export class RelatedLayoutComponent {
       if (!focus || !projects.length) return;
       const request = forkJoin(projects.map(name => this.client.read(name,
         { focus, depth: '1', relations: panelRelations(page) }, true).pipe(catchError(() => of(null)))))
-        .pipe(map(results => results.filter((result): result is GraphNeighbourhood => result !== null)))
+        // A reply without nodes and edges (an unknown project, a stubbed route)
+        // is no neighbourhood; it must not take the page down.
+        .pipe(map(results => results.filter((result): result is GraphNeighbourhood =>
+          Array.isArray(result?.nodes) && Array.isArray(result?.edges))))
         .subscribe(results => this.neighbourhoods.set(results));
       onCleanup(() => request.unsubscribe());
     });

@@ -5,6 +5,7 @@ import { api } from '../helpers/api';
 import { createJob, getJob } from '../helpers/jobs';
 import { dismissDevErrorDialog, setTheme, type Theme } from '../helpers/theme';
 import { redHalvingState } from '../../src/app/features/batch-gate/testing/batch-fixtures';
+import { openPaneTab } from '../helpers/task-panes';
 
 /**
  * AGT-3582: a finished card takes another round from the task detail. The
@@ -98,8 +99,7 @@ async function openCard(page: Page, id: string, watchPath: string, theme: Theme)
   await page.goto(`/?job=${encodeURIComponent(id)}&watchPath=${encodeURIComponent(watchPath)}`);
   await setTheme(page, theme);
   await dismissDevErrorDialog(page);
-  await expect(page.getByTestId('prompt-tab-overview')).toBeVisible({ timeout: 15_000 });
-  await page.getByTestId('prompt-tab-overview').click();
+  await openPaneTab(page, 'overview', 15_000);
 }
 
 async function fillRound(page: Page, mode: 'continue' | 'steer' | 'extend', prompt: string, reason: string) {

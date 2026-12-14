@@ -131,8 +131,11 @@
 
     <!-- ============ View bar ============ -->
     <!-- Names the open view, switches between the views of the active
-         sidebar area, and hosts the view's own actions (board and task
-         toolbars projected from app.html). -->
+         sidebar area, and hosts the view's own actions (the board toolbar
+         projected from app.html). A loaded task view names itself in its own
+         Increment 3 task header (AGT-5021), so it has no view bar; a task
+         that is loading or failed to load keeps it. -->
+    @if (activeTab()?.kind !== 'task' || !taskHeaderShown()) {
     <div class="studio-viewbar" data-testid="studio-viewbar">
       <h1 class="studio-viewbar__title" data-testid="studio-view-title">
         @if (viewPrefix(); as prefix) {
@@ -155,6 +158,7 @@
         }
       </div>
     </div>
+    }
 
     @if (headerCockpit.shellAccess.operator() && activeTab()?.kind === 'board') {
       <app-capacity-line [project]="activeProjectName()" />

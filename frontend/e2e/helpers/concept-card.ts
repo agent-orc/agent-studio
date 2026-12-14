@@ -26,9 +26,11 @@ export async function openCard(page: Page, concept: Planted, theme: Theme): Prom
   await setTheme(page, theme);
   const dismiss = page.getByTestId('crash-recovery-dismiss').first();
   if (await dismiss.isVisible().catch(() => false)) await dismiss.click({ force: true });
-  const conceptTab = page.getByTestId('prompt-tab-concept');
-  await expect(conceptTab).toBeVisible({ timeout: 30_000 });
-  if (await conceptTab.getAttribute('aria-selected') !== 'true') await conceptTab.click();
+  // AGT-5021: the concept review is the task detail's Concept pane.
+  const conceptPane = page.getByTestId('task-pane-tab-concept');
+  await expect(conceptPane).toBeVisible({ timeout: 30_000 });
+  if (await conceptPane.getAttribute('aria-selected') !== 'true') await conceptPane.click();
+  await expect(page.getByTestId('prompt-tab-concept')).toHaveAttribute('aria-selected', 'true');
 }
 
 /** A delivered concept card in Human review with its own placed, reviewed Dossier. */

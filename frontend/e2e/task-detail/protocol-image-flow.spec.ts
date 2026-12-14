@@ -3,6 +3,7 @@ import { createJob, getJob, moveJob, listJobs } from '../helpers/jobs';
 import { api, BACKEND } from '../helpers/api';
 import * as fs from 'fs';
 import * as path from 'path';
+import { openPane } from '../helpers/task-panes';
 
 interface WatchPath { name: string; path: string; rootPath: string; }
 
@@ -106,6 +107,7 @@ test.describe('Protocol image flow', () => {
         `/?job=${encodeURIComponent(created.id)}&watchPath=${encodeURIComponent(watchPath)}`
       );
 
+      await openPane(page, 'result');
       const protocolTab = page.getByTestId('inspector-tab-protocol');
       await expect(protocolTab).toBeVisible({ timeout: 10_000 });
       await protocolTab.click();

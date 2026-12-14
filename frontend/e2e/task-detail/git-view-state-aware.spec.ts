@@ -1,5 +1,6 @@
 import { test, expect, Page, Route } from '@playwright/test';
 import * as path from 'path';
+import { openPane } from '../helpers/task-panes';
 
 /**
  * F55: State-aware Git View display modes.
@@ -349,7 +350,7 @@ test.describe('Commit file read states', () => {
         };
         await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
         await dismissErrorDialog(page);
-        if (width < 600) await page.getByTestId('detail-mobile-pane-git').click();
+        await openPane(page, 'changes');
         await expect(pane).toBeVisible();
 
         const aggregate = await nextRead();
@@ -427,11 +428,8 @@ async function dismissErrorDialog(page: Page): Promise<void> {
 }
 
 async function openGitPane(page: Page): Promise<void> {
-  // The shell toolbar appears before the task's detail instance has mounted.
-  await expect(page.getByRole('tabpanel', { name: 'Activity', exact: true })).toBeVisible();
-  const toggle = page.getByTestId('studio-pane-toggle-git');
-  if (await toggle.getAttribute('aria-pressed') !== 'true') await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  // AGT-5021: the Git view is the task detail's Changes pane.
+  await openPane(page, 'changes');
   await expect(page.getByTestId('pane-git')).toBeVisible();
 }
 
@@ -458,27 +456,26 @@ test.describe('F55: Git View state-aware display', () => {
     );
 
     // Detail-view chrome (always present once the detail mounts) is the
-    // proxy for "task detail rendered". The Git pane-toggle lives in the
-    // studio slim tab-bar header (the legacy in-detail toggle bar is hidden
-    // in studio mode) and appears whether or not the Git pane is visible.
+    // proxy for "task detail rendered". The Changes pane tab (AGT-5021)
+    // appears whether or not the Changes pane is open.
     await dismissErrorDialog(page);
-    await expect(page.getByTestId('studio-pane-toggle-git')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('task-pane-tab-changes')).toBeVisible({ timeout: 10_000 });
 
     // The old inline view is gone — both the container and the commit cards.
     await expect(page.getByTestId('rgv-inline-committed')).toHaveCount(0);
     await expect(page.getByTestId('rgv-commit-card')).toHaveCount(0);
   });
 
-  test('Git pane-toggle carries a numeric commit badge', async ({ page }) => {
+  test('the Changes pane tab carries a numeric commit badge', async ({ page }) => {
     await installRoutes(page, '6-completed', true);
     await page.goto(
       `/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`,
     );
 
     await dismissErrorDialog(page);
-    await expect(page.getByTestId('studio-pane-toggle-git')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('task-pane-tab-changes')).toBeVisible({ timeout: 10_000 });
 
-    const badge = page.getByTestId('studio-pane-toggle-git-badge');
+    const badge = page.getByTestId('task-pane-tab-changes-badge');
     await expect(badge).toBeVisible({ timeout: 10_000 });
     await expect(badge).toHaveText('3');
 
@@ -489,7 +486,7 @@ test.describe('F55: Git View state-aware display', () => {
     }
   });
 
-  test('Git pane-toggle hides the badge when no commits exist', async ({ page }) => {
+  test('the Changes pane tab hides the badge when no commits exist', async ({ page }) => {
     // Review-lane state with no commits — the prior inline view rendered a
     // misleading "COMMITTED 0 commits" strip; the new design must render
     // nothing on the toggle either.
@@ -499,9 +496,9 @@ test.describe('F55: Git View state-aware display', () => {
     );
 
     await dismissErrorDialog(page);
-    await expect(page.getByTestId('studio-pane-toggle-git')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('task-pane-tab-changes')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId('rgv-inline-committed')).toHaveCount(0);
-    await expect(page.getByTestId('studio-pane-toggle-git-badge')).toHaveCount(0);
+    await expect(page.getByTestId('task-pane-tab-changes-badge')).toHaveCount(0);
   });
 
   test('Activity tab no longer renders the inline worktree git view', async ({ page }) => {

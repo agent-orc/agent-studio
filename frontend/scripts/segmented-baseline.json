@@ -216,12 +216,9 @@
       ]
     },
     "src/app/features/studio-shell/components/studio-tab-actions/studio-tab-actions.component.html": {
-      "reason": "Pane visibility buttons and the board Filters panel button are independent toggles.",
+      "reason": "The board grouping and the board Filters panel button are independent toggles.",
       "controls": [
         "testid:studio-board-dossier-toggle:pressed",
-        "testid:studio-pane-toggle-git:pressed",
-        "testid:studio-pane-toggle-prompt:pressed",
-        "testid:studio-pane-toggle-protocol:pressed",
         "testid:studio-board-filters-toggle:pressed"
       ]
     },
