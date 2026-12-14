@@ -4,8 +4,8 @@
 
 .sum-bar {
   display: flex;
-  /* stylelint-disable-next-line scale-unlimited/declaration-strict-value -- hairline gap between lane segments */
-  gap: 2px;
+  /* stylelint-disable-next-line scale-unlimited/declaration-strict-value -- hairline gap between lane segments: half the smallest spacing step (DR-9) */
+  gap: calc(var(--studio-spacing-1) / 2);
   overflow: hidden;
   height: 14px;
   border-radius: var(--studio-radius-pill);

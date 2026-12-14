@@ -297,7 +297,8 @@ test.describe('CLI Management restructure (AGT-2101)', () => {
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       await expect(page.getByTestId('workspace-settings-rail-caps')).toBeVisible();
-      await expect(page.getByTestId('workspace-settings-rail-prompts')).toBeVisible();
+      // AGT-5022: Instructions is a page of its own, not a settings tab.
+      await expect(page.getByTestId('workspace-settings-rail-prompts')).toHaveCount(0);
       for (const key of ['cli-sessions', 'cli-paths', 'working-memory']) {
         await expect(page.getByTestId(`workspace-settings-rail-${key}`)).toHaveCount(0);
       }
@@ -312,7 +313,7 @@ test.describe('CLI Management restructure (AGT-2101)', () => {
       await expect(page.getByTestId('cli-admin-overlay')).toBeVisible();
       await expect(page.getByTestId('workspace-settings-rail-caps')).toHaveAttribute('aria-current', 'page');
     }
-    await expect(page.getByTestId('workspace-settings-rail-prompts')).toBeVisible();
+    await expect(page.getByTestId('workspace-settings-rail-prompts')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 

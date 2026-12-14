@@ -12,6 +12,13 @@ const TASK_DETAIL_TABS = [
   'description',
 ] as const;
 
+const SETTINGS_PAGE_SECTIONS: Readonly<Record<string, string>> = {
+  users: 'access',
+  installation: 'first-run',
+  instructions: 'prompts',
+  settings: 'overview',
+};
+
 export type TaskDetailRouteTab = typeof TASK_DETAIL_TABS[number];
 export type TaskInspectorRouteTab = 'task' | 'activity' | 'protocol';
 
@@ -106,6 +113,12 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
       tab: isTaskDetailTab(viewTab) ? viewTab : 'overview',
       inspector: isTaskInspectorTab(viewInspector) ? viewInspector : 'protocol',
     };
+  }
+  // AGT-5022: the Users, Installation and Instructions pages, and the
+  // prototype's address of Workspace settings; WorkspaceOverlaysService owns
+  // the section and forwards the old overlay routes here.
+  if (segments.length === 1 && Object.hasOwn(SETTINGS_PAGE_SECTIONS, segments[0])) {
+    return { kind: 'workspace-settings', section: SETTINGS_PAGE_SECTIONS[segments[0]], detail: null };
   }
   if (segments[0] === 'workspace' && segments[1] === 'settings') {
     if (segments.length === 2) {

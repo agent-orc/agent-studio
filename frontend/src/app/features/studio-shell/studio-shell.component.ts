@@ -85,7 +85,9 @@ import { ElevationControlComponent } from './components/elevation-control/elevat
 import { AttentionControlComponent } from './components/attention-control/attention-control';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { StudioSidebarComponent, type StudioNavCount } from './components/studio-sidebar/studio-sidebar';
-import { resolveStudioNav, studioNavItem, type StudioNavItemId, type StudioNavTarget } from './studio-nav.model';
+import { resolveStudioNav, studioNavItem, workspaceSettingsPageTitle, type StudioNavItemId, type StudioNavTarget } from './studio-nav.model';
+import { withRouteSegment } from '../../core/navigation/url-hash.util';
+import { studioProjectSlug } from '../../core/navigation/studio-project-slug.util';
 import { OrchestratorPanelStateService } from '../orchestrator';
 import type { WorkspaceSettingsSection } from '../../core/workspace/workspace-overlays.service';
 import type { MagazineChild } from '../magazine/magazine-view/magazine-view';
@@ -274,9 +276,14 @@ export class StudioShellComponent {
    */
   pickProject(name: string | null, openHub = false): void {
     this.closePickerMenu();
+    const active = this.activeTab();
+    // AGT-5022: on Instructions the picker chooses the project the instructions are shown for.
+    if (active?.kind === 'workspace-settings' && this.workspaceOverlays.section() === 'prompts' && !openHub) {
+      this.openInstructions(name);
+      return;
+    }
     if (name === null) { this.openBoard('__all__'); return; }
     if (openHub) { this.openHub(name); return; }
-    const active = this.activeTab();
     if (active?.kind === 'hub') {
       this.tabState.open({ kind: 'hub', projectName: name, section: active.section });
       return;
@@ -539,6 +546,11 @@ export class StudioShellComponent {
       return taskTabProjectScope(tab, key => this.findJob(key)?.projectName) ?? null;
     }
     if (tab.kind === 'activity') return this.findJob(tab.taskKey)?.projectName ?? null;
+    if (tab.kind === 'workspace-settings' && this.workspaceOverlays.section() === 'prompts') {
+      // AGT-5022: the Instructions page carries the picked project in its route.
+      const slug = this.workspaceOverlays.instructionsProject();
+      return slug ? this.knownProjectNames().find(name => studioProjectSlug(name) === slug) ?? null : null;
+    }
     return null;
   });
 
@@ -771,7 +783,8 @@ export class StudioShellComponent {
 
   onNavItem(id: StudioNavItemId): void {
     this.panelState.setMobileNavOpen(false);
-    this.openNavTarget(studioNavItem(id).views[0].target);
+    const target = studioNavItem(id).views[0]?.target;
+    if (target) this.openNavTarget(target);
   }
 
   onAreaView(viewId: string): void {
@@ -794,7 +807,13 @@ export class StudioShellComponent {
       case 'projects': this.tabState.open({ kind: 'welcome', page: 'projects' }); return;
       case 'decisions': this.tabState.open({ kind: 'decision-desk', view: target.view }); return;
       case 'chat': this.chatToggle.emit(); return;
-      case 'workbenches': this.openWorkbenches(this.activeProjectName()); return;
+      case 'documents': this.openDocumentBoard(this.activeProjectName()); return;
+      case 'wiki': {
+        const project = this.navProject();
+        this.tabState.open(project ? { kind: 'hub', projectName: project, section: 'wiki' } : { kind: 'welcome', page: 'projects' });
+        return;
+      }
+      case 'instructions': this.openInstructions(this.activeProjectName()); return;
       case 'hub': {
         const project = this.navProject();
         this.tabState.open(project ? { kind: 'hub', projectName: project, section: target.section } : { kind: 'welcome', page: 'projects' });
@@ -813,6 +832,24 @@ export class StudioShellComponent {
       case 'environment': this.environmentOpen.set(true); return;
       case 'graph': this.headerCockpit.openGraph(); return;
     }
+  }
+
+  /**
+   * AGT-5022: Documents opens as the board by state. The board view is route
+   * state (`?board=`) of the Documents route, so the item navigates there and
+   * the route sync opens the view; `#/workbenches` without it stays the list.
+   */
+  private openDocumentBoard(projectName: string | null): void {
+    const path = projectName ? `/projects/${studioProjectSlug(projectName)}/workbenches` : '/workbenches';
+    const target = withRouteSegment(window.location.hash, `${path}?board=1`);
+    if (window.location.hash !== target) window.location.hash = target;
+    else this.openWorkbenches(projectName);
+  }
+
+  /** AGT-5022: the Instructions page for the picked project, or for the whole workspace with All projects. */
+  private openInstructions(projectName: string | null): void {
+    this.workspaceOverlays.openInstructions(projectName ? studioProjectSlug(projectName) : null);
+    this.tabState.open({ kind: 'workspace-settings' });
   }
 
   openWorkspaceSettingsSection(section: WorkspaceSettingsSection): void {
@@ -912,7 +949,7 @@ export class StudioShellComponent {
       }
       case 'url-preview':
         return this.findProjectUrl(tab.projectName, tab.urlId)?.label || tab.urlId;
-      case 'workspace-settings': return 'Workspace settings';
+      case 'workspace-settings': return workspaceSettingsPageTitle(this.workspaceOverlays.section());
       case 'team': return teamTabLabel(tab, this.registryProjects());
       case 'deployment-dashboard': return 'Deployment dashboard';
       case 'structure': return 'Structure';
