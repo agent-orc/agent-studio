@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, effect, inject, input, signal } fro
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import {
-  changeActorLabel, changeDiffLabel, versionHistoryUrl, versionLabel,
+  changeActorLabel, changeDiffLabel, changeEffectLabel, changeEffectTone, versionHistoryUrl, versionLabel,
   type VersionHistory, type VersionHistoryEntry,
 } from '../decision-record';
 
@@ -30,6 +30,8 @@ export class VersionHistoryComponent {
   protected readonly error = signal(false);
   protected readonly actor = changeActorLabel;
   protected readonly diff = changeDiffLabel;
+  protected readonly effectLabel = changeEffectLabel;
+  protected readonly effectTone = changeEffectTone;
   protected readonly headingId = `version-history-${nextId++}`;
 
   constructor() {

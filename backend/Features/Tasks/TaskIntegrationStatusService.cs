@@ -453,6 +453,7 @@ public sealed partial class TaskIntegrationStatusService
             && ReadLatestPushStep(job) is { Status: PipelineStepStatus.Failed, Reason: { } reason,
                 Verdict: RuntimeAssetPublicationResult.IncompatibleStatus
                     or AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible
+                    or AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit
                     or RuntimeAssetPublicationPolicy.EvidenceUnavailable
                     or RuntimeAssetPublicationPolicy.EvidenceChanged } refused
             && (ReadLatestMergeStep(job)?.CompletedAt is not { } latest || latest <= refused.CompletedAt))

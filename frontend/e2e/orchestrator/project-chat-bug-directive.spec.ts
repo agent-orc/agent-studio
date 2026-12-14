@@ -1,4 +1,5 @@
 import { test, expect, Page, Route } from '@playwright/test';
+import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 
 /**
  * Slice E: chat-input directive `/bug <description>`.
@@ -37,6 +38,7 @@ async function stubOrchestratorChat(page: Page): Promise<void> {
       body: JSON.stringify({ project: 'demo-project', turns: [] })
     });
   });
+  await installStreamedTurnBridge(page);
 }
 
 async function captureCreateJob(
@@ -64,7 +66,7 @@ async function captureCreateJob(
 async function openProjectChat(page: Page): Promise<void> {
   await page.goto('/');
   await page.waitForLoadState('domcontentloaded');
-  const toggle = page.getByTestId('orch-side-sheet-toggle');
+  const toggle = page.getByTestId('studio-nav-chat');
   await expect(toggle).toBeVisible({ timeout: 10_000 });
   await toggle.click();
   const sheet = page.getByTestId('orch-side-sheet');

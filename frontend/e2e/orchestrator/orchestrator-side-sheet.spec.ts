@@ -26,7 +26,7 @@ test.describe('Orchestrator side sheet', () => {
     await page.waitForTimeout(800);
     await page.screenshot({ path: `${SHOTS}/01-board-closed.png`, fullPage: false });
 
-    const toggle = page.getByTestId('orch-side-sheet-toggle');
+    const toggle = page.getByTestId('studio-nav-chat');
     await expect(toggle).toBeVisible({ timeout: 10_000 });
     await toggle.click();
 

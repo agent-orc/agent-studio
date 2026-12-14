@@ -2,13 +2,18 @@
 # 2026). Flux applies this overlay as Kustomization studio-dev
 # (../../flux/environment-repository/README.md). Overlay settings: namespace, hostname, ingress,
 # storage and runtime class, replica counts and resources, the AGT-4893 pilot
-# cap of 8 cores and 16 GiB, and one coding and one review slot.
+# cap of 8 cores and 16 GiB, and the DEV runner roles with one coding and one
+# review slot (runners.yaml, AGT-5033). Install runbook:
+# docs/operations/agt-dev/install.md.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: studio-dev
 resources:
   - ../../base
   - resource-quota.yaml
+  - runners.yaml
+configurations:
+  - runner-image.yaml
 configMapGenerator:
   - name: studio-api
     behavior: merge
@@ -24,7 +29,7 @@ configMapGenerator:
     literals:
       - STUDIO_DOMAIN=studio-dev.kori.internal
       - STUDIO_TRUSTED_PROXIES=10.42.0.0/16
-  # The DEV execution slots. The DEV runner roles (AGT-5033) and the agent
+  # The DEV execution slots. The DEV runner roles (runners.yaml) and the agent
   # Jobs in studio-dev-jobs (AGT-5039) take their parallelism from here.
   - name: studio-execution-slots
     options:

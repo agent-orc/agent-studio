@@ -1,4 +1,5 @@
 import { test, expect, Page, Request } from '@playwright/test';
+import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 
 /**
  * F14 regression coverage for the subtle orchestrator-chat context chip,
@@ -66,6 +67,7 @@ async function stubChatAndCapture(page: Page): Promise<CapturedRequest[]> {
     });
   });
 
+  await installStreamedTurnBridge(page);
   return captured;
 }
 
@@ -166,7 +168,7 @@ async function stubProjectsAndJobs(page: Page) {
 async function openSideSheet(page: Page) {
   await page.goto('/');
   await page.waitForLoadState('domcontentloaded');
-  const toggle = page.getByTestId('orch-side-sheet-toggle');
+  const toggle = page.getByTestId('studio-nav-chat');
   await expect(toggle).toBeVisible({ timeout: 10_000 });
   await toggle.click();
   const sheet = page.getByTestId('orch-side-sheet');

@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, effect, inject, input, signal } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import {
-  changeActorLabel, changeDiffLabel, versionKindLabel, type DecisionChangeEntry,
+  changeActorLabel, changeDiffLabel, changeEffectLabel, changeEffectTone, versionKindLabel, type DecisionChangeEntry,
 } from '../../../decision-records/decision-record';
 
 /** AGT-4976: the decision log filter "Changes": every change and team-change record, newest first. */
@@ -22,6 +22,8 @@ export class ChangeDecisionListComponent {
   protected readonly actor = changeActorLabel;
   protected readonly diff = changeDiffLabel;
   protected readonly kindLabel = versionKindLabel;
+  protected readonly effectLabel = changeEffectLabel;
+  protected readonly effectTone = changeEffectTone;
 
   constructor() {
     effect(onCleanup => {

@@ -913,6 +913,49 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
         await AssertNextMergeEntersAsync(originalBase);
     }
 
+    /// <summary>
+    /// AGT-5045: files the deployed readers read by content above the 2 MiB fixture limit can
+    /// never pass. Integration fails at once with its own failure code and names the measured
+    /// total and the largest files; no runtime catalog wait starts, so the card escalates now
+    /// instead of after six hours as <c>RuntimeCatalogTimedOut</c>.
+    /// </summary>
+    [Fact]
+    public async Task GreenGateThenFixtureLimit_FailsAtOnceWithoutACatalogWait()
+    {
+        var worker = new HandoffWorker(_root) { CoordinatorStopsAtFirstProbe = false, Complete = true };
+        var stack = Build(false, worker: worker);
+        var files = new Dictionary<string, string>
+        {
+            [ProjectPreparationPaths.Definition] = "schemaVersion: 1\nstack: [node]\ncommands:\n"
+                + "  prepare: .agent-studio/prepare\n  test:\n    - node scripts/check-a.mjs\n    - node scripts/check-b.mjs\n",
+            [ProjectPreparationPaths.Script] = "#!/bin/sh\ntrue\n",
+            ["scripts/check-a.mjs"] = "//" + new string('a', 1200 * 1024) + "\n",
+            ["scripts/check-b.mjs"] = "//" + new string('b', 1000 * 1024) + "\n",
+        };
+        var (folder, request) = SeedHandoff(stack, worker, files: files);
+        var originalBase = Git(_origin, "rev-parse", "develop");
+
+        var result = await MergeHandoff(stack, folder, request);
+
+        Assert.Equal(MergeIntoIntegrationOutcome.Error, result.Outcome);
+        Assert.Equal(AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit, result.FailureCode);
+        Assert.Contains("runtime-asset-fixture-limit", result.Error);
+        Assert.Contains($"above the limit of {2 * 1024 * 1024} bytes", result.Error);
+        Assert.Contains($"scripts/check-a.mjs ({1200 * 1024 + 3} bytes), scripts/check-b.mjs ({1000 * 1024 + 3} bytes)",
+            result.Error);
+        Assert.Contains("was released", result.Error);
+        Assert.Equal(TaskStates.Escalated,
+            MonolithTransitionAdapter.IntegrationResult(result.Outcome.ToString(), 0).TaskState);
+        Assert.StartsWith("[runtime-asset-fixture-limit] ", RemoteDeliveryParkReason.For(result));
+        Assert.Null(MergeIntoDevelopRunner.ReadRuntimeCatalogWait(stack.Pipeline.Read(folder), request.ReviewedResultSha));
+        Assert.Null(await stack.Runner.CheckRuntimeCatalogWaitAsync(request, operatorRetry: false));
+        Assert.Equal(AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit, MergeStep(stack, folder).FailureCode);
+        Assert.Null(IntegrationGateJournal.Read(folder));
+        Assert.Equal(originalBase, Line());
+        Assert.Equal(originalBase, Git(_origin, "rev-parse", "develop"));
+        await AssertNextMergeEntersAsync(originalBase);
+    }
+
     [Fact]
     public async Task DeferredPushWithoutCatalog_ProjectsBlockerAndBacksOff()
     {
@@ -1210,9 +1253,9 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
     }
 
     private (string Folder, RemoteDeliveryIntegrationRequest Request) SeedHandoff(Stack stack, HandoffWorker worker,
-        bool runtimeAsset = false)
+        bool runtimeAsset = false, IReadOnlyDictionary<string, string>? files = null)
     {
-        var folder = SeedDelivery(stack, "handoff", TaskStates.AutoReview, runtimeAsset);
+        var folder = SeedDelivery(stack, "handoff", TaskStates.AutoReview, runtimeAsset, files);
         var sha = Head("task/handoff");
         Git(_repo, "push", "-q", "origin", "task/handoff");
         ReviewSubjectStore.Write(folder, new ReviewSubjectRecord
@@ -1395,10 +1438,16 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
     /// A delivered card in Human Review whose work sits on its own task branch,
     /// exactly as an integrate-on-delivery run leaves it.
     /// </summary>
-    private string SeedDelivery(Stack stack, string id, string state = TaskStates.HumanReview, bool runtimeAsset = false)
+    private string SeedDelivery(Stack stack, string id, string state = TaskStates.HumanReview, bool runtimeAsset = false,
+        IReadOnlyDictionary<string, string>? files = null)
     {
         Git(_repo, "checkout", "-q", "-b", "task/" + id, "develop");
         File.WriteAllText(Path.Combine(_repo, id + ".txt"), id + "\n");
+        foreach (var (path, content) in files ?? new Dictionary<string, string>())
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(_repo, path))!);
+            File.WriteAllText(Path.Combine(_repo, path), content);
+        }
         if (runtimeAsset)
         {
             // A runtime asset change needs compatibility evidence before it may

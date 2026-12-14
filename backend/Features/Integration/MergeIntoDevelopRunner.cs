@@ -1160,7 +1160,9 @@ public sealed partial class MergeIntoDevelopRunner
                             _batchGates.ReopenPending(reviewAttempt);
                     }
                     result = MergeIntoIntegrationResult.Failed(
-                        AcceptedIntegrationFailureCodes.IntegrationPushBlocked,
+                        inlinePush.Status == AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit
+                            ? AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit
+                            : AcceptedIntegrationFailureCodes.IntegrationPushBlocked,
                         replayCovered || (originalOrigin is not null && repair is { Success: true } && replay == 0)
                             ? "Publication was rejected after origin moved; the lane was restored for replay on origin."
                             : repair is { Success: true }
@@ -2783,6 +2785,7 @@ public sealed partial class MergeIntoDevelopRunner
         {
             FailureCode = status == AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible
                 || status == AcceptedIntegrationFailureCodes.BuildGateFailed
+                || status == AcceptedIntegrationFailureCodes.RuntimeAssetFixtureLimit
                 ? status : AcceptedIntegrationFailureCodes.IntegrationPushBlocked,
         };
 

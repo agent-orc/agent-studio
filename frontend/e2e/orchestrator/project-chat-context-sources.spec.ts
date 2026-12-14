@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { installOrchestratorChatBootstrap } from '../helpers/orchestrator-chat-bootstrap';
 import { setTheme } from '../helpers/theme';
+import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 
 const PROJECT = 'context-fixture';
 const RESULTS = resolve(process.env.JOB_RESULTS_DIR ?? resolve(process.cwd(), '..', 'results', 'AGT-2573'));
@@ -96,12 +97,13 @@ async function installContextFixtures(page: Page) {
     );
     await json(route, { project: PROJECT, reply: turns.at(-1) });
   });
+  await installStreamedTurnBridge(page);
   return captured;
 }
 
 async function openChat(page: Page) {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
-  await page.getByTestId('orch-side-sheet-toggle').click();
+  await page.getByTestId('studio-nav-chat').click();
   await expect(page.getByTestId('chat-input')).toBeVisible();
 }
 
@@ -166,7 +168,7 @@ test('project chat attaches known sources, inspects the persisted receipt, and k
   await page.screenshot({ path: resolve(RESULTS, 'project-chat-context-inspector--mocked-dark.png'), fullPage: false });
 
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.getByTestId('orch-side-sheet-toggle').click();
+  await page.getByTestId('studio-nav-chat').click();
   await expect(page.getByTestId('orch-context-inspect-toggle')).toBeVisible();
   await page.getByTestId('orch-open-chats-panel').click();
   await expect(page.getByTestId('chat-sessions-panel')).toBeVisible();

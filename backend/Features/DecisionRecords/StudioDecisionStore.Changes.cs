@@ -8,7 +8,12 @@ namespace AgentStudio.DecisionRecords;
 /// <summary>A change record as an object's version history and the magazine list it (AGT-4976).</summary>
 public sealed record StudioChangeEntry(string DecisionId, string Kind, string Question, DateTime AtUtc,
     string ActorKind, string Actor, string? Reason, StudioChange? Change, string? ProjectId,
-    decimal? WeeklyCostChangeUsd = null);
+    decimal? WeeklyCostChangeUsd = null)
+{
+    /// <summary>The measured effect after the change (AGT-4978); absent until the first measurement.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioChangeEffectSummary? Effect { get; init; }
+}
 
 /// <summary>
 /// AGT-4976: every deliberate new version of a watched object writes exactly one decision
@@ -315,15 +320,24 @@ public sealed partial class StudioDecisionStore
             records.AddRange(TeamDecisions().Where(record => record.Timeline[0] is { TeamChange: { } team, Change: null }
                 && StudioVersionIdentity.TeamId(new(team.WorkspaceId, team.ProjectId)) == id
                 && records.All(known => known.Id != record.Id)));
-        return records.Select(Entry).OfType<StudioChangeEntry>().OrderByDescending(entry => entry.AtUtc).ToArray();
+        return WithEffects(records.Select(Entry).OfType<StudioChangeEntry>().OrderByDescending(entry => entry.AtUtc));
     }
 
     /// <summary>Every change and team-change record in a window, newest first.</summary>
     internal IReadOnlyList<StudioChangeEntry> Changes(DateTime after, DateTime through) =>
-        ReadWhere("d.source LIKE $key", StudioChanges.Kind + ":%").Concat(TeamDecisions())
+        WithEffects(ReadWhere("d.source LIKE $key", StudioChanges.Kind + ":%").Concat(TeamDecisions())
             .Select(Entry).OfType<StudioChangeEntry>()
             .Where(entry => entry.AtUtc >= after && entry.AtUtc < through)
-            .OrderByDescending(entry => entry.AtUtc).ToArray();
+            .OrderByDescending(entry => entry.AtUtc));
+
+    private StudioChangeEntry[] WithEffects(IEnumerable<StudioChangeEntry> entries)
+    {
+        var rows = entries.ToArray();
+        if (rows.Length == 0) return rows;
+        var effects = EffectSummaries();
+        return rows.Select(entry => effects.TryGetValue(entry.DecisionId, out var effect) ? entry with { Effect = effect } : entry)
+            .ToArray();
+    }
 
     internal static StudioChangeEntry? Entry(StudioDecisionRecord record)
     {

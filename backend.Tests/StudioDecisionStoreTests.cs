@@ -67,10 +67,12 @@ public sealed class StudioDecisionStoreTests : IDisposable
         var endpoints = factory.Services.GetServices<EndpointDataSource>().SelectMany(source => source.Endpoints)
             .OfType<RouteEndpoint>().Where(route =>
                 route.RoutePattern.RawText?.StartsWith("/api/decision-records", StringComparison.Ordinal) == true).ToArray();
-        // AGT-4976 added GET /changes, the decision log filter "Changes".
-        Assert.Equal(11, endpoints.Length);
+        // AGT-4976 added GET /changes, the decision log filter "Changes". AGT-4978 added GET and POST
+        // /{id}/effect; its POST measures for any reader of the record and so declares project read.
+        Assert.Equal(13, endpoints.Length);
         Assert.All(endpoints, endpoint => Assert.Equal(
             endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Contains("POST")
+                && endpoint.RoutePattern.RawText != "/api/decision-records/{id}/effect"
                 ? IamPermissions.WorkspaceAdminister : IamPermissions.ProjectRead,
             endpoint.Metadata.GetMetadata<RequiredPermissionMetadata>()?.Permission));
         using var refused = await client.PostAsJsonAsync($"/api/decision-records/{id}/override",

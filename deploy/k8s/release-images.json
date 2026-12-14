@@ -18,6 +18,10 @@
     "operations-agent": {
       "repository": "ghcr.io/agent-orc/agent-operations-agent",
       "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "runner": {
+      "repository": "ghcr.io/agent-orc/agent-host",
+      "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
     }
   }
 }

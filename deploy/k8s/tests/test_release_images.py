@@ -27,7 +27,7 @@ def released_record(release="v1.2.3"):
         "schemaVersion": 1,
         "release": release,
         "commit": COMMIT,
-        "images": {key: {"repository": repository, "digest": digest("abcd"[index])}
+        "images": {key: {"repository": repository, "digest": digest("abcde"[index])}
                    for index, (key, (repository, _)) in enumerate(release_images.IMAGES.items())},
     }
 
