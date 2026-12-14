@@ -292,6 +292,8 @@ async function storedViewKeys(page: Page): Promise<string[]> {
 const hubRow = (page: Page) => page.getByTestId(`studio-explorer-project-hub-${PROJECT}`);
 const wikiRow = (page: Page) => page.getByTestId(`studio-explorer-project-wiki-${PROJECT}`);
 const rail = (page: Page, key: string) => page.getByTestId(`project-shell-rail-${key}`);
+/** AGT-5022: the Wiki is a page of its own, without the project hub rail. */
+const wikiPage = (page: Page) => page.getByTestId('project-shell-panel-wiki');
 
 test.describe('Project ⇄ Wiki switch with the Hub view already open (AGT-2023)', () => {
   test('the sidebar Overview and Wiki items move the open Hub between its sections', async ({ page }) => {
@@ -313,7 +315,7 @@ test.describe('Project ⇄ Wiki switch with the Hub view already open (AGT-2023)
 
     // (a) The Wiki rail is an internal destination; it opens the Wiki view.
     await rail(page, 'wiki').click();
-    await expect(rail(page, 'wiki')).toHaveAttribute('aria-current', 'page');
+    await expect(wikiPage(page)).toBeVisible();
     await expect(page.getByTestId('studio-nav-wiki')).toHaveAttribute('aria-current', 'page');
     await shot(page, 'acceptance-01-internal-link-opens-wiki.png');
 
@@ -324,7 +326,7 @@ test.describe('Project ⇄ Wiki switch with the Hub view already open (AGT-2023)
 
     // (c) Wiki again reuses the one Wiki view.
     await openSidebarItem(page, 'wiki');
-    await expect(rail(page, 'wiki')).toHaveAttribute('aria-current', 'page');
+    await expect(wikiPage(page)).toBeVisible();
     await shot(page, 'acceptance-02-repeat-click-reuses-wiki.png');
     expect((await storedViewKeys(page)).sort()).toEqual([`hub:${PROJECT}`, `hub:${PROJECT}:wiki`]);
   });
@@ -336,8 +338,7 @@ test.describe('Project ⇄ Wiki switch with the Hub view already open (AGT-2023)
 
     // 1) Open the Wiki first: the Hub opens deep-linked to the Wiki rail.
     await wikiRow(page).click();
-    await expect(page.getByTestId('project-shell')).toBeVisible({ timeout: 15_000 });
-    await expect(rail(page, 'wiki')).toHaveAttribute('aria-current', 'page', { timeout: 5_000 });
+    await expect(wikiPage(page)).toBeVisible({ timeout: 15_000 });
     await shot(page, '01-wiki-open--mocked.png');
 
     // 2) The bug: with the Hub already open, clicking "Deck" used to do
@@ -350,7 +351,7 @@ test.describe('Project ⇄ Wiki switch with the Hub view already open (AGT-2023)
     // 3) And the reverse direction: from Overview, "Wiki" moves back.
     await expandProject(page);
     await wikiRow(page).click();
-    await expect(rail(page, 'wiki')).toHaveAttribute('aria-current', 'page', { timeout: 5_000 });
+    await expect(wikiPage(page)).toBeVisible({ timeout: 5_000 });
     await shot(page, '03-clicked-wiki-back-to-wiki--mocked.png');
 
     // No duplicate Hub view was spun up across all the switching.
@@ -365,7 +366,7 @@ test.describe('Project ⇄ Wiki switch with the Hub view already open (AGT-2023)
 
     await rail(page, 'wiki').click();
 
-    await expect(rail(page, 'wiki')).toHaveAttribute('aria-current', 'page');
+    await expect(wikiPage(page)).toBeVisible();
     await expect(page.getByTestId('studio-view-title')).toContainText('Wiki');
     expect((await storedViewKeys(page)).sort()).toEqual([`hub:${PROJECT}`, `hub:${PROJECT}:wiki`]);
   });

@@ -150,7 +150,8 @@ async function stubBackgroundApis(page: Page) {
 }
 
 // AGT-2035 — the consolidated Settings view. Summary was removed; Appearance,
-// Updates, Workspaces (Global) were added. Each
+// Updates, Workspaces (Global) were added. AGT-5022 moved Instructions, Users
+// and Installation to pages of their own (tested below). Each
 // section keeps a stable outer overlay test id + an inner component test id.
 const SECTIONS: { key: string; overlayTestid: string; innerTestid: string }[] = [
   { key: 'operations', overlayTestid: 'workspace-operations-overlay', innerTestid: 'workspace-operations' },
@@ -158,7 +159,6 @@ const SECTIONS: { key: string; overlayTestid: string; innerTestid: string }[] = 
   { key: 'updates', overlayTestid: 'workspace-updates-overlay', innerTestid: 'updates-settings' },
   { key: 'workspaces', overlayTestid: 'workspace-management-overlay', innerTestid: 'workspace-management' },
   { key: 'caps', overlayTestid: 'cli-admin-overlay', innerTestid: 'cli-admin-panel' },
-  { key: 'prompts', overlayTestid: 'prompt-admin-overlay', innerTestid: 'prompt-admin-panel' },
   { key: 'retention', overlayTestid: 'workspace-retention-overlay', innerTestid: 'retention-admin' },
   { key: 'tokens', overlayTestid: 'workspace-tokens-overlay', innerTestid: 'token-usage-section' },
   { key: 'screenshots', overlayTestid: 'workspace-screenshots-overlay', innerTestid: 'workspace-screenshots' },
@@ -179,7 +179,7 @@ test.describe('Workspace settings home (Dach)', () => {
     await openSidebarItem(page, 'settings');
 
     await expect(settingsHome(page)).toBeVisible();
-    await expect(page.getByTestId('workspace-settings-title')).toBeVisible();
+    await expect(page.getByTestId('studio-view-title')).toHaveText('Workspace settings');
     await expect(page.getByTestId('workspace-settings-overview')).toBeVisible();
 
     for (const { key } of SECTIONS) {
@@ -199,16 +199,15 @@ test.describe('Workspace settings home (Dach)', () => {
     await openSidebarItem(page, 'settings');
     await expect(settingsHome(page)).toBeVisible();
     if (SETTINGS_SHOT_PHASE === 'after') {
+      // AGT-5022: Increment 3 section tabs; Users, Installation and
+      // Instructions left the row for pages of their own.
       const rail = page.getByTestId('workspace-settings-rail');
-      const rows = rail.locator('app-tree-row button[data-testid^="workspace-settings-rail-"]');
-      await expect(page.getByTestId('workspace-settings-group-general')).toBeVisible();
-      await expect(page.getByTestId('workspace-settings-group-global')).toBeVisible();
-      await expect(page.getByTestId('workspace-settings-group-workspace')).toBeVisible();
-      await expect(rows).toHaveCount(18);
-      for (const row of await rows.all()) {
-        await expect(row.locator('app-studio-icon')).toHaveCount(1);
-        await expect(row.locator('svg')).toHaveAttribute('stroke', 'currentColor');
+      const rows = rail.locator('button[data-testid^="workspace-settings-rail-"]');
+      await expect(rows).toHaveCount(15);
+      for (const key of ['access', 'first-run', 'prompts']) {
+        await expect(page.getByTestId(`workspace-settings-rail-${key}`)).toHaveCount(0);
       }
+      await expect(page.getByTestId('workspace-settings-rail-overview')).toHaveAttribute('aria-current', 'page');
       const railText = await rail.innerText();
       expect(railText).not.toMatch(/\p{Extended_Pictographic}/u);
     }
@@ -227,8 +226,13 @@ test.describe('Workspace settings home (Dach)', () => {
     const picker = page.getByTestId('workspace-settings-picker');
     await expect(picker).toBeVisible();
     await expect(page.getByTestId('workspace-settings-rail')).toBeHidden();
-    await picker.locator('select').selectOption('first-run');
+    await picker.locator('select').selectOption('updates');
+    await expect(page.getByTestId('updates-settings')).toBeVisible();
+    expect((await page.getByTestId('updates-settings').boundingBox())?.y).toBeLessThan(844);
+    // AGT-5022: the checklist is the Installation page, without a picker.
+    await openSidebarItem(page, 'installation');
     await expect(page.getByTestId('first-run-checklist')).toBeVisible();
+    await expect(picker).toHaveCount(0);
     expect((await page.getByTestId('first-run-checklist').boundingBox())?.y).toBeLessThan(844);
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
@@ -339,6 +343,28 @@ test.describe('Workspace settings home (Dach)', () => {
     await expect(page.getByTestId('cli-usage-detail-trend')).toBeVisible();
     await expect(page.getByTestId('cli-usage-detail-headroom')).toHaveCount(0);
     await expect(page.getByTestId('cli-usage-detail-cli-claude')).toHaveCount(0);
+  });
+
+  test('overlay routes forward to the Users, Installation and Instructions pages (AGT-5022)', async ({ page }) => {
+    const forwards = [
+      ['/workspace/settings/access?section=people', '#/users?section=people', 'users', 'Users', 'workspace-access-overlay'],
+      ['/workspace/settings/first-run', '#/installation', 'installation', 'Installation', 'workspace-first-run-overlay'],
+      ['/workspace/settings/prompts', '#/instructions', 'instructions', 'Instructions', 'prompt-admin-overlay'],
+      ['/workspace/prompts', '#/instructions', 'instructions', 'Instructions', 'prompt-admin-overlay'],
+      ['/settings', '#/workspace/settings', 'settings', 'Workspace settings', 'workspace-settings-overview-panel'],
+    ] as const;
+    for (const [route, target, item, title, panel] of forwards) {
+      await page.goto(`/#${route}`);
+      await expect.poll(() => new URL(page.url()).hash).toBe(target);
+      await expect(page.getByTestId(panel)).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('studio-view-title')).toHaveText(title);
+      await expect(page.getByTestId(`studio-nav-${item}`)).toHaveAttribute('aria-current', 'page');
+      // The pages split off the settings carry no settings section tabs.
+      await expect(page.getByTestId('workspace-settings-rail')).toHaveCount(item === 'settings' ? 1 : 0);
+    }
+    // The overview cards still reach every page.
+    await page.getByTestId('workspace-settings-card-access').click();
+    await expect.poll(() => new URL(page.url()).hash).toBe('#/users');
   });
 
   test('deep-link #/workspace/settings opens the home on the overview', async ({ page }) => {

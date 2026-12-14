@@ -17,6 +17,15 @@ public sealed record MilestoneResult(Milestone? Milestone, string? Error = null,
 public sealed record MilestoneListResult(MilestoneList? List, string? Error = null, string? Message = null, int Status = 200);
 
 /// <summary>
+/// What a proposal at <see cref="Commit"/> would carry if it were made now: the comparison
+/// with the previous confirmed milestone, the usage and the decided card records. The
+/// Chronicler (AGT-5025) reads it to write the story; the proposal computes it again.
+/// </summary>
+public sealed record MilestoneComparisonPreview(string Project, string Commit, string? PreviousMilestoneId,
+    MilestoneCodeChange CodeChange, MilestoneUiChange UiChange, MilestoneUsage Usage,
+    IReadOnlyList<MilestoneDecisionLink> Decisions);
+
+/// <summary>
 /// Proposes, confirms and rejects milestones of a project (AGT-5024). The code
 /// and UI comparison with the previous confirmed milestone, the token usage of
 /// the cards completed since then and their decision records are computed
@@ -62,6 +71,24 @@ public sealed class MilestoneService(
         var all = store.List(project);
         var listed = MilestoneProgress.Filter(all, filter, caller);
         return new(new MilestoneList(listed, MilestoneProgress.Summarize(all, listed, caller), MilestoneProgress.Days(listed)));
+    }
+
+    /// <summary>The commit reference of the project repository's current head.</summary>
+    internal const string Head = "HEAD";
+
+    /// <summary>
+    /// The comparison a proposal at <paramref name="commitRef"/>, a commit ID or <see cref="Head"/>,
+    /// would store now; null when the project or commit is unknown.
+    /// </summary>
+    internal MilestoneComparisonPreview? Preview(string projectName, string commitRef)
+    {
+        if (ResolveProject(projectName) is not { } project || git.ResolveRepoRootForProject(project) is not { } repo
+            || (commitRef.Trim() == Head ? git.GetHeadShaCached(repo) : commitRef.Trim()) is not { } commitId
+            || git.ResolveCommitId(repo, commitId) is not { } commit)
+            return null;
+        var previous = PreviousConfirmed(store.List(project));
+        var cards = Cards(project, previous, clock.GetUtcNow().UtcDateTime);
+        return new(project, commit, previous?.Id, CodeChange(repo, previous, commit), cards.UiChange, cards.Usage, cards.Decisions);
     }
 
     public MilestoneResult Propose(string projectName, MilestoneProposal? body)
@@ -128,12 +155,16 @@ public sealed class MilestoneService(
     }
 
     public MilestoneResult Confirm(HttpContext context, string projectName, string id, MilestoneDecisionRequest? body)
-        => Decide(context, projectName, id, body, MilestoneStates.Confirmed);
+        => Decide(() => TaskCrudEndpoints.OperatorActor(context), projectName, id, body, MilestoneStates.Confirmed);
 
     public MilestoneResult Reject(HttpContext context, string projectName, string id, MilestoneDecisionRequest? body)
-        => Decide(context, projectName, id, body, MilestoneStates.Rejected);
+        => Decide(() => TaskCrudEndpoints.OperatorActor(context), projectName, id, body, MilestoneStates.Rejected);
 
-    private MilestoneResult Decide(HttpContext context, string projectName, string id, MilestoneDecisionRequest? body,
+    /// <summary>Confirms or rejects for the decider the body names; the Chronicler applies a team decision this way.</summary>
+    internal MilestoneResult Decide(string projectName, string id, MilestoneDecisionRequest body, string outcome)
+        => Decide(() => "", projectName, id, body, outcome);
+
+    private MilestoneResult Decide(Func<string> caller, string projectName, string id, MilestoneDecisionRequest? body,
         string outcome)
     {
         if (ResolveProject(projectName) is not { } project)
@@ -142,7 +173,7 @@ public sealed class MilestoneService(
         if (string.IsNullOrEmpty(reason) || reason.Length > ReasonLimit || reason.Contains('\0'))
             return MilestoneResult.Refuse(400, "invalid-milestone-decision",
                 $"Write a reason of up to {ReasonLimit:N0} characters.");
-        var decidedBy = body?.DecidedBy is { } named ? Line(named) : TaskCrudEndpoints.OperatorActor(context);
+        var decidedBy = body?.DecidedBy is { } named ? Line(named) : caller();
         if (string.IsNullOrEmpty(decidedBy) || decidedBy.Length > ActorLimit)
             return MilestoneResult.Refuse(400, "invalid-milestone-decision",
                 $"Name who decides in up to {ActorLimit} characters on one line.");
@@ -201,9 +232,13 @@ public sealed class MilestoneService(
             };
         // One decision record per milestone. A retry after the record was
         // written but the milestone was not finds the same record.
-        var key = decisions.WriteChoice(StudioDecisionWriter.Source("milestone", decisions.ProjectKey(project), proposed.Id),
-            project, Question(proposed), cardKey: null, step, options: Options)
-            ?? throw new InvalidOperationException("The decision record could not be written.");
+        var key = decisions.WriteChoice(DecisionSource(project, proposed.Id), project, Question(proposed), cardKey: null, step,
+            options: Options) ?? throw new InvalidOperationException("The decision record could not be written.");
+        // A record opened before the decision, as the Chronicler's team decision opens it
+        // (AGT-5025), takes the decision as a further step: open, or decided the same way.
+        if (decisions.Read(key) is { } opened && Effective(opened).Kind != step.Kind
+            && (opened.Status == StudioDecisionStatuses.Open || opened.Choice == choice))
+            decisions.Append(key, step.Kind, step);
         if (decisions.Read(key) is not { } record || record.Choice != choice)
             throw new MilestoneDecisionConflict(key);
         var link = MilestoneProgress.Link(record, MilestoneDecisionRelations.Decision);
@@ -222,6 +257,48 @@ public sealed class MilestoneService(
             Pitch = outcome == MilestoneStates.Confirmed ? record.Reasons ?? reason : null,
             Decisions = [link, .. proposed.Decisions.Where(entry => !string.Equals(entry.Key, key, StringComparison.OrdinalIgnoreCase))],
         };
+    }
+
+    private string DecisionSource(string project, string id) =>
+        StudioDecisionWriter.Source("milestone", decisions.ProjectKey(project), id);
+
+    private static StudioDecisionStep Effective(StudioDecisionRecord record) => record.Timeline.Last(entry => !entry.IsAdvisory);
+
+    /// <summary>
+    /// Opens the decision record of a proposed milestone before it is decided, with
+    /// <paramref name="proposer"/> as a team member of the record, and returns its key. A record
+    /// that already exists is returned unchanged. Confirm and reject then write their step on it.
+    /// </summary>
+    internal string? OpenDecision(Milestone milestone, string proposer, string reason)
+    {
+        var at = clock.GetUtcNow().UtcDateTime;
+        var step = StudioDecisionWriter.Step("milestone-proposed", at, null, reason, proposer, DeciderKind(proposer),
+            StudioDecisionStatuses.Open);
+        return decisions.Create(DecisionSource(milestone.Project, milestone.Id), milestone.Project, Question(milestone), Options,
+            new StudioDecisionPlaces { TeamMemberIds = [proposer] }, step);
+    }
+
+    /// <summary>True while the milestone is still proposed.</summary>
+    internal bool Undecided(string projectName, string id) =>
+        ResolveProject(projectName) is { } project && store.Read(project, id)?.State == MilestoneStates.Proposed;
+
+    /// <summary>
+    /// Writes the stored decision of a decided milestone again as the record's last step when a
+    /// team decision step landed after it, so the record shows the outcome the milestone holds.
+    /// </summary>
+    internal void Reassert(string projectName, string id)
+    {
+        if (ResolveProject(projectName) is not { } project
+            || store.Read(project, id) is not { State: not MilestoneStates.Proposed, DecisionRecordKey: { } key } decided
+            || decisions.Read(key) is not { } record)
+            return;
+        var choice = decided.State == MilestoneStates.Confirmed ? "confirm" : "reject";
+        if (record.Status != StudioDecisionStatuses.Open && record.Choice == choice) return;
+        var actor = decided.DecidedBy ?? decided.ProposedBy;
+        var step = StudioDecisionWriter.Step("milestone-" + choice, decided.DecidedAt ?? clock.GetUtcNow().UtcDateTime, choice,
+            decided.DecisionReason, actor, DeciderKind(actor));
+        var operation = $"milestone-{choice}:reassert:{record.Timeline.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+        decisions.Append(key, operation, step);
     }
 
     /// <summary>

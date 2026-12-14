@@ -1,5 +1,5 @@
 import type { DecisionsView, StudioTab } from '../../core/navigation/studio-tab';
-import type { WorkspaceSettingsSection } from '../../core/workspace/workspace-overlays.service';
+import { WORKSPACE_SETTINGS_PAGE_TITLES, workspaceSettingsPage, type WorkspaceSettingsSection } from '../../core/workspace/workspace-overlays.service';
 
 /**
  * Increment 3 sidebar (AGT-5019, docs/design/README.md "Shell mapping").
@@ -30,7 +30,9 @@ export type StudioNavTarget =
   | { kind: 'decisions'; view: DecisionsView }
   | { kind: 'progress' }
   | { kind: 'chat' }
-  | { kind: 'workbenches' }
+  | { kind: 'documents' }
+  | { kind: 'wiki' }
+  | { kind: 'instructions' }
   | { kind: 'hub'; section: string }
   | { kind: 'goals' }
   | { kind: 'team' }
@@ -51,6 +53,8 @@ export interface StudioNavItem {
   readonly label: string;
   /** The first view is what the sidebar item opens. */
   readonly views: readonly StudioNavView[];
+  /** A separate page the item links to in a new browser tab instead of opening a view. */
+  readonly href?: string;
   /** Shown only to owner and operator sessions; product and approver sessions never reached these views. */
   readonly operatorOnly?: true;
 }
@@ -73,6 +77,13 @@ function view(id: string, label: string, target: StudioNavTarget): StudioNavView
   return { id, label, target };
 }
 
+/**
+ * The component catalogue (`frontend/projects/studio-ui-catalogue`), built
+ * into the Studio bundle under `/catalogue/` by `npm run build` (AGT-5022).
+ */
+const COMPONENT_CATALOGUE_HREF = '/catalogue/index.html';
+
+
 export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
   {
     id: 'work', label: 'Work', items: [
@@ -94,11 +105,11 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
   },
   {
     id: 'context', label: 'Context', items: [
-      item('documents', 'Documents', view('documents', 'Documents', { kind: 'workbenches' })),
-      item('wiki', 'Wiki', view('wiki', 'Wiki', { kind: 'hub', section: 'wiki' })),
+      item('documents', 'Documents', view('documents', 'Documents', { kind: 'documents' })),
+      item('wiki', 'Wiki', view('wiki', 'Wiki', { kind: 'wiki' })),
       item('goals', 'Goals', view('goals', 'Goals', { kind: 'goals' })),
       item('team', 'Team', view('team', 'Team', { kind: 'team' })),
-      operatorItem('instructions', 'Instructions', view('prompts', 'Instructions', { kind: 'settings', section: 'prompts' })),
+      operatorItem('instructions', 'Instructions', view('prompts', 'Instructions', { kind: 'instructions' })),
     ],
   },
   {
@@ -127,10 +138,15 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
       operatorItem('users', 'Users', view('access', 'Users', { kind: 'settings', section: 'access' })),
       operatorItem('installation', 'Installation', view('first-run', 'Installation', { kind: 'settings', section: 'first-run' })),
       operatorItem('settings', 'Workspace settings', view('settings', 'Workspace settings', { kind: 'settings', section: 'overview' })),
-      operatorItem('style-system', 'Style system', view('appearance', 'Style system', { kind: 'settings', section: 'appearance' })),
+      { ...operatorItem('style-system', 'Style system'), href: COMPONENT_CATALOGUE_HREF },
     ],
   },
 ];
+
+/** Title of the page a Workspace settings section shows on (AGT-5022). */
+export function workspaceSettingsPageTitle(section: string): string {
+  return WORKSPACE_SETTINGS_PAGE_TITLES[workspaceSettingsPage(section)];
+}
 
 const STUDIO_NAV_ITEMS: readonly StudioNavItem[] = STUDIO_NAV_GROUPS.flatMap(group => group.items);
 
@@ -166,7 +182,7 @@ const HUB_RAIL_LOCATIONS: Readonly<Record<string, StudioNavLocation>> = {
   operations: { item: 'operations', view: 'project-operations' },
   'cycle-time': { item: 'insights', view: 'cycle-time' },
   'token-usage': { item: 'insights', view: 'tokens' },
-  prompts: { item: 'instructions', view: null },
+  prompts: { item: 'instructions', view: 'prompts' },
 };
 
 const SETTINGS_LOCATIONS: Readonly<Partial<Record<string, StudioNavLocation>>> = {
@@ -174,7 +190,6 @@ const SETTINGS_LOCATIONS: Readonly<Partial<Record<string, StudioNavLocation>>> =
   'first-run': { item: 'installation', view: 'first-run' },
   prompts: { item: 'instructions', view: 'prompts' },
   'remote-hosts': { item: 'operations', view: 'hosts' },
-  appearance: { item: 'style-system', view: 'appearance' },
 };
 
 /**

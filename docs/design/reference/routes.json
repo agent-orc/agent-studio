@@ -8,18 +8,18 @@
     { "view": "projects", "title": "Projects", "match": ["projects", "project-directory"], "routes": ["#/projects"], "prototype": "#projects" },
     { "view": "decisions", "title": "Decisions", "match": ["decisions", "decision-desk"], "routes": ["#/decision-desk", "#/decisions/<id>"], "prototype": "#decisions" },
     { "view": "chat", "title": "Chat", "match": ["chat", "chats"], "routes": ["#/chats"], "prototype": "#chat" },
-    { "view": "documents", "title": "Documents", "match": ["documents", "workbenches", "dossiers"], "routes": ["#/workbenches"], "prototype": "#documents" },
+    { "view": "documents", "title": "Documents", "match": ["documents", "workbenches", "dossiers"], "routes": ["#/workbenches?board=1", "#/workbenches"], "prototype": "#documents" },
     { "view": "wiki", "title": "Wiki", "match": ["wiki"], "routes": ["#/projects/<id>/wiki"], "prototype": "#wiki/folders" },
     { "view": "goals", "title": "Goals", "match": ["goals"], "routes": ["#/workspace/team/goals:<id>"], "prototype": "#goals" },
     { "view": "team", "title": "Team", "match": ["team"], "routes": ["#/workspace/team"], "prototype": "#hierarchy" },
-    { "view": "instructions", "title": "Instructions", "match": ["instructions", "prompts"], "routes": ["#/workspace/settings/prompts"], "prototype": "#instructions" },
+    { "view": "instructions", "title": "Instructions", "match": ["instructions", "prompts"], "routes": ["#/instructions", "#/workspace/settings/prompts"], "prototype": "#instructions" },
     { "view": "development", "title": "Development", "match": ["development", "integration"], "routes": ["#/projects/<id>/integration"], "prototype": "#development" },
     { "view": "delivery", "title": "Delivery", "match": ["delivery", "deployments"], "routes": ["#/workspace/deployments"], "prototype": "#delivery/environments" },
     { "view": "operations", "title": "Operations", "match": ["operations"], "routes": ["#/workspace/operations/structure"], "prototype": "#operations" },
     { "view": "insights", "title": "Insights", "match": ["insights", "cycle-time"], "routes": ["#/projects/<id>/cycle-time"], "prototype": "#insights/journey" },
-    { "view": "users", "title": "Users", "match": ["users", "access"], "routes": ["#/workspace/settings/access"], "prototype": "#users" },
-    { "view": "installation", "title": "Installation", "match": ["installation", "first-run"], "routes": ["#/workspace/settings/first-run"], "prototype": "#installation" },
+    { "view": "users", "title": "Users", "match": ["users", "access"], "routes": ["#/users", "#/workspace/settings/access"], "prototype": "#users" },
+    { "view": "installation", "title": "Installation", "match": ["installation", "first-run"], "routes": ["#/installation", "#/workspace/settings/first-run"], "prototype": "#installation" },
     { "view": "settings", "title": "Workspace settings", "match": ["settings", "workspace-settings"], "routes": ["#/workspace/settings"], "prototype": "#settings/models" },
-    { "view": "style-system", "title": "Style system", "match": ["style-system", "appearance"], "routes": ["#/workspace/settings/appearance"], "prototype": "#style-system" }
+    { "view": "style-system", "title": "Style system", "match": ["style-system", "catalogue"], "routes": ["/catalogue/index.html"], "prototype": "#style-system" }
   ]
 }

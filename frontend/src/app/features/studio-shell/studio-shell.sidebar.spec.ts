@@ -34,6 +34,7 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
   beforeEach(() => {
     localStorage.removeItem(TABS_KEY);
     localStorage.removeItem(SIDEBAR_KEY);
+    history.replaceState(null, '', window.location.pathname);
   });
 
   afterEach(() => {
@@ -97,8 +98,9 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
     click(root, 'studio-nav-decisions');
     expect(tabs.activeTab()).toEqual({ kind: 'decision-desk', view: 'needs' });
 
+    // AGT-5022: Documents navigates to the board route; the app's route sync opens the view.
     click(root, 'studio-nav-documents');
-    expect(tabs.activeTab()).toEqual({ kind: 'workbenches', projectName: null });
+    expect(window.location.hash).toBe('#/workbenches?board=1');
 
     click(root, 'studio-nav-wiki');
     expect(tabs.activeTab()).toMatchObject({ kind: 'hub', projectName: 'Alpha', section: 'wiki' });
@@ -109,6 +111,7 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
     click(root, 'studio-nav-instructions');
     expect(tabs.activeTab()).toEqual({ kind: 'workspace-settings' });
     expect(TestBed.inject(WorkspaceOverlaysService).section()).toBe('prompts');
+    expect(window.location.hash).toBe('#/instructions');
 
     click(root, 'studio-nav-projects');
     expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'projects' });
@@ -118,6 +121,39 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
     click(root, 'studio-nav-chat');
     expect(chatToggles).toBe(1);
     expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'projects' });
+  });
+
+  it('links Style system to the component catalogue in a new tab (AGT-5022)', async () => {
+    const { root } = await mount();
+    const link = root.querySelector<HTMLAnchorElement>('[data-testid="studio-nav-style-system"]')!;
+    expect(link.tagName).toBe('A');
+    expect(link.getAttribute('href')).toBe('/catalogue/index.html');
+    expect(link.target).toBe('_blank');
+    expect(link.rel).toBe('noopener');
+  });
+
+  it('lets the header project picker choose the project of the Instructions page (AGT-5022)', async () => {
+    const { fixture, root, component, tabs } = await mount();
+    const overlays = TestBed.inject(WorkspaceOverlaysService);
+    click(root, 'studio-nav-instructions');
+    fixture.detectChanges();
+    expect(component.activeProjectName()).toBeNull();
+
+    component.pickProject('Beta');
+    fixture.detectChanges();
+    expect(tabs.activeTab()).toEqual({ kind: 'workspace-settings' });
+    expect(overlays.instructionsProject()).toBe('beta');
+    expect(window.location.hash).toBe('#/instructions?project=beta');
+    expect(component.activeProjectName()).toBe('Beta');
+    expect(root.querySelector('[data-testid="studio-nav-instructions"]')!.getAttribute('aria-current')).toBe('page');
+
+    component.pickProject(null);
+    expect(window.location.hash).toBe('#/instructions');
+    expect(component.activeProjectName()).toBeNull();
+    // Away from Instructions the picker keeps its former behaviour.
+    click(root, 'studio-nav-delivery');
+    component.pickProject('Alpha');
+    expect(tabs.activeTab()).toEqual({ kind: 'board', projectName: 'Alpha' });
   });
 
   it('switches between the views of an area from the view bar', async () => {

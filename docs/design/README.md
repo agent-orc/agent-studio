@@ -54,25 +54,25 @@ AGT-5019 replaced both Studio layouts with the Increment 3 shell: the sidebar (2
 | Work | Decisions | Needs decision (the decision desk queue) | Log (answered decisions), Changes (change records), Activity | `#/decisions`, `#/decisions/log`, `#/decisions/changes`, `#/decisions/activity`; the old `#/decision-desk` (the full desk with its own view switch) and `#/decisions/<id>` |
 | Work | Progress & Story | Milestone digest of the scoped project (AGT-5026); the item's badge is that project's unread milestones | none | `#/progress` (the scoped project, else the first one), `#/progress/<project>` |
 | Work | Chat | Toggles the orchestrator side sheet beside the open view | none | none |
-| Context | Documents | Dossier overview | none | `#/workbenches` |
-| Context | Wiki | Project hub, Wiki section | none | `#/projects/<id>/wiki` |
+| Context | Documents | Documents board by state of the scoped project, else all projects (AGT-5022) | none | `#/workbenches?board=1`, `#/projects/<id>/workbenches?board=1`; `#/workbenches` without `board` is the list |
+| Context | Wiki | Wiki page of the scoped project, else the first project, without the project hub rail (AGT-5022) | none | `#/projects/<id>/wiki` |
 | Context | Goals | Team page, Goals of the scoped project | none | `#/workspace/team/goals:<id>` |
 | Context | Team | Team page | none | `#/workspace/team` |
-| Context | Instructions | Workspace settings, Prompts section | none | `#/workspace/settings/prompts` |
+| Context | Instructions | Instructions page of the project the header picker chooses, or the whole workspace with All projects (AGT-5022) | none | `#/instructions`, `#/instructions?project=<slug>`; the old `#/workspace/settings/prompts` forwards |
 | Run | Development | Project hub, Integration section | Git, Project URLs | `#/projects/<id>/integration` |
 | Run | Delivery | Deployment dashboard | Project deploy, Releases | `#/workspace/deployments` |
 | Run | Operations | Structure | Remote hosts (settings), Project operations, Environment (dialog) | `#/workspace/operations/structure` |
 | Run | Insights | Project hub, Throughput and cycle time section | Token usage, Graph | `#/projects/<id>/cycle-time` |
-| Administration | Users | Workspace settings, Access section | none | `#/workspace/settings/access` |
-| Administration | Installation | Workspace settings, First run section | none | `#/workspace/settings/first-run` |
-| Administration | Workspace settings | Workspace settings overview; the System tools menu (tag manager, update center, E2E cleanup) sits in its view bar | none | `#/workspace/settings` |
-| Administration | Style system | Workspace settings, Appearance section (theme, token set, sidebar) | none | `#/workspace/settings/appearance` |
+| Administration | Users | Users page (AGT-5022) | none | `#/users`; the old `#/workspace/settings/access` forwards |
+| Administration | Installation | Installation page with the first-run checklist (AGT-5022) | none | `#/installation`; the old `#/workspace/settings/first-run` forwards |
+| Administration | Workspace settings | Workspace settings page: Overview and a tab per remaining section (AGT-5022); the System tools menu (tag manager, update center, E2E cleanup) sits in its view bar | none | `#/workspace/settings`, `#/workspace/settings/<section>`; `#/settings` forwards |
+| Administration | Style system | The component catalogue in a new browser tab (AGT-5022) | none | `/catalogue/index.html` |
 
 The per-project CLI permission modes of the retired Agents / CLI panel sit in the project hub's Settings section (`#/projects/<id>/settings`).
 
 Product and approver sessions see Overview, Taskboard, Projects, Chat, Documents, Wiki, Goals and Team; the other items were operator surfaces before. Progress & Story is an owner and operator item like Decisions.
 
-Deviation: the card maps Style system to the component catalogue. The catalogue is a separate build (`ng build studio-ui-catalogue`) that the Studio does not serve, so Style system opens the Appearance settings until the catalogue is served by the app (follow-up card "Serve the component catalogue from the Studio").
+AGT-5022 serves the component catalogue from the Studio: `npm run build` and the container image build it with base href `/catalogue/` next to the app, and Style system links to it. Appearance (theme, token set, sidebar) is a tab of Workspace settings.
 
 The header carries, in order: the phone menu button, the workspace name and project picker (with the auto-pickup toggle), the elevation control, global search (Ctrl K), the deploy state (the Studio deploy identity chip and the develop state), the new-task defaults, the theme switch, Needs you and the account control. The footer is the subscription usage of `<app-status-bar>` with the weekly quota.
 
@@ -84,6 +84,16 @@ AGT-5020 built the Increment 3 Work views from existing APIs only: the board fee
 - Left out for lack of a data source: the Overview tile "Changes in their effect window" and the effect window and verdict of a change record. Change records carry no effect window yet.
 - The Taskboard keeps Backlog expanded and Ready first in Plan. Existing drag and reorder specs start from an expanded board, so the prototype's collapsed Backlog stays a per-browser choice, one click on the lane head.
 - Focusing Decide on the wide board still shows Done beside it, so focus and card-menu move targets are as before the split.
+
+## Context and Administration
+
+AGT-5022 turned the Context and Administration items into Increment 3 pages. The existing components do the work; no API changed.
+
+- Documents opens the Documents board by state (`app-document-board`): the state lanes Draft, Proposed, In delivery, Current and Archived, kind filter chips with counts, the area, facet and owner filters and search. An empty Draft lane collapses to a rail. A card opens its document page; dragging or the state button changes the state with a reason as before. The List view stays one click away and is what `#/workbenches` opens.
+- Wiki is a page of its own without the project hub rail; the hub's Wiki rail item opens the same page. The header project picker switches the project and keeps the page.
+- Instructions is the prompt catalogue (`app-prompt-admin-panel`) for the project the header picker chooses (`#/instructions?project=<slug>`), or the whole workspace with All projects. The project hub's Prompts rail is unchanged.
+- Users (`app-access-area`) and Installation (`app-first-run-checklist`) are pages. Workspace settings is a page whose Overview links to every former section, including Users, Installation and Instructions, and whose tab row reaches the other sections (Environment also stays an Operations view). Below 760 px a section picker replaces the tabs. The retired modal overlay is gone; its routes forward to the pages with their query, so links such as `#/workspace/settings/access?approval=<id>` keep working.
+- Left out: the prototype's Wiki, Users and Installation tiles and tables that have no data source (owner names, render counts, per-service versions) are not shown; the pages show what the existing components read.
 
 ## Progress & Story
 

@@ -39,11 +39,11 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     expect(first('decisions')).toEqual({ kind: 'decisions', view: 'needs' });
     expect(first('progress')).toEqual({ kind: 'progress' });
     expect(first('chat')).toEqual({ kind: 'chat' });
-    expect(first('documents')).toEqual({ kind: 'workbenches' });
-    expect(first('wiki')).toEqual({ kind: 'hub', section: 'wiki' });
+    expect(first('documents')).toEqual({ kind: 'documents' });
+    expect(first('wiki')).toEqual({ kind: 'wiki' });
     expect(first('goals')).toEqual({ kind: 'goals' });
     expect(first('team')).toEqual({ kind: 'team' });
-    expect(first('instructions')).toEqual({ kind: 'settings', section: 'prompts' });
+    expect(first('instructions')).toEqual({ kind: 'instructions' });
     expect(first('development')).toEqual({ kind: 'hub', section: 'integration' });
     expect(first('delivery')).toEqual({ kind: 'deployment-dashboard' });
     expect(first('operations')).toEqual({ kind: 'structure' });
@@ -51,7 +51,16 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     expect(first('users')).toEqual({ kind: 'settings', section: 'access' });
     expect(first('installation')).toEqual({ kind: 'settings', section: 'first-run' });
     expect(first('settings')).toEqual({ kind: 'settings', section: 'overview' });
-    expect(first('style-system')).toEqual({ kind: 'settings', section: 'appearance' });
+  });
+
+  it('links Style system to the component catalogue instead of a view (AGT-5022)', () => {
+    expect(studioNavItem('style-system')).toMatchObject({ href: '/catalogue/index.html', views: [] });
+  });
+
+  it('opens Users, Installation and Instructions on their own pages (AGT-5022)', () => {
+    expect(studioNavItem('users').views[0].target).toEqual({ kind: 'settings', section: 'access' });
+    expect(studioNavItem('installation').views[0].target).toEqual({ kind: 'settings', section: 'first-run' });
+    expect(studioNavItem('instructions').views[0].target).toEqual({ kind: 'instructions' });
   });
 
   it.each([
@@ -78,7 +87,13 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     ['graph', { kind: 'graph', projectName: null, options: {} }, 'overview', null, { item: 'insights', view: 'graph' }],
     ['access settings', { kind: 'workspace-settings' }, 'access', null, { item: 'users', view: 'access' }],
     ['remote hosts', { kind: 'workspace-settings' }, 'remote-hosts', null, { item: 'operations', view: 'hosts' }],
+    ['first run', { kind: 'workspace-settings' }, 'first-run', null, { item: 'installation', view: 'first-run' }],
+    ['instructions page', { kind: 'workspace-settings' }, 'prompts', null, { item: 'instructions', view: 'prompts' }],
+    ['project instructions', { kind: 'hub', projectName: 'A', section: 'prompts' }, 'overview', 'prompts', { item: 'instructions', view: 'prompts' }],
+    ['project wiki', { kind: 'hub', projectName: 'A', section: 'wiki' }, 'overview', 'wiki', { item: 'wiki', view: 'wiki' }],
+    ['settings overview', { kind: 'workspace-settings' }, 'overview', null, { item: 'settings', view: 'settings' }],
     ['other settings', { kind: 'workspace-settings' }, 'caps', null, { item: 'settings', view: 'settings' }],
+    ['appearance', { kind: 'workspace-settings' }, 'appearance', null, { item: 'settings', view: 'settings' }],
   ] as const)('places %s under its sidebar item', (_label, tab, section, rail, expected) => {
     expect(resolveStudioNav(tab, section, rail)).toEqual(expected);
   });

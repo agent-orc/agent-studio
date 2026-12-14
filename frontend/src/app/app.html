@@ -51,7 +51,7 @@
              board gets filters + grouping + add-task; task views reuse the
              detail-pane toggles, pager and triage cluster. -->
         <div studioTabActions class="studio-tab-actions">
-          @if (studioTabState.activeTab()?.kind === 'workspace-settings') {
+          @if (workspaceSettingsPageActive()) {
             <!-- System tools of the retired legacy header, now beside the settings they belong to. -->
             <div class="devtools-menu">
               <button #devtoolsTrigger type="button"
@@ -357,7 +357,7 @@
               }
             } } }
             @case ('workspace-settings') {
-              <app-workspace-overlays-host [inline]="true" [open]="workspaceOverlaysOpen()"
+              <app-workspace-overlays-host [open]="workspaceOverlaysOpen()"
                                       [watchPaths]="watchPaths()"
                                       (openTask)="onOpenTaskFromReel($event)"
                                       (openProjectSettings)="onOpenProjectSettingsFromUsage($event)"

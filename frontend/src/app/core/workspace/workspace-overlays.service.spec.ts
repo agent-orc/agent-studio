@@ -146,3 +146,71 @@ describe('WorkspaceOverlaysService canonical settings routes', () => {
     expect(window.location.hash).toBe('#/workspace/settings/environment');
   });
 });
+
+/** AGT-5022: Users, Installation and Instructions are pages; the overlay routes forward to them. */
+describe('WorkspaceOverlaysService Increment 3 pages', () => {
+  beforeEach(() => {
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+  });
+
+  it.each([
+    ['/workspace/settings/access', 'access', '#/users'],
+    ['/workspace/settings/access?approval=apr_1', 'access', '#/users?approval=apr_1'],
+    ['/workspace/settings/first-run', 'first-run', '#/installation'],
+    ['/workspace/settings/prompts', 'prompts', '#/instructions'],
+    ['/workspace/prompts', 'prompts', '#/instructions'],
+    ['/settings', 'overview', '#/workspace/settings'],
+  ] as const)('forwards the overlay route %s to its page', (route, section, page) => {
+    history.replaceState(null, '', `/#${route}`);
+    const service = new WorkspaceOverlaysService();
+
+    service.syncFromHash();
+
+    expect(service.settingsOpen()).toBe(true);
+    expect(service.section()).toBe(section);
+    expect(window.location.hash).toBe(page);
+  });
+
+  it.each([
+    ['/users', 'access'],
+    ['/installation', 'first-run'],
+    ['/instructions', 'prompts'],
+  ] as const)('opens the page route %s in place', (route, section) => {
+    history.replaceState(null, '', `/#${route}`);
+    const service = new WorkspaceOverlaysService();
+
+    service.syncFromHash();
+
+    expect(service.section()).toBe(section);
+    expect(window.location.hash).toBe(`#${route}`);
+  });
+
+  it('writes the page routes when a section opens', () => {
+    const service = new WorkspaceOverlaysService();
+
+    service.open('access');
+    expect(window.location.hash).toBe('#/users');
+    service.select('first-run');
+    expect(window.location.hash).toBe('#/installation');
+    service.select('prompts');
+    expect(window.location.hash).toBe('#/instructions');
+    service.select('caps');
+    expect(window.location.hash).toBe('#/workspace/settings/caps');
+  });
+
+  it('keeps the picked project of the Instructions page in its route', () => {
+    const service = new WorkspaceOverlaysService();
+
+    service.openInstructions('agent-studio');
+    expect(window.location.hash).toBe('#/instructions?project=agent-studio');
+    expect(service.instructionsProject()).toBe('agent-studio');
+
+    service.openInstructions(null);
+    expect(window.location.hash).toBe('#/instructions');
+
+    history.replaceState(null, '', '/#/workspace/settings/prompts?project=docs');
+    service.syncFromHash();
+    expect(service.instructionsProject()).toBe('docs');
+    expect(window.location.hash).toBe('#/instructions?project=docs');
+  });
+});

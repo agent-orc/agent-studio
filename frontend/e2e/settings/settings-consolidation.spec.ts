@@ -69,19 +69,17 @@ test.describe('Settings consolidation (AGT-2035)', () => {
     await page.waitForTimeout(300);
   });
 
-  test('the gear opens ONE Settings view; rail is grouped Global vs Workspace, no Summary, no old sidebar panel', async ({ page }) => {
+  test('the gear opens ONE Settings view with section tabs, no Summary, no old sidebar panel', async ({ page }) => {
     await openSettings(page);
-    await expect(page.getByTestId('workspace-settings-title')).toHaveText('Settings');
+    await expect(page.getByTestId('studio-view-title')).toHaveText('Workspace settings');
 
-    for (const key of ['overview', 'appearance', 'updates', 'workspaces', 'caps', 'prompts', 'retention', 'tokens', 'screenshots']) {
+    for (const key of ['overview', 'appearance', 'updates', 'workspaces', 'caps', 'retention', 'tokens', 'screenshots']) {
       await expect(page.getByTestId(`workspace-settings-rail-${key}`)).toBeVisible();
     }
-    // Summary is gone.
-    await expect(page.getByTestId('workspace-settings-rail-summary')).toHaveCount(0);
-    // Rail groups read General / Global / Workspace.
-    await expect(page.getByTestId('workspace-settings-group-general')).toContainText('General');
-    await expect(page.getByTestId('workspace-settings-group-global')).toContainText('Global');
-    await expect(page.getByTestId('workspace-settings-group-workspace')).toContainText('Workspace');
+    // Summary is gone; AGT-5022 moved Instructions, Users and Installation to pages of their own.
+    for (const key of ['summary', 'prompts', 'access', 'first-run']) {
+      await expect(page.getByTestId(`workspace-settings-rail-${key}`)).toHaveCount(0);
+    }
     // The legacy studio-shell sidebar Settings panel no longer exists.
     await expect(page.getByTestId('studio-settings')).toHaveCount(0);
     await expect(page.getByTestId('studio-chat-rail')).toHaveCount(0);

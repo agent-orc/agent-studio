@@ -1,8 +1,9 @@
-﻿import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, DestroyRef, Injector, afterNextRender, effect, inject, input, output, signal } from '@angular/core';
-import { WorkspaceOverlaysService } from '../../../../core/workspace/workspace-overlays.service';
+﻿import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
+import {
+  WORKSPACE_SETTINGS_PAGE_TITLES, WorkspaceOverlaysService, workspaceSettingsPage,
+  type WorkspaceSettingsPage, type WorkspaceSettingsSection,
+} from '../../../../core/workspace/workspace-overlays.service';
 import { AuthSessionState } from '../../../../services/auth.service';
-import type { WorkspaceSettingsSection } from '../../../../core/workspace/workspace-overlays.service';
 import { WorkspaceScreenshotsComponent } from '../../../screenshots';
 import { TokenUsageSectionComponent } from '../../../tokens/lazy';
 import { CliAdminPanelComponent } from '../../../cli/lazy';
@@ -25,55 +26,41 @@ import { AccessAreaComponent } from '../../../access/lazy';
 import { FirstRunChecklistComponent } from '../first-run-checklist/first-run-checklist.component';
 import { GitHubAppPanelComponent } from '../../../github-app/github-app-panel/github-app-panel.component';
 import type { TaskScreenshot } from '../../../../features/screenshots';
-import { ModalStackService } from '@studio/ui/services/modal-stack.service';
-import { OverlayPortalDirective } from '@studio/ui/directives/overlay-portal.directive';
 import type { WatchPathEntry } from '../../../../models/task.model';
-import { SectionHeaderComponent } from '@studio/ui/components/section-header/section-header.component';
-import { TreeRowComponent } from '@studio/ui/components/tree-row/tree-row.component';
+import { ProjectLookupService } from '../../../../services/project-lookup.service';
+import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
 import {
   StudioIconComponent,
   type StudioIconName,
 } from '@studio/ui/components/studio-icon/studio-icon.component';
-
-import { TooltipDirective } from 'coding-agent-chat/shared';
-
-/** Rail-grouping bucket for the consolidated settings sections. */
-type SettingsRailGroup = 'general' | 'global' | 'workspace';
 
 interface SettingsRailItem {
   key: WorkspaceSettingsSection;
   label: string;
   description: string;
   icon: StudioIconName;
-  group: SettingsRailGroup;
 }
 
+
 /**
- * The one consolidated Workspace-settings view (AGT-2035). It replaces the
- * former split between the studio-shell sidebar "Settings" panel and the
- * scattered workspace overlays: one rail + panel with a clean Global-vs-
- * Workspace grouping.
+ * Workspace settings and the pages split off it (AGT-2035, AGT-5022).
  *
- * Global group (per-user / app-wide): Appearance (Theme + sidebar),
- * Updates, Workspaces (registry management), Task Server (the durable task
- * server's URL, store, evidence git, client registry and management sweeps -
- * AGT-1924), Environment, Orchestrator (the platform-global lifecycle flags
- * AGT-1812 moved out of their standalone modal). Workspace group
- * (defaults applied across the workspace's projects): CLI Management (the CLI
- * catalog / models / routes / usage caps / completion-contracts hub), CLI
- * Instructions, Token usage, Visual evidence.
+ * The Studio shows one section at a time as a page beside the sidebar. Access,
+ * First run and Prompts are the Users, Installation and Instructions pages;
+ * every other section is a tab of the Workspace settings page, whose Overview
+ * links to all of them. The retired modal overlay and its rail are gone;
+ * `WorkspaceOverlaysService` keeps the section state and forwards the overlay
+ * routes to the pages.
  *
  * Each content section re-uses a stable outer test id
  * (`cli-admin-overlay`, `prompt-admin-overlay`, `workspace-tokens-overlay`,
- * `workspace-screenshots-overlay`, `orchestrator-config-overlay`, plus the new
- * appearance/updates/workspaces ids) so deep-links and specs
- * keep resolving.
+ * `workspace-screenshots-overlay`, `orchestrator-config-overlay`, plus the
+ * appearance/updates/workspaces ids) so deep-links and specs keep resolving.
  */
 @Component({
   selector: 'app-workspace-overlays',
   standalone: true,
   imports: [
-    NgTemplateOutlet,
     GitHubAppPanelComponent,
     TokenUsageSectionComponent,
     WorkspaceScreenshotsComponent,
@@ -96,11 +83,7 @@ interface SettingsRailItem {
     ExecutionMonitorComponent,
     AccessAreaComponent,
     FirstRunChecklistComponent,
-    SectionHeaderComponent,
-    TreeRowComponent,
     StudioIconComponent,
-    TooltipDirective,
-    OverlayPortalDirective,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workspace-overlays.component.html',
@@ -109,8 +92,7 @@ interface SettingsRailItem {
 export class WorkspaceOverlaysComponent {
   readonly overlays = inject(WorkspaceOverlaysService);
   readonly auth = inject(AuthSessionState);
-  /** Render inside the Studio editor tab instead of as a modal dialog. */
-  readonly inline = input(false);
+  private readonly projectLookup = inject(ProjectLookupService);
   readonly watchPaths = input<readonly WatchPathEntry[]>([]);
   readonly openTask = output<TaskScreenshot>();
   /** Project name whose Settings rail the shell should open (bubbled up from
@@ -120,99 +102,47 @@ export class WorkspaceOverlaysComponent {
    *  remote-hosts panel). */
   readonly openJobDetail = output<{ jobId: string; watchPath: string; projectId?: string }>();
 
-
-  private readonly modalStack = inject(ModalStackService);
-  private readonly destroyRef = inject(DestroyRef);
-  private readonly injector = inject(Injector);
-  private previousFocus: HTMLElement | null = null;
-  private modalDisposer: (() => void) | null = null;
-  readonly collapsedGroups = signal<ReadonlySet<SettingsRailGroup>>(new Set());
-
-  /** Rail order: overview first, then the Global group, then the Workspace group. */
+  /** Overview first, then the sections in their former rail order. */
   readonly railItems: readonly SettingsRailItem[] = [
-    { key: 'overview', label: 'Overview', description: 'Everything in one place, split into Global and Workspace.', icon: 'grid', group: 'general' },
-    { key: 'first-run', label: 'First-run checklist', description: 'Set up access, a project, an execution host, and a proof card.', icon: 'list', group: 'general' },
-    { key: 'appearance', label: 'Appearance', description: 'Theme, token set and sidebar. Applies to you everywhere.', icon: 'sun', group: 'global' },
-    { key: 'access', label: 'Access', description: 'Users, groups, service accounts, API tokens, role bindings, and runner enrollments.', icon: 'settings', group: 'global' },
-    { key: 'updates', label: 'Updates', description: 'Keep this instance in sync with stable.', icon: 'refresh', group: 'global' },
-    { key: 'workspaces', label: 'Workspaces', description: 'Manage every workspace and its projects.', icon: 'folder', group: 'global' },
-    { key: 'task-server', label: 'Task Server', description: 'Connected URL, workspace store, evidence git, client registry, and management sweeps.', icon: 'file', group: 'global' },
-    { key: 'credentials', label: 'Credentials', description: 'Required access, observed custody, expiry and gaps across the installation.', icon: 'check', group: 'global' },
-    { key: 'secrets', label: 'Secrets', description: 'Write-only secrets per workspace, project and environment, with versions, rotation, revocation and audit.', icon: 'check', group: 'global' },
-    { key: 'github', label: 'GitHub', description: 'Connect the GitHub App that gives every host short-lived repository tokens.', icon: 'link', group: 'global' },
-    { key: 'remote-hosts', label: 'Environment', description: 'Machines, services, connections, health, and repository access.', icon: 'activity', group: 'global' },
-    { key: 'operations', label: 'Operations', description: 'Hosts, usage, security and backups.', icon: 'activity', group: 'global' },
-    { key: 'orchestrator', label: 'Orchestrator', description: 'Platform-global supervisor, meta-cycle, and auto-intervention lifecycle flags.', icon: 'bot', group: 'global' },
-    { key: 'caps', label: 'CLI Management', description: 'What CLIs and models are available, their fallback routes, usage caps and completion contracts.', icon: 'cli', group: 'workspace' },
-    { key: 'prompts', label: 'Instructions', description: 'Prompts, skills, agent docs and team member charters with owner and release history; runtime prompt defaults and overrides.', icon: 'code', group: 'workspace' },
-    { key: 'retention', label: 'Retention', description: 'Artifact rules, previews, archive runs, and full backups.', icon: 'archive', group: 'workspace' },
-    { key: 'tokens', label: 'Token usage', description: 'The single usage area: token spend across every project.', icon: 'activity', group: 'workspace' },
-    { key: 'screenshots', label: 'Visual evidence', description: 'Screenshots captured by tasks across all projects.', icon: 'eye', group: 'workspace' },
+    { key: 'overview', label: 'Overview', description: 'Everything in one place.', icon: 'grid' },
+    { key: 'first-run', label: 'Installation', description: 'First-run checklist: set up access, a project, an execution host, and a proof card.', icon: 'list' },
+    { key: 'appearance', label: 'Appearance', description: 'Theme, token set and sidebar. Applies to you everywhere.', icon: 'sun' },
+    { key: 'access', label: 'Users', description: 'Users, groups, service accounts, API tokens, role bindings, and runner enrollments.', icon: 'settings' },
+    { key: 'updates', label: 'Updates', description: 'Keep this instance in sync with stable.', icon: 'refresh' },
+    { key: 'workspaces', label: 'Workspaces', description: 'Manage every workspace and its projects.', icon: 'folder' },
+    { key: 'task-server', label: 'Task Server', description: 'Connected URL, workspace store, evidence git, client registry, and management sweeps.', icon: 'file' },
+    { key: 'credentials', label: 'Credentials', description: 'Required access, observed custody, expiry and gaps across the installation.', icon: 'check' },
+    { key: 'secrets', label: 'Secrets', description: 'Write-only secrets per workspace, project and environment, with versions, rotation, revocation and audit.', icon: 'check' },
+    { key: 'github', label: 'GitHub', description: 'Connect the GitHub App that gives every host short-lived repository tokens.', icon: 'link' },
+    { key: 'remote-hosts', label: 'Environment', description: 'Machines, services, connections, health, and repository access.', icon: 'activity' },
+    { key: 'operations', label: 'Operations', description: 'Hosts, usage, security and backups.', icon: 'activity' },
+    { key: 'orchestrator', label: 'Orchestrator', description: 'Platform-global supervisor, meta-cycle, and auto-intervention lifecycle flags.', icon: 'bot' },
+    { key: 'caps', label: 'CLI Management', description: 'What CLIs and models are available, their fallback routes, usage caps and completion contracts.', icon: 'cli' },
+    { key: 'prompts', label: 'Instructions', description: 'Prompts, skills, agent docs and team member charters with owner and release history; runtime prompt defaults and overrides.', icon: 'code' },
+    { key: 'retention', label: 'Retention', description: 'Artifact rules, previews, archive runs, and full backups.', icon: 'archive' },
+    { key: 'tokens', label: 'Token usage', description: 'The single usage area: token spend across every project.', icon: 'activity' },
+    { key: 'screenshots', label: 'Visual evidence', description: 'Screenshots captured by tasks across all projects.', icon: 'eye' },
   ];
 
-  readonly railGroups: readonly SettingsRailGroup[] = ['general', 'global', 'workspace'];
+  /** The tabs of the Workspace settings page: every section that has no page of its own. */
+  readonly settingsItems: readonly SettingsRailItem[] = this.railItems.filter(item => workspaceSettingsPage(item.key) === 'settings');
 
-  /** Human labels for the rail group headers. */
-  readonly groupLabels: Record<SettingsRailGroup, string> = {
-    general: 'General',
-    global: 'Global',
-    workspace: 'Workspace',
-  };
+  /** The sections surfaced as cards on the overview landing, including the pages split off it. */
+  readonly contentItems: readonly SettingsRailItem[] = this.railItems.filter(item => item.key !== 'overview');
 
-  /** The sections surfaced as cards on the overview landing. */
-  get contentItems(): readonly SettingsRailItem[] {
-    return this.railItems.filter(i => i.key !== 'overview');
-  }
+  readonly page = computed<WorkspaceSettingsPage>(() => workspaceSettingsPage(this.overlays.section()));
+  readonly pageTitle = computed(() => WORKSPACE_SETTINGS_PAGE_TITLES[this.page()]);
 
-  railItemsFor(group: SettingsRailGroup): readonly SettingsRailItem[] {
-    return this.railItems.filter(item => item.group === group);
-  }
-
-  isGroupCollapsed(group: SettingsRailGroup): boolean {
-    return this.collapsedGroups().has(group);
-  }
-
-  setGroupCollapsed(group: SettingsRailGroup, collapsed: boolean): void {
-    const next = new Set(this.collapsedGroups());
-    if (collapsed) next.add(group);
-    else next.delete(group);
-    this.collapsedGroups.set(next);
-  }
-
-  constructor() {
-    // One modal-stack registration tracks the whole view so Escape and
-    // backdrop ordering behave like the other studio modals.
-    effect(() => {
-      const open = this.overlays.settingsOpen();
-      if (this.inline()) {
-        this.modalDisposer?.();
-        this.modalDisposer = null;
-        return;
-      }
-      if (open && !this.modalDisposer) {
-        this.previousFocus = document.activeElement as HTMLElement | null;
-        afterNextRender(() => {
-          if (!this.overlays.settingsOpen() || this.inline() || this.modalDisposer) return;
-          this.modalDisposer = this.modalStack.push('workspace-settings', () => this.overlays.close(), {
-            dialog: () => document.querySelector<HTMLElement>('[data-testid="workspace-settings-overlay"] [role="dialog"]'),
-            backgroundRoot: () => document.querySelector<HTMLElement>('[data-testid="workspace-settings-overlay"]'),
-          });
-          document.querySelector<HTMLElement>('[data-testid="workspace-settings-close"]')?.focus();
-          this.modalStack.refreshModalScope();
-        }, { injector: this.injector });
-      } else if (!open && this.modalDisposer) {
-        this.modalDisposer();
-        this.modalDisposer = null;
-        const opener = this.previousFocus;
-        this.previousFocus = null;
-        queueMicrotask(() => { if (opener?.isConnected) opener.focus(); });
-      }
-    });
-    this.destroyRef.onDestroy(() => {
-      this.modalDisposer?.();
-      this.modalDisposer = null;
-    });
-  }
+  /** The project the Instructions page shows, resolved from its route slug; null is the whole workspace. */
+  readonly instructionsProjectName = computed<string | null>(() => {
+    const slug = this.overlays.instructionsProject();
+    if (!slug) return null;
+    const names = [
+      ...this.projectLookup.allProjects().map(project => project.displayName),
+      ...this.watchPaths().map(entry => entry.name),
+    ];
+    return names.find(name => studioProjectSlug(name) === slug) ?? null;
+  });
 
   /** Outer test id of the active panel, preserved per section so legacy
    *  deep-link specs keep resolving against the same hook. */
@@ -237,9 +167,5 @@ export class WorkspaceOverlaysComponent {
       case 'orchestrator': return 'orchestrator-config-overlay';
       case 'overview': return 'workspace-settings-overview-panel';
     }
-  }
-
-  onBackdrop(event: Event): void {
-    if (event.target === event.currentTarget) this.overlays.close();
   }
 }
