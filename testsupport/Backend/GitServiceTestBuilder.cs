@@ -24,6 +24,7 @@ internal sealed class GitServiceTestBuilder : IDisposable
     private Func<GitCommandCall, GitProcessResult?>? _script;
     private bool _passThrough = true;
     private ILogger<GitService> _logger = NullLogger<GitService>.Instance;
+    private TimeProvider? _clock;
 
     /// <summary>The transport of the last built service.</summary>
     public ScriptedGitCommandTransport Transport { get; private set; } = new();
@@ -69,6 +70,16 @@ internal sealed class GitServiceTestBuilder : IDisposable
         return this;
     }
 
+    /// <summary>
+    /// The clock of the read caches. A test advances a fake clock past
+    /// <see cref="GitReadCache.LongestProbeTtl"/> to expire the short-lived reads.
+    /// </summary>
+    public GitServiceTestBuilder WithClock(TimeProvider clock)
+    {
+        _clock = clock;
+        return this;
+    }
+
     public GitService Build()
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(_settings).Build();
@@ -76,7 +87,7 @@ internal sealed class GitServiceTestBuilder : IDisposable
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
         Configuration = config;
         Transport = new ScriptedGitCommandTransport(_script, _passThrough);
-        return new GitService(Transport, _logger, scanner, config);
+        return new GitService(Transport, _logger, scanner, config, timeProvider: _clock);
     }
 
     /// <summary>
