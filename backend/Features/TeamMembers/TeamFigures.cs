@@ -153,9 +153,11 @@ public static class TeamFigures
     /// <summary>
     /// A decision of the team: change records of a new configuration version (AGT-4976) and the
     /// owner's own decisions can carry a team version too but say nothing about how the team decides.
+    /// Neither does a revert proposal of the Organisation department (AGT-4980).
     /// </summary>
     internal static bool IsTeamDecision(StudioDecisionRecord record) =>
-        record.Timeline.Count > 0 && record.Timeline[0].Kind is not (StudioChanges.Kind or StudioChanges.TeamChangeKind)
+        record.Timeline.Count > 0 && record.Timeline[0].Kind is not (StudioChanges.Kind or StudioChanges.TeamChangeKind
+            or StudioChangeWatch.RevertProposalKind)
         && !(record.Timeline[0].Deciders.Count > 0 && record.Timeline[0].Deciders.All(decider => decider.Kind == "owner"));
 
     internal static IReadOnlyList<string> TeamVersions(StudioDecisionRecord record, string teamId) =>

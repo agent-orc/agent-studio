@@ -17,7 +17,31 @@ public sealed record TeamAssessment(string Team, string Month, string Status, st
 {
     /// <summary>Change windows of the team's area still open 60 days after their change (AGT-4978).</summary>
     public IReadOnlyList<TeamStillMeasuring> StillMeasuring { get; init; } = [];
+
+    /// <summary>The section "Changes this month" (AGT-4980); absent on assessments written before it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public TeamMonthChanges? Changes { get; init; }
 }
+
+/// <summary>
+/// The changes the Organisation department watched in the month: the count per kind, their
+/// outcomes, the open revert proposals, and the notes team members wrote, looked at as a whole (E54).
+/// </summary>
+public sealed record TeamMonthChanges(int Total, IReadOnlyList<TeamMonthCount> Kinds, IReadOnlyList<TeamMonthCount> Outcomes,
+    IReadOnlyList<TeamOpenRevert> OpenReverts, TeamMonthNotes Notes);
+
+/// <summary>A count per change kind or per outcome; <c>Id</c> is the kind or outcome, <c>Label</c> its words.</summary>
+public sealed record TeamMonthCount(string Id, string Label, int Count);
+
+/// <summary>An open revert proposal of the team and whom it is addressed to.</summary>
+public sealed record TeamOpenRevert(string DecisionId, string Question, string ChangeDecisionId, string AddresseeKind,
+    string Addressee);
+
+/// <summary>
+/// Notes written by the team's members in the month, as a whole: how many, by how many members,
+/// per note kind, and one line about them. <c>Available</c> is false when the notes could not be read.
+/// </summary>
+public sealed record TeamMonthNotes(bool Available, int Written, int Members, IReadOnlyList<TeamMonthCount> Kinds, string Summary);
 
 /// <summary>A watched change whose effect window has not reached 14 days and 20 affected runs after 60 days.</summary>
 public sealed record TeamStillMeasuring(string DecisionId, DateTime ChangedAtUtc, int AfterRuns, string Reason);

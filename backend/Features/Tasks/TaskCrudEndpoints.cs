@@ -750,7 +750,7 @@ public static partial class TaskCrudEndpoints
                 transitions, scanner, leases, authority, timeline, isolation, ct);
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
 
-        group.MapPost("/{jobId}/move", async (string jobId, MoveJobRequest req,
+        group.MapPost("/{jobId}/move", (string jobId, MoveJobRequest req,
             HttpContext ctx,
             TaskTransitionService transitions,
             TaskScannerService scanner,
@@ -759,32 +759,9 @@ public static partial class TaskCrudEndpoints
             TimelineLog timeline,
             AgentStudio.Gates.BatchIsolationGuard isolation,
             CancellationToken ct) =>
-        {
-            var project = AddressedTaskProject(ctx);
-            var watchPath = project?.WatchPath;
-            if (ContributorAccessPolicy.IsProductSession(ctx)
-                && !ContributorAccessPolicy.AllowsTransition(scanner.FindJob(jobId, watchPath)?.State,
-                    req.TargetState, req.OperatorOverride, req.ArchiveOverride))
-                return ProductMoveRefusal(scanner.FindJob(jobId, watchPath)?.State, req.TargetState);
-            var validation = ValidateTargetState(req.TargetState);
-            if (validation != null) return validation;
-            if (req.OperatorOverride && req.TargetState != TaskStates.Completed)
-                return Results.BadRequest(new { error = "operatorOverride is valid only for a move to 6-completed." });
-            // AGT-2817: an override is a claim the card will carry and show.
-            // It needs a written reason, checked here at the boundary.
-            if (req.OperatorOverride && CheckAcceptanceOverride(ctx, project?.Id ?? OverrideProject(scanner, jobId, watchPath),
-                    req.Reason) is { } refusal)
-                return refusal;
-            if (req.ArchiveOverride && req.TargetState != TaskStates.Archive)
-                return Results.BadRequest(new { error = "archiveOverride is valid only for a move to 7-archive." });
-            if (req.ArchiveOverride && !ProjectAccessAuthorization.HoldsCardOverride(ctx, project?.Id ?? OverrideProject(scanner, jobId, watchPath)))
-                return OverridePermissionRefusal(ArchiveOverrideAuthorityRequired);
-            if (req.ArchiveOverride && !CompletionContractPolicy.IsUsableReason(req.Reason?.Trim()))
-                return Results.BadRequest(new { error = OverrideReasonRequired });
-
-            return await MoveOperatorWithRunIntentAsync(jobId, watchPath, req, ctx,
-                transitions, scanner, leases, authority, timeline, isolation, ct);
-        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
+            MoveRouteAsync(jobId, AddressedTaskProject(ctx), req, ctx,
+                transitions, scanner, leases, authority, timeline, isolation, ct))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
 
         // scope=full (AGT-3845): a fresh review of every aspect on the
         // current build, for a card a non-Stable review host graded. The
@@ -1905,6 +1882,46 @@ public static partial class TaskCrudEndpoints
     {
         error = TaskSummaryText.TooLongCode, field = "summary", message = TaskSummaryText.TooLongMessage,
     });
+
+    /// <summary>
+    /// The handler of <c>POST /api/tasks/{jobId}/move</c>. Chat action
+    /// proposals (CH-7) call it with the approving person's request, so a chat
+    /// move passes the same product-role, override and lane checks as the board.
+    /// </summary>
+    internal static async Task<IResult> MoveRouteAsync(string jobId, ResolvedTaskProject? project, MoveJobRequest req,
+        HttpContext ctx,
+        TaskTransitionService transitions,
+        TaskScannerService scanner,
+        RunLeaseService leases,
+        AttemptAuthorityService authority,
+        TimelineLog timeline,
+        AgentStudio.Gates.BatchIsolationGuard isolation,
+        CancellationToken ct)
+    {
+        var watchPath = project?.WatchPath;
+        if (ContributorAccessPolicy.IsProductSession(ctx)
+            && !ContributorAccessPolicy.AllowsTransition(scanner.FindJob(jobId, watchPath)?.State,
+                req.TargetState, req.OperatorOverride, req.ArchiveOverride))
+            return ProductMoveRefusal(scanner.FindJob(jobId, watchPath)?.State, req.TargetState);
+        var validation = ValidateTargetState(req.TargetState);
+        if (validation != null) return validation;
+        if (req.OperatorOverride && req.TargetState != TaskStates.Completed)
+            return Results.BadRequest(new { error = "operatorOverride is valid only for a move to 6-completed." });
+        // AGT-2817: an override is a claim the card will carry and show.
+        // It needs a written reason, checked here at the boundary.
+        if (req.OperatorOverride && CheckAcceptanceOverride(ctx, project?.Id ?? OverrideProject(scanner, jobId, watchPath),
+                req.Reason) is { } refusal)
+            return refusal;
+        if (req.ArchiveOverride && req.TargetState != TaskStates.Archive)
+            return Results.BadRequest(new { error = "archiveOverride is valid only for a move to 7-archive." });
+        if (req.ArchiveOverride && !ProjectAccessAuthorization.HoldsCardOverride(ctx, project?.Id ?? OverrideProject(scanner, jobId, watchPath)))
+            return OverridePermissionRefusal(ArchiveOverrideAuthorityRequired);
+        if (req.ArchiveOverride && !CompletionContractPolicy.IsUsableReason(req.Reason?.Trim()))
+            return Results.BadRequest(new { error = OverrideReasonRequired });
+
+        return await MoveOperatorWithRunIntentAsync(jobId, watchPath, req, ctx,
+            transitions, scanner, leases, authority, timeline, isolation, ct);
+    }
 
     internal static async Task<IResult> CreateTask(
         CreateTaskRequest req,

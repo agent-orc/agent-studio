@@ -52,6 +52,7 @@ AGT-5019 replaced both Studio layouts with the Increment 3 shell: the sidebar (2
 | Work | Taskboard | Board of the scoped project, else all projects, in the groups Plan, Run and Decide with group sums, then Done; Board and List switch | none | `#/board`, `#/projects/<id>/board` |
 | Work | Projects | Projects list with open cards by lane and a total row (a row opens the project hub), above the project directory: every workspace with its projects; each project opens its hub, board, deploy, operations, URL previews, wiki, Dossiers and settings | none | `#/projects`, `#/projects/<id>` |
 | Work | Decisions | Needs decision (the decision desk queue) | Log (answered decisions), Changes (change records), Activity | `#/decisions`, `#/decisions/log`, `#/decisions/changes`, `#/decisions/activity`; the old `#/decision-desk` (the full desk with its own view switch) and `#/decisions/<id>` |
+| Work | Progress & Story | Milestone digest of the scoped project (AGT-5026); the item's badge is that project's unread milestones | none | `#/progress` (the scoped project, else the first one), `#/progress/<project>` |
 | Work | Chat | Toggles the orchestrator side sheet beside the open view | none | none |
 | Context | Documents | Dossier overview | none | `#/workbenches` |
 | Context | Wiki | Project hub, Wiki section | none | `#/projects/<id>/wiki` |
@@ -69,7 +70,7 @@ AGT-5019 replaced both Studio layouts with the Increment 3 shell: the sidebar (2
 
 The per-project CLI permission modes of the retired Agents / CLI panel sit in the project hub's Settings section (`#/projects/<id>/settings`).
 
-Product and approver sessions see Overview, Taskboard, Projects, Chat, Documents, Wiki, Goals and Team; the other items were operator surfaces before.
+Product and approver sessions see Overview, Taskboard, Projects, Chat, Documents, Wiki, Goals and Team; the other items were operator surfaces before. Progress & Story is an owner and operator item like Decisions.
 
 Deviation: the card maps Style system to the component catalogue. The catalogue is a separate build (`ng build studio-ui-catalogue`) that the Studio does not serve, so Style system opens the Appearance settings until the catalogue is served by the app (follow-up card "Serve the component catalogue from the Studio").
 
@@ -83,6 +84,18 @@ AGT-5020 built the Increment 3 Work views from existing APIs only: the board fee
 - Left out for lack of a data source: the Overview tile "Changes in their effect window" and the effect window and verdict of a change record. Change records carry no effect window yet.
 - The Taskboard keeps Backlog expanded and Ready first in Plan. Existing drag and reorder specs start from an expanded board, so the prototype's collapsed Backlog stays a per-browser choice, one click on the lane head.
 - Focusing Decide on the wide board still shows Done beside it, so focus and card-menu move targets are as before the split.
+
+## Progress & Story
+
+AGT-5026 built the Increment 2 update view (`prototype-inc2/evolution-story.js`, route `#progress`) on the milestone API of AGT-5024 ([docs/system/contracts/milestones.md](../system/contracts/milestones.md)). The view lives in `frontend/src/app/features/progress-story/`.
+
+- One project at a time, because the API summary is per project: the project of the header picker, else the first project. Choosing another project in the picker keeps the view open.
+- The header shows the summary's unread count, open course corrections and autonomy share, and one bar per area of `codeChangeByArea` with lines added, lines removed and files. The filters All, Autonomous, UI, Ops and Unread are the API `filter`; the header counts cover the whole project under every filter.
+- Day chapters follow the API `days` (UTC days), newest first; each head shows the count, lines, views changed, tokens, cost and models of the day. A card shows the milestone's tokens and cost.
+- Each view of `uiChange` shows its before screenshot. "Load live after" opens the view's Studio route in a frame of the Studio itself; only a `#/...` route is loaded. A view without a route shows its after screenshot.
+- "Mark as seen" and "Course correction" call the seen and course-correction requests and read the digest again; neither changes the milestone state. The API names the caller by actor id, so whether the caller has seen a milestone comes from the `unread` filter, not from `seenBy`.
+- A proposed milestone has a dashed frame and says who proposed it and that it waits for the team lead.
+- Left out: the prototype's banner and its "Ask @chronicler" buttons (the Chronicler is AGT-5025), the per-milestone highlight list and visual delta percentage (the API has no such fields), and the hover details on the cost chips (card to be created "Hover details in Decisions, chat, Run pages and Progress & Story").
 
 ## Token mapping
 

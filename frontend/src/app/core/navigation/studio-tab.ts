@@ -170,8 +170,16 @@ export interface TeamTab {
  */
 export type WorkspacePage = 'projects' | 'chats';
 
+/**
+ * Progress & Story (AGT-5026): the milestone digest of one project, a page of
+ * the Work group like the project directory. One view (key
+ * `welcome:progress`) whose project follows the header picker; without a
+ * project it shows the scoped project, else the first one.
+ */
+interface ProgressPageTab { kind: 'welcome'; page: 'progress'; projectName?: string; }
+
 /** Workspace overview (welcome), or one of the workspace pages. */
-interface WelcomeTab { kind: 'welcome'; page?: WorkspacePage; }
+type WelcomeTab = { kind: 'welcome'; page?: WorkspacePage } | ProgressPageTab;
 
 export type StudioTab = BoardTab | FeedTab | DecisionDeskTab | DecisionRecordTab | MagazineTab | TaskTab | HubTab | WorkbenchesTab | GraphTab | WorkbenchTab | DiffTab | ActivityTab | UrlPreviewTab | WorkspaceSettingsTab | DeploymentDashboardTab | StructureTab | TeamTab | WelcomeTab;
 

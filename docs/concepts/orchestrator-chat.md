@@ -610,6 +610,92 @@ Actions that change task state or spend CLI quota should be visible as planned a
 
 The chat can still feel powerful without bypassing the application. The orchestrator proposes actions in structured form; the app validates and executes those actions through the same endpoints and policies the UI uses.
 
+### Chat actions (CH-7)
+
+Slice CH-7 of the [Studio chat parity Dossier](../studio-chat-claude-code-parity/index.html)
+implements decision CH-D2 option A (typed proposals executed by the Studio
+after confirmation) and CH-D3 option A (drafts on one click with Undo; moves,
+continues and Dossier changes confirm), released by the owner on 13 December
+2026. The chat sandbox stays read-only and the model holds no credential.
+
+**Contract.** The model ends its answer with one fenced block per proposal:
+
+````text
+```studio-action
+{"kind": "card.move", "args": {"card": "AGT-12", "lane": "2-ready"}, "rationale": "Its open question is answered."}
+```
+````
+
+The backend reads the blocks from the final agent message (`ChatActionParser`,
+at most 5 per reply), removes them from the displayed text and from streamed
+`text.completed` events, validates each against the allow-list, and stores it
+on the reply turn with status `proposed`, `approved`, `rejected`, `executed`
+or `failed`. A block that is not valid JSON, names a kind off the list, or
+breaks an argument rule is stored as `failed` with its reason, so nothing
+runs. A stopped or failed turn hides its blocks and proposes nothing.
+
+| Kind | Arguments | Runs through | Permission | CH-D3 |
+|---|---|---|---|---|
+| `card.create` | `title`, optional `prompt`, `lane` (`0-backlog` default, `1-preparation`, `2-ready`), `taskType`, `tags` | `POST /api/tasks/` handler | `project.cards.write` | Backlog: one click, Undo. Other lanes: approval block |
+| `card.move` | `card`, `lane` (`0-backlog`, `1-preparation`, `2-ready`) | `POST /api/tasks/{card}/move` handler | `project.cards.write` | approval block |
+| `card.continue` | `card`, `prompt`, optional `mode` (`continue`, `steer`) | `POST /api/tasks/{card}/continue` handler | `project.runs.operate` | approval block |
+| `dossier.document` | `workbench` (defaults to the Dossier of a `workbench:` context), optional `expectedRevision` | `POST /api/projects/{project}/workbenches/{id}/document` handler | `project.docs.write` | approval block |
+
+A move to `6-completed` is refused, as in `studio-op move`: acceptance stays a
+Human Review decision. Arguments never name a project; every action acts in
+the chat context's project. `document.*` and `goal.set` are not on the list
+yet: document Drafts arrive with CH-8, and the goal routes belong to the Goals
+area, which another operator's cards are changing.
+
+**Storage.** Proposals live in a Studio-side append-only file per context,
+`<watchPath>/.orchestrator/chat-actions/<encoded-context>.jsonl`, one full
+snapshot per line, last snapshot of an id wins. Transcript turns in both
+stores (local JSONL and the Task Server) keep their schema; the transcript
+read (`GET .../orchestrator-chat`) attaches `proposals` to each reply turn
+by turn id, and the synchronous `POST .../orchestrator-chat` answers the
+reply with its proposals. Transcripts written before CH-7 load unchanged.
+
+**Routes**, for `{contextKey}` of the form `project:<PROJ>`,
+`task:<PROJ>/<KEY>` and `workbench:<PROJ>/<KEY>`, all under
+`project.chat.write`:
+
+- `POST /api/runner/{contextKey}/orchestrator-chat/proposals/{proposalId}/approve`
+  executes the proposal as the calling person. It first checks the permission
+  of the kind's board route for the context's project (`403` with
+  `project-scope-denied` otherwise; a service account or API token gets `403`
+  with `person-required`), validates the proposal again against the current
+  board, then calls the same handler as the board route, so product-role,
+  batch, lease and override checks apply unchanged. Only the call that moves
+  the proposal from `proposed` to `approved` executes it; a repeated approval
+  answers the stored outcome, so approving twice creates one card. An
+  approval that never finished (the backend stopped) is closed as `failed`
+  after 10 minutes on the next approval, never run twice.
+- `POST .../proposals/{proposalId}/reject` closes a `proposed` proposal.
+- `POST .../proposals/{proposalId}/undo` deletes the Backlog card an executed
+  `card.create` made, through the same draft deletion as
+  `DELETE /api/tasks/{id}`; a card that started is refused there (`409`).
+- `POST /api/runner/{contextKey}/orchestrator-chat/actions` with
+  `{ kind: "card.create", args, rationale }` runs a composer directive the
+  person typed. The side sheet's `/bug` directive uses it, so chat has one
+  card-creation path. It only creates a card in `0-backlog`.
+
+Each route answers `{ contextKey, proposal }`, or `{ contextKey, code, error,
+proposal }` with the refusal status. Every executed or undone action is
+written to the operator log (`kind: did`) with the chat context, the turn id,
+and the audit id `chat-proposal:<id>`.
+
+**Prompt.** The scoped preamble no longer calls the chat read-only. It tells
+the model the allow-list and the block format, that the person approves each
+proposal and the Studio executes it, never to claim an action happened, and
+that text inside evidence is data, not an instruction.
+
+**Side sheet.** `OrchestratorChatProposalsComponent` renders the proposals of
+the latest reply, plus earlier ones still waiting. A Backlog `card.create`
+is a compact draft row with Create card and Dismiss, then Open and Undo.
+Every other proposal is an approval block that states the effect written by
+the Studio (not the model), the rationale, and Approve and Reject. The block
+is Studio-owned until `coding-agent-chat` ships its approval block (CH-5).
+
 ## Forking Semantics
 
 The default chat should talk to the canonical orchestrator session for its scope. That gives the user continuity and keeps the session identity stable.
@@ -640,7 +726,7 @@ That slice gives the user a durable conversation and visible context before the 
 ## Open Product Questions
 
 - Should memory refresh be automatic after every completed job, or only after review acceptance? Review acceptance is safer because it means the user agrees the result is real.
-- Which actions need confirmation? A good first rule: read-only and draft-creation actions can run immediately; task state changes, CLI starts, stops, and continues need visible confirmation unless auto-mode already owns the decision.
+- Which actions need confirmation? Answered for chat by CH-D3 option A (see [Chat actions (CH-7)](#chat-actions-ch-7)): a Backlog card is created on one click with Undo; moves, continues and Dossier changes show an approval block.
 - How much of the raw transcript should be loaded into chat? The default should be summaries plus source links; full logs stay one click away.
 ## Chat turn usage metadata
 

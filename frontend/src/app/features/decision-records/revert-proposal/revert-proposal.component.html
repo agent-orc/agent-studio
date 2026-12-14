@@ -1,0 +1,33 @@
+<section aria-labelledby="revert-proposal" data-testid="revert-proposal">
+  <h2 id="revert-proposal">Revert proposal</h2>
+  <p class="muted">The Organisation department proposes this revert. It never reverts by itself; only the addressee decides.</p>
+  <dl class="facts">
+    <div><dt>Change</dt><dd><a [href]="'#/decisions/' + proposal().changeDecisionId">{{ proposal().changeDecisionId }}</a></dd></div>
+    <div><dt>Addressed to</dt><dd>{{ proposal().addresseeKind === 'owner' ? 'Owner' : 'Team top' }} · {{ proposal().addressee }}</dd></div>
+    <div><dt>Action</dt><dd>{{ proposal().action === 'undo-team-change' ? 'Undo the team change' : 'Make version ' + proposal().restoreVersion + ' current again' }}</dd></div>
+  </dl>
+  @if (proposal().figures.length) {
+    <ul class="figures">
+      @for (figure of proposal().figures; track figure.figure) {
+        <li><span>{{ figure.label }}</span>
+          <span class="numeric">{{ figure.before === null ? '–' : (figure.before | number:'1.0-2') }} → {{ figure.after === null ? '–' : (figure.after | number:'1.0-2') }} {{ figure.unit }} · {{ figure.movement.replaceAll('-', ' ') }}</span></li>
+      }
+    </ul>
+  }
+  @if (canDecide()) {
+    @if (proposal().action === 'restore-version') {
+      <p class="muted">Make the earlier version current in its own editor first; the proposal is then decided as reverted.</p>
+    }
+    <label>Reason (optional)
+      <textarea maxlength="1600" rows="2" [value]="reason()" [disabled]="saving()" (input)="reason.set($any($event.target).value)"></textarea>
+    </label>
+    <div class="actions">
+      <button type="button" class="btn btn--primary" [appPendingButton]="saving()" [disabled]="saving() || verification()"
+        (click)="decide('revert')">Revert the change</button>
+      <button type="button" class="btn btn--secondary" [disabled]="saving() || verification()"
+        (click)="decide('keep')">Keep the change</button>
+    </div>
+    @if (error()) { <p role="alert">{{ error() }}</p> }
+    @if (verification()) { <app-owner-step-up [disabled]="saving()" (verified)="verification.set(false)" /> }
+  }
+</section>

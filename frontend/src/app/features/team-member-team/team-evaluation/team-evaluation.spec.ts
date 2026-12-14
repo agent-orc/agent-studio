@@ -83,4 +83,40 @@ describe('TeamEvaluationComponent', () => {
     expect(host.textContent).toContain('Save version 2 as template.');
     http.verify();
   });
+
+  it('shows the section "Changes this month" of the assessment', () => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    const fixture = TestBed.createComponent(TeamEvaluationComponent);
+    const http = TestBed.inject(HttpTestingController);
+    fixture.componentRef.setInput('scope', { workspaceId: 'ws', projectId: 'alpha' });
+    fixture.componentRef.setInput('scopeLabel', 'Alpha');
+    fixture.detectChanges();
+    http.expectOne('/api/projects/alpha/team/evaluation').flush({
+      ...evaluation,
+      assessments: [{
+        ...evaluation.assessments[0],
+        changes: {
+          total: 3,
+          kinds: [{ id: 'team-member', label: 'team member settings', count: 2 }, { id: 'prompt', label: 'prompt', count: 1 }],
+          outcomes: [{ id: 'worse', label: 'Worse', count: 1 }, { id: 'measuring', label: 'Measuring', count: 2 }],
+          openReverts: [{ decisionId: 'DEC-ALPHA-9', question: 'Revert: Change team member settings prs_a',
+            changeDecisionId: 'DEC-INST-4', addresseeKind: 'owner', addressee: 'human:owner' }],
+          notes: { available: true, written: 5, members: 2, kinds: [{ id: 'lesson', label: 'lesson', count: 5 }],
+            summary: '2 of 3 team members wrote 5 notes, most of kind lesson.' },
+        },
+      }],
+    });
+    fixture.detectChanges();
+
+    const section = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="month-changes"]')!;
+    const text = section.textContent!.replace(/\s+/g, ' ');
+    expect(text).toContain('Changes this month');
+    expect(Array.from(section.querySelectorAll('.assessment-figures li'), row => row.textContent!.replace(/\s+/g, ''))).toEqual(
+      ['Teammembersettings2', 'Prompt1']);
+    expect(text).toContain('Outcomes: Worse 1, Measuring 2');
+    expect(section.querySelector('a')?.getAttribute('href')).toBe('#/decisions/DEC-ALPHA-9');
+    expect(text).toContain('waits for the owner');
+    expect(text).toContain('2 of 3 team members wrote 5 notes');
+    http.verify();
+  });
 });

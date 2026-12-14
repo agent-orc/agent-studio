@@ -161,6 +161,7 @@ public static class EndpointMapping
         app.MapStudioDecisionEndpoints();
         app.MapStudioChangeEffectEndpoints();
         app.MapStudioChangeComparisonEndpoints();
+        app.MapStudioRevertProposalEndpoints();
         app.MapStudioVersionEndpoints();
         AgentStudio.Milestones.MilestoneEndpoints.MapMilestoneEndpoints(app);
         AgentStudio.TeamMembers.ChangeImpactEndpoints.MapChangeImpactEndpoints(app);

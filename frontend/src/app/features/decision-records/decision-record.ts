@@ -39,7 +39,55 @@ interface DecisionStep {
   sensitivity?: string | null;
   /** AGT-4982: one step of a team decision flow. */
   teamDecision?: TeamDecisionStep | null;
+  /** AGT-4980: the Organisation department's expected effect of a change. */
+  expectedEffect?: ExpectedEffect | null;
+  /** AGT-4980: the Organisation department's verdict after the change's window closed. */
+  verdict?: ChangeVerdict | null;
+  /** AGT-4980: the change a revert proposal would undo, its addressee and action. */
+  revertProposal?: RevertProposal | null;
 }
+
+type ExpectedDirection = 'better' | 'worse' | 'unchanged';
+
+export interface ExpectedEffect {
+  team: string;
+  author: string;
+  figures: { figure: string; label: string; direction: ExpectedDirection; reason: string }[];
+  reason: string;
+  writtenAtUtc: string;
+  writtenAfterChange: boolean;
+}
+
+export type ChangeRecommendation = 'keep' | 'watch-longer' | 'revert';
+
+export interface ChangeVerdict {
+  team: string;
+  author: string;
+  outcome: string;
+  comparison: { figure: string; label: string; expected: ExpectedDirection; movement: string; result: 'met' | 'missed' | 'unknown' }[];
+  alsoChanged: { kind: string; atUtc: string; label: string; decisionId: string | null; sameArea: boolean }[];
+  recommendation: ChangeRecommendation;
+  reason: string;
+  writtenAtUtc: string;
+  revertProposalId?: string | null;
+}
+
+export interface RevertProposal {
+  changeDecisionId: string;
+  objectKind: string;
+  objectId: string;
+  restoreVersion: string | null;
+  action: 'undo-team-change' | 'restore-version';
+  addresseeKind: 'owner' | 'team-member';
+  addressee: string;
+  team: string;
+  outcome: string;
+  figures: { figure: string; label: string; unit: string; before: number | null; after: number | null; movement: string }[];
+}
+
+export const RECOMMENDATION_LABELS: Record<ChangeRecommendation, string> = {
+  keep: 'Keep', 'watch-longer': 'Watch longer', revert: 'Revert',
+};
 
 interface TeamDecisionStep {
   flow: string;
@@ -134,8 +182,11 @@ interface TeamHireApproval {
 export interface TeamDecisionEntry {
   id: string;
   question: string;
-  kind: 'team-change' | 'team-hire-approval';
+  kind: 'team-change' | 'team-hire-approval' | 'revert-proposal';
   pinned: boolean;
+  /** AGT-4980: status and addressee of a revert proposal. */
+  status?: DecisionRecord['status'];
+  addresseeKind?: 'owner' | 'team-member';
 }
 
 export interface DecisionRecord {

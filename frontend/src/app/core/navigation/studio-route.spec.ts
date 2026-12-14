@@ -42,6 +42,16 @@ describe('Studio route contract', () => {
     expect(parseStudioRoute(location.hash)).toEqual({ kind: 'decision-desk' });
   });
 
+  it('opens Progress & Story at #/progress and names the project in #/progress/<project> (AGT-5026)', () => {
+    expect(parseStudioRoute('#/progress')).toEqual({ kind: 'progress' });
+    expect(parseStudioRoute('#/progress/demo-app')).toEqual({ kind: 'progress', projectSlug: 'demo-app' });
+    expect(parseStudioRoute('#/progress/demo-app/extra')).toBeNull();
+    expect(studioRouteForTab({ kind: 'welcome', page: 'progress' })).toBe('/progress');
+    expect(studioRouteForTab({ kind: 'welcome', page: 'progress', projectName: 'Demo App' })).toBe('/progress/demo-app');
+    // A project hub section of the same name stays a hub route.
+    expect(parseStudioRoute('#/projects/demo-app/progress')).toMatchObject({ kind: 'hub', section: 'progress' });
+  });
+
   it('gives every Decisions tab its own hash route and keeps the old routes (AGT-5020)', () => {
     const tabs = [
       [{ kind: 'decision-desk', view: 'needs' }, '/decisions'],
