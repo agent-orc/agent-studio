@@ -471,6 +471,19 @@ public sealed class AtomicJsonFileWriterTests : IDisposable
     }
 
     [Fact]
+    public void TryCreate_UnixExistingDirectory_LeavesTheExistingEntryUnchanged()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var path = Path.Combine(_dir, "release.json");
+        Directory.CreateDirectory(path);
+
+        Assert.False(AtomicFilePublication.TryCreate(path, ParentDirectoryPolicy.MustExist, WriteText("competing")));
+
+        Assert.True(Directory.Exists(path));
+        Assert.Equal(["release.json"], Directory.GetFileSystemEntries(_dir).Select(Path.GetFileName));
+    }
+
+    [Fact]
     public async Task TryCreate_ConcurrentCompetitors_PublishExactlyOneWinner()
     {
         var path = Path.Combine(_dir, "release.json");
