@@ -668,6 +668,20 @@ export interface WorkbenchDocument {
   states?: DocumentStateOption[] | null;
 }
 
+/** One HTML file below a Dossier folder (AGT-5027). `path` is folder-relative. */
+export interface WorkbenchPreviewFile {
+  path: string;
+  repoPath: string;
+  bytes: number;
+}
+
+/** `GET /api/projects/{projectName}/workbenches/{id}/previews`. */
+export interface WorkbenchPreviewList {
+  workbenchId: string;
+  folder: string;
+  items: WorkbenchPreviewFile[];
+}
+
 /** Why a Dossier cannot promote implementation cards; null reason when it can. */
 export type WorkbenchPromotionReason =
   | 'no-concept-card' | 'no-review' | 'review-failed' | 'no-proposals'
