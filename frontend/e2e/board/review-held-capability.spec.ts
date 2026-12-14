@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { openSidebarItem } from '../helpers/studio-nav';
 
 /**
  * AGT-3840 (playthrough AGT-3649, finding n4): a review the executor could
@@ -139,7 +140,7 @@ test.describe('review held on a missing capability', () => {
     await page.goto('/?includeFixtures=true');
     await page.addStyleTag({ content: '.dialog__overlay, [data-testid="offline-banner"] { display: none !important; }' });
     await dismissDevErrorDialog(page);
-    await page.getByRole('tab', { name: 'All projects · Board' }).click();
+    await openSidebarItem(page, 'taskboard');
     await expect(page.getByTestId('studio-board')).toBeVisible();
 
     // 1. The card names the key and its host, not the host load.

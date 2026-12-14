@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { openSidebarItem } from '../helpers/studio-nav';
 
 const PROJECT = 'Queue dependency fixture';
 const WATCH_PATH = '/fixtures/queue-dependency';
@@ -166,7 +167,6 @@ async function hideDevOverlays(page: Page): Promise<void> {
 async function openBoard(page: Page, state: QueueFixtureState): Promise<void> {
   await page.setViewportSize({ width: 1600, height: 960 });
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '1');
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1,
       tabs: [{ kind: 'board', projectName: '__all__' }],
@@ -175,7 +175,7 @@ async function openBoard(page: Page, state: QueueFixtureState): Promise<void> {
   });
   await installRoutes(page, state);
   await page.goto('/?includeFixtures=true', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await openSidebarItem(page, 'taskboard');
   await expect(page.getByTestId('studio-board')).toBeVisible({ timeout: 15_000 });
   await hideDevOverlays(page);
 }
@@ -208,7 +208,7 @@ test.describe('runner queue dependency precedence', () => {
     state.gateFulfilled = true;
     await page.reload({ waitUntil: 'domcontentloaded' });
     await hideDevOverlays(page);
-    await page.getByRole('tab', { name: 'All projects · Board' }).click();
+    await openSidebarItem(page, 'taskboard');
     gatedCard = page.getByTestId('task-card').filter({ hasText: 'Dependency-gated card' });
 
     await expect(gatedCard.getByTestId('task-live-current'))

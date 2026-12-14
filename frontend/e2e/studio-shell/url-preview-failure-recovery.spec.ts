@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test';
+import { openProjectDirectory } from '../helpers/studio-nav';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from '../fixtures/dev-backend';
@@ -55,7 +56,7 @@ test('offline 4184 is actionable, responsive, and links to quick setup', async (
     expect(urlId).not.toBe('');
 
     await page.goto('/');
-    await expect(page.getByTestId('studio-sidebar')).toBeVisible();
+    await openProjectDirectory(page);
     const projectRow = page.locator(`[data-project-name="${project!.displayName}"]`).first();
     await expect(projectRow).toBeVisible();
     const children = projectRow.locator('.studio-tree-children');

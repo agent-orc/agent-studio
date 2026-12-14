@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page, type Route } from '@playwright/t
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { openSidebarItem } from '../helpers/studio-nav';
 
 /**
  * AGT-3579 - the runner's own reasons reach the Ready lane.
@@ -202,7 +203,7 @@ async function openBoard(page: Page, scenario: Scenario): Promise<void> {
     content: 'app-error-dialog, app-offline-banner, [data-testid="offline-banner"], [data-testid="error-dialog-overlay"] { display: none !important; }',
   });
   await dismissDevErrorDialog(page);
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await openSidebarItem(page, 'taskboard');
   await expect(page.getByTestId('lane-2-ready')).toBeVisible({ timeout: 15_000 });
 }
 

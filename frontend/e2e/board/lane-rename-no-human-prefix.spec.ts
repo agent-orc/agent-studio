@@ -128,7 +128,7 @@ test.describe('lane rename - no "Human" prefix', () => {
 
   test('renders Ready / Human review / Post Processing headings and never legacy human-prefixed or auto-review headings', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+    await expect(page.locator('[data-testid="studio-board"]').first())
       .toBeVisible({ timeout: 10_000 });
 
     // The renamed lanes. 5-human-review reads "Human review" since AGT-2715

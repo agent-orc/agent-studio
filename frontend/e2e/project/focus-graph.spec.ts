@@ -5,6 +5,7 @@ import type { GraphEdge, GraphNode } from '../../src/app/features/focus-graph/fo
 import { api } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
 import { setTheme } from '../helpers/theme';
+import { openAreaView, openSidebarItem } from '../helpers/studio-nav';
 
 const project = {
   sourceType: 'local-folder', id: 'PROJ-900', displayName: 'Recovery', shortCode: 'REC',
@@ -316,7 +317,7 @@ test('document and goal entries share filters and support keyboard focus and obj
 test('top-level entry and budget and unavailable states remain navigable', async ({ page }) => {
   await mockStudio(page);
   await page.goto('/#/projects/recovery/board');
-  await page.getByTestId('studio-ab-graph').click();
+  await openAreaView(page, 'insights', 'graph');
   await expect(page.getByTestId('graph-current')).toHaveText(drill.title);
   await page.getByText('Filters', { exact: true }).click();
   await page.getByRole('combobox', { name: 'State', exact: true }).selectOption('card:planned');
@@ -325,8 +326,7 @@ test('top-level entry and budget and unavailable states remain navigable', async
   await page.goto(`${graphRoute}?focus=card%3Amissing`);
   await expect(page.getByTestId('focus-graph').getByRole('alert')).toContainText('This graph object could not be found.');
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'More navigation' }).click();
-  await page.getByRole('menuitem', { name: 'Graph' }).click();
+  await openAreaView(page, 'insights', 'graph');
   await expect(page.getByTestId('graph-current')).toHaveText(drill.title);
 });
 
@@ -510,12 +510,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.keyboard.press('Escape');
       await expect(summary).toBeHidden();
 
-      const chatToggle = page.getByTestId('studio-titlebar-chat');
-      if (await chatToggle.isVisible()) await chatToggle.click();
-      else {
-        await page.getByRole('button', { name: 'More navigation' }).click();
-        await page.getByRole('menuitem', { name: 'Project chat' }).click();
-      }
+      await openSidebarItem(page, 'chat');
       const sheet = page.getByTestId('orch-side-sheet');
       const conversation = sheet.getByTestId('orchestrator-conversation');
       const persisted = conversation.getByTestId('graph-mention-chip');

@@ -163,7 +163,7 @@ async function bootBoard(page: Page) {
   await installRoutes(page);
   await page.goto('/?includeFixtures=true');
   await page.waitForLoadState('domcontentloaded');
-  await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+  await expect(page.locator('[data-testid="studio-board"]').first())
     .toBeVisible({ timeout: 15_000 });
   // Attached, not visible: below tablet width only the first container shows (AGT-3590).
   await expect(page.locator('[data-testid="task-card"]').first()).toBeAttached({ timeout: 15_000 });

@@ -64,32 +64,16 @@ async function probe(cli: string): Promise<EffectiveModeResponse> {
 }
 
 /**
- * Nav-rebuild step 2 (T5b): per-project CLI permission modes moved out of
- * Project Settings into the workspace Admin → CLI & Modelle surface, where
- * the same control renders scoped to the active project. Seed the studio tab
- * state so `projectName` is the sole active project (the active-tab effect
- * runs setSoleProject), open the Admin panel, and return its CLI-modes block.
+ * Per-project CLI permission modes: open the project's hub Settings section
+ * and return its CLI-modes block.
  */
 async function openAdminCliModes(page: import('@playwright/test').Page) {
-  await page.goto('/');
-  await page.evaluate((name) => {
-    localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
-      v: 1,
-      tabs: [
-        { kind: 'board', projectName: '__all__', sticky: true },
-        { kind: 'board', projectName: name },
-      ],
-      activeKey: `board:${name}`,
-    }));
-    localStorage.setItem('activeProjects', JSON.stringify([name]));
-    location.hash = '';
-  }, projectName);
-  await page.reload();
-  await page.waitForLoadState('domcontentloaded');
-
-  await page.getByTestId('studio-ab-admin').click();
-  const adminCliModes = page.getByTestId('studio-admin-cli-modes');
-  await expect(adminCliModes).toBeVisible({ timeout: 10_000 });
+  // AGT-5019: the per-project CLI permission modes live in the project hub's
+  // Settings section (the Agents / CLI sidebar panel was retired).
+  const slug = projectName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  await page.goto(`/#/projects/${slug}/settings`);
+  const adminCliModes = page.getByTestId('studio-cli-permission-modes');
+  await expect(adminCliModes).toBeVisible({ timeout: 20_000 });
   return adminCliModes;
 }
 

@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { openProjectDirectory } from '../helpers/studio-nav';
 
 /**
  * The Explorer lane dots match the cards visible in the board lanes, and the
@@ -82,6 +83,8 @@ async function boot(page: Page, metricView: 'numbers' | 'dots'): Promise<void> {
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto('/');
   await expect(page.getByTestId('studio-sidebar')).toBeVisible({ timeout: 15_000 });
+  // The former Explorer tree is the Projects page (AGT-5019).
+  await openProjectDirectory(page);
 }
 
 function rgbToHex(value: string): string {
@@ -93,7 +96,7 @@ test('the human-review dot reads in the Review hue, never Delivered green, in bo
   fs.mkdirSync(resultsDir, { recursive: true });
   await boot(page, 'dots');
 
-  const sidebar = page.getByTestId('studio-sidebar');
+  const sidebar = page.getByTestId('studio-projects');
   const dots = page.getByTestId(`studio-explorer-project-board-dots-${PROJECT}`);
   const reviewDot = dots.locator('[data-lane="humanReview"]').first();
   await expect(reviewDot).toBeVisible();
@@ -134,7 +137,7 @@ test('the numbers view mirrors the same board-truthful counts in both themes', a
   fs.mkdirSync(resultsDir, { recursive: true });
   await boot(page, 'numbers');
 
-  const sidebar = page.getByTestId('studio-sidebar');
+  const sidebar = page.getByTestId('studio-projects');
   await expect(page.getByTestId(`studio-explorer-project-board-count-ready-${PROJECT}`)).toHaveText('1');
   await expect(page.getByTestId(`studio-explorer-project-board-count-progress-${PROJECT}`)).toHaveText('1');
   // One human review card and one escalated card share the counter.

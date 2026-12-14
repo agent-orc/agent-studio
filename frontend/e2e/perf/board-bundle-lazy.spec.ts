@@ -31,7 +31,6 @@ async function installFixture(page: Page, count: number): Promise<void> {
   };
   await page.addInitScript(() => {
     localStorage.setItem('activeProjects', '[]');
-    localStorage.setItem('atp.studio.panelState.v1', JSON.stringify({ active: 'explorer', visible: true }));
     const observer = new MutationObserver(() => {
       if (document.querySelector('[data-testid="task-card"]') && !(window as any).__boardFirstPaint) {
         requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -111,8 +110,8 @@ test('cold board assets, detail open, and route reuse', async ({ browser }) => {
     await page.waitForTimeout(500);
     const detailEvents = events.length;
     if (count === 20 && samples.length === 0) {
-      // Switching tabs may reuse parsed modules; it must not download an asset twice.
-      await page.getByTestId('studio-tab-board:__all__').click();
+      // Switching views may reuse parsed modules; it must not download an asset twice.
+      await page.getByTestId('studio-nav-taskboard').click();
       await page.getByTestId('task-card').first().click();
       await expect(page.getByTestId('studio-task')).toBeVisible();
       await page.waitForTimeout(300);
@@ -190,16 +189,16 @@ test('create task, chat, and workspace settings mount on first use', async ({ pa
   await expect(page.getByTestId('create-title')).toBeVisible();
   if (output && phase === 'after') await page.screenshot({ path: join(output, 'create-task-first-open.png') });
   await page.getByTestId('create-cancel').click();
-  await page.getByTestId('studio-titlebar-chat').click();
+  await page.getByTestId('studio-nav-chat').click();
   await expect(page.locator('app-orchestrator-side-sheet')).toBeVisible();
   if (output && phase === 'after') await page.screenshot({ path: join(output, 'chat-first-open.png') });
-  await page.getByTestId('studio-titlebar-chat').click();
+  await page.getByTestId('studio-nav-chat').click();
   await expect(page.locator('app-orchestrator-side-sheet')).not.toBeVisible();
-  await page.getByTestId('studio-titlebar-settings').click();
+  await page.getByTestId('studio-nav-settings').click();
   await expect(page.getByTestId('workspace-settings-inline')).toBeVisible();
   if (output && phase === 'after') await page.screenshot({ path: join(output, 'settings-first-open.png') });
-  await page.getByTestId('studio-tab-board:__all__').click();
-  await page.getByTestId('studio-titlebar-settings').click();
+  await page.getByTestId('studio-nav-taskboard').click();
+  await page.getByTestId('studio-nav-settings').click();
   await expect(page.getByTestId('workspace-settings-inline')).toBeVisible();
   expect(assetRequests.filter((url, index) => assetRequests.indexOf(url) !== index)).toEqual([]);
 });
@@ -218,7 +217,7 @@ test('update center and diff2html styles load on first use, not with the cold bo
   await expect(page.locator('app-update-center')).toHaveCount(0);
   await expect(page.locator('app-auth-gate')).toHaveCount(0);
 
-  await page.getByTestId('studio-titlebar-settings').click();
+  await page.getByTestId('studio-nav-settings').click();
   await page.getByTestId('workspace-settings-rail-updates').click();
   await page.getByTestId('settings-update-open-center').click();
   await expect(page.getByTestId('update-center')).toBeVisible();

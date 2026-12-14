@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { setTheme } from '../helpers/theme';
 import { captureDecisionSurface, releaseDecision, stubDecisionDetail } from '../fixtures/decision-record';
+import { openAreaView } from '../helpers/studio-nav';
 
 const resultDir = process.env.JOB_RESULTS_DIR || 'test-results/magazine';
 test.setTimeout(120_000);
@@ -166,12 +167,8 @@ async function setup(page: Page, edition = { revision: 1 }, path = '/',
 }
 
 async function openInstallation(page: Page): Promise<void> {
-  const magazine = page.getByTestId('studio-titlebar-magazine');
-  if (await magazine.isVisible()) await magazine.press('Enter');
-  else {
-    await page.getByTestId('cockpit-header-more').click();
-    await page.getByRole('menuitem', { name: 'Magazine', exact: true }).click();
-  }
+  // The installation magazine is a view tab of the sidebar Overview area.
+  await openAreaView(page, 'overview', 'magazine');
   await expect(page.getByRole('heading', { name: 'Installation magazine' })).toBeVisible();
 }
 
@@ -333,7 +330,8 @@ test('a copied workspace revision opens in a fresh session after the head advanc
     const absolute = new URL(copied);
     await reader.goto(new URL('/#/feed', absolute).href);
     await reader.reload();
-    await reader.getByTestId(`studio-tab-magazine:workspace:${workspace.id}`).getByRole('tab').click();
+    // Browser Back returns to the workspace magazine article.
+    await reader.goBack();
     await expect(article).toContainText('Revision 2 of 2');
   } finally {
     await fresh.close();
@@ -498,7 +496,8 @@ for (const width of [1280, 390]) {
       await finding.evaluate(element => element.scrollIntoView({ block: 'center' }));
       await page.screenshot({ path: join(resultDir, `magazine-evidence-${width}-${theme}.png`) });
       await page.keyboard.press('Enter');
-      await expect(page.getByTestId(`studio-tab-task:${visibleCard.taskKey}`).getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+      await expect(page.getByTestId('studio-view-title')).toContainText(visibleCard.key);
+      await expect(page.getByTestId('studio-nav-taskboard')).toHaveAttribute('aria-current', 'page');
 
       await page.evaluate(hash => { window.location.hash = hash; }, `${workspaceMagazine}/${securitySlug}/1`);
       await expect(article).toContainText('Revision 1 of 2');

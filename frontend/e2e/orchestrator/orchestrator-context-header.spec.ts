@@ -568,7 +568,10 @@ test.describe('Orchestrator context header · where am I', () => {
         projectName: LONG_CONTEXT_PROJECT,
       }, `board:${LONG_CONTEXT_PROJECT}`, variant.theme);
       const unexpectedRequests = await stubLongWorkbench(page);
-      await page.goto('/');
+      // AGT-5019: the Explorer tree is the Projects page; keep the project expanded.
+      await page.addInitScript(project => localStorage.setItem('atp.studio.explorer.expanded', JSON.stringify([project])),
+        LONG_CONTEXT_PROJECT);
+      await page.goto('/#/projects');
       await page.waitForLoadState('domcontentloaded');
       const workbenchSection = page.getByTestId(
         `studio-explorer-project-workbenches-${LONG_CONTEXT_PROJECT}`,
@@ -757,7 +760,7 @@ test.describe('Orchestrator context header · where am I', () => {
 
       const geometry = await page.evaluate(() => {
         const sheet = document.querySelector<HTMLElement>('[data-testid="orch-side-sheet"]')!;
-        const editor = document.querySelector<HTMLElement>('app-studio-shell .studio-editor')!;
+        const editor = document.querySelector<HTMLElement>('app-studio-shell .studio-main')!;
         const sharedHeader = sheet.querySelector<HTMLElement>('.sidesheet__header')!;
         const panelHeader = sheet.querySelector<HTMLElement>('[data-testid="orch-panel-header"]')!;
         const identity = sheet.querySelector<HTMLElement>('[data-testid="orch-panel-context-identity"]')!;

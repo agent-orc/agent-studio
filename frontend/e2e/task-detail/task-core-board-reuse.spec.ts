@@ -255,15 +255,8 @@ function card(page: Page, project: Project, i: number) {
 }
 
 async function backToBoard(page: Page): Promise<void> {
-  await page.getByTestId('studio-tab-board:__all__').click();
+  await page.getByTestId('studio-nav-taskboard').click();
   await expect(page.getByTestId('studio-board')).toBeVisible();
-}
-
-async function closeTaskTabs(page: Page): Promise<void> {
-  const tabs = page.getByTestId('studio-tab-list').locator('[data-tab-kind="task"]');
-  for (const tab of await tabs.all()) {
-    await tab.getByRole('button', { name: /^Close / }).click();
-  }
 }
 
 async function waitForTask(page: Page, title: string): Promise<void> {
@@ -424,7 +417,6 @@ test.describe('Task core board reuse (AGT-2956)', () => {
     await card(page, REUSE, 95).click();
     await waitForTask(page, 'Reuse task-95');
     await backToBoard(page);
-    await closeTaskTabs(page);
     await lane.evaluate(el => { el.scrollTop = 0; });
 
     // Uncached cohort: board click to a task outside every earlier lookahead
@@ -441,10 +433,9 @@ test.describe('Task core board reuse (AGT-2956)', () => {
       breakdown.network.push(parts.network);
       breakdown.tail.push(parts.tail);
       await waitForTask(page, `Reuse ${slug(i)}`);
+      // The Increment 3 shell renders only the active view, so earlier task
+      // views keep no live detail subscriptions (AGT-5019).
       await backToBoard(page);
-      // Keep the measured cache warm without accumulating thirty live tabs
-      // and their detail subscriptions in the browser under test.
-      await closeTaskTabs(page);
     }
 
     // Resident cohort: page back and forth over visited cores.

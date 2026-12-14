@@ -203,7 +203,7 @@ async function gotoBoard(page: Page): Promise<void> {
   await installRoutes(page);
   await page.goto('/?includeFixtures=true', { waitUntil: 'domcontentloaded', timeout: 45_000 });
   await page.waitForLoadState('domcontentloaded');
-  await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+  await expect(page.locator('[data-testid="studio-board"]').first())
     .toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[data-testid="task-card"]').first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('error-dialog')).toHaveCount(0);

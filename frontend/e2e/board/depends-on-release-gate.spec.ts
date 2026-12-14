@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { openSidebarItem } from '../helpers/studio-nav';
 
 const PROJECT = 'Release gate fixture';
 const WATCH_PATH = '/fixtures/release-gate';
@@ -87,7 +88,6 @@ function json(route: Route, body: unknown): Promise<void> {
 async function openBoard(page: Page): Promise<void> {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '1');
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1,
       tabs: [{ kind: 'board', projectName: '__all__' }],
@@ -130,7 +130,7 @@ async function openBoard(page: Page): Promise<void> {
   }));
 
   await page.goto('/?includeFixtures=true', { waitUntil: 'domcontentloaded' });
-  await page.getByText('All projects · Board', { exact: true }).click();
+  await openSidebarItem(page, 'taskboard');
   await expect(page.getByTestId('studio-board')).toBeVisible({ timeout: 15_000 });
   await dismissDevErrorDialog(page);
 }

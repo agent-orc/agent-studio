@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { openAreaView } from '../helpers/studio-nav';
 
 test('environment view refreshes and fits light and dark desktop widths', async ({ page }) => {
   test.setTimeout(180_000);
@@ -78,16 +79,9 @@ test('environment view refreshes and fits light and dark desktop widths', async 
     await page.getByTestId('environment-flow').getByRole('button', { name: 'Refresh' }).click();
     await response;
   };
+  // Environment is a view tab of the sidebar Operations area (AGT-5019).
   const openEnvironment = async () => {
-    const inline = page.getByTestId('studio-titlebar-environment');
-    if ((page.viewportSize()?.width ?? 0) >= 760) {
-      await expect(inline).toBeVisible();
-      await inline.click();
-    }
-    else {
-      await page.getByRole('button', { name: 'More navigation' }).click();
-      await page.getByRole('menuitem', { name: 'Environment' }).click();
-    }
+    await openAreaView(page, 'operations', 'environment');
   };
   await openEnvironment();
   const view = page.getByTestId('environment-flow');

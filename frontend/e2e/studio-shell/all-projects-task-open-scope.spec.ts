@@ -231,8 +231,8 @@ test.describe('AGT-2692 All-projects board keeps its scope when a task opens', (
     // Open a task that belongs to Beta from the cross-project board.
     await card(page, 'Beta scope task').click();
 
-    await expect(page.getByTestId(`studio-tab-task:${BETA_TASK_KEY}`).getByRole('tab'))
-      .toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('studio-task')).toBeVisible();
+    await expect(page.getByTestId('studio-view-title')).toContainText('Beta scope task');
     // The detail is open and loaded its own project's data, but the app-wide
     // scope did not move into Beta.
     await expect(picker(page)).toContainText('All projects');
@@ -246,18 +246,18 @@ test.describe('AGT-2692 All-projects board keeps its scope when a task opens', (
     await expect(page.getByTestId('error-dialog')).toHaveCount(0);
   });
 
-  test('closing the task returns to the All-projects board, not a single project', async ({ page }, testInfo) => {
+  test('leaving the task returns to the All-projects board, not a single project', async ({ page }, testInfo) => {
     await page.goto('/#/board', { waitUntil: 'commit' });
     await expect(picker(page)).toContainText('All projects');
 
     await card(page, 'Beta scope task').click();
-    const taskTab = page.getByTestId(`studio-tab-task:${BETA_TASK_KEY}`);
-    await expect(taskTab.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('studio-view-title')).toContainText('Beta scope task');
 
-    await taskTab.getByRole('button', { name: /^Close / }).click();
+    // The Increment 3 shell has no tab strip; browser Back leaves the task.
+    await page.goBack();
 
-    await expect(page.getByTestId('studio-tab-board:__all__').getByRole('tab'))
-      .toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('studio-nav-taskboard')).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('studio-board')).toBeVisible();
     await expect(picker(page)).toContainText('All projects');
     // Both projects are back on the board — the operator was not stranded.
     await expect(card(page, 'Alpha scope task')).toBeVisible();
@@ -280,8 +280,7 @@ test.describe('AGT-2692 All-projects board keeps its scope when a task opens', (
 
     await card(page, 'Alpha scope task').click();
 
-    await expect(page.getByTestId(`studio-tab-task:${ALPHA_TASK_KEY}`).getByRole('tab'))
-      .toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('studio-view-title')).toContainText('Alpha scope task');
     await expect(picker(page)).toContainText(ALPHA);
     await expect.poll(() => activeProjectScope(page)).toEqual([ALPHA]);
 

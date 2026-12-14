@@ -698,7 +698,7 @@ test.describe('Escalation summary panel — collapsible + compact', () => {
       await saveShot(testInfo, name, shot);
       writeFileSync(path.join(SHOTS_DIR, name), shot);
     }
-    await page.getByTestId('studio-tab-board:__all__').click();
+    await page.getByTestId('studio-nav-taskboard').click();
     await expect(page.getByText(/Reissuing .* to Ready/)).toBeVisible();
     await expect(page.getByText(/Requeued .* to Ready/)).toHaveCount(0);
     await expect(page.getByTestId('task-card').filter({ hasText: 'Result-Templates Teil 2' })).toHaveClass(/task-card--5e-escalated/);

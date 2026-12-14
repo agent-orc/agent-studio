@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { openProjectDirectory } from '../helpers/studio-nav';
 
 /**
  * AGT-4785: the product state on the document page header and the document
@@ -137,6 +138,7 @@ test('the document page and the document board show the product state from real 
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
   const close = page.locator('app-orchestrator-side-sheet [data-testid="sidesheet-close"]');
   if (await close.isVisible()) await close.click({ force: true });
+  await openProjectDirectory(page);
   const projectRow = page.getByTestId(`studio-explorer-project-${project}`);
   await expect(projectRow).toBeVisible();
   if (await projectRow.getAttribute('aria-expanded') === 'false') await projectRow.click();

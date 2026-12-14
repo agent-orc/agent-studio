@@ -457,7 +457,7 @@ const card = (page: Page, title: string) => page.getByTestId('task-card').filter
 
 async function openBoard(page: Page): Promise<void> {
   await open(page, [{ kind: 'board', projectName: '__all__' }], 'board:__all__', BOARD_NOW);
-  await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+  await expect(page.getByTestId('studio-board'))
     .toBeVisible({ timeout: 30_000 });
   await expect(card(page, RUNNING.title)).toBeVisible({ timeout: 30_000 });
   await hideDevOverlays(page);

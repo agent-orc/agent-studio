@@ -1,10 +1,12 @@
 import { test, expect, type Page } from '@playwright/test';
+import { openProjectDirectory } from '../helpers/studio-nav';
 
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 /**
  * Explorer count-row spacing regression — both axes.
  *
  * Vertical (operator polish 2026-06-03): the stacked count badges down
- * the left Explorer rail (project totals + lane counts, e.g. 6 / 3 / 27 /
+ * the Explorer tree (now the Projects page) (project totals + lane counts, e.g. 6 / 3 / 27 /
  * 14 …) sat too tight under one another. The fix bumps `.tree-row` height
  * so the counts read with breathing room. `app-tree-row` is used ONLY by
  * the Explorer workspace tree, so its row height is the single lever for
@@ -117,6 +119,7 @@ async function installRoutes(page: Page) {
   const grouped = buildGrouped();
   await page.route('**/api/**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/board**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(grouped) }));
   await page.route('**/api/v1/workspaces**', (route) =>
@@ -173,8 +176,8 @@ test.describe('Explorer count-row vertical spacing', () => {
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');
 
-    const sidebar = page.getByTestId('studio-sidebar');
-    await expect(sidebar).toBeVisible({ timeout: 10_000 });
+    // The Explorer tree is the Projects page of the Increment 3 shell.
+    const sidebar = await openProjectDirectory(page);
 
     // The project-label tree-rows (one per project). Their testid is
     // `studio-explorer-project-<name>` (button), distinct from the wrapper
@@ -234,8 +237,8 @@ test.describe('Explorer count-row vertical spacing', () => {
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');
 
-    const sidebar = page.getByTestId('studio-sidebar');
-    await expect(sidebar).toBeVisible({ timeout: 10_000 });
+    // The Explorer tree is the Projects page of the Increment 3 shell.
+    const sidebar = await openProjectDirectory(page);
 
     const projectRows = page.locator('button[data-testid^="studio-explorer-project-"]');
     await expect.poll(() => projectRows.count()).toBeGreaterThanOrEqual(PROJECTS.length);

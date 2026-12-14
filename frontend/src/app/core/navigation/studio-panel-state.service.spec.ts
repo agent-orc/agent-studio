@@ -1,95 +1,71 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { StudioPanelStateService } from './studio-panel-state.service';
+import { StudioTabStateService } from './studio-tab-state.service';
 
-const STORAGE_KEY = 'atp.studio.panelState.v1';
+const FILTERS_KEY = 'atp.studio.boardFiltersOpen.v1';
 
 describe('StudioPanelStateService', () => {
   beforeEach(() => {
     TestBed.resetTestingModule();
-    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(FILTERS_KEY);
+    localStorage.removeItem('atp.studio.tabs.v1');
   });
 
-  it('persists the active sidebar panel and hidden state across service reloads', () => {
+  it('persists the board filter panel across service reloads', () => {
     let service = TestBed.inject(StudioPanelStateService);
+    expect(service.filtersOpen()).toBe(false);
 
-    expect(service.active()).toBe('explorer');
-    expect(service.visible()).toBe(true);
-
-    service.toggle('explorer');
-    expect(service.visible()).toBe(false);
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({
-      active: 'explorer',
-      visible: false,
-    });
+    expect(service.toggleFilters()).toBe(true);
+    expect(localStorage.getItem(FILTERS_KEY)).toBe('1');
 
     TestBed.resetTestingModule();
     service = TestBed.inject(StudioPanelStateService);
-    expect(service.active()).toBe('explorer');
-    expect(service.visible()).toBe(false);
-
-    service.toggle('filters');
-    expect(service.active()).toBe('filters');
-    expect(service.visible()).toBe(true);
+    expect(service.filtersOpen()).toBe(true);
+    service.setFiltersOpen(false);
+    expect(localStorage.getItem(FILTERS_KEY)).toBe('0');
   });
 
-  it('ignores stale panel names and keeps a safe default', () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ active: 'ghost', visible: false }));
-    const service = TestBed.inject(StudioPanelStateService);
-
-    expect(service.active()).toBe('explorer');
-    expect(service.visible()).toBe(false);
-  });
-
-  it('opens a panel explicitly without toggling it closed', () => {
-    const service = TestBed.inject(StudioPanelStateService);
-
-    service.open('settings');
-    service.open('settings');
-
-    expect(service.active()).toBe('settings');
-    expect(service.visible()).toBe(true);
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({
-      active: 'settings',
-      visible: true,
-      markerOwner: 'panel',
-    });
-  });
-
-  it('records panel and editor activation as the marker owner and restores it after reload', () => {
+  it('keeps the phone navigation drawer closed on every load', () => {
     let service = TestBed.inject(StudioPanelStateService);
-    expect(service.markerOwner()).toBeUndefined();
+    service.setMobileNavOpen(true);
+    expect(service.mobileNavOpen()).toBe(true);
+
+    TestBed.resetTestingModule();
+    service = TestBed.inject(StudioPanelStateService);
+    expect(service.mobileNavOpen()).toBe(false);
+  });
+
+  it('removes the posture keys of the retired activity-bar layout', () => {
+    localStorage.setItem('atp.studio.panelState.v1', JSON.stringify({ active: 'filters', visible: true }));
+    localStorage.setItem('atp.studio.sidebarWidth', '320');
+    localStorage.setItem('atp.studio.activityBarSide', 'right');
+    TestBed.inject(StudioPanelStateService);
+
+    expect(localStorage.getItem('atp.studio.panelState.v1')).toBeNull();
+    expect(localStorage.getItem('atp.studio.sidebarWidth')).toBeNull();
+    expect(localStorage.getItem('atp.studio.activityBarSide')).toBeNull();
+  });
+
+  it('opens the surfaces the retired sidebar panels became', () => {
+    const service = TestBed.inject(StudioPanelStateService);
+    const tabs = TestBed.inject(StudioTabStateService);
 
     service.open('chats');
-    expect(service.markerOwner()).toBe('panel');
-
-    TestBed.resetTestingModule();
-    service = TestBed.inject(StudioPanelStateService);
-    expect(service.markerOwner()).toBe('panel');
-
-    service.noteEditorActivation();
-    expect(service.markerOwner()).toBe('editor');
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'chats' });
     expect(service.active()).toBe('chats');
     expect(service.visible()).toBe(true);
 
-    TestBed.resetTestingModule();
-    service = TestBed.inject(StudioPanelStateService);
-    expect(service.markerOwner()).toBe('editor');
-  });
-
-  it('treats a missing or invalid stored marker owner as unset', () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ active: 'filters', visible: true, markerOwner: 42 }));
-    const service = TestBed.inject(StudioPanelStateService);
-
-    expect(service.active()).toBe('filters');
-    expect(service.markerOwner()).toBeUndefined();
-  });
-
-  it('migrates a stored Runbook panel to the Explorer', () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ active: 'runbook', visible: true }));
-    const service = TestBed.inject(StudioPanelStateService);
-
-    expect(service.active()).toBe('explorer');
+    service.open('explorer');
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'projects' });
     expect(service.visible()).toBe(true);
+
+    service.open('filters');
+    expect(tabs.activeTab()?.kind).toBe('board');
+    expect(service.filtersOpen()).toBe(true);
+    expect(service.visible()).toBe(true);
+
+    tabs.open({ kind: 'feed' });
+    expect(service.visible()).toBe(false);
   });
 });

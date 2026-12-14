@@ -116,7 +116,6 @@ async function installRoutes(page: Page): Promise<void> {
 async function openBoard(page: Page): Promise<void> {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '1');
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1,
       tabs: [{ kind: 'board', projectName: '__all__' }],

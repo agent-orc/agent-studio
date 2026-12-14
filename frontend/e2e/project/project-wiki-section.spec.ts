@@ -52,7 +52,7 @@ async function resetWikiStorage(page: Page): Promise<void> {
     for (const key of Object.keys(localStorage)) {
       if (key.startsWith('atp.projectWiki.v1.')) localStorage.removeItem(key);
       if (key.startsWith('atp.projectShell.v1.')) localStorage.removeItem(key);
-      if (key === 'atp.studio.panelState.v1') localStorage.removeItem(key);
+      if (key === 'atp.studio.sidebarCollapsed.v1') localStorage.removeItem(key);
       if (key === 'atp.wikiMetaPanel.v1') localStorage.removeItem(key);
     }
   });

@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { openAreaView } from '../helpers/studio-nav';
 
 /**
  * AGT-3580 - ways out and remedies are typed actions, not HTTP or shell lines.
@@ -220,7 +221,6 @@ async function openStudio(page: Page, executionPuts: unknown[] = []): Promise<vo
   await page.setViewportSize({ width: 1600, height: 960 });
   await page.clock.setFixedTime(new Date('2026-11-09T09:00:00Z'));
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '1');
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1, tabs: [{ kind: 'board', projectName: '__all__' }], activeKey: 'board:__all__',
     }));
@@ -281,7 +281,8 @@ test.describe('remedies are typed actions, not HTTP or shell lines', () => {
     mkdirSync(RESULTS, { recursive: true });
     await openStudio(page);
     await setTheme(page, 'light');
-    await page.getByTestId('studio-titlebar-environment').click();
+    // Environment is a view tab of the Operations area (the header button before AGT-5019).
+    await openAreaView(page, 'operations', 'environment');
     const panel = page.getByTestId('server-readiness');
     await expect(panel.locator('[data-testid="readiness-remedy"]')).toHaveCount(4);
 

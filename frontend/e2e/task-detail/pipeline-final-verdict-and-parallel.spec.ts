@@ -472,7 +472,7 @@ test.describe('Pipeline: parallel aspects + orchestrator final verdict', () => {
     }
   });
 
-  test('captures aspect, sentinel, and tab-strip evidence at desktop widths', async ({ page }) => {
+  test('captures aspect, sentinel, and view bar evidence at desktop widths', async ({ page }) => {
     test.setTimeout(120_000);
     test.skip(!RESULTS_DIR, 'JOB_RESULTS_DIR is required for review evidence');
     let legacyProjection = true;
@@ -534,20 +534,10 @@ test.describe('Pipeline: parallel aspects + orchestrator final verdict', () => {
         path: path.join(RESULTS_DIR, `pipeline-after-${width}--mocked.png`),
       });
 
-      const tabbar = page.getByTestId('studio-tabbar');
-      const legacyTabStyle = await page.addStyleTag({ content: `
-        .studio-tab { flex: 1 1 0 !important; min-width: 0 !important; }
-        .studio-tab__prefix { padding: 0 !important; border: 0 !important; background: transparent !important; }
-        .studio-tab--active { box-shadow: none !important; border-top: 1px solid var(--studio-accent) !important; }
-      ` });
-      const documentTabTitle = page.getByTestId(/studio-tab-hub:fixture/).locator('.studio-tab__title');
-      await documentTabTitle
-        .evaluate(element => { element.textContent = 'pre-develop-gate-a-run-budget-overrun-b...'; });
-      await tabbar.screenshot({ path: path.join(RESULTS_DIR, `tab-strip-before-${width}--mocked.png`) });
-      await legacyTabStyle.evaluate(element => element.remove());
-      await documentTabTitle.evaluate(element => { element.textContent = 'Pre-develop gate run budget overrun'; });
-      await page.getByTestId('studio-tabbar').screenshot({
-        path: path.join(RESULTS_DIR, `tab-strip-after-${width}--mocked.png`),
+      // AGT-5019: the view bar replaced the tab strip; it names the open task.
+      await expect(page.getByTestId('studio-view-title')).toBeVisible();
+      await page.getByTestId('studio-viewbar').screenshot({
+        path: path.join(RESULTS_DIR, `view-bar-${width}--mocked.png`),
       });
 
       await page.getByTestId('inspector-tab-activity').click();

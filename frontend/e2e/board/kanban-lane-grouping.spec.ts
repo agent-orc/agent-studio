@@ -1,4 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
+import { openProjectDirectory, openSidebarItem } from '../helpers/studio-nav';
 
 /**
  * Kanban lane grouping and per-lane collapse.
@@ -195,8 +196,19 @@ async function installBoardMocks(page: Page): Promise<void> {
   });
 }
 
+/**
+ * The workspace refresh lives on the Projects page (the former Explorer
+ * header); refresh there and return to the board.
+ */
+async function refreshWorkspace(page: Page): Promise<void> {
+  const directory = await openProjectDirectory(page);
+  await directory.getByTestId('studio-projects-refresh').click();
+  await openSidebarItem(page, 'taskboard');
+  await expect(boardSurface(page)).toBeVisible();
+}
+
 function boardSurface(page: Page) {
-  return page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]');
+  return page.locator('[data-testid="studio-board"]');
 }
 
 test.describe('Kanban lane grouping and collapse', () => {
@@ -295,19 +307,19 @@ test.describe('Kanban lane grouping and collapse', () => {
     await expect(page.getByTestId('lane-5e-escalated').locator('app-job-card')).toHaveCount(1);
 
     // Reconcile the optimistic drop with the still-empty server snapshot.
-    await page.getByTestId('studio-sidebar-refresh').click();
+    await refreshWorkspace(page);
     await expect(escalatedLane).toHaveCount(0);
 
     // The workspace refresh uses the same grouped signal updated by the
     // SignalR fallback path. Prove both 0 -> 1 and 1 -> 0 without reloading.
     grouped = fixtureGrouped();
-    await page.getByTestId('studio-sidebar-refresh').click();
+    await refreshWorkspace(page);
     await expect(escalatedLane).toBeVisible();
     await expect(page.getByTestId('lane-count-5e-escalated')).toHaveText('1');
     await page.screenshot({ path: 'test-results/kanban-escalated-intervention-lane.png', fullPage: true });
 
     grouped = { ...fixtureGrouped(), escalated: [] };
-    await page.getByTestId('studio-sidebar-refresh').click();
+    await refreshWorkspace(page);
     await expect(escalatedLane).toHaveCount(0);
   });
 

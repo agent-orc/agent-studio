@@ -16,14 +16,11 @@ import { ensureBrowserStorage } from '../testing/browser-storage';
 ensureBrowserStorage();
 
 /**
- * Frontend layering F03, layout choice A (keep both layouts): workspace
- * selection, onboarding and the settings overlay state moved to
- * core/workspace. Each host must drive the one root instance of each service,
- * and the workspace manager must reach the registry only through the
- * directory port bound at the root.
+ * Frontend layering F03 moved workspace selection, onboarding and the settings
+ * overlay state to core/workspace. The Increment 3 shell (AGT-5019) must drive
+ * the one root instance of each service, and the workspace manager must reach
+ * the registry only through the directory port bound at the root.
  */
-const VSCODE_FLAG_KEY = 'atp.flag.vsCodeLayout';
-type Layout = 'studio' | 'legacy';
 
 function recordingDirectory() {
   return {
@@ -32,9 +29,8 @@ function recordingDirectory() {
   } satisfies WorkspaceDirectory;
 }
 
-async function boot(layout: Layout) {
+async function boot() {
   TestBed.resetTestingModule();
-  localStorage.setItem(VSCODE_FLAG_KEY, layout === 'studio' ? '1' : '0');
   const directory = recordingDirectory();
   TestBed.configureTestingModule({
     imports: [StudioShellComponent],
@@ -67,14 +63,13 @@ beforeEach(() => {
 afterEach(() => {
   TestBed.resetTestingModule();
   vi.restoreAllMocks();
-  localStorage.removeItem(VSCODE_FLAG_KEY);
   localStorage.removeItem('activeProjects');
   history.replaceState(null, '', '/');
 });
 
-describe.each<Layout>(['studio', 'legacy'])('core workspace state in the %s layout', (layout) => {
+describe('core workspace state in the studio shell', () => {
   it('switches workspaces through the root manager and its directory port', async () => {
-    const { app, directory, manager } = await boot(layout);
+    const { app, directory, manager } = await boot();
     expect(app.workspaceManager).toBe(manager);
 
     app.workspaceManager.openCreate();
@@ -89,7 +84,7 @@ describe.each<Layout>(['studio', 'legacy'])('core workspace state in the %s layo
   });
 
   it('opens and completes project onboarding on the same manager', async () => {
-    const { app, directory, manager } = await boot(layout);
+    const { app, directory, manager } = await boot();
 
     app.workspaceManager.openProjectOnboard('ws-1');
     expect(manager.onboardProjectOpen()).toBe(true);
@@ -102,7 +97,7 @@ describe.each<Layout>(['studio', 'legacy'])('core workspace state in the %s layo
   });
 
   it('opens and closes workspace settings on the root overlay state and its hash', async () => {
-    const { app, overlays } = await boot(layout);
+    const { app, overlays } = await boot();
 
     app.openWorkspaceSettings();
     TestBed.tick();
@@ -110,7 +105,7 @@ describe.each<Layout>(['studio', 'legacy'])('core workspace state in the %s layo
     expect(overlays.section()).toBe('overview');
     expect(app.workspaceOverlaysOpen()).toBe(true);
     expect(window.location.hash).toBe('#/workspace/settings');
-    if (layout === 'studio') expect(app.studioTabState.activeTab()?.kind).toBe('workspace-settings');
+    expect(app.studioTabState.activeTab()?.kind).toBe('workspace-settings');
 
     app.toggleWorkspaceSettings();
     TestBed.tick();
@@ -120,9 +115,9 @@ describe.each<Layout>(['studio', 'legacy'])('core workspace state in the %s layo
   });
 });
 
-describe('Studio host explorer actions', () => {
+describe('Studio host project directory actions', () => {
   it('opens the workspace dialogs on the manager the root App renders them from', async () => {
-    const { app, manager } = await boot('studio');
+    const { app, manager } = await boot();
     const shell = TestBed.createComponent(StudioShellComponent).componentInstance;
 
     shell.onAddWorkspace();

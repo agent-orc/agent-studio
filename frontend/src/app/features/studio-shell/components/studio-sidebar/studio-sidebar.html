@@ -1,0 +1,44 @@
+<aside class="studio-nav" [class.studio-nav--rail]="collapsed()" aria-label="Primary navigation" data-testid="studio-sidebar">
+  <div class="studio-nav__brand">
+    <button type="button" class="studio-nav__brand-mark" data-testid="studio-sidebar-brand"
+            [attr.aria-label]="collapsed() ? 'Agent Studio overview' : null"
+            (click)="itemSelect.emit('overview')">
+      <span class="studio-nav__logo"><app-studio-nav-icon name="brand" /></span>
+      <span class="studio-nav__brand-text">Agent Studio</span>
+    </button>
+    <button type="button" class="studio-nav__collapse" data-testid="studio-sidebar-collapse"
+            [attr.aria-label]="collapsed() ? 'Expand sidebar' : 'Collapse sidebar'"
+            [appTooltip]="collapsed() ? 'Expand sidebar' : 'Collapse sidebar'"
+            (click)="collapsedChange.emit(!collapsed())">
+      <app-studio-nav-icon name="rail" />
+    </button>
+  </div>
+
+  <nav class="studio-nav__scroll" aria-label="Studio areas">
+    @for (group of groups(); track group.id) {
+      <div class="studio-nav__group" role="group" [attr.aria-labelledby]="'studio-nav-group-' + group.id"
+           [attr.data-testid]="'studio-nav-group-' + group.id">
+        <div class="studio-nav__group-label" [id]="'studio-nav-group-' + group.id">{{ group.label }}</div>
+        @for (item of group.items; track item.id) {
+          @let count = counts()[item.id];
+          <button type="button" class="studio-nav__item"
+                  [class.studio-nav__item--active]="item.id === 'chat' ? chatOpen() : activeItem() === item.id"
+                  [attr.aria-current]="item.id !== 'chat' && activeItem() === item.id ? 'page' : null"
+                  [attr.aria-pressed]="item.id === 'chat' ? chatOpen() : null"
+                  [attr.aria-label]="collapsed() ? item.label + (count ? ' ' + count.value : '') : null"
+                  [attr.data-testid]="'studio-nav-' + item.id"
+                  [attr.data-nav-item]="item.id"
+                  [appTooltip]="collapsed() ? item.label : null"
+                  (click)="itemSelect.emit(item.id)">
+            <app-studio-nav-icon [name]="item.id" />
+            <span class="studio-nav__label">{{ item.label }}</span>
+            @if (count) {
+              <span class="studio-nav__count" [class.studio-nav__count--acute]="count.acute"
+                    [attr.data-testid]="'studio-nav-count-' + item.id">{{ count.value }}</span>
+            }
+          </button>
+        }
+      </div>
+    }
+  </nav>
+</aside>

@@ -295,6 +295,8 @@ export class TaskSelectionService {
 
   /** Monotonic event consumed by the studio shell when Back returns to a non-task URL. */
   readonly browserRouteCleared = signal(0);
+  /** The task whose detail was closed last (Back, Escape, delete, lane cleared); a new object per close. */
+  readonly detailClosed = signal<{ taskKey: string | null } | null>(null);
 
   /**
    * True while a navigation fetch (pager step, board click, post-mutation
@@ -1237,6 +1239,7 @@ export class TaskSelectionService {
     // pressed `j` then immediately Esc) drops its `selected.set` and
     // the panel does not pop back open after we close it.
     this.openDetailToken++;
+    const closedTaskKey = this.selected()?.info.taskKey ?? this.detailPreview()?.taskKey ?? null;
     this.cancelRequests();
     this.selectedCore.set(null);
     this.detailLoading.set(false);
@@ -1247,6 +1250,7 @@ export class TaskSelectionService {
     this.browserHistoryTaskKey = null;
     this.pager.clear();
     clearTaskUrl('push');
+    this.detailClosed.set({ taskKey: closedTaskKey });
   }
 
   /**

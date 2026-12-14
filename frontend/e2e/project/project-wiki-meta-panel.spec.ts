@@ -241,7 +241,6 @@ function evidencePath(testInfo: { outputPath(fileName: string): string }, fileNa
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '1');
     localStorage.setItem('atp.studio.openProjectChatOnEntry.v1', '0');
     localStorage.removeItem('atp.studio.tabs.v1');
   });

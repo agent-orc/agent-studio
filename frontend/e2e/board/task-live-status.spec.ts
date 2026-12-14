@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { openSidebarItem } from '../helpers/studio-nav';
 
 const PROJECT = 'Live pipeline';
 const WATCH_PATH = '/fixtures/live-pipeline';
@@ -331,7 +332,7 @@ async function prepareBoard(page: Page, freezeTime = true): Promise<void> {
     content: '.dialog__overlay, [data-testid="offline-banner"] { display: none !important; }',
   });
   await dismissDevErrorDialog(page);
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await openSidebarItem(page, 'taskboard');
   await expect(page.getByTestId('studio-board')).toBeVisible();
 }
 

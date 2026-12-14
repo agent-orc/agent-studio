@@ -142,6 +142,8 @@ test('Product and Approver load the board without refused reads; Product card de
     await expect(page.getByTestId('studio-titlebar-environment')).toHaveCount(0);
     await expect(page.getByTestId('studio-attention-trigger')).toHaveCount(0);
     await expect(page.getByTestId('studio-titlebar-settings')).toHaveCount(0);
+    await expect(page.getByTestId('studio-nav-group-administration')).toHaveCount(0);
+    await expect(page.getByTestId('studio-nav-decisions')).toHaveCount(0);
     await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
     await page.waitForTimeout(1_500);
     expect(refusals, `${theme} Product board responses answered 403`).toEqual([]);
@@ -211,6 +213,7 @@ test('Product and Approver load the board without refused reads; Product card de
   await expect(approverPage.getByTestId('studio-titlebar-environment')).toHaveCount(0);
   await expect(approverPage.getByTestId('studio-attention-trigger')).toHaveCount(0);
   await expect(approverPage.getByTestId('studio-titlebar-settings')).toHaveCount(0);
+  await expect(approverPage.getByTestId('studio-nav-group-administration')).toHaveCount(0);
   await approverPage.waitForTimeout(1_500);
   expect(refusals, 'Approver board responses answered 403').toEqual([]);
   await approverPage.close();

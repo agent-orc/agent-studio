@@ -21,26 +21,20 @@ import { forkJoin } from 'rxjs';
 import {
   BoardFiltersService, ActiveBoardFiltersComponent,
   TaskColumnComponent,
-  TagFiltersComponent, TagChipsComponent,
+  TagFiltersComponent,
   LaneCollapseService,
   TypeFilterOption,
   BoardDragStateService,
   BoardMutationsService,
   CreateTaskFormService,
   BoardGroupSwitcherComponent, DELIVERY_GROUP_ID,
-  buildFocusLanes,
   buildLaneGroups,
-  buildProjectTokenChip,
   flattenGrouped,
-  type BoardLane,
   type BoardLaneGroup,
-  type ProjectRunnerIndicator,
-  projectAutoInfo,
-  projectRunnerIndicator,
 } from './features/board';
 import { BoardDocumentFocusDirective } from './features/board/document-focus/board-document-focus';
 import { BoardDocumentSummaryComponent } from './features/board/document-focus/board-document-summary/board-document-summary';
-import { CreateTaskDialogComponent, FiltersDropdownComponent, ProjectTabsComponent, DossierGroupBoardComponent, KanbanFilterSidesheetComponent, DeliverySectionComponent } from './features/board/lazy';
+import { CreateTaskDialogComponent, DossierGroupBoardComponent, KanbanFilterSidesheetComponent, DeliverySectionComponent } from './features/board/lazy';
 import { projectRunnerMode } from './features/studio-shell/studio-shell.auto-pickup';
 import {
   TaskDetailComponent,
@@ -77,13 +71,9 @@ import {
   OrchestratorSideSheetHostComponent,
 } from './features/orchestrator';
 import { OrchestratorFeedComponent } from './features/orchestrator/lazy';
+import { ProjectOverlaysService } from './features/project-detail/runtime';
 import {
-  DEFAULT_PROJECT_RAIL_KEY,
-  ProjectOverlaysService,
-  type ProjectRailKey,
-} from './features/project-detail/runtime';
-import {
-  StatusBarComponent, AccountControlComponent,
+  StatusBarComponent,
   WorkspaceBannerComponent,
   WorkspaceOverlaysHostComponent,
   FirstRunLaunchService,
@@ -92,9 +82,7 @@ import { UiPreferencesService } from './core/workspace/ui-preferences.service';
 import { WorkspaceManagerService } from './core/workspace/workspace-manager.service';
 import { WorkspaceOverlaysService, type WorkspaceSettingsSection } from './core/workspace/workspace-overlays.service';
 import {
-  AutoReviewIndicatorComponent,
   OnboardProjectDialogComponent,
-  StatusBarUsageHostComponent,
   WorkspaceCreateDialogComponent,
 } from './features/shell/lazy';
 import {
@@ -103,7 +91,7 @@ import {
 } from './features/dev-tools';
 import { E2ECleanupDialogComponent, TagManagerDialogComponent } from './features/dev-tools/lazy';
 import { UpdateBlockModalComponent } from './features/update';
-import { UpdateCenterComponent, UpdateVersionBadgeComponent } from './features/update/lazy';
+import { UpdateCenterComponent } from './features/update/lazy';
 import { VerboseDebugHostComponent, type VerboseDebugContext } from './features/verbose-debug/lazy';
 import {
   StudioShellComponent,
@@ -126,9 +114,9 @@ import {
   type TaskInspectorRouteTab,
 } from './core/navigation/studio-route';
 import { studioProjectSlug } from './core/navigation/studio-project-slug.util';
-import { taskTabProjectScope } from './core/navigation/task-tab-scope';
+import { ALL_PROJECTS_BOARD_NAME, taskTabProjectScope } from './core/navigation/task-tab-scope';
 import { ProjectOverlaysComponent, ProjectUrlPreviewTabComponent, WorkbenchTabHostComponent } from './features/project-detail/lazy';
-import { ProjectHubViewComponent, StudioDiffViewComponent, StudioActivityViewComponent, StudioTabActionsComponent, TaskDefaultsControlComponent } from './features/studio-shell/lazy';
+import { ProjectHubViewComponent, StudioDiffViewComponent, StudioActivityViewComponent, StudioTabActionsComponent } from './features/studio-shell/lazy';
 import { TaskService } from './services/task.service';
 import { ClientService } from './services/client.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
@@ -154,19 +142,16 @@ import { PublicDemoBannerComponent } from './components/public-demo-banner/publi
 import { UpdateClientService } from './services/update.service';
 import { MagazineOwnerNotificationService } from './features/magazine/magazine-owner-notification.service';
 import { UpdateNotificationBridge } from './services/update-notification-bridge.service';
-import { projectIdentity } from './services/project-identity.util';
 import { displayStateToLaneKey, allowsDragReorder } from './services/lane-sort.util';
 import { buildRunActivityBadge, freshestRunInfo } from './services/run-activity.util';
 import { NowTickService } from './services/now-tick.service';
 import { PageContextService } from './services/page-context.service';
 import { DevToolsService } from './services/dev-tools.service';
-import { FeatureFlagsService } from './services/feature-flags.service';
 import { TaskCompletionSoundService } from './services/task-completion-sound.service';
 import { TagRegistryStore } from './services/tag-registry.store';
 import { ReviewerSession } from './services/reviewer-session.service';
 import { CliCatalogStore } from './features/cli';
 import type { TaskScreenshot } from './features/screenshots';
-import { TooltipDirective } from 'coding-agent-chat/shared';
 import { MenuComponent, MenuItem, MenuItemClickEvent } from '@studio/ui/components/menu/index';
 import { CostBreakdownService } from './features/tokens';
 import { CostBreakdownDialogComponent } from './features/tokens/lazy';
@@ -195,8 +180,7 @@ const SHELL_PANES_FALLBACK: ShellPanesVisible = {
     OrchestratorSideSheetHostComponent,
     OrchestratorFeedComponent,
     ProjectOverlaysComponent,
-    AutoReviewIndicatorComponent,
-    StatusBarComponent, StatusBarUsageHostComponent, AccountControlComponent,
+    StatusBarComponent,
     CreateTaskDialogComponent,
     DossierGroupBoardComponent,
     BoardDocumentFocusDirective,
@@ -209,21 +193,17 @@ const SHELL_PANES_FALLBACK: ShellPanesVisible = {
     PublicDemoBannerComponent,
     RecoverySignInNoticeComponent,
     TerminalSignInConfirmComponent,
-    ProjectTabsComponent,
     E2ECleanupDialogComponent,
     TagManagerDialogComponent,
     WorkspaceOverlaysHostComponent,
     WorkspaceBannerComponent,
     WorkspaceCreateDialogComponent, OnboardProjectDialogComponent,
-    UpdateVersionBadgeComponent,
     UpdateCenterComponent,
     UpdateBlockModalComponent,
     VerboseDebugHostComponent,
-    FiltersDropdownComponent,
-    KanbanFilterSidesheetComponent, ActiveBoardFiltersComponent, TagFiltersComponent, TagChipsComponent,
-    TooltipDirective,
+    KanbanFilterSidesheetComponent, ActiveBoardFiltersComponent, TagFiltersComponent,
     MenuComponent,
-    StudioShellComponent, TaskDefaultsControlComponent,
+    StudioShellComponent,
     StudioTabActionsComponent,
     ProjectHubViewComponent,
     StudioDiffViewComponent,
@@ -246,8 +226,8 @@ const SHELL_PANES_FALLBACK: ShellPanesVisible = {
   // header don't trigger whole-app passes during a 2 s grouped poll.
   changeDetection: ChangeDetectionStrategy.OnPush,
   // Keep styles global to this subtree — the App shell still owns the
-  // .header*, .filter-chip*, .overlay*, .create-dialog*, .error-dialog*
-  // class rules used by the extracted dialogs and project-tabs.
+  // .filter-chip*, .overlay*, .create-dialog*, .error-dialog* class rules
+  // used by the extracted dialogs.
   encapsulation: ViewEncapsulation.None,
   templateUrl: './app.html',
   styleUrl: './app.scss',
@@ -268,7 +248,6 @@ export class App implements OnInit, OnDestroy {
   readonly devTools = inject(DevToolsService);
   readonly clientService = inject(ClientService);
   private readonly notifications = inject(NotificationService);
-  readonly featureFlags = inject(FeatureFlagsService);
   readonly projectHubUrls = inject(ProjectHubUrlService);
   private readonly orchestratorFeedStore = inject(OrchestratorFeedStore);
   private readonly _completionSound = inject(TaskCompletionSoundService);
@@ -285,7 +264,7 @@ export class App implements OnInit, OnDestroy {
     this.studioTabState.activeTab(),
     this.jobService.jobs(),
   ));
-  private readonly studioPanelState = inject(StudioPanelStateService);
+  readonly studioPanelState = inject(StudioPanelStateService);
   private readonly nowTick = inject(NowTickService).now;
 
   /** Task selection state lives in TaskSelectionService; handlers stay here. */
@@ -389,7 +368,6 @@ export class App implements OnInit, OnDestroy {
    * container owns the rendering.
    */
   readonly projectOverlays = inject(ProjectOverlaysService);
-  readonly orchFeedProject = this.projectOverlays.orchFeedProject;
   readonly projectShellName = this.projectOverlays.projectShellName;
   readonly projectShellRail = this.projectOverlays.projectShellRail;
   readonly analysisReportFocus = this.projectOverlays.analysisReportFocus;
@@ -412,20 +390,6 @@ export class App implements OnInit, OnDestroy {
     if (this.workspaceManager.registryChanged() === 0) return;
     untracked(() => this.loadWatchPaths());
   });
-  readonly workspaceTokensOpen = this.workspaceOverlays.tokensOpen;
-  readonly workspaceScreenshotsOpen = this.workspaceOverlays.screenshotsOpen;
-  readonly cliAdminOpen = this.workspaceOverlays.cliAdminOpen;
-  /**
-   * Drives the status-bar Settings button's pressed/active state. Excludes
-   * the 'caps' (CLI usage) section in both layouts: that section owns the
-   * separate "Usage" pill, and letting Settings light up for it too would
-   * put the single `--studio-accent` active fill on two rail items at once
-   * (see WorkspaceOverlaysService.anyOpenExceptUsage).
-   */
-  readonly workspaceSettingsOpen = computed(() => this.featureFlags.vsCodeLayout()
-    ? this.studioTabState.activeTab()?.kind === 'workspace-settings'
-      && this.workspaceOverlays.section() !== 'caps'
-    : this.workspaceOverlays.anyOpenExceptUsage());
   private hashListener: (() => void) | null = null;
   private kanbanKeyListener: ((ev: KeyboardEvent) => void) | null = null;
   readonly watchPaths = signal<WatchPathEntry[]>([]);
@@ -443,12 +407,7 @@ export class App implements OnInit, OnDestroy {
   readonly activeProjects = this.boardFilters.activeProjects;
   /** Active project names as a plain readonly array for the workspace banner input. */
   readonly bannerProjects = this.boardFilters.bannerProjects;
-  // Cycle 9: side-sheet width owned by UiPreferencesService.
   private readonly uiPrefs = inject(UiPreferencesService);
-  readonly sideSheetWidth = this.uiPrefs.sideSheetWidth;
-  readonly collapsedGroups = signal<Set<string>>(
-    new Set(JSON.parse(localStorage.getItem('collapsedGroups') ?? '[]')),
-  );
   /**
    * Per-lane collapse preference for the main board. Values are state ids
    * (`1-preparation` … `7-archive`); a state present here renders as a
@@ -459,16 +418,14 @@ export class App implements OnInit, OnDestroy {
   /**
    * Cycle 9 / ADR-0034: lane collapse and container focus state live in
    * LaneCollapseService (features/board/state/lane-collapse.service.ts).
-   * The shell exposes the same `collapsedLanes` and `focusedContainer`
-   * signal references so existing template bindings and computeds keep
-   * working unchanged. Methods further down delegate to the service.
+   * The shell exposes the `collapsedLanes` signal so existing template
+   * bindings and computeds keep working unchanged. Methods further down
+   * delegate to the service.
    */
   private readonly laneCollapse = inject(LaneCollapseService);
   // Initialize document theme before the auth gate can render.
   readonly theme = inject(ThemeService).theme;
   readonly collapsedLanes = this.laneCollapse.collapsedLanes;
-  readonly focusedContainer = this.laneCollapse.focusedContainer;
-  readonly taskNavCollapsed = this.uiPrefs.taskNavCollapsed;
 
   /**
    * Board "Group by Dossier" toggle. When on, the board case renders the
@@ -518,26 +475,28 @@ export class App implements OnInit, OnDestroy {
   }
 
   /**
-   * F25: opens the activity-bar Filters panel and focuses the search
+   * F25: opens the Taskboard filter panel and focuses the search
    * input inside the inline filter UI. Bound to the `/` keyboard
-   * shortcut, which previously toggled the right-edge filter sheet
-   * before the sheet was collapsed into a single source-of-truth
-   * activity-bar panel.
+   * shortcut. The panel loads on first use, so the focus waits for it for a
+   * few frames.
    */
   private openFiltersPanelAndFocusSearch(): void {
-    if (this.studioPanelState.active() !== 'filters' || !this.studioPanelState.visible()) {
-      this.studioPanelState.toggle('filters');
-      if (!this.studioPanelState.visible()) {
-        this.studioPanelState.setVisible(true);
-      }
+    if (this.studioTabState.activeTab()?.kind !== 'board') {
+      this.studioTabState.open({ kind: 'board', projectName: this.boardProjectScope() ?? ALL_PROJECTS_BOARD_NAME });
     }
-    queueMicrotask(() => {
+    this.studioPanelState.setFiltersOpen(true);
+    const focusSearch = (framesLeft: number) => {
       const input = document.querySelector<HTMLInputElement>(
         '[data-testid="kanban-filter-sidesheet-search"]',
       );
-      input?.focus();
-      input?.select();
-    });
+      if (input) {
+        input.focus();
+        input.select();
+      } else if (framesLeft > 0) {
+        requestAnimationFrame(() => focusSearch(framesLeft - 1));
+      }
+    };
+    requestAnimationFrame(() => focusSearch(30));
   }
 
   readonly projectNames = computed(() => {
@@ -573,9 +532,6 @@ export class App implements OnInit, OnDestroy {
   setClientFilter(id: string | null): void {
     this.boardFilters.setClientFilter(id);
   }
-  clientFilterChange(event: Event): string | null {
-    return this.boardFilters.clientFilterChange(event);
-  }
   clearTypeFilters(): void {
     this.boardFilters.clearTypeFilters();
   }
@@ -606,7 +562,6 @@ export class App implements OnInit, OnDestroy {
    * `buildLaneGroups` (features/board). The shell only feeds them the filtered
    * board state.
    */
-  readonly focusGroups = computed<BoardLane[]>(() => buildFocusLanes(this.displayGrouped()));
 
   readonly laneGroups = computed<BoardLaneGroup[]>(
     () => buildLaneGroups(this.displayGrouped(), this.boardDrag.active()),
@@ -741,9 +696,6 @@ export class App implements OnInit, OnDestroy {
   onDefaultModelChange(ev: { cliType: CliType; model: string; thinkingLevel: string | null }): void {
     this.createJobForm.onDefaultModelChange(ev);
   }
-  canAddTaskToGroup(state: string): boolean {
-    return this.createJobForm.canAddTaskToGroup(state);
-  }
 
   readonly devToolsFlags = computed(() => this.devTools.flags());
 
@@ -814,11 +766,7 @@ export class App implements OnInit, OnDestroy {
    * the one consolidated Settings view (Global group).
    */
   openOrchestratorSettings(): void {
-    if (this.featureFlags.vsCodeLayout()) {
-      this.openWorkspaceSettingsInStudio('orchestrator');
-      return;
-    }
-    this.workspaceOverlays.openOrchestrator();
+    this.openWorkspaceSettingsInStudio('orchestrator');
   }
 
   /**
@@ -927,7 +875,6 @@ export class App implements OnInit, OnDestroy {
     // the selected project. setSoleProject is idempotent so repeated tab
     // activations don't toggle the filter off.
     effect(() => {
-      if (!this.featureFlags.vsCodeLayout()) return;
       const tab = this.studioTabState.activeTab();
       if (!tab) return;
       // `null`  → workspace-wide ("All projects"): clear the project filter.
@@ -981,7 +928,6 @@ export class App implements OnInit, OnDestroy {
       // A core-first step keeps the retarget hint until its first visible task.
       const retargetNav = !!visible && (this.laneNavRetarget || this.jobSelection.consumeTaskTabReplacement(visible.taskKey));
       if (visible) this.laneNavRetarget = false;
-      if (!this.featureFlags.vsCodeLayout()) return;
       if (!visible) return;
       untracked(() => {
         this.mirrorSelectionToStudioTab(visible, retargetNav);
@@ -1002,12 +948,24 @@ export class App implements OnInit, OnDestroy {
     // tab active under a board URL.
     effect(() => {
       const revision = this.jobSelection.browserRouteCleared();
-      if (revision === 0 || !this.featureFlags.vsCodeLayout()) return;
+      if (revision === 0) return;
       untracked(() => {
         const tab = this.studioTabState.activeTab();
         if (tab?.kind === 'task') {
           this.studioTabState.activateAllProjectsBoard();
         }
+      });
+    });
+
+    // AGT-5019: one view shows at a time and there is no tab strip to close
+    // a task with, so closing the task detail closes its view; the shell
+    // returns to the previously used view.
+    effect(() => {
+      const closed = this.jobSelection.detailClosed();
+      if (!closed?.taskKey) return;
+      untracked(() => {
+        const tab = this.studioTabState.activeTab();
+        if (tab?.kind === 'task' && tab.taskKey === closed.taskKey) this.studioTabState.close(studioTabKey(tab));
       });
     });
 
@@ -1036,7 +994,6 @@ export class App implements OnInit, OnDestroy {
     // lands on a non-task tab carrying a task deep link is *not* "coming
     // from a task", so the param is preserved for `restoreFromUrl`.
     effect(() => {
-      if (!this.featureFlags.vsCodeLayout()) return;
       // A cold shared route resolves asynchronously. Until that route has
       // opened its target tab, the persisted/default active tab is stale
       // hydration input and must not clear the selection that just resolved.
@@ -1060,7 +1017,7 @@ export class App implements OnInit, OnDestroy {
     });
 
     effect(() => {
-      if (!this.featureFlags.vsCodeLayout() || !this.studioRouteReady()) return;
+      if (!this.studioRouteReady()) return;
       const tab = this.studioTabState.activeTab();
       if (!tab) return;
       // Project Hub routes are owned by ProjectHubUrlService because their
@@ -1089,7 +1046,7 @@ export class App implements OnInit, OnDestroy {
     // WorkspaceOverlaysService as the section/hash state holder, but close
     // that state when the settings tab is no longer the active surface.
     effect(() => {
-      if (!this.featureFlags.vsCodeLayout() || !this.studioRouteReady()) return;
+      if (!this.studioRouteReady()) return;
       const tab = this.studioTabState.activeTab();
       const open = this.workspaceOverlays.settingsOpen();
       untracked(() => {
@@ -1192,7 +1149,7 @@ export class App implements OnInit, OnDestroy {
     const applyHash = (event?: Event) => {
       const fromHistory = event?.type === 'popstate' || event?.type === 'hashchange';
       this.workspaceOverlays.syncFromHash();
-      if (this.featureFlags.vsCodeLayout() && this.workspaceOverlays.settingsOpen()) {
+      if (this.workspaceOverlays.settingsOpen()) {
         this.studioTabState.open({ kind: 'workspace-settings' });
       }
       const studioHandled = this.syncStudioRouteFromHash(fromHistory);
@@ -1243,10 +1200,9 @@ export class App implements OnInit, OnDestroy {
         ev.preventDefault();
         return;
       }
-      // F25: `/` opens the activity-bar Filters panel and focuses its
-      // search input. Replaces the previous binding that toggled the
-      // right-edge filter sidesheet.
-      if (ev.key === '/' && this.featureFlags.vsCodeLayout()) {
+      // F25: `/` opens the Taskboard filter panel and focuses its search
+      // input.
+      if (ev.key === '/') {
         this.openFiltersPanelAndFocusSearch();
         ev.preventDefault();
         return;
@@ -1289,9 +1245,7 @@ export class App implements OnInit, OnDestroy {
   openDetail(job: TaskInfo) {
     this.onTaskDetailTabChange(null);
     this.routeInspectorTab.set(null);
-    if (this.featureFlags.vsCodeLayout()) {
-      this.studioTabState.open({ kind: 'task', taskKey: job.taskKey });
-    }
+    this.studioTabState.open({ kind: 'task', taskKey: job.taskKey });
     this.jobSelection.openDetailAfterPaint(job);
   }
   closeDetail() {
@@ -1299,9 +1253,6 @@ export class App implements OnInit, OnDestroy {
   }
   retryDetailLoad() {
     this.jobSelection.retryDetailLoad();
-  }
-  isSelectedJob(job: TaskInfo): boolean {
-    return this.jobSelection.isSelected(job);
   }
 
   // Cycle 10c: triage panel + j/k navigation + auto-advance delegated
@@ -1397,8 +1348,10 @@ export class App implements OnInit, OnDestroy {
   });
 
   readonly studioProjectedContentHidden = computed(() => {
-    const kind = this.studioTabState.activeTab()?.kind;
-    return kind === 'structure' || kind === 'magazine' || kind === 'team' || kind === 'graph';
+    const tab = this.studioTabState.activeTab();
+    const kind = tab?.kind;
+    return kind === 'structure' || kind === 'magazine' || kind === 'team' || kind === 'graph'
+      || (kind === 'welcome' && !!tab?.page);
   });
 
   readonly studioTabActionsPager = computed<StudioTabPager>(() => ({
@@ -1681,26 +1634,6 @@ export class App implements OnInit, OnDestroy {
     this.boardFilters.clearSearch();
   }
 
-  /**
-   * Toggle the orchestrator feed overlay. Picks the project to show by
-   * preferring (1) the currently open detail's project, (2) the first
-   * active project filter, (3) the first known watch path. Closes the
-   * overlay if it is already open.
-   */
-  toggleOrchFeed(): void {
-    if (this.orchFeedProject() !== null) {
-      this.projectOverlays.closeOrchFeed();
-      return;
-    }
-    const project = this.pickOrchFeedProject();
-    if (!project) return;
-    this.projectOverlays.openOrchFeed(project);
-  }
-
-  closeOrchFeed(): void {
-    this.orchFeedProject.set(null);
-  }
-
   openWorkspaceFeed(): void {
     this.orchestratorFeedStore.markAlertsSeen();
     this.studioTabState.open({ kind: 'feed' });
@@ -1860,7 +1793,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   /**
-   * Map the current `selectedJob` onto a studio editor tab (vsCodeLayout):
+   * Map the current `selectedJob` onto a studio view:
    * focus the existing tab when present, otherwise open a fresh one — except
    * for a pager / cursor step (`retargetNav`), which reuses the active task
    * tab in place so walking a lane reloads one tab instead of stacking a
@@ -1940,42 +1873,12 @@ export class App implements OnInit, OnDestroy {
       title: workbench.title, key: workbench.key ?? undefined });
   }
 
-  private pickOrchFeedProject(): string | null {
-    const detail = this.selectedJob();
-    if (detail?.info?.projectName) return detail.info.projectName;
-    const active = [...this.activeProjects()];
-    if (active.length > 0) return active[0];
-    const watchPaths = this.watchPaths();
-    return watchPaths.length > 0 ? watchPaths[0].name : null;
-  }
-
-  // Cycle 9g: project-overlay open/close + URL-hash sync delegated to
-  // ProjectOverlaysService. The shell keeps thin pass-through methods
-  // because external entry points (project-tabs, kanban project chip)
-  // still go through it.
-  openProjectShell(name: string, rail: ProjectRailKey = DEFAULT_PROJECT_RAIL_KEY): void {
-    this.projectOverlays.openProjectShell(name, rail, this.watchPaths());
-  }
-  closeProjectShell(): void {
-    this.projectOverlays.closeProjectShell();
-  }
-  openAnalysisReport(project: string, reportId: string): void {
-    this.projectOverlays.openAnalysisReport(project, reportId);
-  }
-  closeAnalysisReport(): void {
-    this.projectOverlays.closeAnalysisReport();
-  }
   private applyProjectShellHash(fromHistory = false): void {
-    if (this.featureFlags.vsCodeLayout()) {
-      this.projectHubUrls.applyHash(fromHistory);
-    } else {
-      this.projectOverlays.syncShellFromHash(this.watchPaths());
-    }
+    this.projectHubUrls.applyHash(fromHistory);
     this.projectOverlays.syncFeedFromHash(this.watchPaths());
   }
 
   private syncStudioRouteFromHash(fromHistory = false): boolean {
-    if (!this.featureFlags.vsCodeLayout()) return false;
     const route = parseStudioRoute(window.location.hash);
     if (!route) {
       const legacyTask = new URLSearchParams(window.location.search).get('task')
@@ -2030,15 +1933,14 @@ export class App implements OnInit, OnDestroy {
         this.studioTabState.open(route);
         break;
       }
-      case 'chat-history': {
-        // Retired tab: the session list lives in the sidebar Chats panel.
-        // Open it and put the URL back on the surface the editor shows.
-        this.studioPanelState.open('chats');
-        const tab = this.studioTabState.activeTab();
-        const canonical = tab && tab.kind !== 'hub' ? studioRouteForTab(tab, null) : null;
-        replaceStudioRoute(canonical ?? '/board');
+      case 'chat-history':
+        // Retired tab: the session list is the Chat sessions page.
+        replaceStudioRoute('/chats');
+        this.studioTabState.open({ kind: 'welcome', page: 'chats' });
         break;
-      }
+      case 'welcome':
+        this.studioTabState.open(route.page ? { kind: 'welcome', page: route.page } : { kind: 'welcome' });
+        break;
       case 'graph': {
         const tab = { kind: 'graph' as const, projectName, options: route.options };
         const id = projectName ? this.projectLookup.getProjectDisplay(projectName).id : null;
@@ -2111,9 +2013,8 @@ export class App implements OnInit, OnDestroy {
   }
 
   private openWorkspaceSettingsInStudio(section: WorkspaceSettingsSection): void {
-    // The editor tab is mounted only in Studio layout.
     this.workspaceOverlays.open(section);
-    if (this.featureFlags.vsCodeLayout()) this.studioTabState.open({ kind: 'workspace-settings' });
+    this.studioTabState.open({ kind: 'workspace-settings' });
   }
 
   private toggleWorkspaceSettingsInStudio(section: WorkspaceSettingsSection): void {
@@ -2129,65 +2030,15 @@ export class App implements OnInit, OnDestroy {
   }
 
   // Cycle 9g: workspace settings open/close + URL-hash sync delegated to
-  // WorkspaceOverlaysService. In Studio layout the same state renders in a
-  // normal editor tab; legacy layout keeps the modal shell.
+  // WorkspaceOverlaysService; the state renders as the Workspace settings view.
   openWorkspaceSettings(): void {
-    if (this.featureFlags.vsCodeLayout()) {
-      this.openWorkspaceSettingsInStudio('overview');
-      return;
-    }
-    this.workspaceOverlays.openSettings();
+    this.openWorkspaceSettingsInStudio('overview');
   }
   toggleWorkspaceSettings(): void {
-    if (this.featureFlags.vsCodeLayout()) {
-      this.toggleWorkspaceSettingsInStudio('overview');
-      return;
-    }
-    this.workspaceOverlays.toggleSettings();
-  }
-  openWorkspaceTokens(): void {
-    if (this.featureFlags.vsCodeLayout()) {
-      this.openWorkspaceSettingsInStudio('tokens');
-      return;
-    }
-    this.workspaceOverlays.openTokens();
-  }
-  closeWorkspaceTokens(): void {
-    this.workspaceOverlays.closeTokens();
-  }
-  openWorkspaceScreenshots(): void {
-    if (this.featureFlags.vsCodeLayout()) {
-      this.openWorkspaceSettingsInStudio('screenshots');
-      return;
-    }
-    this.workspaceOverlays.openScreenshots();
+    this.toggleWorkspaceSettingsInStudio('overview');
   }
   closeWorkspaceScreenshots(): void {
     this.workspaceOverlays.closeScreenshots();
-  }
-  toggleWorkspaceScreenshots(): void {
-    if (this.featureFlags.vsCodeLayout()) {
-      this.toggleWorkspaceSettingsInStudio('screenshots');
-      return;
-    }
-    this.workspaceOverlays.toggleScreenshots();
-  }
-  openCliAdmin(): void {
-    if (this.featureFlags.vsCodeLayout()) {
-      this.openWorkspaceSettingsInStudio('caps');
-      return;
-    }
-    this.workspaceOverlays.openCliAdmin();
-  }
-  closeCliAdmin(): void {
-    this.workspaceOverlays.closeCliAdmin();
-  }
-  toggleCliAdmin(): void {
-    if (this.featureFlags.vsCodeLayout()) {
-      this.toggleWorkspaceSettingsInStudio('caps');
-      return;
-    }
-    this.workspaceOverlays.toggleCliAdmin();
   }
 
   /**
@@ -2218,11 +2069,7 @@ export class App implements OnInit, OnDestroy {
   onOpenProjectSettingsFromUsage(name: string): void {
     if (!name) return;
     this.workspaceOverlays.close();
-    if (this.featureFlags.vsCodeLayout()) {
-      this.studioTabState.open({ kind: 'hub', projectName: name, section: 'settings' });
-    } else {
-      this.openProjectShell(name, 'settings');
-    }
+    this.studioTabState.open({ kind: 'hub', projectName: name, section: 'settings' });
   }
 
   /**
@@ -2250,40 +2097,6 @@ export class App implements OnInit, OnDestroy {
   }
   submitCreate() {
     this.createJobForm.submit();
-  }
-
-  toggleProject(event: { name: string; additive: boolean } | string) {
-    if (typeof event === 'string') {
-      // Legacy call sites (programmatic invocations) keep their toggle
-      // semantics so multi-select remains reachable without a modifier key.
-      this.boardFilters.toggleProject(event);
-      return;
-    }
-    this.boardFilters.selectProject(event.name, event.additive);
-  }
-  isProjectActive(name: string): boolean {
-    return this.boardFilters.isProjectActive(name);
-  }
-
-  // Pre-bound arrow-function aliases for child components that take a
-  // predicate-style input (e.g. <app-project-tabs>). Using arrows keeps
-  // `this` correct without per-call .bind().
-  readonly isProjectActiveFn = (name: string) => this.isProjectActive(name);
-  readonly getRunnerIndicatorFn = (name: string) => this.getRunnerIndicator(name);
-  readonly getAutoInfoFn = (name: string) => this.getAutoInfo(name);
-  readonly getProjectTokenChipFn = (name: string) => this.getProjectTokenChip(name);
-  readonly identityFor = (name: string) => projectIdentity(name);
-
-  private getProjectTokenChip(name: string) {
-    return buildProjectTokenChip(this.jobService.jobs(), name);
-  }
-
-  getRunnerIndicator(name: string): ProjectRunnerIndicator | null {
-    return projectRunnerIndicator(this.jobService.runnerStatus(), name);
-  }
-
-  getAutoInfo(name: string) {
-    return projectAutoInfo(this.jobService.runnerStatus(), name);
   }
 
   onToggleAuto(name: string) {
@@ -2406,22 +2219,6 @@ export class App implements OnInit, OnDestroy {
   readonly nowMs = signal(Date.now());
   private nowMsTickHandle: ReturnType<typeof setInterval> | null = null;
 
-  /**
-   * AGT-2726 — quiet "as of Xs ago" label for the board's Git-derived state
-   * (merge/integration/publish/test-run signals), reusing the same 1 Hz
-   * `nowMs` tick the RUNNING pill already ticks off so this needs no extra
-   * timer. Null before the background index has produced its first snapshot
-   * for any project on the board.
-   */
-  readonly gitStateAgeLabel = computed(() => {
-    const at = this.jobService.gitStateAt();
-    if (!at) return null;
-    const seconds = Math.max(0, Math.round((this.nowMs() - new Date(at).getTime()) / 1000));
-    if (seconds < 60) return `${seconds}s ago`;
-    if (seconds < 3600) return `${Math.round(seconds / 60)}m ago`;
-    return `${Math.round(seconds / 3600)}h ago`;
-  });
-
   onFileSaved() {
     this.boardMutations.refreshAfterFileSave();
   }
@@ -2453,22 +2250,6 @@ export class App implements OnInit, OnDestroy {
     this.errorDialog.requestCliConfig();
   }
 
-  // Side-sheet width and collapse functionality
-  toggleGroupCollapse(state: string) {
-    const current = new Set(this.collapsedGroups());
-    if (current.has(state)) {
-      current.delete(state);
-    } else {
-      current.add(state);
-    }
-    this.collapsedGroups.set(current);
-    localStorage.setItem('collapsedGroups', JSON.stringify([...current]));
-  }
-
-  isGroupCollapsed(state: string): boolean {
-    return this.collapsedGroups().has(state);
-  }
-
   // Cycle 9: per-lane collapse + container focus methods delegate to LaneCollapseService.
   // The shell forwards the lane-id list so the service stays free of
   // the kanban catalogue shape; everything else is straight pass-through.
@@ -2482,9 +2263,6 @@ export class App implements OnInit, OnDestroy {
   expandedLaneCount(group: { lanes: { state: string }[] }): number {
     return this.laneCollapse.expandedLaneCount(group);
   }
-  isContainerFocused(id: string): boolean {
-    return this.laneCollapse.isContainerFocused(id);
-  }
   toggleContainerFocus(id: string): void {
     this.laneCollapse.toggleContainerFocus(
       id,
@@ -2493,13 +2271,5 @@ export class App implements OnInit, OnDestroy {
   }
   clearContainerFocus(): void {
     this.laneCollapse.clearContainerFocus();
-  }
-
-  // Cycle 9: UI-pref methods delegate to UiPreferencesService.
-  setTaskNavCollapsed(collapsed: boolean): void {
-    this.uiPrefs.setTaskNavCollapsed(collapsed);
-  }
-  startResize(event: MouseEvent): void {
-    this.uiPrefs.startResize(event);
   }
 }

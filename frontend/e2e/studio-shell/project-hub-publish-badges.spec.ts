@@ -194,7 +194,7 @@ async function openHubOnOverview(page: Page, targets?: unknown[]): Promise<void>
   }, { tabKey: HUB_TAB_KEY, project: PROJECT });
   await page.reload({ waitUntil: 'domcontentloaded', timeout: BOOT_TIMEOUT });
   await expect(page.getByTestId('app-root')).toBeVisible({ timeout: BOOT_TIMEOUT });
-  await page.getByRole('tab', { name: `${PROJECT} · Deck`, exact: true }).click({ timeout: BOOT_TIMEOUT });
+  // The restored Hub is the one open view (no tab strip since AGT-5019).
   await expect(page.getByTestId('project-shell')).toBeVisible({ timeout: BOOT_TIMEOUT });
 }
 

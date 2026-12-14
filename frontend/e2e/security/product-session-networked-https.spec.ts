@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { test, expect, request as playwrightRequest, type APIRequestContext, type Page } from '@playwright/test';
 import { setTheme } from '../helpers/theme';
+import { openProjectDirectory, openSidebarItem } from '../helpers/studio-nav';
 
 /**
  * AGT-3668: a Product (contributor) user bound to one project signs in through
@@ -118,7 +119,12 @@ test('a Product user sees only the bound project and files a card from the Add t
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
 
-    // Explorer: the bound project, nothing else.
+    // Sidebar: no operator areas for a Product session.
+    await expect(page.getByTestId('studio-nav-group-administration')).toHaveCount(0);
+    await expect(page.getByTestId('studio-nav-group-run')).toHaveCount(0);
+
+    // Project directory: the bound project, nothing else.
+    await openProjectDirectory(page);
     const row = page.getByTestId(`studio-explorer-project-row-${granted}`);
     await expect(row).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId(`studio-explorer-project-row-${hidden}`)).toHaveCount(0);
@@ -136,7 +142,7 @@ test('a Product user sees only the bound project and files a card from the Add t
     const sheet = page.getByTestId('orch-side-sheet');
     // The open state survives the reload between themes.
     if (!(await sheet.isVisible()) || await sheet.evaluate(el => el.getBoundingClientRect().width < 300))
-      await page.getByTestId('studio-titlebar-chat').click();
+      await openSidebarItem(page, 'chat');
     await expect.poll(() => sheet.evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThan(300);
     await expect(page.getByTestId('orch-side-sheet-no-project')).toHaveCount(0);
     await expect(sheet).toContainText(granted);
@@ -147,7 +153,9 @@ test('a Product user sees only the bound project and files a card from the Add t
 
   // Add task dialog: the bound project is the only option and the default.
   await setTheme(page, 'light');
+  await openProjectDirectory(page);
   await expect(page.getByTestId(`studio-explorer-project-row-${granted}`)).toBeVisible();
+  await openSidebarItem(page, 'taskboard');
   await page.getByTestId('studio-board-add-task').click();
   await expect(page.getByTestId('create-title')).toBeVisible();
   // The Product role files into Backlog or Ready; the server refuses other lanes.
@@ -225,14 +233,16 @@ test('a Product user without a project reads one sentence instead of an empty pi
     await shot(page, `product-no-project-${theme}`);
   }
   await page.setViewportSize({ width: 390, height: 844 });
-  // The narrow layout folds the picker into More navigation; it offers no Switch project.
+  // The narrow layout keeps navigation in the sidebar drawer; there is no project to switch to.
   // Sign-in can leave an informational toast over the narrow navigation button.
   while (await page.getByTestId('notification-info').count())
     await page.getByTestId('notification-info').first().getByTestId('notification-close').click();
-  await page.getByRole('button', { name: 'More navigation' }).click();
-  await expect(page.getByRole('menuitem', { name: 'Project chat' })).toBeVisible();
-  await expect(page.getByRole('menuitem', { name: 'Switch project' })).toHaveCount(0);
-  await page.keyboard.press('Escape');
+  await page.getByTestId('studio-nav-menu').click();
+  await expect(page.getByTestId('studio-nav-chat')).toBeVisible();
+  await expect(page.getByTestId('studio-nav-group-administration')).toHaveCount(0);
+  await expect(page.getByTestId('studio-project-picker-trigger')).toHaveCount(0);
+  await page.getByTestId('studio-nav-backdrop').click({ position: { x: 370, y: 420 } });
+  await expect(page.getByTestId('studio-sidebar')).toBeHidden();
   await expect(sentence).toBeVisible();
   await expect(sentence).toHaveText(noProjectSentence);
   await shot(page, 'product-no-project-390');

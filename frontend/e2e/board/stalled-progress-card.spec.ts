@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTheme } from '../helpers/theme';
 import { captureLocalAxeContrast } from '../helpers/local-axe-contrast';
+import { openSidebarItem } from '../helpers/studio-nav';
 
 const EVIDENCE_DIR = process.env.JOB_RESULTS_DIR ?? 'test-results';
 const EVIDENCE_PHASE = process.env.CONTRAST_EVIDENCE_PHASE ?? 'after';
@@ -147,7 +148,7 @@ test('stalled Progress cards and lane subset are visible at a glance', async ({ 
   await page.goto('/#/board');
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
   await page.getByTestId('error-dialog-overlay').evaluateAll((nodes) => nodes.forEach((node) => node.remove()));
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await openSidebarItem(page, 'taskboard');
 
   const lane = page.locator('[data-testid="lane-3-progress"]');
   await expect(lane).toBeVisible();

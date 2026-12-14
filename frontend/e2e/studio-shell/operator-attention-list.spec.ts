@@ -415,8 +415,8 @@ test.describe('Operator attention list', () => {
 
       const primary = page.getByTestId('studio-triage-action-mark-done');
       for (const [index, card] of [cards[2], cards[1], cards[0]].entries()) {
-        await expect(page.locator('[data-tab-kind="task"]').filter({ hasText: card.title }))
-          .toBeVisible({ timeout: 15_000 });
+        // The view bar names the open task (it replaced the task tab).
+        await expect(page.getByTestId('studio-view-title')).toContainText(card.title, { timeout: 15_000 });
         await expect(primary).toHaveText(/Accept/, { timeout: 15_000 });
         await expect(primary).toBeEnabled({ timeout: 15_000 });
         if (index === 0) {
@@ -488,8 +488,7 @@ test.describe('Operator attention list', () => {
       await expect(page.getByRole('heading', { name: 'Delivered work' })).toBeVisible();
       await page.getByTestId('decision-owner-action').press('Enter');
       await expect(page.getByTestId('decision-question')).toBeHidden();
-      await expect(page.locator(`[data-tab-kind="task"]`).filter({ hasText: `Attention review ${suffix}` }))
-        .toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId('studio-view-title')).toContainText(`Attention review ${suffix}`, { timeout: 15_000 });
     } finally {
       for (const job of [review, escalated]) {
         await api(`/api/tasks/${encodeURIComponent(job.id)}?watchPath=${encodeURIComponent(watch.path)}`,

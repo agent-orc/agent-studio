@@ -3,6 +3,7 @@ import type { Page, TestInfo } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { openProjectDirectory } from '../helpers/studio-nav';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -212,6 +213,8 @@ test('article patterns drive the Dossier Explorer and isolated viewer in both th
   await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 60_000 });
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
   await closeOrchestratorIfOpen(page);
+  // The Explorer tree is the Projects page; opening the Dossier overview replaces that view.
+  await openProjectDirectory(page);
   const projectRow = page.getByTestId(`studio-explorer-project-${project.name}`);
   await expect(projectRow).toBeVisible();
   if (await projectRow.getAttribute('aria-expanded') === 'false') await projectRow.click();
@@ -219,6 +222,12 @@ test('article patterns drive the Dossier Explorer and isolated viewer in both th
   const workbenchesRow = page.getByTestId(`studio-explorer-project-workbenches-${project.name}`);
   await expect(workbenchesRow).toBeVisible();
   await workbenchesRow.click();
+  await expect(page.getByTestId(
+    `workbench-overview-pattern-${project.name}-deck-icon-exploration`)).toHaveAttribute('data-pattern', 'ui');
+  await expect(page.getByTestId(
+    `workbench-overview-pattern-${project.name}-workbench-konzept`)).toHaveAttribute('data-pattern', 'concept');
+  // The row click also expanded the Dossier list, which the directory remembers.
+  const directory = await openProjectDirectory(page);
   await expect(page.getByTestId(`studio-explorer-workbench-${project.name}-workbench-mockup-family`)).toBeVisible();
   await expect(page.getByTestId(`studio-explorer-workbench-${project.name}-app-survey`)).toBeVisible();
   await expect(page.getByTestId(`studio-explorer-workbench-${project.name}-deck-icon-exploration`)).toBeVisible();
@@ -228,17 +237,13 @@ test('article patterns drive the Dossier Explorer and isolated viewer in both th
   const conceptExplorerIcon = await page.getByTestId(
     `studio-explorer-workbench-${project.name}-workbench-konzept`).locator('svg').innerHTML();
   expect(uiExplorerIcon).not.toBe(conceptExplorerIcon);
-  await expect(page.getByTestId(
-    `workbench-overview-pattern-${project.name}-deck-icon-exploration`)).toHaveAttribute('data-pattern', 'ui');
-  await expect(page.getByTestId(
-    `workbench-overview-pattern-${project.name}-workbench-konzept`)).toHaveAttribute('data-pattern', 'concept');
   await expect(page.getByTestId(`studio-explorer-workbench-history-${project.name}`)).toBeVisible();
   const dossierList = page.getByTestId(`studio-explorer-workbench-list-${project.name}`);
 
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await workbenchesRow.scrollIntoViewIfNeeded();
-    await page.getByTestId('studio-sidebar').screenshot({
+    await directory.screenshot({
       path: evidencePath(testInfo, `dossier-nav-${theme}--real.png`),
     });
     await dossierList.screenshot({
@@ -275,7 +280,7 @@ test('article patterns drive the Dossier Explorer and isolated viewer in both th
   for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme });
     await setTheme(page, theme);
-    await page.getByTestId('studio-editor').screenshot({
+    await page.getByTestId('studio-main').screenshot({
       path: evidencePath(testInfo, `dossier-viewer-${theme}--real.png`),
     });
   }
@@ -292,6 +297,7 @@ test('article patterns drive the Dossier Explorer and isolated viewer in both th
       evidencePath(testInfo, `article-template-concept--${theme}--real.png`),
     );
   }
+  await openProjectDirectory(page);
   await page.getByTestId(`studio-explorer-workbench-${project.name}-deck-icon-exploration`)
     .dispatchEvent('click');
   await expect(page.getByTestId('workbench-viewer-frame-shell'))
@@ -348,6 +354,7 @@ test('article patterns drive the Dossier Explorer and isolated viewer in both th
       branch: 'develop', revision: null, workingTreeModified: true, fingerprint: null,
     },
   }));
+  await openProjectDirectory(page);
   await page.getByTestId(`studio-explorer-workbench-${project.name}-app-survey`)
     .dispatchEvent('click');
   await expect(page.getByTestId('workbench-viewer-frame-shell'))
@@ -401,12 +408,17 @@ test('Nordstern Dossier links, maximize, and Wiki jump stay in the Studio', asyn
   await proxyBackend(page, devBackend.baseUrl, true);
   await page.goto('/');
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
+  await openProjectDirectory(page);
   const projectRow = page.getByTestId(`studio-explorer-project-${projectName}`);
   await expect(projectRow).toBeVisible();
   if (await projectRow.getAttribute('aria-expanded') === 'false') await projectRow.click();
   const workbenchesRow = page.getByTestId(`studio-explorer-project-workbenches-${projectName}`);
   await expect(workbenchesRow).toBeVisible();
-  if (await workbenchesRow.getAttribute('aria-expanded') === 'false') await workbenchesRow.click();
+  if (await workbenchesRow.getAttribute('aria-expanded') === 'false') {
+    // The row expands the Dossier list and opens the overview; come back to the directory.
+    await workbenchesRow.click();
+    await openProjectDirectory(page);
+  }
   await page.getByTestId(`studio-explorer-workbench-${projectName}-nordstern`).click();
 
   const detailsTrigger = page.getByTestId('workbench-viewer-details-trigger');

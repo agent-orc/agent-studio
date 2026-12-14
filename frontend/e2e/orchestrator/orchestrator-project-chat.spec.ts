@@ -19,12 +19,13 @@ test.describe('orchestrator project chat', () => {
     await expect(chat.getByText(/context drawer/i)).toHaveCount(0);
   }
 
-  test('opens the redesigned project chat from the titlebar', async ({ page }) => {
+  test('opens the redesigned project chat from the sidebar Chat item', async ({ page }) => {
     await page.goto('/', { waitUntil: 'domcontentloaded' });
 
-    const titlebarChat = page.getByTestId('studio-titlebar-chat');
-    await expect(titlebarChat).toBeVisible();
-    await titlebarChat.click();
+    const sidebarChat = page.getByTestId('studio-nav-chat');
+    await expect(sidebarChat).toBeVisible();
+    await sidebarChat.click();
+    await expect(sidebarChat).toHaveAttribute('aria-pressed', 'true');
 
     await expectProjectChatOpen(page);
   });

@@ -1,7 +1,7 @@
 import { graphQuery, readGraphOptions, workbenchItemFocus, type GraphOptions } from './graph-route-options';
 import { routeSegmentOf, withRouteSegment } from './url-hash.util';
 import { studioProjectSlug } from './studio-project-slug.util';
-import type { DecisionRecordTab, MagazineLocation, StudioTab, TeamTab } from './studio-tab';
+import type { DecisionRecordTab, MagazineLocation, StudioTab, TeamTab, WorkspacePage } from './studio-tab';
 
 const TASK_DETAIL_TABS = [
   'overview',
@@ -20,8 +20,9 @@ export type StudioRoute =
   | { kind: 'decision-desk' }
   | DecisionRecordTab
   | ({ kind: 'magazine' } & MagazineLocation)
-  /** Retired Chat History tab; the app redirects it to the sidebar Chats panel. */
+  /** Retired Chat History tab; the app redirects it to the Chat sessions view. */
   | { kind: 'chat-history' }
+  | { kind: 'welcome'; page?: WorkspacePage }
   | { kind: 'hub'; projectSlug: string; section: string; page: string | null; folder: string | null }
   | { kind: 'graph'; projectSlug: string | null; options: GraphOptions }
   | { kind: 'workbenches'; projectSlug: string | null; legacy?: true }
@@ -62,6 +63,12 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   }
   if (segments.length === 1 && segments[0] === 'chat-history') {
     return { kind: 'chat-history' };
+  }
+  if (segments.length === 1 && (segments[0] === 'chats' || segments[0] === 'projects')) {
+    return { kind: 'welcome', page: segments[0] };
+  }
+  if (segments.length === 1 && segments[0] === 'overview') {
+    return { kind: 'welcome' };
   }
   if (segments.length === 1 && segments[0] === 'epics') {
     return { kind: 'workbenches', projectSlug: null, legacy: true };
@@ -190,6 +197,8 @@ export function studioRouteForTab(
       return teamPath(tab);
     case 'structure':
       return tab.projectName ? `/projects/${studioProjectSlug(tab.projectName)}/operations/structure` : '/workspace/operations/structure';
+    case 'welcome':
+      return tab.page ? `/${tab.page}` : '/overview';
     default:
       return null;
   }

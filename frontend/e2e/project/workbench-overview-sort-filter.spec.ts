@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
 import { serverDocumentState } from '../../src/app/models/testing/document-lifecycle.fixtures';
 import type { WorkbenchStatus } from '../../src/app/models/project-docs.model';
+import { openProjectDirectory, openSidebarItem } from '../helpers/studio-nav';
 
 const PROJECT = 'Dossier Demo';
 const PROJECT_ID = 'project-dossier-demo';
@@ -211,7 +212,7 @@ test('Dossier sort and live filter share URL and session state across both overv
   await installMocks(page);
   await page.goto('/');
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
-  await page.getByTestId('studio-ab-workbenches').click();
+  await openSidebarItem(page, 'documents');
   await expect(page.getByTestId('workbench-overview')).toBeVisible();
   await expect(page.getByTestId('workbench-overview-sort-select')).toBeVisible();
 
@@ -290,6 +291,7 @@ test('Dossier sort and live filter share URL and session state across both overv
   await expect(decisionSort).toHaveValue('openDecisions');
 
   const projectRoute = `/#/projects/${PROJECT_ID}/workbenches`;
+  await openProjectDirectory(page);
   const projectRow = page.getByTestId(`studio-explorer-project-${PROJECT}`);
   if (await projectRow.getAttribute('aria-expanded') === 'false') await projectRow.click();
   await page.getByTestId(`studio-explorer-project-workbenches-${PROJECT}`).click();
@@ -382,6 +384,7 @@ test('collapsing pending decisions brings the active Dossiers into the first vie
   await page.evaluate(key => localStorage.removeItem(key),
     `dossier-overview:${PROJECT_ID}:needs-decision`);
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
+  await openProjectDirectory(page);
   const projectRow = page.getByTestId(`studio-explorer-project-${PROJECT}`);
   await expect(projectRow).toBeVisible();
   if (await projectRow.getAttribute('aria-expanded') === 'false') await projectRow.click();
@@ -489,7 +492,7 @@ test('Dossier cards keep long and short summaries readable across widths and the
     await page.setViewportSize({ width, height: 1100 });
     await page.goto('/');
     await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
-    await page.getByTestId('studio-ab-workbenches').click();
+    await openSidebarItem(page, 'documents');
     const longCard = page.getByTestId(`workbench-overview-item-${PROJECT}-isolated-execution`);
     await expect(longCard).toBeVisible();
     if (phase === 'before') {
@@ -548,7 +551,8 @@ test('Dossier cards keep long and short summaries readable across widths and the
       await reviewButton.click();
       await expect(page.getByTestId('workbench-viewer')).toBeVisible();
       await expect(page.getByTestId('workbench-inline-decision-action')).toBeVisible();
-      await page.getByTestId('studio-ab-workbenches').click();
+      // Back returns to the workspace-wide Dossier overview.
+      await page.goBack();
     }
 
     for (const theme of ['light', 'dark'] as const) {
@@ -568,7 +572,7 @@ test('Dossier cards keep long and short summaries readable across widths and the
   await page.setViewportSize({ width: 720, height: 900 });
   await page.goto('/');
   await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
-  await page.getByTestId('studio-ab-workbenches').click();
+  await openSidebarItem(page, 'documents');
   const narrowActions = page.getByTestId(
     `workbench-overview-actions-${PROJECT}-isolated-execution`,
   );

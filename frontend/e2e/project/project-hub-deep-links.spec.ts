@@ -180,7 +180,6 @@ test.beforeEach(async ({ page }) => {
   fs.mkdirSync(RESULTS_DIR, { recursive: true });
   await installRoutes(page);
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '1');
     localStorage.removeItem('atp.studio.tabs.v1');
   });
 });

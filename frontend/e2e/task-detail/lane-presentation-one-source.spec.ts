@@ -189,7 +189,7 @@ test.describe('AGT-2715 lane presentation comes from one source', () => {
 
   test('board column, header chip, and Result header use the same lane name', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+    await expect(page.getByTestId('studio-board'))
       .toBeVisible({ timeout: 10_000 });
 
     // 1. The board column header. It used to read "Review".
@@ -221,7 +221,7 @@ test.describe('AGT-2715 lane presentation comes from one source', () => {
       await pinTheme(page, theme);
 
       await page.goto('/');
-      await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+      await expect(page.getByTestId('studio-board'))
         .toBeVisible({ timeout: 10_000 });
 
       // The token must resolve to a real colour in this theme, not an unset
@@ -260,7 +260,7 @@ test.describe('AGT-2715 lane presentation comes from one source', () => {
 
   test('every board lane header declares a tone, so no lane is left uncoloured', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+    await expect(page.getByTestId('studio-board'))
       .toBeVisible({ timeout: 10_000 });
 
     const headers = page.locator('.column__header');

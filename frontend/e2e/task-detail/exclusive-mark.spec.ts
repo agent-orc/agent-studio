@@ -158,7 +158,6 @@ test('the board card shows the runs alone marker in both themes', async ({ page 
   await page.route(/\/api\/v1\/projects(\?|$)/, route => json(route, [{ id: 'demo-app', archived: false }]));
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '0');
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1, tabs: [{ kind: 'board', projectName: '__all__' }], activeKey: 'board:__all__',
     }));

@@ -120,8 +120,11 @@ async function stubApi(page: Page, opts: { resolveDetail?: boolean } = {}): Prom
   });
 }
 
-function tabBy(page: Page, key: string) {
-  return page.locator(`.studio-tab[data-tab-key="${key}"]`);
+/** The Increment 3 shell shows only the active view; its key is the persisted active view. */
+async function expectActiveView(page: Page, key: string): Promise<void> {
+  await expect.poll(() => page.evaluate(() =>
+    (JSON.parse(localStorage.getItem('atp.studio.tabs.v1') ?? '{}') as { activeKey?: string | null }).activeKey ?? null))
+    .toBe(key);
 }
 
 // Booting the studio editor onto an active task tab eagerly loads the
@@ -166,7 +169,8 @@ test.describe('studio-shell · reload restores the current view (F5 bug)', () =>
 
     // The persisted task tab is active and the active-tab→selection effect
     // re-published the deep-link param for it.
-    await expect(tabBy(page, TASK_TAB_KEY)).toHaveClass(/studio-tab--active/);
+    await expectActiveView(page, TASK_TAB_KEY);
+    await expect(page.getByTestId('studio-task')).toBeVisible();
     await expect.poll(() => new URL(page.url()).searchParams.get('job')).toBe(TASK_ID);
   });
 
@@ -179,17 +183,18 @@ test.describe('studio-shell · reload restores the current view (F5 bug)', () =>
     // Precondition: we are on the task and the URL carries its `?job=`.
     await expect.poll(() => new URL(page.url()).searchParams.get('job')).toBe(TASK_ID);
 
-    // Switch to the board tab — the exact action that used to leave a stale
-    // `?job=` behind.
-    await tabBy(page, STICKY_TAB_KEY).click();
-    await expect(tabBy(page, STICKY_TAB_KEY)).toHaveClass(/studio-tab--active/);
+    // Switch to the All-projects board — the exact action that used to leave
+    // a stale `?job=` behind.
+    await page.getByTestId('studio-project-picker-trigger').click();
+    await page.getByTestId('studio-project-picker-item-__all__').click();
+    await expectActiveView(page, STICKY_TAB_KEY);
     await expect.poll(() => new URL(page.url()).searchParams.has('job')).toBe(false);
 
     // F5: the board must win — no jump back to the stale task detail.
     await page.reload();
     await expect(page.getByTestId('app-root')).toBeVisible({ timeout: BOOT_TIMEOUT });
-    await expect(tabBy(page, STICKY_TAB_KEY)).toHaveClass(/studio-tab--active/);
-    await expect(tabBy(page, TASK_TAB_KEY)).not.toHaveClass(/studio-tab--active/);
+    await expectActiveView(page, STICKY_TAB_KEY);
+    await expect(page.getByTestId('studio-board')).toBeVisible();
     await expect.poll(() => new URL(page.url()).searchParams.has('job')).toBe(false);
   });
 
@@ -200,8 +205,8 @@ test.describe('studio-shell · reload restores the current view (F5 bug)', () =>
     await page.goto(`/?job=${TASK_ID}&watchPath=${WATCH_PATH}`);
     await expect(page.getByTestId('app-root')).toBeVisible({ timeout: BOOT_TIMEOUT });
 
-    await expect(tabBy(page, TASK_TAB_KEY)).toBeVisible();
-    await expect(tabBy(page, TASK_TAB_KEY)).toHaveClass(/studio-tab--active/);
+    await expectActiveView(page, TASK_TAB_KEY);
+    await expect(page.getByTestId('studio-task')).toBeVisible();
   });
 
   test('drops a persisted legacy Backlog tab and keeps the 0-backlog board lane', async ({ page }) => {
@@ -217,9 +222,7 @@ test.describe('studio-shell · reload restores the current view (F5 bug)', () =>
       { kind: 'backlog', projectName: null },
     ], 'backlog:__all__');
 
-    await expect(tabBy(page, STICKY_TAB_KEY)).toHaveClass(/studio-tab--active/);
-    await expect(page.locator('[data-testid^="studio-tab-backlog:"]')).toHaveCount(0);
-    await expect(page.getByTestId('studio-ab-backlog')).toHaveCount(0);
+    await expectActiveView(page, STICKY_TAB_KEY);
     await expect(page.locator('[data-testid^="studio-explorer-project-backlog-"]')).toHaveCount(0);
     await expect(page.getByTestId('lane-0-backlog')).toBeVisible();
 

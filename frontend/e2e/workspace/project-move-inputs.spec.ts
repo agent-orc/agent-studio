@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
+import { openProjectDirectory, openWorkspaceSettings } from '../helpers/studio-nav';
 
 const EMPTY_GROUPED = {
   backlog: [], preparation: [], orchestratorPrep: [], ready: [], progress: [],
@@ -107,11 +108,13 @@ async function installRoutes(
 
 async function openApp(page: Page): Promise<void> {
   await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  // The former Explorer tree is the Projects page (AGT-5019).
+  await openProjectDirectory(page);
   await expect(page.getByTestId('studio-explorer-workspace-head')).toBeVisible();
 }
 
 async function openWorkspaces(page: Page): Promise<void> {
-  await page.getByTestId('studio-titlebar-settings').click();
+  await openWorkspaceSettings(page);
   await page.getByTestId('workspace-settings-rail-workspaces').click();
   await expect(page.getByTestId('settings-workspaces')).toBeVisible();
 }

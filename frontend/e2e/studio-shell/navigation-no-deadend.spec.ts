@@ -5,19 +5,12 @@ import { test, expect, type Page } from '@playwright/test';
  * when every editor tab is closed, the studio shell used to render an
  * empty "Welcome" limbo with no clear way back to the board.
  *
- * The cross-project "All projects" board (`board:__all__`) is now an
- * ordinary, closable tab like every other tab — it carries a close X, no
- * pin glyph, and no `data-sticky` marker. The "no dead end" guarantee is
- * preserved by a recovery path that does not depend on an un-closable tab:
- *
- *   1. Closing every tab does NOT drop the user into blank limbo. The
- *      editor surface renders the creative idle empty-state
- *      (`studio-empty-state`) inside the welcome screen, which offers
- *      explicit ways back in (open project chat / pick a project board).
- * The activity bar no longer carries a dedicated Board button (removed so
- * the cross-project "All projects" board opens only via the grid button in
- * the Explorer panel header). That entry point is covered by
- * `activity-bar-board-removed.spec.ts`.
+ * The Increment 3 shell (AGT-5019) shows one view at a time and has no tab
+ * strip. The cross-project "All projects" board (`board:__all__`) is the view
+ * on a fresh boot. The "no dead end" guarantee: with no view at all the shell
+ * renders the creative idle empty-state (`studio-empty-state`) inside the
+ * welcome screen, which offers explicit ways back in (open project chat /
+ * pick a project board), and the sidebar stays available.
  *
  * This spec exercises that recovery path so a regression fails loudly.
  */
@@ -71,79 +64,58 @@ async function bootStudio(page: Page): Promise<void> {
   await expect(page.getByTestId('app-root')).toBeVisible({ timeout: 15_000 });
 }
 
-function tabBy(page: Page, key: string) {
-  return page.locator(`.studio-tab[data-tab-key="${key}"]`);
+/** Key of the one view the shell shows, read from its persisted state. */
+async function activeViewKey(page: Page): Promise<string | null> {
+  return page.evaluate(() =>
+    (JSON.parse(localStorage.getItem('atp.studio.tabs.v1') ?? '{}') as { activeKey?: string | null }).activeKey ?? null);
 }
 
 test.describe('studio-shell · navigation has no dead end', () => {
   test.setTimeout(45_000);
 
-  test('All-projects board is mounted at boot as a normal, closable tab', async ({ page }) => {
+  test('All-projects board is the view at boot', async ({ page }) => {
     await bootStudio(page);
 
-    const board = tabBy(page, ALL_BOARD_KEY);
-    await expect(board).toBeVisible();
-    // It is a plain tab: a close X, no pin glyph, no sticky marker.
-    await expect(board.locator('.studio-tab__close')).toBeVisible();
-    await expect(board.locator('[data-testid="studio-tab-pin"]')).toHaveCount(0);
-    await expect(board).not.toHaveAttribute('data-sticky', 'true');
+    await expect.poll(() => activeViewKey(page)).toBe(ALL_BOARD_KEY);
+    await expect(page.getByTestId('studio-nav-taskboard')).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('studio-view-title')).toContainText('Board');
   });
 
-  test('closing every tab reveals the creative idle empty-state, not blank limbo', async ({ page }) => {
+  test('no open view reveals the creative idle empty-state, not blank limbo', async ({ page }) => {
     await bootStudio(page);
 
-    // Seed two extra tabs plus the All-projects board via the persistence
-    // boundary so the assertion doesn't depend on real jobs in the fixture
-    // backend. The service restores them on next render.
+    // An empty view state through the persistence boundary, so the assertion
+    // does not depend on real jobs in the fixture backend.
     await page.evaluate(() => {
-      const payload = {
-        v: 1,
-        tabs: [
-          { kind: 'board', projectName: '__all__' },
-          { kind: 'task', taskKey: 'fake-jobkey-a' },
-          { kind: 'task', taskKey: 'fake-jobkey-b' },
-        ],
-        activeKey: 'task:fake-jobkey-b',
-      };
-      localStorage.setItem('atp.studio.tabs.v1', JSON.stringify(payload));
+      localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({ v: 1, tabs: [], activeKey: null }));
     });
     await page.reload();
     await expect(page.getByTestId('app-root')).toBeVisible({ timeout: 15_000 });
 
-    await expect(page.locator('.studio-tab')).toHaveCount(3);
-    const board = tabBy(page, ALL_BOARD_KEY);
-    const taskA = tabBy(page, 'task:fake-jobkey-a');
-    const taskB = tabBy(page, 'task:fake-jobkey-b');
-
-    // Close every tab, including the All-projects board.
-    await taskB.locator('.studio-tab__close').click();
-    await expect(taskB).toHaveCount(0);
-    await taskA.locator('.studio-tab__close').click();
-    await expect(taskA).toHaveCount(0);
-    await board.locator('.studio-tab__close').click();
-    await expect(board).toHaveCount(0);
-
-    // No closable editor tabs remain — but instead of a blank dead end the
-    // shell shows a bounded idle empty-state inside the welcome screen,
-    // which offers explicit ways back in. That is the recovery path the bug
-    // was filed against.
-    await expect(page.locator('.studio-tab[data-tab-key]')).toHaveCount(0);
+    // Instead of a blank dead end the shell shows a bounded idle empty-state
+    // inside the welcome screen, which offers explicit ways back in.
     await expect(page.getByTestId('studio-welcome')).toBeVisible();
     await expect(page.getByTestId('studio-empty-state')).toBeVisible();
-    await expect(page.getByTestId('studio-empty-subtitle')).toHaveText('No tabs open.');
+    await expect(page.getByTestId('studio-empty-subtitle')).toHaveText('No view open.');
     await expect(page.getByTestId('studio-welcome-chat-hint'))
       .toContainText('Open project chat');
     await expect(page.getByTestId('studio-welcome-open-chat')).toBeVisible();
     await expect(page.getByTestId('studio-welcome-add-task')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'New task', exact: true })).toHaveCount(0);
+    await expect(page.getByTestId('studio-nav-overview')).toHaveAttribute('aria-current', 'page');
+
+    // The sidebar leads straight back to the board.
+    await page.getByTestId('studio-nav-taskboard').click();
+    await expect.poll(() => activeViewKey(page)).toBe(ALL_BOARD_KEY);
+    await expect(page.getByTestId('studio-welcome')).toBeHidden();
   });
-  test('All-projects board tab persists across a reload', async ({ page }) => {
+
+  test('All-projects board persists across a reload', async ({ page }) => {
     await bootStudio(page);
-    await expect(tabBy(page, ALL_BOARD_KEY)).toBeVisible();
+    await expect.poll(() => activeViewKey(page)).toBe(ALL_BOARD_KEY);
     await page.reload();
     await expect(page.getByTestId('app-root')).toBeVisible({ timeout: 15_000 });
-    const board = tabBy(page, ALL_BOARD_KEY);
-    await expect(board).toBeVisible();
-    await expect(board.locator('.studio-tab__close')).toBeVisible();
+    await expect.poll(() => activeViewKey(page)).toBe(ALL_BOARD_KEY);
+    await expect(page.getByTestId('studio-nav-taskboard')).toHaveAttribute('aria-current', 'page');
   });
 });

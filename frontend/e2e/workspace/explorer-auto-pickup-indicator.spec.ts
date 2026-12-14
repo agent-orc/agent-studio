@@ -1,6 +1,7 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { openProjectDirectory } from '../helpers/studio-nav';
 
 const PROJECTS = [
   { name: 'Pickup Active', mode: 'auto-continuous', pickupAllowed: true, profileStatus: 'pipeline-ready' },
@@ -133,7 +134,6 @@ async function installRoutes(page: Page): Promise<void> {
 async function openExplorer(page: Page): Promise<void> {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '1');
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1,
       tabs: [],
@@ -146,6 +146,8 @@ async function openExplorer(page: Page): Promise<void> {
   await page.goto('/');
   await page.waitForLoadState('domcontentloaded');
   await expect(page.getByTestId('studio-sidebar')).toBeVisible({ timeout: 15_000 });
+  // The former Explorer tree is the Projects page (AGT-5019).
+  await openProjectDirectory(page);
   await expect(page.getByTestId('studio-explorer-project-auto-pickup-Pickup Active')).toBeVisible();
 }
 
@@ -187,7 +189,7 @@ test('Explorer project rows show mixed auto-pickup states without changing row h
     page,
     testInfo,
     'explorer-auto-pickup-mixed-states-light',
-    page.getByTestId('studio-sidebar'),
+    page.getByTestId('studio-projects'),
   );
 
   await page.evaluate(() => {
@@ -199,7 +201,7 @@ test('Explorer project rows show mixed auto-pickup states without changing row h
     page,
     testInfo,
     'explorer-auto-pickup-mixed-states-dark',
-    page.getByTestId('studio-sidebar'),
+    page.getByTestId('studio-projects'),
   );
 });
 

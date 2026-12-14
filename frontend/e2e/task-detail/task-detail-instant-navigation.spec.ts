@@ -171,8 +171,7 @@ async function mockApplication(page: Page, includePeer = false, benchmark = fals
 }
 
 async function clickCard(page: Page): Promise<void> {
-  const boardTab = page.getByRole('tab', { name: /All projects.*Board/ });
-  if (await boardTab.count()) await boardTab.click({ force: true });
+  if (!(await page.getByTestId('studio-board').isVisible())) await page.getByTestId('studio-nav-taskboard').click({ force: true });
   const card = page.locator('[data-testid="task-card"], [data-testid="job-card"]')
     .filter({ hasText: 'Heavy task with many runs and artifacts' });
   await expect(card).toBeVisible();

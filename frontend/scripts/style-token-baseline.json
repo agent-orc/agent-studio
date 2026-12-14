@@ -976,7 +976,6 @@
     "[\"src/mockups/usage-chips/app/usage-chips-gallery.component.scss\",\".gallery__identity\",\"font-size\",\"fontSize\",\"13px\"]": 1,
     "[\"src/mockups/usage-chips/app/usage-chips-gallery.component.scss\",\".gallery__action\",\"font-size\",\"fontSize\",\"12px\"]": 1,
     "[\"src/mockups/usage-chips/app/usage-chips-gallery.component.scss\",\".gallery__log\",\"font-size\",\"fontSize\",\"12px\"]": 1,
-    "[\"src/mockups/usage-header/app/usage-header-harness.component.scss\",\".harness__action\",\"font-size\",\"fontSize\",\"12px\"]": 1,
     "[\"src/mockups/waits-on-chip/app/waits-on-gallery.component.scss\",\":host\",\"background\",\"colour\",\"#1d1f23\"]": 1,
     "[\"src/mockups/waits-on-chip/app/waits-on-gallery.component.scss\",\".harness__title\",\"font-size\",\"fontSize\",\"13px\"]": 1,
     "[\"src/mockups/waits-on-chip/app/waits-on-gallery.component.scss\",\".harness__title\",\"color\",\"colour\",\"#c8ccd4\"]": 1,

@@ -169,7 +169,7 @@ test.describe('Task key click-to-copy', () => {
 
     await expect(card.getByTestId('task-card-key-copy-feedback')).toHaveText('✓ Copied');
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(TASK_KEY);
-    await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first()).toBeVisible();
+    await expect(page.locator('[data-testid="studio-board"]').first()).toBeVisible();
     const boardScreenshot = screenshotPath(testInfo, 'task-key-copy-board-feedback-light.png');
     await card.screenshot({ path: boardScreenshot });
     await testInfo.attach('task-key-copy-board-feedback-light.png', {

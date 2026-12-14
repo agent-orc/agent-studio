@@ -3,6 +3,7 @@ import type { Page, TestInfo } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { openProjectDirectory, openSidebarItem } from '../helpers/studio-nav';
 
 const VISUAL_OVERVIEW = {
   projectName: null,
@@ -308,6 +309,7 @@ test('project and central overviews receive a newly created item without reloadi
     await hubConnected;
     await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
 
+    await openProjectDirectory(page);
     const projectRow = page.getByTestId(`studio-explorer-project-${projectName}`);
     await expect(projectRow).toBeVisible();
     if (await projectRow.getAttribute('aria-expanded') === 'false') await projectRow.click();
@@ -345,10 +347,15 @@ test('project and central overviews receive a newly created item without reloadi
       relatedTaskKeys: [],
     }, null, 2));
 
+    await expect(page.getByTestId(`workbench-overview-item-${projectName}-${id}`),
+      'SignalR created event must add the overview card without page.reload().').toBeVisible({ timeout: 45_000 });
+    // The Explorer tree is the project directory page; it shows the new child as well.
+    await openProjectDirectory(page);
     const treeItem = page.getByTestId(`studio-explorer-workbench-${projectName}-${id}`);
     await expect(treeItem, 'SignalR created event must add the Tree child without page.reload().')
       .toBeVisible({ timeout: 45_000 });
     await expect(treeItem).toContainText('1 open');
+    await page.goBack();
     await expect(page.getByTestId(`workbench-overview-item-${projectName}-${id}`)).toBeVisible();
 
     await page.getByTestId(`workbench-overview-open-${projectName}-${id}`).click();
@@ -356,7 +363,9 @@ test('project and central overviews receive a newly created item without reloadi
     await expect(page.getByTestId('workbench-viewer')).toBeVisible();
     await expect(page.frameLocator('[data-testid="workbench-viewer-frame"]')
       .locator('[data-studio-decision-control]')).toHaveCount(2);
-    await page.getByTestId('studio-ab-workbenches').click();
+    // Documents opens the overview of the open Dossier's project.
+    await openSidebarItem(page, 'documents');
+    await expect(page.getByTestId('workbench-overview-scope')).toContainText(projectName!);
 
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
@@ -366,7 +375,8 @@ test('project and central overviews receive a newly created item without reloadi
       });
     }
 
-    await page.getByTestId('studio-ab-workbenches').click();
+    // The workspace-wide overview keeps its own route.
+    await page.evaluate(() => { location.hash = '#/workbenches'; });
     await expect(page).toHaveURL(/#\/workbenches(?:&|$)/);
     await expect(page.getByTestId('workbench-overview-scope')).toHaveCount(0);
     await expect(page.getByTestId(`workbench-overview-item-${projectName}-${id}`)).toBeVisible();

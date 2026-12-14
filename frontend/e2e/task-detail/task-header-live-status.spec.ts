@@ -313,7 +313,7 @@ test.describe('Task-header live status', () => {
       return { x: box.x, width: box.width };
     });
     const edges = await Promise.all([
-      page.getByTestId('studio-tabbar').boundingBox(),
+      page.getByTestId('studio-viewbar').boundingBox(),
       status.boundingBox(),
       taskSurface.getByTestId('pane-prompt-header').boundingBox(),
     ]);

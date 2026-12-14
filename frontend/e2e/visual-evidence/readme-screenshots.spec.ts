@@ -194,7 +194,7 @@ test('readme screenshots - project rails (wiki / tokens / pipeline / orchestrato
   await dismissBlockingOverlays(page);
 
   // Each rail reproduces exactly the navigation the project-wiki-section spec uses
-  // (which is proven to resolve): land on the board, clear persisted shell/panel
+  // (which is proven to resolve): land on the board, clear persisted shell
   // state — otherwise the app restores the last-open board tab and ignores the
   // deep-link — then deep-link `#/projects/<slug>/<rail>` as a fresh fragment change.
   async function showRail(rail: string, confirmTestId: string): Promise<void> {
@@ -203,7 +203,6 @@ test('readme screenshots - project rails (wiki / tokens / pipeline / orchestrato
       for (const key of Object.keys(localStorage)) {
         if (key.startsWith('atp.projectWiki.v1.') || key.startsWith('atp.projectShell.v1.')) localStorage.removeItem(key);
       }
-      localStorage.removeItem('atp.studio.panelState.v1');
     });
     await page.goto(`/#/projects/${slug}/${rail}`);
     await applyVisualCaptureMode(page);

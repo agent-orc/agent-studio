@@ -4,6 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { captureDecisionSurface, releaseDecision, stubDecisionDetail } from '../fixtures/decision-record';
 import { setTheme } from '../helpers/theme';
+import { openSidebarItem } from '../helpers/studio-nav';
 
 /**
  * AGT-3875 - The owner answered every decision point of a Dossier without a
@@ -349,13 +350,13 @@ test.describe('AGT-3875 Dossier answers and action panels', () => {
     await expect(inline.getByTestId('workbench-decision-answer-count')).toContainText('2 of 2 answered');
 
     // Leaving the Dossier warns once; the draft stays in this browser.
-    await second.locator('[data-tab-kind="workbenches"]').click();
+    await openSidebarItem(second, 'documents');
     const warning = second.getByText('are not saved in the Dossier');
     await expect(warning).toBeVisible();
     await shot(second, 'dossier-leave-warning-light-1280--mocked.png');
-    await second.locator('[data-tab-kind="workbench"]').click();
+    await second.goBack();
     await expect(second.getByTestId('workbench-viewer')).toBeVisible();
-    await second.locator('[data-tab-kind="workbenches"]').click();
+    await openSidebarItem(second, 'documents');
     await expect(warning).toHaveCount(1);
   });
 });

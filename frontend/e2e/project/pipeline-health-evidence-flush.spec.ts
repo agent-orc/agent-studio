@@ -2,6 +2,7 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import { setTheme } from '../helpers/theme';
+import { openProjectDirectory } from '../helpers/studio-nav';
 
 /**
  * AGT-3000 evidence: a workspace evidence flush that keeps failing (the
@@ -184,6 +185,7 @@ test('pipeline health shows a stalled workspace evidence flush with repository a
   });
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
   await expect(page.getByTestId('studio-sidebar')).toBeVisible({ timeout: 15_000 });
+  await openProjectDirectory(page);
 
   const hubRow = page.getByTestId(`studio-explorer-project-deploy-${PROJECT}`);
   if (!(await hubRow.count()) || !(await hubRow.isVisible())) {

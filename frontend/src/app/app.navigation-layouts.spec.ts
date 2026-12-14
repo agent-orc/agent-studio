@@ -8,21 +8,23 @@ import { App } from './app';
 import type { TaskDetail, TaskInfo } from './models/task.model';
 import { StudioTabStateService } from './core/navigation/studio-tab-state.service';
 import { StudioTabStateService as LegacyStudioTabStateService } from './features/studio-shell/services/studio-tab-state.service';
+import type { StudioTab } from './core/navigation/studio-tab';
+import { WorkspaceOverlaysService } from './core/workspace/workspace-overlays.service';
 import { TaskSelectionService } from './features/task-detail/runtime';
-import { taskReferenceFromUrl, writeTaskUrl } from './features/task-detail/state/task-url';
 import { ensureBrowserStorage } from '../testing/browser-storage';
+import { ProjectLookupService } from './services/project-lookup.service';
 import { WORKSPACE_DIRECTORY_PROVIDER } from './services/workspace-directory.provider';
 
 ensureBrowserStorage();
 
 /**
- * Frontend layering F02, layout choice A (keep both layouts): hash routing
- * and persisted tab state moved to core/navigation. Both hosts must still
- * resolve a task deep link, survive a reload, follow Back and Forward, and
- * restore the same tab under the unchanged storage key.
+ * Frontend layering F02 moved hash routing and persisted view state to
+ * core/navigation. The Increment 3 shell (AGT-5019) is the only host: it must
+ * resolve a task deep link, survive a reload, follow Back and Forward, restore
+ * the same view under the unchanged storage key, and open every hash route the
+ * router knew before the shell change.
  */
 const TAB_STORAGE_KEY = 'atp.studio.tabs.v1';
-const VSCODE_FLAG_KEY = 'atp.flag.vsCodeLayout';
 const TASK_TAB_KEY = 'task:C:/watch::task-a';
 
 const task = {
@@ -41,9 +43,8 @@ interface AppRouting {
   syncStudioRouteFromHash(fromHistory?: boolean): boolean;
 }
 
-function boot(layout: 'studio' | 'legacy'): { app: App; restore: ReturnType<typeof vi.spyOn> } {
+function boot(): { app: App; restore: ReturnType<typeof vi.spyOn> } {
   TestBed.resetTestingModule();
-  localStorage.setItem(VSCODE_FLAG_KEY, layout === 'studio' ? '1' : '0');
   TestBed.configureTestingModule({
     providers: [
       WORKSPACE_DIRECTORY_PROVIDER,
@@ -93,15 +94,14 @@ afterEach(() => {
   TestBed.resetTestingModule();
   vi.restoreAllMocks();
   localStorage.removeItem(TAB_STORAGE_KEY);
-  localStorage.removeItem(VSCODE_FLAG_KEY);
   localStorage.removeItem('activeProjects');
   history.replaceState(null, '', '/');
 });
 
-describe('Studio layout navigation (vsCodeLayout on)', () => {
+describe('Studio shell navigation', () => {
   it('opens a task deep link as its task tab and keeps the canonical hash', () => {
     history.replaceState(null, '', '/#/tasks/AGT-7');
-    const { app, restore } = boot('studio');
+    const { app, restore } = boot();
 
     expect(applyHash(app)).toBe(true);
     expect(restore).toHaveBeenCalledWith(false);
@@ -116,7 +116,7 @@ describe('Studio layout navigation (vsCodeLayout on)', () => {
 
   it('restores the same task tab after a reload under the unchanged storage key', () => {
     history.replaceState(null, '', '/#/tasks/AGT-7');
-    const first = boot('studio');
+    const first = boot();
     applyHash(first.app);
     resolveSelection();
     const snapshot = storedTabs();
@@ -124,7 +124,7 @@ describe('Studio layout navigation (vsCodeLayout on)', () => {
     expect(JSON.parse(snapshot!)).toMatchObject({ v: 1, activeKey: TASK_TAB_KEY });
 
     // Reload: a fresh injector reads the same key before any route resolves.
-    const { app } = boot('studio');
+    const { app } = boot();
     expect(app.studioTabState.activeKey()).toBe(TASK_TAB_KEY);
     expect(app.studioTabState.tabs().filter(tab => tab.kind === 'task')).toEqual([
       { kind: 'task', taskKey: task.taskKey, scope: { kind: 'all-projects' } },
@@ -138,7 +138,7 @@ describe('Studio layout navigation (vsCodeLayout on)', () => {
 
   it('follows Back to the board and Forward to the same task tab', async () => {
     history.replaceState(null, '', '/#/board');
-    const { app, restore } = boot('studio');
+    const { app, restore } = boot();
     expect(applyHash(app)).toBe(true);
     TestBed.tick();
     expect(app.studioTabState.activeKey()).toBe('board:__all__');
@@ -164,57 +164,67 @@ describe('Studio layout navigation (vsCodeLayout on)', () => {
   });
 });
 
-describe('Legacy layout navigation (vsCodeLayout off)', () => {
-  it('leaves a task deep link to the task selection and opens no editor tab', () => {
-    history.replaceState(null, '', '/#/tasks/AGT-7');
-    const { app } = boot('legacy');
-    const before = app.studioTabState.tabs();
+describe('Hash routes known before the Increment 3 shell (AGT-5019)', () => {
+  /** Registry project the project routes resolve by its stable id. */
+  function registerProject(): void {
+    TestBed.inject(ProjectLookupService).setWorkspaces([{
+      id: 'ws-1', displayName: 'Workspace One', sortOrder: 0, isDefault: true, color: null,
+      createdAt: '2026-01-01T00:00:00Z', // fixed-date: registry fixture, not a clock read
+      projects: [{ id: 'proj-a', displayName: 'Project A', shortCode: 'PA', workspaceId: 'ws-1', color: null,
+        cliDefault: null, modelDefault: null, sortOrder: 0, storageLocation: 'C:/watch', repositoryPath: null,
+        rootPath: null, repositoryUrl: null, sourceType: 'local-folder', urls: [], archived: false,
+        createdAt: '2026-01-01T00:00:00Z' }], // fixed-date: registry fixture, not a clock read
+    }]);
+  }
 
-    expect(applyHash(app)).toBe(false);
-    expect(taskReferenceFromUrl(new URL(window.location.href))).toBe('AGT-7');
+  // Every non-hub route grammar of core/navigation/studio-route.ts before this
+  // change. Project Hub pages resolve through ProjectHubUrlService and are
+  // covered end to end by e2e/studio-shell/increment3-routes.spec.ts.
+  it.each<[string, Partial<StudioTab> & { kind: StudioTab['kind'] }]>([
+    ['#/board', { kind: 'board', projectName: '__all__' }],
+    ['#/decision-desk', { kind: 'decision-desk' }],
+    ['#/decisions/DEC-AGT-12', { kind: 'decision-record', id: 'DEC-AGT-12' }],
+    ['#/feed', { kind: 'feed' }],
+    ['#/chat-history', { kind: 'welcome', page: 'chats' }],
+    ['#/epics', { kind: 'workbenches', projectName: null }],
+    ['#/graph', { kind: 'graph', projectName: null }],
+    ['#/workbenches', { kind: 'workbenches', projectName: null }],
+    ['#/workspace/deployments', { kind: 'deployment-dashboard' }],
+    ['#/workspace/team', { kind: 'team', teamMemberId: null }],
+    ['#/workspace/team/goals:proj-a?focus=G-1', { kind: 'team', teamMemberId: 'goals:proj-a', goalKey: 'G-1' }],
+    ['#/workspace/operations/structure', { kind: 'structure' }],
+    ['#/workspace/settings/access', { kind: 'workspace-settings' }],
+    ['#/magazine/installation', { kind: 'magazine', scope: 'installation' }],
+    ['#/projects/proj-a/board', { kind: 'board', projectName: 'Project A' }],
+    ['#/projects/proj-a/epics', { kind: 'workbenches', projectName: 'Project A' }],
+    ['#/projects/proj-a/graph', { kind: 'graph', projectName: 'Project A' }],
+    ['#/projects/proj-a/workbenches', { kind: 'workbenches', projectName: 'Project A' }],
+    ['#/projects/proj-a/workbenches/wb-1', { kind: 'workbench', projectName: 'Project A', workbenchId: 'wb-1' }],
+    ['#/projects/proj-a/operations/structure', { kind: 'structure', projectName: 'Project A' }],
+  ])('opens %s as its view', (hash, expected) => {
+    history.replaceState(null, '', `/${hash}`);
+    const { app } = boot();
+    registerProject();
+    TestBed.inject(WorkspaceOverlaysService).syncFromHash();
 
-    resolveSelection();
+    expect(applyHash(app)).toBe(true);
+    TestBed.tick();
 
-    expect(app.studioTabState.tabs()).toEqual(before);
-    expect(window.location.hash).toBe('#/tasks/AGT-7');
+    expect(app.studioTabState.activeTab()).toMatchObject(expected);
+    expect(app.studioRouteReady()).toBe(true);
   });
 
-  it('keeps the persisted task tab under the unchanged storage key across a reload', () => {
-    // A Studio session left the task tab active; the legacy host must not
-    // rewrite or drop it, so switching back restores the same tab.
-    history.replaceState(null, '', '/#/tasks/AGT-7');
-    const studio = boot('studio');
-    applyHash(studio.app);
-    resolveSelection();
-    const snapshot = storedTabs();
-    expect(JSON.parse(snapshot ?? 'null')).toMatchObject({ v: 1, activeKey: TASK_TAB_KEY });
-
-    const first = boot('legacy');
-    applyHash(first.app);
-    resolveSelection();
-    expect(storedTabs()).toBe(snapshot);
-
-    const { app } = boot('legacy');
-    expect(app.studioTabState.activeKey()).toBe(TASK_TAB_KEY);
-    expect(storedTabs()).toBe(snapshot);
-    expect(taskReferenceFromUrl(new URL(window.location.href))).toBe('AGT-7');
-  });
-
-  it('hands Back and Forward to the task selection through popstate', async () => {
-    const { app, restore } = boot('legacy');
-    writeTaskUrl('AGT-7', 'push');
-    expect(window.location.hash).toBe('#/tasks/AGT-7');
-
-    await traverse(() => history.back());
-    expect(taskReferenceFromUrl(new URL(window.location.href))).toBeNull();
-    expect(restore).toHaveBeenLastCalledWith(true);
-    expect(applyHash(app, true)).toBe(false);
-
-    await traverse(() => history.forward());
-    expect(taskReferenceFromUrl(new URL(window.location.href))).toBe('AGT-7');
-    expect(restore).toHaveBeenLastCalledWith(true);
-    expect(applyHash(app, true)).toBe(false);
-    expect(app.studioTabState.tabs().some(tab => tab.kind === 'task')).toBe(false);
+  it('opens the new workspace pages by their own routes', () => {
+    for (const [hash, page] of [['#/projects', 'projects'], ['#/chats', 'chats']] as const) {
+      history.replaceState(null, '', `/${hash}`);
+      const { app } = boot();
+      expect(applyHash(app)).toBe(true);
+      expect(app.studioTabState.activeTab()).toEqual({ kind: 'welcome', page });
+    }
+    history.replaceState(null, '', '/#/overview');
+    const { app } = boot();
+    expect(applyHash(app)).toBe(true);
+    expect(app.studioTabState.activeTab()).toEqual({ kind: 'welcome' });
   });
 });
 

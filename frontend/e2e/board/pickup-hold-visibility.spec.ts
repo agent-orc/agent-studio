@@ -334,7 +334,6 @@ async function openBoard(page: Page, cards: readonly Record<string, unknown>[] =
   await page.setViewportSize({ width: 1600, height: 960 });
   await page.clock.setFixedTime(new Date(NOW));
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '1');
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1,
       tabs: [{ kind: 'board', projectName: '__all__' }],

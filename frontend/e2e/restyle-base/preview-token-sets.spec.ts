@@ -374,8 +374,8 @@ for (const width of [1440, 390]) {
       await expect(html).toHaveAttribute('data-studio-token-set', `preview-4.${theme}`);
       await page.goto('/?fixture=welcome', { waitUntil: 'domcontentloaded' });
       await expect(page.getByTestId('studio-welcome-content')).toBeVisible();
-      await expectLayout(page.locator('.studio').first(), ':scope > .studio-titlebar, :scope > .studio-body, :scope > .studio-statusbar');
-      await expectLayout(page.getByTestId('cockpit-header-nav-row'), ':scope > *');
+      await expectLayout(page.locator('.studio').first(), ':scope > .studio__nav, :scope > .studio-main, :scope > .studio-statusbar');
+      await expectLayout(page.getByTestId('studio-titlebar'), ':scope > *');
       await shot('shell');
 
       await page.goto('/#/board');
@@ -424,9 +424,10 @@ test('project board loads the synthesis filter and dossier views on demand', asy
     fleet: { ...capacity, project: null }, projects: [{ ...capacity, project: PROJECT }],
   }));
   await page.goto('/?tokenSet=preview-4#/projects/card-flow-fixture/board');
-  await page.getByTestId('studio-ab-filters').click({ timeout: 45_000 });
+  await page.getByTestId('studio-board-filters-toggle').click({ timeout: 45_000 });
   await expect(page.getByTestId('kanban-filter-sidesheet-search')).toBeVisible();
-  await page.getByTestId('studio-ab-explorer').click();
+  await page.getByTestId('studio-board-filters-toggle').click();
+  await expect(page.getByTestId('studio-board-filters')).toHaveCount(0);
   const toggle = page.getByTestId('studio-board-dossier-toggle');
   await toggle.click();
   await expect(page.getByTestId('dossier-group-board')).toBeVisible();

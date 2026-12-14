@@ -232,7 +232,7 @@ Both right-edge side sheets are **panels that push the workspace, not overlays t
 
 > History: a third sheet, `<app-cli-usage-sheet>`, used to live here. CLI Management and its session inventory live in Workspace Settings. The footer now shows subscription usage from `GET /api/usage/cockpit`; each entry opens the shared usage detail surface. New-task defaults, Settings, and the account menu live in the Studio header.
 
-1. **Flex parent.** In `app.html` the `vsCodeLayout` branch wraps `<app-studio-shell>` + the side sheets in `<div class="app-shell">`, styled `display: flex; flex-direction: row-reverse`. Row-reverse keeps the studio shell on the left (consuming the remaining space via `flex: 1 1 auto`) while the side sheets dock on the right edge in natural DOM order. Without the flex parent the sheets fall back to block layout and stack vertically.
+1. **Flex parent.** In `app.html` the Increment 3 shell (AGT-5019) sits in `<div class="app-shell">`, styled `display: flex; flex-direction: row-reverse`, and the orchestrator side sheet host is projected into the shell's trailing `auto` grid column beside the main column. The sheet's own `:host` width animation pushes the view instead of overlaying it. Below 600 px the open sheet covers the view instead.
 
 2. **Caller `:host` width animation.** Each side sheet's own SCSS owns the open/close animation:
    ```scss

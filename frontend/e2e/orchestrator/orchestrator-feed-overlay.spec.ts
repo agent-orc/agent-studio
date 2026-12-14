@@ -237,7 +237,8 @@ test('workspace orchestrator feed: Activity opens it, filters, layout + contrast
   // Open the workspace Activity surface from its primary navigation entry.
   await page.goto('/');
   await dismissDevErrorDialog(page);
-  await page.getByTestId('studio-ab-activity').click();
+  await page.getByTestId('studio-nav-overview').click();
+  await page.getByTestId('studio-view-tab-feed').click();
 
   const feed = page.getByTestId('orchestrator-feed');
   await expect(feed).toBeVisible({ timeout: 15_000 });

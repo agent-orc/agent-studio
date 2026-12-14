@@ -74,12 +74,9 @@ async function setTheme(page: Page, theme: 'light' | 'dark'): Promise<void> {
 }
 
 test.describe('Task detail keyboard containment', () => {
-  test('detail tabs own scrolling while the focused task list keeps navigation', async ({ page, devBackend }, testInfo) => {
+  test('detail tabs own scrolling while the task pager keeps navigation', async ({ page, devBackend }, testInfo) => {
     void devBackend;
     testInfo.setTimeout(120_000);
-    await page.addInitScript(() => {
-      localStorage.setItem('atp.flag.vsCodeLayout', '0');
-    });
 
     const watchPath = await pickWatchPath();
     const stamp = `${Date.now()}-${Math.floor(Math.random() * 10_000)}`;
@@ -186,10 +183,12 @@ test.describe('Task detail keyboard containment', () => {
       await page.keyboard.press('Tab');
       await expectTaskOpen(page, selected);
 
-      const taskListSurface = page.locator('.task-nav__group-header').first();
-      await taskListSurface.focus();
+      // AGT-5019: the legacy focused task list is gone; the view bar's task
+      // pager owns lane navigation and keeps working from the keyboard.
+      const nextTask = page.getByTestId('studio-task-next');
+      await nextTask.focus();
       const selectedUrl = page.url();
-      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
       await expectTaskOpen(page, ordered[2]);
       expect(page.url()).not.toBe(selectedUrl);
 
@@ -206,7 +205,7 @@ test.describe('Task detail keyboard containment', () => {
 
       await protocolSurface.focus();
       await page.keyboard.press('Escape');
-      await expect(page.getByTestId('kanban-dashboard')).toBeVisible();
+      await expect(page.getByTestId('studio-board')).toBeVisible();
     } finally {
       for (const id of ids) await deleteTask(id, watchPath).catch(() => undefined);
     }

@@ -5,6 +5,7 @@ import { captureDecisionSurface, releaseDecision, stubDecisionDetail } from '../
 import { contrastRatio } from '../helpers/contrast';
 import { sampleColours, setTheme } from '../helpers/theme';
 import type { InstallationCost, InstallationDetail, InstallationRole } from '../../src/app/features/team-member-team/installation-team/installation-team.model';
+import { openAreaView } from '../helpers/studio-nav';
 
 const resultDir = process.env.JOB_RESULTS_DIR || 'test-results/team-member-team';
 /** AGT-4976: the settings history of a team member with one model change by the Owner. */
@@ -1189,7 +1190,7 @@ test('ranked issue opens from an empty Team and preserves its workspace and froz
 
 test('workspace Magazine opens the eight-report Studio Review and links the owner index', async ({ page }) => {
   await setup(page, { reportIssues: true });
-  await page.getByTestId('studio-titlebar-magazine').click();
+  await openAreaView(page, 'overview', 'magazine');
   await page.getByRole('button', { name: workspace.displayName, exact: true }).click();
   await page.getByRole('button', { name: /Studio Review.*8 reports · 8 findings/ }).click();
   const cover = page.getByTestId('issue-cover');

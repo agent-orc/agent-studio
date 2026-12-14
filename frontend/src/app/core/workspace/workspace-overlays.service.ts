@@ -7,7 +7,7 @@ import { ledgerScopeFromHash, type UsageLedgerScope } from '../navigation/usage-
  *
  * AGT-2035 folded the formerly scattered surfaces into one view with a clean
  * Global-vs-Workspace split:
- *   - Global (per-user / app-wide): `appearance` (Theme + Activity bar),
+ *   - Global (per-user / app-wide): `appearance` (Theme + sidebar),
  *     `updates`, `workspaces` (registry management, moved off the sidebar),
  *     `task-server` (the durable task server's URL, store, evidence git,
  *     client registry and management sweeps — AGT-1924), `remote-hosts`,
