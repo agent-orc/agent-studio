@@ -1,8 +1,10 @@
 # Living frontend styling rules
 
-These rules are the decision contract for new styling work. They extend the
-[product-wide hard rules](../../design/style-guide-hard-rules.md) and the
-[design system](../design-system.md). When rules conflict, the hard rules win.
+These are the recipes for new styling work. The rules themselves, with ids
+and checks, live in the
+[Studio design rules](../../design/studio-design-rules.md) (buttons DR-20,
+labels DR-21, uppercase DR-7, spacing DR-9, panels DR-22, colours DR-2). When
+this page and the rules file disagree, the rules file wins.
 
 ## Buttons
 

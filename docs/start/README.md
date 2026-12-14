@@ -14,7 +14,7 @@ Use this page as the first stop when you need the right document quickly.
 | [architecture/](../system/architecture/README.md) | Architecture model, ADR archive, proposed ADRs, backend structure, bus docs, runner-lane constraints, and HTML maps. |
 | [domains/](../system/domains/README.md) | Current system-of-record domain maps for runner, pipeline, tasks, frontend, CLI, tokens, and token pricing. |
 | [contracts/](../system/contracts/README.md) | Durable filesystem, task, protocol, run outcome, code-pattern, and wiki organization contracts. |
-| [design/](../quality/design/README.md) | Product-wide, prompt-known design hard rules (no left accent bars, full-bleed views, aggregate = sum, acute-only signals, both themes). |
+| [design/](../quality/design/README.md) | Product-wide, prompt-known Studio design rules with ids, kinds and checks; hard rules block through lint. |
 | [quality/](../quality/README.md) | Technology-aware Angular and .NET style guides, applicability metadata, and the rule-authoring workflow used by Deck and intake prompts. |
 | [frontend/](../quality/frontend/README.md) | Frontend design system, style guide, testing contract, performance playbook, and audits. |
 | [cli/](../system/cli/README.md) | Supported CLI contract, per-CLI skills, audits, and investigations. |
@@ -246,7 +246,8 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | GPT quota and retry-tax analysis for the 11 to 12 August wave: exact token ledger, review incidents, session continuation, control coverage, and decision-ready savings (AGT-2652) | [decision dossier](../operations/token-retry-tax-analysis/index.html) |
 | Managed project manifest map | [architecture/project-map.md](../system/architecture/project-map.md) |
 | Agent message bus | [architecture/bus/agent-message-bus.md](../system/architecture/bus/agent-message-bus.md) |
-| Design hard rules (prompt-known) | [design/style-guide-hard-rules.md](../quality/design/style-guide-hard-rules.md) |
+| Studio design rules (prompt-known; owner, ids, hard and soft rules, checks) | [design/studio-design-rules.md](../quality/design/studio-design-rules.md) |
+| Former R1 to R9 hard-rule numbers mapped to design rule ids | [design/style-guide-hard-rules.md](../quality/design/style-guide-hard-rules.md) |
 | Living frontend styling rules and compact prompt context | [living rules](../quality/frontend/style-guide/living-rules.md) · [styling context](../quality/frontend-styling.md) |
 | Project Deck visual audit and Deck-Panel v1 recommendation | [interactive Deck Audit](../concepts/visual-style-guide/deck-audit.html) · [implementation contract](../concepts/visual-style-guide/deck-panel-v1.md) |
 | Shared status indicator (tones, icons, state-to-tone mapping, tag/count boundary) | [design/status-indicator.md](../quality/design/status-indicator.md) |

@@ -54,7 +54,8 @@
     "ui:test": "ng test studio-ui --watch=false --progress=false",
     "ui:catalogue:build": "ng build studio-ui-catalogue",
     "ui:catalogue:check": "npm run ui:catalogue:build && playwright test --config=projects/studio-ui-catalogue/playwright.config.ts",
-    "lint:tokens": "node scripts/lint/run.mjs tokens"
+    "lint:tokens": "node scripts/lint/run.mjs tokens",
+    "lint:design": "node scripts/lint/run.mjs design"
   },
   "private": true,
   "packageManager": "npm@11.21.1",
