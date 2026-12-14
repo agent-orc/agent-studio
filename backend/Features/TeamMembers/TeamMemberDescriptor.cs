@@ -117,7 +117,11 @@ public static class TeamMemberAutonomy
     public const string Decide = "A2";
 
     private static readonly string[] ObserveOperations = ["observe", "team-member.item.publish", "team-member.report.publish", OperatorOperationIds.GoalDraft];
-    private static readonly string[] ProposeOperations = ["team-member.proposal.draft", "team-member.decision.request"];
+    private static readonly string[] ProposeOperations =
+    [
+        "team-member.proposal.draft", "team-member.decision.request",
+        OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi,
+    ];
 
     /// <summary>Operations only a manager at A2 may hold (PT-D6).</summary>
     public static readonly IReadOnlyList<string> ManagerOperations =
@@ -129,7 +133,7 @@ public static class TeamMemberAutonomy
 
     /// <summary>
     /// The named effect of the autonomy attribute: A0 publishes findings and
-    /// reports, A1 adds drafts and decision requests, A2 adds the manager
+    /// reports, A1 adds drafts and role-specific decision operations, A2 adds the manager
     /// operations. The result keeps the descriptor's order.
     /// </summary>
     public static IReadOnlyList<string> Grantable(TeamMemberDescriptorV1 descriptor, string autonomy)
