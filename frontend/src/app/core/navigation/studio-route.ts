@@ -39,6 +39,8 @@ export type StudioRoute =
   | { kind: 'workspace-settings'; section: string; detail: string | null }
   | { kind: 'deployment-dashboard' }
   | { kind: 'structure'; projectSlug?: string }
+  /** AGT-5026: `#/progress` shows the scoped project, `#/progress/<project>` names one. */
+  | { kind: 'progress'; projectSlug?: string }
   | TeamTab;
 
 /**
@@ -81,6 +83,9 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   }
   if (segments.length === 1 && segments[0] === 'overview') {
     return { kind: 'welcome' };
+  }
+  if (segments[0] === 'progress' && segments.length <= 2) {
+    return segments[1] ? { kind: 'progress', projectSlug: segments[1] } : { kind: 'progress' };
   }
   if (segments.length === 1 && segments[0] === 'epics') {
     return { kind: 'workbenches', projectSlug: null, legacy: true };
@@ -217,6 +222,7 @@ export function studioRouteForTab(
     case 'structure':
       return tab.projectName ? `/projects/${studioProjectSlug(tab.projectName)}/operations/structure` : '/workspace/operations/structure';
     case 'welcome':
+      if (tab.page === 'progress') return tab.projectName ? `/progress/${studioProjectSlug(tab.projectName)}` : '/progress';
       return tab.page ? `/${tab.page}` : '/overview';
     default:
       return null;

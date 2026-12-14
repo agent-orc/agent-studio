@@ -1,0 +1,1086 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Role skills and Design ownership | Dossier</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+  <style>
+    /* Page-specific additions for the role-skills Dossier. */
+    .variant .badge { vertical-align: middle; }
+    figure pre { max-width: 100%; }
+    #slices td:nth-child(2) code { white-space: nowrap; }
+  </style>
+</head>
+<body>
+<header class="doc-band" id="top">
+  <h1>One Developer role can load Angular, .NET and design skills per card, and two team-file rights make the Design team member owner and reviewer of the design rules</h1>
+  <p class="lede">Proposal: the Developer Agent role declares the skills it may load by kind, id and version range. Each card selects from that set by its forecast paths and its mode, and a check of the changed paths at delivery adds any skill the forecast missed. Every delivered skill enters the run's version set with its content digest. The team file gives the Design team member two rights, design.rule.change for docs/quality/design/** and design.review.ui for visual-review concerns on UI cards. A Friday design walk captures the 18 reference views in both themes and turns its findings into card proposals that the Progress view shows.</p>
+  <p class="meta"><span><b>Updated</b> <time datetime="2026-12-14">14 December 2026</time></span><span><b>Sources</b> owner decisions of 13 December 2026 (E7, E8, one Developer role); git history 23 November to 13 December 2026; the Studio design rules v1; the portable skill library concept; team and version contracts</span><span><b>Status</b> decision-pending</span><span><b>Phase</b> decision-ready</span><span><b>Card</b> AGT-5042</span></p>
+  <ul class="figures" aria-label="Key figures">
+    <li class="figure"><b>108 of 172</b><span>integrated cards that changed the frontend also changed .NET files (23 Nov to 13 Dec)</span></li>
+    <li class="figure"><b>126</b><span>UI cards in the same three weeks, about 42 a week, that the Design member's review covers</span></li>
+    <li class="figure"><b>12 + 16</b><span>design rules: 12 hard ones blocked by lint, 16 soft ones checked by visual review</span></li>
+    <li class="figure"><b>2,005</b><span>skill tokens per coding card with selection, against 4,800 when all three skills load</span></li>
+    <li class="figure"><b>0 of 13</b><span>skill library slices built; no skill selection, pin or receipt exists in code</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections">
+    <a href="#context">Context</a>
+    <a href="#declaration">Declaration</a>
+    <a href="#selection">Selection</a>
+    <a href="#versions">Versions</a>
+    <a href="#design-owner">Design ownership</a>
+    <a href="#walk">Design walk</a>
+    <a href="#alternatives">Alternatives</a>
+    <a href="#recommendation">Recommendation</a>
+    <a href="#evidence">Evidence</a>
+    <a href="#open-decisions">Open decisions</a>
+    <a href="#slices">Slices</a>
+    <a href="#implementation">Implementation</a>
+  </nav>
+</header>
+<main>
+  <section id="context">
+    <h2>Context</h2>
+    <p class="section-lede">On 13 December 2026 the owner decided that the design rules belong to the Design team member, that hard rules block through lint and soft rules become review concerns (E7, E8), and that one Developer role loads Angular or .NET skills as the card needs. AGT-5040 and AGT-5041 delivered the rules file and the visual review on 14 December. This Dossier settles the remaining questions.</p>
+    <p>Most cards that touch the frontend also touch .NET code. A team member per technology would split those cards between two members or need a handover inside one card. A single role that loads both skill sets fits the measured mix better.</p>
+    <figure class="chart" data-ref="F1 Integrated cards by technology and week">
+      <ul class="legend" aria-label="Technology classes">
+        <li class="c1">Angular only: changed <code>frontend/</code>, no .NET file</li>
+        <li class="c2">.NET only: changed <code>*.cs</code>, <code>*.csproj</code>, <code>*.sln</code> or <code>*.props</code>, nothing under <code>frontend/</code></li>
+        <li class="c7">Both</li>
+        <li class="c8">Neither: documents, scripts, data</li>
+      </ul>
+      <div class="stack-rows">
+        <div class="stack-row">
+          <span class="stack-label">Week of 23 Nov</span>
+          <div class="stack" role="img" aria-label="Week of 23 November: 31 Angular only, 170 .NET only, 37 both, 28 neither">
+            <span class="seg c1" style="--n:31" title="Angular only: 31">31</span><span class="seg c2" style="--n:170" title=".NET only: 170">170</span><span class="seg c7" style="--n:37" title="Both: 37">37</span><span class="seg c8" style="--n:28" title="Neither: 28">28</span>
+          </div>
+          <span class="stack-total">266</span>
+        </div>
+        <div class="stack-row">
+          <span class="stack-label">Week of 30 Nov</span>
+          <div class="stack" role="img" aria-label="Week of 30 November: 20 Angular only, 98 .NET only, 23 both, 19 neither">
+            <span class="seg c1" style="--n:20" title="Angular only: 20">20</span><span class="seg c2" style="--n:98" title=".NET only: 98">98</span><span class="seg c7" style="--n:23" title="Both: 23">23</span><span class="seg c8" style="--n:19" title="Neither: 19">19</span>
+          </div>
+          <span class="stack-total">160</span>
+        </div>
+        <div class="stack-row">
+          <span class="stack-label">Week of 7 Dec</span>
+          <div class="stack" role="img" aria-label="Week of 7 December: 13 Angular only, 103 .NET only, 48 both, 36 neither">
+            <span class="seg c1" style="--n:13" title="Angular only: 13">13</span><span class="seg c2" style="--n:103" title=".NET only: 103">103</span><span class="seg c7" style="--n:48" title="Both: 48">48</span><span class="seg c8" style="--n:36" title="Neither: 36">36</span>
+          </div>
+          <span class="stack-total">200</span>
+        </div>
+      </div>
+      <figcaption><b>F1 · Integrated cards by technology class and week.</b> One bar per Monday-to-Sunday week, one segment per class of changed files in the card's <code>Integrate AGT-…</code> commit on develop. Across the three weeks: 64 Angular only, 371 .NET only, 108 both and 83 neither, 626 in total. 108 of the 172 cards that changed <code>frontend/</code> (63 %) also changed .NET files.</figcaption>
+    </figure>
+  </section>
+
+  <section id="declaration">
+    <h2>Skill declaration</h2>
+    <p class="section-lede">An Agent role names the skills its runs may load. A skill names the paths and modes that select it. A run gets the skills that are in its role's set and that its card triggers.</p>
+    <p>The skill library concept (AGT-4032, decided 27 November 2026) already defines the skill package: <code>SKILL.md</code>, the Studio sidecar <code>skill.json</code> with kind, qualified id, semantic version, path globs, modes and <code>roles</code>, and a content digest as the pin. It does not say how a role limits the set. This Dossier adds a <code>skills</code> block to the role descriptor.</p>
+    <p>The Developer role is new. It is the Agent role under which coding runs work. Its descriptor sits next to the existing <code>dispatcher.role.v1.json</code>, <code>line-guardian.role.v1.json</code> and <code>steering.role.v1.json</code> in <code>backend/Policies/team-members/</code>. A team-member descriptor such as <code>design-lead.team-member.json</code> gets the same optional block, so the Design member's walk and review sessions load the design skill the same way.</p>
+    <figure data-ref="C1 Developer role descriptor with its skill set">
+<pre><code>// backend/Policies/team-members/developer.role.v1.json (proposed)
+{
+  "schemaVersion": 1,
+  "id": "developer",
+  "revision": "2027.1.1",
+  "kind": "developer",
+  "charter": "Implement one card in its worktree and deliver a verified result.",
+  "skills": [
+    { "kind": "area-best-practice", "id": "studio/angular", "version": "^1.0.0" },
+    { "kind": "area-best-practice", "id": "studio/dotnet",  "version": "^1.0.0" },
+    { "kind": "area-best-practice", "id": "studio/design",  "version": "^1.0.0" }
+  ]
+}
+
+// .agents/skills/studio-design/skill.json (proposed, abridged)
+{
+  "schemaVersion": 1,
+  "id": "studio/design",
+  "version": "1.0.0",
+  "kind": "area-best-practice",
+  "ownerRoleId": "design-lead",
+  "roles": ["developer", "design-lead"],
+  "triggers": {
+    "anyOf": [
+      { "paths": ["frontend/src/**/*.scss", "frontend/src/**/*.html", "frontend/src/**/*.component.ts"] },
+      { "paths": ["docs/quality/design/**"] }
+    ],
+    "modes": ["coding", "concept"]
+  },
+  "generatedFrom": "docs/quality/design/studio-design-rules.md"
+}</code></pre>
+      <figcaption><b>C1 · Role skill set and skill triggers.</b> The role descriptor gives kind, id and a version range; the sidecar gives triggers and modes. <code>ownerRoleId</code> says who maintains the skill, <code>roles</code> says which roles may load it, as in the skill library format. Field names other than <code>skills</code> and <code>generatedFrom</code> come from the skill library sidecar.</figcaption>
+    </figure>
+    <table data-ref="T1 Skills the Developer role declares">
+      <caption>The three skills of the Developer role. Planned sizes come from the skill library slices SL-8, SL-9 and SL-10; none of these packages exists yet.</caption>
+      <thead><tr><th class="id">ID</th><th>Skill</th><th>Kind</th><th>Selected by</th><th>Maintainer (<code>ownerRoleId</code>)</th><th>Source</th><th class="num">Planned tokens</th></tr></thead>
+      <tbody>
+        <tr><td class="id">S1</td><th scope="row"><code>studio/angular</code></th><td>area-best-practice</td><td><code>frontend/**</code></td><td>quality-lead</td><td><code>docs/quality/angular-components.md</code>, <code>frontend/AGENTS.md</code></td><td class="num">1,600</td></tr>
+        <tr><td class="id">S2</td><th scope="row"><code>studio/dotnet</code></th><td>area-best-practice</td><td><code>backend/**</code>, <code>**/*.cs</code>, <code>**/*.csproj</code></td><td>quality-lead</td><td><code>docs/quality/dotnet-backend.md</code></td><td class="num">1,400</td></tr>
+        <tr><td class="id">S3</td><th scope="row"><code>studio/design</code></th><td>area-best-practice</td><td><code>frontend/src/**</code> styles, templates and components; <code>docs/quality/design/**</code></td><td>design-lead</td><td>generated from <code>studio-design-rules.md</code> plus the <code>visual-design</code> procedure</td><td class="num">1,800</td></tr>
+      </tbody>
+    </table>
+    <p>The <code>studio/design</code> skill is generated from the machine-readable <code>design-rules</code> block of the rules file. A check fails when the skill and the block disagree, in the same way <code>frontend/scripts/check-design-rules.test.mjs</code> keeps the block and the entries in step. The rules file stays the one place where the rules live.</p>
+  </section>
+
+  <section id="selection">
+    <h2>Selection by card</h2>
+    <p class="section-lede">The skill library decided on typed triggers, forecast paths and one bounded model call for ambiguous scope (SL-D5). This Dossier applies that decision to the Developer role. A card selects at attempt start from its forecast paths and mode. At delivery its changed paths are compared with the forecast.</p>
+    <figure data-ref="F2 Selection and review flow">
+      <div class="diagram-wrap">
+        <svg class="diagram" viewBox="0 0 1000 400" role="img" aria-labelledby="sel-title sel-desc">
+          <title id="sel-title">Skill selection and design review flow</title>
+          <desc id="sel-desc">A card's mode and forecast paths select skills from the Developer role's set. The coding run receives the bundle and records the versions. At delivery, changed paths are compared with the selection, and a missed skill adds one extension turn. Visual review raises soft-rule concerns, which the Design team member decides.</desc>
+          <defs>
+            <marker id="sel-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrowhead" d="M0,0 L10,5 L0,10 z"/></marker>
+          </defs>
+          <g class="edge" data-edge="card select"><path d="M170,72 L208,72" marker-end="url(#sel-arrow)"/><text x="189" y="62" text-anchor="middle">mode</text></g>
+          <g class="edge" data-edge="forecast select"><path d="M170,192 C190,192 190,100 208,94" marker-end="url(#sel-arrow)"/><text x="186" y="150" text-anchor="end">paths</text></g>
+          <g class="edge" data-edge="role select"><path d="M290,192 L290,106" marker-end="url(#sel-arrow)"/><text x="300" y="150">skill set</text></g>
+          <g class="edge" data-edge="select coding"><path d="M370,72 L418,72" marker-end="url(#sel-arrow)"/><text x="394" y="62" text-anchor="middle">bundle</text></g>
+          <g class="edge" data-edge="coding versions"><path d="M500,104 L500,178" marker-end="url(#sel-arrow)"/><text x="510" y="146">pins</text></g>
+          <g class="edge" data-edge="coding delivery"><path d="M580,72 L628,72" marker-end="url(#sel-arrow)"/></g>
+          <g class="edge" data-edge="delivery coding"><path d="M680,104 C680,150 560,150 560,106" marker-end="url(#sel-arrow)"/><text x="620" y="164" text-anchor="middle">missed skill: 1 turn</text></g>
+          <g class="edge" data-edge="delivery review"><path d="M760,72 L808,72" marker-end="url(#sel-arrow)"/></g>
+          <g class="edge" data-edge="review design"><path d="M890,104 L890,288" marker-end="url(#sel-arrow)"/><text x="900" y="200">concerns</text><text x="900" y="216">cite DR ids</text></g>
+          <g class="node" data-node="card" tabindex="0"><rect x="10" y="40" width="160" height="64" rx="10"/><text x="24" y="68">Card</text><text class="sub" x="24" y="88">mode, brief paths</text></g>
+          <g class="node" data-node="forecast" tabindex="0"><rect x="10" y="160" width="160" height="64" rx="10"/><text x="24" y="188">Path forecast</text><text class="sub" x="24" y="208">dispatcher, confidence</text></g>
+          <g class="node c3" data-node="role" tabindex="0"><rect x="210" y="194" width="160" height="64" rx="10"/><text x="224" y="222">Developer role</text><text class="sub" x="224" y="242">skills: S1, S2, S3</text></g>
+          <g class="node c3" data-node="select" tabindex="0"><rect x="210" y="40" width="160" height="64" rx="10"/><text x="224" y="68">Selection</text><text class="sub" x="224" y="88">receipt per attempt</text></g>
+          <g class="node" data-node="coding" tabindex="0"><rect x="420" y="40" width="160" height="64" rx="10"/><text x="434" y="68">Coding run</text><text class="sub" x="434" y="88">skill text in prompt</text></g>
+          <g class="node" data-node="versions" tabindex="0"><rect x="420" y="180" width="160" height="64" rx="10"/><text x="434" y="208">Version set</text><text class="sub" x="434" y="228">skill, agent-role, rule</text></g>
+          <g class="node c3" data-node="delivery" tabindex="0"><rect x="630" y="40" width="130" height="64" rx="10"/><text x="644" y="68">Delivery</text><text class="sub" x="644" y="88">path check</text></g>
+          <g class="node" data-node="review" tabindex="0"><rect x="810" y="40" width="180" height="64" rx="10"/><text x="824" y="68">Visual review</text><text class="sub" x="824" y="88">16 soft rules, AGT-5041</text></g>
+          <g class="node c3" data-node="design" tabindex="0"><rect x="810" y="290" width="180" height="64" rx="10"/><text x="824" y="318">Design member</text><text class="sub" x="824" y="338">design.review.ui</text></g>
+        </svg>
+      </div>
+      <figcaption><b>F2 · Selection and design review.</b> Green boxes are proposed; grey boxes exist today. The visual review exists since AGT-5041. The version set exists since AGT-4975; the skill entries in it are proposed. Hover or focus a box to highlight its connections.</figcaption>
+    </figure>
+    <h3>Rules by path and mode</h3>
+    <p>Paths are matched as validated globs against repository-relative paths, never as prose substrings (SL-D5). The brief's named paths count as forecast paths with full confidence. Concept, planning and research runs change no product code, so implementation skills stay out; a concept whose forecast touches <code>frontend/**</code> still loads the design skill, because its mockups must follow the rules.</p>
+    <figure data-ref="F3 Skills and planned tokens by path class and mode">
+      <table class="matrix" style="--matrix-hue: var(--cat-4)">
+        <caption>Skills selected per path class (rows) and mode (columns), with planned skill tokens. Cell colour grows with the tokens. The last column is the measured number of integrated cards per class from F1.</caption>
+        <thead><tr><th class="id">ID</th><th>Path class</th><th class="num">Coding</th><th class="num">Concept</th><th class="num">Planning, research</th><th class="num">Cards, 3 weeks</th></tr></thead>
+        <tbody>
+          <tr><td class="id">P1</td><th scope="row">Angular only</th><td class="num heat" style="--v:71%">S1 + S3 · 3,400</td><td class="num heat" style="--v:38%">S3 · 1,800</td><td class="num heat" style="--v:0%">none · 0</td><td class="num">64</td></tr>
+          <tr><td class="id">P2</td><th scope="row">.NET only</th><td class="num heat" style="--v:29%">S2 · 1,400</td><td class="num heat" style="--v:0%">none · 0</td><td class="num heat" style="--v:0%">none · 0</td><td class="num">371</td></tr>
+          <tr><td class="id">P3</td><th scope="row">Both</th><td class="num heat" style="--v:100%">S1 + S2 + S3 · 4,800</td><td class="num heat" style="--v:38%">S3 · 1,800</td><td class="num heat" style="--v:0%">none · 0</td><td class="num">108</td></tr>
+          <tr><td class="id">P4</td><th scope="row"><code>docs/quality/design/**</code></th><td class="num heat" style="--v:38%">S3 · 1,800</td><td class="num heat" style="--v:38%">S3 · 1,800</td><td class="num heat" style="--v:0%">none · 0</td><td class="num">5</td></tr>
+          <tr><td class="id">P5</td><th scope="row">Neither</th><td class="num heat" style="--v:0%">none · 0</td><td class="num heat" style="--v:0%">none · 0</td><td class="num heat" style="--v:0%">none · 0</td><td class="num">83</td></tr>
+        </tbody>
+      </table>
+      <figcaption><span class="ramp" style="--matrix-hue: var(--cat-4)"><span>0</span><i></i><span>4,800 tokens</span></span><b>F3 · Skills by path class and mode.</b> Amber intensity encodes planned skill tokens. Weighted by the measured class mix (P1 to P3 and P5, 626 cards), a coding card carries 2,005 skill tokens on average, against 4,800 if every card loaded all three skills. P4 counts cards that changed <code>docs/quality/design/</code> in the four weeks from 16 November; they overlap P1 to P5. The default run budget of the skill library is 6,000 tokens (SL-D6), so P3 fits.</figcaption>
+    </figure>
+    <h3>Delivery check</h3>
+    <p>The forecast can miss. At delivery the platform classifies the changed paths with the same triggers. If a skill in the role's set is triggered but was not delivered, the run gets one extension turn in the same session. The turn carries the missing skill text and asks the agent to check its diff against it. This is the "same-run bundle extension" of the skill library, and it writes a second receipt revision with reason <code>extension</code>. A run whose forecast was right pays nothing. How often the forecast misses is not measured yet; the receipt records every miss, so the first two weeks give the rate.</p>
+    <p>Retries and fix rounds keep the pins of the first attempt, as the skill library decided. A skill version published during a run does not enter it.</p>
+  </section>
+
+  <section id="versions">
+    <h2>Versions</h2>
+    <p class="section-lede">The run's version set (E53, AGT-4975) already has a <code>skill</code> kind. Today it holds the commit of each watched <code>SKILL.md</code> file, captured by <code>StudioVersionCapture.KeepWatched</code>; it says nothing about which skills a run received. The proposal records what was delivered.</p>
+    <table data-ref="T2 Version set entries of a UI coding run">
+      <caption>Version set entries a coding run on a card with paths in class P3 stores when the attempt starts. Kinds and their meaning come from <code>docs/system/contracts/decision-record-versions.md</code>; rows S1 to S3 and the <code>rule</code> row are new uses of existing kinds.</caption>
+      <thead><tr><th class="id">ID</th><th><code>kind</code></th><th><code>id</code></th><th><code>version</code></th><th>Kept content</th></tr></thead>
+      <tbody>
+        <tr><td class="id">V1</td><td><code>agent-role</code></td><td><code>developer</code></td><td>descriptor revision, for example <code>2027.1.1</code></td><td>descriptor with its <code>skills</code> block</td></tr>
+        <tr><td class="id">V2</td><td><code>skill</code></td><td><code>studio/angular</code></td><td><code>sha256:…</code> content digest; number from the semantic version</td><td>the exact delivered text and declared references</td></tr>
+        <tr><td class="id">V3</td><td><code>skill</code></td><td><code>studio/dotnet</code></td><td><code>sha256:…</code></td><td>same</td></tr>
+        <tr><td class="id">V4</td><td><code>skill</code></td><td><code>studio/design</code></td><td><code>sha256:…</code></td><td>same</td></tr>
+        <tr><td class="id">V5</td><td><code>rule</code></td><td><code>docs/quality/design/studio-design-rules.md</code></td><td>commit the design skill was generated from</td><td>the rules file at that commit</td></tr>
+        <tr><td class="id">V6</td><td><code>team</code>, <code>team-member</code>, <code>model</code>, <code>platform</code></td><td>as today</td><td>as today</td><td>as today</td></tr>
+      </tbody>
+    </table>
+    <p>A review decision with the run's <code>runId</code> inherits these entries, so a decision record shows which skill and rule versions the delivery was written against. <code>GET /api/versions/skill/studio/design/sha256:…</code> returns the kept text. A new skill digest writes a change record (AGT-4976), so the change view shows which runs used the old and the new version. The visual-review run captures V5 too, because it reads the soft rules from the same file.</p>
+  </section>
+
+  <section id="design-owner">
+    <h2>Design ownership and review</h2>
+    <p class="section-lede">The team file has rights per decision kind, but no path ownership and no design decision kind. Two new decision kinds carry the owner's decision without a new field in the file.</p>
+    <table data-ref="T3 Design decision kinds">
+      <caption>Proposed decision kinds. A kind is valid in a team file only after it is an operation of the holder's Agent role at its autonomy; the team-definition contract requires <code>owner-only</code> for any other kind.</caption>
+      <thead><tr><th class="id">ID</th><th>Decision kind</th><th>Decides</th><th>Paths or trigger</th><th>Outcomes</th><th>Right</th></tr></thead>
+      <tbody>
+        <tr><td class="id">K1</td><td><code>design.rule.change</code></td><td>A card's change to the design rules or their references</td><td><code>docs/quality/design/**</code></td><td><code>accept</code>, <code>changes-required</code></td><td><code>alone</code></td></tr>
+        <tr><td class="id">K2</td><td><code>design.review.ui</code></td><td>The outcome of soft-rule concerns on a UI card</td><td>visual-review verdict <code>concerns</code> that cites a DR id</td><td><code>accept</code>, <code>changes-required</code>, <code>waive</code> with rule id and reason</td><td><code>alone</code></td></tr>
+      </tbody>
+    </table>
+    <figure data-ref="C2 Team file entries for the Design member">
+<pre><code>// workspaces/ws-default/projects/AGT/team.json (excerpt, handles and IDs are examples)
+"relations": [
+  { "kind": "second-opinion-for", "from": "prs_quality…", "to": "prs_design…" },
+  { "kind": "informs", "from": "prs_design…", "to": "prs_lead…",
+    "what": "report", "when": "After the Friday design walk" }
+],
+"rights": [
+  { "decisionKind": "design.rule.change", "right": "alone", "holder": "@design-agt",
+    "team": { "workspaceId": "ws-default", "projectId": "AGT" } },
+  { "decisionKind": "design.review.ui", "right": "alone", "holder": "@design-agt",
+    "team": { "workspaceId": "ws-default", "projectId": "AGT" } }
+]</code></pre>
+      <figcaption><b>C2 · Design ownership in the team file.</b> Only existing fields. The owner of <code>docs/quality/design</code> is the holder of <code>design.rule.change</code>, because the operation catalogue entry of that kind names the path. The "Owner: Design team member" line of the rules file resolves to that holder. With <code>alone</code>, a second opinion from the Quality lead runs when the Design member rates a decision sensitive, for example a new hard rule.</figcaption>
+    </figure>
+    <p>Hard rules need no decision: the lint blocks the delivery. A soft-rule concern from the visual review becomes a <code>design.review.ui</code> team decision through the team decision coordinator (AGT-4982). Its grounds are the screenshots, the matching reference images, the cited rule ids and the verdict text. A visual review that passes needs no Design call. The Design member is A1 today; for these two kinds the role descriptor gets the operations at A1, which the contract allows for <code>alone</code> rights. The owner still sees every decision and can override it.</p>
+    <p>The decision starts in Shadow mode for two weeks. Shadow steps record the verdict without effect, which gives the concern rate and the cost before the decision gates acceptance. The visual review only went live on 14 December, so no concern rate exists yet.</p>
+  </section>
+
+  <section id="walk">
+    <h2>Weekly design walk</h2>
+    <p class="section-lede">The Design lead role already has a weekly Friday cadence at 07:00 and a budget of 3 sessions, 3 proposals and 2 draft cards a week. The walk uses that cadence. It looks at the product as a whole, where the per-card review only sees one delivery.</p>
+    <table data-ref="T4 Walk steps">
+      <caption>Steps of one walk. The capture runs without a model; the Design session is one of the role's three weekly sessions.</caption>
+      <thead><tr><th class="id">ID</th><th>Step</th><th>Who</th><th>Input</th><th>Output</th></tr></thead>
+      <tbody>
+        <tr><td class="id">W1</td><td>Capture</td><td>Playwright spec, Friday 06:30</td><td>current develop build on the pinned demo workspace; the 18 views of <code>docs/design/reference/routes.json</code></td><td>36 captures at 1440 × 900, light and dark</td></tr>
+        <tr><td class="id">W2</td><td>Compare</td><td>Design member session, 07:00</td><td>captures, the 36 reference images, the 16 soft rules, last week's findings</td><td>findings with view, theme, rule id and screenshot region</td></tr>
+        <tr><td class="id">W3</td><td>Propose</td><td>Design member, <code>team-member.proposal.draft</code></td><td>findings grouped by view</td><td>at most 2 card proposals; the rest stays in the report and is carried forward</td></tr>
+        <tr><td class="id">W4</td><td>Confirm</td><td>team lead, as for other proposals</td><td>proposal with screenshots</td><td>cards in Preparation with <code>triggeredBy</code> the walk</td></tr>
+        <tr><td class="id">W5</td><td>Report</td><td>Design member, <code>team-member.report.publish</code></td><td>findings, cards, trend</td><td>department report; one entry in the Progress view</td></tr>
+      </tbody>
+    </table>
+    <figure class="evidence-figure media-breakout" data-ref="F4 Reference pair the walk compares against">
+      <div class="evidence-captures">
+        <div class="evidence-capture">
+          <span class="capture-theme">Light</span>
+          <img src="assets/design-walk-reference-taskboard-light.png" alt="Increment 3 prototype Taskboard in the light theme: sidebar on the left, three columns Plan, Run and Decide with group sums such as 51 + 4 + 17 = 72 above the card lists.">
+          <span class="figure-annotation">Group sums per column</span>
+        </div>
+        <div class="evidence-capture">
+          <span class="capture-theme">Dark</span>
+          <img src="assets/design-walk-reference-taskboard-dark.png" alt="The same Increment 3 prototype Taskboard in the dark theme with the same columns and sums.">
+        </div>
+      </div>
+      <figcaption>
+        <span class="figure-claim"><b>Evidence.</b> The reference set holds one light and one dark 1440 × 900 image per view; this is the Taskboard pair, whose column headers show group sums that DR-14 requires to equal the visible children. The walk compares its Friday captures with these images. They are prototype renderings, not the product.</span>
+        <span class="figure-as-of">
+          <span><b>Light:</b> rendered <time datetime="2026-12-13">13 December 2026</time> from <code>docs/design/prototype-inc3</code>, committed by AGT-5041 on 14 December 2026 as <code>docs/design/reference/taskboard-light.png</code>.</span>
+          <span><b>Dark:</b> rendered <time datetime="2026-12-13">13 December 2026</time> from the same prototype, committed by AGT-5041 as <code>docs/design/reference/taskboard-dark.png</code>.</span>
+        </span>
+      </figcaption>
+    </figure>
+    <p>The Progress &amp; Story view exists only in the Increment 2 prototype (<code>docs/design/prototype-inc2/evolution-story.js</code>, route <code>#progress</code>). The owner decided on 13 December that it becomes the menu item "Progress" in the Work group, told by the Chronicler, who proposes milestones that the team lead confirms (design decisions E7 to E9). A walk entry in that view shows the week, the finding count by rule kind, one before-and-after pair per finding and the state of the cards it created. Until the view is built, the department report in the Departments view carries the same content.</p>
+  </section>
+
+  <section id="alternatives" data-document-section="alternatives" data-concept-section="alternatives">
+    <h2>Alternatives</h2>
+    <p>Seven questions are open. The table compares the credible options of each; the recommended option is first. One technology per team member is not listed as an option, because the owner excluded it on 13 December.</p>
+    <div class="variant-grid">
+      <article class="variant"><h3>Skill sets on the role <span class="badge accent">Recommended</span></h3><p>The role descriptor limits the skills by kind, id and version range. Skill sidecars carry the triggers. The two sides together decide what a run loads.</p></article>
+      <article class="variant"><h3>Skills name their roles only</h3><p>Only the sidecar's <code>roles</code> list decides. The role descriptor stays unchanged, but nothing in a role's revision shows what its runs may load.</p></article>
+      <article class="variant"><h3>Everything on every card</h3><p>Every coding card loads all three skills. It is simple and it never misses a skill, but it costs 4,800 tokens per card instead of 2,005.</p></article>
+    </div>
+    <figure data-ref="T5 Alternatives compared">
+      <table>
+        <caption>Options per decision. Figures are measured where a source is named, otherwise planned.</caption>
+        <thead><tr><th class="id">ID</th><th>Decision</th><th>Option</th><th>Effect</th><th>Cost or risk</th></tr></thead>
+        <tbody>
+          <tr><td class="id">D1-A</td><td rowspan="3">Declaration</td><td>Role <code>skills</code> block plus sidecar triggers</td><td>A role revision shows the skill set; one place limits versions</td><td>one new optional field in two descriptor shapes</td></tr>
+          <tr><td class="id">D1-B</td><td>Sidecar <code>roles</code> only</td><td>no descriptor change</td><td>role history does not show skill changes</td></tr>
+          <tr><td class="id">D1-C</td><td>Project policy maps roles to skills</td><td>per-project control</td><td>a third configuration place; same role behaves differently per project</td></tr>
+          <tr><td class="id">D2-A</td><td rowspan="4">Selection</td><td>Forecast at start, path check at delivery</td><td>2,005 tokens per coding card on the F1 mix</td><td>one extension turn per forecast miss</td></tr>
+          <tr><td class="id">D2-B</td><td>Load all role skills</td><td>never misses</td><td>4,800 tokens per coding card</td></tr>
+          <tr><td class="id">D2-C</td><td>Agent discovers skills itself</td><td>no platform work</td><td>Claude Code 2.1.305 listed no <code>.agents/skills</code> skill; 19 of 45 frontend cards opened no style source (AGT-3465)</td></tr>
+          <tr><td class="id">D2-D</td><td>Select after delivery only</td><td>exact paths</td><td>the first round never sees the skill</td></tr>
+          <tr><td class="id">D3-A</td><td rowspan="3">Versions</td><td>Per selected skill: digest as <code>version</code></td><td>record shows exactly what the run got; change records per skill</td><td>content kept per digest</td></tr>
+          <tr><td class="id">D3-B</td><td>Keep commit per <code>SKILL.md</code> file</td><td>exists today</td><td>misses references and does not say what was selected</td></tr>
+          <tr><td class="id">D3-C</td><td>One bundle digest per run</td><td>one entry</td><td>a new kind; no change history per skill</td></tr>
+          <tr><td class="id">D4-A</td><td rowspan="3">Design ownership</td><td>Two decision kinds as rights</td><td>uses the coordinator, records and team figures</td><td>operation catalogue and role revision first</td></tr>
+          <tr><td class="id">D4-B</td><td>New <code>ownership</code> array in <code>team.json</code></td><td>path ownership is explicit</td><td>new schema field; no decision flow attached</td></tr>
+          <tr><td class="id">D4-C</td><td>Owners file in <code>docs/quality/design/</code></td><td>visible in the product repository</td><td>outside team versions; duplicates the owner line</td></tr>
+          <tr><td class="id">D5-A</td><td rowspan="3">UI card review</td><td>Design decides cards with soft-rule concerns</td><td>calls only where the review found something</td><td>concern rate unknown until Shadow weeks</td></tr>
+          <tr><td class="id">D5-B</td><td>Design decides every UI card</td><td>every UI card has a Design verdict</td><td>about 42 decisions a week against a role budget of 120,000 tokens a week</td></tr>
+          <tr><td class="id">D5-C</td><td>Walk only, no per-card role</td><td>no new decision kind for cards</td><td>soft-rule concerns stay advisory</td></tr>
+          <tr><td class="id">D6-A</td><td rowspan="3">Walk method</td><td>Pinned capture plus one Design session</td><td>36 comparable captures each week</td><td>one session of three</td></tr>
+          <tr><td class="id">D6-B</td><td>Design member browses the live installation</td><td>sees real data</td><td>not repeatable; production data in screenshots</td></tr>
+          <tr><td class="id">D6-C</td><td>Visual review per view, no Design session</td><td>no model session for the member</td><td>no cross-view judgement; concerns without an owner</td></tr>
+          <tr><td class="id">D7-A</td><td rowspan="3">Walk results</td><td>Proposals confirmed by the team lead; Progress entry</td><td>same path as other member proposals</td><td>depends on the Progress view card</td></tr>
+          <tr><td class="id">D7-B</td><td>Cards created directly in Backlog</td><td>faster</td><td>bypasses the proposal budget and confirmation</td></tr>
+          <tr><td class="id">D7-C</td><td>Department report only</td><td>no new view work</td><td>findings do not reach the board</td></tr>
+        </tbody>
+      </table>
+    </figure>
+  </section>
+
+  <section id="recommendation" data-document-section="recommendation" data-concept-section="recommendation">
+    <h2>Recommendation</h2>
+    <div class="callout" data-tone="accent" data-ref="R1 Recommendation">
+      <h3>Adopt option A for all seven decisions</h3>
+      <p>Give the Developer role a <code>skills</code> block and select from it by forecast paths and mode, with a path check at delivery. Record each delivered skill in the run's version set by its digest. Make the Design team member owner and reviewer through the rights <code>design.rule.change</code> and <code>design.review.ui</code>. Run the walk every Friday on pinned captures and send its findings through confirmed proposals into the Progress view.</p>
+      <p>The main reason: every part uses a mechanism that already exists. These are the skill library's selection, the E53 version set, the team rights, the coordinator, the visual review and the role cadence. The only new fields are one optional descriptor field and two decision kinds.</p>
+    </div>
+    <ol>
+      <li><b>Declaration (D1-A).</b> The role limits, the skill triggers. One Developer role holds <code>studio/angular</code>, <code>studio/dotnet</code> and <code>studio/design</code>.</li>
+      <li><b>Selection (D2-A).</b> Validated path globs and the mode gate of F3; one extension turn per miss; fix rounds keep the first pins.</li>
+      <li><b>Versions (D3-A).</b> <code>skill</code> entries with the content digest, plus the <code>agent-role</code> revision and the <code>rule</code> commit of the design rules.</li>
+      <li><b>Ownership (D4-A).</b> The holder of <code>design.rule.change</code> owns <code>docs/quality/design/**</code>; the operation catalogue names the path.</li>
+      <li><b>Review (D5-A).</b> <code>design.review.ui</code> decides soft-rule concerns, two Shadow weeks first.</li>
+      <li><b>Walk (D6-A).</b> 36 pinned captures each Friday at 06:30, one Design session at 07:00.</li>
+      <li><b>Results (D7-A).</b> At most two proposals a week within the current budget, confirmed by the team lead; one Progress entry per walk once the view exists.</li>
+    </ol>
+  </section>
+
+  <section id="evidence" data-document-section="evidence" data-concept-section="evidence">
+    <h2>Evidence</h2>
+    <p>Observations come from develop at commit <code>3313dd247a</code> (14 December 2026) and the documents it contains. Token figures are inferred from planned skill sizes, because no skill package exists yet.</p>
+    <div class="evidence-list">
+      <a class="evidence" href="#e1"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e1">E1 · Integrated cards, 23 November to 13 December 2026</b><small>626 first-parent <code>Integrate AGT-…</code> commits on develop, classified by changed files: 64 Angular only, 371 .NET only, 108 both, 83 neither. 126 changed <code>.scss</code>, <code>.html</code> or <code>.component.ts</code> files under <code>frontend/src/</code>.</small></span></a>
+      <a class="evidence" href="#e2"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e2">E2 · Studio design rules, version 1 (AGT-5040)</b><small><code>docs/quality/design/studio-design-rules.md</code>: DR-1 to DR-12 hard with lint scripts, DR-13 to DR-28 soft with check <code>visual-review</code>; owner line "Design team member".</small></span></a>
+      <a class="evidence" href="#e3"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e3">E3 · Visual review against the rules (AGT-5041)</b><small><code>DesignReviewReferences</code> reads the soft rules from the rules file; <code>docs/design/reference/routes.json</code> maps 18 views, each with a light and a dark 1440 × 900 reference.</small></span></a>
+      <a class="evidence" href="#e4"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e4">E4 · Design lead role, revision 2026.12.5</b><small><code>design-lead.team-member.json</code>: A1, weekly report Friday 07:00, 120,000 tokens, 3 sessions, 3 proposals and 2 draft cards a week; operations without a design decision kind. No Developer role descriptor exists.</small></span></a>
+      <a class="evidence" href="#e5"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e5">E5 · Team definition contract</b><small>Rights have <code>decisionKind</code>, <code>right</code>, <code>holder</code>, <code>team</code>; an <code>alone</code> right must name an operation of the holder's role at its autonomy; no path ownership field.</small></span></a>
+      <a class="evidence" href="#e6"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e6">E6 · Version sets (E53, AGT-4975)</b><small>Kinds <code>skill</code>, <code>agent-role</code> and <code>rule</code> exist; <code>StudioVersionCapture.KeepWatched</code> records commits of <code>.agents/skills/*/SKILL.md</code> files, not the skills a run received.</small></span></a>
+      <a class="evidence" href="#e7"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e7">E7 · Skill library (AGT-4032)</b><small>SL-D1 to SL-D10 decided 27 November 2026 with option B; 13 slices SL-1 to SL-13, none built; no selection, pin or receipt class in <code>backend/</code>; enrichment still uses <code>AreaNeedles</code> substring matching in <code>IntakeRunner</code>.</small></span></a>
+      <a class="evidence" href="#e8"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e8">E8 · Style rule delivery (AGT-3465, archived)</b><small>21 October to 3 November 2026, 178 cards: <code>angular-components</code> reached 39 of 120 cards that touched frontend files; 19 of 45 frontend cards opened none of four style sources; Claude Code 2.1.305 never listed a skill from <code>.agents/skills</code>.</small></span></a>
+      <a class="evidence" href="#e9"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b id="e9">E9 · Progress &amp; Story view</b><small>Only in <code>docs/design/prototype-inc2/evolution-story.js</code>; no route in <code>frontend/src</code>. Design decisions E7 to E9 of 13 December 2026 name the menu item and the Chronicler.</small></span></a>
+      <a class="evidence" href="#e10"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b id="e10">E10 · Skill tokens per coding card</b><small>(64 × 3,400 + 371 × 1,400 + 108 × 4,800 + 83 × 0) / 626 = 2,005 tokens, from the planned sizes 1,600, 1,400 and 1,800 of SL-8 to SL-10 and the E1 mix; assumes the forecast matches the changed paths.</small></span></a>
+      <a class="evidence" href="#e11"><span class="evidence-class" data-evidence-class="proposed">Proposed</span><span><b id="e11">E11 · Decision kinds and walk</b><small><code>design.rule.change</code>, <code>design.review.ui</code>, the role <code>skills</code> block and the Friday walk are proposals of this Dossier.</small></span></a>
+    </div>
+    <table data-ref="T6 Sources behind the key figures">
+      <caption>Sources behind the key figures.</caption>
+      <thead><tr><th class="id">ID</th><th>Figure</th><th>Source</th><th class="num">Value</th></tr></thead>
+      <tbody>
+        <tr><td class="id">E1</td><td>Frontend cards that also changed .NET files</td><td>git history, 3 weeks</td><td class="num">108 of 172</td></tr>
+        <tr><td class="id">E1</td><td>UI cards</td><td>git history, 3 weeks</td><td class="num">126</td></tr>
+        <tr><td class="id">E2</td><td>Hard and soft rules</td><td>rules file v1</td><td class="num">12 + 16</td></tr>
+        <tr><td class="id">E10</td><td>Skill tokens per coding card</td><td>planned sizes × E1 mix</td><td class="num">2,005</td></tr>
+        <tr><td class="id">E7</td><td>Skill library slices built</td><td>workbench and code search</td><td class="num">0 of 13</td></tr>
+      </tbody>
+    </table>
+    <p class="dim">The classification script counted a card as Angular when any changed path started with <code>frontend/</code>, and as .NET when any changed path ended in <code>.cs</code>, <code>.csproj</code>, <code>.sln</code> or <code>.props</code>. Weeks run Monday to Sunday. The incomplete weeks of 16 November (10 cards) and 14 December (12 cards) are left out of F1.</p>
+  </section>
+
+  <section id="open-decisions" data-document-section="open-decisions" data-concept-section="open-decisions">
+    <h2>Open decisions</h2>
+    <p>Each decision has a recommended option. It is the working decision until the operator selects another.</p>
+    <div class="decision" data-decision-id="skill-declaration" data-decision-kind="single" data-decision-label="How a role declares skills">
+      <h3>D1 &middot; How does a role declare its skills?</h3>
+      <label data-option-id="role-skills-block" data-option-label="A &middot; Role skills block plus sidecar triggers (recommendation)"><input type="radio" name="skill-declaration" value="role-skills-block" checked><span><b>A &middot; Role <code>skills</code> block plus sidecar triggers</b> <span class="badge accent">Recommended</span><span class="d">The role lists kind, id and version range; the skill's sidecar holds paths and modes. A role revision shows every change of its skill set.</span></span></label>
+      <label data-option-id="sidecar-roles" data-option-label="B &middot; Sidecar roles list only"><input type="radio" name="skill-declaration" value="sidecar-roles"><span><b>B &middot; Sidecar <code>roles</code> list only</b><span class="d">No descriptor change; the role's history does not show what its runs may load.</span></span></label>
+      <label data-option-id="project-policy" data-option-label="C &middot; Project policy maps roles to skills"><input type="radio" name="skill-declaration" value="project-policy"><span><b>C &middot; Project policy</b><span class="d">Per-project control in a third configuration place.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="skill-selection" data-decision-kind="single" data-decision-label="How a card selects skills">
+      <h3>D2 &middot; When and from what does a card select skills?</h3>
+      <label data-option-id="forecast-and-check" data-option-label="A &middot; Forecast paths and mode at start, path check at delivery (recommendation)"><input type="radio" name="skill-selection" value="forecast-and-check" checked><span><b>A &middot; Forecast and mode at start, path check at delivery</b> <span class="badge accent">Recommended</span><span class="d">About 2,005 skill tokens per coding card; one extension turn per forecast miss.</span></span></label>
+      <label data-option-id="load-all" data-option-label="B &middot; Load all role skills on every coding card"><input type="radio" name="skill-selection" value="load-all"><span><b>B &middot; Load all role skills</b><span class="d">4,800 tokens per coding card; never misses.</span></span></label>
+      <label data-option-id="agent-discovers" data-option-label="C &middot; Agent discovers skills itself"><input type="radio" name="skill-selection" value="agent-discovers"><span><b>C &middot; Agent discovers skills</b><span class="d">No platform work; AGT-3465 measured that agents often do not open the sources.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="skill-versions" data-decision-kind="single" data-decision-label="How skill versions enter the version set">
+      <h3>D3 &middot; How do skill versions enter the run's version set?</h3>
+      <label data-option-id="digest-per-skill" data-option-label="A &middot; One skill entry per delivered skill with its content digest (recommendation)"><input type="radio" name="skill-versions" value="digest-per-skill" checked><span><b>A &middot; One <code>skill</code> entry per delivered skill, digest as version</b> <span class="badge accent">Recommended</span><span class="d">Plus the <code>agent-role</code> revision and the <code>rule</code> commit of the design rules; kept content is the delivered text.</span></span></label>
+      <label data-option-id="commit-per-file" data-option-label="B &middot; Keep the commit per SKILL.md file"><input type="radio" name="skill-versions" value="commit-per-file"><span><b>B &middot; Commit per <code>SKILL.md</code> file</b><span class="d">Exists today; does not record what the run received or its references.</span></span></label>
+      <label data-option-id="bundle-digest" data-option-label="C &middot; One bundle digest per run"><input type="radio" name="skill-versions" value="bundle-digest"><span><b>C &middot; One bundle digest</b><span class="d">A new kind; no change history per skill.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="design-ownership" data-decision-kind="single" data-decision-label="How the team file records Design ownership">
+      <h3>D4 &middot; How does the team file record the Design member as owner of <code>docs/quality/design</code>?</h3>
+      <label data-option-id="decision-kinds" data-option-label="A &middot; Rights for design.rule.change and design.review.ui (recommendation)"><input type="radio" name="design-ownership" value="decision-kinds" checked><span><b>A &middot; Rights for <code>design.rule.change</code> and <code>design.review.ui</code></b> <span class="badge accent">Recommended</span><span class="d">Existing fields; the operation catalogue names the path; decisions run through the coordinator.</span></span></label>
+      <label data-option-id="ownership-array" data-option-label="B &middot; New ownership array in team.json"><input type="radio" name="design-ownership" value="ownership-array"><span><b>B &middot; New <code>ownership</code> array</b><span class="d">Explicit path owners; a new schema field with no decision flow.</span></span></label>
+      <label data-option-id="owners-file" data-option-label="C &middot; Owners file in the product repository"><input type="radio" name="design-ownership" value="owners-file"><span><b>C &middot; Owners file</b><span class="d">Outside team versions and decision records.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="design-review" data-decision-kind="single" data-decision-label="Which UI cards the Design member decides">
+      <h3>D5 &middot; Which UI cards does the Design member decide?</h3>
+      <label data-option-id="concerns-only" data-option-label="A &middot; Cards whose visual review raised soft-rule concerns, after two Shadow weeks (recommendation)"><input type="radio" name="design-review" value="concerns-only" checked><span><b>A &middot; Cards with soft-rule concerns</b> <span class="badge accent">Recommended</span><span class="d">A passing review needs no call; two Shadow weeks measure the concern rate first.</span></span></label>
+      <label data-option-id="every-ui-card" data-option-label="B &middot; Every UI card"><input type="radio" name="design-review" value="every-ui-card"><span><b>B &middot; Every UI card</b><span class="d">About 42 decisions a week against the role's budget of 3 sessions and 120,000 tokens a week.</span></span></label>
+      <label data-option-id="walk-only" data-option-label="C &middot; No per-card decision, walk only"><input type="radio" name="design-review" value="walk-only"><span><b>C &middot; Walk only</b><span class="d">Soft-rule concerns stay advisory.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="walk-method" data-decision-kind="single" data-decision-label="How the weekly design walk captures views">
+      <h3>D6 &middot; How does the weekly design walk see the product?</h3>
+      <label data-option-id="pinned-capture" data-option-label="A &middot; Pinned capture of 18 views in both themes plus one Design session (recommendation)"><input type="radio" name="walk-method" value="pinned-capture" checked><span><b>A &middot; Pinned capture plus one Design session</b> <span class="badge accent">Recommended</span><span class="d">36 captures from the develop build on the pinned demo workspace, compared with the 36 references.</span></span></label>
+      <label data-option-id="live-browse" data-option-label="B &middot; Design member browses the live installation"><input type="radio" name="walk-method" value="live-browse"><span><b>B &middot; Live browsing</b><span class="d">Real data, not repeatable, production data in screenshots.</span></span></label>
+      <label data-option-id="review-per-view" data-option-label="C &middot; Visual review per view without a Design session"><input type="radio" name="walk-method" value="review-per-view"><span><b>C &middot; Visual review per view</b><span class="d">No cross-view judgement and no owner for the concerns.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+    <div class="decision" data-decision-id="walk-results" data-decision-kind="single" data-decision-label="How walk findings become cards and where they appear">
+      <h3>D7 &middot; How do walk findings become cards, and where do they appear?</h3>
+      <label data-option-id="confirmed-proposals" data-option-label="A &middot; Proposals confirmed by the team lead, one Progress entry per walk (recommendation)"><input type="radio" name="walk-results" value="confirmed-proposals" checked><span><b>A &middot; Confirmed proposals and a Progress entry</b> <span class="badge accent">Recommended</span><span class="d">At most two proposals a week within the current budget; the department report carries the walk until the Progress view exists.</span></span></label>
+      <label data-option-id="direct-cards" data-option-label="B &middot; Cards created directly in Backlog"><input type="radio" name="walk-results" value="direct-cards"><span><b>B &middot; Direct cards</b><span class="d">Faster; bypasses proposal budget and confirmation.</span></span></label>
+      <label data-option-id="report-only" data-option-label="C &middot; Department report only"><input type="radio" name="walk-results" value="report-only"><span><b>C &middot; Report only</b><span class="d">Findings do not reach the board.</span></span></label>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
+    </div>
+  </section>
+
+  <section id="slices">
+    <h2>Implementation slices</h2>
+    <p class="section-lede">Nine slices in delivery order. Slices 1 to 4 carry the parts of the skill library slices SL-1, SL-3 and SL-8 to SL-10 that the Developer role needs, so they do not wait for the whole library. Slices 5 to 9 carry the Design member's part.</p>
+    <table data-ref="T7 Slices and dependencies">
+      <caption>Slices with their dependencies inside this Dossier and on delivered or pending work outside it.</caption>
+      <thead><tr><th class="id">ID</th><th>Slice</th><th>Depends on (this Dossier)</th><th>Depends on (outside)</th></tr></thead>
+      <tbody>
+        <tr><td class="id">1</td><td><code>skill-declaration</code> · Role skill declaration and skill sidecar contract</td><td>none</td><td>team-member data with member names (AGT-4986, delivered)</td></tr>
+        <tr><td class="id">2</td><td><code>skill-packages</code> · Angular, .NET and Studio design skill packages</td><td>1</td><td><code>studio-design-rules.md</code> v1 (AGT-5040, delivered)</td></tr>
+        <tr><td class="id">3</td><td><code>skill-selection</code> · Selection by paths and mode with delivery check</td><td>2</td><td>path forecast of the dispatcher</td></tr>
+        <tr><td class="id">4</td><td><code>skill-versions</code> · Delivered skills in the run's version set</td><td>3</td><td>version sets (AGT-4975), change records (AGT-4976)</td></tr>
+        <tr><td class="id">5</td><td><code>design-decision-kinds</code> · Design decision kinds in the operation catalogue and the Design lead role</td><td>none</td><td>team-member data (AGT-4986), team decision coordinator (AGT-4982)</td></tr>
+        <tr><td class="id">6</td><td><code>design-review-ui</code> · Design decisions on visual-review concerns and rule changes</td><td>5</td><td>visual-review aspect with soft rules (AGT-5041), <code>studio-design-rules.md</code> (AGT-5040)</td></tr>
+        <tr><td class="id">7</td><td><code>design-walk</code> · Weekly design walk with captures and card proposals</td><td>5, 2</td><td>reference images and <code>routes.json</code> (AGT-5041), <code>studio-design-rules.md</code></td></tr>
+        <tr><td class="id">8</td><td><code>design-rights-editor</code> · Team editor and templates offer the design rights</td><td>5, 6, 7</td><td>platform of slices 5 to 7 deployed on all hosts; Owner publishes the team</td></tr>
+        <tr><td class="id">9</td><td><code>design-walk-progress</code> · Design walks in the Progress view</td><td>7</td><td>card to be created: "Progress view with the Chronicler" (design decisions E7 to E9)</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- agent-studio:implementation-section:start -->
+  <section id="implementation" data-document-section="implementation">
+    <h2>Implementation</h2>
+    <p>Delivery slices append their current implementation status here. Decision content above remains unchanged. Each slice is one <code>workbench.json</code> <code>implementationTasks</code> entry with a bounded <code>acceptanceScope</code>.</p>
+    <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+    </ol>
+  </section>
+  <!-- agent-studio:implementation-section:end -->
+</main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+</body>
+</html>

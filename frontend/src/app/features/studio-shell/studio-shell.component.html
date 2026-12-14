@@ -290,6 +290,9 @@
           }
         } @placeholder { <p>Loading structure…</p> }
       }
+      @if (progressVisible()) {
+        @defer (on immediate) { <app-progress-story [allowed]="headerCockpit.shellAccess.operator()" /> }
+      }
       @if (overviewVisible()) {
         @defer (on immediate) {
           <app-work-overview [workspaces]="registryWorkspaces()" (openProject)="openHub($event)"

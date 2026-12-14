@@ -132,11 +132,11 @@ internal sealed class TeamRetirements(TeamMemberActivationStore activations, Stu
     }
 
     /// <summary>Undoing a retirement restores the member and the team files its handover rewrote.</summary>
-    internal void Undo(StudioTeamChange change, TeamRetirementSnapshot? before, HumanPrincipal owner, string decisionId)
+    internal void Undo(StudioTeamChange change, TeamRetirementSnapshot? before, TeamActor actor, string decisionId)
     {
         activations.UndoTeamChange(change.WorkspaceId, change.MemberId!, change.MemberHistoryCount!.Value, before,
-            owner.User.Id, decisionId);
-        if (before?.Handover is { Count: > 0 } files) handovers.Restore(files, TeamActor.Owner(owner));
+            actor.OwnerId, decisionId);
+        if (before?.Handover is { Count: > 0 } files) handovers.Restore(files, actor);
     }
 
     private static JsonElement Snapshot(TeamDefinition? definition, TeamMemberActivationV1 member,

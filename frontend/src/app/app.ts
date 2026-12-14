@@ -1984,6 +1984,9 @@ export class App implements OnInit, OnDestroy {
       case 'structure':
         this.studioTabState.open({ kind: 'structure', ...(projectName ? { projectName } : {}) });
         break;
+      case 'progress':
+        this.studioTabState.open({ kind: 'welcome', page: 'progress', ...(projectName ? { projectName } : {}) });
+        break;
       case 'task':
         this.routeDetailTab.set(route.tab);
         this.routeInspectorTab.set(route.inspector);

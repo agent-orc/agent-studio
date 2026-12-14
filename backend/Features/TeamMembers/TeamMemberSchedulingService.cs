@@ -131,7 +131,7 @@ public sealed partial class TeamMemberSchedulingService
 
     public TeamMemberSchedulingService(IConfiguration configuration)
         : this(string.IsNullOrWhiteSpace(configuration["TaskRepository"]) ? null
-            : Path.Combine(configuration["TaskRepository"]!, ".metadata", "persona-scheduling")) { }
+            : TeamMemberStorageFolders.Migrate(Path.Combine(configuration["TaskRepository"]!, ".metadata", "team-member-scheduling"))) { }
 
     public TeamMemberSchedulingService(string? root) => _root = root;
 

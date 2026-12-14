@@ -156,8 +156,8 @@ public sealed partial class AccessSecurityStore
             if (grant is not null) next.StandingGrants.Add(grant);
             SaveLocked(next);
             foreach (var oldGrant in oldGrants) AuditTeamMemberGrant(ownerId, "standing-grant.revoke", oldGrant);
-            AppendIamAudit(ownerId, existing is null ? "persona-principal.create" : "persona-principal.enable",
-                "persona-principal", account.Id, new { workspaceId, activation.TeamMemberId, account.TeamMemberRoleId });
+            AppendIamAudit(ownerId, existing is null ? "team-member-principal.create" : "team-member-principal.enable",
+                "team-member-principal", account.Id, new { workspaceId, activation.TeamMemberId, account.TeamMemberRoleId });
             if (grant is not null) AuditTeamMemberGrant(ownerId, "standing-grant.create", grant);
             return account;
         }
@@ -218,7 +218,7 @@ public sealed partial class AccessSecurityStore
             account = account with { Sessions = [.. account.Sessions ?? [], session] };
             next.ServiceAccounts[next.ServiceAccounts.FindIndex(candidate => candidate.Id == account.Id)] = account;
             SaveLocked(next);
-            AppendIamAudit(account.CreatedBy, "persona-session.start", TeamMemberAuditTargetKind,
+            AppendIamAudit(account.CreatedBy, "team-member-session.start", TeamMemberAuditTargetKind,
                 $"{workspaceId}/{teamMemberId}", new { sessionId, occurrenceId, session.ExpiresAt });
             return (account, session, secret);
         }
@@ -238,7 +238,7 @@ public sealed partial class AccessSecurityStore
             var grants = RevokeAgentGrantsLocked(next, account.Id, now, ownerId, reason);
             SaveLocked(next);
             foreach (var grant in grants) AuditTeamMemberGrant(ownerId, "standing-grant.revoke", grant);
-            AppendIamAudit(ownerId, "persona-principal.stop", "persona-principal", account.Id,
+            AppendIamAudit(ownerId, "team-member-principal.stop", "team-member-principal", account.Id,
                 new { account.Id, reason });
         }
     }
@@ -260,7 +260,7 @@ public sealed partial class AccessSecurityStore
             }
             SaveLocked(next);
             foreach (var grant in grants) AuditTeamMemberGrant(ownerId, "standing-grant.revoke", grant);
-            AppendIamAudit(ownerId, "persona.stop-all", TeamMemberAuditTargetKind, workspaceId,
+            AppendIamAudit(ownerId, "team-member.stop-all", TeamMemberAuditTargetKind, workspaceId,
                 new { principalIds = targets.Select(account => account.Id).ToList(), grantIds = grants.Select(grant => grant.Id).ToList() });
             return targets.Select(account => account.Id).ToList();
         }
@@ -302,7 +302,7 @@ public sealed partial class AccessSecurityStore
             SaveLocked(next);
             foreach (var grant in renewed) AuditTeamMemberGrant(owner.User.Id,
                 grant.RenewedAt == now ? "standing-grant.renew" : "standing-grant.create", grant);
-            AppendIamAudit(owner.User.Id, "persona.grants.renew-team", TeamMemberAuditTargetKind, workspaceId,
+            AppendIamAudit(owner.User.Id, "team-member.grants.renew-team", TeamMemberAuditTargetKind, workspaceId,
                 new { grantIds = renewed.Select(grant => grant.Id).ToList() });
             return renewed;
         }

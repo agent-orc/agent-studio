@@ -79,6 +79,8 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
             insert.ExecuteNonQuery();
             AddStep(connection, transaction, id, operation ?? "created", step, owner);
             Claim(connection, transaction, id, step);
+            if (step.Kind is StudioChanges.Kind or StudioChanges.TeamChangeKind)
+                QueueWatch(connection, transaction, id, StudioChangeWatch.ChangeEvent, step.AtUtc);
         }
         else if (operation is not null)
         {
@@ -237,6 +239,14 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
                 CREATE TABLE IF NOT EXISTS team_changes_seen (
                     id TEXT PRIMARY KEY REFERENCES decisions(id)
                 );
+                CREATE TABLE IF NOT EXISTS change_watch_events (
+                    decision TEXT NOT NULL REFERENCES decisions(id), kind TEXT NOT NULL, queued_at TEXT NOT NULL,
+                    PRIMARY KEY(decision, kind)
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS change_watch_done (
+                    decision TEXT NOT NULL, kind TEXT NOT NULL, team TEXT NOT NULL, outcome TEXT NOT NULL,
+                    PRIMARY KEY(decision, kind, team)
+                ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS change_claims (
                     kind TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL,
                     decision TEXT NOT NULL REFERENCES decisions(id), PRIMARY KEY(kind, id, version, decision)

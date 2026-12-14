@@ -3340,6 +3340,34 @@ export class TaskService {
     );
   }
 
+  /**
+   * Approve, reject or undo one chat action proposal (CH-7):
+   * `POST /api/runner/{contextKey}/orchestrator-chat/proposals/{id}/{decision}`.
+   * Approve executes the action as the calling person through the board's
+   * own route; a repeated approval returns the stored outcome.
+   */
+  decideChatActionProposal(contextKey: string, proposalId: string, decision: 'approve' | 'reject' | 'undo') {
+    return this.http.post<import('../features/orchestrator').ChatActionResponse>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/proposals/${encodeURIComponent(proposalId)}/${decision}`,
+      {},
+    );
+  }
+
+  /**
+   * Run a composer directive the person typed (the `/bug` workflow, CH-7):
+   * `POST /api/runner/{contextKey}/orchestrator-chat/actions`. It creates the
+   * card through the same execution path as an approved chat proposal.
+   */
+  runChatDirectiveAction(
+    contextKey: string,
+    body: { kind: 'card.create'; args: Record<string, unknown>; rationale?: string | null },
+  ) {
+    return this.http.post<import('../features/orchestrator').ChatActionResponse>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/actions`,
+      body,
+    );
+  }
+
   /** Stop a streamed turn; the backend keeps the answer text seen so far (CH-1). */
   stopOrchestratorChatTurn(contextKey: string, turnId: string) {
     return this.http.post<OrchestratorChatTurnAccepted>(

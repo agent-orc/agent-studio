@@ -13,4 +13,15 @@ export class TeamDecisionListComponent {
   readonly title = input.required<string>();
   readonly entries = input.required<readonly TeamDecisionEntry[]>();
   readonly failed = input(false);
+
+  protected readonly labels: Record<TeamDecisionEntry['kind'], string> = {
+    'team-change': 'Team change', 'team-hire-approval': 'Hiring approval', 'revert-proposal': 'Revert proposal',
+  };
+
+  /** AGT-4980: a revert proposal stays pinned until its addressee decides it. */
+  protected pinnedLabel(entry: TeamDecisionEntry): string {
+    if (entry.kind === 'team-change') return 'Pinned';
+    if (entry.kind === 'revert-proposal') return entry.addresseeKind === 'team-member' ? 'Waits for the team top' : 'Owner decision needed';
+    return 'Owner decision needed';
+  }
 }

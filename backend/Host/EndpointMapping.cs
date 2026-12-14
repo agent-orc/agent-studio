@@ -160,7 +160,9 @@ public static class EndpointMapping
         app.MapBriefCheckProjectEndpoints();
         app.MapStudioDecisionEndpoints();
         app.MapStudioChangeEffectEndpoints();
+        app.MapStudioRevertProposalEndpoints();
         app.MapStudioVersionEndpoints();
+        AgentStudio.Milestones.MilestoneEndpoints.MapMilestoneEndpoints(app);
         AgentStudio.TeamMembers.ChangeImpactEndpoints.MapChangeImpactEndpoints(app);
         app.MapProjectProposalEndpoints();
         app.MapWikiGradingEndpoints();

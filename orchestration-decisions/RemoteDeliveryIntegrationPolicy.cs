@@ -293,9 +293,12 @@ public static class ReviewMeasurementPolicy
     public static Contract.ReviewReportRequest NormalizeReport(
         Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan, bool replayInfrastructureOutcome = false)
     {
-        // Plan skew stops before preparation and opens the existing merge round.
-        // Replays of accepted infrastructure reports still need their original normalized hash.
-        if (!replayInfrastructureOutcome && Contract.ReviewOutcomeKinds.IsPlanSkewReport(request, plan))
+        // Plan skew stops before preparation and a target merge conflict discards
+        // the measurements (AGT-5044); both open the existing merge round, so no
+        // planned step owes a result. Replays of accepted infrastructure reports
+        // still need their original normalized hash.
+        if (!replayInfrastructureOutcome && (Contract.ReviewOutcomeKinds.IsPlanSkewReport(request, plan)
+            || Contract.ReviewOutcomeKinds.IsTargetMergeConflictReport(request, plan)))
             return request;
         return Contract.ContentVerdictPolicy.RequirePlannedVerdict(NormalizeMeasuredReport(request, plan), plan);
     }

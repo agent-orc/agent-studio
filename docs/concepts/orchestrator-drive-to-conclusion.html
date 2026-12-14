@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-5044-required-test-evidence-merge-conflict">
+          <td>2026-12-14</td>
+          <td><code>AGT-4978</code>, <code>AGT-4984</code>, <code>AGT-5024</code><br><span class="small">required-test-evidence-merge-conflict (fix <code>AGT-5044</code>)</span></td>
+          <td>No CLI crashed. Each card spent three review rounds on 13 and 14 December that settled as <code>ReviewInfra / RequiredTestEvidenceIncomplete</code> with "verify-required-7be870d99f20f0949bd02007: The planned command needs one candidate result." Terminal at discovery: parked after the third round.</td>
+          <td>Each delivery conflicted with develop. A step red on both the delivery and its merge base measured the repaired integration tip, hit the conflict and returned <code>DeliveryMergeConflict</code> with no measurements. Required-test settlement replaced that outcome because the required step had no candidate result. The required-step runner path itself records one candidate result, and its clean repeat stays a separate <code>clean-repeat</code> result.</td>
+          <td>Settlement keeps a valid <code>DeliveryMergeConflict</code> report and opens the existing integration conflict round. Its summary names the step that stopped the review. Accepted replays keep their original settlement. The operator starts fresh reviews of the three cards after deployment.</td>
+        </tr>
         <tr id="case-agt-5045-runtime-asset-fixture-limit">
           <td>2026-12-14</td>
           <td><code>AGT-5045</code><br><span class="small">runtime-asset-fixture-limit</span></td>

@@ -6,7 +6,7 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 import { editorMemberMessage } from '../team-editor.model';
 import {
   ASSESSMENT_TONES, DIRECTION_TONES, figureDirection, formatFigure, SUMMARY_FIGURES, teamEvaluationPath, versionLabel,
-  type TeamEvaluation, type TeamEvaluationVersion, type TeamFigureDefinition,
+  type TeamEvaluation, type TeamEvaluationVersion, type TeamFigureDefinition, type TeamMonthChanges,
 } from '../team-evaluation.model';
 
 interface ComparisonRow {
@@ -113,6 +113,15 @@ export class TeamEvaluationComponent {
 
   protected cell(values: { figure: string; value: number | null }[], definition: TeamFigureDefinition): string {
     return formatFigure(definition, values.find(value => value.figure === definition.id)?.value);
+  }
+
+  protected capitalize(text: string): string {
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  /** AGT-4980: the outcomes of the month's changes in one line, such as "Better 2, Measuring 1". */
+  protected outcomesLine(changes: TeamMonthChanges): string {
+    return changes.outcomes.map(outcome => `${outcome.label} ${outcome.count}`).join(', ');
   }
 
   protected plain(value: number): string {

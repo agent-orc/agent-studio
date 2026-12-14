@@ -86,7 +86,11 @@ internal sealed partial class ModelCallStore
         var hash = Digest(new { delivery.FinishedAtMs, delivery.Outcome, delivery.ProcessStarted,
             delivery.TurnUsage, delivery.Responses });
         if (authority.Source.Invocation is not null)
-            hash = Digest(new { hash, source = authority.Source with { CodingProvenance = null },
+            // Deliveries recorded before AGT-4986 hashed the step with the earlier spelling.
+            hash = Digest(new { hash, source = authority.Source with
+                {
+                    CodingProvenance = null, Step = TeamMemberDataNames.LegacyToken(authority.Source.Step),
+                },
                 authority.Workspace, authority.Project, authority.Task, receiptGranularity });
 
         await writer.WaitAsync(ct);

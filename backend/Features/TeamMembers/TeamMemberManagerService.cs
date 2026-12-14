@@ -61,6 +61,8 @@ public sealed class TeamMemberManagerService
         TeamMemberSchedulingService? scheduling = null)
     {
         _root = config["TaskRepository"];
+        if (!string.IsNullOrWhiteSpace(_root))
+            TeamMemberStorageFolders.Migrate(Path.Combine(_root, ".metadata", ManagerFolder));
         _items = items; _activations = activations; _proposals = proposals;
         _cards = cards; _transitions = transitions; _states = states;
         _leases = leases; _attention = attention;
@@ -544,11 +546,13 @@ public sealed class TeamMemberManagerService
         }
     }
 
+    private const string ManagerFolder = "team-member-manager";
+
     private string? PathFor(string workspaceId)
     {
         if (_root is null) return null;
         if (!TeamMemberSlug.Pattern().IsMatch(workspaceId))
             throw new ArgumentException("Invalid workspace id.");
-        return Path.Combine(_root, ".metadata", "persona-manager", workspaceId + ".json");
+        return Path.Combine(_root, ".metadata", ManagerFolder, workspaceId + ".json");
     }
 }

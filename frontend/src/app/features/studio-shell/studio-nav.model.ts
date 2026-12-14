@@ -7,13 +7,14 @@ import { WORKSPACE_SETTINGS_PAGE_TITLES, workspaceSettingsPage, type WorkspaceSe
  * The sidebar names areas; each area opens an existing Studio view until its
  * area card replaces it (AGT-5020 to AGT-5023). AGT-5020 replaced the Work
  * group: Overview across all projects, the Taskboard in Plan / Run / Decide,
- * the Projects list and one Decisions area with a tab per hash route. An area with more than one
+ * the Projects list and one Decisions area with a tab per hash route.
+ * AGT-5026 added Progress & Story after Decisions (owner decision E7). An area with more than one
  * view shows the others as view tabs in the view bar, so every view the
  * retired activity bar, Explorer tree, tab strip and More menu reached stays
  * reachable from the sidebar.
  */
 export type StudioNavItemId =
-  | 'overview' | 'taskboard' | 'projects' | 'decisions' | 'chat'
+  | 'overview' | 'taskboard' | 'projects' | 'decisions' | 'progress' | 'chat'
   | 'documents' | 'wiki' | 'goals' | 'team' | 'instructions'
   | 'development' | 'delivery' | 'operations' | 'insights'
   | 'users' | 'installation' | 'settings' | 'style-system';
@@ -27,6 +28,7 @@ export type StudioNavTarget =
   | { kind: 'board' }
   | { kind: 'projects' }
   | { kind: 'decisions'; view: DecisionsView }
+  | { kind: 'progress' }
   | { kind: 'chat' }
   | { kind: 'documents' }
   | { kind: 'wiki' }
@@ -97,6 +99,7 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         view('log', 'Log', { kind: 'decisions', view: 'log' }),
         view('changes', 'Changes', { kind: 'decisions', view: 'changes' }),
         view('activity', 'Activity', { kind: 'decisions', view: 'activity' })),
+      operatorItem('progress', 'Progress & Story', view('progress', 'Progress & Story', { kind: 'progress' })),
       item('chat', 'Chat', view('chat', 'Chat', { kind: 'chat' })),
     ],
   },
@@ -199,6 +202,7 @@ export function resolveStudioNav(tab: StudioTab | null, settingsSection: string,
   switch (tab.kind) {
     case 'welcome':
       if (tab.page === 'projects') return { item: 'projects', view: 'projects' };
+      if (tab.page === 'progress') return { item: 'progress', view: 'progress' };
       return { item: 'overview', view: tab.page === 'chats' ? 'chats' : 'overview' };
     case 'feed': return { item: 'overview', view: 'feed' };
     case 'magazine': return { item: 'overview', view: 'magazine' };

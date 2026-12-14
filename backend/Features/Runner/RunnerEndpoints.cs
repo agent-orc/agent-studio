@@ -623,6 +623,10 @@ public static class RunnerEndpoints
                 StopContextTurn($"task:{projectId}/{taskKey}", turnId, turns))
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
 
+        // Chat actions (CH-7, decisions CH-D2 and CH-D3 option A): approve,
+        // reject and undo one proposal, and the composer's /bug directive.
+        runnerGroup.MapOrchestratorChatActionEndpoints();
+
         // Image upload + serving for the orchestrator chat composer.
         // Files land under <watchPath>/.orchestrator/chat-attachments/.
         // The frontend uploads each pasted/dropped image first, then sends

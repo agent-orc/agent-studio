@@ -1,0 +1,60 @@
+@if (proposals().length > 0) {
+  <section class="proposals" aria-label="Proposed actions" data-testid="orch-chat-proposals">
+    @for (proposal of proposals(); track proposal.id) {
+      <article class="proposal"
+               [class.proposal--draft]="isDraft(proposal)"
+               [attr.data-status]="proposal.status"
+               [attr.data-testid]="'orch-chat-proposal-' + proposal.id">
+        <header class="proposal__head">
+          <span class="proposal__title">
+            {{ title(proposal) }}@if (isDraft(proposal)) {<span class="proposal__draft-title">: {{ draftTitle(proposal) }}</span>}
+          </span>
+          <app-status-indicator [tone]="statusTone(proposal)" [label]="statusLabel(proposal)" [compact]="true"
+                                [testId]="'orch-chat-proposal-status-' + proposal.id" />
+        </header>
+
+        @if (!isDraft(proposal) && proposal.effect) {
+          <p class="proposal__effect" data-testid="orch-chat-proposal-effect">{{ proposal.effect }}</p>
+        }
+        @if (proposal.rationale) {
+          <p class="proposal__rationale">{{ proposal.rationale }}</p>
+        }
+        @if (errorFor(proposal); as error) {
+          <p class="proposal__error" role="alert">{{ error }}</p>
+        }
+
+        @if (proposal.status === 'proposed' || canUndo(proposal) || canOpen(proposal)) {
+          <div class="proposal__actions" role="group" [attr.aria-label]="title(proposal) + ' actions'">
+            @if (proposal.status === 'proposed') {
+              <button type="button" class="btn btn--primary"
+                      [disabled]="busy() !== null"
+                      (click)="decide(proposal, 'approve')"
+                      [attr.data-testid]="'orch-chat-proposal-approve-' + proposal.id">
+                {{ busy() === proposal.id ? 'Working…' : (isDraft(proposal) ? 'Create card' : 'Approve') }}
+              </button>
+              <button type="button" class="btn btn--ghost"
+                      [disabled]="busy() !== null"
+                      (click)="decide(proposal, 'reject')"
+                      [attr.data-testid]="'orch-chat-proposal-reject-' + proposal.id">
+                {{ isDraft(proposal) ? 'Dismiss' : 'Reject' }}
+              </button>
+            }
+            @if (canOpen(proposal)) {
+              <button type="button" class="btn"
+                      (click)="open(proposal)"
+                      [attr.data-testid]="'orch-chat-proposal-open-' + proposal.id">Open</button>
+            }
+            @if (canUndo(proposal)) {
+              <button type="button" class="btn btn--ghost"
+                      [disabled]="busy() !== null"
+                      (click)="decide(proposal, 'undo')"
+                      [attr.data-testid]="'orch-chat-proposal-undo-' + proposal.id">
+                {{ busy() === proposal.id ? 'Undoing…' : 'Undo' }}
+              </button>
+            }
+          </div>
+        }
+      </article>
+    }
+  </section>
+}
