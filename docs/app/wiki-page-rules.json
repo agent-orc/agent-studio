@@ -30,7 +30,7 @@
     { "path": "operations/setup", "kind": "guide" },
     { "path": "operations/learnings", "kind": "guide" },
     { "path": "concepts/designated-topics", "kind": "guide" },
-    { "path": "areas", "kind": "guide" },
+    { "path": "areas/*/guide.md", "kind": "guide" },
     { "path": "concepts/proposals", "kind": "plan" },
     { "path": "system/architecture/decisions", "kind": "decision" },
     { "path": "operations/decisions", "kind": "decision" },

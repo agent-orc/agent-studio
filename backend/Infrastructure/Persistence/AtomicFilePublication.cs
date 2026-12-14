@@ -185,6 +185,18 @@ internal static class AtomicFilePublication
         }
     }
 
+    private const int LinkDestinationExists = 17; // EEXIST on Linux and macOS
+
+    private static void LinkNoReplace(string tempPath, string path)
+    {
+        if (link(tempPath, path) == 0) return;
+        var error = Marshal.GetLastPInvokeError();
+        if (error == LinkDestinationExists)
+            throw new IOException($"The file '{path}' already exists.");
+        File.Move(tempPath, path, overwrite: false);
+    }
+
+    [DllImport("libc", SetLastError = true)] private static extern int link(string oldPath, string newPath);
     [DllImport("libc", SetLastError = true)] private static extern int open(string path, int flags);
     [DllImport("libc", SetLastError = true)] private static extern int fsync(int descriptor);
     [DllImport("libc", SetLastError = true)] private static extern int close(int descriptor);
@@ -212,10 +224,16 @@ internal static class AtomicFilePublication
     /// none with the single rename - and while it holds the destination every
     /// reader is locked out (hundreds of sharing violations per write).</para>
     ///
-    /// <para>Create-only publication uses <c>File.Move(overwrite: false)</c>,
-    /// which refuses an existing destination (<c>link(2)</c> then unlink on
-    /// POSIX). A refusal while the destination exists is a lost race, reported
-    /// as false and never retried.</para>
+    /// <para>Create-only publication must refuse an existing destination
+    /// atomically. On Unix <c>File.Move(overwrite: false)</c> checks for the
+    /// destination and then calls <c>rename(2)</c>, which replaces a file another
+    /// writer published in between, so concurrent writers could all "win". Unix
+    /// therefore publishes with <c>link(2)</c>, which fails with EEXIST when the
+    /// name exists; the temp name is removed afterwards like on every path. A file
+    /// system without hard links falls back to <c>File.Move(overwrite: false)</c>.
+    /// Windows <c>File.Move(overwrite: false)</c> is an atomic no-replace rename.
+    /// A refusal while the destination exists is a lost race, reported as false
+    /// and never retried.</para>
     /// </summary>
     private static bool MoveWithRetry(string tempPath, string path, AtomicPublishMode mode)
     {
@@ -227,8 +245,9 @@ internal static class AtomicFilePublication
         {
             try
             {
-                if (injected is null) File.Move(tempPath, path, overwrite);
-                else injected.Move(tempPath, path, overwrite);
+                if (injected is not null) injected.Move(tempPath, path, overwrite);
+                else if (overwrite || OperatingSystem.IsWindows()) File.Move(tempPath, path, overwrite);
+                else LinkNoReplace(tempPath, path);
                 return true;
             }
             catch (IOException) when (!overwrite && File.Exists(path))
