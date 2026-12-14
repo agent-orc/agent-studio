@@ -1,24 +1,26 @@
 # Studio header zones
 
-This contract covers the global Studio top bar and every task view element from
-the tab strip through the pane toggle bar. It records the current slots rather
-than redesigning the headers. The task template order is guarded by
-`TASK_HEADER_SLOTS` in `frontend/src/app/features/task-detail/task-header-slots.ts`.
-The tab strip and task toolbar are in the Studio shell and its projected tab
-actions; the global alert is projected from `app.html` before `app-task-detail`.
+This contract covers the global Studio header of the Increment 3 shell
+(AGT-5019) and every task view element from the view bar through the pane
+toggle bar. It records the current slots rather than redesigning the headers.
+The task template order is guarded by `TASK_HEADER_SLOTS` in
+`frontend/src/app/features/task-detail/task-header-slots.ts`. The view bar and
+task toolbar are in the Studio shell and its projected view actions; the global
+alert is projected from `app.html` before `app-task-detail`. Navigation is the
+sidebar (`docs/design/README.md`, "Shell mapping"), not a header slot.
 
 ## Fixed order and fact ownership
 
 | Level and order | Slot | Owned fact or action | Render condition | Treatment and origin |
 |---|---|---|---|---|
-| App 1 | Navigation | Home and primary destinations | Studio shell open | Single top row, text-only More menu below inline breakpoints; `d6b11df5d`, AGT-2963 (`3de9c213b1`) responsive correction. |
-| App 2 | Workspace breadcrumb and project picker | Active workspace, project, auto mode, open task count | Workspace/project known; picker always | Breadcrumb text and one picker pill; `d6b11df5d`. |
-| App 2a | Develop state | Develop usability and active quarantine count | Operator on a board tab, state known | Shared status indicator; green, quiet warning with count, running, or error only with a line-stop reason. Test, kind and end time in the accessible tooltip (RT-7). |
-| App 3 | Search | Global search action | Studio shell open | Header button; `5962926653`. |
-| App 4 | Task defaults, Environment, Project Chat | Defaults and workspace tools | Capabilities available | Shared header buttons; defaults `7fb0177069`, Environment `958fbf2411`, chat `8e1228f292`. |
-| App 5 | Theme, Needs you, Settings, account | User actions and the operator attention count | Needs you always; its count takes the warning tint only when nonzero | Icon or text buttons plus account control; theme `d6b11df5d`, settings/account `7fb0177069`, AGT-3356 moved usage to footer, AGT-3576 replaced the stall bell with `app-attention-control`. |
-| Board 1 | Coding capacity | Used and total coding slots, claimable cards, dependency width | Operator on a board tab, published capacity available | One quiet line below the board tab strip, scoped to the selected project or fleet; wraps on phones, tabular numbers. `app-capacity-line` owns this fact; dependency width is the minimum chain cover, including forks and joins (AGT-4053). |
-| Task 1 | Tab strip | Open tabs and active task identity | Editor open | One row; `d6b11df5d`, AGT-2963 responsive fix. |
+| App 1 | Menu | Opens the sidebar drawer | Below 820 px | Icon button; the sidebar is the navigation (AGT-5019). |
+| App 2 | Workspace name and project picker | Active workspace, project, auto mode, open task count | Workspace/project known; picker always | Workspace text and one picker pill; `d6b11df5d`. |
+| App 3 | Search | Global search action | Studio shell open | Bordered search field with the Ctrl K hint; `5962926653`, AGT-5019. |
+| App 4 | Deploy state | Studio deploy identity and develop usability with the active quarantine count | Identity when the update service has a source; develop state for operators, state known | Deploy identity chip and the shared status indicator; green, quiet warning with count, running, or error only with a line-stop reason. Test, kind and end time in the accessible tooltip (RT-7). Opens Delivery. |
+| App 5 | Task defaults | New-task CLI and model defaults | Operator | Shared header control; `7fb0177069`. |
+| App 6 | Theme, Needs you, account | User actions and the operator attention count | Needs you for operators; its count takes the warning tint only when nonzero | Icon button plus account control; theme `d6b11df5d`, account `7fb0177069`, AGT-3356 moved usage to footer, AGT-3576 replaced the stall bell with `app-attention-control`. |
+| Board 1 | Coding capacity | Used and total coding slots, claimable cards, dependency width | Operator on a board tab, published capacity available | One quiet line below the view bar on the board, scoped to the selected project or fleet; wraps on phones, tabular numbers. `app-capacity-line` owns this fact; dependency width is the minimum chain cover, including forks and joins (AGT-4053). |
+| Task 1 | View bar | Open view and active task identity, the area's view tabs | Studio shell open | One row with the view title (task key prefix and title) and the view actions; AGT-5019 replaced the tab strip. |
 | Task 2 | Task toolbar | Run activity, execution host, pane toggles, lane pager, paging lane, acceptance refusal, primary action, menu | Task tab active; individual controls follow their capability | One action row; `ccc0039eb` (AGT-2819 extraction). Host belongs here and nowhere in the Overview title. |
 | Task 2a | `app-task-move-refusal` | Why this card's last move was refused; for a content refusal the review's concern, Accept with a written reason and Review again | The open card's last move was refused | Acute notice below the toolbar; its refusal toast docks below it and the toolbar (`below-toolbar`), never over them. AGT-3873. |
 | Task 3 | Global alert banner | Cross-task integration alert | Alert threshold reached | Single alert banner in `app-workspace-banner`; `5d496e73e`. |
@@ -46,11 +48,12 @@ incident record and operator links. The task toolbar and phone lane primary are
 omitted for those cards because coding and lane actions do not apply. This is a
 conditional rendering of the existing task header slots, not a new slot.
 
-The global top row's child order is navigation, breadcrumb, project picker, elevation,
-search, defaults, Environment, Project Chat, theme, Needs you, Settings, and
-account. Navigation is always available; the breadcrumb needs an active
-workspace, and the project picker and Needs you are always available. Search
-and the account/settings controls are buttons. Theme is an icon button.
+The global top row's child order is menu (phone), workspace name, project
+picker, elevation, search, deploy state, defaults, theme, Needs you, and
+account. Workspace Settings, Team, Magazine, Environment and Project Chat moved
+to the sidebar and its area view tabs (AGT-5019). The workspace name needs an
+active workspace; the project picker is always available. Search and the
+account control are buttons. Theme is an icon button.
 Needs you (`app-attention-control`) counts open decisions, including Dossier
 gates. A quiet Notices count includes operational signals, backup warnings and
 credential warnings. Both counts equal the rows in their respective sections
@@ -133,14 +136,12 @@ this guide does not define new status tones.
 
 ## Size and themes
 
-The app navigation is one row with the `--studio-header-nav-h` 44 px minimum
-(48 px on phone via `--studio-header-phone-h`). The tab strip and task toolbar
-share the `--studio-tabbar-h` 36 px row height; controls fit within it and keep a common
-baseline. Long tab titles truncate inside their tab. The tab list scrolls
-horizontally without a visible native scrollbar; it never grows a second row.
-The toolbar stays reachable at 1024 px: preserve the active tab and primary
-action, compact lower priority labels, and put excess actions in the existing
-menu. Never let the toolbar clip its primary action or force page-level
+The header is one row of `--studio-topbar-h` (48 px). The view bar and task
+toolbar share the `--studio-tabbar-h` 36 px minimum row height; controls fit
+within it and keep a common baseline. A long view title truncates. Below 820 px
+the view bar wraps its actions to a second row. The toolbar stays reachable at
+1024 px: preserve the view title and primary action, compact lower priority
+labels, and put excess actions in the existing menu. Never let the toolbar clip its primary action or force page-level
 horizontal overflow. Check light and dark theme states, including focus and
 hover treatments, with semantic tokens.
 

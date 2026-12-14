@@ -1,19 +1,16 @@
 import type { GraphOptions } from './graph-route-options';
 
 /**
- * Studio editor tab taxonomy (Agent Software Studio redesign). Navigation
- * owns it since frontend layering F02 so routing and persisted tab state work
- * without mounting either shell.
+ * Studio view taxonomy. Navigation owns it since frontend layering F02 so
+ * routing and persisted view state work without mounting the shell.
  *
- * The new shell is a VS-Code-inspired editor surface: a left ActivityBar
- * swaps the Sidebar panel, the main pane shows tabs that map to one of
- * `StudioTabKind`, and a right Chat panel is collapsible. Each tab type
- * carries the minimum identifiers it needs; the renderer maps the kind
- * to an existing feature component (board, job-detail, etc.).
+ * The Increment 3 shell (AGT-5019) shows one view at a time beside the
+ * sidebar. Each view ("tab" for historical reasons) has a `kind`; the state
+ * service keeps recently opened views so closing one returns to the previous
+ * view. Each view type carries the minimum
+ * identifiers it needs; the renderer maps the kind to an existing feature
+ * component (board, job-detail, etc.).
  */
-
-/** Discrete tab kinds the editor area can host. */
-export type StudioTabKind = 'board' | 'feed' | 'decision-desk' | 'decision-record' | 'task' | 'hub' | 'magazine' | 'workbenches' | 'graph' | 'workbench' | 'diff' | 'activity' | 'url-preview' | 'workspace-settings' | 'deployment-dashboard' | 'structure' | 'team' | 'welcome';
 
 /** Board tab - one per project; key `board:<projectName>` or `board:__all__`. */
 export interface BoardTab { kind: 'board'; projectName: string; }
@@ -159,8 +156,15 @@ export interface TeamTab {
   reportId?: string;
 }
 
-/** Welcome screen — no real tab, no key. */
-interface WelcomeTab { kind: 'welcome'; }
+/**
+ * Workspace pages that need no project (AGT-5019): the project directory
+ * (every workspace with its projects and their destinations) and the
+ * orchestrator chat sessions, whose rows open in the orchestrator side sheet.
+ */
+export type WorkspacePage = 'projects' | 'chats';
+
+/** Workspace overview (welcome), or one of the workspace pages. */
+interface WelcomeTab { kind: 'welcome'; page?: WorkspacePage; }
 
 export type StudioTab = BoardTab | FeedTab | DecisionDeskTab | DecisionRecordTab | MagazineTab | TaskTab | HubTab | WorkbenchesTab | GraphTab | WorkbenchTab | DiffTab | ActivityTab | UrlPreviewTab | WorkspaceSettingsTab | DeploymentDashboardTab | StructureTab | TeamTab | WelcomeTab;
 
@@ -197,6 +201,6 @@ export function studioTabKey(tab: StudioTab): string {
     case 'deployment-dashboard': return 'deployment-dashboard';
     case 'structure': return `structure:${tab.projectName ?? 'workspace'}`;
     case 'team': return `team:${tab.teamMemberId ?? 'all'}`;
-    case 'welcome':  return 'welcome';
+    case 'welcome':  return tab.page ? `welcome:${tab.page}` : 'welcome';
   }
 }

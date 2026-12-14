@@ -1,0 +1,11 @@
+:host {
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: var(--studio-nav-icon-size, 15px);
+  height: var(--studio-nav-icon-size, 15px);
+}
+
+svg {
+  width: 100%;
+  height: 100%;
+}

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
@@ -8,7 +8,6 @@ import { StudioShellComponent } from './studio-shell.component';
 import type { RegistryProjectSummary, RegistryWorkspaceListItem, TaskInfo } from '../../models/task.model';
 import { TaskService } from '../../services/task.service';
 import { StudioTabStateService } from '../../core/navigation/studio-tab-state.service';
-import { projectIdentity } from '../../services/project-identity.util';
 import { WORKSPACE_DIRECTORY_PROVIDER } from '../../services/workspace-directory.provider';
 
 beforeEach(async () => {
@@ -222,12 +221,10 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
 
     const root: HTMLElement = fixture.nativeElement;
     const titlebar = root.querySelector<HTMLElement>('[data-testid="studio-titlebar"]');
-    const crumbs = root.querySelector<HTMLElement>('[data-testid="studio-titlebar-crumbs"]');
     const workspaceEl = root.querySelector<HTMLElement>('[data-testid="studio-titlebar-active-workspace"]');
     const picker = root.querySelector<HTMLElement>('[data-testid="studio-project-picker-trigger"]');
 
     expect(workspaceEl?.textContent?.trim()).toBe('Product Lab');
-    expect(crumbs?.textContent?.trim()).toBe('Product Lab');
     expect(picker?.textContent).toContain('Agent Task Processor');
     expect(titlebar?.textContent).not.toContain('Agent Software Studio');
     expect(titlebar?.textContent).not.toContain('Workspace');
@@ -612,7 +609,6 @@ describe('StudioShellComponent hub tab label + icon', () => {
 
     expect(component.tabPrefix(tab)).toBe('ASS');
     expect(component.tabTitle(tab)).toBe('Pre-develop gate run budget overrun');
-    expect(component.tabTooltip(tab)).toContain('Pre-develop gate run budget overrun');
   });
 
   it('uses Deck for the default rail when section is missing or unknown', () => {
@@ -634,115 +630,9 @@ describe('StudioShellComponent hub tab label + icon', () => {
     expect(component.tabLabel({ kind: 'board', projectName: 'Agent Software Studio' }))
       .toBe('ASS · Board');
   });
-
-  it('returns the section rail icon for a hub tab and null for other kinds', () => {
-    const component = makeComponent();
-    expect(component.tabIcon({ kind: 'hub', projectName: 'Agent Software Studio', section: 'wiki' }))
-      .toBe('book');
-    expect(component.tabIcon({ kind: 'hub', projectName: 'Agent Software Studio', section: 'drift' }))
-      .toBe('diff');
-    // Missing section → default overview rail icon.
-    expect(component.tabIcon({ kind: 'hub', projectName: 'Agent Software Studio' }))
-      .toBe('layout');
-    // Deploy and Operations carry the same distinct glyphs as their Explorer rows.
-    expect(component.tabIcon({ kind: 'hub', projectName: 'Agent Software Studio', section: 'deploy' }))
-      .toBe('send');
-    expect(component.tabIcon({ kind: 'hub', projectName: 'Agent Software Studio', section: 'operations' }))
-      .toBe('activity');
-    expect(component.tabIcon({ kind: 'board', projectName: 'Agent Software Studio' }))
-      .toBeNull();
-  });
-
-  it('paints the project-identity colour dot for project-scoped tabs (AGT-2034)', () => {
-    const component = makeComponent();
-    const expected = projectIdentity('Agent Software Studio').color;
-    expect(component.tabDotColor({ kind: 'board', projectName: 'Agent Software Studio' }))
-      .toBe(expected);
-    expect(component.tabDotColor({ kind: 'hub', projectName: 'Agent Software Studio', section: 'wiki' }))
-      .toBe(expected);
-    // Reuses the shared palette — no bespoke colour source.
-    expect(expected).toBe(projectIdentity('Agent Software Studio').color);
-  });
-
-  it('renders no dot for tabs without a single owning project (AGT-2034)', () => {
-    const component = makeComponent();
-    expect(component.tabDotColor({ kind: 'board', projectName: '__all__' })).toBeNull();
-    expect(component.tabDotColor({ kind: 'workbenches', projectName: null })).toBeNull();
-    expect(component.tabDotColor({ kind: 'workspace-settings' })).toBeNull();
-    expect(component.tabDotColor({ kind: 'welcome' })).toBeNull();
-  });
-
-  it('keeps the full project name in the tab tooltip while the label stays short (AGT-2034)', () => {
-    const component = makeComponent();
-    expect(component.tabTooltip({ kind: 'board', projectName: 'Agent Software Studio' }))
-      .toBe('Agent Software Studio — ASS · Board');
-    // Tabs with no owning project fall back to the plain label.
-    expect(component.tabTooltip({ kind: 'board', projectName: '__all__' }))
-      .toBe('All projects · Board');
-  });
 });
 
-describe('StudioShellComponent tab closing', () => {
-  it('closes a shell tab on middle click through the same close path as X', () => {
-    localStorage.removeItem('atp.studio.tabs.v1');
-    TestBed.configureTestingModule({
-      imports: [StudioShellComponent],
-      providers: [
-        WORKSPACE_DIRECTORY_PROVIDER,
-        provideZonelessChangeDetection(),
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        provideRouter([]),
-      ],
-    });
-    const fixture = TestBed.createComponent(StudioShellComponent);
-    const component = fixture.componentInstance;
-    const tabState = TestBed.inject(StudioTabStateService);
-    component.openBoard('Project A');
-    fixture.detectChanges();
-
-    const root = fixture.nativeElement as HTMLElement;
-    const tab = root.querySelector<HTMLElement>(
-      '[data-testid="studio-tab-board:Project A"]',
-    );
-    tab?.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
-
-    expect(tabState.tabs().some(item => item.kind === 'board' && item.projectName === 'Project A')).toBe(false);
-  });
-
-  it('keeps close buttons outside the tablist and names each tab by its visible text first (AGT-3835)', () => {
-    localStorage.removeItem('atp.studio.tabs.v1');
-    TestBed.configureTestingModule({
-      imports: [StudioShellComponent],
-      providers: [
-        WORKSPACE_DIRECTORY_PROVIDER,
-        provideZonelessChangeDetection(), provideHttpClient(),
-        provideHttpClientTesting(), provideRouter([]),
-      ],
-    });
-    const fixture = TestBed.createComponent(StudioShellComponent);
-    const tabState = TestBed.inject(StudioTabStateService);
-    tabState.closeAll();
-    fixture.componentInstance.openBoard('__all__');
-    fixture.componentInstance.openBoard('Project A');
-    fixture.detectChanges();
-
-    const root = fixture.nativeElement as HTMLElement;
-    const tablist = root.querySelector<HTMLElement>('[role="tablist"][data-testid="studio-tablist"]')!;
-    expect(tablist).not.toBeNull();
-    expect(tablist.querySelectorAll('button')).toHaveLength(0);
-    const owned = (tablist.getAttribute('aria-owns') ?? '').split(' ').map(id => root.querySelector<HTMLElement>(`#${id}`));
-    expect(owned.map(tab => tab?.getAttribute('role'))).toEqual(['tab', 'tab']);
-    expect(root.querySelectorAll('[role="tab"]')).toHaveLength(2);
-    for (const tab of owned) {
-      const visible = (tab!.textContent ?? '').replace(/\s+/g, ' ').trim();
-      expect(tab!.getAttribute('aria-label')!.replace(/ · /g, ' ').startsWith(visible)).toBe(true);
-      const close = tab!.parentElement!.querySelector('.studio-tab__close')!;
-      expect(close.closest('[role="tablist"]')).toBeNull();
-    }
-    expect(owned[0]!.getAttribute('aria-label')).toBe('All Board, All projects · Board');
-  });
-
+describe('StudioShellComponent document history shortcut', () => {
   it('maps Alt+Left to the active Wiki tab history', () => {
     localStorage.removeItem('atp.studio.tabs.v1');
     TestBed.configureTestingModule({
@@ -770,92 +660,5 @@ describe('StudioShellComponent tab closing', () => {
 
     expect(event.defaultPrevented).toBe(true);
     expect(go).toHaveBeenCalledWith(-1);
-  });
-});
-
-describe('StudioShellComponent active-tab scroll-into-view (AGT-2135)', () => {
-  function configure(): {
-    fixture: ComponentFixture<StudioShellComponent>;
-    component: StudioShellComponent;
-    tabState: StudioTabStateService;
-  } {
-    localStorage.removeItem('atp.studio.tabs.v1');
-    TestBed.configureTestingModule({
-      imports: [StudioShellComponent],
-      providers: [
-        WORKSPACE_DIRECTORY_PROVIDER,
-        provideZonelessChangeDetection(),
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        provideRouter([]),
-      ],
-    });
-    const fixture = TestBed.createComponent(StudioShellComponent);
-    return {
-      fixture,
-      component: fixture.componentInstance,
-      tabState: TestBed.inject(StudioTabStateService),
-    };
-  }
-
-  /** jsdom implements neither scrollIntoView nor real layout geometry, so we
-   *  stub both: a scroll-spy on the active tab and fixed rects on the list +
-   *  active tab so the in/out-of-view decision is deterministic. */
-  function stub(
-    root: HTMLElement,
-    activeTabKey: string,
-    tabRect: { left: number; right: number },
-  ): ReturnType<typeof vi.fn> {
-    const list = root.querySelector<HTMLElement>('.studio-tabbar__list')!;
-    const active = Array.from(list.querySelectorAll<HTMLElement>('.studio-tab'))
-      .find(el => el.getAttribute('data-tab-key') === activeTabKey)!;
-    const spy = vi.fn();
-    // Stub the instance: plain assignment throws if a prototype slot is non-writable.
-    Object.defineProperty(active, 'scrollIntoView', { configurable: true, writable: true, value: spy });
-    // Visible strip spans x ∈ [0, 200].
-    list.getBoundingClientRect = (() => ({ left: 0, right: 200, top: 0, bottom: 30, width: 200, height: 30, x: 0, y: 0, toJSON() { return {}; } }) as DOMRect);
-    active.getBoundingClientRect = (() => ({ left: tabRect.left, right: tabRect.right, top: 0, bottom: 30, width: tabRect.right - tabRect.left, height: 30, x: tabRect.left, y: 0, toJSON() { return {}; } }) as DOMRect);
-    return spy;
-  }
-
-  function openBoards(component: StudioShellComponent, names: string[]): void {
-    for (const name of names) component.openBoard(name);
-  }
-
-  it('smooth-scrolls the active tab into view when it lies outside the visible strip', async () => {
-    const { fixture, component } = configure();
-    openBoards(component, ['Project A', 'Project B', 'Project C']);
-    fixture.detectChanges();
-    await Promise.resolve(); // drain the initial (boot) scroll microtask
-
-    const root: HTMLElement = fixture.nativeElement;
-    // Activate the first board (its tab sits to the left, scrolled out of view).
-    const key = 'board:Project A';
-    const spy = stub(root, key, { left: -160, right: -60 });
-
-    component.selectTab(key);
-    fixture.detectChanges();
-    await Promise.resolve();
-
-    expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy).toHaveBeenCalledWith({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
-  });
-
-  it('leaves an already-visible active tab untouched (no needless scroll)', async () => {
-    const { fixture, component } = configure();
-    openBoards(component, ['Project A', 'Project B', 'Project C']);
-    fixture.detectChanges();
-    await Promise.resolve(); // drain the initial (boot) scroll microtask
-
-    const root: HTMLElement = fixture.nativeElement;
-    const key = 'board:Project C';
-    // Fully inside the [0, 200] strip.
-    const spy = stub(root, key, { left: 40, right: 140 });
-
-    component.selectTab(key);
-    fixture.detectChanges();
-    await Promise.resolve();
-
-    expect(spy).not.toHaveBeenCalled();
   });
 });

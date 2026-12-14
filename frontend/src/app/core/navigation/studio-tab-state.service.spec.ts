@@ -1,6 +1,5 @@
 import { TestBed } from '@angular/core/testing';
 import { StudioTabStateService } from './studio-tab-state.service';
-import { StudioPanelStateService } from './studio-panel-state.service';
 import type { StudioTab } from './studio-tab';
 import { studioTabKey } from './studio-tab';
 import { ensureBrowserStorage } from '../../../testing/browser-storage';
@@ -93,7 +92,7 @@ describe('StudioTabStateService', () => {
     expect(TestBed.inject(StudioTabStateService).activeTab()).toEqual(tab);
   });
 
-  it('redirects a persisted retired Chat History tab to the sidebar Chats panel', () => {
+  it('restores a persisted retired Chat History tab as the Chat sessions page', () => {
     TestBed.resetTestingModule();
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       v: 1,
@@ -102,12 +101,25 @@ describe('StudioTabStateService', () => {
     }));
     TestBed.configureTestingModule({ providers: [StudioTabStateService] });
     const restored = TestBed.inject(StudioTabStateService);
-    const panels = TestBed.inject(StudioPanelStateService);
 
-    expect(restored.tabs()).toEqual([{ kind: 'feed' }]);
-    expect(restored.activeKey()).toBe('feed');
-    expect(panels.active()).toBe('chats');
-    expect(panels.visible()).toBe(true);
+    expect(restored.tabs()).toEqual([{ kind: 'feed' }, { kind: 'welcome', page: 'chats' }]);
+    expect(restored.activeKey()).toBe('welcome:chats');
+  });
+
+  it('keeps only the most recently used views when many are opened (AGT-5019)', () => {
+    const service = TestBed.inject(StudioTabStateService);
+    for (let index = 0; index < 25; index += 1) service.open({ kind: 'decision-record', id: `DEC-AGT-${index}` });
+    // The seeded board and DEC-AGT-0 to 4 were dropped; DEC-AGT-5 is now the oldest.
+    expect(service.tabs().map(studioTabKey)).not.toContain('decision-record:DEC-AGT-4');
+    service.select('decision-record:DEC-AGT-5');
+    service.open({ kind: 'feed' });
+
+    const keys = service.tabs().map(studioTabKey);
+    expect(keys).toHaveLength(20);
+    expect(keys).toContain('decision-record:DEC-AGT-5');
+    expect(keys).toContain('decision-record:DEC-AGT-24');
+    expect(keys).not.toContain('decision-record:DEC-AGT-6');
+    expect(service.activeKey()).toBe('feed');
   });
 
   it('migrates persisted Epics overviews and their active key without losing project scope', () => {

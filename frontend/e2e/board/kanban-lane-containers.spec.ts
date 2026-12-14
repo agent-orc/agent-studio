@@ -1,12 +1,13 @@
 import { test, expect, Page } from '@playwright/test';
 
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 /**
  * Kanban container header / focus-expand spec.
  *
  * The board renders three containers - Backlog, Active, Done & Decide.
- * Container headers do not have collapse toggles. The right-side
- * focus-expand button remains and is reversible on a second click.
- * Keyboard `1`/`2`/`3` focuses Backlog/Active/Decide; `0` exits focus.
+ * Container headers do not have collapse toggles. Keyboard `1`/`2`/`3`
+ * focuses Backlog/Active/Decide, a second press of the same key restores,
+ * and `0` exits focus (the Studio board has no header focus button).
  */
 
 const FIXTURE_WATCH = 'C:/fixtures/lane-containers-demo';
@@ -68,6 +69,7 @@ async function installBoardMocks(page: Page): Promise<void> {
     }
     await route.fallback();
   });
+  await stubMockedStudioSession(page);
   await page.route('**/api/watch-paths', async (route) => {
     await route.fulfill({ status: 200, contentType: 'application/json',
       body: JSON.stringify([{ name: FIXTURE_PROJECT, path: FIXTURE_WATCH, rootPath: FIXTURE_WATCH }]) });
@@ -135,7 +137,7 @@ test.describe('Kanban container header / focus-expand', () => {
 
   test('default = all containers expanded with no header collapse toggles or summary strips', async ({ page }) => {
     await page.goto('/');
-    await expect(page.getByTestId('kanban-dashboard')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('studio-board')).toBeVisible({ timeout: 10_000 });
 
     for (const id of ['backlog', 'active', 'decide'] as const) {
       await expect(page.getByTestId(`lane-group-${id}`)).toBeVisible();
@@ -145,24 +147,24 @@ test.describe('Kanban container header / focus-expand', () => {
     }
   });
 
-  test('focus-expand hides the other two; second click restores', async ({ page }) => {
+  test('focus-expand hides the other two; second press restores', async ({ page }) => {
     await page.goto('/');
-    await expect(page.getByTestId('kanban-dashboard')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('studio-board')).toBeVisible({ timeout: 10_000 });
 
-    await page.getByTestId('lane-group-focus-active').click();
+    await page.keyboard.press('2');
     await expect(page.getByTestId('lane-group-active')).toBeVisible();
     await expect(page.getByTestId('lane-group-backlog')).toBeHidden();
     await expect(page.getByTestId('lane-group-decide')).toBeHidden();
     expect(await laneCount(page, 'active')).toBeGreaterThan(0);
 
-    await page.getByTestId('lane-group-focus-active').click();
+    await page.keyboard.press('2');
     await expect(page.getByTestId('lane-group-backlog')).toBeVisible();
     await expect(page.getByTestId('lane-group-decide')).toBeVisible();
   });
 
   test('keyboard 1/2/3/0 drives container focus + reset', async ({ page }) => {
     await page.goto('/');
-    await expect(page.getByTestId('kanban-dashboard')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('studio-board')).toBeVisible({ timeout: 10_000 });
 
     await page.locator('body').click();
     await page.keyboard.press('2');
@@ -185,13 +187,13 @@ test.describe('Kanban container header / focus-expand', () => {
 
   test('focus state does not persist across reload', async ({ page }) => {
     await page.goto('/');
-    await expect(page.getByTestId('kanban-dashboard')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('studio-board')).toBeVisible({ timeout: 10_000 });
 
-    await page.getByTestId('lane-group-focus-active').click();
+    await page.keyboard.press('2');
     await expect(page.getByTestId('lane-group-backlog')).toBeHidden();
 
     await page.reload();
-    await expect(page.getByTestId('kanban-dashboard')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('studio-board')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId('lane-group-backlog')).toBeVisible();
     await expect(page.getByTestId('lane-group-active')).toBeVisible();
     await expect(page.getByTestId('lane-group-decide')).toBeVisible();
@@ -199,7 +201,7 @@ test.describe('Kanban container header / focus-expand', () => {
 
   test('focus-expand stays under the longtask budget', async ({ page }) => {
     await page.goto('/');
-    await expect(page.getByTestId('kanban-dashboard')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('studio-board')).toBeVisible({ timeout: 10_000 });
 
     // Install a longtask observer; the spec requires < 50 ms per
     // focus-expand transition. By definition a
@@ -225,8 +227,8 @@ test.describe('Kanban container header / focus-expand', () => {
       (window as unknown as { __longTasksBaseline: number }).__longTasksBaseline = performance.now();
     });
 
-    await page.getByTestId('lane-group-focus-active').click();
-    await page.getByTestId('lane-group-focus-active').click();
+    await page.keyboard.press('2');
+    await page.keyboard.press('2');
 
     const transitionLongTasks = await page.evaluate(() => {
       const w = window as unknown as { __longTasks: number[]; __longTasksBaseline: number };

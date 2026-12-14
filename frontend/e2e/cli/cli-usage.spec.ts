@@ -29,7 +29,7 @@ test.describe('CLI usage in settings home', () => {
     await page.goto('/');
 
     // Workspace settings contains the CLI Management section.
-    await page.getByTestId('studio-titlebar-settings').click();
+    await page.getByTestId('studio-nav-settings').click();
     await page.getByTestId('workspace-settings-rail-caps').click();
 
     const overlay = page.getByTestId('cli-admin-overlay');

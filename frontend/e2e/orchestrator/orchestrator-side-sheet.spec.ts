@@ -171,7 +171,8 @@ test.describe('Orchestrator side sheet', () => {
     await page.waitForTimeout(150);
     await page.screenshot({ path: `${SHOTS}/07-settings-rail-nav.png`, fullPage: false });
 
-    await page.getByTestId('studio-tab-close-workspace-settings').click();
+    // Leave Workspace settings through the sidebar.
+    await page.getByTestId('studio-nav-taskboard').click();
     await expect(settingsView).toHaveCount(0);
 
     // Final close.

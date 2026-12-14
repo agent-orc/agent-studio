@@ -17,6 +17,19 @@
   <div class="studio-board-actions" data-testid="studio-board-actions">
     <button type="button"
             class="studio-tab-action studio-tab-action--toggle"
+            [class.studio-tab-action--active]="filtersOpen()"
+            [attr.aria-pressed]="filtersOpen()"
+            data-testid="studio-board-filters-toggle"
+            cacTooltip="Search and filter the board (/)"
+            (click)="toggleFilters.emit()">
+      <app-studio-icon name="filter" [size]="14"></app-studio-icon>
+      <span>Filters</span>
+      @if (filterCount() > 0) {
+        <app-count-badge [value]="filterCount()" tone="active" data-testid="studio-board-filters-count" />
+      }
+    </button>
+    <button type="button"
+            class="studio-tab-action studio-tab-action--toggle"
             [class.studio-tab-action--active]="groupByDossier()"
             [attr.aria-pressed]="groupByDossier()"
             data-testid="studio-board-dossier-toggle"

@@ -15,24 +15,12 @@ export { BoardDragStateService } from './state/board-drag-state.service';
 export { BoardSearchIconComponent } from './components/board-search-icon/board-search-icon.component';
 export { ActiveBoardFiltersComponent } from './components/active-board-filters/active-board-filters.component';
 export { TagFiltersComponent } from '../../components/tag-filters/tag-filters.component';
-export { TagChipsComponent } from '../../components/tag-chips/tag-chips.component';
 export type { PendingAttachment } from './components/create-task-dialog/create-task-dialog.component';
 export { BulkLaneActionsComponent } from './components/bulk-lane-actions/bulk-lane-actions.component';
-export type { TypeFilterOption } from './components/filters-dropdown/filters-dropdown.component';
+export type { TypeFilterOption } from './components/kanban-filter-sidesheet/kanban-filter-sidesheet.component';
 export { TaskCardComponent } from './components/task-card/task-card.component';
 export { TaskColumnComponent } from './components/task-column/task-column';
 export { BoardGroupSwitcherComponent } from './components/board-group-switcher/board-group-switcher';
-// FiltersDropdownComponent and ProjectTabsComponent are legacy-layout chrome; see ./lazy.
-export type {
-  ProjectAutoInfo,
-  ProjectTokenChipInfo,
-  ProjectRunnerIndicator,
-} from './components/project-tabs/project-tabs.component';
-export {
-  buildProjectTokenChip,
-  projectAutoInfo,
-  projectRunnerIndicator,
-} from './components/project-tabs/project-chip-view-model';
 export {
   buildGitStateBadge,
   buildMergeSignal,
@@ -45,7 +33,6 @@ export {
 // utilities
 export { splitReadyByPhase } from './components/ready-lane-split.util';
 export {
-  buildFocusLanes,
   buildDeliveryGroup,
   buildLaneGroups,
   countedLanes,
@@ -54,7 +41,6 @@ export {
   DELIVERY_GROUP_ID,
   type BoardDeliveryColumn,
   type BoardDeliveryGroup,
-  type BoardLane,
   type BoardLaneGroup,
 } from './components/board-lane-layout.util';
 export { groupReviewJobs } from './components/review-grouping.util';

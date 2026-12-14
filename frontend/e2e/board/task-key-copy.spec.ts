@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
 import path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT = 'Task key copy';
 const WATCH_PATH = '/fixtures/task-key-copy';
@@ -140,6 +141,7 @@ async function installRoutes(page: Page): Promise<void> {
     if (url.pathname.startsWith('/api/cli/')) return json(route, { snapshots: [], sessions: [] });
     return json(route, []);
   });
+  await stubMockedStudioSession(page, { auth: false });
 }
 
 test.describe('Task key click-to-copy', () => {
@@ -169,7 +171,7 @@ test.describe('Task key click-to-copy', () => {
 
     await expect(card.getByTestId('task-card-key-copy-feedback')).toHaveText('✓ Copied');
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(TASK_KEY);
-    await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first()).toBeVisible();
+    await expect(page.locator('[data-testid="studio-board"]').first()).toBeVisible();
     const boardScreenshot = screenshotPath(testInfo, 'task-key-copy-board-feedback-light.png');
     await card.screenshot({ path: boardScreenshot });
     await testInfo.attach('task-key-copy-board-feedback-light.png', {

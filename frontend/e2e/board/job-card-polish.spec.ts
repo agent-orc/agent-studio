@@ -1,6 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
 import { contrastRatio } from '../helpers/contrast';
 
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 /**
  * F57 - Board-card polish regression spec.
  *
@@ -98,6 +99,7 @@ async function installRoutes(page: Page) {
     }
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined);
   });
+  await stubMockedStudioSession(page);
 
   await page.route('**/api/v1/studio/board**', (route) =>
     route.fulfill({
@@ -148,7 +150,7 @@ async function installRoutes(page: Page) {
 
 async function gotoBoard(page: Page) {
   await page.goto('/?includeFixtures=true');
-  await expect(page.getByTestId('kanban-dashboard')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('studio-board')).toBeVisible({ timeout: 10_000 });
 }
 
 test.describe('F57 — Board-card polish', () => {

@@ -116,13 +116,10 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 /**
- * The dev frontend boots with the `vsCodeLayout` flag on by default, so
- * the lane-action cluster lives in the studio slim tab-bar header
- * (`studio-triage-*` testids). The kanban `<app-detail-header>` carries
- * a parallel `triage-*` cluster for the vsCodeLayout-off variant and is
- * mounted-but-hidden alongside the studio cluster while the flag is on,
- * so this spec targets the studio testids directly to avoid strict-mode
- * collisions across both render sites.
+ * The lane-action cluster lives in the studio view bar's task toolbar
+ * (`studio-triage-*` testids). The kanban `<app-detail-header>` still
+ * carries a hidden `triage-*` cluster, so this spec targets the studio
+ * testids directly to avoid strict-mode collisions across both render sites.
  */
 /**
  * Dismiss any toast overlay (e.g. an "Update failed" banner left from a
@@ -274,8 +271,8 @@ test('failed Accept error dialog closes with Escape and focuses the action', asy
  * Lane-action cluster anchored top-right of the detail view: a
  * lane-specific primary button and an overflow ⋯ menu of secondary
  * actions. Replaces the bottom-of-detail triage popover. The cluster is
- * rendered twice for the two shell variants (kanban detail-header vs
- * studio slim tab-bar header); the spec resolves the user-visible one.
+ * rendered twice (hidden kanban detail-header and the studio view bar's
+ * task toolbar); the spec resolves the user-visible one.
  */
 test.describe('Triage actions in detail header', () => {
   test('code-free review card explains its owner decision hold', async ({ page }) => {

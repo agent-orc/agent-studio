@@ -35,12 +35,12 @@
 
   <app-section-header title="Layout" [divider]="true" />
   <div class="appearance__row">
-    <span class="appearance__label" id="appearance-activitybar-label">Activity bar</span>
+    <span class="appearance__label" id="appearance-sidebar-label">Sidebar</span>
     <app-segmented-control
-      ariaLabel="Activity bar"
-      [options]="activityBarSideOptions"
-      [value]="activityBarSide()"
-      (valueChange)="setActivityBarSide($event)" />
+      ariaLabel="Sidebar"
+      [options]="sidebarOptions"
+      [value]="uiPrefs.sidebarCollapsed() ? 'rail' : 'full'"
+      (valueChange)="setSidebar($event)" />
   </div>
   <div class="appearance__row">
     <span class="appearance__copy">

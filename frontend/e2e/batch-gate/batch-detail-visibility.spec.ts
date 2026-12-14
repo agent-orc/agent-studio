@@ -167,10 +167,8 @@ for (const [name, card] of [
         await page.waitForTimeout(200);
         await expect(page.locator('[data-testid="execution-location-badge"]:visible')).toHaveCount(1);
         await expect(page.locator('[data-testid="studio-lane-select"]:visible')).toHaveCount(1);
-        await expect(page.getByTestId('studio-tab-list').getByRole('tab', { selected: true }))
-          .toBeInViewport();
-        expect(await page.getByTestId('studio-tab-list').evaluate(
-          element => getComputedStyle(element).scrollbarWidth)).toBe('none');
+        // The view bar names the open task (it replaced the editor tab strip).
+        await expect(page.getByTestId('studio-view-title')).toBeInViewport();
         await page.screenshot({ path: path.join(RESULTS_DIR, `header-${name}-${width}-${theme}.png`) });
       }
     }

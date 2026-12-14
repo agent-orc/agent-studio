@@ -1,8 +1,6 @@
 /** Subscription usage projection, footer entries, and detail surface. */
 export { UsageCliChipComponent } from './components/usage-cli-chip/usage-cli-chip';
 export { UsageCostChipComponent } from './components/usage-cost-chip/usage-cost-chip';
-export { StudioNavigationHeaderComponent } from './components/usage-cockpit-header/usage-cockpit-header';
-export type { CockpitNavItem, UsageDetailRequest } from './components/usage-cockpit-header/usage-cockpit-header';
 export { UsageCockpitService, USAGE_COCKPIT_REFRESH_MS } from './services/usage-cockpit.service';
 export { cliAbbreviation } from './usage-chip.util';
 export type { UsageChipFit } from './usage-chip.util';
@@ -35,7 +33,7 @@ export {
   describeLedgerScope,
   UNKNOWN,
 } from './usage-detail.util';
-export type { UsageDetailFocus, UsageDetailView, UsageLedgerScope } from './usage-detail.util';
+export type { UsageDetailFocus, UsageDetailRequest, UsageDetailView, UsageLedgerScope } from './usage-detail.util';
 export {
   buildCliChipView,
   buildCostChipView,

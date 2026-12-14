@@ -43,6 +43,8 @@ export const UNKNOWN = 'Unknown';
 
 /** Section the detail opens at. Every other section stays reachable. */
 export type UsageDetailFocus = ({ kind: 'cli' } & UsageCliIdentity) | { kind: 'capacity' } | { kind: 'cost' };
+/** A footer usage entry asks the shell to open the usage detail on one section. */
+export interface UsageDetailRequest { section: 'cli' | 'cost' | 'details'; cliId: string | null; }
 
 export interface UsageCliIdentity {
   cliId: string;

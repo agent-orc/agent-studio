@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-2818 - a card that cannot be picked says so where it claims to be queued.
@@ -244,6 +245,7 @@ function detail(card: Record<string, unknown>): Record<string, unknown> {
 
 async function installRoutes(page: Page, cards: readonly Record<string, unknown>[] = CARDS): Promise<void> {
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route(/\/api\/cli\/quota(\?|$)/, route => json(route, { clis: [] }));
   await page.route('**/api/v1/projects', route => json(route, [{
     id: 'PROJ-001', displayName: PROJECT, shortCode: 'PH', workspaceId: 'ws-default', archived: false,
@@ -334,7 +336,6 @@ async function openBoard(page: Page, cards: readonly Record<string, unknown>[] =
   await page.setViewportSize({ width: 1600, height: 960 });
   await page.clock.setFixedTime(new Date(NOW));
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '1');
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1,
       tabs: [{ kind: 'board', projectName: '__all__' }],

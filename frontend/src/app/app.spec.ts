@@ -6,6 +6,7 @@ import type { HttpRequest } from '@angular/common/http';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { App } from './app';
+import { ProjectOverlaysService } from './features/project-detail/runtime';
 import { TaskService } from './services/task.service';
 import type { RegistryWorkspaceListItem, TaskDetail, TaskInfo } from './models/task.model';
 import { ProjectLookupService } from './services/project-lookup.service';
@@ -54,16 +55,17 @@ describe('App workspace Feed navigation', () => {
     });
     const app = TestBed.inject(App);
     const feed = TestBed.inject(OrchestratorFeedStore);
+    const overlays = TestBed.inject(ProjectOverlaysService);
     const markSeen = vi.spyOn(feed, 'markAlertsSeen');
 
     app.openWorkspaceFeed();
     expect(app.studioTabState.activeTab()).toEqual({ kind: 'feed' });
-    expect(app.orchFeedProject()).toBeNull();
+    expect(overlays.orchFeedProject()).toBeNull();
     expect(markSeen).toHaveBeenCalledOnce();
 
     app.openWorkspaceFeed();
     expect(app.studioTabState.tabs().filter(tab => tab.kind === 'feed')).toHaveLength(1);
-    expect(app.orchFeedProject()).toBeNull();
+    expect(overlays.orchFeedProject()).toBeNull();
     expect(markSeen).toHaveBeenCalledTimes(2);
   });
 });
@@ -176,18 +178,15 @@ describe('App (smoke)', () => {
 });
 describe('App studio-tab mirror (pager reuse)', () => {
   const TAB_STORAGE_KEY = 'atp.studio.tabs.v1';
-  const VSCODE_FLAG_KEY = 'atp.flag.vsCodeLayout';
 
   afterEach(() => {
     TestBed.resetTestingModule();
     localStorage.removeItem(TAB_STORAGE_KEY);
-    localStorage.removeItem(VSCODE_FLAG_KEY);
   });
 
   async function configure(): Promise<App> {
     TestBed.resetTestingModule();
     localStorage.removeItem(TAB_STORAGE_KEY);
-    localStorage.setItem(VSCODE_FLAG_KEY, '1');
     TestBed.configureTestingModule({
       providers: [
         WORKSPACE_DIRECTORY_PROVIDER,
@@ -288,6 +287,21 @@ describe('App studio-tab mirror (pager reuse)', () => {
     ]);
     expect(app.studioTabState.activeKey()).toBe('task:C:/watch::task-a');
   });
+
+  it('closes the task view when its detail closes and returns to the previous view (AGT-5019)', async () => {
+    const app = await configure();
+    const selection = TestBed.inject(TaskSelectionService);
+    app.studioTabState.open({ kind: 'decision-desk' });
+    app.studioTabState.open({ kind: 'task', taskKey: 'C:/watch::task-a' });
+    selection.selected.set(taskDetail('task-a'));
+    TestBed.tick();
+
+    selection.closeDetail();
+    TestBed.tick();
+
+    expect(app.studioTabState.tabs().map(studioTabKey)).not.toContain('task:C:/watch::task-a');
+    expect(app.studioTabState.activeKey()).toBe('decision-desk');
+  });
 });
 
 describe('App browser-history lane reconciliation', () => {
@@ -371,13 +385,11 @@ describe('App browser-history lane reconciliation', () => {
  */
 describe('App active project scope on task open', () => {
   const TAB_STORAGE_KEY = 'atp.studio.tabs.v1';
-  const VSCODE_FLAG_KEY = 'atp.flag.vsCodeLayout';
   const ALL_BOARD_KEY = 'board:__all__';
 
   afterEach(() => {
     TestBed.resetTestingModule();
     localStorage.removeItem(TAB_STORAGE_KEY);
-    localStorage.removeItem(VSCODE_FLAG_KEY);
     localStorage.removeItem('activeProjects');
   });
 
@@ -385,7 +397,6 @@ describe('App active project scope on task open', () => {
     TestBed.resetTestingModule();
     localStorage.removeItem(TAB_STORAGE_KEY);
     localStorage.setItem('activeProjects', '[]');
-    localStorage.setItem(VSCODE_FLAG_KEY, '1');
     TestBed.configureTestingModule({
       providers: [
         WORKSPACE_DIRECTORY_PROVIDER,
