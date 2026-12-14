@@ -22,6 +22,7 @@ interface ChatTurn {
     includedBlocks: string[];
     capturedAt: string;
   };
+  proposals?: Record<string, unknown>[];
 }
 
 const TASK_INFO = {
@@ -83,11 +84,32 @@ function json(route: Route, body: unknown): Promise<void> {
 async function installRoutes(
   page: Page,
   chatPosts: { url: string; body: Record<string, unknown> }[],
+  seed: ChatTurn[] = [],
+  proposalCalls: string[] = [],
 ): Promise<void> {
-  const turns: ChatTurn[] = [];
+  const turns: ChatTurn[] = [...seed];
   await page.route('**/api/**', async route => {
     const request = route.request();
     const pathname = decodeURIComponent(new URL(request.url()).pathname);
+
+    // CH-7: approve, reject and undo of one chat proposal.
+    const decision = /\/api\/runner\/task:[^/]+\/[^/]+\/orchestrator-chat\/proposals\/([^/]+)\/(approve|reject|undo)$/
+      .exec(pathname);
+    if (decision && request.method() === 'POST') {
+      const [, proposalId, verb] = decision;
+      proposalCalls.push(`${verb}:${proposalId}`);
+      const now = new Date().toISOString();
+      for (const turn of turns) {
+        turn.proposals = turn.proposals?.map(item => item['id'] !== proposalId ? item
+          : verb === 'approve' ? { ...item, status: 'executed', finishedAt: now,
+            resultKey: item['kind'] === 'card.create' ? 'AGT-2601' : TASK_KEY,
+            resultId: item['kind'] === 'card.create' ? 'chat-drafted-card' : TASK_ID }
+          : verb === 'reject' ? { ...item, status: 'rejected', finishedAt: now }
+          : { ...item, undoneAt: now });
+      }
+      const proposal = turns.flatMap(turn => turn.proposals ?? []).find(item => item['id'] === proposalId) ?? null;
+      return json(route, { contextKey: CONTEXT_KEY, proposal });
+    }
 
     if (/\/api\/runner\/task:[^/]+\/[^/]+\/orchestrator-chat$/.test(pathname)) {
       if (request.method() === 'GET') return json(route, { project: PROJECT, turns });
@@ -165,6 +187,9 @@ async function installRoutes(
         sources: [],
       });
     }
+    if (/\/api\/projects\/[^/]+\/dossier-item-references$/.test(pathname)) {
+      return json(route, { prefixes: {}, dossiers: [] });
+    }
     if (/\/api\/projects\/[^/]+\/workbenches$/.test(pathname)) {
       return json(route, { items: [] });
     }
@@ -230,7 +255,7 @@ test('Task detail uses the Orchestrator side sheet for task context without a Ch
     `Questions automatically refer to ${TASK_KEY}.`,
   );
   await expect(sideSheet.getByTestId('orch-task-context-note')).toContainText(
-    'Answers do not start, pause, or continue the task agent.',
+    'Answers only propose actions; the task agent continues only after you approve.',
   );
   await expect(page.getByTestId('activity-chat-compose')).toBeVisible();
 
@@ -257,4 +282,93 @@ test('Task detail uses the Orchestrator side sheet for task context without a Ch
   await captureWorkspace(page, testInfo, 'task-context-sidesheet-light');
   await setTheme(page, 'dark');
   await captureWorkspace(page, testInfo, 'task-context-sidesheet-dark');
+});
+
+const PROPOSAL_REPLY: ChatTurn = {
+  id: 'reply-proposals',
+  ts: '2026-12-14T10:00:00Z',
+  role: 'orchestrator',
+  text: `${TASK_KEY} has its review notes answered. I propose two actions.`,
+  proposals: [
+    {
+      id: 'reply-proposals-1', contextKey: CONTEXT_KEY, project: PROJECT, turnId: 'reply-proposals',
+      origin: 'model', kind: 'card.continue',
+      args: { card: TASK_KEY, prompt: 'Apply the review notes and rerun the focused tests.' },
+      rationale: 'The review notes are answered and the card is in 2-ready.',
+      effect: `Continues ${TASK_KEY} "Keep task conversations in the Orchestrator side sheet" (2-ready) with the follow-up "Apply the review notes and rerun the focused tests.". This can start a run.`,
+      requiresApproval: true, undoable: false, status: 'proposed', createdAt: '2026-12-14T10:00:00Z',
+    },
+    {
+      id: 'reply-proposals-2', contextKey: CONTEXT_KEY, project: PROJECT, turnId: 'reply-proposals',
+      origin: 'model', kind: 'card.create',
+      args: { title: 'Document the chat action allow-list' },
+      rationale: 'The allow-list is not described in the operator guide yet.',
+      effect: `Creates card "Document the chat action allow-list" in 0-backlog of ${PROJECT}.`,
+      requiresApproval: false, undoable: true, status: 'proposed', createdAt: '2026-12-14T10:00:00Z',
+    },
+    {
+      id: 'reply-proposals-3', contextKey: CONTEXT_KEY, project: PROJECT, turnId: 'reply-proposals',
+      origin: 'model', kind: 'card.move', args: { card: TASK_KEY, lane: '6-completed' },
+      rationale: 'The card text says it is done.', effect: '', requiresApproval: true, undoable: false,
+      status: 'failed', createdAt: '2026-12-14T10:00:00Z',
+      error: 'A chat proposal cannot move a card to 6-completed. Acceptance stays a Human Review decision.',
+    },
+  ],
+};
+
+test('Chat proposals: continue waits for Approve, a Backlog draft runs on one click with Undo (CH-7)', async (
+  { page },
+  testInfo,
+) => {
+  const proposalCalls: string[] = [];
+  const taskAgentMutations: string[] = [];
+  await installRoutes(page, [], [PROPOSAL_REPLY], proposalCalls);
+  page.on('request', (request: Request) => {
+    if (request.method() === 'GET') return;
+    const pathname = new URL(request.url()).pathname;
+    if (/\/api\/(?:v1\/projects\/[^/]+\/)?tasks\/[^/]+\/(?:start|stop|continue|move)$/.test(pathname)
+      || /\/api\/tasks\/?$/.test(pathname)) taskAgentMutations.push(pathname);
+  });
+
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto(`/?job=${TASK_ID}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+  await expect(page.getByTestId('inspector-tab-activity')).toBeVisible({ timeout: 15_000 });
+  await dismissDevErrorDialog(page);
+  await expect(page.getByTestId('activity-chat-compose')).toBeVisible();
+  await dismissDevErrorDialog(page);
+  await page.getByTestId('studio-nav-chat').click();
+
+  const sheet = page.getByTestId('orch-side-sheet');
+  const proposals = sheet.getByTestId('orch-chat-proposals');
+  await expect(proposals).toBeVisible();
+  const continueBlock = sheet.getByTestId('orch-chat-proposal-reply-proposals-1');
+  await expect(continueBlock.getByTestId('orch-chat-proposal-effect')).toContainText('This can start a run.');
+  await expect(continueBlock).toContainText('Needs approval');
+  const draft = sheet.getByTestId('orch-chat-proposal-reply-proposals-2');
+  await expect(draft).toContainText('Create card: Document the chat action allow-list');
+  await expect(draft.getByTestId('orch-chat-proposal-effect')).toHaveCount(0);
+  await expect(sheet.getByTestId('orch-chat-proposal-reply-proposals-3')).toContainText('cannot move a card to 6-completed');
+  await expect(sheet.getByTestId('orch-chat-proposal-approve-reply-proposals-3')).toHaveCount(0);
+  expect(proposalCalls).toEqual([]);
+
+  await setTheme(page, 'light');
+  await captureWorkspace(page, testInfo, 'chat-proposals-light');
+  await setTheme(page, 'dark');
+  await captureWorkspace(page, testInfo, 'chat-proposals-dark');
+
+  const click = (testId: string) => sheet.getByTestId(testId).click();
+  await click('orch-chat-proposal-approve-reply-proposals-2');
+  await expect(draft).toContainText('Done: AGT-2601');
+  await expect(sheet.getByTestId('orch-chat-proposal-undo-reply-proposals-2')).toBeVisible();
+  await click('orch-chat-proposal-approve-reply-proposals-1');
+  await expect(continueBlock).toContainText(`Done: ${TASK_KEY}`);
+  await click('orch-chat-proposal-undo-reply-proposals-2');
+  await expect(draft).toContainText('Undone');
+
+  expect(proposalCalls).toEqual(['approve:reply-proposals-2', 'approve:reply-proposals-1', 'undo:reply-proposals-2']);
+  // The browser never calls a board route itself; the Studio executes approved proposals.
+  expect(taskAgentMutations).toEqual([]);
+  await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
+  await setTheme(page, 'dark');
+  await captureWorkspace(page, testInfo, 'chat-proposals-executed-dark');
 });

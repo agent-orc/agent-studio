@@ -207,6 +207,47 @@ export interface OrchestratorChatTurn {
   errorMessage?: string | null;
   contextReceipt?: OrchestratorContextReceipt | null;
   attachments?: OrchestratorChatAttachment[] | null;
+  /** Typed action proposals of this reply (CH-7), attached by the backend on read. */
+  proposals?: ChatActionProposal[] | null;
+}
+
+/**
+ * One typed action a reply proposed (CH-7, backend `ChatActionProposal`).
+ * `requiresApproval` is false only for `card.create` into Backlog, which
+ * runs on one click and offers Undo (decision CH-D3 option A).
+ */
+export interface ChatActionProposal {
+  id: string;
+  contextKey: string;
+  project: string;
+  turnId: string;
+  origin: 'model' | 'directive';
+  /** `card.create`, `card.move`, `card.continue` or `dossier.document`; a refused proposal may carry another kind. */
+  kind: string;
+  args: Record<string, unknown>;
+  rationale: string;
+  effect: string;
+  requiresApproval: boolean;
+  undoable: boolean;
+  /** Lifecycle (`ChatActionStatuses`). */
+  status: 'proposed' | 'approved' | 'rejected' | 'executed' | 'failed';
+  createdAt: string;
+  decidedAt?: string | null;
+  decidedBy?: string | null;
+  finishedAt?: string | null;
+  resultKey?: string | null;
+  resultId?: string | null;
+  error?: string | null;
+  undoneAt?: string | null;
+  undoneBy?: string | null;
+}
+
+/** Answer of the chat action routes (CH-7). */
+export interface ChatActionResponse {
+  contextKey: string;
+  proposal: ChatActionProposal | null;
+  code?: string | null;
+  error?: string | null;
 }
 
 /** Status of a streamed chat turn (CH-1, `OrchestratorChatTurnStatus`). */
