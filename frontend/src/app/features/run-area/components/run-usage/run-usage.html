@@ -1,0 +1,97 @@
+<section class="run-page" data-testid="run-usage">
+  <header class="run-head">
+    <h2 class="run-head__title">Usage</h2>
+    <p class="run-head__meta">Subscription windows, current runs and the capacity queue</p>
+  </header>
+
+  <section class="run-panel run-panel--flush" data-testid="run-usage-windows">
+    <header class="run-panel__head">
+      <h3 class="run-panel__title">Subscription windows</h3>
+      @if (usage(); as current) { <p class="run-panel__sub">Snapshot {{ utc(current.generatedAt) }}</p> }
+    </header>
+    @if (usage()) {
+      <div class="run-table-wrap">
+        <table class="run-table">
+          <thead><tr><th scope="col">CLI</th><th scope="col">Window</th><th scope="col" class="run-num">Used</th><th scope="col">Resets</th></tr></thead>
+          <tbody>
+            @for (row of windows(); track row.key) {
+              <tr data-testid="run-usage-window-row">
+                <td><span class="run-strong">{{ row.cli }}</span>@if (row.plan) { <span class="run-dim"> · {{ row.plan }}</span> }</td>
+                <td>{{ row.window.label }}</td>
+                <td class="run-num">{{ row.window.usedPct === null ? 'Not reported' : row.window.usedPct + ' %' }}</td>
+                <td class="run-dim">{{ row.window.resetAtUtc ? utc(row.window.resetAtUtc) : (row.window.resetLabel || '—') }}</td>
+              </tr>
+            } @empty {
+              <tr><td colspan="4" class="run-dim">No CLI reports a subscription window.</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else if (usageFailed()) {
+      <p class="run-empty" role="alert">The usage snapshot could not be read (GET /api/usage/cockpit).</p>
+    } @else {
+      <p class="run-empty" role="status">Loading usage…</p>
+    }
+  </section>
+
+  <div class="run-grid">
+    <section class="run-panel run-panel--flush" data-testid="run-usage-runs">
+      <header class="run-panel__head">
+        <h3 class="run-panel__title">Runs this week<span class="run-count">{{ runs().length }}</span></h3>
+        <p class="run-panel__sub">Effective CLI and model, provisional cost</p>
+      </header>
+      @if (runs().length) {
+        <div class="run-table-wrap">
+          <table class="run-table">
+            <thead><tr><th scope="col">Card</th><th scope="col">Route</th><th scope="col" class="run-num">Cost</th></tr></thead>
+            <tbody>
+              @for (run of runs(); track run.id) {
+                <tr data-testid="run-usage-run-row">
+                  <td>
+                    @if (run.taskKey) { <a class="run-key" [href]="'#/tasks/' + run.taskKey">{{ run.taskKey }}</a> } @else { <span class="run-dim">{{ run.taskId }}</span> }
+                    <div class="run-dim">{{ run.projectId }}</div>
+                  </td>
+                  <td>{{ run.effectiveCli }} · {{ run.effectiveModel }}@if (run.fallbackReason) { <div class="run-dim">Fallback: {{ run.fallbackReason }}</div> }</td>
+                  <td class="run-num">{{ cost(run.provisionalCostUsd) }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else {
+        <p class="run-empty">{{ usage() ? 'No run in the usage week.' : 'Runs appear with the usage snapshot.' }}</p>
+      }
+    </section>
+
+    <section class="run-panel run-panel--flush" data-testid="run-usage-queue">
+      <header class="run-panel__head">
+        <h3 class="run-panel__title">Capacity queue<span class="run-count">{{ queued()?.length ?? 0 }}</span></h3>
+        <p class="run-panel__sub">Cards that wait or run on a fallback route</p>
+      </header>
+      @if (queued(); as cards) {
+        @if (cards.length) {
+          <div class="run-table-wrap">
+            <table class="run-table">
+              <thead><tr><th scope="col">Card</th><th scope="col">Outcome</th><th scope="col">Reason</th></tr></thead>
+              <tbody>
+                @for (card of cards; track card.project + card.cardKey) {
+                  <tr data-testid="run-usage-queue-row">
+                    <td><a class="run-key" [href]="'#/tasks/' + card.cardKey">{{ card.cardKey }}</a><div class="run-dim">{{ card.project }}</div></td>
+                    <td class="run-nowrap">{{ card.outcome }}@if (card.targetCli) { <div class="run-dim">{{ card.targetCli }} · {{ card.targetModel }}</div> }</td>
+                    <td>{{ card.reason }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        } @else {
+          <p class="run-empty">No card waits for capacity.</p>
+        }
+      } @else if (capacity().state === 'failed') {
+        <p class="run-empty" role="alert">The capacity route could not be read (GET /api/operator/capacity).</p>
+      } @else {
+        <p class="run-empty" role="status">Loading the capacity queue…</p>
+      }
+    </section>
+  </div>
+</section>

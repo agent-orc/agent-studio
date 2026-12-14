@@ -41,6 +41,8 @@ interface BoardCell {
   column: DocumentColumn;
   label: string;
   unavailable: boolean;
+  /** AGT-5022: an empty Draft lane collapses to a narrow rail (Increment 3). */
+  rail: boolean;
   cards: BoardCard[];
 }
 
@@ -173,6 +175,7 @@ export class DocumentBoardComponent {
       cards.push(card);
       byColumn.set(card.column, cards);
     }
+    const draftEmpty = !byColumn.get('draft')?.length;
     return rows.map(row => {
       const kind = kindRows ? row.id : singleKind;
       const states = kind === UNSET ? this.overview().unsetKindStates : kind ? this.kinds().get(kind)?.states : undefined;
@@ -182,12 +185,17 @@ export class DocumentBoardComponent {
           column,
           label: singleKind && options?.length ? options.map(option => option.label).join(' / ') : label,
           unavailable: options?.length === 0,
+          rail: column === 'draft' && draftEmpty,
           cards: (byColumn.get(column) ?? []).filter(card => !kindRows || card.filters.kind.includes(row.id)),
         };
       });
       return { ...row, cells, count: cells.reduce((count, cell) => count + cell.cards.length, 0) };
     });
   });
+
+  /** Grid tracks of the lanes: a collapsed lane takes the rail width, every other lane an equal share. */
+  readonly columnTracks = computed(() => (this.rows()[0]?.cells ?? [])
+    .map(cell => cell.rail ? 'var(--studio-rail-width)' : 'minmax(0, 1fr)').join(' '));
 
   constructor() {
     afterNextRender(() => this.surface().nativeElement.focus({ preventScroll: true }));

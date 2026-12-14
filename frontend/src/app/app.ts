@@ -86,7 +86,7 @@ import {
 } from './features/shell';
 import { UiPreferencesService } from './core/workspace/ui-preferences.service';
 import { WorkspaceManagerService } from './core/workspace/workspace-manager.service';
-import { WorkspaceOverlaysService, type WorkspaceSettingsSection } from './core/workspace/workspace-overlays.service';
+import { WorkspaceOverlaysService, workspaceSettingsPage, type WorkspaceSettingsSection } from './core/workspace/workspace-overlays.service';
 import {
   OnboardProjectDialogComponent,
   WorkspaceCreateDialogComponent,
@@ -311,6 +311,9 @@ export class App implements OnInit, OnDestroy {
   readonly costBreakdownOpen = inject(CostBreakdownService).open;
   readonly mediaLightboxOpen = inject(MediaLightboxService).active;
   readonly workspaceOverlaysOpen = inject(WorkspaceOverlaysService).anyOpen;
+  /** AGT-5022: the System tools menu belongs to the Workspace settings page, not to Users, Installation or Instructions. */
+  readonly workspaceSettingsPageActive = computed(() => this.studioTabState.activeTab()?.kind === 'workspace-settings'
+    && workspaceSettingsPage(this.workspaceOverlays.section()) === 'settings');
   readonly codexSignInRequest = inject(CodexSignInDialogService).request;
   readonly claudeSignInRequest = inject(ClaudeSignInDialogService).request;
   readonly chatProjectRequest = signal<{ projectName: string } | null>(null);
@@ -1948,6 +1951,13 @@ export class App implements OnInit, OnDestroy {
         this.studioTabState.open({ kind: 'welcome', page: 'chats' });
         break;
       case 'welcome':
+        if (route.page === 'development' || route.page === 'delivery' || route.page === 'operations') {
+          // AGT-5023: `#/<area>` names the first tab; write it without a history entry.
+          const canonical = studioRouteForTab(route);
+          if (canonical) replaceStudioRoute(canonical);
+          this.studioTabState.open(route);
+          break;
+        }
         this.studioTabState.open(route.page ? { kind: 'welcome', page: route.page } : { kind: 'welcome' });
         break;
       case 'graph': {
@@ -1985,6 +1995,9 @@ export class App implements OnInit, OnDestroy {
         break;
       case 'structure':
         this.studioTabState.open({ kind: 'structure', ...(projectName ? { projectName } : {}) });
+        break;
+      case 'progress':
+        this.studioTabState.open({ kind: 'welcome', page: 'progress', ...(projectName ? { projectName } : {}) });
         break;
       case 'task': {
         // Re-applying the same task's address (once the project list loads)

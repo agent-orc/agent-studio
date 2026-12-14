@@ -1,5 +1,5 @@
-import type { DecisionsView, StudioTab } from '../../core/navigation/studio-tab';
-import type { WorkspaceSettingsSection } from '../../core/workspace/workspace-overlays.service';
+import type { DecisionsView, RunPageTab, StudioTab } from '../../core/navigation/studio-tab';
+import { WORKSPACE_SETTINGS_PAGE_TITLES, workspaceSettingsPage, type WorkspaceSettingsSection } from '../../core/workspace/workspace-overlays.service';
 
 /**
  * Increment 3 sidebar (AGT-5019, docs/design/README.md "Shell mapping").
@@ -7,13 +7,17 @@ import type { WorkspaceSettingsSection } from '../../core/workspace/workspace-ov
  * The sidebar names areas; each area opens an existing Studio view until its
  * area card replaces it (AGT-5020 to AGT-5023). AGT-5020 replaced the Work
  * group: Overview across all projects, the Taskboard in Plan / Run / Decide,
- * the Projects list and one Decisions area with a tab per hash route. An area with more than one
+ * the Projects list and one Decisions area with a tab per hash route.
+ * AGT-5026 added Progress & Story after Decisions (owner decision E7).
+ * AGT-5023 replaced the first views of Development, Delivery and Operations
+ * with the Increment 3 Run pages; the views they opened before follow as
+ * further tabs. An area with more than one
  * view shows the others as view tabs in the view bar, so every view the
  * retired activity bar, Explorer tree, tab strip and More menu reached stays
  * reachable from the sidebar.
  */
 export type StudioNavItemId =
-  | 'overview' | 'taskboard' | 'projects' | 'decisions' | 'chat'
+  | 'overview' | 'taskboard' | 'projects' | 'decisions' | 'progress' | 'chat'
   | 'documents' | 'wiki' | 'goals' | 'team' | 'instructions'
   | 'development' | 'delivery' | 'operations' | 'insights'
   | 'users' | 'installation' | 'settings' | 'style-system';
@@ -27,8 +31,12 @@ export type StudioNavTarget =
   | { kind: 'board' }
   | { kind: 'projects' }
   | { kind: 'decisions'; view: DecisionsView }
+  | { kind: 'progress' }
+  | { kind: 'run'; tab: RunPageTab }
   | { kind: 'chat' }
-  | { kind: 'workbenches' }
+  | { kind: 'documents' }
+  | { kind: 'wiki' }
+  | { kind: 'instructions' }
   | { kind: 'hub'; section: string }
   | { kind: 'goals' }
   | { kind: 'team' }
@@ -49,6 +57,8 @@ export interface StudioNavItem {
   readonly label: string;
   /** The first view is what the sidebar item opens. */
   readonly views: readonly StudioNavView[];
+  /** A separate page the item links to in a new browser tab instead of opening a view. */
+  readonly href?: string;
   /** Shown only to owner and operator sessions; product and approver sessions never reached these views. */
   readonly operatorOnly?: true;
 }
@@ -71,6 +81,13 @@ function view(id: string, label: string, target: StudioNavTarget): StudioNavView
   return { id, label, target };
 }
 
+/**
+ * The component catalogue (`frontend/projects/studio-ui-catalogue`), built
+ * into the Studio bundle under `/catalogue/` by `npm run build` (AGT-5022).
+ */
+const COMPONENT_CATALOGUE_HREF = '/catalogue/index.html';
+
+
 export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
   {
     id: 'work', label: 'Work', items: [
@@ -86,30 +103,41 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         view('log', 'Log', { kind: 'decisions', view: 'log' }),
         view('changes', 'Changes', { kind: 'decisions', view: 'changes' }),
         view('activity', 'Activity', { kind: 'decisions', view: 'activity' })),
+      operatorItem('progress', 'Progress & Story', view('progress', 'Progress & Story', { kind: 'progress' })),
       item('chat', 'Chat', view('chat', 'Chat', { kind: 'chat' })),
     ],
   },
   {
     id: 'context', label: 'Context', items: [
-      item('documents', 'Documents', view('documents', 'Documents', { kind: 'workbenches' })),
-      item('wiki', 'Wiki', view('wiki', 'Wiki', { kind: 'hub', section: 'wiki' })),
+      item('documents', 'Documents', view('documents', 'Documents', { kind: 'documents' })),
+      item('wiki', 'Wiki', view('wiki', 'Wiki', { kind: 'wiki' })),
       item('goals', 'Goals', view('goals', 'Goals', { kind: 'goals' })),
       item('team', 'Team', view('team', 'Team', { kind: 'team' })),
-      operatorItem('instructions', 'Instructions', view('prompts', 'Instructions', { kind: 'settings', section: 'prompts' })),
+      operatorItem('instructions', 'Instructions', view('prompts', 'Instructions', { kind: 'instructions' })),
     ],
   },
   {
     id: 'run', label: 'Run', items: [
       operatorItem('development', 'Development',
+        view('overview', 'Overview', { kind: 'run', tab: { kind: 'welcome', page: 'development', view: 'overview' } }),
+        view('completed', 'Completed', { kind: 'run', tab: { kind: 'welcome', page: 'development', view: 'completed' } }),
+        view('hosts', 'Hosts & slots', { kind: 'run', tab: { kind: 'welcome', page: 'development', view: 'hosts' } }),
+        view('usage', 'Usage', { kind: 'run', tab: { kind: 'welcome', page: 'development', view: 'usage' } }),
         view('integration', 'Integration', { kind: 'hub', section: 'integration' }),
         view('git', 'Git', { kind: 'hub', section: 'git' }),
         view('urls', 'Project URLs', { kind: 'hub', section: 'project-urls' })),
       operatorItem('delivery', 'Delivery',
-        view('deployments', 'Deployments', { kind: 'deployment-dashboard' }),
-        view('deploy', 'Project deploy', { kind: 'hub', section: 'deploy' }),
-        view('releases', 'Releases', { kind: 'hub', section: 'releases' })),
+        view('environments', 'Environments', { kind: 'run', tab: { kind: 'welcome', page: 'delivery', view: 'environments' } }),
+        view('flow', 'Deploy flow', { kind: 'run', tab: { kind: 'welcome', page: 'delivery', view: 'flow' } }),
+        view('history', 'Deploy history', { kind: 'run', tab: { kind: 'welcome', page: 'delivery', view: 'history' } }),
+        view('releases', 'Releases', { kind: 'hub', section: 'releases' }),
+        view('deployments', 'Deployment matrix', { kind: 'deployment-dashboard' }),
+        view('deploy', 'Project deploy', { kind: 'hub', section: 'deploy' })),
       operatorItem('operations', 'Operations',
-        view('structure', 'Structure', { kind: 'structure' }),
+        view('overview', 'Overview', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'overview' } }),
+        view('structure', 'Topology', { kind: 'structure' }),
+        view('monitoring', 'Monitoring', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'monitoring' } }),
+        view('backups', 'Backups', { kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'backups' } }),
         view('hosts', 'Remote hosts', { kind: 'settings', section: 'remote-hosts' }),
         view('project-operations', 'Project operations', { kind: 'hub', section: 'operations' }),
         view('environment', 'Environment', { kind: 'environment' })),
@@ -124,10 +152,15 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
       operatorItem('users', 'Users', view('access', 'Users', { kind: 'settings', section: 'access' })),
       operatorItem('installation', 'Installation', view('first-run', 'Installation', { kind: 'settings', section: 'first-run' })),
       operatorItem('settings', 'Workspace settings', view('settings', 'Workspace settings', { kind: 'settings', section: 'overview' })),
-      operatorItem('style-system', 'Style system', view('appearance', 'Style system', { kind: 'settings', section: 'appearance' })),
+      { ...operatorItem('style-system', 'Style system'), href: COMPONENT_CATALOGUE_HREF },
     ],
   },
 ];
+
+/** Title of the page a Workspace settings section shows on (AGT-5022). */
+export function workspaceSettingsPageTitle(section: string): string {
+  return WORKSPACE_SETTINGS_PAGE_TITLES[workspaceSettingsPage(section)];
+}
 
 const STUDIO_NAV_ITEMS: readonly StudioNavItem[] = STUDIO_NAV_GROUPS.flatMap(group => group.items);
 
@@ -163,7 +196,7 @@ const HUB_RAIL_LOCATIONS: Readonly<Record<string, StudioNavLocation>> = {
   operations: { item: 'operations', view: 'project-operations' },
   'cycle-time': { item: 'insights', view: 'cycle-time' },
   'token-usage': { item: 'insights', view: 'tokens' },
-  prompts: { item: 'instructions', view: null },
+  prompts: { item: 'instructions', view: 'prompts' },
 };
 
 const SETTINGS_LOCATIONS: Readonly<Partial<Record<string, StudioNavLocation>>> = {
@@ -171,7 +204,6 @@ const SETTINGS_LOCATIONS: Readonly<Partial<Record<string, StudioNavLocation>>> =
   'first-run': { item: 'installation', view: 'first-run' },
   prompts: { item: 'instructions', view: 'prompts' },
   'remote-hosts': { item: 'operations', view: 'hosts' },
-  appearance: { item: 'style-system', view: 'appearance' },
 };
 
 /**
@@ -184,6 +216,9 @@ export function resolveStudioNav(tab: StudioTab | null, settingsSection: string,
   switch (tab.kind) {
     case 'welcome':
       if (tab.page === 'projects') return { item: 'projects', view: 'projects' };
+      if (tab.page === 'progress') return { item: 'progress', view: 'progress' };
+      if (tab.page === 'development' || tab.page === 'delivery' || tab.page === 'operations')
+        return { item: tab.page, view: tab.view };
       return { item: 'overview', view: tab.page === 'chats' ? 'chats' : 'overview' };
     case 'feed': return { item: 'overview', view: 'feed' };
     case 'magazine': return { item: 'overview', view: 'magazine' };

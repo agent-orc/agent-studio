@@ -53,6 +53,9 @@ async function stubNetworkedOwner(page: Page): Promise<ReturnType<typeof accessS
   const state = accessState();
   const owner = { id: 'usr_owner', username: 'robert', displayName: 'Robert', role: 'owner', projects: [], disabled: false, mustChangePassword: false, hasFactor: true };
   const status = { profile: 'networked', bootstrapRequired: false, authenticated: true, user: owner };
+  // The operator batch sheet loads once the area renders; keep it off the real
+  // backend, whose 401 would sign the stubbed Owner out.
+  await page.route('**/api/auth/iam/operator-batches', route => json(route, []));
   await page.route('**/hubs/v1/studio/negotiate?*', route => json(route, {
     negotiateVersion: 1, connectionId: 'access-e2e', connectionToken: 'access-e2e',
     availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }],
@@ -109,7 +112,9 @@ async function stubNetworkedOwner(page: Page): Promise<ReturnType<typeof accessS
 
 async function openAccess(page: Page) {
   await page.goto('/#/workspace/settings/access', { waitUntil: 'domcontentloaded', timeout: 30_000 });
-  await expect(page.getByTestId('workspace-settings-rail-access')).toBeAttached({ timeout: 30_000 });
+  // AGT-5022: the overlay route forwards to the Users page.
+  await expect(page).toHaveURL(/#\/users$/, { timeout: 30_000 });
+  await expect(page.getByTestId('workspace-access-overlay')).toBeAttached({ timeout: 30_000 });
   const access = page.getByTestId('access-area');
   await expect(access.getByRole('heading', { name: /^People/ })).toBeVisible();
   return access;

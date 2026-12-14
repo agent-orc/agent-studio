@@ -12,6 +12,7 @@
  * | activity bar Activity / Chats panels | Overview area: Activity, Chat sessions tabs  |
  * | activity bar Agents / CLI panel      | Workspace settings (CLI management)          |
  * | header Settings, Team, Magazine      | sidebar Workspace settings, Team, Overview   |
+ * | Documents list (AGT-5022)            | `openDocumentsList` (Documents opens a board) |
  * | header Project Chat                  | sidebar Chat                                 |
  * | header Environment                   | Operations area: Environment view tab        |
  * | editor tab strip                     | the view bar title (`studio-view-title`)     |
@@ -78,6 +79,19 @@ export async function openWorkspaceSettings(page: Page): Promise<Locator> {
   const settings = page.getByTestId('workspace-settings-inline');
   await expect(settings).toBeVisible({ timeout: 20_000 });
   return settings;
+}
+
+/**
+ * The Documents list. The sidebar Documents item opens the board by state
+ * (AGT-5022); the list is the other choice of the view switch.
+ */
+export async function openDocumentsList(page: Page): Promise<Locator> {
+  await openSidebarItem(page, 'documents');
+  const overview = page.getByTestId('workbench-overview');
+  await expect(overview).toBeVisible({ timeout: 20_000 });
+  await overview.getByRole('group', { name: 'Documents view' }).getByRole('button', { name: 'List' }).click();
+  await expect(page.getByTestId('document-board')).toHaveCount(0);
+  return overview;
 }
 
 /** The orchestrator chat sessions page (the former sidebar Chats panel). */

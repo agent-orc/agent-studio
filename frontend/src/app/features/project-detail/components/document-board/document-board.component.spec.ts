@@ -159,6 +159,24 @@ describe('DocumentBoardComponent', () => {
     expect(root.querySelector('[data-document-id="4"]')).toBeTruthy();
   });
 
+  it('collapses an empty Draft lane to a rail and expands it again when a draft shows (AGT-5022)', () => {
+    const { fixture, root } = render();
+    const rail = () => root.querySelector('[data-testid="document-board-draft-rail"]');
+    const tracks = () => root.querySelector<HTMLElement>('.board-columns')!.style.getPropertyValue('--document-board-tracks');
+    expect(rail()).toBeNull();
+    expect(root.querySelector('[data-document-column="draft"] [data-document-id="3"]')).toBeTruthy();
+    expect(tracks()).toBe('minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr)');
+
+    clickChip(root, 'Research');
+    fixture.detectChanges();
+    expect(rail()?.getAttribute('aria-label')).toBe('Draft, no documents');
+    expect(tracks()).toBe('var(--studio-rail-width) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr)');
+
+    clickChip(root, 'Research');
+    fixture.detectChanges();
+    expect(rail()).toBeNull();
+  });
+
   it('refuses an unavailable drop, then requires a state and reason before moving a Decision', () => {
     const { fixture, root, http } = render();
     const moved = vi.fn();

@@ -29,6 +29,7 @@ internal static partial class TeamMembersRegistration
         registrations.AddSingleton<IStudioDataValidator, TeamDefinitionValidator>();
         registrations.AddSingleton<TeamDefinitionReader>();
         registrations.AddTeamDecisions();
+        registrations.AddChronicler(publicDemoExecutionProfile, registrationOrder);
         registrations.AddSingleton<TeamChangeLog>();
         registrations.AddSingleton<TeamHandover>();
         registrations.AddSingleton<TeamRetirements>();

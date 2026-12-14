@@ -4,7 +4,7 @@ import { STUDIO_NAV_GROUPS, resolveStudioNav, studioNavItem, visibleNavGroups } 
 describe('Increment 3 shell mapping (AGT-5019)', () => {
   it('lists the four groups and their items in prototype order', () => {
     expect(STUDIO_NAV_GROUPS.map(group => [group.label, group.items.map(item => item.label)])).toEqual([
-      ['Work', ['Overview', 'Taskboard', 'Projects', 'Decisions', 'Chat']],
+      ['Work', ['Overview', 'Taskboard', 'Projects', 'Decisions', 'Progress & Story', 'Chat']],
       ['Context', ['Documents', 'Wiki', 'Goals', 'Team', 'Instructions']],
       ['Run', ['Development', 'Delivery', 'Operations', 'Insights']],
       ['Administration', ['Users', 'Installation', 'Workspace settings', 'Style system']],
@@ -19,6 +19,13 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     ]);
   });
 
+  it('puts Progress & Story after Decisions for owner and operator sessions (AGT-5026)', () => {
+    const work = STUDIO_NAV_GROUPS[0].items.map(entry => entry.id);
+    expect(work.indexOf('progress')).toBe(work.indexOf('decisions') + 1);
+    expect(studioNavItem('progress').operatorOnly).toBe(true);
+    expect(studioNavItem('progress').views.map(view => view.label)).toEqual(['Progress & Story']);
+  });
+
   it('gives Decisions one view tab per Increment 3 tab (AGT-5020)', () => {
     expect(studioNavItem('decisions').views.map(view => [view.id, view.label])).toEqual([
       ['needs', 'Needs decision'], ['log', 'Log'], ['changes', 'Changes'], ['activity', 'Activity'],
@@ -30,20 +37,41 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     expect(first('overview')).toEqual({ kind: 'overview' });
     expect(first('taskboard')).toEqual({ kind: 'board' });
     expect(first('decisions')).toEqual({ kind: 'decisions', view: 'needs' });
+    expect(first('progress')).toEqual({ kind: 'progress' });
     expect(first('chat')).toEqual({ kind: 'chat' });
-    expect(first('documents')).toEqual({ kind: 'workbenches' });
-    expect(first('wiki')).toEqual({ kind: 'hub', section: 'wiki' });
+    expect(first('documents')).toEqual({ kind: 'documents' });
+    expect(first('wiki')).toEqual({ kind: 'wiki' });
     expect(first('goals')).toEqual({ kind: 'goals' });
     expect(first('team')).toEqual({ kind: 'team' });
-    expect(first('instructions')).toEqual({ kind: 'settings', section: 'prompts' });
-    expect(first('development')).toEqual({ kind: 'hub', section: 'integration' });
-    expect(first('delivery')).toEqual({ kind: 'deployment-dashboard' });
-    expect(first('operations')).toEqual({ kind: 'structure' });
+    expect(first('instructions')).toEqual({ kind: 'instructions' });
+    expect(first('development')).toEqual({ kind: 'run', tab: { kind: 'welcome', page: 'development', view: 'overview' } });
+    expect(first('delivery')).toEqual({ kind: 'run', tab: { kind: 'welcome', page: 'delivery', view: 'environments' } });
+    expect(first('operations')).toEqual({ kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'overview' } });
     expect(first('insights')).toEqual({ kind: 'hub', section: 'cycle-time' });
     expect(first('users')).toEqual({ kind: 'settings', section: 'access' });
     expect(first('installation')).toEqual({ kind: 'settings', section: 'first-run' });
     expect(first('settings')).toEqual({ kind: 'settings', section: 'overview' });
-    expect(first('style-system')).toEqual({ kind: 'settings', section: 'appearance' });
+  });
+
+  it('opens the Increment 3 Run pages first and keeps the views they replaced as later tabs (AGT-5023)', () => {
+    const views = (id: Parameters<typeof studioNavItem>[0]) => studioNavItem(id).views.map(view => view.label);
+    expect(views('development')).toEqual(['Overview', 'Completed', 'Hosts & slots', 'Usage', 'Integration', 'Git', 'Project URLs']);
+    expect(views('delivery')).toEqual(['Environments', 'Deploy flow', 'Deploy history', 'Releases', 'Deployment matrix', 'Project deploy']);
+    expect(views('operations')).toEqual(['Overview', 'Topology', 'Monitoring', 'Backups', 'Remote hosts', 'Project operations', 'Environment']);
+    expect(studioNavItem('operations').views[1].target).toEqual({ kind: 'structure' });
+    for (const [page, view] of [['development', 'hosts'], ['delivery', 'history'], ['operations', 'backups']] as const) {
+      expect(resolveStudioNav({ kind: 'welcome', page, view } as never, 'overview')).toEqual({ item: page, view });
+    }
+  });
+
+  it('links Style system to the component catalogue instead of a view (AGT-5022)', () => {
+    expect(studioNavItem('style-system')).toMatchObject({ href: '/catalogue/index.html', views: [] });
+  });
+
+  it('opens Users, Installation and Instructions on their own pages (AGT-5022)', () => {
+    expect(studioNavItem('users').views[0].target).toEqual({ kind: 'settings', section: 'access' });
+    expect(studioNavItem('installation').views[0].target).toEqual({ kind: 'settings', section: 'first-run' });
+    expect(studioNavItem('instructions').views[0].target).toEqual({ kind: 'instructions' });
   });
 
   it.each([
@@ -51,6 +79,7 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     ['welcome', { kind: 'welcome' }, 'overview', null, { item: 'overview', view: 'overview' }],
     ['project directory', { kind: 'welcome', page: 'projects' }, 'overview', null, { item: 'projects', view: 'projects' }],
     ['chat sessions', { kind: 'welcome', page: 'chats' }, 'overview', null, { item: 'overview', view: 'chats' }],
+    ['progress and story', { kind: 'welcome', page: 'progress', projectName: 'A' }, 'overview', null, { item: 'progress', view: 'progress' }],
     ['feed', { kind: 'feed' }, 'overview', null, { item: 'overview', view: 'feed' }],
     ['task detail', { kind: 'task', taskKey: 'a::AGT-1' }, 'overview', null, { item: 'taskboard', view: 'board' }],
     ['decision record', { kind: 'decision-record', id: 'DEC-AGT-1' }, 'overview', null, { item: 'decisions', view: 'log' }],
@@ -69,7 +98,13 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     ['graph', { kind: 'graph', projectName: null, options: {} }, 'overview', null, { item: 'insights', view: 'graph' }],
     ['access settings', { kind: 'workspace-settings' }, 'access', null, { item: 'users', view: 'access' }],
     ['remote hosts', { kind: 'workspace-settings' }, 'remote-hosts', null, { item: 'operations', view: 'hosts' }],
+    ['first run', { kind: 'workspace-settings' }, 'first-run', null, { item: 'installation', view: 'first-run' }],
+    ['instructions page', { kind: 'workspace-settings' }, 'prompts', null, { item: 'instructions', view: 'prompts' }],
+    ['project instructions', { kind: 'hub', projectName: 'A', section: 'prompts' }, 'overview', 'prompts', { item: 'instructions', view: 'prompts' }],
+    ['project wiki', { kind: 'hub', projectName: 'A', section: 'wiki' }, 'overview', 'wiki', { item: 'wiki', view: 'wiki' }],
+    ['settings overview', { kind: 'workspace-settings' }, 'overview', null, { item: 'settings', view: 'settings' }],
     ['other settings', { kind: 'workspace-settings' }, 'caps', null, { item: 'settings', view: 'settings' }],
+    ['appearance', { kind: 'workspace-settings' }, 'appearance', null, { item: 'settings', view: 'settings' }],
   ] as const)('places %s under its sidebar item', (_label, tab, section, rail, expected) => {
     expect(resolveStudioNav(tab, section, rail)).toEqual(expected);
   });

@@ -42,6 +42,16 @@ describe('Studio route contract', () => {
     expect(parseStudioRoute(location.hash)).toEqual({ kind: 'decision-desk' });
   });
 
+  it('opens Progress & Story at #/progress and names the project in #/progress/<project> (AGT-5026)', () => {
+    expect(parseStudioRoute('#/progress')).toEqual({ kind: 'progress' });
+    expect(parseStudioRoute('#/progress/demo-app')).toEqual({ kind: 'progress', projectSlug: 'demo-app' });
+    expect(parseStudioRoute('#/progress/demo-app/extra')).toBeNull();
+    expect(studioRouteForTab({ kind: 'welcome', page: 'progress' })).toBe('/progress');
+    expect(studioRouteForTab({ kind: 'welcome', page: 'progress', projectName: 'Demo App' })).toBe('/progress/demo-app');
+    // A project hub section of the same name stays a hub route.
+    expect(parseStudioRoute('#/projects/demo-app/progress')).toMatchObject({ kind: 'hub', section: 'progress' });
+  });
+
   it('gives every Decisions tab its own hash route and keeps the old routes (AGT-5020)', () => {
     const tabs = [
       [{ kind: 'decision-desk', view: 'needs' }, '/decisions'],
@@ -57,6 +67,33 @@ describe('Studio route contract', () => {
     expect(parseStudioRoute('#/decisions/DEC-AGT-12')).toEqual({ kind: 'decision-record', id: 'DEC-AGT-12' });
     expect(parseStudioRoute('#/decisions/dec-agt-12')).toEqual({ kind: 'decision-record', id: 'DEC-AGT-12' });
     expect(parseStudioRoute('#/decisions/unknown')).toBeNull();
+  });
+
+  it('gives every Run page tab its own hash route; the area route names its first tab (AGT-5023)', () => {
+    const tabs = [
+      [{ kind: 'welcome', page: 'development', view: 'overview' }, '/development'],
+      [{ kind: 'welcome', page: 'development', view: 'completed' }, '/development/completed'],
+      [{ kind: 'welcome', page: 'development', view: 'hosts' }, '/development/hosts'],
+      [{ kind: 'welcome', page: 'development', view: 'usage' }, '/development/usage'],
+      [{ kind: 'welcome', page: 'delivery', view: 'environments' }, '/delivery'],
+      [{ kind: 'welcome', page: 'delivery', view: 'flow' }, '/delivery/flow'],
+      [{ kind: 'welcome', page: 'delivery', view: 'history' }, '/delivery/history'],
+      [{ kind: 'welcome', page: 'operations', view: 'overview' }, '/operations'],
+      [{ kind: 'welcome', page: 'operations', view: 'monitoring' }, '/operations/monitoring'],
+      [{ kind: 'welcome', page: 'operations', view: 'backups' }, '/operations/backups'],
+    ] as const;
+    for (const [tab, route] of tabs) {
+      expect(studioRouteForTab(tab)).toBe(route);
+      expect(parseStudioRoute(`#${route}`)).toEqual(tab);
+    }
+    expect(parseStudioRoute('#/delivery/environments')).toEqual({ kind: 'welcome', page: 'delivery', view: 'environments' });
+    expect(parseStudioRoute('#/operations/unknown')).toBeNull();
+    expect(parseStudioRoute('#/development/hosts/extra')).toBeNull();
+    // The old deploy and operations routes keep their views.
+    expect(parseStudioRoute('#/workspace/deployments')).toEqual({ kind: 'deployment-dashboard' });
+    expect(parseStudioRoute('#/workspace/operations/structure')).toEqual({ kind: 'structure' });
+    expect(parseStudioRoute('#/projects/demo-app/operations')).toMatchObject({ kind: 'hub', section: 'operations' });
+    expect(parseStudioRoute('#/projects/demo-app/deploy')).toMatchObject({ kind: 'hub', section: 'deploy' });
   });
 
   it('shares graph focus and filters through a stable project ID', () => {
@@ -155,6 +192,12 @@ describe('Studio route contract', () => {
       section: 'tokens',
       detail: 'codex',
     });
+     // AGT-5022: Increment 3 pages of the settings sections.
+    expect(parseStudioRoute('#/users?approval=apr_1')).toEqual({ kind: 'workspace-settings', section: 'access', detail: null });
+    expect(parseStudioRoute('#/installation')).toEqual({ kind: 'workspace-settings', section: 'first-run', detail: null });
+    expect(parseStudioRoute('#/instructions?project=docs')).toEqual({ kind: 'workspace-settings', section: 'prompts', detail: null });
+    expect(parseStudioRoute('#/settings')).toEqual({ kind: 'workspace-settings', section: 'overview', detail: null });
+    expect(parseStudioRoute('#/constructor')).toBeNull();
   });
 
   it('builds one hash-path pattern for tabs', () => {

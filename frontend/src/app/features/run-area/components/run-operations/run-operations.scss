@@ -1,0 +1,13 @@
+@use '../../run-page' as run;
+
+@include run.page;
+
+.run-kpi--link {
+  color: inherit;
+  text-decoration: none;
+
+  &:hover { background: var(--studio-bg-hover); }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
+.ops-embed { display: flex; flex-direction: column; gap: var(--studio-spacing-4); min-width: 0; }

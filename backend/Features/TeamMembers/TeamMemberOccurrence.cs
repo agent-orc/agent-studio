@@ -317,6 +317,8 @@ public sealed partial class TeamMemberOccurrenceService
         _security = security;
         _backups = backups; _posture = posture; _opsSnapshots = opsSnapshots; _issues = issues; _quota = quota;
         _root = configuration["TaskRepository"];
+        if (!string.IsNullOrWhiteSpace(_root))
+            TeamMemberStorageFolders.Migrate(Path.Combine(_root, ".metadata", GroundsFolder));
         _selection = selection;
         _configuration = configuration;
         _httpClients = httpClients;
@@ -594,7 +596,7 @@ public sealed partial class TeamMemberOccurrenceService
                     (hiringShadow ? HiringShadow.Prompt(_prompts) + "Prior Shadow notes are evidence: " + JsonSerializer.Serialize(shadowMemory, StrictJson) + "\n" : "") +
                     cardGuide;
                 StartRunVersions(workspace, receipt.Key, activation, route.CliType, model, effort, prompt,
-                    grounds, evidence.DecisionReadSources, now);
+                    grounds, evidence.DecisionReadSources, now, hiringShadow ? [HiringShadow.TemplateName] : []);
                 prompt += json;
                 // The guide raises the input cap by its own size, so the grounds budget stays as before.
                 return new TeamMemberLeaseV1(receipt.Key, claimed.ClaimToken!, workspace, activation.TeamMemberId,
@@ -624,13 +626,13 @@ public sealed partial class TeamMemberOccurrenceService
     /// </summary>
     private void StartRunVersions(string workspace, string key, TeamMemberActivationV1 activation, string? provider,
         string model, string? thinking, string instructions, TeamMemberGroundsV1 grounds,
-        IReadOnlyList<StudioDecisionSource>? reads, DateTime now)
+        IReadOnlyList<StudioDecisionSource>? reads, DateTime now, IReadOnlyList<string>? templates = null)
     {
         if (_versions?.Capture is not { } capture) return;
         try
         {
             _versions.StartRun(StudioRunIds.TeamMember(workspace, key), capture.TeamMemberRun(workspace, activation,
-                provider, model, thinking, instructions, grounds.Goals, reads ?? [], now), now);
+                provider, model, thinking, instructions, grounds.Goals, reads ?? [], now, templates), now);
         }
         catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
         {
@@ -1400,9 +1402,17 @@ public sealed partial class TeamMemberOccurrenceService
     internal static string GroundsDigest(TeamMemberGroundsV1 grounds)
         => "sha256:" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(grounds, GroundsStorageJson)));
 
+    /// <summary>
+    /// AGT-4979: the grounds part of a stored run's input as its prompt carried it. The stored grounds
+    /// hold notes only as their digest, so a replay sees the grounds without the notes.
+    /// </summary>
+    internal static string PromptGrounds(TeamMemberGroundsV1 grounds) => JsonSerializer.Serialize(grounds, StrictJson);
+
+    private const string GroundsFolder = "team-member-grounds";
+
     internal void SaveGrounds(string token, TeamMemberGroundsV1 grounds)
     {
-        var path = Path.Combine(_root!, ".metadata", "persona-grounds", token + ".json");
+        var path = Path.Combine(_root!, ".metadata", GroundsFolder, token + ".json");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, JsonSerializer.Serialize(grounds, GroundsStorageJson));
     }
@@ -1410,7 +1420,7 @@ public sealed partial class TeamMemberOccurrenceService
     internal static TeamMemberGroundsV1? LoadGrounds(string? rootDirectory, string token, string? expectedDigest)
     {
         if (rootDirectory is null || !Guid.TryParseExact(token, "N", out _) || expectedDigest is null) return null;
-        var path = TeamMemberDataNames.ReadPath(Path.Combine(rootDirectory, ".metadata", "persona-grounds", token + ".json"));
+        var path = TeamMemberDataNames.ReadPath(Path.Combine(rootDirectory, ".metadata", GroundsFolder, token + ".json"));
         if (!File.Exists(path)) return null;
 
         var bytes = File.ReadAllBytes(path);

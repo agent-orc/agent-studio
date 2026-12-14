@@ -52,26 +52,27 @@ AGT-5019 replaced both Studio layouts with the Increment 3 shell: the sidebar (2
 | Work | Taskboard | Board of the scoped project, else all projects, in the groups Plan, Run and Decide with group sums, then Done; Board and List switch | none | `#/board`, `#/projects/<id>/board` |
 | Work | Projects | Projects list with open cards by lane and a total row (a row opens the project hub), above the project directory: every workspace with its projects; each project opens its hub, board, deploy, operations, URL previews, wiki, Dossiers and settings | none | `#/projects`, `#/projects/<id>` |
 | Work | Decisions | Needs decision (the decision desk queue) | Log (answered decisions), Changes (change records), Activity | `#/decisions`, `#/decisions/log`, `#/decisions/changes`, `#/decisions/activity`; the old `#/decision-desk` (the full desk with its own view switch) and `#/decisions/<id>` |
+| Work | Progress & Story | Milestone digest of the scoped project (AGT-5026); the item's badge is that project's unread milestones | none | `#/progress` (the scoped project, else the first one), `#/progress/<project>` |
 | Work | Chat | Toggles the orchestrator side sheet beside the open view | none | none |
-| Context | Documents | Dossier overview | none | `#/workbenches` |
-| Context | Wiki | Project hub, Wiki section | none | `#/projects/<id>/wiki` |
+| Context | Documents | Documents board by state of the scoped project, else all projects (AGT-5022) | none | `#/workbenches?board=1`, `#/projects/<id>/workbenches?board=1`; `#/workbenches` without `board` is the list |
+| Context | Wiki | Wiki page of the scoped project, else the first project, without the project hub rail (AGT-5022) | none | `#/projects/<id>/wiki` |
 | Context | Goals | Team page, Goals of the scoped project | none | `#/workspace/team/goals:<id>` |
 | Context | Team | Team page | none | `#/workspace/team` |
-| Context | Instructions | Workspace settings, Prompts section | none | `#/workspace/settings/prompts` |
-| Run | Development | Project hub, Integration section | Git, Project URLs | `#/projects/<id>/integration` |
-| Run | Delivery | Deployment dashboard | Project deploy, Releases | `#/workspace/deployments` |
-| Run | Operations | Structure | Remote hosts (settings), Project operations, Environment (dialog) | `#/workspace/operations/structure` |
+| Context | Instructions | Instructions page of the project the header picker chooses, or the whole workspace with All projects (AGT-5022) | none | `#/instructions`, `#/instructions?project=<slug>`; the old `#/workspace/settings/prompts` forwards |
+| Run | Development | Increment 3 Development Overview across the installation (AGT-5023) | Completed, Hosts & slots, Usage; then Integration, Git, Project URLs of the scoped project | `#/development`, `#/development/completed`, `#/development/hosts`, `#/development/usage`; `#/projects/<id>/integration` |
+| Run | Delivery | Increment 3 Delivery Environments (AGT-5023) | Deploy flow, Deploy history; then Releases, Deployment matrix, Project deploy | `#/delivery`, `#/delivery/flow`, `#/delivery/history`; `#/workspace/deployments` |
+| Run | Operations | Increment 3 Operations Overview (AGT-5023) | Topology (the Structure view), Monitoring, Backups; then Remote hosts (settings), Project operations, Environment (dialog) | `#/operations`, `#/operations/monitoring`, `#/operations/backups`; `#/workspace/operations/structure` |
 | Run | Insights | Project hub, Throughput and cycle time section | Token usage, Graph | `#/projects/<id>/cycle-time` |
-| Administration | Users | Workspace settings, Access section | none | `#/workspace/settings/access` |
-| Administration | Installation | Workspace settings, First run section | none | `#/workspace/settings/first-run` |
-| Administration | Workspace settings | Workspace settings overview; the System tools menu (tag manager, update center, E2E cleanup) sits in its view bar | none | `#/workspace/settings` |
-| Administration | Style system | Workspace settings, Appearance section (theme, token set, sidebar) | none | `#/workspace/settings/appearance` |
+| Administration | Users | Users page (AGT-5022) | none | `#/users`; the old `#/workspace/settings/access` forwards |
+| Administration | Installation | Installation page with the first-run checklist (AGT-5022) | none | `#/installation`; the old `#/workspace/settings/first-run` forwards |
+| Administration | Workspace settings | Workspace settings page: Overview and a tab per remaining section (AGT-5022); the System tools menu (tag manager, update center, E2E cleanup) sits in its view bar | none | `#/workspace/settings`, `#/workspace/settings/<section>`; `#/settings` forwards |
+| Administration | Style system | The component catalogue in a new browser tab (AGT-5022) | none | `/catalogue/index.html` |
 
 The per-project CLI permission modes of the retired Agents / CLI panel sit in the project hub's Settings section (`#/projects/<id>/settings`).
 
-Product and approver sessions see Overview, Taskboard, Projects, Chat, Documents, Wiki, Goals and Team; the other items were operator surfaces before.
+Product and approver sessions see Overview, Taskboard, Projects, Chat, Documents, Wiki, Goals and Team; the other items were operator surfaces before. Progress & Story is an owner and operator item like Decisions.
 
-Deviation: the card maps Style system to the component catalogue. The catalogue is a separate build (`ng build studio-ui-catalogue`) that the Studio does not serve, so Style system opens the Appearance settings until the catalogue is served by the app (follow-up card "Serve the component catalogue from the Studio").
+AGT-5022 serves the component catalogue from the Studio: `npm run build` and the container image build it with base href `/catalogue/` next to the app, and Style system links to it. Appearance (theme, token set, sidebar) is a tab of Workspace settings.
 
 The header carries, in order: the phone menu button, the workspace name and project picker (with the auto-pickup toggle), the elevation control, global search (Ctrl K), the deploy state (the Studio deploy identity chip and the develop state), the new-task defaults, the theme switch, Needs you and the account control. The footer is the subscription usage of `<app-status-bar>` with the weekly quota.
 
@@ -109,6 +110,49 @@ AGT-5021 moved the task detail to the single Increment 3 layout of `prototype-in
 On a phone (below 600 px) the pane tabs replace the old three-button pane switcher with 44 px touch targets; the open pane's tab stays in the row and the panes that do not fit sit in its More menu. The pane grows with its content and the detail scrolls as one page. The Runs pane puts Activity beside the Pipeline only when the detail is wider than 820 px, so the Pipeline keeps its token columns.
 
 Deviations from the prototype: the prototype shows Brief, Review, Git, Protocol, Pipeline and Pins side by side on one page with invented content. The real content of each is a full view, so the Studio shows one pane at a time under tabs, with Activity beside the Pipeline in Runs as the prototype's right rail does. The prototype's evidence acknowledge, version pin sync and decision options map to the existing review evidence actions, the pin mode in the deck and the decision card panel; nothing new was added.
+
+## Context and Administration
+
+AGT-5022 turned the Context and Administration items into Increment 3 pages. The existing components do the work; no API changed.
+
+- Documents opens the Documents board by state (`app-document-board`): the state lanes Draft, Proposed, In delivery, Current and Archived, kind filter chips with counts, the area, facet and owner filters and search. An empty Draft lane collapses to a rail. A card opens its document page; dragging or the state button changes the state with a reason as before. The List view stays one click away and is what `#/workbenches` opens.
+- Wiki is a page of its own without the project hub rail; the hub's Wiki rail item opens the same page. The header project picker switches the project and keeps the page.
+- Instructions is the prompt catalogue (`app-prompt-admin-panel`) for the project the header picker chooses (`#/instructions?project=<slug>`), or the whole workspace with All projects. The project hub's Prompts rail is unchanged.
+- Users (`app-access-area`) and Installation (`app-first-run-checklist`) are pages. Workspace settings is a page whose Overview links to every former section, including Users, Installation and Instructions, and whose tab row reaches the other sections (Environment also stays an Operations view). Below 760 px a section picker replaces the tabs. The retired modal overlay is gone; its routes forward to the pages with their query, so links such as `#/workspace/settings/access?approval=<id>` keep working.
+- Left out: the prototype's Wiki, Users and Installation tiles and tables that have no data source (owner names, render counts, per-service versions) are not shown; the pages show what the existing components read.
+
+## Progress & Story
+
+AGT-5026 built the Increment 2 update view (`prototype-inc2/evolution-story.js`, route `#progress`) on the milestone API of AGT-5024 ([docs/system/contracts/milestones.md](../system/contracts/milestones.md)). The view lives in `frontend/src/app/features/progress-story/`.
+
+- One project at a time, because the API summary is per project: the project of the header picker, else the first project. Choosing another project in the picker keeps the view open.
+- The header shows the summary's unread count, open course corrections and autonomy share, and one bar per area of `codeChangeByArea` with lines added, lines removed and files. The filters All, Autonomous, UI, Ops and Unread are the API `filter`; the header counts cover the whole project under every filter.
+- Day chapters follow the API `days` (UTC days), newest first; each head shows the count, lines, views changed, tokens, cost and models of the day. A card shows the milestone's tokens and cost.
+- Each view of `uiChange` shows its before screenshot. "Load live after" opens the view's Studio route in a frame of the Studio itself; only a `#/...` route is loaded. A view without a route shows its after screenshot.
+- "Mark as seen" and "Course correction" call the seen and course-correction requests and read the digest again; neither changes the milestone state. The API names the caller by actor id, so whether the caller has seen a milestone comes from the `unread` filter, not from `seenBy`.
+- A proposed milestone has a dashed frame and says who proposed it and that it waits for the team lead.
+- Left out: the prototype's banner and its "Ask @chronicler" buttons (the Chronicler is AGT-5025), the per-milestone highlight list and visual delta percentage (the API has no such fields), and the hover details on the cost chips (card to be created "Hover details in Decisions, chat, Run pages and Progress & Story").
+
+## Run area
+
+AGT-5023 turned Development, Delivery and Operations into the Increment 3 Run pages (`frontend/src/app/features/run-area/`). Each tab has its own hash route; the area route names its first tab. The views the items opened before follow as further view tabs and keep their routes, so `#/workspace/deployments`, `#/workspace/operations/structure`, `#/projects/<id>/deploy` and `#/projects/<id>/operations` open as before. No API changed. The deployments, usage and remote-hosts features sit in the shell's import cycle, so the Run area reads their routes inline with its own wire shapes (`models/run-sources.ts`) and takes the usage snapshot the shell's footer already reads.
+
+| Page and tab | Shows | Source |
+| --- | --- | --- |
+| Development, Overview | Production version, In Progress, Ready and completed today, develop state per project, running now, next eight in Ready | Board feed (`/api/v1/studio/board`), `/api/deploy/matrix` (installation), `/api/develop-states` |
+| Development, Completed | Cards in Completed, newest first, and how many after production went live | Board feed, `/api/deploy/matrix` |
+| Development, Hosts & slots | Slot pools; per host its executors with advertised and occupied slots, the cards they hold and host CPU | `/api/usage/cockpit`, `/api/v1/operations/structure/execution` |
+| Development, Usage | Subscription windows, runs of the usage week with provisional cost, capacity queue | `/api/usage/cockpit`, `/api/operator/capacity` |
+| Delivery, Environments | Live version, deploys recorded, median switch outage and deploy duration, every project environment with release, health and waiting cards, installed parts | `/api/deploy/matrix`, `/api/operations/deploy-records` |
+| Delivery, Deploy flow | One deploy record's steps with their measured durations; a picker for older records | `/api/operations/deploy-records` |
+| Delivery, Deploy history | The newest 25 deploy records with outcome, cards, outage and duration | `/api/operations/deploy-records` |
+| Operations, Overview | Production, infrastructure escalations of all escalations, backups, coding slots; the infrastructure escalations with kind and reason | `/api/deploy/matrix`, board feed (`parkedBlocker` categories of hosts, gates, integration and runtime), `/api/operator/backups`, `/api/usage/cockpit` |
+| Operations, Monitoring | Server readiness and environment health | `app-server-readiness-panel`, `app-environment-health-overview` |
+| Operations, Backups | Backup status | `app-backup-status-panel` |
+
+- A value the source does not report is shown as "Not reported" or "Not measured" with the source it comes from, never as a number.
+- Left out for lack of a data source, and named on the first tab of each page: Development Security and verification counts per run; Delivery Rollout waves and Runbooks; Operations Security, Incidents and web and API traffic. The prototype's Insights stays on the cycle time section (card to be created "Concept for task journey insights").
+- The deploy flow shows the steps a deploy reported to `POST /api/operations/deploy-records`; step names are the reporter's, so the five prototype phases appear only when the deploy reports them.
 
 ## Token mapping
 

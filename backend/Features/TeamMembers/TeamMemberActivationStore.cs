@@ -217,7 +217,7 @@ public sealed partial class TeamMemberActivationStore
         ProjectRegistry projects, TeamMemberNotesService? notes = null, TeamMemberNamingSettings? namingSettings = null,
         AgentStudio.DecisionRecords.StudioDecisionStore? versions = null)
         : this(string.IsNullOrWhiteSpace(config["TaskRepository"]) ? null
-            : Path.Combine(config["TaskRepository"]!, ".metadata", "personas"),
+            : TeamMemberStorageFolders.Migrate(Path.Combine(config["TaskRepository"]!, ".metadata", "team-members")),
             catalogue, security, id => workspaces.Find(id)?.Id, time, projects.FindById,
             id => workspaces.Find(id)?.DisplayName, namingSettings)
     {

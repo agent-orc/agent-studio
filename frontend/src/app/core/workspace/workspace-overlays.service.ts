@@ -42,6 +42,30 @@ export type WorkspaceSettingsSection =
   | 'tokens'
   | 'screenshots';
 
+/**
+ * AGT-5022: the Increment 3 page a section shows on. Access, First run and
+ * Prompts are pages of their own; every other section is a tab of the
+ * Workspace settings page.
+ */
+export type WorkspaceSettingsPage = 'settings' | 'users' | 'installation' | 'instructions';
+
+const SECTION_PAGES: Readonly<Partial<Record<string, WorkspaceSettingsPage>>> = {
+  access: 'users',
+  'first-run': 'installation',
+  prompts: 'instructions',
+};
+
+export const WORKSPACE_SETTINGS_PAGE_TITLES: Readonly<Record<WorkspaceSettingsPage, string>> = {
+  settings: 'Workspace settings',
+  users: 'Users',
+  installation: 'Installation',
+  instructions: 'Instructions',
+};
+
+export function workspaceSettingsPage(section: string): WorkspaceSettingsPage {
+  return SECTION_PAGES[section] ?? 'settings';
+}
+
 /** Card token analysis page (AGT-3267); written once so the route never drifts. */
 const TOKEN_ANALYSIS_ROUTE = '/workspace/settings/tokens/analysis';
 const TOKEN_USAGE_ROUTE = /^\/workspace(?:\/settings)?\/tokens(?:\/(?:claude|codex|model-calls))?$/;
@@ -76,6 +100,12 @@ export class WorkspaceOverlaysService {
   readonly section = signal<WorkspaceSettingsSection>('overview');
   readonly tokenUsagePage = signal<WorkspaceTokenUsagePage>('workspace');
   readonly tokenLedgerScope = signal<UsageLedgerScope | null>(null);
+  /**
+   * AGT-5022: URL slug of the project the Instructions page shows, chosen with
+   * the header project picker and kept in `#/instructions?project=<slug>`;
+   * null shows the instructions of the whole workspace.
+   */
+  readonly instructionsProject = signal<string | null>(null);
 
   /**
    * Back-compat read signals. Each loose overlay is now a section of the one
@@ -112,7 +142,13 @@ export class WorkspaceOverlaysService {
     if (section === 'tokens') this.tokenUsagePage.set('workspace');
     this.settingsOpen.set(true);
     this.openedViaHash = false;
-    this.writeRoute(this.routeForSection(section));
+    this.writeRoute(this.routeWithState(section));
+  }
+
+  /** Open the Instructions page for one project (URL slug) or, with null, for the workspace. */
+  openInstructions(projectSlug: string | null): void {
+    this.instructionsProject.set(projectSlug);
+    this.open('prompts');
   }
 
   /** Switch the active section, opening the view first if it is closed. */
@@ -123,7 +159,7 @@ export class WorkspaceOverlaysService {
     }
     if (this.section() === section) return;
     this.section.set(section);
-    this.writeRoute(this.routeForSection(section));
+    this.writeRoute(this.routeWithState(section));
   }
 
   selectTokenUsagePage(page: WorkspaceTokenUsagePage): void {
@@ -193,6 +229,10 @@ export class WorkspaceOverlaysService {
     const section = this.sectionForRoute(routePath);
     if (section) {
       this.tokenUsagePage.set(this.tokenUsagePageForRoute(route));
+      if (section === 'prompts') {
+        const query = new URLSearchParams(route.slice(routePath.length + 1));
+        this.instructionsProject.set(query.get('project')?.trim() || null);
+      }
       if (this.section() !== section) this.section.set(section);
       if (!this.settingsOpen()) this.settingsOpen.set(true);
       this.openedViaHash = true;
@@ -220,9 +260,13 @@ export class WorkspaceOverlaysService {
       case '/workspace/settings/working-memory':
       case '/workspace/settings/caps':
       case '/workspace/caps': return 'caps';
+      // AGT-5022: Instructions, Users and Installation are pages of their
+      // own; the overlay routes below them forward there.
+      case '/instructions':
       case '/workspace/settings/prompts':
       case '/workspace/prompts': return 'prompts';
       case '/workspace/settings/retention': return 'retention';
+      case '/users':
       case '/workspace/settings/access': return 'access';
       case '/workspace/settings/appearance': return 'appearance';
       case '/workspace/settings/updates': return 'updates';
@@ -230,6 +274,7 @@ export class WorkspaceOverlaysService {
       case '/workspace/settings/task-server': return 'task-server';
       case '/workspace/settings/credentials': return 'credentials';
       case '/workspace/settings/secrets': return 'secrets';
+      case '/installation':
       case '/workspace/settings/first-run': return 'first-run';
       case '/workspace/settings/github': return 'github';
       case '/workspace/settings/environment':
@@ -239,9 +284,11 @@ export class WorkspaceOverlaysService {
       // Retired project-source catalogue: old bookmarks land safely on Overview.
       case '/workspace/settings/project-sources': return 'overview';
       case '/workspace/settings/orchestrator': return 'orchestrator';
-      // Retired 'summary' aliases resolve to the overview (migration: no crash).
+      // Retired 'summary' aliases resolve to the overview (migration: no
+      // crash); `/settings` is the Increment 3 prototype's address of the page.
       case '/workspace/summary':
       case '/summary':
+      case '/settings':
       case '/workspace/settings': return 'overview';
       default: return null;
     }
@@ -261,22 +308,29 @@ export class WorkspaceOverlaysService {
       case 'tokens': return '/workspace/settings/tokens';
       case 'screenshots': return '/workspace/settings/screenshots';
       case 'caps': return '/workspace/settings/caps';
-      case 'prompts': return '/workspace/settings/prompts';
+      case 'prompts': return '/instructions';
       case 'retention': return '/workspace/settings/retention';
-      case 'access': return '/workspace/settings/access';
+      case 'access': return '/users';
       case 'appearance': return '/workspace/settings/appearance';
       case 'updates': return '/workspace/settings/updates';
       case 'workspaces': return '/workspace/settings/workspaces';
       case 'task-server': return '/workspace/settings/task-server';
       case 'credentials': return '/workspace/settings/credentials';
       case 'secrets': return '/workspace/settings/secrets';
-      case 'first-run': return '/workspace/settings/first-run';
+      case 'first-run': return '/installation';
       case 'github': return '/workspace/settings/github';
       case 'remote-hosts': return '/workspace/settings/environment';
       case 'operations': return '/workspace/settings/operations';
       case 'orchestrator': return '/workspace/settings/orchestrator';
       case 'overview': return '/workspace/settings';
     }
+  }
+
+  /** The canonical route of a section plus the page state it carries (the Instructions project). */
+  private routeWithState(section: WorkspaceSettingsSection): string {
+    const route = this.routeForSection(section);
+    const project = section === 'prompts' ? this.instructionsProject() : null;
+    return project ? `${route}?project=${encodeURIComponent(project)}` : route;
   }
 
   /** Swap the hash's route segment for `route`, keeping all other segments. */

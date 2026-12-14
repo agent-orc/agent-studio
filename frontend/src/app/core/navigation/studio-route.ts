@@ -1,8 +1,15 @@
 import { graphQuery, readGraphOptions, workbenchItemFocus, type GraphOptions } from './graph-route-options';
 import { routeSegmentOf, withRouteSegment } from './url-hash.util';
 import { studioProjectSlug } from './studio-project-slug.util';
-import { DECISIONS_VIEWS, type DecisionRecordTab, type DecisionsView, type MagazineLocation, type StudioTab, type TeamTab, type WorkspacePage } from './studio-tab';
+import { DECISIONS_VIEWS, RUN_AREA_VIEWS, isRunArea, isRunAreaView, type DecisionRecordTab, type DecisionsView, type MagazineLocation, type RunPageTab, type StudioTab, type TeamTab, type WorkspacePage } from './studio-tab';
 import { isTaskDetailPane, taskPaneForLegacyView, taskPanePath, type TaskDetailPane, type TaskDetailSubTab } from './task-detail-pane';
+
+const SETTINGS_PAGE_SECTIONS: Readonly<Record<string, string>> = {
+  users: 'access',
+  installation: 'first-run',
+  instructions: 'prompts',
+  settings: 'overview',
+};
 
 export type StudioRoute =
   | { kind: 'board'; projectSlug: string | null }
@@ -27,6 +34,10 @@ export type StudioRoute =
   | { kind: 'workspace-settings'; section: string; detail: string | null }
   | { kind: 'deployment-dashboard' }
   | { kind: 'structure'; projectSlug?: string }
+  /** AGT-5026: `#/progress` shows the scoped project, `#/progress/<project>` names one. */
+  | { kind: 'progress'; projectSlug?: string }
+  /** AGT-5023: the Run pages `#/development`, `#/delivery`, `#/operations`, each tab at `#/<area>/<view>`. */
+  | RunPageTab
   | TeamTab;
 
 /**
@@ -70,6 +81,15 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   if (segments.length === 1 && segments[0] === 'overview') {
     return { kind: 'welcome' };
   }
+  if (segments[0] === 'progress' && segments.length <= 2) {
+    return segments[1] ? { kind: 'progress', projectSlug: segments[1] } : { kind: 'progress' };
+  }
+  if (isRunArea(segments[0]) && segments.length <= 2) {
+    const area = segments[0];
+    const view = segments[1] ?? RUN_AREA_VIEWS[area][0];
+    if (isRunAreaView(area, view)) return { kind: 'welcome', page: area, view } as RunPageTab;
+    return null;
+  }
   if (segments.length === 1 && segments[0] === 'epics') {
     return { kind: 'workbenches', projectSlug: null, legacy: true };
   }
@@ -101,6 +121,12 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
     return legacy
       ? { kind: 'task', reference: segments[1], ...legacy, legacyView: true }
       : { kind: 'task', reference: segments[1], pane: null, subTab: null };
+  }
+  // AGT-5022: the Users, Installation and Instructions pages, and the
+  // prototype's address of Workspace settings; WorkspaceOverlaysService owns
+  // the section and forwards the old overlay routes here.
+  if (segments.length === 1 && Object.hasOwn(SETTINGS_PAGE_SECTIONS, segments[0])) {
+    return { kind: 'workspace-settings', section: SETTINGS_PAGE_SECTIONS[segments[0]], detail: null };
   }
   if (segments[0] === 'workspace' && segments[1] === 'settings') {
     if (segments.length === 2) {
@@ -199,6 +225,9 @@ export function studioRouteForTab(
     case 'structure':
       return tab.projectName ? `/projects/${studioProjectSlug(tab.projectName)}/operations/structure` : '/workspace/operations/structure';
     case 'welcome':
+      if (tab.page === 'progress') return tab.projectName ? `/progress/${studioProjectSlug(tab.projectName)}` : '/progress';
+      if (tab.page === 'development' || tab.page === 'delivery' || tab.page === 'operations')
+        return tab.view === RUN_AREA_VIEWS[tab.page][0] ? `/${tab.page}` : `/${tab.page}/${tab.view}`;
       return tab.page ? `/${tab.page}` : '/overview';
     default:
       return null;

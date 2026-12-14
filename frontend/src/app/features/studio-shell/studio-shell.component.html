@@ -18,6 +18,7 @@
                       [chatOpen]="chatOpen()"
                       [counts]="navCounts()"
                       (itemSelect)="onNavItem($event)"
+                      (linkOpened)="closeMobileNav()"
                       (collapsedChange)="uiPrefs.setSidebarCollapsed($event)" />
   @if (panelState.mobileNavOpen()) {
     <button type="button" class="studio__nav-backdrop" data-testid="studio-nav-backdrop"
@@ -292,6 +293,13 @@
             <ng-container *ngComponentOutlet="component; inputs: { projectName: $any(activeTab()).projectName ?? null, liveCanvas: true }" />
           }
         } @placeholder { <p>Loading structure…</p> }
+      }
+      @if (runPage(); as run) {
+        @defer (on immediate) { <app-run-area [tab]="run" [allowed]="headerCockpit.shellAccess.operator()"
+                                         [usage]="headerCockpit.usage.snapshot()" [usageFailed]="headerCockpit.usage.readFailed()" /> }
+      }
+      @if (progressVisible()) {
+        @defer (on immediate) { <app-progress-story [allowed]="headerCockpit.shellAccess.operator()" /> }
       }
       @if (overviewVisible()) {
         @defer (on immediate) {

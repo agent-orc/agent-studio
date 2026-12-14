@@ -98,6 +98,8 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Decision record version sets: kinds, run capture, team version of a decision, the version API (AGT-4975) | [system/contracts/decision-record-versions.md](../system/contracts/decision-record-versions.md) |
 | Change records: watched objects, one record per new version, version history and the "Changes" filter (AGT-4976) | [system/contracts/decision-record-changes.md](../system/contracts/decision-record-changes.md) |
 | Change effects: affected area, figures before and after, windows, overlaps and outcome of each watched change (AGT-4978) | [system/contracts/change-effects.md](../system/contracts/change-effects.md) |
+| Change comparisons: optional comparison run of a prompt or skill change on recent cases with stored inputs, cost estimate first, Shadow replay and blind judge (AGT-4979) | [system/contracts/change-comparisons.md](../system/contracts/change-comparisons.md) |
+| Change watch: the Organisation department's expected effect, verdict, revert proposal and "Changes this month" (AGT-4980) | [system/contracts/change-watch.md](../system/contracts/change-watch.md) |
 | Change impact before saving: "used by" index, change preview API, fixed limits that block, consequences shown on change records (AGT-4977) | [system/contracts/change-impact.md](../system/contracts/change-impact.md) |
 | Brief check before Ready: trigger, pickup hold, verdict and fail-open rules, model setting, run anyway and skip, evaluation endpoint (AGT-4727) | [system/contracts/brief-check.md](../system/contracts/brief-check.md) |
 | Manual Windows TPM and macOS Secure Enclave probe | [operator-elevated-session/hardware-probe.md](../operator-elevated-session/hardware-probe.md) |
@@ -306,11 +308,15 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Release semantics (integration vs acceptance vs release vs stable freeze; transparent watering-can model) | [concept](../concepts/release-semantics.md) |
 | Project Overview operator dashboard (metrics, Visual Evidence Queue, Project URLs, deployment summary, Wiki entry) | [mockup contract](../concepts/project-overview-dashboard/README.md) · [interactive mockup](../concepts/project-overview-dashboard/ui.html) |
 | Studio route restoration (Board, Hub, Wiki pages, Dossiers, Task tabs, Epics, Settings) | [concept and route map](../concepts/studio-route-restoration.md) · [ownership diagram](../concepts/studio-route-restoration-diagram.html) |
+| Studio design prototypes Increment 2 and 3, the owner review, and owner decisions E1 to E9 of 13 December 2026 | [design/README.md](../design/README.md) |
+| Studio prototype Increment 3: sidebar navigation, colour tokens and views, file list | [design/prototype-inc3/README.md](../design/prototype-inc3/README.md) |
 | Wiki classification | [product/wiki-document-classification.md](./wiki-document-classification.md) |
 | Wiki editing flow | [product/wiki-editing-and-branch-flow.md](./wiki-editing-and-branch-flow.md) |
 | Wiki document companion schema | [schemas/wiki-document-companion.schema.json](../app/schemas/wiki-document-companion.schema.json) |
 | Team member descriptor schema, starter catalogue and workspace activation (PT-1) | [schemas/team-member.schema.json](../app/schemas/team-member.schema.json) · [tasks domain](../system/domains/tasks.md#team-member-catalogue-and-workspace-activation-pt-1) · [Dossier](../persona-team/index.html) |
 | People partner hiring, candidate cost, trial and Shadow probation (AGT-4970) | [hiring.md](../system/contracts/hiring.md) |
+| Project milestones: storage, code, UI and usage comparison with the previous confirmed milestone, decision trail, seen marks, course corrections, filters, summary and day rollup, propose, confirm and reject API (AGT-5024) | [milestones.md](../system/contracts/milestones.md) |
+| Chronicler role: release, approved concept and reached goal triggers, milestone story of at most 150 words, team lead confirmation through the team decision coordinator (AGT-5025) | [chronicler.md](../system/contracts/chronicler.md) |
 | People partner monthly review, proposals as open decisions, retirement with handover of notes, goals and relations (AGT-4984) | [people-partner-review.md](../system/contracts/people-partner-review.md) |
 | Team member project notes, daily Git batches, grounds and Owner operations (AGT-4907) | [team-member-notes.md](../system/contracts/team-member-notes.md) |
 | Studio data repository layout, validation, migration, backup and project Git write inventory (AGT-4961) | [system/contracts/studio-data-repository.md](../system/contracts/studio-data-repository.md) |

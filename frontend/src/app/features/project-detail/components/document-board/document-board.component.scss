@@ -134,7 +134,7 @@
 
 .board-columns {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: var(--document-board-tracks, repeat(5, minmax(0, 1fr)));
   align-items: stretch;
   gap: var(--studio-spacing-2);
 }
@@ -331,8 +331,29 @@
   border-top: 1px solid var(--studio-border);
 }
 
+// AGT-5022: an empty Draft lane is a rail of the lane-rail width (Increment 3).
+.board-rail {
+  display: flex;
+  justify-content: center;
+  padding-block: var(--studio-rail-padding-block);
+  padding-inline: var(--studio-rail-padding-inline);
+}
+
+.rail-title {
+  display: flex;
+  align-items: center;
+  gap: var(--studio-rail-gap);
+  margin: 0;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-weight: 600;
+  writing-mode: vertical-rl;
+}
+
 @container (max-width: 700px) {
   .board-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .board-rail { min-height: 0; justify-content: flex-start; }
+  .rail-title { writing-mode: horizontal-tb; }
   .row-control { margin-inline-start: 0; }
 }
 

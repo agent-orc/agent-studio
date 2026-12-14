@@ -30,4 +30,6 @@ export class StudioSidebarComponent {
   readonly counts = input<Partial<Record<StudioNavItemId, StudioNavCount>>>({});
   readonly itemSelect = output<StudioNavItemId>();
   readonly collapsedChange = output<boolean>();
+  /** A link item (Style system) opened its page in a new browser tab. */
+  readonly linkOpened = output<void>();
 }

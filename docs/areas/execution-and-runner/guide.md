@@ -82,7 +82,7 @@ The Task Server owns claims, leases and results; the host owns only execution. R
 | Environment (execution hosts) | Workspace settings rail, Global group, "Environment"; `#/workspace/settings/remote-hosts` (aliases `environment`, `execution-hosts`) | Host list, add-host wizard, capability health, claim gate history, host telemetry, runtime capacity editor, credentials |
 | Environment flow | Header cockpit "Environment" (operators only) | Today's throughput and queues across the live environment |
 | Operations | Workspace settings rail, "Operations"; `#/workspace/settings/operations` | Hosts, usage, security and backups |
-| Access, Runners | `#/workspace/settings/access` | Runner identities, enrollment codes, revocation |
+| Users (Access), Runners | `#/users` | Runner identities, enrollment codes, revocation |
 | Project Settings | Project rail "Settings"; `#/projects/<slug>/settings` | "Execution location" card (host and pickup mode), "Parallel execution (local)" card, project execution definition |
 | Explorer pickup indicator | Project rows in the Explorer | Auto-pickup state: active, paused, manual or blocked |
 | Task detail | `#/tasks/<key>`, Overview and Timeline tabs | Runner route, attempts, pickup hold, run timeline |

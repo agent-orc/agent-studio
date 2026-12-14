@@ -459,6 +459,23 @@ public sealed class OrchestratorDecisionStore
         lock (_gate) return _receipts.GetValueOrDefault(occurrenceId);
     }
 
+    /// <summary>
+    /// AGT-4979: the prompt and route of the job the receipt's call ran, for a comparison run that
+    /// replays it. Only a job with the receipt's grounds digest counts, so the stored input is the one
+    /// the receipt decided on.
+    /// </summary>
+    internal (string Prompt, string Cli, string Model, string? ThinkingLevel)? CallPrompt(OrchestratorDecisionReceiptV1 receipt)
+    {
+        lock (_gate)
+        {
+            var jobs = _jobs.Values.Where(job => job.Dto.OccurrenceId == receipt.OccurrenceId
+                && job.GroundsDigest == receipt.GroundsDigest && job.Prompt.Length > 0).ToArray();
+            var job = receipt.Call.JobId is { } id ? jobs.FirstOrDefault(job => job.Dto.JobId == id)
+                : jobs.OrderByDescending(job => job.Dto.Attempt).FirstOrDefault();
+            return job is null ? null : (job.Prompt, job.Dto.Cli, job.Dto.Model, job.Dto.ThinkingLevel);
+        }
+    }
+
     public DecisionOperatorIntentV1? GetOperatorIntent(string receiptId)
     {
         lock (_gate) return _operatorIntents.GetValueOrDefault(receiptId);

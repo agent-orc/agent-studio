@@ -36,12 +36,32 @@ const ROUTES: readonly RouteCase[] = [
   { hash: '#/graph', item: 'insights', title: /Graph/ },
   { hash: '#/workbenches', item: 'documents', title: /Documents/ },
   { hash: '#/workspace/deployments', item: 'delivery', title: /Deployment dashboard/ },
+  // AGT-5023: the Run pages, a hash route per tab; the area route names its first tab.
+  { hash: '#/development', item: 'development', title: /Development/ },
+  { hash: '#/development/completed', item: 'development', title: /Development/ },
+  { hash: '#/development/hosts', item: 'development', title: /Development/ },
+  { hash: '#/development/usage', item: 'development', title: /Development/ },
+  { hash: '#/delivery', item: 'delivery', title: /Delivery/ },
+  { hash: '#/delivery/environments', item: 'delivery', title: /Delivery/, canonical: '#/delivery' },
+  { hash: '#/delivery/flow', item: 'delivery', title: /Delivery/ },
+  { hash: '#/delivery/history', item: 'delivery', title: /Delivery/ },
+  { hash: '#/operations', item: 'operations', title: /Operations/ },
+  { hash: '#/operations/monitoring', item: 'operations', title: /Operations/ },
+  { hash: '#/operations/backups', item: 'operations', title: /Operations/ },
   { hash: '#/workspace/team', item: 'team', title: /Team/ },
   { hash: `#/workspace/team/goals:${PROJECT}`, item: 'goals', title: /Goals/ },
   { hash: '#/workspace/operations/structure', item: 'operations', title: /Structure/ },
   { hash: '#/tasks/DEMO-3', item: 'taskboard', title: /Update the accessibility test baseline/ },
   { hash: '#/workspace/settings', item: 'settings', title: /Workspace settings/ },
-  { hash: '#/workspace/settings/access', item: 'users', title: /Workspace settings/ },
+  // AGT-5022: the overlay routes forward to the Users, Installation and Instructions pages.
+  { hash: '#/workspace/settings/access', item: 'users', title: /Users/, canonical: '#/users' },
+  { hash: '#/workspace/settings/first-run', item: 'installation', title: /Installation/, canonical: '#/installation' },
+  { hash: '#/workspace/settings/prompts', item: 'instructions', title: /Instructions/, canonical: '#/instructions' },
+  { hash: '#/users', item: 'users', title: /Users/ },
+  { hash: '#/installation', item: 'installation', title: /Installation/ },
+  { hash: '#/instructions', item: 'instructions', title: /Instructions/ },
+  { hash: '#/settings', item: 'settings', title: /Workspace settings/, canonical: '#/workspace/settings' },
+  { hash: '#/workspace/settings/appearance', item: 'settings', title: /Workspace settings/ },
   { hash: '#/workspace/settings/tokens/analysis', item: 'settings', title: /Workspace settings/ },
   { hash: '#/magazine/installation', item: 'overview', title: /Magazine/ },
   { hash: `#/projects/${PROJECT}/board`, item: 'taskboard', title: /Board/ },
@@ -82,7 +102,7 @@ test('keeps Back and Forward between views opened from the sidebar', async ({ pa
   await page.goto('/#/board');
   await expect(page.getByTestId('studio-nav-taskboard')).toHaveAttribute('aria-current', 'page', { timeout: 30_000 });
   await page.getByTestId('studio-nav-delivery').click();
-  await expect.poll(() => new URL(page.url()).hash).toBe('#/workspace/deployments');
+  await expect.poll(() => new URL(page.url()).hash).toBe('#/delivery');
   await page.getByTestId('studio-nav-decisions').click();
   await expect.poll(() => new URL(page.url()).hash).toBe('#/decisions');
 
