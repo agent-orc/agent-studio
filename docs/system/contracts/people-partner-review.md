@@ -115,11 +115,16 @@ The handover runs before the member is retired:
    successor without a project notes file, stay archived in the retired
    member's file and remain readable on its notes route.
 4. **Proposals.** Open People partner proposals about the member are closed with
-   `choice: "withdrawn"`.
+   `choice: "withdrawn"`, except the `retire` proposal whose acceptance runs the
+   retirement; that one is settled with `choice: "accept"`.
 
 Each step is repeatable: a retry after an interruption writes only the team
 files the first attempt planned and that are unchanged, skips moved goals and
-copied notes, and then retires the member. The retirement's `team-change`
+copied notes, and then retires the member. A retry on any retire route, by the
+Owner or a team top, resumes the unfinished retirement even though its team
+files no longer list the member: it keeps the first attempt's successor and
+relation choices (`before.plan`) and its single `team-change` record, and skips
+the checks that attempt already passed. The retirement's `team-change`
 record keeps the rewritten team files in `before.handover`; undoing the
 retirement restores those files where nobody changed them since. Moved goals
 and copied notes stay with their new holders. A retired name is never given

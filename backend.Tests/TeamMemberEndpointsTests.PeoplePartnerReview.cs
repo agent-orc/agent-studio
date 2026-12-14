@@ -206,4 +206,49 @@ public sealed partial class TeamMemberEndpointsTests
         }
         Assert.Equal(leaving.Name, (await owner.GetFromJsonAsync<TeamMemberActivationV1>($"{join}/{Id(leaving)}"))!.Name);
     }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task A_retirement_interrupted_after_its_handover_is_finished_by_a_retry_through_the_team_editor()
+    {
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var services = factory.Services;
+        var project = RegisterAlpha(factory);
+        var workspace = project.WorkspaceId;
+        var join = $"/api/workspaces/{workspace}/team-members/instances";
+        var place = new TeamMemberPlace(TeamMemberPlaces.Project, project.Id);
+        var leaving = (await CreateNoteTeamMember(owner, join, new("quality-lead", place))).InstanceId!;
+        var successor = (await CreateNoteTeamMember(owner, join,
+            new("quality-lead", new TeamMemberPlace(TeamMemberPlaces.Workspace, workspace)))).InstanceId!;
+        var analyst = (await CreateNoteTeamMember(owner, join, new("cost-controller", place))).InstanceId!;
+        var scope = new TeamScope(workspace);
+        var data = services.GetRequiredService<StudioDataRepository>();
+        data.Read(scope.Path);
+        WriteDataByHand(data.Root, scope.Path, JsonSerializer.Serialize(new TeamDefinition(1, [leaving, successor, analyst],
+            [new(TeamRelation.DecidesDisputesOf, leaving, analyst)], []), TeamDefinition.Json));
+
+        // The handover rewrites the team file, then the process stops before the member is retired.
+        var activations = services.GetRequiredService<TeamMemberActivationStore>();
+        var retirements = services.GetRequiredService<TeamRetirements>();
+        var changes = services.GetRequiredService<TeamChangeLog>();
+        lock (changes.Gate)
+            Assert.Throws<IOException>(() => retirements.Record(scope, activations.FindInstance(workspace, leaving)!,
+                new TeamActor("owner", "Team top", analyst), "Coverage moves.", () => throw new IOException("Stopped."),
+                handover: new TeamMemberHandover(successor)));
+        Assert.DoesNotContain(leaving, TeamDefinition.Parse(data.ReadSnapshot(refreshRemote: true).Files[scope.Path]).Members);
+        Assert.NotEqual(TeamMemberStates.Retired, activations.FindInstance(workspace, leaving)!.State);
+
+        // The retry finds the member and finishes the planned handover and the one change record.
+        await ReadOk(owner.PostAsJsonAsync($"/api/workspaces/{workspace}/team/members/{leaving}/retire",
+            new TeamMemberRetireRequest("Coverage moves.")));
+        Assert.Equal(TeamMemberStates.Retired, activations.FindInstance(workspace, leaving)!.State);
+        Assert.Equal([new TeamRelation(TeamRelation.DecidesDisputesOf, successor, analyst)],
+            TeamDefinition.Parse(data.ReadSnapshot(refreshRemote: true).Files[scope.Path]).Relations);
+        var record = Assert.Single(services.GetRequiredService<StudioDecisionStore>().TeamDecisions(),
+            row => row.Timeline[0].TeamChange?.Action == "retire");
+        Assert.Equal("team-member:" + analyst, Assert.Single(record.Timeline[0].Deciders).Identity);
+        await ReadOk(owner.PostAsJsonAsync($"/api/workspaces/{workspace}/team/members/{leaving}/retire",
+            new TeamMemberRetireRequest("Coverage moves.")));
+    }
 }

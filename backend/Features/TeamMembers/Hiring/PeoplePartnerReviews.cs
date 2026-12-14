@@ -219,7 +219,10 @@ internal sealed class PeoplePartnerReviews(HiringStore store, TeamMemberActivati
             if (proposal.Kind == "retire")
             {
                 if (activations.FindInstance(scope.WorkspaceId, proposal.MemberId)?.State != TeamMemberStates.Retired)
-                    retirements.Retire(scope, proposal.MemberId, (retire ?? new()) with { Reason = retire?.Reason ?? reason }, actor);
+                    retirements.Retire(scope, proposal.MemberId, (retire ?? new()) with
+                        {
+                            Reason = retire?.Reason ?? reason, AcceptedProposal = record.Id,
+                        }, actor);
             }
             else
             {

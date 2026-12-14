@@ -7,7 +7,12 @@ using AgentStudio.StudioData;
 namespace AgentStudio.TeamMembers;
 
 /// <summary>A retirement's choices (AGT-4984): the successor, and a holder or none for each relation the preview listed.</summary>
-internal sealed record TeamMemberHandover(string? Successor = null, IReadOnlyList<TeamMemberRelationChoice>? Relations = null);
+internal sealed record TeamMemberHandover(string? Successor = null, IReadOnlyList<TeamMemberRelationChoice>? Relations = null)
+{
+    /// <summary>The proposal whose acceptance retires the member; the handover leaves it open for that acceptance.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? AcceptedProposal { get; init; }
+}
 
 /// <summary>
 /// One relation or decision right the retiring member holds, as the change preview lists it in
@@ -113,7 +118,7 @@ internal sealed class TeamHandover(TeamMemberActivationStore activations, Studio
                 .SelectMany(project => goals.HandOver(project, member, successor, actor.Identity, reason, author))
                 .Select(goal => goal.Key).ToArray();
             var handed = notes.HandOver(member, successor, now);
-            return new(successor?.InstanceId, files, moved, handed, Withdraw(member, now, actor));
+            return new(successor?.InstanceId, files, moved, handed, Withdraw(member, handover.AcceptedProposal, now, actor));
         }
         catch (IOException error)
         {
@@ -123,10 +128,11 @@ internal sealed class TeamHandover(TeamMemberActivationStore activations, Studio
     }
 
     /// <summary>Open People partner proposals about a retiring member have nothing left to change.</summary>
-    private IReadOnlyList<string> Withdraw(TeamMemberActivationV1 member, DateTime now, TeamActor actor)
+    private IReadOnlyList<string> Withdraw(TeamMemberActivationV1 member, string? accepted, DateTime now, TeamActor actor)
     {
         var withdrawn = decisions.List(StudioVersionKinds.TeamMember, member.InstanceId ?? member.TeamMemberId)
-            .Where(record => record.Status == StudioDecisionStatuses.Open && record.Timeline[0].MemberProposal is not null)
+            .Where(record => record.Status == StudioDecisionStatuses.Open && record.Timeline[0].MemberProposal is not null
+                && record.Id != accepted)
             .Select(record => record.Id).ToArray();
         foreach (var id in withdrawn)
             decisions.ResolveOpen(id, StudioDecisionWriter.Step("member-proposal-withdrawn", now, "withdrawn",

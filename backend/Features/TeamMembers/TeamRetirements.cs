@@ -10,6 +10,10 @@ internal sealed record TeamRetirementSnapshot(TeamDefinition? Definition, string
     /// <summary>The team files the retirement's handover rewrote (AGT-4984); absent on earlier records.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<TeamHandoverFile>? Handover { get; init; }
+
+    /// <summary>The successor and relation choices the handover carries out; a retry resumes them.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public TeamMemberHandover? Plan { get; init; }
 }
 
 /// <summary>A retirement (AGT-4984): the reason, the successor or none, and a holder or none per listed relation.</summary>
@@ -17,7 +21,11 @@ internal sealed record TeamMemberRetireRequest(string? Reason = null, string? Su
     IReadOnlyList<TeamMemberRelationChoice>? Relations = null)
 {
     internal TeamMemberChangeRequest Change => new(Reason);
-    internal TeamMemberHandover Handover => new(string.IsNullOrWhiteSpace(Successor) ? null : Successor.Trim(), Relations);
+    internal TeamMemberHandover Handover => new(string.IsNullOrWhiteSpace(Successor) ? null : Successor.Trim(), Relations)
+        { AcceptedProposal = AcceptedProposal };
+
+    /// <summary>The People partner proposal whose acceptance retires the member; its handover leaves it open.</summary>
+    internal string? AcceptedProposal { get; init; }
 }
 
 internal sealed class TeamRetirements(TeamMemberActivationStore activations, StudioDataRepository data, TeamChangeLog changes,
@@ -44,9 +52,11 @@ internal sealed class TeamRetirements(TeamMemberActivationStore activations, Stu
             var members = TeamDefinitionValidator.Members(activations, scope.WorkspaceId);
             if (actor.MemberId is not null)
                 TeamAuthority.Require(actor, definition, members, TeamAuthority.Edit);
-            // AGT-4984: the handover takes a retired member out of its team; a repeated retirement still finds it.
+            // AGT-4984: the handover takes a retiring member out of its team; a repeated or interrupted
+            // retirement still finds it.
             if (!members.TryGetValue(id, out var member)
-                || definition?.Members.Contains(id) != true && member.State != TeamMemberStates.Retired)
+                || definition?.Members.Contains(id) != true && member.State != TeamMemberStates.Retired
+                && changes.PendingRetirement(scope.WorkspaceId, id) is null)
                 throw new SecurityOperationException(404, "team-member-not-found", "This member is missing from the team.");
             if (actor.MemberId == id)
                 throw new SecurityOperationException(403, "team-edit-limits", "Only the Owner can retire the team top.");
@@ -60,7 +70,8 @@ internal sealed class TeamRetirements(TeamMemberActivationStore activations, Stu
     /// Records a retirement as a team change. With a <paramref name="handover"/> (the retire
     /// routes, AGT-4984), the relations, goals and notes are handed over before the member is
     /// retired, and only a fixed limit left without a holder refuses it. Without one (a Shadow
-    /// probation outcome) the team files stay as they are.
+    /// probation outcome) the team files stay as they are. A retirement interrupted after its
+    /// record was prepared resumes that record and its planned handover, whoever retries it.
     /// </summary>
     internal TeamMemberActivationV1 Record(TeamScope scope, TeamMemberActivationV1 member, TeamActor actor,
         string? reason, Func<TeamMemberActivationV1> retire, TeamDefinition? definition = null, TeamMemberHandover? handover = null)
@@ -73,13 +84,18 @@ internal sealed class TeamRetirements(TeamMemberActivationStore activations, Stu
         var retired = member.State == TeamMemberStates.Retired;
         var identity = retired ? member.History.LastOrDefault()?.Actor
             : actor.MemberId is null ? actor.OwnerId : actor.Identity;
-        var source = StudioDecisionWriter.Source("team-change", scope.WorkspaceId, "retire", id,
+        var pending = retired ? null : changes.PendingRetirement(scope.WorkspaceId, id);
+        var planned = pending?.Intent.Change.Before?.Deserialize<TeamRetirementSnapshot>(TeamDefinition.Json);
+        var resumed = planned?.Plan is not null || planned?.Handover is not null;
+        if (planned?.Plan is { } plan) handover = plan with { AcceptedProposal = handover?.AcceptedProposal };
+        var source = pending?.Source ?? StudioDecisionWriter.Source("team-change", scope.WorkspaceId, "retire", id,
             (retired ? count : count + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), identity);
         var snapshot = scope.WorkspaceId == InstallationModelWatch.ScopeId ? null
             : data.ReadSnapshot(refreshRemote: definition is null || handover is not null);
         var members = snapshot is null ? null : TeamDefinitionValidator.Members(activations, scope.WorkspaceId);
-        IReadOnlyList<TeamHandoverFile>? files = null;
-        if (!retired && snapshot is not null)
+        IReadOnlyList<TeamHandoverFile>? files = resumed ? planned!.Handover ?? [] : null;
+        // A resumed handover was checked before it began; the team files no longer list the member.
+        if (!retired && !resumed && snapshot is not null)
         {
             if (handover is not null)
             {
@@ -94,14 +110,13 @@ internal sealed class TeamRetirements(TeamMemberActivationStore activations, Stu
         }
         definition ??= snapshot is null ? null : TeamDefinitionEditor.Definition(snapshot, scope);
         var intent = retired ? changes.Intent(source) : changes.Prepare(source, actor,
-            new(scope.WorkspaceId, scope.ProjectId, "retire", Snapshot(definition, member, files), null,
+            new(scope.WorkspaceId, scope.ProjectId, "retire", Snapshot(definition, member, files, handover), null,
                 -changes.MemberCost(scope.WorkspaceId, member), id),
             $"Retire {member.Name}", TeamChangeLog.Reason(reason, "Retired the team member."));
         if (!retired && handover is not null && snapshot is not null)
         {
             // A retry after an interruption hands over the files planned by the first attempt.
-            var planned = intent?.Change.Before?.Deserialize<TeamRetirementSnapshot>(TeamDefinition.Json)?.Handover ?? files ?? [];
-            handovers.Run(member, scope.WorkspaceId, handover, planned, actor);
+            handovers.Run(member, scope.WorkspaceId, handover, files ?? [], actor);
         }
         var result = retired ? member : retire();
         if (intent is not null)
@@ -125,7 +140,8 @@ internal sealed class TeamRetirements(TeamMemberActivationStore activations, Stu
     }
 
     private static JsonElement Snapshot(TeamDefinition? definition, TeamMemberActivationV1 member,
-        IReadOnlyList<TeamHandoverFile>? handover = null) =>
+        IReadOnlyList<TeamHandoverFile>? handover = null, TeamMemberHandover? plan = null) =>
         JsonSerializer.SerializeToElement(new TeamRetirementSnapshot(definition, member.State, member.PausedAt, member.DeactivatedAt)
-            { Handover = handover is { Count: > 0 } ? handover : null }, TeamDefinition.Json);
+            { Handover = handover is { Count: > 0 } ? handover : null, Plan = plan is null ? null : plan with { AcceptedProposal = null } },
+            TeamDefinition.Json);
 }
