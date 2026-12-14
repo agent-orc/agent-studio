@@ -1,169 +1,96 @@
-import { Injectable, signal } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
 
-/** Sidebar panel kinds reachable from the ActivityBar. */
-export type StudioPanelKind = 'explorer' | 'filters' | 'cli' | 'activity' | 'settings' | 'chats';
+import { StudioTabStateService } from './studio-tab-state.service';
+
+const FILTERS_OPEN_STORAGE_KEY = 'atp.studio.boardFiltersOpen.v1';
 
 /**
- * Which surface was activated last: a sidebar panel or an editor tab. The
- * ActivityBar presentation reads it to place its single active marker
- * (AGT-3351); the posture itself carries no presentation types.
+ * Surfaces the retired sidebar panels became (AGT-5019): `explorer` is the
+ * project directory page, `chats` the Chat sessions page and `filters` the
+ * Taskboard filter panel. Callers outside the shell (the orchestrator side
+ * sheet's session list link) still name them.
  */
-export type StudioActivityMarkerOwner = 'panel' | 'editor';
-
-const PANEL_STATE_STORAGE_KEY = 'atp.studio.panelState.v1';
-const STUDIO_PANEL_KINDS = new Set<StudioPanelKind>([
-  'explorer',
-  'filters',
-  'cli',
-  'activity',
-  'settings',
-  'chats',
-]);
-
-interface StudioPanelPersistedState {
-  active?: StudioPanelKind;
-  visible?: boolean;
-  /** Which surface was activated last; drives the ActivityBar marker (AGT-3351). */
-  markerOwner?: StudioActivityMarkerOwner;
-}
+type StudioPanelKind = 'explorer' | 'filters' | 'chats';
+/** Sidebar-panel posture of the retired VS Code-like layout; removed on boot. */
+const RETIRED_PANEL_STATE_KEYS = [
+  'atp.studio.panelState.v1',
+  'atp.studio.sidebarWidth',
+  'atp.studio.activityBarSide',
+  'atp.studio.chatRailOpen',
+];
 
 /**
- * Tracks which sidebar panel (Explorer, Tasks, Filters, …) is mounted and
- * whether the sidebar is visible at all. Clicking the same ActivityBar
- * icon a second time collapses the sidebar (VS-Code behaviour), so this
- * service holds both pieces of state and exposes one helper for the
- * toggling rule.
+ * Shell panel posture of the Increment 3 shell (AGT-5019).
+ *
+ * - `filtersOpen`: the Taskboard filter panel beside the board. It used to be
+ *   the activity-bar Filters panel; it now opens from the board toolbar or the
+ *   `/` shortcut and stays open across reloads.
+ * - `mobileNavOpen`: the sidebar drawer below the phone breakpoint. It is
+ *   closed on every load; the desktop sidebar ignores it.
+ *
+ * The collapsed 56 px rail is a user preference and lives in
+ * `UiPreferencesService.sidebarCollapsed`.
  */
 @Injectable({ providedIn: 'root' })
 export class StudioPanelStateService {
-  private readonly initialState = readPanelState();
-  private readonly _active = signal<StudioPanelKind>(this.initialState.active ?? 'explorer');
-  private readonly _visible = signal<boolean>(this.initialState.visible ?? true);
-  private readonly _markerOwner = signal<StudioActivityMarkerOwner | undefined>(this.initialState.markerOwner);
-  // Mockup default width is 240 px (`docs/mockups/vscode-layout/`).
-  // The previous 280 px default was a holdover that made the editor
-  // pane noticeably narrower than the mockup intended.
-  private readonly _sidebarWidth = signal<number>(
-    parseInt(localStorage.getItem('atp.studio.sidebarWidth') ?? '240', 10) || 240,
-  );
-  private readonly _activityBarSide = signal<'left' | 'right'>(
-    (localStorage.getItem('atp.studio.activityBarSide') as 'left' | 'right' | null) ?? 'left',
-  );
+  private readonly tabs = inject(StudioTabStateService);
+  private readonly _filtersOpen = signal<boolean>(readFiltersOpen());
+  private readonly _mobileNavOpen = signal(false);
 
+  private readonly _active = signal<StudioPanelKind | null>(null);
+
+  readonly filtersOpen = this._filtersOpen.asReadonly();
+  readonly mobileNavOpen = this._mobileNavOpen.asReadonly();
+  /** The surface last opened through {@link open}. */
   readonly active = this._active.asReadonly();
-  readonly visible = this._visible.asReadonly();
-  /** `'panel'` once a sidebar panel was activated after the last editor activation. */
-  readonly markerOwner = this._markerOwner.asReadonly();
-  readonly sidebarWidth = this._sidebarWidth.asReadonly();
-  readonly activityBarSide = this._activityBarSide.asReadonly();
+  /** Whether the surface last opened through {@link open} is showing. */
+  readonly visible = computed(() => {
+    const tab = this.tabs.activeTab();
+    switch (this._active()) {
+      case 'explorer': return tab?.kind === 'welcome' && tab.page === 'projects';
+      case 'chats': return tab?.kind === 'welcome' && tab.page === 'chats';
+      case 'filters': return this._filtersOpen() && tab?.kind === 'board';
+      default: return false;
+    }
+  });
 
   constructor() {
-    // AGT-2035 migration: the standalone "Project chat rail" was removed (its
-    // job is covered by the orchestrator multichat). Drop its stored flag so a
-    // stale value can never resurrect the rail.
-    try { localStorage.removeItem('atp.studio.chatRailOpen'); } catch { /* ignore */ }
+    try {
+      for (const key of RETIRED_PANEL_STATE_KEYS) window.localStorage?.removeItem(key);
+    } catch { /* storage blocked */ }
   }
 
-  /**
-   * VS-Code-style toggle: clicking the active icon hides the sidebar;
-   * clicking a different icon switches panel and ensures the sidebar is
-   * visible. Returns the resulting visibility for callers that want to
-   * react (e.g. status indicator).
-   */
-  toggle(panel: StudioPanelKind): boolean {
-    if (this._active() === panel && this._visible()) {
-      this._visible.set(false);
-      this.persist();
-      return false;
-    }
-    this._active.set(panel);
-    this._visible.set(true);
-    this._markerOwner.set('panel');
-    this.persist();
-    return true;
+  setFiltersOpen(open: boolean): void {
+    this._filtersOpen.set(open);
+    try { window.localStorage?.setItem(FILTERS_OPEN_STORAGE_KEY, open ? '1' : '0'); } catch { /* storage blocked */ }
   }
 
+  toggleFilters(): boolean {
+    this.setFiltersOpen(!this._filtersOpen());
+    return this._filtersOpen();
+  }
+
+  setMobileNavOpen(open: boolean): void {
+    this._mobileNavOpen.set(open);
+  }
+
+  /** Open the surface a retired sidebar panel became; see {@link StudioPanelKind}. */
   open(panel: StudioPanelKind): void {
     this._active.set(panel);
-    this._visible.set(true);
-    this._markerOwner.set('panel');
-    this.persist();
-  }
-
-  /**
-   * An editor tab was activated (tab strip, rail destination, …). The
-   * ActivityBar marker moves back to the main-area destination; the sidebar
-   * itself stays as it is.
-   */
-  noteEditorActivation(): void {
-    if (this._markerOwner() === 'editor') return;
-    this._markerOwner.set('editor');
-    this.persist();
-  }
-
-  setVisible(visible: boolean): void {
-    this._visible.set(visible);
-    this.persist();
-  }
-
-  setSidebarWidth(width: number): void {
-    const clamped = Math.max(200, Math.min(560, Math.round(width)));
-    this._sidebarWidth.set(clamped);
-    localStorage.setItem('atp.studio.sidebarWidth', String(clamped));
-  }
-
-  setActivityBarSide(side: 'left' | 'right'): void {
-    this._activityBarSide.set(side);
-    localStorage.setItem('atp.studio.activityBarSide', side);
-  }
-
-  private persist(): void {
-    writePanelState({
-      active: this._active(),
-      visible: this._visible(),
-      markerOwner: this._markerOwner(),
-    });
+    if (panel === 'filters') {
+      this.setFiltersOpen(true);
+      if (this.tabs.activeTab()?.kind !== 'board') this.tabs.activateAllProjectsBoard();
+      return;
+    }
+    this.tabs.open({ kind: 'welcome', page: panel === 'chats' ? 'chats' : 'projects' });
   }
 }
 
-function readPanelState(): StudioPanelPersistedState {
-  if (typeof window === 'undefined') return {};
+function readFiltersOpen(): boolean {
+  if (typeof window === 'undefined') return false;
   try {
-    const raw = window.localStorage?.getItem(PANEL_STATE_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Partial<StudioPanelPersistedState>;
-    let active = typeof parsed.active === 'string' && STUDIO_PANEL_KINDS.has(parsed.active as StudioPanelKind)
-      ? parsed.active as StudioPanelKind
-      : undefined;
-    // The workspace Admin sidebar panel was removed (its destinations live in
-    // the CLI/Activity panels). A persisted active:'admin' would land on the
-    // "Panel not implemented" fallback, so fall back to the Explorer.
-    if ((parsed.active as string) === 'admin') active = 'explorer';
-    // AGT-2035 migration: the 'settings' sidebar panel was removed (settings is
-    // now a full editor tab). A persisted active:'settings' would land on the
-    // "Panel not implemented" fallback, so fall back to the Explorer.
-    if (active === 'settings') active = 'explorer';
-    // AGT-3351 migration: the Runbook sidebar panel was removed. A persisted
-    // active:'runbook' would land on the "Panel not implemented" fallback, so
-    // fall back to the Explorer.
-    if ((parsed.active as string) === 'runbook') active = 'explorer';
-    return {
-      active,
-      visible: typeof parsed.visible === 'boolean' ? parsed.visible : undefined,
-      markerOwner: parsed.markerOwner === 'panel' || parsed.markerOwner === 'editor'
-        ? parsed.markerOwner
-        : undefined,
-    };
+    return window.localStorage?.getItem(FILTERS_OPEN_STORAGE_KEY) === '1';
   } catch {
-    return {};
-  }
-}
-
-function writePanelState(state: StudioPanelPersistedState): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage?.setItem(PANEL_STATE_STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    /* storage may be full / blocked */
+    return false;
   }
 }

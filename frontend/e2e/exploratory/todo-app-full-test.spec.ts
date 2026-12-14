@@ -209,7 +209,7 @@ test('full lifecycle: create → steer → complete (Playwright Test sandbox)', 
     // Steer once, ~30 s in (about tick 10 on the 3 s cadence).
     if (!steered && tick >= 10) {
       try {
-        await page.getByTestId('studio-titlebar-chat').click();
+        await page.getByTestId('studio-nav-chat').click();
         const rail = page.locator('app-orchestrator-side-sheet');
         await expect(rail).toHaveClass(/is-open/, { timeout: 5_000 });
         await page.waitForTimeout(500);

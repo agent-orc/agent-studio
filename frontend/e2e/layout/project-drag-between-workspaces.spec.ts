@@ -1,8 +1,9 @@
 import { test, expect } from '@playwright/test';
 import { api } from '../helpers/api';
+import { openProjectDirectory } from '../helpers/studio-nav';
 
 /**
- * Regression spec for the sidebar "drag a project onto a workspace folder to
+ * Regression spec for the project directory "drag a project onto a workspace folder to
  * reassign it to that workspace" flow (F46 two-level tree). Pre-F46 the
  * gesture dropped a project onto another project's ROW and fanned out
  * `change-project` calls; after F46 the tree is workspace -> project, so the
@@ -61,8 +62,8 @@ test.describe('Sidebar: drag a project onto a workspace folder', () => {
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');
 
-    const sidebar = page.getByTestId('studio-sidebar');
-    await expect(sidebar).toBeVisible({ timeout: 10_000 });
+    // The workspace tree is the Projects page of the Increment 3 shell.
+    await openProjectDirectory(page);
 
     // The Explorer's project rows are keyed by their job-derived name, which
     // is either the registry displayName or the storage-folder tail.

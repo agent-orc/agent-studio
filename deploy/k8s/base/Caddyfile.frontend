@@ -1,0 +1,75 @@
+{
+    # Only the ingress controller (pod network, STUDIO_TRUSTED_PROXIES) may hand over the client address.
+    # The API trusts the same range (Security__TrustedProxyAddresses). Kept equal to
+    # deploy/compose/monolith-networked/Caddyfile.frontend apart from these lines.
+    servers {
+        trusted_proxies static {$STUDIO_TRUSTED_PROXIES}
+        trusted_proxies_strict
+    }
+}
+
+:8080 {
+    encode zstd gzip
+
+    @health path /healthz
+    handle @health {
+        reverse_proxy api:5031 {
+            header_up Host {$STUDIO_DOMAIN}
+            header_down -X-Agent-Studio-Tag
+            header_down -X-Agent-Studio-Commit
+        }
+    }
+
+    @api path /api /api/* /hubs /hubs/* /.well-known/agent-studio/*
+    handle @api {
+        reverse_proxy api:5031 {
+            header_up X-Forwarded-Proto https
+            header_up X-Forwarded-For {client_ip}
+            # Stream SignalR and server-sent responses without buffering.
+            flush_interval -1
+        }
+    }
+
+    handle {
+        # Studio shell policy (StudioResponseHeaderPolicy.FrontendShellContentSecurityPolicy).
+        # Only the shell gets it: API responses carry StudioResponseHeaderPolicy's
+        # stricter policies, which allow no inline script.
+        header {
+            Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' https://github.com; frame-ancestors 'self'"
+            X-Frame-Options SAMEORIGIN
+            Cross-Origin-Opener-Policy same-origin
+            Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+            Referrer-Policy same-origin
+            X-Content-Type-Options nosniff
+        }
+        # Hashed bundles of earlier releases stay available to open tabs
+        # (AGT-4548). The deploy adapter stages them in the read-only
+        # retained directory. Shared URLs have identical bytes in both roots,
+        # and index.html always comes from this release.
+        @current file {
+            root /srv/studio
+            try_files {path}
+        }
+        @retained {
+            not path /index.html
+            file {
+                root /srv/retained
+                try_files {path}
+            }
+        }
+        route {
+            root * /srv/studio
+            handle @current {
+                file_server
+            }
+            handle @retained {
+                root * /srv/retained
+                file_server
+            }
+            handle {
+                rewrite * /index.html
+                file_server
+            }
+        }
+    }
+}

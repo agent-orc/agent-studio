@@ -99,6 +99,12 @@ public sealed class TaskServerOptions
     public bool WorkspaceExportPush { get; set; }
     public string WorkspaceExportBranch { get; set; } = "main";
     public int WorkspaceExportPushTimeoutSeconds { get; set; } = 600;
+    /// <summary>
+    /// AGT-5031 (AGT-4893 D7): <c>prod</c> (default) admits every live provider
+    /// probe; <c>dev</c> admits them under <see cref="DevLiveProbeCap"/>.
+    /// </summary>
+    public string InstallationEnvironment { get; set; } = InstallationEnvironments.Prod;
+    public DevLiveProbeCapOptions DevLiveProbeCap { get; set; } = new();
     public string CodexCliTargetVersion { get; set; } = "0.177.4";
     public string ClaudeCliTargetVersion { get; set; } = "2.1.332";
 
@@ -110,6 +116,21 @@ public sealed class TaskServerOptions
             throw new InvalidOperationException(
                 "TaskServer:ModelRouteAdmissionEnabled requires TaskServer:QuotaAdmissionBaseUrl to be an absolute HTTP(S) URL for the Studio backend without credentials, a query, or a fragment.");
 
+    }
+
+    internal bool IsDevInstallation
+        => string.Equals(InstallationEnvironment?.Trim(), InstallationEnvironments.Dev, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Startup check: an unknown environment or an incomplete DEV cap stops the Task Server.</summary>
+    internal void ValidateInstallationEnvironment()
+    {
+        var environment = InstallationEnvironment?.Trim();
+        if (!string.Equals(environment, InstallationEnvironments.Prod, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(environment, InstallationEnvironments.Dev, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(
+                "TaskServer:InstallationEnvironment must be prod or dev.");
+        if (IsDevInstallation && DevLiveProbeCap.Problem() is { } problem)
+            throw new InvalidOperationException($"TaskServer:DevLiveProbeCap is incomplete: {problem}");
     }
 
     public string ResolveRetentionArchivePath()
@@ -148,4 +169,38 @@ public sealed class TaskServerOptions
             : Path.GetFullPath(Path.IsPathRooted(BackupDirectory)
                 ? BackupDirectory
                 : Path.Combine(AppContext.BaseDirectory, BackupDirectory));
+}
+
+public static class InstallationEnvironments
+{
+    public const string Prod = "prod";
+    public const string Dev = "dev";
+}
+
+/// <summary>
+/// AGT-5031 (AGT-4893 D7): the DEV installation's cap on real provider requests
+/// of live probes. Each admitted request is charged <see cref="EstimatedProbeCostUsd"/>
+/// against <see cref="DailySpendCapUsd"/> for the UTC day and holds one of
+/// <see cref="MaxConcurrentProbes"/> slots for <see cref="LeaseSeconds"/>.
+/// </summary>
+public sealed class DevLiveProbeCapOptions
+{
+    /// <summary>Label of the DEV provider meter; never the PROD label.</summary>
+    public string MeterLabel { get; set; } = "";
+    public decimal DailySpendCapUsd { get; set; }
+    public decimal EstimatedProbeCostUsd { get; set; }
+    public int MaxConcurrentProbes { get; set; }
+    /// <summary>Slot lifetime; longer than the runner's 30-second real-request deadline.</summary>
+    public int LeaseSeconds { get; set; } = 45;
+
+    internal string? Problem()
+    {
+        if (string.IsNullOrWhiteSpace(MeterLabel) || MeterLabel.Any(c => !char.IsAsciiLetterLower(c) && !char.IsAsciiDigit(c) && c != '-'))
+            return "MeterLabel must be lowercase letters, digits and hyphens, for example agt-dev.";
+        if (EstimatedProbeCostUsd <= 0) return "EstimatedProbeCostUsd must be above 0.";
+        if (DailySpendCapUsd < EstimatedProbeCostUsd) return "DailySpendCapUsd must admit at least one probe.";
+        if (MaxConcurrentProbes < 1) return "MaxConcurrentProbes must be at least 1.";
+        if (LeaseSeconds < 30) return "LeaseSeconds must be at least 30, the runner's real-request deadline.";
+        return null;
+    }
 }

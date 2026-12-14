@@ -6,7 +6,7 @@ import { provideRouter } from '@angular/router';
 import { NO_ERRORS_SCHEMA, provideZonelessChangeDetection } from '@angular/core';
 import { TokenUsageSectionComponent } from './token-usage-section.component';
 import { WorkspaceTokenTimelineComponent } from '../workspace-token-timeline/workspace-token-timeline';
-import type { UsageLedgerScope } from '../../../usage-cockpit';
+import type { UsageLedgerScope } from '../../../../core/navigation/usage-ledger-hash';
 
 /**
  * AGT-2035 smoke. Compiles + instantiates the standalone component,

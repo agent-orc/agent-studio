@@ -42,12 +42,8 @@ test('public demo banner leaves the titlebar and project picker operable', async
         fullPage: false,
       });
 
-      if (width === 1280) {
-        await page.getByTestId('studio-project-picker-trigger').click();
-      } else {
-        await page.getByRole('button', { name: 'More navigation' }).click();
-        await page.getByRole('menuitem', { name: 'Switch project' }).click();
-      }
+      // The Increment 3 header keeps the project picker inline at every width.
+      await page.getByTestId('studio-project-picker-trigger').click();
       await expect(page.getByTestId('studio-project-picker-panel')).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(page.getByTestId('studio-project-picker-panel')).toHaveCount(0);

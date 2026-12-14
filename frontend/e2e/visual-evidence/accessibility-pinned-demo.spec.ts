@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { checkAccessibility } from '../helpers/accessibility';
 import { setTheme, type Theme } from '../helpers/theme';
+import { openSidebarItem } from '../helpers/studio-nav';
 
 // The wrapper seeds a temporary ADR-0056 workspace. Check after webServer
 // starts, before a page can navigate to the target.
@@ -30,7 +31,7 @@ test.beforeEach(() => assertPinnedDemo());
 
 async function openBoard(page: Page): Promise<void> {
   await page.goto('/');
-  await expect(page.getByTestId('studio-activity-bar')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('studio-titlebar')).toBeVisible({ timeout: 30_000 });
   for (let attempt = 0; attempt < 8; attempt++) {
     const dismiss = page.getByTestId('crash-recovery-dismiss').first();
     if (await dismiss.isVisible().catch(() => false)) {
@@ -52,10 +53,9 @@ async function openBoard(page: Page): Promise<void> {
   expect(keys.some((text) => /\b(?:AGT|PROJ)-\d+\b/.test(text))).toBe(false);
 }
 
-/** The phone layout has no inspector pane; the active task tab marks the open detail. */
+/** The phone layout has no inspector pane; the view bar names the open task. */
 async function expectTaskOpen(page: Page, width: number): Promise<void> {
-  await expect(page.getByTestId('studio-tab-list').locator('[data-tab-kind="task"] [role="tab"][aria-selected="true"]'))
-    .toBeVisible();
+  await expect(page.getByTestId('studio-view-title')).toContainText(/DEMO-\d+/);
   await expect(width < 720 ? page.locator('app-mobile-pane-switcher') : page.getByTestId('pane-protocol')).toBeVisible();
 }
 
@@ -70,12 +70,13 @@ async function captureState(page: Page, name: string): Promise<void> {
   if (RESULTS) await page.screenshot({ path: path.join(RESULTS, `a11y-${name}.png`), animations: 'disabled' });
 }
 
+/** Keyboard focus walks the Increment 3 sidebar (AGT-5019) with a visible ring. */
 async function focusRail(page: Page): Promise<void> {
-  await page.getByTestId('studio-ab-explorer').focus();
+  await page.getByTestId('studio-nav-overview').focus();
   await page.keyboard.press('Tab');
-  const filters = page.getByTestId('studio-ab-filters');
-  await expect(filters).toBeFocused();
-  await expect.poll(() => filters.evaluate((element) => element.matches(':focus-visible'))).toBe(true);
+  const taskboard = page.getByTestId('studio-nav-taskboard');
+  await expect(taskboard).toBeFocused();
+  await expect.poll(() => taskboard.evaluate((element) => element.matches(':focus-visible'))).toBe(true);
 }
 
 async function selectInspectorTab(page: Page, tab: 'task' | 'activity' | 'protocol'): Promise<void> {
@@ -140,7 +141,7 @@ for (const theme of ['light', 'dark'] as const satisfies readonly Theme[]) {
       await checkAccessibility(page, testInfo, `escalated-${theme}-${width}`);
       await captureState(page, `escalated-${theme}-${width}`);
 
-      await page.getByTestId('studio-ab-workbenches').click();
+      await openSidebarItem(page, 'documents');
       const open = page.locator('[data-testid^="workbench-overview-open-"]').first();
       await expect(open).toBeVisible();
       await open.click();
@@ -158,23 +159,13 @@ for (const theme of ['light', 'dark'] as const satisfies readonly Theme[]) {
   }
 
   test(`rail focus screenshot ${theme} ${CAPTURE}`, async ({ page }) => {
+    test.skip(CAPTURE === 'before', 'The audited activity-bar baseline went with the retired rail (AGT-5019).');
     await page.setViewportSize({ width: 1280, height: 900 });
     await openBoard(page);
     await setTheme(page, theme);
     await focusRail(page);
-    if (CAPTURE === 'before') {
-      // Reproduce the audited rail's pre-fix attributes. The visual markup and
-      // focus treatment are unchanged, so this is its original appearance.
-      await page.getByTestId('studio-activity-bar').evaluate((rail) => {
-        for (const button of rail.querySelectorAll('button')) button.removeAttribute('aria-current');
-        for (const button of rail.querySelectorAll('button[data-panel], [data-testid="studio-ab-workbenches"]')) {
-          button.removeAttribute('aria-label');
-        }
-        for (const icon of rail.querySelectorAll('app-studio-icon')) icon.removeAttribute('aria-hidden');
-      });
-    }
     if (!RESULTS) throw new Error('JOB_RESULTS_DIR is required for rail screenshots.');
-    await page.getByTestId('studio-activity-bar').screenshot({
+    await page.getByTestId('studio-sidebar').screenshot({
       path: path.join(RESULTS, `rail-focus-${CAPTURE}-${theme}.png`),
       animations: 'disabled',
     });

@@ -11,10 +11,10 @@ import {
   groupRunsByModel,
   instantView,
   ledgerHref,
-  ledgerScopeFromHash,
   roundingRemainder,
 } from './usage-detail.util';
 import { formatUsedPct } from './usage-chip.util';
+import { ledgerScopeFromHash } from '../../core/navigation/usage-ledger-hash';
 import { usageTriggerKey } from './components/usage-detail-surface/usage-detail-surface';
 
 const NOW = Date.parse('2026-09-25T14:58:00Z');

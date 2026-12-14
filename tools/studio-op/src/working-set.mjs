@@ -61,12 +61,15 @@ function summary(card) {
     model: card.model ?? null, level: card.thinkingLevel ?? null,
     // AGT-4782: an operator park holds a card in its lane; a lane park waits for a decision.
     parkedReason: card.operatorPark?.reason ?? card.parkedBlocker?.reason ?? null,
+    // AGT-5029: the operator mark "run alone in this project", with who and when.
+    exclusive: card.exclusive ?? null,
     reviewVerdict: card.orchestratorVerdict ?? card.reviewProjection?.latestOutcome ?? null,
     integration: card.integration ?? null, briefCheck: card.briefCheck ?? null };
 }
 function cardLine(card) {
   return `${card.key} ${card.lane} cli=${card.cli ?? '-'} model=${card.model ?? '-'} level=${card.level ?? '-'} parked=${firstLine(card.parkedReason) || '-'} review=${card.reviewVerdict ?? '-'} integration=${card.integration?.status ?? '-'}`
-    + ` brief=${card.briefCheck?.status ?? '-'}(${card.briefCheck?.findings?.length ?? 0})`;
+    + ` brief=${card.briefCheck?.status ?? '-'}(${card.briefCheck?.findings?.length ?? 0})`
+    + (card.exclusive ? ` exclusive=${firstLine(card.exclusive.reason) || '-'} (by ${card.exclusive.by ?? '-'} at ${card.exclusive.at ?? '-'})` : '');
 }
 function result(data, text) { return { data, text }; }
 function command(summary, run, spec = {}) { return { summary, run, spec, taskProtocol: true }; }
@@ -743,7 +746,7 @@ export function workingSetCommands(existing) {
         ...data.gates.map(gate => `gate ${gate.project} slots=${textOf(gate.slots)} pending=${gate.pending.length}`),
         ...data.batches.map(flight => `batch ${flight.project} ${flight.batchId} ${flight.phase}`)].join('\n'));
     }, { timing: 'boolean' }),
-    card: command('card KEY...: lane, route, parked reason, review, integration and brief check.', async (ctx, keys, options) => {
+    card: command('card KEY...: lane, route, parked reason, review, integration, brief check and the exclusive mark.', async (ctx, keys, options) => {
       const cards = [];
       for (const key of needKeys(keys)) cards.push(summary(await readCard(ctx, key, options.project)));
       return result({ cards }, cards.flatMap(card => [cardLine(card), ...briefFindingLines(card.briefCheck)]).join('\n'));

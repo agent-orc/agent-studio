@@ -67,6 +67,18 @@
         }
       }
     },
+    "preparation": {
+      "description": "Coding checkout preparation settings. Gates keep their own preparation budget.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeoutSeconds": {
+          "description": "How long coding checkout preparation (local and remote) may run, in seconds. The host bounds it by 7200 (2 hours); absent means 1200 (20 minutes).",
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
     "delivery": {
       "description": "Pre-delivery release candidate verification policy.",
       "type": "object",
@@ -119,6 +131,22 @@
               { "const": "auto" },
               { "type": "integer", "minimum": 1, "maximum": 16 }
             ]
+          }
+        }
+      }
+    },
+    "integration": {
+      "description": "Integration lane settings.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "buildAnchors": {
+          "description": "Repository-relative files that integration scope recovery probes in addition to root *.sln, *.slnx and frontend/package.json when the delivery diff is unavailable.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?![/~])(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)(?!.*/$)[^\\\\*?\\[\\]]+$"
           }
         }
       }

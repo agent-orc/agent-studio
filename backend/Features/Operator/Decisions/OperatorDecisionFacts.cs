@@ -253,6 +253,8 @@ public static class OperatorDecisionFacts
 
     private static string ReviewReason(TaskInfo task)
     {
+        if (task.ConceptReview is not null)
+            return "Waits for its concept review: decide the open decisions, comment, or approve.";
         if (task.OlderBriefDelivery is { Status: "pending" })
             return "Cannot be accepted: brief changed.";
         var grade = task.Tags.FirstOrDefault(tag => tag.StartsWith("code-review:grade-", StringComparison.OrdinalIgnoreCase));

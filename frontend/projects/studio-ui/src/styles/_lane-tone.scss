@@ -1,3 +1,5 @@
+@use 'sass:map';
+
 // =============================================================================
 // Lane tone — one colour per lane, on every surface (AGT-2715)
 // =============================================================================
@@ -42,13 +44,31 @@ $lane-tones: (
   'unknown': var(--studio-fg-muted),
 );
 
+/// Tone key -> prototype Increment 3 lane fill (AGT-5019). Preparation wears
+/// the backlog tint and Auto review the review tint; lanes without an
+/// Increment 3 fill keep the derived mix below.
+$lane-tints: (
+  'backlog': var(--lane-backlog-bg),
+  'preparation': var(--lane-backlog-bg),
+  'orchestrator-prep': var(--lane-backlog-bg),
+  'ready': var(--lane-ready-bg),
+  'progress': var(--lane-progress-bg),
+  'auto-review': var(--lane-review-bg),
+  'human-review': var(--lane-review-bg),
+  'escalated': var(--lane-escalated-bg),
+);
+
 /// Emit the lane tone token triplets. `$bg` / `$border` are the mix strengths
 /// used to derive the soft fill and the border from the hue; the light theme
 /// runs slightly weaker because it sits on white.
 @mixin tokens($bg, $border) {
   @each $key, $hue in $lane-tones {
     --studio-lane-#{$key}-fg: #{$hue};
-    --studio-lane-#{$key}-bg: color-mix(in srgb, var(--studio-lane-#{$key}-fg) #{$bg}, transparent);
+    @if map.has-key($lane-tints, $key) {
+      --studio-lane-#{$key}-bg: #{map.get($lane-tints, $key)};
+    } @else {
+      --studio-lane-#{$key}-bg: color-mix(in srgb, var(--studio-lane-#{$key}-fg) #{$bg}, transparent);
+    }
     --studio-lane-#{$key}-border: color-mix(in srgb, var(--studio-lane-#{$key}-fg) #{$border}, transparent);
   }
 }

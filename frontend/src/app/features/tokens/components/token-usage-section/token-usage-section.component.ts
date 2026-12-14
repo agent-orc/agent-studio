@@ -9,7 +9,7 @@ import { TokenAnalysisViewComponent } from '../../../token-analysis';
 import { WorkspaceTokenTimelineComponent } from '../workspace-token-timeline/workspace-token-timeline';
 import { UnpricedModelsComponent } from '../unpriced-models/unpriced-models.component';
 
-import type { WorkspaceTokenUsagePage } from '../../../shell/state/workspace-overlays.service';
+import type { WorkspaceTokenUsagePage } from '../../../../core/workspace/workspace-overlays.service';
 import { ModelCallExplorerComponent } from '../model-call-explorer/model-call-explorer.component';
 
 /**

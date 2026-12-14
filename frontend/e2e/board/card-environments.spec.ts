@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { openBoardFilters } from '../helpers/studio-nav';
 
 test('card environments and Staging-only board filter show the same deployment state', async ({ page }) => {
   await page.clock.install();
@@ -60,9 +61,9 @@ test('card environments and Staging-only board filter show the same deployment s
   expect(await selectedCard.getByTestId('card-environment-staging').locator('.status-indicator__label')
     .evaluate(label => label.scrollWidth <= label.clientWidth)).toBe(true);
 
-  await page.getByTestId('studio-ab-filters').click();
+  await openBoardFilters(page);
   await page.getByTestId('board-environment-filter').selectOption('staging-only');
-  await expect(page.getByTestId('studio-ab-badge-filters')).toHaveText('1');
+  await expect(page.getByTestId('studio-board-filters-count')).toHaveText('1');
   await expect(board.getByTestId('task-card')).toHaveCount(1);
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);

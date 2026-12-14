@@ -23,7 +23,7 @@ import {
   WorkbenchDecisionDraftCard,
   WorkbenchDecisionDraftStore,
 } from '../../state/workbench-decision-draft.store';
-import { WorkbenchDecisionStore } from '../../state/workbench-decision.store';
+import { WorkbenchDecisionStore } from '../../../../services/workbench-decision.store';
 import { createDossierCard, resolveDossierCardId } from '../../state/dossier-card-creation';
 import {
   AgentChoice,

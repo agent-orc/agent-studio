@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { openProjectDirectory } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 type PickupMode = 'auto' | 'manual' | 'paused';
 const project = 'Remote Pickup';
@@ -67,6 +69,7 @@ async function installRoutes(page: Page, initialMode: PickupMode) {
     else if (path === '/api/git/hygiene') body = { isRepo: false, error: null };
     await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
   });
+  await stubMockedStudioSession(page, { auth: false, shellReads: false });
   return writes;
 }
 
@@ -74,7 +77,6 @@ for (const initialMode of ['auto', 'manual'] as const) {
   test(`remote project ${initialMode} agrees across pickup controls and titlebar click`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.addInitScript(() => {
-      localStorage.setItem('atp.flag.vsCodeLayout', '1');
       localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
         v: 1, tabs: [{ kind: 'board', projectName: 'Remote Pickup' }], activeKey: 'board:Remote Pickup',
       }));
@@ -88,14 +90,17 @@ for (const initialMode of ['auto', 'manual'] as const) {
     await expect(titlebar).toHaveAttribute('aria-label', initialMode === 'auto'
       ? `Auto-pickup is on for ${project} — click to pause.`
       : `Auto-pickup is paused for ${project} — click to enable.`);
-    await expect(explorer).toHaveAttribute('aria-label', initialMode === 'auto' ? 'Auto-pickup active' : 'Auto-pickup manual');
     await expect(lane).toHaveText(initialMode === 'auto' ? 'AUTO' : 'MANUAL');
+    // The project rows live on the Projects page since AGT-5019.
+    await openProjectDirectory(page);
+    await expect(explorer).toHaveAttribute('aria-label', initialMode === 'auto' ? 'Auto-pickup active' : 'Auto-pickup manual');
+    await page.goBack();
+    await expect(titlebar).toBeVisible();
 
     await titlebar.click();
     const nextMode = initialMode === 'auto' ? 'paused' : 'auto';
     await expect.poll(() => writes).toEqual([nextMode]);
     await expect(titlebar).toHaveText(nextMode === 'auto' ? 'Auto' : 'Paused');
-    await expect(explorer).toHaveAttribute('aria-label', nextMode === 'auto' ? 'Auto-pickup active' : 'Auto-pickup paused');
     await expect(lane).toHaveText(nextMode === 'auto' ? 'AUTO' : 'PAUSED');
     const results = process.env.JOB_RESULTS_DIR;
     if (results) {
@@ -107,6 +112,8 @@ for (const initialMode of ['auto', 'manual'] as const) {
       });
       await page.screenshot({ path: join(results, 'screenshots', `remote-pickup-${initialMode}-dark.png`) });
     }
+    await openProjectDirectory(page);
+    await expect(explorer).toHaveAttribute('aria-label', nextMode === 'auto' ? 'Auto-pickup active' : 'Auto-pickup paused');
     await page.goto('/#/projects/remote-pickup/settings');
     const card = page.getByTestId('project-execution-card');
     await expect(card.getByTestId(`project-pickup-mode-${nextMode}`)).toHaveAttribute('aria-pressed', 'true');

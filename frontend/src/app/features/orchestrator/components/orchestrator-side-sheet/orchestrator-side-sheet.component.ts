@@ -68,7 +68,7 @@ import {
   buildComposerContextAttachments,
   buildContextChipPresentation,
 } from '../../composer-location-context';
-import { UiPreferencesService } from '../../../shell/state/ui-preferences.service';
+import { UiPreferencesService } from '../../../../core/workspace/ui-preferences.service';
 import { PlanStripComponent } from '../../../plan-strip';
 import { OrchestratorTaskPlanStore } from '../../state/orchestrator-task-plan.store';
 import { StudioPanelStateService } from '../../../../core/navigation/studio-panel-state.service';

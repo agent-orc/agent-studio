@@ -16,6 +16,14 @@ function item(type: string, overrides: Partial<OperatorAttentionItem> = {}): Ope
 }
 
 describe('operator attention model', () => {
+  it('lists a concept waiting for its concept review in its own Concept review group (AGT-5018)', () => {
+    const concept = item('human-review.ready', { id: 'concept', cardKey: 'AGT-2', cards: ['AGT-2'], conceptReview: true });
+    const groups = groupAttention([item('human-review.ready'), concept]);
+    expect(groups.map(group => [group.spec.key, group.items.length])).toEqual([['concept-review', 1], ['human-review', 1]]);
+    expect(groups[0].spec.label).toBe('Concept review');
+    expect(attentionActionLabel(concept, groups[0].spec)).toBe('Review concept');
+    expect(attentionTarget(concept, groups[0].spec)).toBe('card');
+  });
   it('puts an open environment incident first and opens its card', () => {
     const incident = item('environment.incident-open', { title: 'alpha · Production incident' });
     const groups = groupAttention([item('decision-card.opened'), incident]);

@@ -215,14 +215,13 @@ test('full live GPT picker persists across Board and Task contexts', async ({ pa
   await input.fill('');
 
   await choose(page, 'gpt-5.6-sol', 'xhigh');
-  await page.getByTestId(`studio-tab-hub:${PROJECT}`).click();
-  await expect(automaticChip).toContainText('Deck');
+  // AGT-5019: views switch through the sidebar; the scoped project is the board's.
+  await page.getByTestId('studio-nav-overview').click();
+  await expect(automaticChip).toContainText('Overview');
   await expect(page.getByTestId('cac-model-selector-trigger')).toContainText('gpt-5.6-sol');
-  await page.getByTestId(`studio-tab-url-preview:${PROJECT}:preview`).click();
-  await expect(automaticChip).toContainText('preview');
-  await expect(page.getByTestId('cac-model-selector-trigger')).toContainText('gpt-5.6-sol');
-  await page.getByTestId(`studio-tab-task:${PROJECT}::task-1`).click();
-  await expect(automaticChip).toContainText(`${PROJECT}::task-1`);
+  await page.getByTestId('studio-nav-development').click();
+  await page.getByTestId('studio-view-tab-urls').click();
+  await expect(automaticChip).toContainText('Project URLs');
   await expect(page.getByTestId('cac-model-selector-trigger'))
     .toHaveAttribute('aria-label', /gpt-5\.6-sol.*xhigh/);
   await page.getByTestId('orch-open-chats-panel').click();

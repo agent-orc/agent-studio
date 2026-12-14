@@ -881,12 +881,19 @@ public sealed class WorkContainerExecutor(
             image, container, outcome, reason, exitCode, limits, timings, cache, shaVerified, logPath, cleanupVerified, residue,
             started.UtcDateTime, _clock.GetUtcNow().UtcDateTime, revocationStatus, secretDeletionStatus,
             credentialIssuanceId, credentialRefreshCount, attempt.ExactSha, attempt.SourceLineage, allocatedBytes, rejectedMirrorGeneration, settings.CacheVersion);
-        WriteDurably(Path.Combine(ReceiptDirectory,
-                $"{WorkContainerLaunchPlanner.Sanitize(attempt.AttemptId)}-f{attempt.Fence.ToString(CultureInfo.InvariantCulture)}.json"),
-            JsonSerializer.Serialize(receipt, Json));
+        WriteDurably(ReceiptPath(attempt), JsonSerializer.Serialize(receipt, Json));
         _log($"work-container attempt={attempt.AttemptId} fence={attempt.Fence} outcome={outcome} cleanupVerified={cleanupVerified}");
         return receipt;
     }
+
+    private string ReceiptPath(WorkContainerAttempt attempt) => Path.Combine(ReceiptDirectory,
+        $"{WorkContainerLaunchPlanner.Sanitize(attempt.AttemptId)}-f{attempt.Fence.ToString(CultureInfo.InvariantCulture)}.json");
+
+    /// <summary>The durable receipt of a finished or stopped attempt, or null before it exists.</summary>
+    public WorkContainerReceipt? ReadReceipt(WorkContainerAttempt attempt)
+        => File.Exists(ReceiptPath(attempt))
+            ? JsonSerializer.Deserialize<WorkContainerReceipt>(File.ReadAllText(ReceiptPath(attempt)), Json)
+            : null;
 
     private static void WriteDurably(string path, string content)
     {

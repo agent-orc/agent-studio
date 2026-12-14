@@ -12,7 +12,7 @@ import { teamMemberCommands } from './team-members.mjs';
 import { CredentialError, configDirectory, readCredential, readTeamMemberOwnerSession, refuseTokenCarriers } from './credential.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { Output } from './output.mjs';
-import { OperationError, StudioClient } from './studio.mjs';
+import { OperationError, StudioClient, isLoopback } from './studio.mjs';
 
 // AGT-4768: doc set keeps the AGT-4761 field changes and also takes --goal/--clear-goals.
 export const COMMANDS = { ...EXISTING_COMMANDS, ...workingSetCommands(EXISTING_COMMANDS), ...routingCommands,
@@ -22,7 +22,9 @@ export const COMMANDS = { ...EXISTING_COMMANDS, ...workingSetCommands(EXISTING_C
 export const VERSION = '1.0.0';
 export const CONFIG_FILE = 'studio-op.json';
 export const DEFAULT_URL = 'http://127.0.0.1:5031';
-const CONFIG_KEYS = new Set(['url', 'credential', 'clientId', 'hardwareDeviceKeys', 'tokenFile']);
+const CONFIG_KEYS = new Set(['url', 'credential', 'clientId', 'hardwareDeviceKeys', 'tokenFile', 'profile']);
+/** AGT-5031: environment variables a profile refuses, because they would replace its credential or origin. */
+export const PROFILE_AMBIENT_OVERRIDES = ['STUDIO_OP_TOKEN', 'AGENT_STUDIO_API_TOKEN', 'STUDIO_OP_URL'];
 const GROUPS = { auth: ['status'], deploy: ['plan'], doc: ['new', 'publish', 'set', 'move', 'list', 'show', 'board'], goal: ['new', 'list', 'show', 'set', 'move', 'continue'], host: ['drain', 'status', 'resume', 'set', 'reprobe'], log: ['append'], magazine: ['publish'], 'post-merge': ['lift-stop', 'run-again'], prompt: ['append'],
   routing: ['drill', 'set-step', 'receipt', 'apply', 'extend', 'undo', 'changes', 'prefer'],
   role: ['list', 'activate', 'pause', 'resume', 'deactivate', 'set'],
@@ -88,11 +90,39 @@ function readConfig(file, explicit) {
   const unknown = Object.keys(config).filter(key => !CONFIG_KEYS.has(key));
   if (unknown.length > 0)
     throw usage('config-invalid', `${file} has unknown keys: ${unknown.join(', ')}. Allowed: ${[...CONFIG_KEYS].join(', ')}. A token never goes into this file.`);
-  for (const key of ['url', 'credential', 'clientId', 'tokenFile'])
+  for (const key of ['url', 'credential', 'clientId', 'tokenFile', 'profile'])
     if (config[key] !== undefined && (typeof config[key] !== 'string' || !config[key].trim()))
       throw usage('config-invalid', `The config key ${key} must be a nonempty string.`);
   if (config.tokenFile) config.tokenFile = path.resolve(path.dirname(file), config.tokenFile);
   return config;
+}
+
+/**
+ * AGT-5031 (AGT-4893 D8): a config with "profile" is one explicit installation
+ * profile, for example AGT-DEV or AGT-PROD. It names its own HTTPS origin, client
+ * id and owner-only credential file, and nothing from the environment or the
+ * command line may replace the credential or the origin.
+ */
+export function enforceProfile({ config, configFile, env, options }) {
+  const where = `${configFile} (profile ${config.profile})`;
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(config.profile))
+    throw usage('config-invalid', `${configFile}: profile must be lowercase letters, digits and hyphens, for example agt-dev.`);
+  const missing = ['url', 'clientId'].filter(key => config[key] === undefined);
+  if (config.tokenFile === undefined && config.credential === undefined) missing.push('tokenFile');
+  if (missing.length > 0)
+    throw usage('config-invalid', `${where} must name ${missing.join(', ')}. A profile never falls back to defaults.`);
+  let parsed;
+  try { parsed = new URL(config.url); } catch { throw usage('config-invalid', `${where}: url is not a URL.`); }
+  if (parsed.protocol !== 'https:' && !isLoopback(parsed.hostname))
+    throw usage('config-invalid', `${where}: url must be an HTTPS origin.`);
+  if (config.clientId === 'local-default')
+    throw usage('config-invalid', `${where}: clientId must name this profile, not local-default.`);
+  const ambient = PROFILE_AMBIENT_OVERRIDES.filter(name => env[name] !== undefined && env[name] !== '');
+  if (options.tokenFile) ambient.push('--token-file');
+  if (ambient.length > 0)
+    throw new CredentialError('profile-ambient-override',
+      `${where} refuses ${ambient.join(', ')}: a profile uses only its own origin and credential file. `
+      + `Unset them (for example env -u STUDIO_OP_TOKEN -u AGENT_STUDIO_API_TOKEN -u STUDIO_OP_URL studio-op ...).`);
 }
 
 export function helpText() {
@@ -109,6 +139,7 @@ export function helpText() {
     'or operator-session when studio-op.json sets "credential": "operator-session".',
     'studio-op login writes operator-session after the Owner confirms the sign-in in Studio.',
     'Origin: "url" in studio-op.json (or --config <path>); --url and STUDIO_OP_URL may only repeat it.',
+    'Profile: a config with "profile" refuses STUDIO_OP_TOKEN, AGENT_STUDIO_API_TOKEN, STUDIO_OP_URL and --token-file.',
     'Owner confirmation: a request at level click or second-factor prints its link at once and exits 12;',
     '--wait waits for the Owner and repeats the exact request once it is approved.',
     'Exit codes and setup: docs/operations/setup/studio-op.md',
@@ -151,7 +182,9 @@ export async function main(argv, { env = process.env, home = os.homedir(), stdou
     const configDir = configDirectory(home);
     const explicitConfig = options.config ?? env.STUDIO_OP_CONFIG;
     const configFile = explicitConfig ? path.resolve(explicitConfig) : path.join(configDir, CONFIG_FILE);
-    const config = { ...readConfig(configFile, Boolean(explicitConfig)),
+    const fileConfig = readConfig(configFile, Boolean(explicitConfig));
+    if (fileConfig.profile !== undefined) enforceProfile({ config: fileConfig, configFile, env, options });
+    const config = { ...fileConfig,
       ...(options.tokenFile ? { tokenFile: path.resolve(options.tokenFile) } : {}) };
     const url = options.url ?? env.STUDIO_OP_URL ?? config.url ?? DEFAULT_URL;
     // `login` signs in without a credential; it never reads or sends the token file.

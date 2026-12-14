@@ -52,10 +52,13 @@ export function reconcileDecision(queue: readonly DecisionQueueRow[], previous: 
   return queue[0]?.item.id ?? null;
 }
 
-/** Human Review occurrences that a group answer may cover, with the occurrence as correlation. */
+/**
+ * Human Review occurrences that a group answer may cover, with the occurrence as correlation.
+ * A concept review is approved on its card, where approval also creates its cards (AGT-5018).
+ */
 export function decisionBatchCandidates(queue: readonly DecisionQueueRow[]) {
   return queue
-    .filter(row => row.item.type === 'human-review.ready' && row.item.cardKey)
+    .filter(row => row.item.type === 'human-review.ready' && row.item.cardKey && !row.item.conceptReview)
     .map(row => ({ jobId: row.item.cardKey!, project: row.item.project, correlation: row.item.id }));
 }
 

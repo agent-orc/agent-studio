@@ -95,4 +95,58 @@ describe('DecisionRecordViewComponent', () => {
     expect(link.getAttribute('aria-expanded')).toBe('true');
     http.verify();
   });
+
+  it('summarises a team decision: right, first verdict, second opinion, comparison and adjudication', () => {
+    TestBed.configureTestingModule({
+      imports: [DecisionRecordViewComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
+    const fixture = TestBed.createComponent(DecisionRecordViewComponent);
+    const http = TestBed.inject(HttpTestingController);
+    const page: HTMLElement = fixture.nativeElement;
+    const url = '/api/decision-records/DEC-AGT-58';
+    const atUtc = '2026-12-13T09:12:00Z';
+    const team = (role: string, extra: object = {}) => ({
+      flow: 'rev', role, decisionKind: 'card.object', right: 'alone', teamVersion: 'c'.repeat(40), shadow: true, ...extra,
+    });
+    const record: DecisionRecord = {
+      id: 'DEC-AGT-58', question: 'Hold or release?', status: 'open',
+      options: [{ id: 'release', label: 'Release' }, { id: 'keep', label: 'Keep holding' }],
+      choice: null, reasons: null, deciders: [],
+      timeline: [
+        { atUtc, kind: 'findings' },
+        { atUtc, kind: 'team-start', teamDecision: team('start') },
+        { atUtc, kind: 'team-first', choice: 'release', sensitivity: 'sensitive', reasons: 'Complete brief.',
+          deciders: [{ kind: 'team-member', identity: 'prs_steward', verdict: 'release', atUtc, shadow: true }],
+          teamDecision: team('first') },
+        { atUtc, kind: 'team-unavailable', reasons: 'The model call failed.',
+          teamDecision: team('unavailable:second-opinion', { unavailableRole: 'second-opinion', memberId: 'prs_quality' }) },
+        { atUtc, kind: 'team-comparison', reasons: 'They differ.', teamDecision: team('comparison', { comparison: 'split' }) },
+        { atUtc, kind: 'team-outcome', choice: 'release', teamDecision: team('outcome') },
+      ],
+    };
+    fixture.componentRef.setInput('id', record.id);
+    fixture.detectChanges();
+    http.expectOne(url).flush(record);
+    http.expectOne(url + '/context').flush({ canOverride: false, workspace: null, articles: [] });
+    http.expectOne(url + '/cost').flush(null, { status: 503, statusText: 'Unavailable' });
+    fixture.detectChanges();
+
+    const section = page.querySelector('[data-testid="team-decision"]')!;
+    expect(section.textContent).toContain('card.object');
+    expect(section.textContent).toContain('Alone');
+    expect(section.textContent).toContain('Shadow, no effect');
+    const rows = [...section.querySelectorAll('.team-flow > li')].map(row => row.textContent ?? '');
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toContain('First verdict');
+    expect(rows[0]).toContain('prs_steward');
+    expect(rows[0]).toContain('Release');
+    expect(rows[0]).toContain('Sensitive');
+    expect(rows[1]).toContain('Second opinion');
+    expect(rows[1]).toContain('Unavailable');
+    expect(rows[1]).toContain('prs_quality');
+    expect(rows[2]).toContain('Split');
+    expect(rows[3]).toContain('Team outcome');
+    http.verify();
+  });
 });

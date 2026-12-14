@@ -50,6 +50,7 @@ internal static class ReviewRegistration
         // AGT-3109: build the archive index after startup so no card-detail read pays for it.
         registrationOrder.Add(570, () => registrations.AddHostedService<AttemptArchiveIndexWarmupService>());
         registrations.AddSingleton<V1ReviewExecutorRegistry>();
+        registrations.AddV1ReviewPlaneHandlers();
         registrations.AddSingleton<ReviewClaimUnclaimableLog>();
         registrations.AddSingleton<ReviewHostPlacementLog>();
         registrations.AddSingleton<ReviewQueueEvidence>();

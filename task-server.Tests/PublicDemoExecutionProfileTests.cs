@@ -108,7 +108,19 @@ public sealed class PublicDemoExecutionProfileTests
         // AGT-4499 adds review capability blocker replanning on Review.
         // AGT-4404 adds post-work containment on PostStep.
         // AGT-4459 adds Author Check routing on PostStep.
-        Assert.Equal(85, routes.Count);
+        // AGT-5038 adds the executor choice of coding, review and verification attempts (Start).
+        Assert.Equal(88, routes.Count);
+        foreach (var path in new[]
+        {
+            "/api/v1/runs/{runId}/execution-choice",
+            "/api/v1/reviews/attempts/{attemptId}/execution-choice",
+            "/api/v1/gates/attempts/{attemptId}/execution-choice",
+        })
+        {
+            var choiceRoute = Assert.Single(routes, route => route.RoutePattern.RawText == path);
+            Assert.Equal(ExecutionAdmissionPath.Start,
+                choiceRoute.Metadata.GetMetadata<TaskServerExecutionRouteMetadata>()!.Path);
+        }
         foreach (var suffix in new[]
         {
             "/profile",
@@ -234,7 +246,7 @@ public sealed class PublicDemoExecutionProfileTests
             new Dictionary<ExecutionAdmissionPath, int>
             {
                 [ExecutionAdmissionPath.Claim] = 9,
-                [ExecutionAdmissionPath.Start] = 8,
+                [ExecutionAdmissionPath.Start] = 11,
                 [ExecutionAdmissionPath.Continue] = 21,
                 [ExecutionAdmissionPath.Review] = 6,
                 // Includes the Studio workbench orchestrator turn (AGT-2983).

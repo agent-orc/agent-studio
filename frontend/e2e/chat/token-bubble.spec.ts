@@ -261,7 +261,7 @@ test.describe('Token bubble on job cards', () => {
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');
     await dismissErrorDialogIfPresent(page);
-    await page.getByRole('tab', { name: 'All projects · Board' }).click();
+    await page.getByTestId('studio-nav-taskboard').click();
 
     const card = page.locator('[data-testid="task-card"]', { hasText: 'Quiet card no tokens' });
     await expect(card).toBeVisible();
@@ -318,7 +318,7 @@ test.describe('Token bubble on job cards', () => {
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');
     await dismissErrorDialogIfPresent(page);
-    await page.getByRole('tab', { name: 'All projects · Board' }).click();
+    await page.getByTestId('studio-nav-taskboard').click();
 
     const card = page.locator('[data-testid="task-card"]', { hasText: 'Noisy card with tokens' });
     await expect(card).toBeVisible();
@@ -441,7 +441,7 @@ test.describe('Token bubble on job cards', () => {
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');
     await dismissErrorDialogIfPresent(page);
-    await page.getByRole('tab', { name: 'All projects · Board' }).click();
+    await page.getByTestId('studio-nav-taskboard').click();
 
     const smallBubble = page.locator('[data-testid="task-card"]', { hasText: 'Small spend card' })
       .locator('[data-testid="task-card-token-bubble"]');

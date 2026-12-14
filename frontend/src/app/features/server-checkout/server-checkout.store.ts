@@ -5,7 +5,7 @@ import { ProjectLookupService } from '../../services/project-lookup.service';
 import { TaskService } from '../../services/task.service';
 import type { RegistryProjectSummary } from '../../models/task.model';
 // Service-only direct import avoids the shell <-> board component cycle.
-import { WorkspaceManagerService } from '../shell/state/workspace-manager.service';
+import { WorkspaceManagerService } from '../../core/workspace/workspace-manager.service';
 import { serverCheckoutView, type ServerCheckoutStatus, type ServerCheckoutView } from './server-checkout.model';
 
 const POLL_MS = 1_000;

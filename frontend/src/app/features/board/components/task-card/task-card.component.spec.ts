@@ -34,6 +34,7 @@ import {
   buildExternalDoneBadge,
   currentIntegrationStatus,
 } from './task-card-view-model';
+import { WORKSPACE_DIRECTORY_PROVIDER } from '../../../../services/workspace-directory.provider';
 
 /**
  * Cycle 11c smoke. Compiles + instantiates the standalone component.
@@ -51,7 +52,7 @@ describe('TaskCardComponent (smoke)', () => {
   it('renders a summary as plain text and omits the row for older cards', async () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(TaskCardComponent);
     fixture.componentRef.setInput('job', makeJob({ summary: 'Include **review evidence**.' }));
@@ -68,7 +69,7 @@ describe('TaskCardComponent (smoke)', () => {
   it('shows creator display names to a signed-in viewer', async () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     TestBed.inject(AuthService).status.set({
       profile: 'networked', bootstrapRequired: false, authenticated: true,
@@ -94,6 +95,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
         { provide: BoardMutationsService, useValue: { changeStateFromDetail } },
       ],
@@ -115,6 +117,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([]),
         { provide: BoardMutationsService, useValue: { moveToQueueEdge } },
       ],
@@ -136,7 +139,7 @@ describe('TaskCardComponent (smoke)', () => {
   it('limits move rows to lanes of the focused board container', async () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(TaskCardComponent);
     fixture.componentRef.setInput('job', makeJob({ state: '5-human-review' }));
@@ -150,6 +153,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -173,6 +177,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -217,6 +222,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -251,6 +257,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -286,6 +293,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -319,6 +327,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -357,6 +366,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -389,6 +399,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -420,6 +431,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -470,6 +482,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -517,6 +530,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -545,6 +559,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -571,6 +586,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -598,6 +614,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -621,6 +638,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -649,7 +667,7 @@ describe('TaskCardComponent (smoke)', () => {
   it('moves an older outcome issue off the card after a later accepted run', async () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
-      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     const fixture = TestBed.createComponent(TaskCardComponent);
     fixture.componentRef.setInput('job', makeJob({
@@ -670,6 +688,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -699,6 +718,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -722,6 +742,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -742,6 +763,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -763,6 +785,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -790,6 +813,7 @@ describe('TaskCardComponent (smoke)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -2183,6 +2207,7 @@ describe('TaskCardComponent external-done badge render', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -2210,6 +2235,7 @@ describe('TaskCardComponent external-done badge render', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -2231,6 +2257,7 @@ describe('TaskCardComponent NeedsInput wait reason', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -2258,6 +2285,7 @@ describe('TaskCardComponent NeedsInput wait reason', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
@@ -2297,6 +2325,7 @@ describe('TaskCardComponent — waits-on dependency chip (AGT-2029)', () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
       providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),

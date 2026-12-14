@@ -333,6 +333,21 @@ cache used by card runs, fetches the configured integration branch, and starts
 the selected CLI with that checkout as its working directory. A project without a remote
 assignment continues to use the local project root.
 
+Local turns pass a per-context gate (CH-4, decision CH-D5 option A). Turns of
+one context (`project:`, `task:`, `workbench:` or `global`) run one after
+another; turns of different contexts run at the same time, up to
+`Orchestrator:ChatMaxConcurrentTurns` turns on the host (default `2`, values
+below 1 fall back to the default). Waiting turns are admitted in arrival order,
+but a turn whose context is busy does not hold back a later turn of a free
+context. Quota admission still runs for every admitted turn. While a local turn
+waits, `GET /api/runner/project-chat/status?projectName=&contextKey=` returns
+`state: "queued"`, `runnerId: "local"`, its `queuedAt`, a `reason`, and a
+one-based `queuePosition` among all waiting local turns; the side sheet shows
+"Queued at position N". A running local turn returns `state: "running"`
+with `startedAt`; remote turns keep their broker status, and `queuePosition`
+is absent for them. Remote Runner turns bypass the gate; a turn that falls
+back to the workstation because its Runner is unreachable passes it.
+
 Studio never reaches into a Runner over SSH. The Runner pulls an opaque chat
 work item through claim, renew, and fenced completion endpoints. Interactive
 claims are polled independently of coding admission: a full coding host does
@@ -602,7 +617,8 @@ TokenEconomy cost with its catalogue version. This applies to every context
 kind: project, task, and Dossier (`workbench:`) sessions share one send path,
 and a Dossier turn stores its metadata in its own isolated transcript. Queue time is measured from
 enqueue until claim; run time is measured from claim until completion. Local
-turns use the workstation host and the local session gate. Missing provider
+turns use the workstation host and the per-context chat gate; queue time is
+measured from send until the gate admits the turn. Missing provider
 fields remain absent rather than becoming zero. Workspace visibility defaults
 on; a project can override it, and the chat header has a user preference.
 The `coding-agent-chat` 0.5.0 metadata binding is gated by its exact package

@@ -12,7 +12,9 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from runtime_fleet import API_REPOSITORY, CatalogHost, Release, cohort_response, deploy_spec, publication_holds, reader
 import deploy
 import remote_host as remote
 
@@ -22,9 +24,13 @@ class WorkerRolloutTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
-        self.archive_digest = "d" * 64
-        self.old = "a" * 40
-        self.commit = "b" * 40
+        # AGT-5032: the Studio host keeps a real runtime catalog with the previous release's generation.
+        self.catalog = CatalogHost(self.root / "studio")
+        self.previous_release = self.catalog.register(Release(self.root, 10))
+        self.release = self.catalog.register(Release(self.root, 11))
+        self.archive_digest = self.release.artifacts()["agent_host"]["sha256"]
+        self.old = self.previous_release.commit
+        self.commit = self.release.commit
         self.image = "example/engine@sha256:" + self.archive_digest
         self.server = {"id": "server", "role": "server", "target": "server"}
         self.hosts = [self.server, self.host("engine", ["engine"]),
@@ -32,21 +38,19 @@ class WorkerRolloutTests(unittest.TestCase):
                       self.host("review", ["review"])]
         self.policy = {"deadlineSeconds": 10, "pollSeconds": 1, "canarySeconds": 5,
                        "previousServerCommit": self.old, "candidateCommit": self.commit}
-        self.manifest = {"hosts": self.hosts, "workerRollout": self.policy,
-                         "images": {"engine": "example/engine"}, "commands": {"worker_roll": ["fixture"]}}
+        self.manifest = {"hosts": self.hosts, "workerRollout": self.policy, "targetEnvironment": self.catalog.installation,
+                         "images": {"engine": "example/engine", "api": API_REPOSITORY},
+                         "commands": {"worker_roll": ["fixture"]}}
         manifest_path = self.root / "manifest.json"
         manifest_path.write_text(json.dumps(self.manifest))
         self.args = SimpleNamespace(commit=self.commit, manifest=str(manifest_path),
                                     manifest_sha256=deploy.digest(manifest_path.read_bytes()))
         self.state = deploy.initial_state(self.args, self.manifest)
-        self.state.update(operatorRequest={"liveIdentities": {"server": {"commit": self.old}},
+        self.state.update(operatorRequest={"liveIdentities": {"server": self.previous_release.snapshot()},
                                            "healthDeadlineSeconds": 1},
                           planExpiresAtUtc=(deploy.utc() + dt.timedelta(seconds=60)).isoformat(),
-                          artifacts={"engine": {"ref": self.image, "sha256": self.archive_digest},
-                                     "agent_host": {"ref": "/agent", "sha256": self.archive_digest},
-                                     "gate_worker": {"ref": "/gate", "sha256": self.archive_digest},
-                                     "api": {"ref": "api", "sha256": self.archive_digest},
-                                     "web": {"ref": "web", "sha256": self.archive_digest}})
+                          artifacts={**self.release.artifacts(),
+                                     "engine": {"ref": self.image, "sha256": self.archive_digest}})
         self.journal = self.root / "journal.json"
         self.capacity = {host["id"]: True for host in self.hosts[1:]}
         self.running = {(host["id"], "old") for host in self.hosts[1:]}
@@ -57,6 +61,15 @@ class WorkerRolloutTests(unittest.TestCase):
         self.actions = []
         self.reject = None
         self.clock = time.time()
+        self.switched = False
+        self.opened_readers = []
+        # A review worker of the previous release still holds an unresolved lease.
+        self.leases = [reader("runner", "review/old-lease", "review-old", self.old, None, "review-lease")]
+        previous = self.previous_release
+        self.catalog.write(deploy_spec(self.catalog, previous, None, [
+            {"role": "gate", "release": "gate-old", "archive": "gate_worker"},
+            *({"role": item["role"], "release": item["release"], "archive": "agent_host" if item["role"] == "runner"
+               else "gate_worker"} for item in self.slot_readers(("old",)))], None), previous)
 
     def host(self, name, roles):
         host = {"id": name, "role": name, "target": name, "runnerReleaseRoot": str(self.root / name / "releases")}
@@ -73,6 +86,29 @@ class WorkerRolloutTests(unittest.TestCase):
 
     def slot(self, host, side):
         return host["workerGenerations"][side]
+
+    def slot_readers(self, slots=None):
+        """Runner and pull-gate readers of the running worker slots, with site-defined release names."""
+        found = []
+        for host in self.hosts[1:]:
+            for side in ("previous", "candidate"):
+                descriptor = self.slot(host, side)
+                if (slots is None and (host["id"], descriptor["id"]) not in self.running) \
+                        or (slots is not None and descriptor["id"] not in slots):
+                    continue
+                for role in descriptor["controls"]:
+                    if role in ("coding", "review"):
+                        found.append(reader("runner", f"{host['id']}/{descriptor['id']}/{role}",
+                                            f"{role}-{descriptor['id']}", descriptor["commit"]))
+                    elif role == "gate":
+                        found.append(reader("gate", f"pull:{host['id']}/{descriptor['id']}",
+                                            f"pull-gate-{descriptor['id']}", descriptor["commit"], None, "pull-gate"))
+        return found
+
+    def cohort(self):
+        release = self.release if self.switched else self.previous_release
+        gate = reader("gate", "ssh:gate", "fixture" if self.switched else "gate-old", release.commit, None, "ssh-gate")
+        return [release.studio(), gate, *self.slot_readers(), *self.leases]
 
     def acknowledge(self, slot, occupancy):
         for role, path in remote.worker_controls(slot, "requested").items():
@@ -111,6 +147,11 @@ class WorkerRolloutTests(unittest.TestCase):
                                   "settings": manifest})
             previous, candidate = self.slot(host, "previous"), self.slot(host, "candidate")
             if result["phase"] == "draining":
+                # AGT-5032: the candidate's readers resolve before its claims open.
+                opened = [item for item in self.slot_readers() if item["instance"].startswith(host["id"] + "/new")
+                          or item["instance"] == f"pull:{host['id']}/new"]
+                self.assertEqual([], publication_holds(self.catalog, opened))
+                self.opened_readers.extend(item["instance"] for item in opened)
                 # A claim accepted just before closure remains active and counted.
                 if host["role"] == "review" and "review" not in self.candidate_claims:
                     self.old_claims["review"] += 1
@@ -121,17 +162,25 @@ class WorkerRolloutTests(unittest.TestCase):
         if action == "integration_switch_window":
             return {"supported": True, "gateBusy": False}
         if action == "server_switch":
+            self.switched = True
             return {"switched": True}
+        if action == "runtime_readers":
+            return cohort_response(self.catalog, self.cohort())
+        if action == "runtime_catalog":
+            try:
+                return self.catalog.write(json.loads(extra["runtime_catalog"]), self.release)
+            except RuntimeError as error:
+                raise deploy.DeployError(f"command exited 1: {error}") from error
         if action == "server_health":
             return {"healthy": True, "owned": True, "matched": True, "commit": self.commit}
         if action == "preflight":
             return {"checkedAtUtc": deploy.timestamp(), "allowed": True, "blockers": [],
                     "facts": {"pendingPushes": [], "activeCommits": [], "flights": []}}
         if action == "gate_publish":
-            return {"commit": self.commit, "artifactRef": "/gate", "release": "fixture",
-                    "workerPath": "/fixture/gate/OrchestratorApi.dll"}
+            return {"commit": self.commit, "artifactRef": self.state["artifacts"]["gate_worker"]["ref"],
+                    "release": "fixture", "workerPath": "/fixture/gate/OrchestratorApi.dll"}
         if action == "gate_verify":
-            return {"sha256": self.archive_digest}
+            return {"sha256": self.state["artifacts"]["gate_worker"]["sha256"]}
         self.fail(f"unexpected command: {action}")
 
     def release_original_work(self, _):
@@ -148,7 +197,7 @@ class WorkerRolloutTests(unittest.TestCase):
         with patch.object(remote.subprocess, "run", side_effect=self.subprocess), \
                 patch.object(deploy, "execute", side_effect=self.dispatch), \
                 patch.object(deploy, "snapshot", side_effect=lambda _, state: state.update(
-                    previous={"server": {"value": {"commit": self.old}}})), \
+                    previous={"server": {"value": self.previous_release.snapshot()}})), \
                 patch.object(deploy.time, "time", side_effect=lambda: self.clock), \
                 patch.object(deploy.time, "sleep", side_effect=on_poll):
             deploy.run_deploy(self.args, self.manifest, self.state, self.journal, build_complete=True)
@@ -176,6 +225,35 @@ class WorkerRolloutTests(unittest.TestCase):
         self.assertNotIn("drain", self.actions)
         self.assertEqual(5, sum(step["step"].startswith("worker_completed:") for step in self.state["steps"]))
         self.assertTrue(all(item["phase"] == "completed" for item in self.state["workerRollout"].values()))
+
+    def test_mixed_version_rehearsal_journal_names_observed_readers_and_the_rollback_artifact(self):
+        self.deploy(self.release_original_work)
+
+        record = json.loads(self.journal.read_text())
+        names = [step["step"] for step in record["steps"]]
+        actions = self.actions
+        self.assertLess(names.index("runtime_catalog_stage"), names.index("server_switch"))
+        self.assertLess(actions.index("runtime_catalog"), actions.index("server_switch"))
+        self.assertEqual("runtime_catalog", names[-1])
+        # Each candidate slot's readers resolved when its claims opened.
+        self.assertEqual({item["instance"] for item in self.slot_readers(("new",))}, set(self.opened_readers))
+        # Candidate slot readers were recorded from the cohort while the rollout ran.
+        reconciled = {item["instance"] for entry in record["runtimeCatalogReconciled"] for item in entry["readers"]}
+        self.assertEqual({item["instance"] for item in self.slot_readers(("new",))}, reconciled)
+        catalog = record["runtimeCatalog"]
+        self.assertEqual("applied", catalog["status"])
+        self.assertEqual([], catalog["unresolvedReaders"])
+        observed = {item["instance"] for item in catalog["observedReaders"]}
+        self.assertIn("review/old-lease", observed)
+        self.assertTrue({item["instance"] for item in self.slot_readers(("new",))} <= observed)
+        self.assertFalse(any("/old/" in instance for instance in observed))
+        rollback = catalog["retention"]["rollback"]
+        self.assertEqual(self.old, rollback["commit"])
+        self.assertIn("review-old", {item["release"] for item in rollback["artifacts"]})
+        for item in rollback["artifacts"]:
+            self.assertTrue((self.catalog.catalog / item["archive"]).is_file())
+        self.assertEqual([], catalog["retention"]["retired"])
+        self.assertEqual([], publication_holds(self.catalog, self.cohort()))
 
     def test_capacity_exhaustion_preserves_previous_admission_while_other_hosts_finish(self):
         self.capacity["review"] = False
@@ -254,7 +332,8 @@ class WorkerRolloutTests(unittest.TestCase):
 
         with patch.object(deploy, "read_plan", side_effect=renew_plan), \
                 patch.object(deploy, "execute", side_effect=self.dispatch), \
-                patch.object(deploy, "roll_workers") as roll:
+                patch.object(deploy, "roll_workers") as roll, \
+                patch.object(deploy, "settle_rollout_catalog") as settle:
             deploy.resume_workers(self.args, self.manifest, self.journal)
         recovered = json.loads(self.journal.read_text())
         self.assertEqual(["server_health"], self.actions)
@@ -263,6 +342,7 @@ class WorkerRolloutTests(unittest.TestCase):
         self.assertEqual(deployment, recovered["id"])
         self.assertTrue(recovered["serverConfirmed"])
         roll.assert_called_once()
+        settle.assert_called_once()
 
     def test_lost_reply_after_retirement_replays_durable_host_receipt(self):
         host = self.hosts[1]

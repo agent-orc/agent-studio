@@ -28,7 +28,7 @@ function mount() {
     refresh: vi.fn(),
   };
   const chat = { setOpen: vi.fn() };
-  const panels = { visible: signal(true), setVisible: vi.fn() };
+  const panels = { mobileNavOpen: signal(true), setMobileNavOpen: vi.fn() };
   TestBed.configureTestingModule({
     providers: [
       provideZonelessChangeDetection(),

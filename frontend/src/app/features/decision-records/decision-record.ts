@@ -34,6 +34,85 @@ interface DecisionStep {
   teamHireApproval?: TeamHireApproval;
   /** AGT-4977: the consequences shown before a watched change was saved. */
   consequencesShown?: ChangePreview | null;
+  sensitivity?: string | null;
+  /** AGT-4982: one step of a team decision flow. */
+  teamDecision?: TeamDecisionStep | null;
+}
+
+interface TeamDecisionStep {
+  flow: string;
+  role: string;
+  decisionKind: string;
+  right: string;
+  teamVersion: string | null;
+  shadow: boolean;
+  comparison?: 'agree' | 'split' | null;
+  unavailableRole?: string | null;
+  memberId?: string | null;
+}
+
+interface TeamFlowRow {
+  key: string;
+  label: string;
+  member: string | null;
+  choice: string | null;
+  detail: string | null;
+  tone: 'neutral' | 'success' | 'warning' | 'info';
+  status: string | null;
+}
+
+export interface TeamFlow {
+  decisionKind: string;
+  right: string;
+  /** Sentence case, such as "With second opinion". */
+  rightLabel: string;
+  teamVersion: string | null;
+  shadow: boolean;
+  rows: TeamFlowRow[];
+}
+
+const teamRoleLabels: Record<string, string> = {
+  first: 'First verdict',
+  'second-opinion': 'Second opinion',
+  'no-second-opinion': 'Second opinion',
+  comparison: 'Comparison',
+  dispute: 'Dispute decision',
+  proposal: 'Proposal',
+  upward: 'Decision above',
+  outcome: 'Team outcome',
+  'stale-revision': 'Target changed',
+};
+
+/** AGT-4982: the latest team decision flow of a record, one row per recorded step. */
+export function teamFlow(record: DecisionRecord): TeamFlow | null {
+  const steps = record.timeline.filter(step => step.teamDecision);
+  const last = steps.at(-1)?.teamDecision;
+  if (!last) return null;
+  const flow = steps.filter(step => step.teamDecision?.flow === last.flow);
+  const start = flow.find(step => step.teamDecision?.role === 'start')?.teamDecision ?? last;
+  const rows = flow.filter(step => step.teamDecision?.role !== 'start').map((step, index): TeamFlowRow => {
+    const team = step.teamDecision!;
+    const role = team.role.split(':')[0];
+    const unavailable = role === 'unavailable';
+    const label = unavailable ? teamRoleLabels[team.unavailableRole ?? ''] ?? 'Check' : teamRoleLabels[role] ?? role;
+    const member = step.deciders?.[0]?.identity ?? team.memberId ?? null;
+    if (role === 'comparison') {
+      return { key: `${index}:${team.role}`, label, member: null, choice: null, detail: step.reasons ?? null,
+        tone: team.comparison === 'agree' ? 'success' : 'warning', status: team.comparison === 'agree' ? 'Agree' : 'Split' };
+    }
+    return {
+      key: `${index}:${team.role}`, label, member,
+      choice: step.choice ? decisionChoice(record, step.choice) : null,
+      detail: step.reasons ?? null,
+      tone: unavailable ? 'warning' : role === 'outcome' && !step.choice ? 'info' : 'neutral',
+      status: unavailable ? 'Unavailable' : role === 'no-second-opinion' ? 'None in the team'
+        : role === 'outcome' && !step.choice ? 'Open for the owner'
+        : step.sensitivity ? (step.sensitivity === 'sensitive' ? 'Sensitive' : 'Not sensitive') : null,
+    };
+  });
+  const words = start.right.replaceAll('-', ' ');
+  return { decisionKind: start.decisionKind, right: start.right, rightLabel: words.charAt(0).toUpperCase() + words.slice(1),
+    teamVersion: start.teamVersion, shadow: start.shadow, rows };
 }
 
 interface TeamChange {

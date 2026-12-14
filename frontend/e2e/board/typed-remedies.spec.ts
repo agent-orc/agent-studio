@@ -2,6 +2,8 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { openAreaView } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-3580 - ways out and remedies are typed actions, not HTTP or shell lines.
@@ -154,6 +156,7 @@ function json(route: Route, body: unknown): Promise<void> {
 
 async function installRoutes(page: Page, executionPuts: unknown[]): Promise<void> {
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route(new RegExp(`/api/v1/projects/[^/]+/tasks/${PLACEMENT_CARD.id}(\\?|$)`), route => json(route, {
     info: PLACEMENT_CARD, promptMarkdown: 'Implement the change.', statusMarkdown: '', log: [], promptHistory: [],
     contextUsage: null, reviewEvidence: [],
@@ -220,7 +223,6 @@ async function openStudio(page: Page, executionPuts: unknown[] = []): Promise<vo
   await page.setViewportSize({ width: 1600, height: 960 });
   await page.clock.setFixedTime(new Date('2026-11-09T09:00:00Z'));
   await page.addInitScript(() => {
-    localStorage.setItem('atp.flag.vsCodeLayout', '1');
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
       v: 1, tabs: [{ kind: 'board', projectName: '__all__' }], activeKey: 'board:__all__',
     }));
@@ -281,7 +283,8 @@ test.describe('remedies are typed actions, not HTTP or shell lines', () => {
     mkdirSync(RESULTS, { recursive: true });
     await openStudio(page);
     await setTheme(page, 'light');
-    await page.getByTestId('studio-titlebar-environment').click();
+    // Environment is a view tab of the Operations area (the header button before AGT-5019).
+    await openAreaView(page, 'operations', 'environment');
     const panel = page.getByTestId('server-readiness');
     await expect(panel.locator('[data-testid="readiness-remedy"]')).toHaveCount(4);
 

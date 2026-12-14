@@ -33,8 +33,7 @@ test.describe('caret suppression on non-text-input elements', () => {
       await expect(page.getByTestId('pane-prompt')).toBeVisible({ timeout: 10_000 });
 
       const nonInputTargets = [
-        'header h1',
-        '.task-nav__item',
+        '[data-testid="studio-view-title"]',
         '.pane__title',
       ];
 
@@ -64,9 +63,9 @@ test.describe('caret suppression on non-text-input elements', () => {
       expect(tiptapCaret?.contentEditable).toBe(true);
       expect(tiptapCaret?.caretColor).not.toBe('rgba(0, 0, 0, 0)');
 
-      // Capture two screenshots for the PR description: a button-click state
-      // (no caret) and the focused TipTap editor (caret still visible).
-      await page.locator('.task-nav__item').first().click({ force: true });
+      // Capture two screenshots for the PR description: a click on static
+      // chrome (no caret) and the focused TipTap editor (caret still visible).
+      await page.getByTestId('studio-view-title').click({ force: true });
       await page.screenshot({
         path: 'test-results/caret-after-button-click.png',
         clip: { x: 0, y: 0, width: 1280, height: 720 }

@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { contrastRatio } from '../helpers/contrast';
 import { dismissDevErrorDialog, setTheme, type Theme } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT = 'Model family contrast';
 const WATCH_PATH = 'C:/fixtures/model-family-contrast';
@@ -165,6 +166,7 @@ function json(route: Route, body: unknown): Promise<void> {
 
 async function installRoutes(page: Page): Promise<void> {
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => json(route, {
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   }));
@@ -267,24 +269,11 @@ test('Candidate A keeps model-family badges AA-safe across Studio surfaces and p
     });
   }
 
-  // The current Studio shell moves task actions into its slim tab bar and
-  // intentionally hides the projected detail-header component. Exercise the
-  // supported legacy-chrome flag here so the actual Task Detail header badge
-  // remains part of the visual evidence requested for this host surface.
-  await page.evaluate(() => localStorage.setItem('atp.flag.vsCodeLayout', '0'));
+  // The Studio shell hides the projected detail header (its legacy-chrome
+  // flag was removed with AGT-5019), so the task detail evidence is the
+  // conversation below.
   await page.goto(`/?job=${encodeURIComponent(PRIMARY_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
-  const detailModel = page.getByTestId('detail-model-chip');
-  await expect(detailModel).toBeVisible();
-  await expect(detailModel).toHaveAttribute('data-model-code', 'SOL');
-  await expect(detailModel).toContainText('xh');
-  for (const theme of ['light', 'dark'] as const) {
-    await setTheme(page, theme);
-    await dismissDevErrorDialog(page);
-    await page.screenshot({
-      path: join(RESULTS_DIR, `model-family-detail-header--${theme}--mocked.png`),
-      fullPage: false,
-    });
-  }
+  await expect(page.getByTestId('studio-task')).toBeVisible();
 
   await page.getByTestId('inspector-tab-activity').click();
   const activity = page.getByTestId('activity-panel');

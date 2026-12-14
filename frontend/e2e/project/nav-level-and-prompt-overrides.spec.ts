@@ -2,6 +2,8 @@ import { expect, test } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { openProjectDirectory } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const RESULTS_DIR = process.env.JOB_RESULTS_DIR ?? 'test-results';
 const PROJECT = 'Fixture Project';
@@ -90,6 +92,7 @@ test('prompt overrides are explicit and filterable in both themes', async ({ pag
     }));
     return route.fulfill(json([]));
   });
+  await stubMockedStudioSession(page, { auth: false });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/#/projects/fixture-project/prompts');
   const promptList = page.getByTestId('prompt-admin-list');
@@ -177,6 +180,7 @@ test('prompt overrides are explicit and filterable in both themes', async ({ pag
   });
 
   await page.goto('/');
+  await openProjectDirectory(page);
   const projectButton = page.getByTestId(`studio-explorer-project-${PROJECT}`);
   const boardButton = page.getByTestId(`studio-explorer-project-board-${PROJECT}`);
   await expect(projectButton).toBeVisible({ timeout: 15_000 });
@@ -194,7 +198,8 @@ test('prompt overrides are explicit and filterable in both themes', async ({ pag
   // is what let the AGT-2037 flat-layout regression ship.)
   expect(parsePx(destinationInset)).toBeGreaterThan(parsePx(projectInset));
   await boardButton.click();
-  await expect(boardButton).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('studio-nav-taskboard')).toHaveAttribute('aria-current', 'page');
+  await openProjectDirectory(page);
 
   await setTheme(page, 'dark');
   await page.mouse.move(800, 50);
@@ -205,6 +210,7 @@ test('prompt overrides are explicit and filterable in both themes', async ({ pag
   await page.screenshot({ path: path.join(RESULTS_DIR, 'explorer-nav-before-dark--mocked.png') });
   await page.reload();
   await setTheme(page, 'light');
+  await expect(page.getByTestId('studio-projects')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId(`studio-explorer-project-${PROJECT}`)).toBeVisible({ timeout: 15_000 });
   const lightBoard = page.getByTestId(`studio-explorer-project-board-${PROJECT}`);
   if (!(await lightBoard.isVisible().catch(() => false))) await page.getByTestId(`studio-explorer-project-${PROJECT}`).click();

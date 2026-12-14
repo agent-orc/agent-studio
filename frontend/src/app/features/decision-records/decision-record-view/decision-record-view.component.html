@@ -45,7 +45,7 @@
         }
       </section>
     }
-
+    @if (team(); as flow) { <app-team-decision-flow [flow]="flow" /> }
     <div class="decision-evidence">
       <section aria-labelledby="decision-flow">
         <h2 id="decision-flow">Decision flow</h2>

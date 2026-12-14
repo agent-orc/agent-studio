@@ -4,7 +4,7 @@ using AgentStudio.Tasks;
 
 namespace AgentStudio.TeamMembers;
 
-internal static class TeamMembersRegistration
+internal static partial class TeamMembersRegistration
 {
     internal static void AddTeamMembers(
         this IServiceCollection registrations,
@@ -28,6 +28,7 @@ internal static class TeamMembersRegistration
         registrations.AddSingleton<IStudioDataValidator, TeamMemberNotesMigrationValidator>();
         registrations.AddSingleton<IStudioDataValidator, TeamDefinitionValidator>();
         registrations.AddSingleton<TeamDefinitionReader>();
+        registrations.AddTeamDecisions();
         registrations.AddSingleton<TeamChangeLog>();
         registrations.AddSingleton<TeamRetirements>();
         registrations.AddSingleton<TeamDefinitionEditor>();

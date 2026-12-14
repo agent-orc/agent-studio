@@ -561,6 +561,7 @@ AgentStudio.Runner.OrchestrationRolloutStore | Singleton | AgentStudio.Runner.Or
 AgentStudio.Runner.OrchestratorChat | Singleton | AgentStudio.Runner.OrchestratorChat
 AgentStudio.Runner.OrchestratorChatLog | Singleton | AgentStudio.Runner.OrchestratorChatLog
 AgentStudio.Runner.OrchestratorChatService | Singleton | AgentStudio.Runner.OrchestratorChatService
+AgentStudio.Runner.OrchestratorChatTurnGate | Singleton | factory -> AgentStudio.Runner.OrchestratorChatTurnGate
 AgentStudio.Runner.OrchestratorChatTurnService | Singleton | AgentStudio.Runner.OrchestratorChatTurnService
 AgentStudio.Runner.OrchestratorDecisionStore | Singleton | AgentStudio.Runner.OrchestratorDecisionStore
 AgentStudio.Runner.OrchestratorLog | Singleton | AgentStudio.Runner.OrchestratorLog
@@ -809,6 +810,7 @@ AgentStudio.TeamMembers.SteeringEvidence | Singleton | AgentStudio.TeamMembers.S
 AgentStudio.TeamMembers.SteeringScopeResolver | Singleton | AgentStudio.TeamMembers.SteeringScopeResolver
 AgentStudio.TeamMembers.TeamArchiveStore | Singleton | AgentStudio.TeamMembers.TeamArchiveStore
 AgentStudio.TeamMembers.TeamChangeLog | Singleton | AgentStudio.TeamMembers.TeamChangeLog
+AgentStudio.TeamMembers.TeamDecisionCoordinator | Singleton | factory -> AgentStudio.TeamMembers.TeamDecisionCoordinator
 AgentStudio.TeamMembers.TeamDefinitionEditor | Singleton | AgentStudio.TeamMembers.TeamDefinitionEditor
 AgentStudio.TeamMembers.TeamDefinitionReader | Singleton | AgentStudio.TeamMembers.TeamDefinitionReader
 AgentStudio.TeamMembers.TeamEvaluationService | Singleton | AgentStudio.TeamMembers.TeamEvaluationService

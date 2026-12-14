@@ -17,7 +17,7 @@ This area covers how a Ready card becomes a running agent: dispatch and pickup, 
 | Concurrency inside a project | Opt-in; scope-overlap admission with the window `off`, `running` or `in-flight` (default `off`) |
 | Results | Durable outbox per attempt; the worktree is removed only after the Task Server acknowledges the result envelope |
 | Operator CLI | `studio-op hosts`, `host drain/status/resume/set/reprobe`, `queue`, `claims`, `why`, `attempts` |
-| Next platform | k3s is the chosen execution platform; no k3s code is in this checkout |
+| Next platform | k3s is the chosen execution platform; the Studio package for it is in `deploy/k8s` ([k3s installation](../../operations/setup/k3s-install.md)), agent work as Kubernetes Jobs follows |
 
 ## What it does
 
@@ -111,7 +111,7 @@ The Task Server owns claims, leases and results; the host owns only execution. R
 
 ## Limits and known gaps
 
-- k3s with gVisor and Kata is the decided execution platform, but no slice is built; the own Docker host-pull placement and the fluid capacity allocator are archived plans that the decision replaces.
+- k3s with gVisor and Kata is the decided execution platform. The Studio package (`deploy/k8s`, AGT-5030) is built and checked, but not yet installed, and agent work does not run as Kubernetes Jobs yet; the own Docker host-pull placement and the fluid capacity allocator are archived plans that the decision replaces.
 - The Kubernetes Job executor (`RUNNER_KUBERNETES_JOB_MODE`) defaults to `off`; only `canary` launches Jobs, and Windows is rejected.
 - The work container executor's Linux default `contained` runs containers only after the host's canary verdict is go and refuses work when a prerequisite is missing. Windows keeps the process executor.
 - The per-project "Parallel execution (local)" value is ignored on remote hosts; host capacity is the source there.
@@ -125,6 +125,7 @@ The Task Server owns claims, leases and results; the host owns only execution. R
 | Document | What it covers |
 | --- | --- |
 | [Execution platform](../../execution-platform/index.html) | Decided k3s platform for qualified installations; native start for one developer |
+| [Execution contract](execution-contract.md) | One contract for every executor backend: operations, states, error classes and the executor and capability choice recorded on each attempt before launch (AGT-5038) |
 | [Dynamic placement](../../dynamic-placement/index.html) | Archived: host agent, work containers, Kubernetes Job and post adapter (DP-S1 to DP-S8, built) |
 | [Fluid capacity](../../fluid-capacity/index.html) | Archived: half-core grants, host allocation and capacity check |
 | [Isolated execution migration](../../operations/docker-ausfuehrungswelt-migration/index.html) | Archived: preparation scripts and isolation plan (M1 shipped) |

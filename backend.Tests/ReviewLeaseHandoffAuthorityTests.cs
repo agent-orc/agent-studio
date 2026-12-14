@@ -1,7 +1,10 @@
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Text.Json.Nodes;
 using Xunit;
+using Contract = AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Tests;
 
@@ -305,6 +308,55 @@ public sealed class ReviewLeaseHandoffAuthorityTests : IDisposable
 
         Assert.Equal(AttemptWriteStatus.Duplicate, noop.Status);
         Assert.Equal(claimed.LastFence, noop.ReviewAttempt!.LastFence);
+    }
+
+    [Fact]
+    public void Lease_handlers_refuse_a_stale_fence_and_renew_the_current_lease()
+    {
+        var service = NewService();
+        ClaimedReview(service, out var claimed);
+        var lease = claimed.Lease!;
+        var renew = new RenewReviewLeaseHandler(service);
+        var cleanup = new CleanupReviewAttemptHandler(service);
+
+        var staleRenew = renew.Handle(new DefaultHttpContext(), claimed.AttemptId, new Contract.ReviewLeaseRenewRequest(
+            "reviewer", "review-host:1234", lease.LeaseId, claimed.LastFence + 1, "renew-stale",
+            AuthorityEpoch: claimed.AuthorityEpoch));
+        var staleCleanup = cleanup.Handle(new DefaultHttpContext(), claimed.AttemptId, new Contract.ReviewCleanupRequest(
+            "reviewer", "review-host:1234", lease.LeaseId, claimed.LastFence + 1, "cleanup-stale", true,
+            AuthorityEpoch: claimed.AuthorityEpoch));
+        var current = renew.Handle(new DefaultHttpContext(), claimed.AttemptId, new Contract.ReviewLeaseRenewRequest(
+            "reviewer", "review-host:1234", lease.LeaseId, claimed.LastFence, "renew-current",
+            AuthorityEpoch: claimed.AuthorityEpoch));
+
+        foreach (var stale in new[] { staleRenew, staleCleanup })
+        {
+            Assert.Equal(StatusCodes.Status409Conflict, Assert.IsAssignableFrom<IStatusCodeHttpResult>(stale).StatusCode);
+            Assert.Equal("stale-review-authority",
+                Assert.IsType<Contract.ApiError>(Assert.IsAssignableFrom<IValueHttpResult>(stale).Value).Code);
+        }
+        var renewed = Assert.IsType<Contract.ReviewLeaseDto>(Assert.IsAssignableFrom<IValueHttpResult>(current).Value);
+        Assert.Equal(StatusCodes.Status200OK, Assert.IsAssignableFrom<IStatusCodeHttpResult>(current).StatusCode);
+        Assert.Equal(lease.LeaseId, renewed.LeaseId);
+        Assert.Equal(claimed.LastFence, renewed.Fence);
+    }
+
+    [Fact]
+    public void Lease_handlers_refuse_a_foreign_runner_principal_before_reading_the_attempt()
+    {
+        var service = NewService();
+        ClaimedReview(service, out var claimed);
+        var context = new DefaultHttpContext();
+        context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] = new RunnerPrincipal(
+            "other-reviewer", "other-reviewer", "test-credential", new HashSet<string>(StringComparer.Ordinal));
+
+        var renewed = new RenewReviewLeaseHandler(service).Handle(context, claimed.AttemptId,
+            new Contract.ReviewLeaseRenewRequest(
+                "reviewer", "review-host:1234", claimed.Lease!.LeaseId, claimed.LastFence, "renew-foreign",
+                AuthorityEpoch: claimed.AuthorityEpoch));
+
+        Assert.Equal(StatusCodes.Status401Unauthorized, Assert.IsAssignableFrom<IStatusCodeHttpResult>(renewed).StatusCode);
+        Assert.Equal(claimed.Lease.ExpiresAt, service.GetReview(claimed.AttemptId)!.Lease!.ExpiresAt);
     }
 
     private ReviewAttemptDto ClaimedReview(

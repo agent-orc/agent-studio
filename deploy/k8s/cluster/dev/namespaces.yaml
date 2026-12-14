@@ -1,0 +1,17 @@
+# Studio namespaces of DEV. Pods must meet the restricted Pod Security
+# Standard. studio-dev-jobs receives the agent Jobs of AGT-5039.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: studio-dev
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: studio-dev-jobs
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

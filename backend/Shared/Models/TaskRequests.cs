@@ -843,6 +843,12 @@ public record SetJobRouteRequest
 public sealed record AppendPromptSectionRequest(string? Section);
 
 public sealed record SetJobSummaryRequest(string? Summary);
+/// <summary>
+/// Body for <c>PUT /api/tasks/{id}/exclusive</c> (AGT-5029): <c>true</c> with a
+/// one-line reason marks the card to run alone in its project, <c>false</c>
+/// clears the mark.
+/// </summary>
+public sealed record SetExclusiveMarkRequest(bool? Exclusive, string? Reason);
 /// <summary>AGT-4782: why an operator takes a card out of dispatch; one line.</summary>
 public sealed record OperatorParkRequest(string? Reason);
 

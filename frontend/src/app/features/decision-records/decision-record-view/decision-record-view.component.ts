@@ -9,16 +9,17 @@ import { magazineHref, teamHref } from '../../studio-shell/services/studio-route
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
 import { DecisionVersionsComponent } from '../decision-versions/decision-versions.component';
 import { stepUpErrorCode } from '../../../services/step-up-error';
-import { decisionChoice, decisionRecordUrl, sourceRows, type DecisionContext, type DecisionCost, type DecisionRecord } from '../decision-record';
+import { decisionChoice, decisionRecordUrl, sourceRows, teamFlow, type DecisionContext, type DecisionCost, type DecisionRecord } from '../decision-record';
 import { ChangeConsequencesComponent } from '../../change-impact/change-consequences/change-consequences.component';
 import { ChangeEffectComponent } from '../change-effect/change-effect.component';
+import { TeamDecisionFlowComponent } from '../team-decision-flow/team-decision-flow.component';
 
 @Component({
   selector: 'app-decision-record-view',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [DatePipe, TitleCasePipe, DecimalPipe, CurrencyPipe, JsonPipe, NgTemplateOutlet,
     LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, OwnerStepUpComponent, DecisionVersionsComponent,
-    ChangeConsequencesComponent, ChangeEffectComponent],
+    ChangeConsequencesComponent, ChangeEffectComponent, TeamDecisionFlowComponent],
   templateUrl: './decision-record-view.component.html',
   styleUrl: './decision-record-view.component.scss',
 })
@@ -34,6 +35,10 @@ export class DecisionRecordViewComponent {
   protected readonly costError = signal(false);
   protected readonly choice = decisionChoice;
   protected readonly sources = computed(() => sourceRows(this.record()?.deciders ?? []));
+  protected readonly team = computed(() => {
+    const record = this.record();
+    return record ? teamFlow(record) : null;
+  });
   protected readonly teamVersions = computed(() => this.record()?.versions?.filter(version => version.kind === 'team') ?? []);
   protected readonly replacement = signal('');
   protected readonly reason = signal('');

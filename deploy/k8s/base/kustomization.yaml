@@ -1,0 +1,30 @@
+# Studio package for a k3s installation (AGT-5030). Every service of the
+# networked Compose stack (deploy/compose/monolith-networked/compose.yaml) maps
+# to a workload here or is listed with its reason in
+# docs/operations/setup/k3s-install.md. The overlays under ../overlays set the
+# namespace, hostnames, classes, replica counts and resources.
+#
+# Images are referenced only by digest. The digests in these manifests are the
+# checked-in record of ../release-images.json; a deploy replaces them with the
+# release digests through the Flux Kustomization (see ../flux/environment-repository/README.md).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: agent-studio
+resources:
+  - service-account.yaml
+  - storage.yaml
+  - operations-server.yaml
+  - operations-agent.yaml
+  - api.yaml
+  - frontend.yaml
+  - ingress.yaml
+  - network-policy.yaml
+configMapGenerator:
+  - name: studio-api
+    envs: [api.env]
+  - name: studio-frontend
+    envs: [frontend.env]
+  - name: studio-frontend-caddyfile
+    files: [Caddyfile=Caddyfile.frontend]
