@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { dismissDevErrorDialog } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /** Mocked board payload for review priority display and operator actions. */
 
@@ -89,6 +90,7 @@ async function installRoutes(page: Page) {
     }
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined);
   });
+  await stubMockedStudioSession(page);
 
   await page.route('**/api/v1/studio/board**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(GROUPED_PAYLOAD) }));

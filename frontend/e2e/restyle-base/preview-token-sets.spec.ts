@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { contrastRatio } from '../helpers/contrast';
 import { readinessItem } from '../../src/app/features/acceptance-readiness/testing/acceptance-readiness.fixtures';
 import { securityPostureFixture } from '../../src/app/features/project-detail/testing/security-posture-fixtures';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 // The production shell loads its settings and board chunks on demand.
 const expect = playwrightExpect.configure({ timeout: 45_000 });
@@ -37,6 +38,7 @@ async function installFixture(page: Page, synthesis = false) {
     v: 1, tabs: [{ kind: 'board', projectName: '__all__' }, { kind: 'workspace-settings' }], activeKey: 'board:__all__',
   })), synthesis);
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   // The static prebuilt proxy does not forward the application's build-health probe.
   await page.route('**/healthz', route => route.fulfill({ contentType: 'text/plain', body: 'ok' }));
   await page.route('**/update/status', route => json(route, { phase: 'idle', isRunning: false, behindBy: 0 }));

@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { setTheme, type Theme } from '../helpers/theme';
 import { openProjectDirectory, openSidebarItem } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-2023 regression — switching between the Project (Overview) and Wiki
@@ -51,6 +52,7 @@ async function installMocks(page: Page): Promise<void> {
     if (route.request().method() !== 'GET') return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
     return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
   });
+  await stubMockedStudioSession(page);
   await page.route('**/api/crash-recovery/pending', (route: Route) =>
     route.fulfill({
       status: 200,

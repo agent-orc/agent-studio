@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 import { openSidebarItem } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-3840 (playthrough AGT-3649, finding n4): a review the executor could
@@ -121,6 +122,7 @@ async function installRoutes(page: Page, reprobes: unknown[]): Promise<void> {
     // Everything else is the isolated e2e backend's own answer.
     return route.fallback();
   });
+  await stubMockedStudioSession(page);
 }
 
 test.describe('review held on a missing capability', () => {

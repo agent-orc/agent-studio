@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * Multi-commit task detail rendering.
@@ -185,6 +186,7 @@ async function installRoutes(page: Page) {
   await page.route('**/api/**', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined);
   });
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', (route) =>
     route.fulfill({
       status: 200,
@@ -370,6 +372,7 @@ async function installWorktreeRoutes(page: Page) {
   await page.route('**/api/**', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined);
   });
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', (route) =>
     route.fulfill({
       status: 200,

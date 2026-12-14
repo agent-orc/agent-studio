@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { openProjectDirectory, openSidebarItem } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const resultsDir = process.env.RESULTS_DIR ?? path.join(process.cwd(), 'test-results');
 const projectName = 'Micro Dashboard';
@@ -37,6 +38,7 @@ function allJobs() {
 
 async function installRoutes(page: Page): Promise<void> {
   await page.route('**/api/**', route => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/board**', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(grouped()) }));
   await page.route('**/api/tasks', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(allJobs()) }));
   await page.route('**/api/tasks/archive**', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], total: 0, offset: 0, limit: 50 }) }));

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-3032: the left sidebar "Chats" panel is the one place that lists
@@ -150,6 +151,7 @@ async function stubWorkspace(page: Page): Promise<{ sessions: MockSession[]; arc
     }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
+  await stubMockedStudioSession(page, { projects: false });
   await page.route(/\/api\/v1\/studio\/auth\/status$/, route => route.fulfill({
     status: 200,
     contentType: 'application/json',

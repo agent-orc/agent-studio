@@ -1,4 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * Regression guard for the lane-rename task: the board used to surface the
@@ -88,6 +89,7 @@ async function installBoardMocks(page: Page): Promise<void> {
     }
     await route.fallback();
   });
+  await stubMockedStudioSession(page);
   // The shell renders behind an auth gate. Without this the blanket `[]` GET
   // stub above answers /api/auth/status, the app shows the sign-in card, and
   // every board assertion below fails on a missing element rather than on a

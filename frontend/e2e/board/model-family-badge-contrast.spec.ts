@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { contrastRatio } from '../helpers/contrast';
 import { dismissDevErrorDialog, setTheme, type Theme } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT = 'Model family contrast';
 const WATCH_PATH = 'C:/fixtures/model-family-contrast';
@@ -165,6 +166,7 @@ function json(route: Route, body: unknown): Promise<void> {
 
 async function installRoutes(page: Page): Promise<void> {
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => json(route, {
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   }));

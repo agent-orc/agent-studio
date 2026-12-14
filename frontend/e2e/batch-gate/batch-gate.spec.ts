@@ -4,6 +4,7 @@ import * as nodePath from 'node:path';
 import { createHash } from 'node:crypto';
 import { auditModal } from '../helpers/audit-modal';
 import { openSidebarItem } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -81,6 +82,7 @@ async function routeBoard(page: import('@playwright/test').Page, batchState: unk
   await page.route('**/api/**', route => (realBatch && /\/batch-gate\/state|\/api\/operator\/attention/.test(route.request().url()))
     || (batchState === null && route.request().url().includes('/batch-gate/state?history=10'))
     ? route.continue() : json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => json(route, { profile: 'local', bootstrapRequired: false, authenticated: true, user: null }));
   await page.route('**/api/v1/management/credential-inventory', route => json(route, { items: [] }));
   await page.route('**/api/v1/studio/board**', route => json(route, board));

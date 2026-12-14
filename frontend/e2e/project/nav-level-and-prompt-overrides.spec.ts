@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
 import { openProjectDirectory } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const RESULTS_DIR = process.env.JOB_RESULTS_DIR ?? 'test-results';
 const PROJECT = 'Fixture Project';
@@ -91,6 +92,7 @@ test('prompt overrides are explicit and filterable in both themes', async ({ pag
     }));
     return route.fulfill(json([]));
   });
+  await stubMockedStudioSession(page, { auth: false });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/#/projects/fixture-project/prompts');
   const promptList = page.getByTestId('prompt-admin-list');

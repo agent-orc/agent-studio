@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const WATCH_PATH = 'C:/fixtures/task-detail-navigation';
 const TASK_ID = 'agt-2577-heavy';
@@ -111,6 +112,7 @@ async function mockApplication(page: Page, includePeer = false, benchmark = fals
     v: 1, tabs: [{ kind: 'board', projectName: '__all__' }], activeKey: 'board:__all__',
   })));
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => json(route, {
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   }));

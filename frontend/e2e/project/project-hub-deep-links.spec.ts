@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT_ID = 'PROJ-900';
 const PROJECT_NAME = 'Durable Links';
@@ -31,6 +32,7 @@ async function installRoutes(page: Page, fallbackStatus = 200): Promise<void> {
   await page.route('**/api/**', route => route.fulfill({
     status: fallbackStatus, contentType: 'application/json', body: '[]',
   }));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => json(route, {
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   }));

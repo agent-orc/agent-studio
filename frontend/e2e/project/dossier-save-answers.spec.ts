@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { captureDecisionSurface, releaseDecision, stubDecisionDetail } from '../fixtures/decision-record';
 import { setTheme } from '../helpers/theme';
 import { openSidebarItem } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-3875 - The owner answered every decision point of a Dossier without a
@@ -80,6 +81,7 @@ async function installMocks(page: Page, promotion: Promotion, decisionEntries?: 
   let recorded: unknown[] = [];
 
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => json(route, {
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   }));

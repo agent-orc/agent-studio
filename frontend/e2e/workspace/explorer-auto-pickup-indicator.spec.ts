@@ -2,6 +2,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openProjectDirectory } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECTS = [
   { name: 'Pickup Active', mode: 'auto-continuous', pickupAllowed: true, profileStatus: 'pipeline-ready' },
@@ -120,6 +121,7 @@ async function installRoutes(page: Page): Promise<void> {
     else if (path === '/api/git/hygiene') body = { isRepo: false, error: null };
     await json(body)(route);
   });
+  await stubMockedStudioSession(page, { auth: false });
   await page.route(/\/update\/status(\?|$)/, json({
     isRunning: false,
     phase: 'idle',

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 import { openSidebarItem } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-3704 (AGT-3649 finding F11): a concept card in Human review showed
@@ -135,6 +136,7 @@ interface Traffic { gitReads: number; moves: Record<string, unknown>[] }
 async function mockApplication(page: Page, f: Fixture, move: (route: Route) => Promise<void>): Promise<Traffic> {
   const traffic: Traffic = { gitReads: 0, moves: [] };
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/hubs/v1/studio/negotiate**', route => json(route, {
     connectionId: 'mock', connectionToken: 'mock', negotiateVersion: 1,
     availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text'] }],

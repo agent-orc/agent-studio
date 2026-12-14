@@ -5,6 +5,7 @@ import { setTheme } from '../helpers/theme';
 import { serverDocumentState } from '../../src/app/models/testing/document-lifecycle.fixtures';
 import type { WorkbenchStatus } from '../../src/app/models/project-docs.model';
 import { openProjectDirectory, openSidebarItem } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT = 'Dossier Demo';
 const PROJECT_ID = 'project-dossier-demo';
@@ -122,6 +123,7 @@ async function applyPreDeliveryCardLayout(page: Page): Promise<void> {
 async function installMocks(page: Page): Promise<void> {
   await page.route('**/healthz', route => route.fulfill({ status: 200, body: 'Healthy' }));
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => json(route, {
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   }));

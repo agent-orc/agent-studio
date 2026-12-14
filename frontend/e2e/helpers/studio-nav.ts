@@ -34,10 +34,25 @@ export async function openSidebarItem(page: Page, item: StudioNavItem): Promise<
   await entry.click();
 }
 
-/** Open a view tab of the active area (for example `hosts` under Operations). */
+/**
+ * Open a view tab of the active area (for example `hosts` under Operations).
+ * On a narrow view bar the tab can sit in the "More tabs" overflow menu, and it
+ * moves there only once the tab widths are measured (detaching the inline tab
+ * under a pending click), so retry until one click lands.
+ */
 export async function openAreaView(page: Page, item: StudioNavItem, view: string): Promise<void> {
   await openSidebarItem(page, item);
-  await page.getByTestId(`studio-view-tab-${view}`).click();
+  const tab = page.getByTestId(`studio-view-tab-${view}`);
+  await expect(async () => {
+    // A previous attempt can leave the overflow menu open over the view bar.
+    if (await page.getByTestId('pane-tabs-overflow-panel').isVisible()) await page.keyboard.press('Escape');
+    if (await tab.isVisible()) {
+      await tab.click({ timeout: 2_000 });
+    } else {
+      await page.getByTestId('studio-viewbar').getByTestId('pane-tabs-overflow').click({ timeout: 2_000 });
+      await page.getByTestId(`pane-tabs-overflow-item-${view}`).click({ timeout: 2_000 });
+    }
+  }).toPass({ timeout: 15_000 });
 }
 
 /** The project directory: every workspace with its projects (the former Explorer panel). */

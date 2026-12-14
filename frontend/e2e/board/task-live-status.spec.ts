@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 import { openSidebarItem } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT = 'Live pipeline';
 const WATCH_PATH = '/fixtures/live-pipeline';
@@ -314,6 +315,7 @@ async function installRoutes(page: Page): Promise<void> {
     if (url.includes('/api/cli/')) return json(route, { snapshots: [], sessions: [] });
     return json(route, []);
   });
+  await stubMockedStudioSession(page, { auth: false });
 }
 
 async function prepareBoard(page: Page, freezeTime = true): Promise<void> {

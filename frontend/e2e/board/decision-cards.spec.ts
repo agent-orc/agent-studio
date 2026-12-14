@@ -3,6 +3,7 @@ import { mkdirSync } from 'fs';
 import * as path from 'path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 import { openProjectDirectory } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-2795 decision cards, frontend (Dossier docs/operations/decision-cards).
@@ -173,6 +174,7 @@ async function installRoutes(page: Page): Promise<Fixture> {
     });
   });
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => json(route, {
     profile: 'local', bootstrapRequired: false, authenticated: false, user: null,
   }));

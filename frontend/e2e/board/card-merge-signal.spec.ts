@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-2046: every board card that carries git work shows an always-on,
@@ -197,6 +198,7 @@ async function installRoutes(page: Page) {
     }
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined);
   });
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/board**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(GROUPED_PAYLOAD) }));
   await page.route('**/api/watch-paths**', (route) =>

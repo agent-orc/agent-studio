@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 import { openSidebarItem } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT = 'Release gate fixture';
 const WATCH_PATH = '/fixtures/release-gate';
@@ -95,6 +96,7 @@ async function openBoard(page: Page): Promise<void> {
     }));
   });
   await page.route('**/api/**', (route) => json(route, []));
+  await stubMockedStudioSession(page);
   // The header reads a structured usage snapshot. An unavailable reply keeps
   // this board-only fixture on its supported empty state.
   await page.route('**/api/usage/cockpit**', (route) => route.fulfill({

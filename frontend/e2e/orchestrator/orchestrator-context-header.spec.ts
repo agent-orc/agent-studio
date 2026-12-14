@@ -1,6 +1,7 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -113,6 +114,7 @@ async function stubBoardBootstrap(page: Page): Promise<string[]> {
     unexpectedRequests.push(`${request.method()} ${new URL(request.url()).pathname}`);
     await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
   });
+  await stubMockedStudioSession(page);
 
   await page.route('**/api/v1/studio/auth/status', async (route) => {
     await fulfillKnownGet(

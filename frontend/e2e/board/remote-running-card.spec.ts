@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT = 'remote-operations';
 const WATCH_PATH = 'C:/fixtures/remote-operations';
@@ -92,6 +93,7 @@ const GROUPED = {
 async function installRoutes(page: Page): Promise<void> {
   await page.route('**/api/**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', (route) =>
     route.fulfill({
       status: 200,

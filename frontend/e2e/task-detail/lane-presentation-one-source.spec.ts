@@ -1,4 +1,5 @@
 import { test, expect, Page, Locator } from '@playwright/test';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-2715 — a lane's name and tone come from one source, on every surface.
@@ -97,6 +98,7 @@ async function installMocks(page: Page): Promise<void> {
     }
     await route.fallback();
   });
+  await stubMockedStudioSession(page);
   // The shell renders behind an auth gate; without this the mocked board never
   // mounts and every assertion below fails on a sign-in card instead.
   await page.route('**/api/v1/studio/auth/status', async (route) => {

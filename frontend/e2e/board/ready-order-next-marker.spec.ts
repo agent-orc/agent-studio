@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-3587 (walkthrough AGT-3561, finding F12): one truthful Ready order.
@@ -79,6 +80,7 @@ async function installRoutes(page: Page, cards: Card[]): Promise<void> {
     queuedJobIds: laneOrder(cards).filter((card) => card.project === project).map((card) => card.id),
   });
   await page.route('**/api/**', (route) => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', (route) => json(route, {
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   }));

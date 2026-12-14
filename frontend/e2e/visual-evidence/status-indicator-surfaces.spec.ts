@@ -11,6 +11,7 @@ import {
   deploymentLogFixture,
   pipelineDefinitionFixture,
 } from '../../src/app/features/project-detail/testing/deploy-fixtures';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * Acceptance evidence for AGT-3403: every status renders through the shared
@@ -297,6 +298,7 @@ async function installRoutes(page: Page): Promise<void> {
   const idPattern = (id: string) => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
   await page.route('**/api/**', route => route.fulfill(json([])).catch(() => undefined));
+  await stubMockedStudioSession(page);
   await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill(json({
     negotiateVersion: 1, connectionId: 'status-indicator-mock', connectionToken: 'status-indicator-mock',
     availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }],

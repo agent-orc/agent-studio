@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadavg } from 'node:os';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const output = process.env.JOB_RESULTS_DIR;
 const phase = process.env.BUNDLE_PHASE ?? 'after';
@@ -49,6 +50,7 @@ async function installFixture(page: Page, count: number): Promise<void> {
     }, { capture: true });
   });
   await page.route('**/api/**', route => route.fulfill(json([])).catch(() => undefined));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => route.fulfill(json({
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   })));

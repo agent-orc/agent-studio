@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * "Failed-Cards sehen aus wie Done" — Option C.
@@ -88,6 +89,7 @@ async function installRoutes(page: Page) {
   // precedence (Playwright matches most-recently-added first).
   await page.route('**/api/**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined));
+  await stubMockedStudioSession(page);
 
   await page.route('**/api/v1/studio/auth/status', (route) =>
     route.fulfill({

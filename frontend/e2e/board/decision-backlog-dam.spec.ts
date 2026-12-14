@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT = 'fixture-decision-backlog';
 const WATCH_PATH = 'C:/fixtures/decision-backlog';
@@ -63,6 +64,7 @@ async function json(route: Route, body: unknown): Promise<void> {
 
 async function installRoutes(page: Page): Promise<void> {
   await page.route('**/api/**', (route) => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/management/credential-inventory**', route => route.fulfill({
     contentType: 'application/json', body: JSON.stringify({ generatedAt: '2026-11-26T09:00:00Z', items: [] }),
   }));

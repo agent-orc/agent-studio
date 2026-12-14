@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { setTheme } from '../helpers/theme';
 import { openProjectDirectory } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-3000 evidence: a workspace evidence flush that keeps failing (the
@@ -31,6 +32,7 @@ async function installMocks(page: Page): Promise<void> {
   // Broad fallbacks first; Playwright runs later-registered routes first.
   await page.route('**/api/**', (route: Route) =>
     route.fulfill(json(route.request().method() === 'GET' ? [] : {})));
+  await stubMockedStudioSession(page);
   await page.route('**/hubs/**', (route: Route) => route.abort());
   await page.route('**/api/crash-recovery/pending', r => r.fulfill(json({ pending: [] })));
   await page.route('**/api/v1/studio/auth/status', r => r.fulfill(json({

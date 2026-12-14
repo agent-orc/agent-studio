@@ -4,6 +4,7 @@ import type { Page } from '@playwright/test';
 import { test, expect } from '../fixtures/dev-backend';
 import { dismissDevErrorDialog, setTheme, type Theme } from '../helpers/theme';
 import { openProjectDirectory, viewTitle } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * ASS-658/ASS-597: a project node in the Workspaces Explorer exposes exactly
@@ -77,6 +78,7 @@ async function proxyBackend(page: Page, baseUrl: string): Promise<void> {
     });
     await route.fulfill({ response });
   });
+  await stubMockedStudioSession(page);
 }
 
 /** Open the Projects page, expand the first project row and return its locator + name. */

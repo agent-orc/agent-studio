@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * Bug `human-decision-needed-bug-navigation-deadend-when-no-task-open`:
@@ -53,6 +54,7 @@ async function bootStudio(page: Page): Promise<void> {
     // shaped success here would crash a consumer (e.g. the header quota cards).
     return route.continue();
   });
+  await stubMockedStudioSession(page, { auth: false });
 
   // Each Playwright test runs in its own fresh browser context, so
   // localStorage already starts empty and the tab-state service seeds the
@@ -88,6 +90,8 @@ test.describe('studio-shell · navigation has no dead end', () => {
     // does not depend on real jobs in the fixture backend.
     await page.evaluate(() => {
       localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({ v: 1, tabs: [], activeKey: null }));
+      // The address carries the active view's hash route, which would reopen the board.
+      history.replaceState(null, '', location.pathname + location.search);
     });
     await page.reload();
     await expect(page.getByTestId('app-root')).toBeVisible({ timeout: 15_000 });

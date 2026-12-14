@@ -5,6 +5,7 @@ import { api } from '../helpers/api';
 import { createJob, getJob, moveJob } from '../helpers/jobs';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 import { openAreaView, viewTitle } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-3836 (playthrough AGT-3796, finding F9): at 390 px the 48 px activity
@@ -76,6 +77,7 @@ async function bootBoard(page: Page, viewport: { width: number; height: number }
   });
   // Specific routes after the catch-all: Playwright matches the newest first.
   await page.route('**/api/**', (route) => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', (route) =>
     json(route, { profile: 'local', bootstrapRequired: false, authenticated: false, user: null }));
   await page.route('**/api/crash-recovery/pending', (route) => json(route, { pending: [] }));
@@ -119,14 +121,14 @@ async function bootBoard(page: Page, viewport: { width: number; height: number }
   return errors;
 }
 
-/** Every visible control of a strip lies inside the viewport. */
-async function expectControlsOnScreen(strip: Locator, width: number, label: string): Promise<void> {
+/** Every visible control of a strip lies inside the viewport. A view without view tabs or actions has none. */
+async function expectControlsOnScreen(strip: Locator, width: number, label: string, requireControls = true): Promise<void> {
   const boxes = await strip.locator('button, select, [role="tab"]').evaluateAll((els) => els
     .map((el) => ({ el, r: el.getBoundingClientRect() }))
     .filter(({ el, r }) => r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'
       && !el.closest('[aria-hidden="true"]'))
     .map(({ el, r }) => ({ text: (el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40), left: r.left, right: r.right })));
-  expect(boxes.length, `${label}: controls render`).toBeGreaterThan(0);
+  if (requireControls) expect(boxes.length, `${label}: controls render`).toBeGreaterThan(0);
   for (const box of boxes) {
     expect(box.left, `${label}: "${box.text}" starts on screen`).toBeGreaterThanOrEqual(-0.5);
     expect(box.right, `${label}: "${box.text}" ends on screen`).toBeLessThanOrEqual(width + 0.5);
@@ -194,7 +196,8 @@ test.describe('Phone shell gives the content the screen (AGT-3836)', () => {
       await page.getByTestId('studio-nav-documents').click();
       await expect(page.getByTestId('studio-sidebar')).toBeHidden();
       await expect(viewTitle(page)).toContainText('Documents');
-      await expectControlsOnScreen(viewbar, PHONE.width, `${theme} view bar after switch`);
+      // Documents is a single view with no view tabs or view bar actions.
+      await expectControlsOnScreen(viewbar, PHONE.width, `${theme} view bar after switch`, false);
 
       // The former rail Activity destination is a view tab of Overview.
       await openAreaView(page, 'overview', 'feed');
@@ -243,7 +246,10 @@ test.describe('Phone shell gives the content the screen (AGT-3836)', () => {
     await openAreaView(page, 'overview', 'magazine');
     await expect(page.getByTestId('magazine-view')).toBeVisible();
     const menu = page.getByTestId('studio-nav-menu');
+    // Reach the menu button by keyboard: a focus() after the mouse clicks above shows no focus ring.
     await menu.focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
     await expectFocusRing(menu);
     await page.keyboard.press('Enter');
     const team = page.getByTestId('studio-nav-team');

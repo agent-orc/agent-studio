@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
 import { openProjectDirectory } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -150,6 +151,7 @@ async function proxyBackend(page: Page, baseUrl: string, mockWikiPulse = false):
       body: await response.text(),
     });
   });
+  await stubMockedStudioSession(page);
 }
 
 test('article patterns drive the Dossier Explorer and isolated viewer in both themes', async ({ page, devBackend }, testInfo) => {

@@ -3,6 +3,7 @@ import { connectStudio, edges, expectKeyboardRing, tapEdge, targetBox } from '..
 import { setTheme } from '../helpers/theme';
 import * as path from 'path';
 import { SNAPSHOT } from '../../src/mockups/usage-chips/app/usage-chips.fixtures';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * HUC-S6 (AGT-2965): board and task protocol rhythm.
@@ -109,6 +110,7 @@ async function installRoutes(page: Page): Promise<void> {
   // Phone width: the sidebar is a closed drawer, so the board and detail own
   // the viewport without any setup.
   await page.route('**/api/**', (route) => route.fulfill(json([])).catch(() => undefined));
+  await stubMockedStudioSession(page);
   await page.route('**/healthz', route => route.fulfill({ body: 'Healthy' }));
   await page.route('**/api/v1/management/credential-inventory', route =>
     route.fulfill(json({ generatedAt: '2026-09-25T09:00:00Z', items: [] })));

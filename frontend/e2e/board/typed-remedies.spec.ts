@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 import { openAreaView } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-3580 - ways out and remedies are typed actions, not HTTP or shell lines.
@@ -155,6 +156,7 @@ function json(route: Route, body: unknown): Promise<void> {
 
 async function installRoutes(page: Page, executionPuts: unknown[]): Promise<void> {
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route(new RegExp(`/api/v1/projects/[^/]+/tasks/${PLACEMENT_CARD.id}(\\?|$)`), route => json(route, {
     info: PLACEMENT_CARD, promptMarkdown: 'Implement the change.', statusMarkdown: '', log: [], promptHistory: [],
     contextUsage: null, reviewEvidence: [],

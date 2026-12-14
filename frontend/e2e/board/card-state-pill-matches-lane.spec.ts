@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { dismissDevErrorDialog } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * The card "Running" cue must follow the lane, not a stale execution snapshot.
@@ -106,6 +107,7 @@ async function installRoutes(page: Page) {
     }
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined);
   });
+  await stubMockedStudioSession(page);
 
   await page.route('**/api/v1/studio/auth/status', (route) =>
     route.fulfill({

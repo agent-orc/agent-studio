@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * Auto-review display: parallel aspects + the orchestrator final verdict as
@@ -164,6 +165,7 @@ async function installRoutes(page: Page, state: string, pipelineBody: () => unkn
   await page.route('**/api/**', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined);
   });
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', (route) =>
     route.fulfill({
       status: 200,

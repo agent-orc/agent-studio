@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import path from 'node:path';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const EMPTY_GROUPED = {
   backlog: [], preparation: [], orchestratorPrep: [], ready: [], progress: [],
@@ -17,6 +18,7 @@ test('restored task view hides its watch path in the view title in both themes',
       : [];
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
+  await stubMockedStudioSession(page);
   await page.addInitScript(() => {
     const taskKey = 'C:\\Projects\\agent-taskboard-workspace\\projects\\agent-taskboard::ASS-1766';
     localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({

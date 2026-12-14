@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 import { openSidebarItem } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT = 'Queue dependency fixture';
 const WATCH_PATH = '/fixtures/queue-dependency';
@@ -92,6 +93,7 @@ async function installRoutes(page: Page, state: QueueFixtureState): Promise<void
   const now = new Date().toISOString();
   const freshUntil = new Date(Date.now() + 5 * 60_000).toISOString();
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => json(route, {
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   }));

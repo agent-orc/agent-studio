@@ -3,6 +3,7 @@ import * as path from 'path';
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { contrastRatio } from '../helpers/contrast';
 import { sampleColours } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * Escalation summary panel — collapsible + compact (AGT-2060, round 2 on AGT-2019).
@@ -298,6 +299,7 @@ async function installRoutes(page: Page, state: string, emptyContext = false, re
   // Catch-all first (lowest priority); specific routes registered later win.
   await page.route('**/api/**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined));
+  await stubMockedStudioSession(page);
 
   // Shell boot dependencies.
   await page.route('**/api/v1/studio/auth/status', (route) =>

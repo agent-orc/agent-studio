@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * PUB-1: the Project Hub overview shows read-only publish badges derived from
@@ -70,6 +71,7 @@ const EMPTY_GROUPED = {
 async function installRoutes(page: Page, targets?: unknown[]): Promise<void> {
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   await page.route('**/api/**', r => r.fulfill(json([])).catch(() => { /* late */ }));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', r => r.fulfill(json({
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   })));

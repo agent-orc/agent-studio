@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { test } from '../fixtures/dev-backend';
 import { api } from '../helpers/api';
 import { setTheme } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const shots = process.env.JOB_RESULTS_DIR
   ? join(process.env.JOB_RESULTS_DIR, 'url-preview')
@@ -25,6 +26,7 @@ test('offline 4184 is actionable, responsive, and links to quick setup', async (
       await route.abort('failed').catch(() => undefined);
     }
   });
+  await stubMockedStudioSession(page);
   await page.route('**/api/crash-recovery/pending', route => route.fulfill({
     status: 200,
     contentType: 'application/json',

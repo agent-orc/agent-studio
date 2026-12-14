@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
 import { openProjectDirectory, openSidebarItem } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const VISUAL_OVERVIEW = {
   projectName: null,
@@ -275,6 +276,7 @@ async function proxyApi(page: Page, backendBaseUrl: string): Promise<void> {
     });
     await route.fulfill({ response });
   });
+  await stubMockedStudioSession(page);
 }
 
 test('project and central overviews receive a newly created item without reloading the Tree', async ({ page, devBackend }, testInfo) => {

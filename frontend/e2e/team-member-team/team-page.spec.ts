@@ -6,6 +6,7 @@ import { contrastRatio } from '../helpers/contrast';
 import { sampleColours, setTheme } from '../helpers/theme';
 import type { InstallationCost, InstallationDetail, InstallationRole } from '../../src/app/features/team-member-team/installation-team/installation-team.model';
 import { openAreaView } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const resultDir = process.env.JOB_RESULTS_DIR || 'test-results/team-member-team';
 /** AGT-4976: the settings history of a team member with one model change by the Owner. */
@@ -293,6 +294,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
         codingAllowed: true, hostingAllowed: true, limited: false } });
     return json({});
   });
+  await stubMockedStudioSession(page, { auth: false, shellReads: false });
   const projects = options.instanceTeam ? qualityProjects : options.researchCatalogue ? [project, { ...project, id: 'PROJ-003', displayName: 'Operations',
     shortCode: 'OPS', storageLocation: '/tmp/operations-project' }] : [project];
   await page.route(url => ['/api/v1/workspaces', '/api/workspaces'].includes(url.pathname),

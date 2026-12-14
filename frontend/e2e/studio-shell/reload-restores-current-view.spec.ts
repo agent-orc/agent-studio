@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * Bug `bug-f5-reload-lands-on-job-detail-instead-of-current-view`:
@@ -118,6 +119,7 @@ async function stubApi(page: Page, opts: { resolveDetail?: boolean } = {}): Prom
     // a consumer and break the boot instead.
     return route.continue();
   });
+  await stubMockedStudioSession(page);
 }
 
 /** The Increment 3 shell shows only the active view; its key is the persisted active view. */

@@ -6,6 +6,7 @@ import { contrastRatio } from '../helpers/contrast';
 import { setTheme } from '../helpers/theme';
 import { test } from '../fixtures/dev-backend';
 import { openProjectDirectory, openSidebarItem } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const PROJECT = 'Naming Evidence';
 const WATCH_PATH = 'C:/evidence/naming';
@@ -186,6 +187,7 @@ async function installMocks(
       || descriptor.lifecycleState === 'review-requested' ? 1 : 0;
 
   await page.route('**/api/**', route => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', route => json(route, {
     profile: 'local', bootstrapRequired: false, authenticated: true, user: null,
   }));
