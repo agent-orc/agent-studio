@@ -1,0 +1,69 @@
+@let value = breakdown();
+<div class="uip__head">
+  <strong class="uip__title">{{ value.title }}</strong>
+  <span class="uip__total" data-testid="hover-inspector-total">
+    {{ tokens(value.totalTokens) }} tok@if (value.costLabel) { · {{ value.costLabel }} }
+  </span>
+</div>
+
+@if (value.parts.length) {
+  <div class="uip__bar" role="img" [attr.aria-label]="'Token mix: ' + value.parts.map(p => p.label + ' ' + share(p.share)).join(', ')">
+    @for (part of value.parts; track part.kind) {
+      <span class="uip__seg" [attr.data-kind]="part.kind" [style.width]="barWidth(part.share)"></span>
+    }
+  </div>
+  <dl class="uip__kinds" data-testid="hover-inspector-kinds">
+    @for (part of value.parts; track part.kind) {
+      <div class="uip__kind" [attr.data-testid]="'hover-inspector-kind-' + part.kind">
+        <dt><span class="uip__dot" [attr.data-kind]="part.kind" aria-hidden="true"></span>{{ part.label }}</dt>
+        <dd>{{ tokens(part.tokens) }}</dd>
+      </div>
+    }
+    @if (value.thinkingTokens !== null) {
+      <div class="uip__kind" data-testid="hover-inspector-kind-thinking">
+        <dt><span class="uip__dot" data-kind="thinking" aria-hidden="true"></span>Thinking (in output)</dt>
+        <dd>{{ tokens(value.thinkingTokens) }}</dd>
+      </div>
+    }
+  </dl>
+}
+
+@if (value.modelMismatch) {
+  <app-status-indicator tone="warning" label="A run reported a different model than the card pins" [compact]="true"
+                        [wrap]="true" testId="hover-inspector-model-mismatch" />
+}
+
+@if (value.cacheShare !== null) {
+  <p class="uip__cache" data-testid="hover-inspector-cache-share">
+    <strong>{{ share(value.cacheShare) }}</strong> of prompt tokens read from cache
+  </p>
+}
+
+@if (value.models.length) {
+  <span class="studio-label uip__section">Models and share</span>
+  <ul class="uip__models" data-testid="hover-inspector-models">
+    @for (row of value.models; track row.model) {
+      <li class="uip__model" data-testid="hover-inspector-model-row">
+        <span class="uip__model-name">{{ row.model }}</span>
+        <span class="uip__model-role">{{ row.role }}</span>
+        <span class="uip__num">{{ tokens(row.tokens) }}</span>
+        <span class="uip__num">{{ row.costLabel }}</span>
+        <span class="uip__num uip__model-share">{{ share(row.share) }}</span>
+      </li>
+    }
+  </ul>
+}
+
+<div class="uip__foot">
+  @if (activity()) {
+    <span data-testid="hover-inspector-activity">{{ activity() }}</span>
+  }
+  @if (medianLabel(); as label) {
+    <span data-testid="hover-inspector-median">{{ label }}</span>
+  }
+  <span class="uip__source" data-testid="hover-inspector-source">{{ value.source }}</span>
+  @if (analysisHref(); as href) {
+    <a class="uip__link" [href]="href" data-testid="hover-inspector-analysis-link"
+       (click)="$event.stopPropagation()">Analyse this card</a>
+  }
+</div>

@@ -140,6 +140,20 @@
   color: var(--studio-fg-dim);
 }
 
+/* AGT-5028: the usage value opens the run's hover inspector. */
+.overview-runs__inspect {
+  cursor: help;
+  text-decoration: underline dotted;
+  text-decoration-color: var(--studio-border-strong);
+  text-underline-offset: 3px;
+
+  &:focus-visible {
+    outline: none;
+    border-radius: var(--studio-compat-radius-5);
+    box-shadow: var(--studio-control-focus-ring);
+  }
+}
+
 .overview-runs__engine {
   color: var(--studio-fg-dim);
   overflow-wrap: anywhere;

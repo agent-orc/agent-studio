@@ -123,6 +123,10 @@ describe('TaskHeaderComponent - identity', () => {
     });
     expect(query(fixture, 'task-detail-review-round-budget')?.textContent?.trim()).toBe('Review round 2 of 3');
     expect(query(fixture, 'task-header-usage')?.textContent).toContain('$0.50');
+    // AGT-5028: the chip is focusable and opens the usage inspector.
+    expect(query(fixture, 'task-header-usage')?.getAttribute('tabindex')).toBe('0');
+    expect(query(fixture, 'task-header-usage')?.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(query(fixture, 'task-header-usage')?.getAttribute('aria-label')).toBe('Token usage: 12.0k tokens, $0.50');
   });
 
   it('names the aspect that spent the review round budget', async () => {

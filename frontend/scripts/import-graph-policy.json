@@ -41,6 +41,9 @@
     "git": [
       "features/git/index.ts"
     ],
+    "hover-inspector": [
+      "features/hover-inspector/index.ts"
+    ],
     "operator-attention": [
       "features/operator-attention/index.ts"
     ],

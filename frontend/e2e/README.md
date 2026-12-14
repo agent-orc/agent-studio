@@ -353,7 +353,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `task-live-status.spec.ts` | task live status |
 | `thinking-level-indicator.spec.ts` | keeps 24 mixed-model cards scannable and exposes full execution context |
 | `token-popover-contrast.spec.ts` | Token popover WCAG-AA contrast |
-| `token-popover-viewport.spec.ts` | Token popover open/close + viewport (ASS-1700) |
+| `token-popover-viewport.spec.ts` | Token chip hover inspector open/close + viewport (ASS-1700, AGT-5028) |
 | `tooltip-standard.spec.ts` | canonical tooltip layer is lazy, instant, singleton, and visually shared across surfaces |
 
 ### `chat/` - 28 specs

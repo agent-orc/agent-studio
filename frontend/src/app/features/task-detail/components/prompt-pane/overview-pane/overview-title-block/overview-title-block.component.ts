@@ -26,6 +26,7 @@ import { TaskService } from '../../../../../../services/task.service';
 import { laneLabel } from '../overview-pane-formatters';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { lifecyclePhaseTone } from './lifecycle-phase-tone';
+import { DecisionKeyChipsComponent } from '../../../../../hover-inspector';
 
 /** Short unique id for a seeded create-modal attachment (mirrors the dialog's own). */
 function makeAttachmentId(): string {
@@ -65,6 +66,7 @@ function makeAttachmentId(): string {
     MarkdownViewComponent,
     DossierSliceLinkComponent,
     StatusIndicatorComponent,
+    DecisionKeyChipsComponent,
   ],
   templateUrl: './overview-title-block.component.html',
   styleUrl: './overview-title-block.component.scss',
@@ -77,6 +79,8 @@ export class OverviewTitleBlockComponent {
   readonly job = input.required<TaskInfo>();
   /** Raw task prompt markdown, surfaced through the sub-line's popover. */
   readonly promptMarkdown = input<string | null | undefined>('');
+  /** AGT-5028: summary and brief, scanned for decision record keys. */
+  readonly decisionText = computed(() => [this.job().summary, this.promptMarkdown()].filter(Boolean).join('\n'));
   readonly isRunning = input(false);
   readonly summarySaved = output<void>();
   readonly summaryMaxLength = TASK_SUMMARY_MAX_LENGTH;
