@@ -133,6 +133,18 @@
       font-weight: 700;
       color: var(--studio-fg-dim);
     }
+    // AGT-5020: the group head names its sum; numbers line up in both themes.
+    .lane-group__sum {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin-left: auto;
+      color: var(--studio-fg-muted);
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      text-transform: none;
+    }
     .lane-group__focus {
       background: var(--studio-surface-muted);
       border: 1px solid var(--studio-border);

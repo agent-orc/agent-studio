@@ -17,7 +17,14 @@ export interface BoardTab { kind: 'board'; projectName: string; }
 
 /** Workspace-wide orchestrator Feed; singleton key `feed`. */
 interface FeedTab { kind: 'feed'; }
-interface DecisionDeskTab { kind: 'decision-desk' }
+/** Increment 3 Decisions area (AGT-5020): a tab per hash route `#/decisions[/log|/changes|/activity]`. */
+export const DECISIONS_VIEWS = ['needs', 'log', 'changes', 'activity'] as const;
+export type DecisionsView = typeof DECISIONS_VIEWS[number];
+/**
+ * The Decision Desk. Without `view` it is the old desk of `#/decision-desk`
+ * with its own view switch; with `view` it is one tab of the Decisions area.
+ */
+interface DecisionDeskTab { kind: 'decision-desk'; view?: DecisionsView }
 export interface DecisionRecordTab { kind: 'decision-record'; id: string; }
 
 export interface IssueLocation { workspaceId: string; issueId: string }

@@ -42,6 +42,23 @@ describe('Studio route contract', () => {
     expect(parseStudioRoute(location.hash)).toEqual({ kind: 'decision-desk' });
   });
 
+  it('gives every Decisions tab its own hash route and keeps the old routes (AGT-5020)', () => {
+    const tabs = [
+      [{ kind: 'decision-desk', view: 'needs' }, '/decisions'],
+      [{ kind: 'decision-desk', view: 'log' }, '/decisions/log'],
+      [{ kind: 'decision-desk', view: 'changes' }, '/decisions/changes'],
+      [{ kind: 'decision-desk', view: 'activity' }, '/decisions/activity'],
+    ] as const;
+    for (const [tab, route] of tabs) {
+      expect(studioRouteForTab(tab)).toBe(route);
+      expect(parseStudioRoute(`#${route}`)).toEqual(tab);
+    }
+    expect(parseStudioRoute('#/decision-desk')).toEqual({ kind: 'decision-desk' });
+    expect(parseStudioRoute('#/decisions/DEC-AGT-12')).toEqual({ kind: 'decision-record', id: 'DEC-AGT-12' });
+    expect(parseStudioRoute('#/decisions/dec-agt-12')).toEqual({ kind: 'decision-record', id: 'DEC-AGT-12' });
+    expect(parseStudioRoute('#/decisions/unknown')).toBeNull();
+  });
+
   it('shares graph focus and filters through a stable project ID', () => {
     history.replaceState(null, '', '/#/board&filters=type%3Abug');
     const options = { focus: 'document:restore', depth: '3', metric: 'tokens', types: 'card,decision', owner: 'operations-warden' };

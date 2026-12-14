@@ -71,7 +71,8 @@ import { OrchestratorFeedStore } from '../orchestrator';
 import { ChatSessionsPanelComponent } from '../orchestrator/lazy';
 import { OperatorAttentionService } from '../operator-attention';
 import { DecisionRecordViewComponent } from '../decision-records/decision-record-view/decision-record-view.component';
-import { DecisionDeskComponent } from '../operator-attention/lazy';
+import { DecisionDeskComponent, DecisionsAreaComponent } from '../operator-attention/lazy';
+import { WorkOverviewComponent, WorkProjectsComponent } from '../work-area';
 import { UsageDetailSurfaceComponent } from '../usage-cockpit/lazy';
 import { WorkspaceQuotaBannerComponent } from '../quota';
 import { AccountControlComponent, ProjectDragDropService } from '../shell';
@@ -102,7 +103,7 @@ import { normalizeStorage } from './studio-shell.utils';
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [NgComponentOutlet, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
+  imports: [NgComponentOutlet, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -146,6 +147,10 @@ export class StudioShellComponent {
   private readonly operatorAttention = inject(OperatorAttentionService);
   readonly attentionControl = viewChild<AttentionControlComponent>('attentionControl');
   readonly decisionDesk = viewChild<DecisionDeskComponent>('decisionDesk');
+  private readonly decisionsArea = viewChild<DecisionsAreaComponent>('decisionsArea');
+  /** The desk on screen: the old Decision Desk, or the one a Decisions tab embeds. */
+  readonly activeDesk = computed(() => this.decisionDesk() ?? this.decisionsArea()?.desk() ?? null);
+  protected readonly allProjectsBoardName = ALL_PROJECTS_BOARD_NAME;
   private readonly themeService = inject(ThemeService);
   readonly orchestratorFeed = inject(OrchestratorFeedStore);
   private readonly authSession = inject(AuthSessionState);
@@ -726,10 +731,16 @@ export class StudioShellComponent {
     const count = this.operatorAttention.count();
     return count > 0 ? { decisions: { value: count, acute: true } } : {};
   });
+  /** The start page before any view is open, and the product session without a project. */
   readonly welcomeVisible = computed(() => {
     const tab = this.activeTab();
-    return tab === null || (tab.kind === 'welcome' && !tab.page)
+    return tab === null
       || (this.productWithoutProject() && tab.kind !== 'decision-desk' && tab.kind !== 'decision-record');
+  });
+  /** AGT-5020: the Overview item and `#/overview` open the Increment 3 Overview across all projects. */
+  readonly overviewVisible = computed(() => {
+    const tab = this.activeTab();
+    return tab?.kind === 'welcome' && !tab.page && !this.productWithoutProject();
   });
   readonly viewTitle = computed(() => {
     const tab = this.activeTab();
@@ -775,18 +786,13 @@ export class StudioShellComponent {
 
   private openNavTarget(target: StudioNavTarget): void {
     switch (target.kind) {
-      case 'overview': {
-        const project = this.activeProjectName();
-        if (project) this.openHub(project);
-        else this.tabState.open({ kind: 'welcome' });
-        return;
-      }
+      case 'overview': this.tabState.open({ kind: 'welcome' }); return;
       case 'feed': this.openFeed(); return;
       case 'chats': this.tabState.open({ kind: 'welcome', page: 'chats' }); return;
       case 'magazine': this.openInstallationMagazine(); return;
       case 'board': this.openBoard(this.activeProjectName() ?? ALL_PROJECTS_BOARD_NAME); return;
       case 'projects': this.tabState.open({ kind: 'welcome', page: 'projects' }); return;
-      case 'decision-desk': this.tabState.open({ kind: 'decision-desk' }); return;
+      case 'decisions': this.tabState.open({ kind: 'decision-desk', view: target.view }); return;
       case 'chat': this.chatToggle.emit(); return;
       case 'workbenches': this.openWorkbenches(this.activeProjectName()); return;
       case 'hub': {
@@ -874,7 +880,7 @@ export class StudioShellComponent {
       case 'board':
         return tab.projectName === '__all__' ? 'All projects · Board' : `${this.projectShortLabel(tab.projectName)} · Board`;
       case 'decision-record': return tab.id;
-      case 'decision-desk': return 'Decision Desk';
+      case 'decision-desk': return tab.view ? 'Decisions' : 'Decision Desk';
       case 'feed':
         return 'Activity across projects';
       case 'magazine':

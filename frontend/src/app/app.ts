@@ -27,7 +27,7 @@ import {
   BoardDragStateService,
   BoardMutationsService,
   CreateTaskFormService,
-  BoardGroupSwitcherComponent, DELIVERY_GROUP_ID,
+  BoardGroupSwitcherComponent, BoardHeadlineComponent, BoardTaskListComponent, DELIVERY_GROUP_ID, groupShownUnderFocus, laneGroupSumText,
   buildLaneGroups,
   flattenGrouped,
   type BoardLaneGroup,
@@ -170,7 +170,7 @@ const SHELL_PANES_FALLBACK: ShellPanesVisible = {
 @Component({
   selector: 'app-root',
   imports: [
-    DeliverySectionComponent, BoardGroupSwitcherComponent, ServerCheckoutBoardNoticeComponent,
+    DeliverySectionComponent, BoardGroupSwitcherComponent, BoardHeadlineComponent, BoardTaskListComponent, ServerCheckoutBoardNoticeComponent,
     TaskColumnComponent,
     ScrollMemoryDirective,
     TaskDetailComponent,
@@ -574,6 +574,10 @@ export class App implements OnInit, OnDestroy {
    */
   readonly singleGroupBoard = this.laneCollapse.singleGroupLayout;
   readonly singleLaneBoard = this.laneCollapse.singleLaneLayout;
+  /** AGT-5020: Board or List, and each group head's lane sum (R3). */
+  readonly boardView = this.laneCollapse.boardView;
+  readonly laneGroupSum = laneGroupSumText;
+  readonly groupShown = groupShownUnderFocus;
   readonly mobileLaneChoice = signal<string | null>(null);
   readonly mobileLaneOptions = computed(() => [
     ...this.laneGroups().flatMap(group => group.lanes.map(lane => ({
@@ -1925,7 +1929,7 @@ export class App implements OnInit, OnDestroy {
         this.studioTabState.open(route);
         break;
       case 'decision-desk':
-        this.studioTabState.open({ kind: 'decision-desk' });
+        this.studioTabState.open(route.view ? { kind: 'decision-desk', view: route.view } : { kind: 'decision-desk' });
         break;
       case 'magazine': {
         const canonical = studioRouteForTab(route);

@@ -103,6 +103,7 @@ import { DossierSliceLinkComponent } from '../../../../components/dossier-slice-
 import { AcceptanceReadinessNoteComponent } from '../../../acceptance-readiness/lazy';
 import { ServerCheckoutNoticeComponent } from '../../../server-checkout';
 import { holdsReturnedFocus } from '@studio/ui/directives/modal-focus.directive';
+import { TaskCardLaneFactsComponent } from '../task-card-lane-facts/task-card-lane-facts';
 // Shared clock keeps relative timestamps in lockstep without NG0100 changes.
 const nowTick = signal(Date.now());
 if (typeof window !== 'undefined') {
@@ -111,7 +112,7 @@ if (typeof window !== 'undefined') {
 @Component({
   selector: 'app-task-card, app-job-card',
   standalone: true,
-  imports: [BoardDocumentCardDirective, CardWaitingLineComponent, IdentityChipComponent, StatusIndicatorComponent, TaskCardDecisionChipsComponent, TooltipDirective, TaskStatusPopoverDirective, MenuComponent, StudioIconComponent, TokenPopoverDirective, TaskTokenUsagePopoverComponent, ModelLevelIndicatorComponent, ModelMigrationBadgeComponent, RunDispositionBadgesComponent, IntegrationStatusBadgeComponent, ReviewDecisionBadgesComponent, PostProcessingActivityComponent, TestEvidenceStatusComponent, TaskLiveStatusComponent, TaskPreviewComponent, TaskCardQuotaWaitComponent, CopyableTaskKeyComponent, FailureInterventionChipComponent, BetterCandidateLinesComponent, RemoteDispatchRejectionComponent, TagProposalsComponent, BatchMemberComponent, ReviewQueuePillComponent, TaskCardQuotaNoticeComponent, CardEnvironmentBadgesComponent, DossierSliceLinkComponent, AcceptanceReadinessNoteComponent, ServerCheckoutNoticeComponent],
+  imports: [BoardDocumentCardDirective, CardWaitingLineComponent, IdentityChipComponent, StatusIndicatorComponent, TaskCardDecisionChipsComponent, TooltipDirective, TaskStatusPopoverDirective, MenuComponent, StudioIconComponent, TokenPopoverDirective, TaskTokenUsagePopoverComponent, ModelLevelIndicatorComponent, ModelMigrationBadgeComponent, RunDispositionBadgesComponent, IntegrationStatusBadgeComponent, ReviewDecisionBadgesComponent, PostProcessingActivityComponent, TestEvidenceStatusComponent, TaskLiveStatusComponent, TaskPreviewComponent, TaskCardQuotaWaitComponent, CopyableTaskKeyComponent, FailureInterventionChipComponent, BetterCandidateLinesComponent, RemoteDispatchRejectionComponent, TagProposalsComponent, BatchMemberComponent, ReviewQueuePillComponent, TaskCardQuotaNoticeComponent, CardEnvironmentBadgesComponent, DossierSliceLinkComponent, AcceptanceReadinessNoteComponent, ServerCheckoutNoticeComponent, TaskCardLaneFactsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './task-card.component.html',
   styleUrl: './task-card.component.scss',
@@ -190,7 +191,6 @@ export class TaskCardComponent implements OnInit, OnDestroy {
     if (labels.length === 0) return null;
     return { labels, text: labels.join(', ') };
   });
-
   /** AGT-3587: the one Ready card per project the runner takes next. */
   readonly isPickupNext = computed(() => isReadyQueueHead(this.job(), this.jobs.runnerStatus()));
   /** Queue edge moves are available only when the Ready lane uses manual order. */

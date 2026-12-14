@@ -1,0 +1,42 @@
+@use '../../../../styles/work-panel' as work;
+
+:host { display: block; min-width: 0; }
+
+.decisions-area { display: flex; flex-direction: column; min-width: 0; }
+
+.decisions-area__sums {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2) var(--studio-spacing-4);
+  padding: var(--studio-spacing-3) var(--studio-spacing-5) 0;
+}
+
+.decisions-area__sum { @include work.panel-sub; }
+
+.decisions-area__groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.decisions-area__group {
+  padding: var(--studio-spacing-0) var(--studio-spacing-2);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius-pill);
+  background: var(--studio-bg-surface);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.decisions-area__group b { color: var(--studio-fg-strong); }
+
+.decisions-area__note {
+  @include work.panel-sub;
+
+  padding: var(--studio-spacing-3) var(--studio-spacing-5) 0;
+}

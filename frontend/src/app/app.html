@@ -153,6 +153,7 @@
               } @else {
               <app-active-board-filters [resultCount]="filteredTaskCount()" /><app-tag-filters [projectName]="boardProjectScope()" />
               <app-server-checkout-board-notice [projectScope]="boardProjectScope()" />
+              <app-board-headline [groups]="laneGroups()" [switchable]="!groupByDossier()" />
               <ng-container [appBoardDocumentFocus]="dossierBoardTasks()" #documentFocus="boardDocumentFocus">
               @if (groupByDossier()) {
                 <main class="dashboard dashboard--studio dashboard--dossier-board"
@@ -162,6 +163,10 @@
                       [tasks]="dossierBoardTasks()"
                       (jobClick)="openDetail($event)" />
                   }
+                </main>
+              } @else if (boardView() === 'list') {
+                <main class="dashboard dashboard--studio dashboard--list" data-testid="studio-board-list">
+                  <app-board-task-list [groups]="laneGroups()" [nowMs]="nowMs()" (jobClick)="openDetail($event)" />
                 </main>
               } @else {
               @if (singleGroupBoard()) {
@@ -179,16 +184,18 @@
                 }
               }
               <main class="dashboard dashboard--studio" data-testid="studio-board" [appScrollMemory]="'board:' + (boardProjectScope() ?? '*')"
-                    [class.dashboard--has-focus]="studioBoardFocus() !== null" [class.dashboard--single-group]="singleGroupBoard()">
+                    [class.dashboard--has-focus]="studioBoardFocus() !== null" [class.dashboard--single-group]="singleGroupBoard()"
+                    [class.dashboard--focus-decide]="!singleGroupBoard() && studioBoardFocus() === 'decide'">
                 @for (g of laneGroups(); track g.id) {
                   <section class="lane-group"
-                           [attr.data-testid]="'lane-group-' + g.id"
+                           [attr.data-testid]="'lane-group-' + g.id" [attr.data-group]="g.id"
                            [attr.data-states]="g.lanes.length > 0 ? g.lanes.map(l => l.state).join(',') : null"
                            [class.lane-group--focused]="studioBoardFocus() === g.id"
-                           [class.lane-group--hidden-by-focus]="studioBoardFocus() !== null && studioBoardFocus() !== g.id"
+                           [class.lane-group--hidden-by-focus]="singleGroupBoard() ? studioBoardFocus() !== g.id : !groupShown(g.id, studioBoardFocus())"
                            [style.flex-grow]="expandedLaneCount(g)">
                     <header class="lane-group__head">
                       <span class="lane-group__label">{{ g.label }}</span>
+                      <span class="lane-group__sum" [attr.data-testid]="'board-group-sum-' + g.id">{{ laneGroupSum(g) }}</span>
                     </header>
                     <div class="lane-group__lanes" [attr.data-testid]="'lane-group-lanes-' + g.id" [appScrollMemory]="'board:' + (boardProjectScope() ?? '*') + ':group:' + g.id">
                       @for (lane of g.lanes; track lane.state) {
