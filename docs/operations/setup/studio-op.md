@@ -598,6 +598,7 @@ The existing advanced operator commands remain available:
 | `doc publish <file> --project <p> (--new --title <t> [--kind] [--area] [--tag]... [--summary] [--slug] \| --id <id> [--revision <r>])` | `POST /api/projects/{p}/dossiers`; with `--id` also `GET /api/projects/{p}/dossiers/{id}` and `PUT /api/projects/{p}/dossiers/{id}/page` | A local `.html` or `.md` page (at most 2 MiB) as a new draft or as the page of an existing Dossier. Operations `dossier.create` and `dossier.publish`. |
 | `doc set <id> --project <p> [--kind <k> [--state <s>] [--reason <r>]] [--area <a>] [--tag <t>]... [--clear-tags] [--title <t>] [--summary <s>] [--revision <r>]` | `GET /api/projects/{p}/dossiers/{id}`, `PUT /api/projects/{p}/dossiers/{id}/fields` | Kind, area, tags, title and summary. Operation `dossier.set`. |
 | `doc move <id> --to <state> --reason <text> --project <p> [--revision <r>]` | `GET /api/projects/{p}/dossiers/{id}`, `POST /api/projects/{p}/dossiers/{id}/move` | A state of the Dossier's kind, or a status without a kind; the reason goes into its history. Operation `dossier.move`. |
+| `doc delete <id> --project <p> [--revision <r>]` | `GET /api/projects/{p}/dossiers/{id}`, `DELETE /api/projects/{p}/dossiers/{id}?expectedRevision=<r>` | Removes a Dossier that is still a Draft, its `docs/<slug>/` folder included, in one managed commit; a Dossier outside the draft column exits 6 (`not-draft`), archive it with `doc move`. The chat Undo of a `document.create` uses the same service. Operation `data.delete`, like deleting a card. |
 | `doc decide <key> <decision-id> [--project <p>] [--option <id>] [--reason <text>]` | `GET /api/workbenches`, `POST /api/projects/{p}/dossiers/{id}/decisions` | Record a choice for an Open or Assumed decision. Operation `dossier.decision`. |
 | `doc confirm-assumed <key> [--project <p>] [--all]` | `GET /api/workbenches`, `POST /api/projects/{p}/dossiers/{id}/decisions` | Confirm a document's sole Assumed decision, or use `--all` for several. Operation `dossier.decision`. |
 | `doc list [--project <p>] [--kind <k>] [--area <a>] [--tag <t>]... [--status <s>]` | `GET /api/workbenches` | One line per Dossier: key, kind and state (or status), title, tags. |
@@ -1154,6 +1155,8 @@ API limits:
 - The routes need `project.dossiers.write`, which the `operator-agent` and
   `developer` roles hold. The operations `dossier.create`, `dossier.publish`,
   `dossier.set`, `dossier.move` and `dossier.decision` run at level `free` by default.
+  `doc delete` is `data.delete` and asks at that operation's level, like
+  deleting a card.
 - A Dossier with descriptor schema 2 follows its decision gate: `doc move`
   and a kind change refuse it with `schema-unsupported` (exit 6).
 - Deriving the status from the cards, a board in Studio and goals are not

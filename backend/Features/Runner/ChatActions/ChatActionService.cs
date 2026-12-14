@@ -25,6 +25,7 @@ public sealed class ChatActionService(
     ChatActionStore store,
     TaskScannerService scanner,
     ProjectRegistry projects,
+    ProjectDocsService docs,
     ILogger<ChatActionService> logger,
     TimeProvider? clock = null)
 {
@@ -147,8 +148,11 @@ public sealed class ChatActionService(
 
     /// <summary>
     /// Undo a draft-class action: delete the Backlog card a <c>card.create</c>
-    /// made, through the same draft deletion as <c>DELETE /api/tasks/{id}</c>.
-    /// A card that has started is refused there and must be archived instead.
+    /// made, through the same draft deletion as <c>DELETE /api/tasks/{id}</c>,
+    /// or the Draft document a <c>document.create</c> made, through the same
+    /// service as <c>DELETE /api/projects/{project}/dossiers/{id}</c>. A card
+    /// that has started, or a document that was published, is refused there
+    /// and must be archived instead.
     /// </summary>
     public async Task<ChatActionOutcome> UndoAsync(
         HttpContext context, string projectName, string watchPath, string contextKey, string id, CancellationToken ct)
@@ -161,13 +165,29 @@ public sealed class ChatActionService(
         if (RefuseNonPerson(context) is { } personRefusal) return personRefusal with { Proposal = current };
         if (!Allowed(context, watchPath, projectName, current.Kind))
             return new(StatusCodes.Status403Forbidden, current, "project-scope-denied",
-                "This account may not change cards in the project.");
+                current.Kind == ChatActionKinds.DocumentCreate
+                    ? "This account may not change documents in the project."
+                    : "This account may not change cards in the project.");
 
-        var outcome = context.RequestServices.GetRequiredService<TaskStateMachine>()
-            .DeleteJobChecked(current.ResultId!, watchPath);
-        if (outcome.Status is not (DeleteJobStatus.Success or DeleteJobStatus.NotFound))
-            return new(StatusCodes.Status409Conflict, current, outcome.Code ?? "undo-refused",
-                outcome.Message ?? "The card can no longer be deleted. Archive it from the board instead.");
+        if (current.Kind == ChatActionKinds.DocumentCreate)
+        {
+            // Undo removes the Draft as long as it is still one, edits included,
+            // like the card Undo; a published document is refused.
+            var deleted = context.RequestServices.GetRequiredService<DossierAuthoringService>()
+                .DeleteDraft(projectName, current.ResultId!, null, TaskCrudEndpoints.OperatorActor(context), requireRevision: false);
+            if (deleted is { Success: true, Changed: true }) docs.InvalidateWikiContent(projectName);
+            if (!deleted.Success && deleted.ErrorCode != "not-found")
+                return new(StatusCodes.Status409Conflict, current, deleted.ErrorCode ?? "undo-refused",
+                    deleted.Error ?? "The document can no longer be deleted. Archive it from Documents instead.");
+        }
+        else
+        {
+            var outcome = context.RequestServices.GetRequiredService<TaskStateMachine>()
+                .DeleteJobChecked(current.ResultId!, watchPath);
+            if (outcome.Status is not (DeleteJobStatus.Success or DeleteJobStatus.NotFound))
+                return new(StatusCodes.Status409Conflict, current, outcome.Code ?? "undo-refused",
+                    outcome.Message ?? "The card can no longer be deleted. Archive it from the board instead.");
+        }
         var actor = OperatorEndpoints.Actor(context);
         var now = Now;
         var (undone, _) = store.Update(watchPath, contextKey, id, proposal => proposal.UndoneAt is null
@@ -189,8 +209,11 @@ public sealed class ChatActionService(
         HttpContext context, string projectName, string watchPath, string contextKey,
         ChatDirectiveActionRequest request, CancellationToken ct)
     {
+        if (request.Kind == ChatActionKinds.DocumentPublish)
+            return ProposeForPerson(context, projectName, watchPath, contextKey, request);
         if (request.Kind != ChatActionKinds.CardCreate)
-            return new(StatusCodes.Status400BadRequest, null, "directive-kind", "A chat directive can only create a card.");
+            return new(StatusCodes.Status400BadRequest, null, "directive-kind",
+                "A chat directive can only create a card or propose to publish a document.");
         if (RefuseNonPerson(context) is { } personRefusal) return personRefusal;
         if (!Allowed(context, watchPath, projectName, ChatActionKinds.CardCreate))
             return new(StatusCodes.Status403Forbidden, null, "project-scope-denied",
@@ -224,6 +247,53 @@ public sealed class ChatActionService(
         };
         store.Add(watchPath, contextKey, [proposal]);
         return await ExecuteAsync(context, projectName, watchPath, proposal, actor, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The Publish button of an inline Draft (CH-8). Publishing is a
+    /// publication, so CH-D3 option A asks first: the click stores a
+    /// <c>document.publish</c> proposal on the reply turn that created the
+    /// Draft, and only Approve runs it. A second click returns the waiting one.
+    /// </summary>
+    private ChatActionOutcome ProposeForPerson(
+        HttpContext context, string projectName, string watchPath, string contextKey, ChatDirectiveActionRequest request)
+    {
+        if (RefuseNonPerson(context) is { } personRefusal) return personRefusal;
+        if (!Allowed(context, watchPath, projectName, ChatActionKinds.DocumentPublish))
+            return new(StatusCodes.Status403Forbidden, null, "project-scope-denied",
+                "This account may not change documents in the project.");
+        var turnId = request.TurnId?.Trim() ?? "";
+        var existing = store.Read(watchPath, contextKey);
+        if (turnId.Length == 0 || !existing.Any(item => item.TurnId == turnId))
+            return new(StatusCodes.Status400BadRequest, null, "turn-unknown",
+                "Publish a Draft from the reply that created it.");
+        var now = Now;
+        var proposal = new ChatActionProposal
+        {
+            Id = $"{turnId}-publish-{Guid.NewGuid().ToString("N")[..8]}",
+            ContextKey = contextKey,
+            Project = projectName,
+            TurnId = turnId,
+            Origin = ChatActionOrigins.Person,
+            Kind = ChatActionKinds.DocumentPublish,
+            Args = request.Args.ValueKind == JsonValueKind.Object ? request.Args.Clone() : EmptyArgs(),
+            Rationale = Excerpt(request.Rationale?.Trim() ?? "", 500),
+            CreatedAt = now,
+        };
+        var check = Validate(proposal, watchPath);
+        if (check.Error is { } error)
+            return new(StatusCodes.Status400BadRequest, null, "invalid-action", error);
+        var document = String(proposal.Args, "document")?.Trim();
+        if (existing.FirstOrDefault(item => item.Kind == ChatActionKinds.DocumentPublish
+                && item.Status is ChatActionStatuses.Proposed or ChatActionStatuses.Approved
+                && string.Equals(String(item.Args, "document")?.Trim(), document, StringComparison.OrdinalIgnoreCase)) is { } waiting)
+            return new(StatusCodes.Status200OK, waiting);
+        proposal = proposal with { Effect = check.Effect, RequiresApproval = true, Undoable = false };
+        store.Add(watchPath, contextKey, [proposal]);
+        logger.LogInformation(
+            "[chat-actions] proposal {ProposalId} kind={Kind} status={Status} context={ContextKey} turn={TurnId} origin=person",
+            proposal.Id, proposal.Kind, proposal.Status, contextKey, turnId);
+        return new(StatusCodes.Status200OK, proposal);
     }
 
     private async Task<ChatActionOutcome> ExecuteAsync(
@@ -262,7 +332,7 @@ public sealed class ChatActionService(
                     ? proposal with
                     {
                         Status = ChatActionStatuses.Executed, FinishedAt = now,
-                        ResultKey = target?.Key, ResultId = target?.Id, Effect = check.Effect.Length > 0 ? check.Effect : proposal.Effect,
+                        ResultKey = target?.Key, ResultId = target?.Id, ResultPath = target?.Path, Effect = check.Effect.Length > 0 ? check.Effect : proposal.Effect,
                     }
                     : proposal with { Status = ChatActionStatuses.Failed, FinishedAt = now, Error = ErrorText(result, status) });
         settled ??= approved;
@@ -279,7 +349,7 @@ public sealed class ChatActionService(
         return new(status is >= 400 ? status : StatusCodes.Status409Conflict, settled, "action-failed", settled.Error);
     }
 
-    private sealed record ExecutedTarget(string? Key, string? Id);
+    private sealed record ExecutedTarget(string? Key, string? Id, string? Path = null);
 
     private async Task<(IResult Result, ExecutedTarget? Target)> DispatchAsync(
         HttpContext context, string projectName, string watchPath, ChatActionProposal proposal, CancellationToken ct)
@@ -365,6 +435,41 @@ public sealed class ChatActionService(
                     services.GetRequiredService<ProjectDocsService>());
                 return (result, new ExecutedTarget(workbench, null));
             }
+            case ChatActionKinds.DocumentCreate:
+            {
+                // The same service and request as POST /api/projects/{project}/dossiers (studio-op doc new).
+                var written = services.GetRequiredService<DossierAuthoringService>().Create(projectName,
+                    new CreateDossierRequest
+                    {
+                        Title = String(args, "title")!.Trim(),
+                        Summary = String(args, "summary"),
+                        Kind = NonEmpty(String(args, "kind")),
+                        Body = String(args, "body"),
+                        Format = DossierEntryFormats.Markdown,
+                    },
+                    TaskCrudEndpoints.OperatorActor(context));
+                return (DossierResult(projectName, written, created: true),
+                    new ExecutedTarget(written.Key ?? written.Id, written.Id, written.Path));
+            }
+            case ChatActionKinds.DocumentPublish:
+            case ChatActionKinds.DocumentMove:
+            {
+                // The same service and request as POST /api/projects/{project}/dossiers/{id}/move (studio-op doc move).
+                var document = FindDocument(proposal, out _)!;
+                var to = proposal.Kind == ChatActionKinds.DocumentPublish
+                    ? DossierKinds.PublishTarget(document.Kind)
+                    : String(args, "to")!.Trim();
+                var written = services.GetRequiredService<DossierAuthoringService>().Move(projectName, document.Id,
+                    new MoveDossierRequest
+                    {
+                        To = to,
+                        Reason = ReasonFor(proposal),
+                        ExpectedRevision = docs.ReadWikiWorkbenchRevision(projectName, document),
+                    },
+                    TaskCrudEndpoints.OperatorActor(context));
+                return (DossierResult(projectName, written),
+                    new ExecutedTarget(document.Key ?? document.Id, document.Id, written.Path ?? document.EntryPath));
+            }
             default:
                 return (Results.BadRequest(new { error = "This action is not on the allow-list." }), null);
         }
@@ -429,6 +534,50 @@ public sealed class ChatActionService(
                 if (string.IsNullOrWhiteSpace(workbench)) return Refused("dossier.document needs a workbench id.");
                 return new(null, $"Marks Dossier {workbench} of {project} as documented. This ends its lifecycle.", true, false);
             }
+            case ChatActionKinds.DocumentCreate:
+            {
+                var title = String(args, "title")?.Trim();
+                if (string.IsNullOrWhiteSpace(title)) return Refused("document.create needs a title.");
+                if (title.Length > DossierAuthoringService.TitleMax || title.Contains('\n'))
+                    return Refused($"document.create titles are one line of at most {DossierAuthoringService.TitleMax} characters.");
+                if ((String(args, "summary")?.Length ?? 0) > DossierAuthoringService.SummaryMax)
+                    return Refused($"document.create summaries are at most {DossierAuthoringService.SummaryMax} characters.");
+                if (System.Text.Encoding.UTF8.GetByteCount(String(args, "body") ?? "") > DossierPagePolicy.MaxPageBytes)
+                    return Refused("document.create pages are at most 2 MiB.");
+                var kind = NonEmpty(String(args, "kind"));
+                if (kind is not null && !DossierKinds.IsKind(kind))
+                    return Refused($"document.create kinds are {string.Join(", ", DossierKinds.KindIds)}.");
+                return new(null,
+                    $"Creates the Draft document \"{Excerpt(title, 120)}\" in {project}. It stays off the published Documents list until you publish it.",
+                    RequiresApproval: false, Undoable: true);
+            }
+            case ChatActionKinds.DocumentPublish:
+            {
+                if (FindDocument(proposal, out var refusal) is not { } document) return Refused(refusal!);
+                if (DocumentColumn(document) != DossierKinds.DraftColumn)
+                    return Refused($"{DocumentLabel(document)} is not a Draft ({document.State ?? document.Status}); it is already published.");
+                var target = DossierKinds.PublishTarget(document.Kind);
+                return new(null,
+                    $"Publishes {DocumentLabel(document)}: moves it from Draft to {target}, so it appears on the Documents list of {project}.",
+                    true, false);
+            }
+            case ChatActionKinds.DocumentMove:
+            {
+                var to = String(args, "to")?.Trim();
+                if (string.IsNullOrWhiteSpace(to)) return Refused("document.move needs the state to move to (to).");
+                if (FindDocument(proposal, out var refusal) is not { } document) return Refused(refusal!);
+                if (document.Kind is { } kind)
+                {
+                    if (DossierKinds.State(kind, to) is null)
+                        return Refused($"A {kind} has the states {string.Join(", ", DossierKinds.StatesOf(kind))}; it has no state {to}.");
+                }
+                else if (!DossierKinds.Statuses.Contains(to))
+                    return Refused($"A document without a kind moves to {string.Join(", ", DossierKinds.Statuses)}.");
+                var current = document.State ?? document.Status;
+                if (string.Equals(current, to, StringComparison.Ordinal) && (document.Kind is not null || document.Status == to))
+                    return Refused($"{DocumentLabel(document)} is already {to}.");
+                return new(null, $"Moves {DocumentLabel(document)} from {current} to {to}.", true, false);
+            }
             default:
                 return Refused(string.IsNullOrWhiteSpace(proposal.Kind)
                     ? "The action has no kind."
@@ -443,6 +592,8 @@ public sealed class ChatActionService(
     {
         ChatActionKinds.CardContinue => IamPermissions.ProjectRunsOperate,
         ChatActionKinds.DossierDocument => IamPermissions.ProjectDocsWrite,
+        ChatActionKinds.DocumentCreate or ChatActionKinds.DocumentPublish or ChatActionKinds.DocumentMove
+            => IamPermissions.ProjectDossiersWrite,
         _ => IamPermissions.ProjectCardsWrite,
     };
 
@@ -484,7 +635,7 @@ public sealed class ChatActionService(
         try
         {
             await log.AppendAsync(actor, new OperatorLogRequest(proposal.Project, "did", text,
-                proposal.ResultKey is { } key && proposal.Kind != ChatActionKinds.DossierDocument ? [key] : [],
+                proposal.ResultKey is { } key && ChatActionKinds.TouchesCard(proposal.Kind) ? [key] : [],
                 [$"chat-proposal:{proposal.Id}"]), ct).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
@@ -509,6 +660,45 @@ public sealed class ChatActionService(
         if (card is null) refusal = $"Card {key} was not found in this project.";
         return card;
     }
+
+    /// <summary>
+    /// The document a <c>document.publish</c> or <c>document.move</c> names by
+    /// id or key in <c>args.document</c>, or the Dossier of a workbench chat.
+    /// Published and archived documents count too (the history catalogue).
+    /// </summary>
+    private WorkbenchListItem? FindDocument(ChatActionProposal proposal, out string? refusal)
+    {
+        refusal = null;
+        var name = String(proposal.Args, "document")?.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+            name = OrchestratorContextKey.TryParse(proposal.ContextKey, out var key) ? key.WorkbenchKey : null;
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            refusal = $"{proposal.Kind} needs the document id or key (document).";
+            return null;
+        }
+        var document = docs.GetWikiWorkbenchCatalogue(proposal.Project, includeHistory: true)?.Items
+            .FirstOrDefault(item => item.Valid
+                && (string.Equals(item.Id, name, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(item.Key, name, StringComparison.OrdinalIgnoreCase)));
+        if (document is null) refusal = $"Document {name} was not found in this project.";
+        return document;
+    }
+
+    private static string? DocumentColumn(WorkbenchListItem document)
+        => DossierKinds.Column(document.Kind, document.State, document.Status);
+
+    private static string DocumentLabel(WorkbenchListItem document)
+        => $"{document.Key ?? document.Id} \"{Excerpt(document.Title, 80)}\"";
+
+    /// <summary>Answers like the Dossier route and drops the warm Wiki bytes after a write, as the route does.</summary>
+    private IResult DossierResult(string projectName, DossierWriteResult written, bool created = false)
+    {
+        if (written is { Success: true, Changed: true }) docs.InvalidateWikiContent(projectName);
+        return DossierAuthoringEndpoints.HttpResult(written, created);
+    }
+
+    private static string? NonEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static string? WorkbenchId(ChatActionProposal proposal)
     {

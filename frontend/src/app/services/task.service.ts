@@ -3368,6 +3368,18 @@ export class TaskService {
     );
   }
 
+  /**
+   * The Publish button of an inline Draft (CH-8): stores a `document.publish`
+   * proposal on the reply turn that created the Draft. It runs only after
+   * Approve, like every publication (decision CH-D3 option A).
+   */
+  proposeChatDocumentPublish(contextKey: string, turnId: string, document: string) {
+    return this.http.post<import('../features/orchestrator').ChatActionResponse>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/actions`,
+      { kind: 'document.publish', args: { document }, turnId, rationale: 'Publish button on the Draft in chat.' },
+    );
+  }
+
   /** Stop a streamed turn; the backend keeps the answer text seen so far (CH-1). */
   stopOrchestratorChatTurn(contextKey: string, turnId: string) {
     return this.http.post<OrchestratorChatTurnAccepted>(

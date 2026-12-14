@@ -1,0 +1,43 @@
+<section class="draft" [attr.data-state]="state()"
+         [attr.aria-label]="'Document ' + title()"
+         [attr.data-testid]="'orch-chat-document-draft-' + proposal().id">
+  <header class="draft__head">
+    <div class="draft__heading">
+      <span class="studio-label">Document</span>
+      <span class="draft__title">{{ title() }}</span>
+      @if (proposal().resultKey; as key) {
+        <span class="draft__key">{{ key }}</span>
+      }
+    </div>
+    <app-status-indicator [tone]="statusTone()" [label]="statusLabel()" [compact]="true"
+                          [testId]="'orch-chat-document-draft-status-' + proposal().id" />
+  </header>
+
+  <div class="draft__page" data-testid="orch-chat-document-draft-page">
+    @if (page(); as source) {
+      <cac-markdown [source]="source" />
+    } @else if (loadFailed()) {
+      <p class="draft__note" role="status">The page could not be loaded here. Open it in a tab.</p>
+    } @else {
+      <p class="draft__note" role="status">Loading the page…</p>
+    }
+  </div>
+
+  <div class="draft__actions" role="group" [attr.aria-label]="'Document ' + title() + ' actions'">
+    @if (state() === 'draft') {
+      <button type="button" class="btn btn--primary"
+              [disabled]="busy()"
+              (click)="publish.emit(proposal())"
+              [attr.data-testid]="'orch-chat-document-publish-' + proposal().id">Publish</button>
+    }
+    <button type="button" class="btn"
+            (click)="openInTab()"
+            [attr.data-testid]="'orch-chat-document-open-' + proposal().id">Open in tab</button>
+    <button type="button" class="btn btn--ghost"
+            [disabled]="inContext()"
+            (click)="addToContext.emit(proposal())"
+            [attr.data-testid]="'orch-chat-document-context-' + proposal().id">
+      {{ inContext() ? 'In context' : 'Add to context' }}
+    </button>
+  </div>
+</section>

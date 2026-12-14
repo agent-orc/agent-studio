@@ -2,7 +2,9 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output, si
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { TaskService } from '../../../../services/task.service';
 import type { ChatActionProposal, OrchestratorChatTurn } from '../../models/orchestrator.model';
+import { contextSourceId, type OrchestratorContextSourceOption } from '../../models/orchestrator-context-source.model';
 import type { WatchPathEntry } from '../../../../models/task.model';
+import { OrchestratorChatDocumentDraftComponent, type ChatDocumentDraftState } from '../orchestrator-chat-document-draft/orchestrator-chat-document-draft.component';
 
 type ProposalDecision = 'approve' | 'reject' | 'undo';
 
@@ -11,7 +13,46 @@ const KIND_TITLES: Readonly<Record<string, string>> = {
   'card.move': 'Move card',
   'card.continue': 'Continue card',
   'dossier.document': 'Mark Dossier documented',
+  'document.create': 'Create document',
+  'document.publish': 'Publish document',
+  'document.move': 'Move document',
 };
+
+/** The context chip of a document a chat created (CH-8): the same `page:` reference as the picker's documents. */
+function documentContextSource(proposal: ChatActionProposal, label: string): OrchestratorContextSourceOption | null {
+  if (!proposal.resultPath) return null;
+  const reference = { kind: 'page' as const, reference: `page:${proposal.project}/${proposal.resultPath}`, projectId: proposal.project };
+  return {
+    id: contextSourceId(reference),
+    category: 'wiki',
+    ...(proposal.resultKey ? { key: proposal.resultKey } : {}),
+    label,
+    detail: `Document · ${proposal.resultPath}`,
+    estimateTokens: 1_200,
+    reference,
+  };
+}
+
+/**
+ * Where each document a chat created stands, by document id: published once
+ * an executed `document.publish` names it, publishing while one waits for
+ * Approve, otherwise still a Draft.
+ */
+export function chatDocumentStates(turns: readonly OrchestratorChatTurn[]): ReadonlyMap<string, ChatDocumentDraftState> {
+  const states = new Map<string, ChatDocumentDraftState>();
+  const all = turns.flatMap(turn => turn.proposals ?? []);
+  for (const proposal of all) {
+    if (proposal.kind !== 'document.publish') continue;
+    const created = all.find(item => item.kind === 'document.create' && item.resultId
+      && [item.resultId, item.resultKey].includes(String(proposal.args?.['document'] ?? proposal.resultId ?? '')));
+    const id = proposal.resultId ?? created?.resultId;
+    if (!id) continue;
+    if (proposal.status === 'executed') states.set(id, 'published');
+    else if ((proposal.status === 'proposed' || proposal.status === 'approved') && states.get(id) !== 'published')
+      states.set(id, 'publishing');
+  }
+  return states;
+}
 
 /**
  * Pick the proposals worth showing: every proposal of the latest reply that
@@ -29,8 +70,9 @@ export function visibleChatProposals(turns: readonly OrchestratorChatTurn[]): Ch
 
 /**
  * Chat action proposals of the side sheet (CH-7, decisions CH-D2 and CH-D3
- * option A). A `card.create` into Backlog is a draft: one click creates it
- * and offers Undo. Every other proposal is an approval block that states the
+ * option A). A `card.create` into Backlog and a `document.create` are drafts:
+ * one click creates them and offers Undo; a created document opens inline
+ * as a Draft with Open in tab and Publish (CH-8). Every other proposal is an approval block that states the
  * effect and runs only after Approve. The Studio executes the action through
  * the board's own route as the person who clicked.
  */
@@ -38,7 +80,7 @@ export function visibleChatProposals(turns: readonly OrchestratorChatTurn[]): Ch
   selector: 'app-orchestrator-chat-proposals',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [StatusIndicatorComponent],
+  imports: [StatusIndicatorComponent, OrchestratorChatDocumentDraftComponent],
   templateUrl: './orchestrator-chat-proposals.component.html',
   styleUrl: './orchestrator-chat-proposals.component.scss',
 })
@@ -53,8 +95,13 @@ export class OrchestratorChatProposalsComponent {
   readonly changed = output<void>();
   /** Emitted with the card an executed proposal created, moved or continued, for the host's detail panel. */
   readonly openCard = output<{ jobId: string; watchPath: string }>();
+  /** The composer's explicit context chips, so a Draft already attached says so. */
+  readonly contextSources = input<readonly OrchestratorContextSourceOption[]>([]);
+  /** Emitted with a chat-created document to attach as an explicit context chip (CH-8). */
+  readonly addContext = output<OrchestratorContextSourceOption>();
 
   readonly proposals = computed(() => visibleChatProposals(this.turns()));
+  readonly documentStates = computed(() => chatDocumentStates(this.turns()));
   /** Proposal id with a request in flight. */
   readonly busy = signal<string | null>(null);
   /** Last refusal per proposal id, shown until the next decision. */
@@ -71,6 +118,50 @@ export class OrchestratorChatProposalsComponent {
 
   isDraft(proposal: ChatActionProposal): boolean {
     return !proposal.requiresApproval;
+  }
+
+  /** The one-click label of a Draft proposal. */
+  draftAction(proposal: ChatActionProposal): string {
+    return proposal.kind === 'document.create' ? 'Create draft' : 'Create card';
+  }
+
+  /** An executed, not undone `document.create`: its Draft opens inline. */
+  showsDocument(proposal: ChatActionProposal): boolean {
+    return proposal.kind === 'document.create' && proposal.status === 'executed' && !proposal.undoneAt
+      && !!proposal.resultId && !!proposal.resultPath;
+  }
+
+  documentState(proposal: ChatActionProposal): ChatDocumentDraftState {
+    return (proposal.resultId && this.documentStates().get(proposal.resultId)) || 'draft';
+  }
+
+  documentInContext(proposal: ChatActionProposal): boolean {
+    const source = documentContextSource(proposal, this.draftTitle(proposal));
+    return !!source && this.contextSources().some(item => item.id === source.id);
+  }
+
+  attachDocument(proposal: ChatActionProposal): void {
+    const source = documentContextSource(proposal, this.draftTitle(proposal));
+    if (source) this.addContext.emit(source);
+  }
+
+  /**
+   * Publish on an inline Draft asks first: it stores a `document.publish`
+   * proposal on the same reply, and the approval block runs it.
+   */
+  requestPublish(proposal: ChatActionProposal): void {
+    const contextKey = this.contextKey();
+    const document = proposal.resultId;
+    if (!contextKey || !document || this.busy()) return;
+    this.busy.set(proposal.id);
+    this.clearError(proposal.id);
+    this.tasks.proposeChatDocumentPublish(contextKey, proposal.turnId, document).subscribe({
+      next: () => {
+        this.busy.set(null);
+        this.changed.emit();
+      },
+      error: (err) => this.fail(proposal.id, err),
+    });
   }
 
   statusLabel(proposal: ChatActionProposal): string {
@@ -97,7 +188,9 @@ export class OrchestratorChatProposalsComponent {
   }
 
   canUndo(proposal: ChatActionProposal): boolean {
-    return proposal.status === 'executed' && proposal.undoable && !proposal.undoneAt && !!proposal.resultId;
+    // A published document is no longer a Draft; it is archived from Documents instead.
+    return proposal.status === 'executed' && proposal.undoable && !proposal.undoneAt && !!proposal.resultId
+      && !(proposal.kind === 'document.create' && this.documentState(proposal) === 'published');
   }
 
   canOpen(proposal: ChatActionProposal): boolean {
@@ -122,21 +215,27 @@ export class OrchestratorChatProposalsComponent {
     const contextKey = this.contextKey();
     if (!contextKey || this.busy()) return;
     this.busy.set(proposal.id);
-    this.errors.update(current => {
-      const { [proposal.id]: _, ...rest } = current;
-      return rest;
-    });
+    this.clearError(proposal.id);
     this.tasks.decideChatActionProposal(contextKey, proposal.id, decision).subscribe({
       next: () => {
         this.busy.set(null);
         this.changed.emit();
       },
-      error: (err) => {
-        this.busy.set(null);
-        const message = err?.error?.error || err?.error?.message || err?.message || 'The action could not be completed.';
-        this.errors.update(current => ({ ...current, [proposal.id]: String(message) }));
-        this.changed.emit();
-      },
+      error: (err) => this.fail(proposal.id, err),
     });
+  }
+
+  private clearError(id: string): void {
+    this.errors.update(current => {
+      const { [id]: _, ...rest } = current;
+      return rest;
+    });
+  }
+
+  private fail(id: string, err: { error?: { error?: string; message?: string }; message?: string } | null): void {
+    this.busy.set(null);
+    const message = err?.error?.error || err?.error?.message || err?.message || 'The action could not be completed.';
+    this.errors.update(current => ({ ...current, [id]: String(message) }));
+    this.changed.emit();
   }
 }

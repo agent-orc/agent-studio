@@ -161,7 +161,7 @@
           </div>
 
           <app-orchestrator-chat-waiting [project]="effectiveProject()" [contextKey]="contextKey()" [sending]="sending()" />
-          <app-orchestrator-chat-proposals [turns]="turns()" [contextKey]="contextKey()" [watchPaths]="watchPaths()" (changed)="refresh(true)" (openCard)="openJobDetail.emit($event)" />
+          <app-orchestrator-chat-proposals [turns]="turns()" [contextKey]="contextKey()" [watchPaths]="watchPaths()" [contextSources]="contextAttachments()" (changed)="refresh(true)" (openCard)="openJobDetail.emit($event)" (addContext)="addContextAttachment($event)" />
 
           @if (latestContextReceipt(); as receipt) {
             <app-orchestrator-context-receipt [receipt]="receipt" />

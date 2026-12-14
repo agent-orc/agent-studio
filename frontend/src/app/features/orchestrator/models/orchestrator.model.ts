@@ -213,16 +213,21 @@ export interface OrchestratorChatTurn {
 
 /**
  * One typed action a reply proposed (CH-7, backend `ChatActionProposal`).
- * `requiresApproval` is false only for `card.create` into Backlog, which
- * runs on one click and offers Undo (decision CH-D3 option A).
+ * `requiresApproval` is false only for the Drafts, `card.create` into Backlog
+ * and `document.create` (CH-8), which run on one click and offer Undo
+ * (decision CH-D3 option A).
  */
 export interface ChatActionProposal {
   id: string;
   contextKey: string;
   project: string;
   turnId: string;
-  origin: 'model' | 'directive';
-  /** `card.create`, `card.move`, `card.continue` or `dossier.document`; a refused proposal may carry another kind. */
+  /** `person`: a control the person clicked, such as Publish on a Draft; it still waits for Approve. */
+  origin: 'model' | 'directive' | 'person';
+  /**
+   * `card.create`, `card.move`, `card.continue`, `dossier.document`, `document.create`,
+   * `document.publish` or `document.move`; a refused proposal may carry another kind.
+   */
   kind: string;
   args: Record<string, unknown>;
   rationale: string;
@@ -236,7 +241,10 @@ export interface ChatActionProposal {
   decidedBy?: string | null;
   finishedAt?: string | null;
   resultKey?: string | null;
+  /** Card storage id, or the document id for `document.*`. */
   resultId?: string | null;
+  /** Repository path of the touched document's page (`docs/<id>/index.md`). */
+  resultPath?: string | null;
   error?: string | null;
   undoneAt?: string | null;
   undoneBy?: string | null;

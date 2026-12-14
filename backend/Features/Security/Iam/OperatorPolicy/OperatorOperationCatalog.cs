@@ -354,6 +354,8 @@ public static class OperatorOperationCatalog
         new("POST", "/api/operator/log/article", OperatorOperationIds.OperatorLogAppend),
         // AGT-4761: Dossier authoring from the terminal.
         new("POST", "/api/projects/{}/dossiers", OperatorOperationIds.DossierCreate),
+        // CH-8: deleting a Draft Dossier is a delete like DELETE /api/tasks/{}; the route refuses a published one.
+        new("DELETE", "/api/projects/{}/dossiers/{}", OperatorOperationIds.DataDelete),
         new("PUT", "/api/projects/{}/dossiers/{}/page", OperatorOperationIds.DossierPublish),
         new("PUT", "/api/projects/{}/dossiers/{}/fields", OperatorOperationIds.DossierSet),
         new("POST", "/api/projects/{}/dossiers/{}/decisions", OperatorOperationIds.DossierDecision),

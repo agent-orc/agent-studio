@@ -640,12 +640,14 @@ runs. A stopped or failed turn hides its blocks and proposes nothing.
 | `card.move` | `card`, `lane` (`0-backlog`, `1-preparation`, `2-ready`) | `POST /api/tasks/{card}/move` handler | `project.cards.write` | approval block |
 | `card.continue` | `card`, `prompt`, optional `mode` (`continue`, `steer`) | `POST /api/tasks/{card}/continue` handler | `project.runs.operate` | approval block |
 | `dossier.document` | `workbench` (defaults to the Dossier of a `workbench:` context), optional `expectedRevision` | `POST /api/projects/{project}/workbenches/{id}/document` handler | `project.docs.write` | approval block |
+| `document.create` (CH-8) | `title`, `body` (Markdown, at most 2 MiB), optional `summary`, `kind` (`plan`, `decision`, `research`, `guide`, `story`) | `DossierAuthoringService.Create`, the service of `POST /api/projects/{project}/dossiers` (`studio-op doc new`) | `project.dossiers.write` | Draft: one click, Undo |
+| `document.publish` (CH-8) | `document` (id or key of a Draft; defaults to the Dossier of a `workbench:` context) | `DossierAuthoringService.Move` out of the draft column, the service of `POST /api/projects/{project}/dossiers/{id}/move` (`studio-op doc move`) | `project.dossiers.write` | approval block |
+| `document.move` (CH-8) | `document` (id or key), `to` (a state of its kind, or a status without a kind) | `DossierAuthoringService.Move` (`studio-op doc move`) | `project.dossiers.write` | approval block |
 
 A move to `6-completed` is refused, as in `studio-op move`: acceptance stays a
 Human Review decision. Arguments never name a project; every action acts in
-the chat context's project. `document.*` and `goal.set` are not on the list
-yet: document Drafts arrive with CH-8, and the goal routes belong to the Goals
-area, which another operator's cards are changing.
+the chat context's project. `goal.set` is not on the list yet: the goal
+routes belong to the Goals area, which another operator's cards are changing.
 
 **Storage.** Proposals live in a Studio-side append-only file per context,
 `<watchPath>/.orchestrator/chat-actions/<encoded-context>.jsonl`, one full
@@ -674,10 +676,21 @@ reply with its proposals. Transcripts written before CH-7 load unchanged.
 - `POST .../proposals/{proposalId}/undo` deletes the Backlog card an executed
   `card.create` made, through the same draft deletion as
   `DELETE /api/tasks/{id}`; a card that started is refused there (`409`).
+  For an executed `document.create` it deletes the Draft through
+  `DossierAuthoringService.DeleteDraft`, the service of
+  `DELETE /api/projects/{project}/dossiers/{id}` (`studio-op doc delete`),
+  edits included; a document that left the draft column is refused (`409`
+  with `not-draft`) and is archived with a move instead.
 - `POST /api/runner/{contextKey}/orchestrator-chat/actions` with
   `{ kind: "card.create", args, rationale }` runs a composer directive the
   person typed. The side sheet's `/bug` directive uses it, so chat has one
-  card-creation path. It only creates a card in `0-backlog`.
+  card-creation path. It only creates a card in `0-backlog`. With
+  `{ kind: "document.publish", args: { document }, turnId, rationale }` it is
+  the Publish button of an inline Draft (CH-8): it stores a
+  `document.publish` proposal with origin `person` on reply turn `turnId`
+  (which must already carry a proposal, `400 turn-unknown` otherwise) and
+  answers it with status `proposed`. Nothing runs until Approve; a second
+  click answers the proposal that still waits.
 
 Each route answers `{ contextKey, proposal }`, or `{ contextKey, code, error,
 proposal }` with the refusal status. Every executed or undone action is
@@ -695,6 +708,31 @@ is a compact draft row with Create card and Dismiss, then Open and Undo.
 Every other proposal is an approval block that states the effect written by
 the Studio (not the model), the rationale, and Approve and Reject. The block
 is Studio-owned until `coding-agent-chat` ships its approval block (CH-5).
+
+### Document Drafts (CH-8)
+
+Slice CH-8 implements CH-D3 option A for documents: a document the chat
+creates is a Draft, created on one click with Undo; publishing and moving it
+confirm. A Draft is a Dossier in the draft column (`status: draft`, and
+`state: draft` when it has a kind). The Documents list shows it in its
+Drafts section, apart from the published sections; publishing moves it to
+the kind's first state after `draft` (`proposed` for a plan or story, `open`
+for a decision, `in-progress` for research, `current` for a guide), or to
+`documented` without a kind, so it appears in Proposed, In delivery or
+Current. Every write goes through `DossierAuthoringService`, the service
+behind `studio-op doc`: one managed, path-scoped commit per write, made and
+pushed by the backend (ADR-0052). The chat sandbox and the worker never
+commit.
+
+The executed `document.create` proposal carries `resultId` (the document
+id), `resultKey` and `resultPath` (`docs/<id>/index.md`). The side sheet
+opens the Draft inline (`OrchestratorChatDocumentDraftComponent`): its page
+rendered as Markdown, a Draft status, Publish, Open in tab (the Dossier tab
+of the Studio shell) and Add to context, which attaches the document as an
+explicit `page:` context chip like a document picked in the context picker
+(where a Draft reads "Draft document"). Publish stores a `document.publish`
+proposal whose approval block states the target state; after Approve the
+Draft shows Published and its Undo is gone.
 
 ## Forking Semantics
 
@@ -726,7 +764,7 @@ That slice gives the user a durable conversation and visible context before the 
 ## Open Product Questions
 
 - Should memory refresh be automatic after every completed job, or only after review acceptance? Review acceptance is safer because it means the user agrees the result is real.
-- Which actions need confirmation? Answered for chat by CH-D3 option A (see [Chat actions (CH-7)](#chat-actions-ch-7)): a Backlog card is created on one click with Undo; moves, continues and Dossier changes show an approval block.
+- Which actions need confirmation? Answered for chat by CH-D3 option A (see [Chat actions (CH-7)](#chat-actions-ch-7) and [Document Drafts (CH-8)](#document-drafts-ch-8)): a Backlog card and a document Draft are created on one click with Undo; moves, continues, publications and Dossier changes show an approval block.
 - How much of the raw transcript should be loaded into chat? The default should be summaries plus source links; full logs stay one click away.
 ## Chat turn usage metadata
 

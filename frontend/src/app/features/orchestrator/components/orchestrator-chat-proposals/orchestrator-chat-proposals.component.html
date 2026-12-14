@@ -23,6 +23,16 @@
           <p class="proposal__error" role="alert">{{ error }}</p>
         }
 
+        @if (showsDocument(proposal)) {
+          <app-orchestrator-chat-document-draft
+            [proposal]="proposal"
+            [state]="documentState(proposal)"
+            [busy]="busy() !== null"
+            [inContext]="documentInContext(proposal)"
+            (publish)="requestPublish($event)"
+            (addToContext)="attachDocument($event)" />
+        }
+
         @if (proposal.status === 'proposed' || canUndo(proposal) || canOpen(proposal)) {
           <div class="proposal__actions" role="group" [attr.aria-label]="title(proposal) + ' actions'">
             @if (proposal.status === 'proposed') {
@@ -30,7 +40,7 @@
                       [disabled]="busy() !== null"
                       (click)="decide(proposal, 'approve')"
                       [attr.data-testid]="'orch-chat-proposal-approve-' + proposal.id">
-                {{ busy() === proposal.id ? 'Working…' : (isDraft(proposal) ? 'Create card' : 'Approve') }}
+                {{ busy() === proposal.id ? 'Working…' : (isDraft(proposal) ? draftAction(proposal) : 'Approve') }}
               </button>
               <button type="button" class="btn btn--ghost"
                       [disabled]="busy() !== null"

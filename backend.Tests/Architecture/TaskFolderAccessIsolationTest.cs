@@ -248,6 +248,11 @@ public class TaskFolderAccessIsolationTest
             ["backend/Features/Docs/Wiki/Publication/WikiPublicationService.cs"] =
                 "Prunes superseded wiki snapshots under the OS temp snapshot root, never task storage.",
 
+            // CH-8: deleting a Draft Dossier (the chat Undo and studio-op doc delete)
+            // removes its own docs/<slug>/ folder inside one managed commit.
+            ["backend/Features/Docs/Dossier/DossierAuthoringService.cs"] =
+                "Deletes a Draft Dossier's own docs/<slug>/ folder in the project checkout, never task storage.",
+
             // Tier 3 migration complete. All former MIGRATION TARGET
             // entries (ProjectRunner, StaleProgressArchiver,
             // ReviewDecisionOrchestrator, MetaCycleHostedService,
