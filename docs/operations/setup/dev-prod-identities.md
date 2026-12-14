@@ -68,9 +68,9 @@ node deploy/identities/authorization-matrix.mjs authorize --identity studio-dev-
   --paths "$(git diff --name-only --cached | paste -sd, -)"
 ```
 
-Replace the placeholder origins `https://studio-dev.example.test` and
-`https://studio.example.test` in the matrix and in the profile examples with
-the real origins when AGT-5033 sets them. The dry run checks that the two
+AGT-5033 set the DEV origin `https://studio-dev.kori.internal` in the matrix
+and in the DEV profile example. Replace the placeholder PROD origin
+`https://studio.example.test` with the real one when PROD moves. The dry run checks that the two
 origins and the two meter labels differ, and that each App's callback uses its
 own installation's origin.
 
@@ -121,7 +121,8 @@ started on the DEV origin:
 - Request only rehearsal projects.
 
 PROD's Task Server has no record of a DEV principal, so a DEV runner cannot
-claim PROD work. AGT-5033 decides where the runners run.
+claim PROD work. The DEV runner roles run as pods on the KORI k3s and enroll
+from there ([DEV install, step 9](../agt-dev/install.md#9-enroll-the-dev-runner-roles)).
 
 ## 2. Environment repository and registry (Owner)
 
@@ -162,7 +163,8 @@ folders `clusters/dev/` and `clusters/prod/`.
 6. **Flux read keys**: during Flux bootstrap, the operator installs one
    read-only deploy key per cluster: `flux-dev` in the DEV cluster and
    `flux-prod` in the PROD cluster. Bootstrap is cluster-scoped, so it follows
-   the AGT-5033 runbook. Each Flux reads only its own folder (`--path
+   the [DEV install runbook](../agt-dev/install.md#3-ingress-controller-environment-repository-and-flux)
+   of AGT-5033. Each Flux reads only its own folder (`--path
    clusters/dev` or `--path clusters/prod`).
 7. **Check the rule**: the dry run proves the matrix. To check GitHub itself,
    make a scratch clone with the DEV deploy key and try to push a change under
@@ -320,9 +322,11 @@ other than `prod` or `dev`, or if it is `dev` with an incomplete cap.
   behaviour. That includes the monolith backend, which, like the existing
   provider-canary permit, does not offer the route. The cap therefore needs
   DEV runners connected to the standalone Task Server.
-  `node deploy/identities/authorization-matrix.mjs` does not check this. After
-  AGT-5033 brings DEV up, check that the capabilities in the DEV Task Server's
-  answer to `POST /api/v1/protocol/compatibility` include
+  `node deploy/identities/authorization-matrix.mjs` does not check this. The
+  DEV installation of AGT-5033 runs the networked monolith, so its runners
+  are not capped yet ([DEV install, known limits](../agt-dev/install.md#known-limits)).
+  Once DEV runners connect to a standalone Task Server, check that the
+  capabilities in its answer to `POST /api/v1/protocol/compatibility` include
   `live-probe-admission-v1`.
 - Verification of a newly issued credential during renewal is outside the cap.
   The Owner starts it, and it is a single request.
