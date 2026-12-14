@@ -12,7 +12,7 @@ RUN dotnet publish backend/OrchestratorApi.csproj -c Release -o /app /p:UseAppHo
 FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7
 ARG VERSION=0.0.0-dev
 ARG SHA=unknown
-ARG CODEX_CLI_VERSION=0.172.0
+ARG CODEX_CLI_VERSION=0.177.4
 ARG CLAUDE_CLI_VERSION=2.1.332
 ARG GEMINI_CLI_VERSION=0.39.1
 LABEL org.opencontainers.image.title="agent-studio-api" \

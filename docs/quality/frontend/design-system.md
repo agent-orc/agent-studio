@@ -363,9 +363,9 @@ Two layers of CSS react:
    project-shell, etc.). This is a safety net until each component
    migrates to the token vocabulary.
 
-When you add a new component, **read tokens, don't hardcode hexes**.
-If you must hardcode, also add a light override in the styles.scss
-bridge.
+A new component reads tokens only
+([DR-2](../design/studio-design-rules.md#dr-2-colours-come-from-semantic-tokens));
+the bridge is for legacy components and does not take new hexes.
 
 ## Light theme is the daily driver
 
@@ -440,23 +440,11 @@ pane stays focused on the task brief.
 
 ## How to extend
 
-When you ship a new view or panel:
-
-1. **Start from a token.** Don't hardcode a colour without a fallback.
-   `var(--studio-bg-editor, #ffffff)` is fine; bare `#ffffff` is not.
-2. **Pick a shape step.** Match an existing component's corner radius
-   instead of picking a new one. If you must add a new step, propose
-   it here first.
-3. **Pick a type role.** Don't introduce a new font size; if the
-   information doesn't fit a role above, the panel needs a redesign,
-   not a new size.
-4. **Honour the action-driven panel rule.** Empty states name the
-   action. Mounting must not run analysis.
-5. **Add a light override if you hardcode anything.** The light bridge
-   in `styles.scss` is the catch-all; new dark hexes that don't flip
-   are bugs.
-6. **Document the new component here.** Anything user-facing that
-   isn't in this file should be added under "Component inventory".
+The rules a new view or panel must follow (tokens only, the type and shape
+scales, action-driven panels, both themes) live in
+[studio-design-rules.md](../design/studio-design-rules.md); the hard ones block
+through the frontend lint. Document a new user-facing component under
+"Component inventory" above.
 
 If a change requires a new token, propose it in a short ADR-style note
 before shipping — once a token exists, every panel can read it, and

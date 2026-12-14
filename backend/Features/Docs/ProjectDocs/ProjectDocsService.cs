@@ -738,6 +738,35 @@ public class ProjectDocsService
                 snapshot.Workbenches);
     }
 
+    /// <summary>
+    /// AGT-5027: the HTML files below one Dossier folder of the published Wiki
+    /// snapshot, the preview list of the Concept tab. Null for an unknown Dossier.
+    /// </summary>
+    public WorkbenchPreviewList? ListWikiWorkbenchPreviews(string projectName, string id)
+    {
+        var (snapshot, item) = WikiWorkbenchItem(projectName, id);
+        return snapshot == null || item == null ? null : WorkbenchPreviewFiles.List(snapshot.Source.BaseDir, item);
+    }
+
+    /// <summary>
+    /// AGT-5027: the absolute path of one file below a Dossier folder, after the
+    /// path check of <see cref="WorkbenchPreviewFiles.Resolve"/>; null outside it.
+    /// </summary>
+    public string? ResolveWikiWorkbenchPreview(string projectName, string id, string relPath)
+    {
+        var (snapshot, item) = WikiWorkbenchItem(projectName, id);
+        if (snapshot == null || item == null) return null;
+        var folder = WorkbenchPreviewFiles.FolderOf(snapshot.Source.BaseDir, item);
+        return folder == null ? null : WorkbenchPreviewFiles.Resolve(folder, relPath);
+    }
+
+    private (WikiContentSnapshot? Snapshot, WorkbenchListItem? Item) WikiWorkbenchItem(string projectName, string id)
+    {
+        var snapshot = _wikiContentCache.GetSnapshot(projectName);
+        var item = snapshot?.Workbenches?.Items.FirstOrDefault(candidate => candidate.Id == id && candidate.Valid);
+        return (snapshot, item);
+    }
+
     /// <summary>The entry HTML of one Dossier from the published Wiki snapshot, without Git.</summary>
     public string? ReadWikiWorkbenchHtml(string projectName, WorkbenchListItem item)
     {

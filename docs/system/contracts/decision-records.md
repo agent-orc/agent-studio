@@ -59,11 +59,12 @@ AGT-4975 keep an empty array. A decider that a run made can also carry `runId`.
   record. Run anyway, disagree, skip, or a revision that clears the hold
   settles it using the same ID and appends the decider and step. A standalone
   skip has its own ID. In AGT, the hold step includes `briefHold` with a
-  revision hash and finding fingerprints. The Card steward writes
-  `brief-check-shadow` with a `shadow: true` decider, sensitivity and
-  `sensitivityReason`, and `requiredChange` for a conditional release. An
-  unavailable review writes `brief-check-shadow-unavailable`. These steps
-  are advisory. A promotion of edited text settles the old hold with
+  revision hash and finding fingerprints. The Card steward's review runs
+  as a Shadow [team decision](#team-decisions): each verdict step has a
+  `shadow: true` decider, sensitivity and `sensitivityReason`, and
+  `requiredChange` for a conditional release. Holds reviewed before
+  AGT-4982 keep one `brief-check-shadow` step. A review that cannot start
+  writes `brief-check-shadow-unavailable`. These steps are advisory. A promotion of edited text settles the old hold with
   `edited` and the recheck receives a fresh ID. See
   [AGT hold review in Shadow](brief-check.md#agt-hold-review-in-shadow).
 
@@ -263,6 +264,37 @@ The Decision Desk links to that page from its queue, receipts and journal.
   decision ID. A recipient's `place=team-member` view also includes the
   overridden decision. No card transition or follow-up work is triggered by
   saving the override.
+
+## Team decisions
+
+A [team decision](team-definition.md#decision-flow) appends its steps to the
+decision's existing record. Each step has kind `team-<role>` and a
+`teamDecision` object with `flow` (the target revision), `role`,
+`decisionKind`, `right`, `teamVersion` (null without a published team),
+`target`, `targetRevision` and `shadow`. The `team-start` step also has
+`plan`, with the member, right, `secondOpinionGiver`, `disputeDecider`,
+`reportsTo`, `escalationPath` ending in `owner`, the allowed `outcomes`
+and the workspace team version when used. Each step's role is used once
+per flow.
+
+| Role | Step |
+|---|---|
+| `first`, `second-opinion`, `proposal` | The member's verdict as `choice`, its reasons and `sensitivity`, plus one decider with read list and citations. `teamDecision.memberId` names the member. |
+| `no-second-opinion` | "No second opinion in the team." |
+| `comparison` | `teamDecision.comparison` is `agree` or `split`. |
+| `dispute`, `upward` | The deciding member's verdict. Later members on the escalation path use `dispute:1`, `upward:1` and so on. |
+| `unavailable:<role>` | `teamDecision.unavailableRole` and `memberId` name the check that failed with the error in `reasons`. |
+| `outcome` | The team's result: `choice` and the deciding member, or no choice for an open owner decision. |
+| `stale-revision` | The target changed before the effect, so nothing was applied. |
+
+Except for `outcome`, every step has status `open`. A member decision with
+effect ends with an `outcome` step of status `decided`. A decision for the
+owner ends with an `outcome` step of status `open`. Shadow steps are
+advisory. The Owner override above applies to a decided team decision. Each
+distinct non-Shadow team member decider receives one lesson for each
+override, including the first member, the second-opinion giver and the dispute
+decider. A retry writes no second lesson. Older records have no team decision
+steps.
 
 ## Team changes
 

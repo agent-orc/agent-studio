@@ -1,4 +1,5 @@
-import { test, expect, Page } from '@playwright/test';
+import { test, Page } from '@playwright/test';
+import { openProjectDirectory } from '../helpers/studio-nav';
 
 /**
  * Layout review sweep — drives the app through its primary surfaces in
@@ -6,8 +7,8 @@ import { test, expect, Page } from '@playwright/test';
  * the chat / shell revamp work without driving a browser by hand.
  *
  * NOT a regression spec — the screenshots are the artifact. Reviewed
- * by hand against the Catppuccin / 13px / 22px statusbar / 240px
- * sidebar targets pinned in docs/mockups/vscode-layout/.
+ * by hand against the Increment 3 shell (docs/design/prototype-inc3/):
+ * 212 px sidebar, 48 px header, 30 px footer.
  *
  * Surfaces captured:
  *   01  Studio shell — empty welcome
@@ -17,7 +18,7 @@ import { test, expect, Page } from '@playwright/test';
  *   05  Studio shell — orchestrator side sheet open (chat panel)
  *   06  Studio shell — orchestrator open + wide via splitter
  *   07  Studio shell — kanban filter sidesheet open
- *   08  Studio shell — sidebar collapsed (project hub view)
+ *   08  Studio shell — sidebar collapsed to the icon rail
  */
 const SHOTS = 'playwright-screenshots/layout-review';
 
@@ -34,15 +35,13 @@ async function takeShot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: false });
 }
 
-async function openProject(page: Page, projectIdx = 0): Promise<boolean> {
-  // The studio sidebar workspace tree lists projects as collapsible
-  // tree-rows. Click the first one's name link to open its board tab.
-  const projects = page.locator('[data-testid^="studio-sidebar"]').locator('button:has-text("...")').first();
-  // Fall-back: just click on any row that looks like a project.
-  const treeRows = page.locator('.studio-tree-row--root, .studio-sidebar app-tree-row button').first();
-  const found = await treeRows.count();
-  if (found === 0) return false;
-  await treeRows.click();
+async function openProject(page: Page): Promise<boolean> {
+  // The Projects page lists projects as collapsible tree-rows. A double
+  // click on the first one opens its board.
+  const directory = await openProjectDirectory(page);
+  const treeRows = directory.locator('button[data-testid^="studio-explorer-project-"]').first();
+  if (await treeRows.count() === 0) return false;
+  await treeRows.dblclick();
   await page.waitForTimeout(300);
   return true;
 }
@@ -57,7 +56,7 @@ test.describe('Layout review — sweep', () => {
       await page.evaluate(() => {
         try {
           localStorage.removeItem('atp.studio.orchestratorWidth');
-          localStorage.removeItem('atp.studio.sidebarWidth');
+          localStorage.removeItem('atp.studio.sidebarCollapsed.v1');
         } catch { /* ignore */ }
       });
       await setTheme(page, theme);
@@ -96,8 +95,8 @@ test.describe('Layout review — sweep', () => {
         }
       }
 
-      // 07. Kanban filter sidesheet.
-      const filterToggle = page.locator('[data-testid*="filter"]').first();
+      // 07. Kanban filter panel (board toolbar Filters button).
+      const filterToggle = page.getByTestId('studio-board-filters-toggle');
       if (await filterToggle.count() > 0) {
         try {
           await filterToggle.click({ timeout: 2000 });
@@ -108,17 +107,14 @@ test.describe('Layout review — sweep', () => {
         }
       }
 
-      // 08. Click the activity-bar Explorer button to toggle sidebar
-      //     (VS-Code-style collapse).
-      const explorerBtn = page.locator('app-studio-activity-bar button').first();
-      if (await explorerBtn.count() > 0) {
-        await explorerBtn.click();
-        await page.waitForTimeout(300);
-        await takeShot(page, `${theme}-08-sidebar-collapsed`);
-        // Restore.
-        await explorerBtn.click();
-        await page.waitForTimeout(300);
-      }
+      // 08. Collapse the sidebar to its icon rail.
+      const collapse = page.getByTestId('studio-sidebar-collapse');
+      await collapse.click();
+      await page.waitForTimeout(300);
+      await takeShot(page, `${theme}-08-sidebar-collapsed`);
+      // Restore.
+      await collapse.click();
+      await page.waitForTimeout(300);
     });
   }
 });

@@ -570,6 +570,14 @@ public record TaskInfo
     public OperatorPark? OperatorPark { get; init; }
 
     /// <summary>
+    /// AGT-5029: an operator mark "run alone in this project". While the card
+    /// runs no other card of its project starts, and it starts only when no
+    /// other card of its project runs (ADR-0052 <c>TaskParallelism.Exclusive</c>).
+    /// Persisted as <c>task.json.exclusive</c>; null when not marked.
+    /// </summary>
+    public ExclusiveMark? Exclusive { get; init; }
+
+    /// <summary>
     /// AGT-2818 - read-time projection of why a card sitting in a pickup lane
     /// cannot be picked: the mechanism, the specific reason, when it started,
     /// how long it has been true, and the ways out. Folded on by
@@ -605,6 +613,13 @@ public record TaskInfo
     /// that structured reference carrier lands.
     /// </summary>
     public ConceptDossierSummary? ConceptDossier { get; init; }
+
+    /// <summary>
+    /// AGT-5018: set on a concept card in Human review. The card waits for its
+    /// concept review there and the decision desk lists it under Concept review.
+    /// Null in every other lane and mode.
+    /// </summary>
+    public ConceptReviewMarker? ConceptReview { get; init; }
 
     /// <summary>
     /// AGT-2795: structured content of a <see cref="TaskKinds.Decision"/> card -
@@ -873,6 +888,23 @@ public sealed record OperatorPark
     public DateTime ParkedAt { get; init; }
     [JsonPropertyName("parkedBy")]
     public string ParkedBy { get; init; } = "";
+}
+
+/// <summary>
+/// AGT-5029: why and by whom an operator marked a card to run alone in its
+/// project. Written and removed by <c>PUT /api/tasks/{id}/exclusive</c>.
+/// </summary>
+public sealed record ExclusiveMark
+{
+    public const string FieldName = "exclusive";
+    public const int ReasonMaxLength = 500;
+
+    [JsonPropertyName("reason")]
+    public string Reason { get; init; } = "";
+    [JsonPropertyName("at")]
+    public DateTime At { get; init; }
+    [JsonPropertyName("by")]
+    public string By { get; init; } = "";
 }
 
 /// <summary>Durable reason why a remote runner did not claim an offered task.</summary>

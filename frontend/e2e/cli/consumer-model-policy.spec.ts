@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 test('consumer policy previews historical costs before saving and renders both themes', async ({ page }) => {
   const results = process.env.JOB_RESULTS_DIR ?? 'test-results';
   const pageErrors: string[] = [];
@@ -80,9 +81,10 @@ test('consumer policy previews historical costs before saving and renders both t
       : null;
     await route.fulfill({ status: body === null ? 503 : 200, contentType: 'application/json', body: JSON.stringify(body ?? {}) });
   });
+  await stubMockedStudioSession(page);
   await page.goto('/');
   await dismissDevErrorDialog(page);
-  await page.getByTestId('studio-titlebar-settings').click();
+  await page.getByTestId('studio-nav-settings').click();
   await page.getByTestId('workspace-settings-rail-caps').click();
   const editor = page.getByTestId('consumer-policy-editor');
   await expect(editor).toBeVisible();
@@ -149,7 +151,7 @@ test('consumer policy previews historical costs before saving and renders both t
   activeSwitches = [];
   await page.reload();
   await dismissDevErrorDialog(page);
-  await page.getByTestId('studio-titlebar-settings').click();
+  await page.getByTestId('studio-nav-settings').click();
   await page.getByTestId('workspace-settings-rail-caps').click();
   await expect(page.getByTestId('active-model-switches')).toContainText('Active fallbacks (0)');
 });

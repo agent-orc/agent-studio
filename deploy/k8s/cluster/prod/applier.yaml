@@ -1,0 +1,23 @@
+# The identity kustomize-controller impersonates for Kustomization studio-prod.
+# It lives in flux-system next to the Kustomization (Flux requires that) and is
+# bound only in namespace studio-prod.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: studio-prod-applier
+  namespace: flux-system
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: studio-prod-applier
+  namespace: studio-prod
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: studio-applier
+subjects:
+  - kind: ServiceAccount
+    name: studio-prod-applier
+    namespace: flux-system

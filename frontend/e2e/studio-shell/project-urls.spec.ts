@@ -1,9 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
 import { api } from '../helpers/api';
+import { openProjectDirectory } from '../helpers/studio-nav';
 
 /**
  * Project URLs (AGT-1808): a per-project URL becomes both an Explorer-tree
- * child row (globe glyph + running/offline status dot, opens the URL in a new
+ * (the Projects page since AGT-5019) child row (globe glyph + running/offline status dot, opens the URL in a new
  * tab) and a row on the Project Hub "Project URLs" management page. This spec
  * exercises the full stack against the live dev backend: it creates a URL via
  * the registry API on the first project, asserts both surfaces, then deletes it
@@ -28,6 +29,7 @@ async function gotoStudio(page: Page): Promise<void> {
 }
 
 async function expandProject(page: Page, displayName: string): Promise<string | null> {
+  await openProjectDirectory(page);
   const row = page.locator('[data-testid^="studio-explorer-project-row-"]')
     .filter({ has: page.locator(`[data-testid="studio-explorer-project-${displayName}"]`) })
     .first();
@@ -81,6 +83,7 @@ test.describe('Project URLs · Explorer tree row + Project Hub page', () => {
       }
 
       // --- Surface 2: Project Hub "Project URLs" page ---
+      await expandProject(page, proj.displayName);
       await page.getByTestId(`studio-explorer-project-hub-${name}`).click();
       await page.getByText('Project URLs', { exact: true }).first().click();
       const panel = page.getByTestId('project-urls-panel');

@@ -1,5 +1,7 @@
 import { TeamTemplateCatalogComponent } from '../team-template-catalog/team-template-catalog';
 import { TeamEditorComponent } from '../team-editor/team-editor';
+import { TeamEvaluationComponent } from '../team-evaluation/team-evaluation';
+import { teamEvaluationProject } from '../team-evaluation.model';
 import { TeamScopeNavigationComponent } from '../team-scope-navigation/team-scope-navigation';
 import { teamEditorProject } from '../team-editor.model';
 import { TeamMemberNameFormComponent } from '../team-member-name-form/team-member-name-form';
@@ -44,7 +46,7 @@ import { TeamMonthlyReviewsComponent, type ReviewMember } from '../team-monthly-
 interface PendingChange { request: ChangePreviewRequest; label: string; save: (previewId: string) => void }
 
 @Component({ selector: 'app-team-member-team-view', standalone: true,
-  imports: [TeamTemplateCatalogComponent, TeamEditorComponent, TeamScopeNavigationComponent, TeamMemberNameFormComponent, RelatedLayoutComponent, AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, TeamMemberStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, TeamMemberReportCardComponent, TeamMemberReportContentComponent, AgentRoleCatalogueComponent, TeamMemberInstructionsComponent, GoalsViewComponent, TeamMemberMemoryComponent, TeamMemberProfileComponent, DepartmentsViewComponent, ChangePreviewComponent, TeamMemberSettingsComponent, TeamMemberHandoverComponent, TeamMonthlyReviewsComponent], templateUrl: './team-member-team-view.html', styleUrl: './team-member-team-view.scss',
+  imports: [TeamTemplateCatalogComponent, TeamEditorComponent, TeamEvaluationComponent, TeamScopeNavigationComponent, TeamMemberNameFormComponent, RelatedLayoutComponent, AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, TeamMemberStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, TeamMemberReportCardComponent, TeamMemberReportContentComponent, AgentRoleCatalogueComponent, TeamMemberInstructionsComponent, GoalsViewComponent, TeamMemberMemoryComponent, TeamMemberProfileComponent, DepartmentsViewComponent, ChangePreviewComponent, TeamMemberSettingsComponent, TeamMemberHandoverComponent, TeamMonthlyReviewsComponent], templateUrl: './team-member-team-view.html', styleUrl: './team-member-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class TeamMemberTeamViewComponent {
   readonly editorProject = computed(() => teamEditorProject(this.teamMemberId()));
@@ -52,9 +54,18 @@ export class TeamMemberTeamViewComponent {
     workspaceId: this.workspaceId(),
     projectId: this.editorProject(),
   }));
-  readonly editorLabel = computed(() => this.editorProject()
-    ? this.guardianProjects().find(project => project.id === this.editorProject())?.displayName
-    : this.selectedWorkspaces()[0]?.displayName);
+  readonly evaluationProject = computed(() => teamEvaluationProject(this.teamMemberId()));
+  readonly evaluationScope = computed(() => ({
+    workspaceId: this.workspaceId(),
+    projectId: this.evaluationProject() ?? null,
+  }));
+  /** The team pages of one scope: the editor and the evaluation (AGT-4965). */
+  readonly scopePage = computed(() => this.evaluationProject() !== undefined ? 'evaluation'
+    : this.editorProject() !== undefined ? 'editor' : null);
+  readonly scopeLabel = computed(() => {
+    const project = this.scopePage() === 'evaluation' ? this.evaluationProject() : this.editorProject();
+    return project ? this.guardianProjects().find(row => row.id === project)?.displayName : this.selectedWorkspaces()[0]?.displayName;
+  });
   readonly departments = computed(() => this.teamMemberId() === 'departments');
   readonly goalsProject = computed(() => goalsProjectOf(this.teamMemberId()));
   readonly dispatchProject = computed(() => this.teamMemberId()?.startsWith('dispatch:') ? this.teamMemberId()!.slice(9) : null);
@@ -189,13 +200,13 @@ export class TeamMemberTeamViewComponent {
       this.workspaceId.set(workspaces.some(entry => entry.id === workspace) ? workspace : fallback);
     });
     effect(onCleanup => {
-      if (this.workspaceId() && this.editorProject() === undefined && !this.installationRole() && !this.departments() && this.teamMemberId() !== 'magazine' && this.teamMemberId() !== 'catalog') {
+      if (this.workspaceId() && this.editorProject() === undefined && this.evaluationProject() === undefined && !this.installationRole() && !this.departments() && this.teamMemberId() !== 'magazine' && this.teamMemberId() !== 'catalog') {
         const request = untracked(() => this.load());
         onCleanup(() => request?.unsubscribe());
       }
     });
     effect(() => { const id = this.teamMemberId(); const workspace = this.workspaceId(); this.sheet.set(null);
-      if (id && workspace && this.editorProject() === undefined && !this.installationRole() && !this.departments() && id !== 'magazine' && id !== 'catalog' && id !== 'line-guardian' && !id.startsWith('dispatch:') && !id.startsWith('goals:')) this.loadSheet(workspace, id); });
+      if (id && workspace && this.editorProject() === undefined && this.evaluationProject() === undefined && !this.installationRole() && !this.departments() && id !== 'magazine' && id !== 'catalog' && id !== 'line-guardian' && !id.startsWith('dispatch:') && !id.startsWith('goals:')) this.loadSheet(workspace, id); });
     effect(() => { this.current(); this.pendingChange.set(null); this.pendingRetire.set(null); });
   }
   changeWorkspace(id: string): void {

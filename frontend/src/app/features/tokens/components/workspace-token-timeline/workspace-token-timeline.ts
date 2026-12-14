@@ -17,7 +17,7 @@ import { formatCompactTokens, formatCompactUsd } from '../../token-number-format
 import { colorForProject } from './workspace-token-timeline-color.util';
 import { BetterCandidateUsageReportComponent } from '../better-candidate-usage-report/better-candidate-usage-report.component';
 import { WorkspaceTokenModelTableComponent } from '../workspace-token-model-table/workspace-token-model-table.component';
-import type { UsageLedgerScope } from '../../../usage-cockpit';
+import type { UsageLedgerScope } from '../../../../core/navigation/usage-ledger-hash';
 import { Subscription } from 'rxjs';
 import { formatAgo, formatBucketRange, formatTime, pad2 } from './workspace-token-timeline-format.util';
 

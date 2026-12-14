@@ -1881,6 +1881,77 @@ public partial class TaskMutationService
         return status;
     }
 
+    /// <summary>
+    /// AGT-5029: marks a card to run alone in its project, or clears the mark
+    /// (<paramref name="reason"/> null). Runs under the card's lane mutex and
+    /// admission mark like the operator park, so a claim of this card either
+    /// holds the mark already (the write is refused as busy) or re-reads the
+    /// card after it. A running card may be marked: from then on no other
+    /// card of its project starts until it ends.
+    /// </summary>
+    internal ExclusiveMarkOutcome SetExclusiveMark(string jobId, string? watchPath, string? reason, string actor)
+    {
+        var found = _scanner.FindJob(jobId, watchPath);
+        if (found is null) return new(ExclusiveMarkStatus.NotFound);
+        using var lane = _laneMutex.Acquire(found.WatchPath);
+        lock (TaskJsonFile.SyncRoot(found.FolderPath))
+        {
+            using var admission = LeaseEndpoints.TryEnterCardAdmission(found, "exclusive mark", out var admittedBy);
+            if (admission is null)
+                return new(ExclusiveMarkStatus.Busy, Message: $"Run admission of this card is in progress ({admittedBy}). Retry the change.");
+            var info = _scanner.FindJob(jobId, watchPath);
+            if (info is null) return new(ExclusiveMarkStatus.NotFound);
+            if (reason is null)
+            {
+                if (info.Exclusive is null) return new(ExclusiveMarkStatus.Unchanged, info);
+                var cleared = WriteExclusiveMark(info, null, actor);
+                return cleared == TaskJsonWriteStatus.Persisted
+                    ? new(ExclusiveMarkStatus.Done, info) : new(ExclusiveMarkStatus.WriteFailed, info, cleared);
+            }
+            if (info.State is TaskStates.Completed or TaskStates.Archive)
+                return new(ExclusiveMarkStatus.Terminal, info, Message: $"The card is in {info.State}; only an open card is marked to run alone.");
+            if (TaskModes.IsReportOnly(info.Mode))
+                return new(ExclusiveMarkStatus.ReadOnly, info,
+                    Message: $"The card runs in the read-only mode '{info.Mode}'; it writes no files and never holds its project.");
+            if (info.Exclusive is { } current && string.Equals(current.Reason, reason, StringComparison.Ordinal))
+                return new(ExclusiveMarkStatus.Unchanged, info, Mark: current);
+            var mark = new ExclusiveMark { Reason = reason, At = DateTime.UtcNow, By = actor };
+            var written = WriteExclusiveMark(info, mark, actor);
+            return written == TaskJsonWriteStatus.Persisted
+                ? new(ExclusiveMarkStatus.Done, info, Mark: mark) : new(ExclusiveMarkStatus.WriteFailed, info, written);
+        }
+    }
+
+    private TaskJsonWriteStatus WriteExclusiveMark(TaskInfo info, ExclusiveMark? mark, string actor)
+    {
+        var status = mark is null
+            ? TaskJsonFile.ClearField(info.FolderPath, ExclusiveMark.FieldName, _logger, _keyFileWriter)
+            : TaskJsonFile.UpdateFieldWithStatus(info.FolderPath, ExclusiveMark.FieldName, mark, _logger, _keyFileWriter);
+        if (status != TaskJsonWriteStatus.Persisted)
+        {
+            InvalidateUnconfirmedWrite(info, status);
+            return status;
+        }
+        _timeline?.Append(
+            info.FolderPath,
+            TimelineEventKinds.ExclusiveMarkChanged,
+            actor,
+            summary: mark is null
+                ? "Parallel runs allowed: the card no longer runs alone in its project"
+                : $"Runs alone in project: {mark.Reason}",
+            details: new()
+            {
+                ["exclusive"] = mark is null ? "false" : "true",
+                ["lane"] = info.State,
+                ["reason"] = mark?.Reason ?? "",
+                ["previousReason"] = info.Exclusive?.Reason ?? "",
+            });
+        _logger.LogInformation("exclusive-mark job={JobId} exclusive={Exclusive} lane={Lane} actor={Actor}",
+            info.Id, mark is not null, info.State, actor);
+        Updated(info);
+        return status;
+    }
+
     public bool SetJobRequiresIntegration(string jobId, bool? requiresIntegration, string? watchPath = null)
         => WriteJobRequiresIntegration(jobId, requiresIntegration, watchPath) == TaskJsonWriteStatus.Persisted;
 
@@ -4157,6 +4228,12 @@ public sealed record BackfillThinkingLevelEntry
     public string Model { get; init; } = "";
     public string ResolvedThinkingLevel { get; init; } = "";
 }
+
+/// <summary>AGT-5029: what setting or clearing the exclusive mark did; the endpoint maps it to the HTTP answer.</summary>
+internal enum ExclusiveMarkStatus { Done, Unchanged, NotFound, Busy, Terminal, ReadOnly, WriteFailed }
+
+internal sealed record ExclusiveMarkOutcome(ExclusiveMarkStatus Status, TaskInfo? Card = null,
+    TaskJsonWriteStatus Write = TaskJsonWriteStatus.Persisted, string? Message = null, ExclusiveMark? Mark = null);
 
 /// <summary>AGT-4782: what a park or unpark did; the endpoint maps it to the HTTP answer.</summary>
 internal enum OperatorParkStatus { Done, Unchanged, NotFound, Busy, RunLive, Terminal, WriteFailed }

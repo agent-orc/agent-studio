@@ -1,6 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
+import { openProjectDirectory } from '../helpers/studio-nav';
 
 /**
  * F46 Step 1: the Explorer sidebar renders a two-level workspace -> project
@@ -37,6 +38,8 @@ async function gotoStudio(page: Page): Promise<void> {
   await page.reload();
   await page.waitForLoadState('domcontentloaded');
   await expect(page.getByTestId('studio-sidebar')).toBeVisible({ timeout: 10_000 });
+  // The former Explorer tree is the Projects page (AGT-5019).
+  await openProjectDirectory(page);
 }
 
 async function setTheme(page: Page, theme: 'dark' | 'light'): Promise<void> {
@@ -202,7 +205,7 @@ test.describe('F46: Explorer two-level workspace -> project tree', () => {
       await gotoStudio(page);
       await setTheme(page, theme);
       await page.waitForTimeout(250);
-      const sidebar = page.getByTestId('studio-sidebar');
+      const sidebar = page.getByTestId('studio-projects');
       await sidebar.screenshot({ path: path.join(dest, `workspace-tree-${theme}.png`) });
     });
   }

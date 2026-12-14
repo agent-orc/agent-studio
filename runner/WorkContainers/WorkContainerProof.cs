@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using AgentRunner.Execution;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner.WorkContainers;
 
@@ -479,6 +481,31 @@ public static class WorkContainerProof
         return resurrections;
     }
 
+    private static async Task<WorkProcessResult> RunBaselineProcessAsync(
+        ProcessAttemptExecutor executor, int index, ProcessAttemptWork work, CancellationToken ct)
+    {
+        var key = new AttemptExecutionKey($"process-baseline-{index:D3}", "process-baseline", 1);
+        var choice = new AttemptExecutionChoice(AttemptExecutorKinds.Process, CapabilityProtocol.AttemptContainment,
+            ContainmentVerdict.Process.ToString().ToLowerInvariant(), false,
+            "process baseline of the work-container proof.", DateTime.UtcNow);
+        await executor.SubmitAsync(new AttemptExecutionRequest(AttemptExecutionRoles.Verification, key, choice), work, ct);
+        AttemptExecutionStatus status;
+        try { status = await executor.WaitAsync(key, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            await executor.CancelAsync(key, "proof cancelled", CancellationToken.None);
+            throw;
+        }
+        if (status.State != AttemptExecutionState.Exited)
+            throw new InvalidOperationException($"process baseline attempt {index} ended {status.State}: {status.Reason}");
+        var result = await executor.CollectResultAsync(key, ct)
+            ?? throw new InvalidOperationException($"process baseline attempt {index} has no result.");
+        var run = JsonSerializer.Deserialize<WorkProcessResult>(result.Payload, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            ?? throw new InvalidDataException($"process baseline attempt {index} result is empty.");
+        await executor.AcknowledgeAsync(key, result.Digest, ct);
+        return run;
+    }
+
     private static async Task<IReadOnlyList<ProcessAttempt>> RunProcessBaselineAsync(WorkContainerProofOptions options, CancellationToken ct)
     {
         var root = Path.Combine(Path.GetTempPath(), $"work-process-baseline-{Guid.NewGuid():N}");
@@ -488,6 +515,8 @@ public static class WorkContainerProof
         var mirrorGate = new SemaphoreSlim(1, 1);
         var results = new ConcurrentBag<ProcessAttempt>();
         var limits = new WorkContainerLimits(options.GrantHalfCores, 0, WorkerResourceEnvelope.MinimumTasksMax);
+        // AGT-5038: the baseline runs through the process executor's execution contract.
+        await using var executor = new ProcessAttemptExecutor(Path.Combine(root, "execution"));
         try
         {
             await Parallel.ForEachAsync(Enumerable.Range(1, options.Attempts),
@@ -516,13 +545,14 @@ public static class WorkContainerProof
                         cacheState[name] = File.Exists(Path.Combine(cache, name, ".agent-cache")) ? "hit" : "miss";
                     var materialize = granted.Elapsed.TotalMilliseconds;
                     var firstCommand = granted.Elapsed.TotalMilliseconds;
-                    var run = await WorkProcessExecutor.RunAsync(repo, "/bin/sh", ["-c", options.GateScript], limits,
+                    var run = await RunBaselineProcessAsync(executor, index, new ProcessAttemptWork(repo, "/bin/sh",
+                        ["-c", options.GateScript], limits,
                         new Dictionary<string, string?>
                         {
                             ["HOME"] = Path.Combine(attempt, "home"),
                             ["npm_config_cache"] = Path.Combine(cache, "npm"),
                             ["NUGET_PACKAGES"] = Path.Combine(cache, "nuget"),
-                        }, token);
+                        }), token);
                     if (run.ExitCode == 0)
                         foreach (var name in new[] { "npm", "nuget" })
                             if (Directory.EnumerateFileSystemEntries(Path.Combine(cache, name)).Any())

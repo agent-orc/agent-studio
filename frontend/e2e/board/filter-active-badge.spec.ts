@@ -1,9 +1,11 @@
 import { test, expect } from '@playwright/test';
+import { openBoardFilters } from '../helpers/studio-nav';
 
 /**
- * F59 - Filter-active badge on the activity-bar icon, "Clear all"
- * button in the filter-panel header, and empty-state banner above
- * the board when all tasks are filtered away.
+ * F59 - Filter-active count on the board toolbar's Filters button (the
+ * activity-bar icon before AGT-5019), the filter panel's "Clear filters"
+ * button, and the empty-state banner above the board when all tasks are
+ * filtered away.
  */
 test.describe('Filter-active badge (F59)', () => {
   async function openBoard(page: import('@playwright/test').Page): Promise<void> {
@@ -36,20 +38,16 @@ test.describe('Filter-active badge (F59)', () => {
     await openBoard(page);
   });
 
-  test('activity-bar filter icon shows badge when a filter is active', async ({ page }) => {
-    const filterBtn = page.getByTestId('studio-ab-filters');
-    await expect(filterBtn).toBeVisible();
+  test('board Filters button shows a count when a filter is active', async ({ page }) => {
+    const count = page.getByTestId('studio-board-filters-count');
+    await expect(page.getByTestId('studio-board-filters-toggle')).toBeVisible();
+    await expect(count).toHaveCount(0);
 
-    const badge = page.getByTestId('studio-ab-badge-filters');
-    await expect(badge).toHaveCount(0);
-
-    await filterBtn.click();
-    await expect(page.getByTestId('studio-sidebar')).toBeVisible();
-
+    await openBoardFilters(page);
     await page.getByTestId('kanban-filter-type-bug').click();
 
-    await expect(badge).toBeVisible();
-    await expect(badge).toHaveText('1');
+    await expect(count).toBeVisible();
+    await expect(count).toHaveText('1');
   });
 
   test('project scope does not count as an active filter', async ({ page }) => {
@@ -68,35 +66,18 @@ test.describe('Filter-active badge (F59)', () => {
 
     // AGT-2035: the compact-visibility toggle was removed (card density abolished);
     // project scope alone must still not register as an active filter.
-    await expect(page.getByTestId('studio-ab-badge-filters')).toHaveCount(0);
+    await expect(page.getByTestId('studio-board-filters-count')).toHaveCount(0);
 
-    await page.getByTestId('studio-ab-filters').click();
-    await expect(page.getByTestId('studio-sidebar')).toBeVisible();
+    await openBoardFilters(page);
     await page.getByTestId('kanban-filter-type-bug').click();
 
-    const badge = page.getByTestId('studio-ab-badge-filters');
-    await expect(badge).toBeVisible();
-    await expect(badge).toHaveText('1');
-  });
-
-  test('badge tooltip shows filter count', async ({ page }) => {
-    const filterBtn = page.getByTestId('studio-ab-filters');
-    await filterBtn.click();
-
-    await page.getByTestId('kanban-filter-type-bug').click();
-    const badge = page.getByTestId('studio-ab-badge-filters');
-    await expect(badge).toBeVisible();
-
-    await badge.hover();
-    const tooltip = page.getByTestId('cac-tooltip');
-    await expect(tooltip).toBeVisible({ timeout: 3000 });
-    await expect(tooltip).toContainText('filter');
-    await expect(tooltip).toContainText('active');
+    const count = page.getByTestId('studio-board-filters-count');
+    await expect(count).toBeVisible();
+    await expect(count).toHaveText('1');
   });
 
   test('empty-state banner appears when search produces zero matches', async ({ page }) => {
-    const filterBtn = page.getByTestId('studio-ab-filters');
-    await filterBtn.click();
+    await openBoardFilters(page);
 
     const searchInput = page.getByTestId('kanban-filter-sidesheet-search');
     await expect(searchInput).toBeVisible();
@@ -114,8 +95,7 @@ test.describe('Filter-active badge (F59)', () => {
   });
 
   test('empty-state banner shows filter count when faceted filter active', async ({ page }) => {
-    const filterBtn = page.getByTestId('studio-ab-filters');
-    await filterBtn.click();
+    await openBoardFilters(page);
 
     const searchInput = page.getByTestId('kanban-filter-sidesheet-search');
     await searchInput.fill('zzz_no_match_f59_' + Date.now());
@@ -127,39 +107,21 @@ test.describe('Filter-active badge (F59)', () => {
     await expect(banner).toContainText('Type:');
   });
 
-  test('sidebar header shows "Clear all" button when filters are active', async ({ page }) => {
-    const filterBtn = page.getByTestId('studio-ab-filters');
-    await filterBtn.click();
+  test('filter panel "Clear filters" clears the active filters and the count', async ({ page }) => {
+    const panel = await openBoardFilters(page);
 
-    const clearAll = page.getByTestId('studio-sidebar-filter-clear-all');
-    await expect(clearAll).toHaveCount(0);
+    const clearAll = panel.getByRole('button', { name: 'Clear filters' });
+    await expect(clearAll).toBeDisabled();
 
     await page.getByTestId('kanban-filter-type-bug').click();
 
-    await expect(clearAll).toBeVisible();
-    await expect(clearAll).toHaveText('Clear all');
+    const count = page.getByTestId('studio-board-filters-count');
+    await expect(count).toBeVisible();
+    await expect(clearAll).toBeEnabled();
 
     await clearAll.click();
 
-    await expect(clearAll).toHaveCount(0);
-
-    const badge = page.getByTestId('studio-ab-badge-filters');
-    await expect(badge).toHaveCount(0);
-  });
-
-  test('badge disappears after clearing filters via sidebar header', async ({ page }) => {
-    const filterBtn = page.getByTestId('studio-ab-filters');
-    await filterBtn.click();
-
-    await page.getByTestId('kanban-filter-type-bug').click();
-
-    const badge = page.getByTestId('studio-ab-badge-filters');
-    await expect(badge).toBeVisible();
-
-    const headerClear = page.getByTestId('studio-sidebar-filter-clear-all');
-    await expect(headerClear).toBeVisible();
-    await headerClear.click();
-
-    await expect(badge).toHaveCount(0);
+    await expect(clearAll).toBeDisabled();
+    await expect(count).toHaveCount(0);
   });
 });

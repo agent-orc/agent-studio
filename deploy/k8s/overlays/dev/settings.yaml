@@ -1,0 +1,37 @@
+# DEV sizes. Control services stay within 4 of the 8 cores (AGT-4893 D3); the
+# limits of every pod, a rolling frontend surge included, fit the quota.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: studio-data
+spec:
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+spec:
+  template:
+    spec:
+      # The API runs agent CLIs and build gates: VM isolation (Kata).
+      runtimeClassName: kata
+      containers:
+        - name: api
+          resources:
+            requests:
+              cpu: 500m
+              memory: 2Gi
+            limits:
+              cpu: 2500m
+              memory: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+spec:
+  replicas: 1

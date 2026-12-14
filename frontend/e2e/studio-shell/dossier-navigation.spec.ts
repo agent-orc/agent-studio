@@ -3,6 +3,7 @@ import type { Page, TestInfo } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { openProjectDirectory, viewTitle } from '../helpers/studio-nav';
 
 interface CatalogueItem {
   id: string;
@@ -127,13 +128,13 @@ test('Dossier navigation focuses one catalogue path, persists disclosures, and c
   await page.evaluate(() => {
     localStorage.removeItem('atp.studio.explorerSections');
     localStorage.removeItem('atp.studio.explorer.expanded');
-    localStorage.removeItem('atp.studio.panelState.v1');
-    localStorage.setItem('atp.studio.sidebarWidth', '240');
     sessionStorage.removeItem('atp.studio.explorer.workbenches.state.v2');
   });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await closeOrchestratorIfOpen(page);
+  // The workspace tree is the Projects page of the Increment 3 shell (AGT-5019).
+  const tree = await openProjectDirectory(page);
 
   const projectRow = page.locator('[data-testid^="studio-explorer-project-row-"]').first();
   await expect(projectRow).toBeVisible({ timeout: 20_000 });
@@ -156,7 +157,10 @@ test('Dossier navigation focuses one catalogue path, persists disclosures, and c
   const dossierCount = catalogue!.items.filter(item => item.id !== styleGuide.id).length;
   await expect(dossiers).toHaveAttribute('aria-label', `Documents, ${dossierCount} documents`);
 
-  await dossiers.click();
+  // The row itself opens the Documents overview; its chevron expands it in place.
+  if (await dossiers.getAttribute('aria-expanded') === 'false') {
+    await page.getByRole('button', { name: 'Expand Documents' }).click();
+  }
   const needsDecision = page.getByTestId(
     `studio-explorer-workbench-group-${projectName}-needs-decision`);
   const inImplementation = page.getByTestId(
@@ -191,15 +195,45 @@ test('Dossier navigation focuses one catalogue path, persists disclosures, and c
   expect(pending!.stateLabel, 'the backend labels every valid document state').toBeTruthy();
   await expect(pendingTooltip).toContainText(pending!.stateLabel!);
 
+  const implementationItems = catalogue!.items
+    .filter(item => item.status === 'active' || item.status === 'decided');
+  const iconPositions: number[] = [];
+  for (const item of implementationItems) {
+    const row = page.getByTestId(`studio-explorer-workbench-${projectName}-${item.id}`);
+    if (!await row.isVisible()) continue;
+    const box = await row.boundingBox();
+    const iconBox = await page.getByTestId(
+      `studio-explorer-workbench-${projectName}-${item.id}-glyph`,
+    ).boundingBox();
+    expect(box?.height).toBe(32);
+    if (iconBox) iconPositions.push(iconBox.x);
+  }
+  expect(new Set(iconPositions.map(value => Math.round(value))).size).toBe(1);
+
+  const projectNameNode = page.getByTestId(`studio-explorer-project-${projectName}-name`);
+  await expect(projectNameNode).toContainText(projectName);
+  const projectOverlay = page.getByTestId(`studio-explorer-project-${projectName}-glyph-overlay`);
+  await expect(projectOverlay.getByTestId(`studio-explorer-project-auto-pickup-${projectName}`))
+    .toHaveCount(1);
+  await expect(page.getByTestId(`studio-explorer-project-hub-link-${projectName}`)).toBeHidden();
+
   await needsDecision.click();
   await expect(needsDecision).toHaveAttribute('aria-expanded', 'false');
   const implementationRow = page.getByTestId(
     `studio-explorer-workbench-${projectName}-${implementation!.id}`);
-  await implementationRow.click();
-  await expect(implementationRow).toHaveAttribute('aria-current', 'page');
   await expect(implementationRow).toHaveAttribute('aria-label', new RegExp(acceptedImplementation.stateLabel!));
   await expect(page.getByTestId(`studio-explorer-workbench-status-${projectName}-${implementation!.id}`))
     .toHaveAttribute('data-status', 'decided');
+  const rowBox = await implementationRow.boundingBox();
+  expect(rowBox?.height).toBe(32);
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await tree.screenshot({ path: evidencePath(testInfo, `workspace-tree-after-narrow-${theme}--real.png`) });
+  }
+
+  // The row opens the Dossier as the one view beside the sidebar.
+  await implementationRow.click();
+  await expect(page.getByTestId('studio-nav-documents')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('workbench-viewer-status'))
     .toHaveAttribute('aria-label', `Status: ${acceptedImplementation.stateLabel}`);
   await expect(page.getByTestId('workbench-viewer-open-decisions'))
@@ -226,36 +260,6 @@ test('Dossier navigation focuses one catalogue path, persists disclosures, and c
   await expect(cardList).toContainText('staging');
   await expect(cardList).toContainText('§4');
   await expect(cardList).toContainText('NV-D2');
-  await expect(needsDecision).toHaveAttribute('aria-expanded', 'false');
-  const rowBox = await implementationRow.boundingBox();
-  const sidebarBox = await page.getByTestId('studio-sidebar').boundingBox();
-  expect(rowBox).toBeTruthy();
-  expect(sidebarBox).toBeTruthy();
-  expect(rowBox!.y).toBeGreaterThanOrEqual(sidebarBox!.y);
-  expect(rowBox!.y + rowBox!.height).toBeLessThanOrEqual(sidebarBox!.y + sidebarBox!.height);
-  expect(rowBox!.height).toBe(32);
-
-  const implementationItems = catalogue!.items
-    .filter(item => item.status === 'active' || item.status === 'decided');
-  const iconPositions: number[] = [];
-  for (const item of implementationItems) {
-    const row = page.getByTestId(`studio-explorer-workbench-${projectName}-${item.id}`);
-    if (!await row.isVisible()) continue;
-    const box = await row.boundingBox();
-    const iconBox = await page.getByTestId(
-      `studio-explorer-workbench-${projectName}-${item.id}-glyph`,
-    ).boundingBox();
-    expect(box?.height).toBe(32);
-    if (iconBox) iconPositions.push(iconBox.x);
-  }
-  expect(new Set(iconPositions.map(value => Math.round(value))).size).toBe(1);
-
-  const projectNameNode = page.getByTestId(`studio-explorer-project-${projectName}-name`);
-  await expect(projectNameNode).toContainText(projectName);
-  const projectOverlay = page.getByTestId(`studio-explorer-project-${projectName}-glyph-overlay`);
-  await expect(projectOverlay.getByTestId(`studio-explorer-project-auto-pickup-${projectName}`))
-    .toHaveCount(1);
-  await expect(page.getByTestId(`studio-explorer-project-hub-link-${projectName}`)).toBeHidden();
   await page.mouse.move(700, 300);
 
   for (const theme of ['light', 'dark'] as const) {
@@ -267,9 +271,6 @@ test('Dossier navigation focuses one catalogue path, persists disclosures, and c
       path: evidencePath(testInfo, `dossier-cards-collapsed-${theme}.png`),
     });
     await cardsToggle.click();
-    await page.getByTestId('studio-sidebar').screenshot({
-      path: evidencePath(testInfo, `workspace-tree-after-narrow-${theme}--real.png`),
-    });
   }
 
   const fullViewport = page.viewportSize()!;
@@ -278,13 +279,17 @@ test('Dossier navigation focuses one catalogue path, persists disclosures, and c
   await page.screenshot({ path: evidencePath(testInfo, 'dossier-viewer-390-light.png') });
   await page.setViewportSize(fullViewport);
 
+  // Back on the Projects page the disclosures kept their state.
+  await openProjectDirectory(page);
+  await expect(needsDecision).toHaveAttribute('aria-expanded', 'false');
   await page.getByRole('button', { name: 'Collapse Documents' }).click();
   await expect(dossiers).toHaveAttribute('aria-expanded', 'false');
   await styleGuideRow.click();
-  await expect(styleGuideRow).toHaveAttribute('aria-current', 'page');
-  await expect(dossiers).toHaveAttribute('aria-expanded', 'false');
+  await expect(viewTitle(page)).toContainText('Style Guide');
 
-  await page.getByTestId('studio-sidebar-collapse-all').click();
+  await openProjectDirectory(page);
+  await expect(dossiers).toHaveAttribute('aria-expanded', 'false');
+  await page.getByTestId('studio-projects-collapse-all').click();
   const workspaceHead = page.getByTestId('studio-explorer-workspace-head');
   await expect(workspaceHead).toHaveAttribute('aria-expanded', 'false');
   await workspaceHead.click();
@@ -292,6 +297,5 @@ test('Dossier navigation focuses one catalogue path, persists disclosures, and c
 
   await page.reload({ waitUntil: 'domcontentloaded' });
   await closeOrchestratorIfOpen(page);
-  await expect(styleGuideRow).toHaveAttribute('aria-current', 'page', { timeout: 20_000 });
-  await expect(dossiers).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByTestId('studio-projects')).toBeVisible({ timeout: 20_000 });
 });

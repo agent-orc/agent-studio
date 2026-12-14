@@ -3,6 +3,8 @@ import * as path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect } from '../fixtures/dev-backend';
 import { dismissDevErrorDialog, setTheme, type Theme } from '../helpers/theme';
+import { openProjectDirectory, viewTitle } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * ASS-658/ASS-597: a project node in the Workspaces Explorer exposes exactly
@@ -10,6 +12,9 @@ import { dismissDevErrorDialog, setTheme, type Theme } from '../helpers/theme';
  * Wiki, and Deck. A catalogue-owned Living Style Guide
  * may add one promoted sibling. The retired per-lane children (active /
  * human review / archive) stay gone.
+ *
+ * In the Increment 3 shell (AGT-5019) the Explorer tree is the Projects page;
+ * a destination opens as the one view and the sidebar marks its area.
  *
  * Runs against the live backend's project list; short-circuits when the
  * configured board has no projects.
@@ -73,10 +78,12 @@ async function proxyBackend(page: Page, baseUrl: string): Promise<void> {
     });
     await route.fulfill({ response });
   });
+  await stubMockedStudioSession(page);
 }
 
-/** Expand the first project row and return its locator + name. */
+/** Open the Projects page, expand the first project row and return its locator + name. */
 async function expandFirstProject(page: Page): Promise<{ row: ReturnType<Page['locator']>; name: string } | null> {
+  await openProjectDirectory(page);
   const row = page.locator('[data-testid^="studio-explorer-project-row-"]').first();
   if (!await row.waitFor({ state: 'visible', timeout: 20_000 }).then(() => true).catch(() => false)) return null;
   const name = (await row.getAttribute('data-project-name')) ?? '';
@@ -168,8 +175,7 @@ test.describe('Explorer · project destinations', () => {
         await expect(deckShortcut).toHaveAttribute('aria-label', 'Open Deck');
 
         await deckRow.getByRole('button', { name: `Deck, ${name}` }).click();
-        await expect(page.getByRole('tab', { name: / · Deck$/ }))
-          .toHaveAttribute('aria-selected', 'true');
+        await expect(viewTitle(page)).toContainText('Deck');
         await expect(page.getByTestId('deck-sidebar-header')).toContainText('Deck');
         await page.getByTestId('project-shell').hover({ position: { x: 400, y: 300 } });
 
@@ -250,17 +256,18 @@ test.describe('Explorer · project destinations', () => {
     await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; }' });
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
+      await expandFirstProject(page);
       await page.getByTestId(`studio-explorer-project-deploy-${name}`).click();
-      await expect(page.getByTestId(`studio-explorer-project-deploy-${name}`)).toHaveAttribute('aria-current', 'page');
+      await expect(page.getByTestId('studio-nav-delivery')).toHaveAttribute('aria-current', 'page');
       await expect(page.getByTestId('project-deploy-area')).toBeVisible();
       await expect(page.getByTestId('deploy-tab-steps')).toBeVisible();
       await expect(page.getByText('Loading environments…')).toHaveCount(0);
       // Deploy is a project main item, not a Deck rail.
       await expect(page.getByTestId('project-shell')).toHaveCount(0);
       if (results) await page.screenshot({ path: path.join(results, `project-deploy-${theme}.png`), animations: 'disabled' });
+      await expandFirstProject(page);
       await page.getByTestId(`studio-explorer-project-operations-${name}`).click();
-      await expect(page.getByTestId(`studio-explorer-project-operations-${name}`)).toHaveAttribute('aria-current', 'page');
-      await expect(page.getByTestId(`studio-explorer-project-deploy-${name}`)).not.toHaveAttribute('aria-current', 'page');
+      await expect(page.getByTestId('studio-nav-operations')).toHaveAttribute('aria-current', 'page');
       await expect(page.getByTestId('project-operations-area')).toBeVisible();
       await expect(page.getByTestId('project-operations-environments')).toBeVisible();
       await expect(page.getByText('Loading environments…')).toHaveCount(0);
@@ -278,13 +285,13 @@ test.describe('Explorer · project destinations', () => {
       return;
     }
     await page.getByTestId(`studio-explorer-project-board-${expanded.name}`).click();
-    await expect(page.getByTestId(`studio-tab-board:${expanded.name}`).getByRole('tab'))
-      .toHaveAttribute('aria-selected', 'true', { timeout: 5_000 });
+    await expect(page.getByTestId('studio-nav-taskboard')).toHaveAttribute('aria-current', 'page', { timeout: 5_000 });
+    await expect(viewTitle(page)).toContainText('Board');
 
     await expect(page.getByTestId('studio-project-picker-trigger')).toContainText(expanded.name);
     await expect(page.getByTestId('studio-titlebar-workspace')).toHaveCount(0);
     await expect(page.getByTestId('studio-titlebar-active-tab')).toHaveCount(0);
-    await expect(page.getByTestId('studio-titlebar-crumbs')).not.toContainText('Board');
+    await expect(page.getByTestId('studio-titlebar')).not.toContainText('Board');
   });
 
   test('"Deck" opens the Deck', async ({ page, devBackend }) => {
@@ -298,8 +305,7 @@ test.describe('Explorer · project destinations', () => {
     await page.getByTestId(`studio-explorer-project-deck-${expanded.name}`)
       .getByRole('button', { name: `Deck, ${expanded.name}` })
       .click();
-    await expect(page.getByRole('tab', { name: / · Deck$/ }))
-      .toHaveAttribute('aria-selected', 'true', { timeout: 5_000 });
+    await expect(viewTitle(page)).toContainText('Deck', { timeout: 5_000 });
     // Deploy and Operations are project main items; agent work stays in the Deck.
     await expect(page.getByTestId('project-shell-rail-overview')).toBeVisible();
     for (const key of ['deploy', 'operations', 'pipeline', 'observability']) {

@@ -1,334 +1,4 @@
-    .app {
-      height: 100%;
-      background: #0f0f1a;
-      color: var(--studio-fg);
-      font-family: 'Segoe UI', system-ui, sans-serif;
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-    }
-    .app__body {
-      flex: 1 1 auto;
-      display: flex;
-      flex-direction: row;
-      align-items: stretch;
-      min-height: 0;
-      overflow: auto;
-    }
-    .app__body > .layout { flex: 1 1 auto; min-width: 0; }
     .app__sidesheet { align-self: stretch; }
-    .header {
-      flex: 0 0 auto;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      padding: 4px 12px;
-      background: #181825;
-      border-bottom: 1px solid rgba(255,255,255,0.06);
-      min-height: 40px;
-      /* Single source of truth for header-button sizing. Every interactive
-         control rendered inside .header (project chips, action buttons,
-         dropdown triggers, icon-only squares) reads from this var so they
-         line up to the same baseline. The matching `.header-btn` helper
-         below ships the rest of the shared shape; per-button rules below
-         layer colour / active-state on top without touching geometry. */
-      --header-btn-height: 28px;
-      --header-btn-radius: 6px;
-      --header-btn-padding-x: 10px;
-      --header-btn-gap: 6px;
-    }
-    /* Shared geometry for every interactive control in the header.
-       Component-scoped buttons (auto-review indicator, version badge,
-       filters dropdown, kanban filter trigger, devtools menu, compact
-       toggle, create button, project chips) all hit the same height,
-       padding, radius, and font-size by reading the .header-vars above
-       — either by adding this class, or via the per-component rules
-       that copy these values. Keeps the bar visually aligned without
-       forcing a single colour palette on every control. */
-    .header-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: var(--header-btn-gap);
-      height: var(--header-btn-height);
-      padding: 0 var(--header-btn-padding-x);
-      border-radius: var(--header-btn-radius);
-      border: 1px solid rgba(255,255,255,0.12);
-      background: rgba(255,255,255,0.04);
-      color: var(--studio-fg-dim);
-      font-size: 12px;
-      font-weight: 600;
-      line-height: 1;
-      cursor: pointer;
-      box-sizing: border-box;
-      font-family: inherit;
-      transition: background 0.15s, border-color 0.15s, color 0.15s;
-    }
-    .header-btn:hover {
-      background: rgba(255,255,255,0.10);
-      border-color: rgba(255,255,255,0.22);
-      color: var(--studio-fg-strong);
-    }
-    .header-btn--icon {
-      width: var(--header-btn-height);
-      padding: 0;
-      justify-content: center;
-    }
-    .header__brand {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex: 0 0 auto;
-    }
-    .header__icon {
-      width: 20px;
-      height: 20px;
-      display: block;
-      border-radius: 5px;
-      box-shadow: 0 1px 4px rgba(99,102,241,0.30);
-    }
-    .header__title {
-      margin: 0;
-      font-size: 13px;
-      font-weight: 800;
-      letter-spacing: -0.01em;
-      display: inline-flex;
-      align-items: baseline;
-      gap: 0;
-      line-height: 1;
-    }
-    .header__title-ai {
-      font-family: 'Segoe UI', system-ui, sans-serif;
-      font-weight: 900;
-      font-style: italic;
-      letter-spacing: 0.02em;
-      background: linear-gradient(135deg, #a5b4fc 0%, #818cf8 40%, var(--severity-pending) 100%);
-      -webkit-background-clip: text;
-      background-clip: text;
-      color: transparent;
-      text-shadow: 0 0 16px rgba(167,139,250,0.30);
-      padding-right: 3px;
-    }
-    .header__title-sep {
-      width: 2px;
-      height: 12px;
-      align-self: center;
-      margin: 0 6px;
-      border-radius: 2px;
-      background: linear-gradient(180deg, rgba(129,140,248,0.0), rgba(129,140,248,0.85), rgba(129,140,248,0.0));
-    }
-    .header__title-name {
-      font-weight: 600;
-      letter-spacing: 0.02em;
-      color: var(--studio-fg);
-      text-transform: uppercase;
-      font-size: 11px;
-    }
-    .header__subtitle { font-size: 11px; color: var(--studio-fg-muted); }
-    .header__actions { display: flex; gap: 6px; flex: 0 0 auto; align-items: center; }
-    // AGT-2726: quiet freshness stamp for the board's background Git index.
-    // Text only - no accent bar or dot, per the design hard rules.
-    .git-state-stamp {
-      font-size: 11px;
-      color: var(--studio-fg-muted);
-      font-variant-numeric: tabular-nums;
-      white-space: nowrap;
-      &[data-stale='true'] { color: var(--studio-fg-dim); font-style: italic; }
-    }
-    .client-filter {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12px;
-      color: var(--studio-fg-dim);
-      padding: 0 6px;
-    }
-    .client-filter__label {
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-      font-weight: 600;
-      font-size: 11px;
-      color: var(--studio-fg-dim);
-    }
-    .client-filter__select {
-      background: rgba(255,255,255,0.06);
-      border: 1px solid rgba(255,255,255,0.10);
-      color: var(--studio-fg);
-      border-radius: var(--header-btn-radius, 6px);
-      height: var(--header-btn-height, 28px);
-      padding: 0 8px;
-      font-size: 12px;
-      line-height: 1;
-      max-width: 220px;
-      box-sizing: border-box;
-    }
-    .client-filter__select:focus {
-      outline: 1px solid rgba(139,92,246,0.6);
-      outline-offset: 1px;
-    }
-    app-active-board-filters.has-zero-results ~ .dashboard--studio { display: none; }
-    .header__filters { display: flex; gap: 6px; align-items: center; }
-    /* Filter chip carries each project's identity colour as a CSS variable
-       supplied per chip; the active state pulls the chip into the project's
-       hue so a five-to-ten-project header is scannable at a glance. */
-    .filter-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: var(--header-btn-gap, 6px);
-      background: rgba(255,255,255,0.06);
-      border: 1px solid var(--project-border, rgba(255,255,255,0.20));
-      color: var(--studio-fg);
-      height: var(--header-btn-height, 28px);
-      padding: 0 12px 0 4px;
-      border-radius: calc(var(--header-btn-height, 28px) / 2);
-      cursor: pointer;
-      font-size: 12px;
-      font-weight: 600;
-      line-height: 1;
-      box-sizing: border-box;
-      transition: all 0.15s;
-    }
-    .filter-chip__disk {
-      display: inline-grid;
-      place-items: center;
-      width: 18px;
-      height: 18px;
-      border-radius: 999px;
-      background: var(--project-color, #8b5cf6);
-      color: var(--project-on, #0b1020);
-      font-size: 11px;
-      font-weight: 800;
-      flex: 0 0 auto;
-    }
-    .filter-chip:hover {
-      background: var(--project-soft, rgba(255,255,255,0.18));
-      border-color: var(--project-border, rgba(255,255,255,0.30));
-      color: var(--studio-fg-strong);
-    }
-    .filter-chip--active {
-      background: var(--project-soft, rgba(139,92,246,0.45));
-      border-color: var(--project-border, rgba(167,139,250,0.85));
-      color: var(--studio-fg-strong);
-      box-shadow: 0 0 0 1px var(--project-border, rgba(167,139,250,0.25)), 0 2px 6px rgba(0,0,0,0.30);
-    }
-    .filter-chip--active:hover {
-      background: var(--project-soft, rgba(139,92,246,0.6));
-      filter: brightness(1.15);
-    }
-    .runner-dot { font-size: 10px; margin-right: 2px; }
-    /* Per-project token total badge in the chip. Aggregates every job's
-       token count for the project so the user sees AI spend at the board
-       level without opening any drilldown. The badge only renders when the
-       project has accumulated tokens, so projects without any AI activity
-       stay visually quiet. Tooltip carries the per-input/output split,
-       cache amounts, and the model list. */
-    .filter-chip__tokens {
-      display: inline-flex;
-      align-items: center;
-      gap: 3px;
-      margin-left: 4px;
-      padding: 1px 6px 1px 5px;
-      border-radius: 999px;
-      background: rgba(148, 163, 184, 0.18);
-      color: var(--studio-fg-dim);
-      font-size: 10px;
-      font-weight: 600;
-      font-variant-numeric: tabular-nums;
-      letter-spacing: 0.02em;
-      cursor: help;
-    }
-    .filter-chip--active .filter-chip__tokens {
-      background: rgba(255, 255, 255, 0.18);
-      color: var(--studio-fg-strong);
-    }
-    .filter-chip__tokens-icon {
-      opacity: 0.7;
-      font-size: 9px;
-    }
-    .project-tab {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-    }
-    /* Project-shell icon button. Geometry comes from the .header-btn
-       + .header-btn--icon helpers on the element; this rule only ports
-       the subtler colour treatment (more muted than the default
-       header-btn idle colour) the icon-only chip uses. */
-    .project-tab__shell {
-      color: rgba(255,255,255,0.55);
-      font-size: 14px;
-    }
-    .project-tab__shell:hover {
-      color: var(--studio-fg);
-    }
-    .auto-toggle {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      background: rgba(255,255,255,0.04);
-      border: 1px solid rgba(255,255,255,0.12);
-      color: var(--studio-fg-dim);
-      height: var(--header-btn-height, 28px);
-      padding: 0 var(--header-btn-padding-x, 10px);
-      border-radius: calc(var(--header-btn-height, 28px) / 2);
-      cursor: pointer;
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: 0.02em;
-      line-height: 1;
-      box-sizing: border-box;
-      transition: background 0.15s, border-color 0.15s, color 0.15s;
-    }
-    .auto-toggle:hover {
-      background: rgba(255,255,255,0.10);
-      border-color: rgba(255,255,255,0.22);
-      color: var(--studio-fg);
-    }
-    .auto-toggle__icon {
-      font-size: 11px;
-      line-height: 1;
-    }
-    .auto-toggle__count {
-      background: rgba(255,255,255,0.12);
-      border-radius: 999px;
-      padding: 1px 6px;
-      font-size: 10px;
-      font-weight: 700;
-      color: var(--studio-fg-strong);
-      min-width: 16px;
-      text-align: center;
-    }
-    .auto-toggle--on {
-      background: rgba(34,197,94,0.18);
-      border-color: rgba(74,222,128,0.55);
-      color: #bbf7d0;
-      box-shadow: 0 0 0 1px rgba(74,222,128,0.18);
-    }
-    .auto-toggle--on:hover {
-      background: rgba(34,197,94,0.28);
-      border-color: rgba(74,222,128,0.75);
-      color: #f0fdf4;
-    }
-    .auto-toggle--on .auto-toggle__count {
-      background: rgba(74,222,128,0.30);
-      color: #f0fdf4;
-    }
-    .auto-toggle--stopping {
-      background: rgba(234,179,8,0.18);
-      border-color: rgba(250,204,21,0.55);
-      color: #fde68a;
-      box-shadow: 0 0 0 1px rgba(250,204,21,0.18);
-      animation: auto-stopping-pulse 2s ease-in-out infinite;
-    }
-    .auto-toggle--stopping:hover {
-      background: rgba(234,179,8,0.28);
-      border-color: rgba(250,204,21,0.75);
-      color: #fef9c3;
-    }
-    @keyframes auto-stopping-pulse {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.65; }
-    }
     .btn {
       display: inline-flex;
       align-items: center;
@@ -349,55 +19,9 @@
     }
     .btn:hover { background: rgba(255,255,255,0.18); border-color: rgba(255,255,255,0.30); }
     .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-    .btn--create {
-      background: rgba(139,92,246,0.45);
-      border-color: rgba(167,139,250,0.85);
-      color: var(--studio-fg-strong);
-      box-shadow: 0 1px 4px rgba(139,92,246,0.30);
-    }
-    .btn--create:hover { background: rgba(139,92,246,0.6); border-color: rgba(196,181,253,0.95); }
-    .btn--compact-toggle {
-      font-size: 12px;
-    }
-    .btn--compact-toggle--active {
-      background: rgba(56,189,248,0.20);
-      border-color: rgba(56,189,248,0.55);
-      color: #bae6fd;
-    }
-    .btn--compact-toggle--active:hover {
-      background: rgba(56,189,248,0.28);
-      border-color: rgba(56,189,248,0.75);
-    }
-    .btn--compact-toggle__label { font-weight: 600; }
-    // F23: rows / panel / header / icon styling now live on <app-menu>. This
-    // block keeps the trigger button styling that wraps the dropdown anchor.
+    // System tools menu in the Workspace settings view bar (AGT-5019); the
+    // rows render through <app-menu>.
     .devtools-menu { position: relative; display: inline-flex; }
-    .devtools-menu__trigger {
-      background: transparent;
-      border: 1px solid rgba(255,255,255,0.10);
-      color: var(--studio-fg-dim);
-      width: var(--header-btn-height, 28px);
-      height: var(--header-btn-height, 28px);
-      border-radius: var(--header-btn-radius, 6px);
-      cursor: pointer;
-      font-size: 18px;
-      line-height: 1;
-      padding: 0;
-      display: grid;
-      place-items: center;
-      box-sizing: border-box;
-      transition: background 0.15s, color 0.15s, border-color 0.15s;
-    }
-    .devtools-menu__trigger:hover {
-      background: rgba(255,255,255,0.08);
-      border-color: rgba(255,255,255,0.18);
-      color: var(--studio-fg);
-    }
-    .devtools-menu__trigger--open {
-      background: rgba(255,255,255,0.10);
-      border-color: rgba(255,255,255,0.22);
-      color: var(--studio-fg-strong);
-    }
     .btn--primary {
       background: var(--studio-accent);
       border-color: var(--studio-accent);
@@ -409,25 +33,6 @@
       border-color: color-mix(in srgb, var(--studio-accent) 70%, white);
     }
 
-    /* Layout fills the scroll container; the app__body now provides
-       the scrollbar so the header and status bar stay pinned. The
-       Kanban view itself scrolls per-lane (see .column__body), so
-       the layout is locked to its parent's height when no detail
-       view is open. min-height: 100% on the focus variant (detail
-       view) keeps long detail content scrollable through .app__body
-       like before. */
-    .layout {
-      height: 100%;
-      min-height: 0;
-      transition: all 0.3s ease;
-      display: flex;
-      flex-direction: column;
-    }
-    .layout--focus {
-      height: auto;
-      min-height: 100%;
-      padding: 12px;
-    }
     .dashboard {
       display: flex;
       gap: var(--studio-compat-space-8);
@@ -579,57 +184,6 @@
        inline-block sizing pinned columns to their content width and
        left empty space at the right of the dashboard. */
     .lane-group__lanes > app-job-column { display: contents; }
-    .workspace {
-      display: grid;
-      grid-template-columns: var(--side-sheet-width, 280px) minmax(0, 1fr);
-      gap: 16px;
-      width: 100%;
-      flex: 1 1 auto;
-      min-height: 0;
-      align-items: stretch;
-      animation: slideIn 0.25s ease;
-      position: relative;
-    }
-    .workspace--nav-collapsed {
-      grid-template-columns: 36px minmax(0, 1fr);
-      gap: 12px;
-    }
-    .task-nav.task-nav--collapsed {
-      padding: 10px 4px;
-      gap: 8px;
-      min-width: 0;
-      width: 36px;
-      align-items: center;
-      overflow: hidden;
-    }
-    .task-nav__header-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .task-nav__collapse,
-    .task-nav__expand {
-      background: rgba(255,255,255,0.06);
-      border: 1px solid rgba(255,255,255,0.08);
-      color: var(--studio-fg-dim);
-      width: 28px;
-      height: 28px;
-      border-radius: 8px;
-      cursor: pointer;
-      font-size: 16px;
-      line-height: 1;
-      display: grid;
-      place-items: center;
-    }
-    .task-nav__collapse:hover,
-    .task-nav__expand:hover {
-      background: rgba(255,255,255,0.12);
-      color: var(--studio-fg-strong);
-    }
-    .task-nav__expand--board {
-      margin-top: 4px;
-    }
     .workspace__main {
       display: flex;
       min-width: 0;
@@ -659,216 +213,13 @@
      * the double-toast problem (panel pill + corner notification firing
      * for the same outcome).
      */
-    .task-nav {
-      background: #181825;
-      border: 1px solid rgba(255,255,255,0.06);
-      border-radius: 20px;
-      padding: 20px;
-      display: flex;
-      flex-direction: column;
-      gap: 18px;
-      height: 100%;
-      max-height: none;
-      overflow: hidden;
-      min-width: 200px;
-      box-sizing: border-box;
-      position: relative;
-    }
-    .task-nav__header {
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-      padding-bottom: 16px;
-      border-bottom: 1px solid rgba(255,255,255,0.06);
-    }
-    .task-nav__eyebrow {
-      font-size: 11px;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--studio-fg-muted);
-      margin-bottom: 4px;
-    }
-    .task-nav__title {
-      margin: 0;
-      font-size: 20px;
-      color: var(--studio-fg);
-    }
-    .task-nav__groups {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-      overflow-y: auto;
-      padding-right: 4px;
-    }
-    .task-nav__group {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .task-nav__group-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      font-size: 12px;
-      color: var(--studio-fg-dim);
-      font-weight: 600;
-      cursor: pointer;
-      user-select: none;
-      transition: color 0.15s ease;
-    }
-    .task-nav__group-header:hover {
-      color: var(--studio-fg-dim);
-    }
-    .task-nav__count {
-      background: rgba(255,255,255,0.08);
-      border-radius: 999px;
-      padding: 2px 8px;
-      font-size: 11px;
-      color: var(--studio-fg-dim);
-    }
-    .task-nav__items {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    .task-nav__item {
-      width: 100%;
-      text-align: left;
-      background: rgba(255,255,255,0.03);
-      border: 1px solid rgba(255,255,255,0.06);
-      color: var(--studio-fg-dim);
-      border-radius: 14px;
-      padding: 12px 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      cursor: pointer;
-      transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
-    }
-    .task-nav__item:hover {
-      background: rgba(255,255,255,0.06);
-      border-color: rgba(255,255,255,0.12);
-      transform: translateY(-1px);
-    }
-    .task-nav__item--active {
-      background: var(--studio-nav-active-bg);
-      border-color: color-mix(in srgb, var(--studio-accent) 45%, transparent);
-      box-shadow: inset 3px 0 0 0 var(--studio-nav-active-bar);
-    }
-    .task-nav__item-title {
-      font-size: 14px;
-      font-weight: 600;
-      color: var(--studio-fg-strong);
-      line-height: 1.4;
-    }
-    .task-nav__item-meta {
-      display: flex;
-      justify-content: space-between;
-      gap: 8px;
-      font-size: 11px;
-      color: var(--studio-fg-dim);
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-    }
-    .task-nav__item-project {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      color: var(--project-color, var(--studio-fg-dim));
-    }
-    .task-nav__item-disk {
-      display: inline-grid;
-      place-items: center;
-      width: 14px;
-      height: 14px;
-      border-radius: 999px;
-      background: var(--project-color, var(--studio-fg-dim));
-      color: var(--project-on, #0b1020);
-      font-size: 9px;
-      font-weight: 800;
-      flex: 0 0 auto;
-    }
-    .task-nav__group-toggle {
-      display: inline-block;
-      width: 12px;
-      font-size: 10px;
-      transition: transform 0.15s ease;
-      margin-right: 4px;
-    }
-    .task-nav__group--collapsed .task-nav__group-toggle {
-      transform: rotate(0deg);
-    }
-    .task-nav__group--collapsed .task-nav__items {
-      display: none;
-    }
-    .task-nav__add {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 5px;
-      width: 100%;
-      background: rgba(139, 92, 246, 0.06);
-      border: 1px dashed rgba(139, 92, 246, 0.28);
-      color: #a78bfa;
-      padding: 7px 10px;
-      border-radius: 10px;
-      cursor: pointer;
-      font-size: 12px;
-      font-weight: 500;
-      transition: background 0.15s, border-color 0.15s, color 0.15s;
-    }
-    .task-nav__add:hover {
-      background: rgba(139, 92, 246, 0.16);
-      border-color: rgba(139, 92, 246, 0.5);
-      color: var(--severity-pending);
-    }
-    .task-nav__resize-handle {
-      position: absolute;
-      top: 0;
-      right: 0;
-      width: 4px;
-      height: 100%;
-      cursor: col-resize;
-      background: transparent;
-      border-radius: 0 20px 20px 0;
-      transition: background 0.15s ease;
-    }
-    .task-nav__resize-handle:hover {
-      background: rgba(99, 102, 241, 0.3);
-    }
-    .task-nav__resize-handle--active {
-      background: rgba(99, 102, 241, 0.5);
-    }
     .btn--ghost {
       justify-self: flex-start;
       width: fit-content;
       color: var(--studio-fg-dim);
     }
-    @keyframes slideIn {
-      from { transform: translateX(20px); opacity: 0; }
-      to { transform: translateX(0); opacity: 1; }
-    }
-    @media (max-width: 1200px) {
-      .header {
-        align-items: flex-start;
-        flex-wrap: wrap;
-        gap: 12px;
-      }
-      .header__filters {
-        flex-wrap: wrap;
-      }
-      .workspace {
-        grid-template-columns: 1fr;
-      }
-      .task-nav {
-        position: static;
-        max-height: none;
-      }
-    }
-    
-    /* VS-Code-layout shell wrapper. Hosts the persistent right-edge
-       sheets (CLI usage, orchestrator chat) and the studio-shell side by
+    /* Studio shell wrapper. Hosts the persistent right-edge
+       sheets (orchestrator chat) and the studio-shell side by
        side. The wrapper is flex row so each sheet's :host
        `width: 0 / open` animation participates in the layout — when the
        orchestrator chat opens it claims its 640px slice and pushes the
@@ -907,167 +258,80 @@
       overflow: hidden;
     }
     
-    ::ng-deep body.resizing {
-      cursor: col-resize !important;
-      user-select: none;
-    }
-    
-    ::ng-deep body.resizing * {
-      cursor: col-resize !important;
-    }
-
     /* ---------------------------------------------------------------
-       VS Code-style layout (flag: Frontend:VsCodeLayout, default off)
-       Spec: docs/mockups/vscode-layout/. Slice 1 reduces chrome density
-       and pulls the chat to the top of the viewport without restructuring
-       the DOM. Activity bar, tab bar, and full meta panel land in later
-       slices; the taxonomy notes the gap.
+       Task detail inside the studio shell: dense chrome so the chat starts
+       close to the top. The task toolbar in the view bar carries the pane
+       toggles, pager and triage cluster.
        --------------------------------------------------------------- */
-    .app--vscode-layout {
-      --vscode-density-pad: 6px 12px;
-      --vscode-chrome-fg: var(--studio-fg-dim);
-      --vscode-chrome-bg: #181825;
-    }
-    /* Slimmer top header. Brand stays; dev tools menu stays. The
-       project switcher disappears once a task is open — its job moves to
-       the status bar in slice 1, to the activity bar in slice 3. */
-    .app--vscode-layout .header {
-      min-height: 30px;
-      padding: 2px 10px;
-    }
-    .app--vscode-layout.app--task-open app-project-tabs {
-      display: none;
-    }
     /* Detail view: collapse the multi-row header to a single thin strip
        and tighten pane padding so the chat starts close to the top. */
-    .app--vscode-layout .detail {
+    .studio .detail {
       gap: var(--studio-spacing-0);
     }
-    .app--vscode-layout .detail__header {
+    .studio .detail__header {
       padding: var(--studio-compat-space-4) var(--studio-compat-space-2);
       align-items: center;
       gap: var(--studio-spacing-2);
       min-height: 28px;
     }
-    .app--vscode-layout .detail__back {
+    .studio .detail__back {
       width: 22px;
       height: 22px;
       font-size: var(--studio-font-size-sm);
       border-radius: var(--studio-compat-radius-6);
     }
-    .app--vscode-layout .detail__title {
+    .studio .detail__title {
       font-size: var(--studio-font-size-md);
       padding: var(--studio-compat-space-6) var(--studio-spacing-1);
       margin-left: calc(-1 * var(--studio-spacing-1));
       gap: var(--studio-compat-space-2);
     }
-    .app--vscode-layout .detail__project {
+    .studio .detail__project {
       font-size: var(--studio-compat-type-6);
       padding: var(--studio-spacing-0) var(--studio-spacing-1);
     }
-    .app--vscode-layout .detail__meta {
+    .studio .detail__meta {
       display: none;
     }
     /* Hide the secondary command deck and the pane-toggle bar inside the
-       detail view. Their controls land in the status bar (status-bar
-       component) and the per-pane "i" Meta toggle. The user can still
-       start/stop runs from the chat composer. */
-    .app--vscode-layout .detail app-command-deck,
-    .app--vscode-layout .detail app-pane-toggle-bar,
-    .app--vscode-layout .detail__panes-toolbar {
+       detail view. Their controls live in the view bar's task toolbar and
+       the per-pane "i" telemetry toggle. The user can still start/stop runs
+       from the chat composer. */
+    .studio .detail app-command-deck,
+    .studio .detail app-pane-toggle-bar,
+    .studio .detail__panes-toolbar {
       display: none;
     }
     /* Pane chrome removed — panels sit flush on the detail surface. */
-    .app--vscode-layout .pane {
+    .studio .pane {
       border: none;
       border-radius: var(--studio-radius-none);
       background: transparent;
       box-shadow: none;
     }
-    .app--vscode-layout .pane__header {
+    .studio .pane__header {
       padding: var(--studio-spacing-1) var(--studio-compat-space-5);
       min-height: 28px;
     }
-    .app--vscode-layout .pane__title {
+    .studio .pane__title {
       font-size: var(--studio-font-size-sm);
       letter-spacing: 0;
     }
-    .app--vscode-layout .pane__title-icon {
+    .studio .pane__title-icon {
       font-size: var(--studio-font-size-sm);
     }
-    /* When the meta-pane is closed, hide the verbose telemetry chips on
-       the protocol header. The "i" toggle inside the protocol pane can
-       reveal them again without forcing the user to read them by default. */
-    .app--vscode-layout:not(.app--vscode-meta-open) .pane__telemetry,
-    .app--vscode-layout:not(.app--vscode-meta-open) .pane__session-chip,
-    .app--vscode-layout:not(.app--vscode-meta-open) .pane__watchdog {
+    /* Hide the verbose telemetry chips on the protocol header until the
+       "i" toggle inside the protocol pane reveals them. */
+    .studio:not(.studio--telemetry-open) .pane__telemetry,
+    .studio:not(.studio--telemetry-open) .pane__session-chip,
+    .studio:not(.studio--telemetry-open) .pane__watchdog {
       display: none;
     }
-    .app--vscode-layout .pane__body {
+    .studio .pane__body {
       padding: var(--studio-spacing-0);
     }
     /* Inspector tabs ride on `<app-pane-tabs variant="pill">` since F38;
      * the wrapper container keeps `.inspector__header` for layout. */
-    .app--vscode-layout .inspector__header {
+    .studio .inspector__header {
       padding: var(--studio-spacing-0);
-    }
-
-    /*
-     * Kanban board design spec V1 (flag: Frontend:KanbanDesignSpecV1, default off)
-     * Spec: docs/mockups/kanban-board-design/. Slice 1 lands the locked
-     * grid template, the lane spacing rhythm, and the card sizing rules.
-     * Off keeps the legacy flex layout untouched.
-     */
-    .app--kanban-spec-v1 .dashboard {
-      display: grid;
-      /* repeat(N, minmax(220px, 1fr)) - N is hard-coded at 7 for the
-         current ADR-0025 lane vocabulary. Slice 4 reads N from the
-         visible-lane count. */
-      grid-template-columns: repeat(7, minmax(220px, 1fr));
-      gap: var(--studio-spacing-1);
-      padding: var(--studio-spacing-4);
-      background: var(--surface-2, var(--studio-bg-elevated));
-      align-items: stretch;
-      width: 100%;
-      max-width: none;
-    }
-    .app--kanban-spec-v1 .lane-group {
-      display: contents;
-      background: transparent;
-      border: 0;
-      padding: var(--studio-spacing-0);
-    }
-    .app--kanban-spec-v1 .lane-group__head {
-      display: none;
-    }
-    .app--kanban-spec-v1 .lane-group__lanes {
-      display: contents;
-      gap: var(--studio-spacing-0);
-    }
-    .app--kanban-spec-v1 .column {
-      background: var(--surface-1, var(--studio-bg-elevated));
-      border: 1px solid var(--studio-border);
-      border-radius: var(--studio-compat-radius-7);
-      padding: var(--studio-spacing-1) var(--studio-spacing-2) var(--studio-spacing-2);
-      min-width: 0;
-      flex: initial;
-      gap: var(--studio-spacing-2);
-    }
-    .app--kanban-spec-v1 .column__header {
-      height: 36px;
-      padding-bottom: var(--studio-spacing-0);
-      gap: var(--studio-spacing-2);
-    }
-    .app--kanban-spec-v1 .column__title {
-      font-size: var(--studio-font-size-md);
-    }
-    .app--kanban-spec-v1 .column__count {
-      font-size: var(--studio-font-size-sm);
-    }
-    .app--kanban-spec-v1 .column-rail {
-      width: 48px;
-      min-width: 48px;
-      flex: 0 0 48px;
-      border-radius: var(--studio-compat-radius-7);
-      padding: var(--studio-spacing-2) var(--studio-spacing-1);
     }

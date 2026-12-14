@@ -9,6 +9,7 @@ export { TriageController } from './state/triage-controller.service';
 export { LanePagerService } from './state/lane-pager.service';
 export { AcceptanceRefusalActions } from './state/acceptance-refusal-actions.service';
 export { taskPhoneLayout } from './state/phone-layout';
+export { ExclusiveMarkActions, exclusiveMenuItems, exclusiveTriageButton } from './state/exclusive-mark-actions.service';
 export {
   AcceptanceRefusalStore,
   acceptanceRefusalFor,

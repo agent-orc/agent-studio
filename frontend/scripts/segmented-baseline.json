@@ -2,19 +2,15 @@
   "documented": {
     "src/app/components/dossier-slice-link/dossier-slice-link.html": {
       "reason": "A card's document chip toggles a board-wide highlight, including other chips for the same document. The chip is separate from task navigation.",
-      "controls": ["testid:testId():pressed"]
+      "controls": [
+        "testid:testId():pressed"
+      ]
     },
     "src/app/features/project-detail/components/document-board/document-board.component.html": {
       "reason": "Each filter chip toggles an independent selection. Multiple choices can stay pressed within the same filter group.",
       "controls": [
         "testid:'document-filter-' + group.group + '-' + chip.id:pressed",
         "testid:document-only-check:pressed"
-      ]
-    },
-    "src/app/app.html": {
-      "reason": "Studio navigation and independent pane controls keep their own semantics.",
-      "controls": [
-        "testid:'lane-group-focus-' + g.id:pressed"
       ]
     },
     "src/app/components/file-source-history/file-source-history.component.html": {
@@ -95,12 +91,6 @@
       "reason": "Filter chips with counts support many independently applied filters.",
       "controls": [
         "testid:'kanban-filter-type-' + opt.value:pressed"
-      ]
-    },
-    "src/app/features/board/components/project-tabs/project-tabs.component.html": {
-      "reason": "Project navigation tabs retain their tablist semantics.",
-      "controls": [
-        "testid:'auto-toggle-' + name:class"
       ]
     },
     "src/app/features/tokens/components/token-usage-section/token-usage-section.component.html": {
@@ -221,24 +211,18 @@
     },
     "src/app/features/focus-graph/focus-graph.component.html": {
       "reason": "Graph type chips toggle independent filters and may be active together.",
-      "controls": ["class:chip:pressed"]
-    },
-    "src/app/features/studio-shell/components/studio-activity-bar/studio-activity-bar.component.html": {
-      "reason": "Activity bar buttons navigate among product areas and expose the current destination with aria-current.",
       "controls": [
-        "testid:'studio-ab-' + item.key:class",
-        "testid:studio-ab-chats:class",
-        "testid:studio-ab-workbenches:class",
-        "testid:studio-ab-graph:class"
+        "class:chip:pressed"
       ]
     },
     "src/app/features/studio-shell/components/studio-tab-actions/studio-tab-actions.component.html": {
-      "reason": "Pane visibility buttons are independent toggles.",
+      "reason": "Pane visibility buttons and the board Filters panel button are independent toggles.",
       "controls": [
         "testid:studio-board-dossier-toggle:pressed",
         "testid:studio-pane-toggle-git:pressed",
         "testid:studio-pane-toggle-prompt:pressed",
-        "testid:studio-pane-toggle-protocol:pressed"
+        "testid:studio-pane-toggle-protocol:pressed",
+        "testid:studio-board-filters-toggle:pressed"
       ]
     },
     "src/app/features/orchestrator/components/prompt-catalogue-nav/prompt-catalogue-nav.component.html": {
@@ -271,6 +255,31 @@
       "reason": "Tags are a pick-many set of independent toggles; the segmented control is single-select. The chips share one Tab stop through RovingFocusDirective.",
       "controls": [
         "testid:'create-tag-' + t.id:pressed"
+      ]
+    },
+    "src/app/features/studio-shell/components/studio-sidebar/studio-sidebar.html": {
+      "reason": "Only the sidebar Chat item reports aria-pressed: it toggles the orchestrator side sheet beside the open view. The other items navigate and carry aria-current.",
+      "controls": [
+        "testid:'studio-nav-' + item.id:pressed"
+      ]
+    },
+    "src/app/features/task-detail/components/protocol-pane/protocol-pane/protocol-pane.component.html": {
+      "reason": "The protocol pane's i button is a single on/off toggle that shows or hides the telemetry chips; there is no set of choices to pick from.",
+      "controls": [
+        "testid:pane-meta-toggle:pressed"
+      ]
+    },
+    "src/app/features/task-detail/components/concept-preview-frame/concept-preview-frame.component.html": {
+      "reason": "AGT-5027: the source view and maximize buttons are independent on/off toggles of one frame, not a choice between options.",
+      "controls": [
+        "testid:concept-preview-maximize:pressed",
+        "testid:concept-preview-source:pressed"
+      ]
+    },
+    "src/app/features/task-detail/components/concept-preview-workbench/concept-preview-workbench.component.html": {
+      "reason": "AGT-5027: the preview list is a wrapping list of chips, one per delivered file, link or session entry, and a session entry carries its own remove button beside its chip.",
+      "controls": [
+        "testid:concept-preview-option:pressed"
       ]
     }
   }

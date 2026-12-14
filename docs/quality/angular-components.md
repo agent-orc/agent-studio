@@ -10,7 +10,7 @@ appliesTo: {"projects":["*"],"technologies":["angular"],"taskAreas":["frontend"]
 # Angular component guide
 
 Use this page for Angular component and SCSS changes. The product-wide
-[style-guide hard rules](./design/style-guide-hard-rules.md) are mandatory and
+[Studio design rules](./design/studio-design-rules.md) are mandatory and
 win over a local component convention. The detailed component inventory remains
 in the [frontend style guide](./frontend/style-guide/README.md).
 
@@ -38,7 +38,7 @@ in the [frontend style guide](./frontend/style-guide/README.md).
    place. Text that only happens to contain a number does not need it.
 
 The first three items are anchored by the
-[hard-rule page](./design/style-guide-hard-rules.md),
+[Studio design rules](./design/studio-design-rules.md),
 [token guide](./frontend/style-guide/tokens.md), and
 [canonical component index](./frontend/style-guide/README.md). The tabular
 number pattern is already used by project, task, and usage metrics throughout

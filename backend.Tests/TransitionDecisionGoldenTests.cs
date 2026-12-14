@@ -53,6 +53,10 @@ public sealed class TransitionDecisionGoldenTests
                 new("prior-2", ["requirements"], [])]) }, TransitionAction.DegradeWithFollowUp);
         yield return Case("test budget spent", Facts("ProductFailure", "tests-and-evidence", "block")
             with { Counters = new(AutomaticRounds: 4) }, TransitionAction.Escalate);
+        // AGT-5018 (E3): a concept whose review keeps blocking waits for its concept review.
+        yield return Case("concept review budget spent", Facts("ProductFailure", "tests-and-evidence", "block", taskMode: "concept")
+            with { Counters = new(AutomaticRounds: 4) }, TransitionAction.HumanReview);
+        yield return Case("concept infra exhausted", Facts("ReviewInfra", taskMode: "concept"), TransitionAction.Escalate);
         yield return Case("infra retry", Facts("ReviewInfra")
             with { Gate = new(InfrastructureRetryAvailable: true) }, TransitionAction.ReviewInfrastructureRetry);
         yield return Case("infra exhausted", Facts("ReviewInfra"), TransitionAction.Escalate);
@@ -209,13 +213,13 @@ public sealed class TransitionDecisionGoldenTests
     }
 
     private static TransitionFacts Facts(string outcome, string? aspect = null, string? status = null,
-        string? finding = null, string? classification = null)
+        string? finding = null, string? classification = null, string? taskMode = null)
     {
         ReviewFollowUpFinding[] findings = aspect is null ? [] : [new(aspect, status, "Review finding",
             Finding: finding, Classification: classification)];
         ReviewVerdictDto[] verdicts = aspect is null ? [] : [new(aspect, status!,
             classification ?? "Review", "Review finding", Missing: finding)];
         return new(new("card", "4-auto-review"), new("attempt", true, new("refs/results/delivery", "abc", "attempt")),
-            new(outcome, findings, new ReviewPlanDto([], []), verdicts), new(), new(), new());
+            new(outcome, findings, new ReviewPlanDto([], [], TaskMode: taskMode), verdicts), new(), new(), new());
     }
 }

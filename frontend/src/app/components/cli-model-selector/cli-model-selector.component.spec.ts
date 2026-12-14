@@ -6,7 +6,7 @@ import { CliModelSelectorComponent } from './cli-model-selector.component';
 import type { CliModelInfo } from '../../features/cli';
 import { CliCatalogStore } from '../../features/cli';
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
-import { ModelPriceStore } from '../../features/tokens/model-prices';
+import { ModelPriceStore } from '../../domain/tokens/model-prices';
 
 /**
  * Studio picker specs: the historical inputs/outputs and testids survive, the

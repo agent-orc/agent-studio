@@ -174,9 +174,14 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     foreach (var raw in (builder.Configuration["Security:TrustedProxyAddresses"] ?? "")
                  .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
     {
-        if (!System.Net.IPAddress.TryParse(raw, out var address))
+        // AGT-5030: a CIDR range trusts a proxy whose address the platform assigns,
+        // such as an ingress controller pod in the k3s pod network.
+        if (raw.Contains('/') && System.Net.IPNetwork.TryParse(raw, out var network))
+            options.KnownIPNetworks.Add(network);
+        else if (System.Net.IPAddress.TryParse(raw, out var address))
+            options.KnownProxies.Add(address);
+        else
             throw new InvalidOperationException($"Invalid Security:TrustedProxyAddresses entry: {raw}");
-        options.KnownProxies.Add(address);
     }
 });
 // AGT-3230: the networked edge sends a one-year HSTS with includeSubDomains;
@@ -396,6 +401,7 @@ builder.Services.AddModelRouting();
 builder.Services.AddOperator(builder.Configuration, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddOrchestrator(publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddTeamMembers(publicDemoExecutionProfile, registrationOrder);
+builder.Services.AddTeamEvaluation(publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddPipeline(registrationOrder);
 builder.Services.AddProjectChat(registrationOrder);
 builder.Services.AddProjectGraph();

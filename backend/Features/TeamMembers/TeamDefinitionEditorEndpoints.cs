@@ -61,6 +61,26 @@ internal static class TeamDefinitionEditorEndpoints
         group.MapPost("/templates/publish", (HttpContext context, JsonElement request, TeamTemplateCatalog catalog) =>
             Execute(context, scope, (team, owner) => Publication(catalog.Publish(team, Read<TeamTemplateDraft>(request), owner))));
 
+        group.MapPost("/evaluation", async (HttpContext context, TeamEvaluationService evaluation,
+            ILogger<TeamEvaluationService> logger) =>
+        {
+            Task<TeamEvaluation>? read = null;
+            var refused = Execute(context, scope, (team, _) =>
+            {
+                read = evaluation.ReadAsync(team, context.RequestAborted);
+                return Results.Empty;
+            });
+            if (read is null) return refused;
+            try { return Results.Ok(await read); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                or Microsoft.Data.Sqlite.SqliteException)
+            {
+                logger.LogWarning(error, "The team evaluation could not be computed.");
+                return Results.Problem("The team figures could not be read. Try again after checking the Studio data.",
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+        });
+
         var hiring = group.MapGroup("/hiring");
         hiring.MapPost("/brief", (HttpContext context, PeoplePartner partner) =>
             Execute(context, scope, (team, owner) => Results.Ok(partner.Brief(team, owner.User))));

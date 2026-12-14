@@ -397,7 +397,7 @@ Event types, the fact each one publishes, and the suggested operations:
 | Type | Published when | Suggested operations |
 |---|---|---|
 | `escalation.opened` | A card enters `5e-escalated` | `card.inspect`, `card.continue`, `card.move` |
-| `human-review.ready` | A card enters `5-human-review` | `card.inspect`, `card.accept`, `card.continue` |
+| `human-review.ready` | A card enters `5-human-review`. On `GET /api/operator/attention` a concept card that waits for its concept review carries `conceptReview: true` and is listed under Concept review (AGT-5018). | `card.inspect`, `card.accept`, `card.continue` |
 | `decision-card.opened` | A decision card is pending | `card.inspect`, `owner.decide` |
 | `backend.stalled` | The watcher opened a stall case of kind `host-offline`, `host-overload`, `memory-pressure`, `deploy-drift`, `claim-refusal`, or `batch-gate-stuck` | `stalls.inspect`, `capacity.read` |
 | `progress.idle-with-ready` | The watcher opened a stall case of kind `idle-capacity` or `fleet-claim-stall` | `stalls.inspect`, `capacity.read` |

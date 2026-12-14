@@ -21,6 +21,7 @@ import type { TaskDetail, TaskRunActivityKind } from '../../../../models/task.mo
 import { TASK_DETAIL_PRIMARY_SHORTCUT, taskPhoneLayout, type AcceptanceRefusal } from '../../../task-detail/runtime';
 import { AcceptanceRefusalComponent } from '../../../task-detail/components/acceptance-refusal/acceptance-refusal.component';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
 
 const RUN_ACTIVITY_TONES: Readonly<Record<TaskRunActivityKind, StatusTone>> = {
   active: 'running',
@@ -104,6 +105,7 @@ export interface StudioTabTriage {
     PendingButtonDirective,
     AcceptanceRefusalComponent,
     DecisionFocusDirective,
+    CountBadgeComponent,
   ],
   templateUrl: './studio-tab-actions.component.html',
   styleUrl: './studio-tab-actions.component.scss',
@@ -118,6 +120,9 @@ export class StudioTabActionsComponent {
   /** Board tab actions. */
   readonly boardActionsVisible = input.required<boolean>();
   readonly groupByDossier = input.required<boolean>();
+  /** The board filter panel (formerly the activity-bar Filters panel) and its active filter count. */
+  readonly filtersOpen = input(false);
+  readonly filterCount = input(0);
 
   /** Blocks every mutating action while an update is in flight. */
   readonly mutationsBlocked = input.required<boolean>();
@@ -140,6 +145,7 @@ export class StudioTabActionsComponent {
 
   readonly navigateDocumentHistory = output<1 | -1>();
   readonly toggleGroupByDossier = output<void>();
+  readonly toggleFilters = output<void>();
   readonly addTask = output<void>();
   readonly togglePane = output<'prompt' | 'protocol' | 'git'>();
   readonly previousTask = output<void>();

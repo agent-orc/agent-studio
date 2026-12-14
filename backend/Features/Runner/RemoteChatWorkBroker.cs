@@ -462,7 +462,8 @@ public sealed record RemoteChatWorkStatus(
     string? HostName,
     DateTime QueuedAt,
     DateTime? StartedAt,
-    string? Reason);
+    string? Reason,
+    int? QueuePosition = null);
 
 public sealed record RemoteChatUsage(
     string HostName,

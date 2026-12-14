@@ -1104,7 +1104,7 @@ class HostAdapterTests(unittest.TestCase):
         self.assertIn(f"RUNNER_RELEASE_COMMIT={commit}", dockerfile)
         self.assertIn("RUNNER_RELEASE_BUILT_AT=2026-11-09T10:12:03Z", dockerfile)
         self.assertIn(f"org.agent-studio.review-plan={result['planDigest']}", dockerfile)
-        self.assertIn("npm install --global @openai/codex@0.172.0 @anthropic-ai/claude-code@2.1.332", dockerfile)
+        self.assertIn("npm install --global @openai/codex@0.177.4 @anthropic-ai/claude-code@2.1.332", dockerfile)
         self.assertIn("USER root\nRUN npm install", dockerfile)
         self.assertIn("USER agent\nCOPY", dockerfile)
 
@@ -1347,26 +1347,28 @@ class RuntimeCatalogTests(unittest.TestCase):
         self.assertEqual(("v1.2.3", published, "sha256-studio"),
                          (studio["release"], studio["revision"], studio["integrity"]))
 
-    def test_keeps_the_previous_deploy_and_hand_records_and_prunes_older_releases(self):
+    def test_keeps_hand_records_and_without_a_reader_cohort_prunes_nothing(self):
+        # AGT-5032: only a retention with the observed reader cohort retires generations
+        # (test_runtime_retention.py). A write without one, like the hand rebuild, only adds.
         self.catalog.mkdir()
         hand = {"role": "runner", "release": "hand", "revision": "f" * 40, "integrity": None,
                 "archive": "hand.zip", "sha256": "0" * 64, "entryPoint": "agent-host.dll"}
         (self.catalog / "catalog.json").write_text(json.dumps([hand]))
         first = self.write("a" * 32, "1" * 40)["records"]
         second = self.write("b" * 32, "2" * 40)["records"]
-        # A retry of the same deploy replaces its generation instead of adding one.
+        # A retry of the same deploy keeps its generation instead of adding one.
         self.write("b" * 32, "2" * 40)
         self.assertEqual([hand, *first, *second], self.records())
 
         third = self.write("c" * 32, "3" * 40)
 
-        self.assertEqual([hand, *second, *third["records"]], self.records())
-        self.assertEqual(first, third["pruned"])
-        self.assertEqual(sorted({record["archive"] for record in first}), third["removedArchives"])
+        self.assertEqual([hand, *first, *second, *third["records"]], self.records())
+        self.assertEqual(([], [], None), (third["pruned"], third["removedArchives"], third["retention"]))
         on_disk = {path.name for path in self.catalog.glob("*.zip")}
-        self.assertEqual({record["archive"] for record in second + third["records"]}, on_disk)
+        self.assertEqual({record["archive"] for record in first + second + third["records"]}, on_disk)
         generations = json.loads((self.catalog / "deploy-generations.json").read_text())
-        self.assertEqual(["b" * 32, "c" * 32], [item["owner"] for item in generations])
+        self.assertEqual(["a" * 32, "b" * 32, "c" * 32], [item["owner"] for item in generations])
+        self.assertEqual(["1" * 40, "2" * 40, "3" * 40], [item["commit"] for item in generations])
 
     def test_an_unreadable_catalog_fails_before_any_change(self):
         self.catalog.mkdir()

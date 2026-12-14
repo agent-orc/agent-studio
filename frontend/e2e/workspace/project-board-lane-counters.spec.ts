@@ -1,6 +1,7 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { openProjectDirectory } from '../helpers/studio-nav';
 
 const PROJECT = 'Lane Counter Project';
 const WATCH_PATH = 'C:/fixtures/lane-counter-project';
@@ -240,6 +241,7 @@ async function boot(page: Page, grouped: () => typeof GROUPED = () => GROUPED): 
 
 test('Explorer Project Board row shows subtle live lane counters', async ({ page }) => {
   await boot(page);
+  await openProjectDirectory(page);
 
   const board = page.getByTestId(`studio-explorer-project-board-${PROJECT}`);
   await expect(board).toBeVisible();
@@ -272,6 +274,7 @@ test('Explorer Project Board row shows subtle live lane counters', async ({ page
 
 test('project context menu is scoped to the project row', async ({ page }) => {
   await boot(page);
+  await openProjectDirectory(page);
 
   const projectRow = page.getByTestId(`studio-explorer-project-${PROJECT}`);
   const boardRow = page.getByTestId(`studio-explorer-project-board-${PROJECT}`);
@@ -293,6 +296,7 @@ test('project context menu is scoped to the project row', async ({ page }) => {
 
 test('each lane counter explains its lane via the canonical appTooltip', async ({ page }) => {
   await boot(page);
+  await openProjectDirectory(page);
 
   await expect(page.getByTestId(`studio-explorer-project-board-counts-${PROJECT}`)).toBeVisible();
 

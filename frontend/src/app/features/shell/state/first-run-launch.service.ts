@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { AuthService } from '../../../services/auth.service';
-import { WorkspaceOverlaysService } from './workspace-overlays.service';
+import { WorkspaceOverlaysService } from '../../../core/workspace/workspace-overlays.service';
 import { ShellAccessService } from '../../../services/shell-access.service';
 
 /** Offers first-run guidance after authentication without replacing a deep link. */

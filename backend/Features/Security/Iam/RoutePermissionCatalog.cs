@@ -530,7 +530,9 @@ public static class RoutePermissionCatalog
             "decision/reopen", "promote-concept", "concept-dossier", "planning-closure",
             "magazine-deliverable", "magazine-deliverable/preview",
             // AGT-4782: an operator park holds a card in its lane, like a move to Backlog did.
-            "park", "unpark");
+            "park", "unpark",
+            // AGT-5029: the operator mark "run alone in this project".
+            "exclusive");
         Under("POST", IamPermissions.ProjectRunsOperate, "/api/tasks/{}",
             "review-observations", "review-observations/{}/later-evidence", "review-observations/{}/finding-outcomes");
         Under("W", IamPermissions.ProjectCardsWrite, "/api/projects/{}", "auto-tag/backfill", "auto-tag/backfill-jobs", "tag-maintenance/**");

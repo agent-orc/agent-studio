@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using AgentStudio.DecisionRecords;
 using AgentStudio.Registry;
+using AgentStudio.Security;
 using AgentStudio.TeamMembers;
 
 namespace AgentStudio.Tasks;
@@ -81,8 +82,7 @@ public sealed partial class CardStewardCheck
             {
                 ct.ThrowIfCancellationRequested();
                 if (!StillCurrent(project.WorkspaceId, activation)) return;
-                await CheckTeamMemberAsync(hold.Input with { DecisionId = hold.Id, TaskId = hold.TaskId }, project, activation, ct, hold)
-                    .ConfigureAwait(false);
+                await DecideHoldAsync(hold, project, activation, ct).ConfigureAwait(false);
             }
             finally { _slots.Release(); }
         }
@@ -96,22 +96,86 @@ public sealed partial class CardStewardCheck
         }
     }
 
-    private void RecordHoldOutcome(BriefHoldReview hold, TeamMemberActivationV1 activation, BriefCheckOutcome outcome)
+    // AGT-4982: the hold runs through the team decision flow in Shadow. The Card steward
+    // decides by the right its team file grants for card.object; every step is advisory.
+    private async Task DecideHoldAsync(BriefHoldReview hold, ProjectRecord project, TeamMemberActivationV1 steward,
+        CancellationToken ct)
     {
-        if (outcome.HoldVerdict is not { } verdict)
+        var revision = BriefCheckGate.Hash(hold.Input.Summary, hold.Input.Brief);
+        var request = new TeamDecisionRequest(hold.Id, new(project.WorkspaceId, project.Id), steward.InstanceId!,
+            CardStewardRole.Object, hold.TaskId ?? hold.Input.CardKey ?? hold.Id, revision,
+            [BriefHoldVerdict.Release, BriefHoldVerdict.Edit, BriefHoldVerdict.Keep], hold, Shadow: true);
+        try
         {
-            RecordHoldUnavailable(hold, outcome.Detail ?? "The Card steward did not return a hold verdict.");
+            // Shadow applies no effect, and the hold record is bound to the revision it held.
+            await coordinator.DecideAsync(request, () => HoldPlan(request), new HoldRunner(this, project, hold),
+                () => revision, effect: null, ct).ConfigureAwait(false);
+        }
+        catch (SecurityOperationException ex)
+        {
+            RecordHoldUnavailable(hold, "The team definition could not be read: " + ex.Message);
             return;
         }
-        var now = clock.GetUtcNow().UtcDateTime;
-        var decider = new StudioDecisionDecider("team-member", activation.InstanceId!, verdict.Verdict, now, Shadow: true)
-            .WithSources(outcome.ReadSources, outcome.Citations).WithRun(outcome.VersionRun);
-        decisionRecords.CompleteBriefHold(hold.Id, new("brief-check-shadow", now, StudioDecisionStatuses.Open,
-            verdict.Verdict, verdict.Reason, [decider], verdict.Sensitivity)
+        decisionRecords.CompleteBriefHold(hold.Id, null);
+    }
+
+    private (StudioTeamDecisionPlan, string?) HoldPlan(TeamDecisionRequest request)
+    {
+        try
         {
-            SensitivityReason = verdict.SensitivityReason,
-            RequiredChange = verdict.RequiredChange,
-        });
+            return coordinator.ReadPlan(request);
+        }
+        catch (SecurityOperationException ex) when (ex.Status == 404)
+        {
+            // Before a team file names the steward, the Shadow pilot keeps its single verdict.
+            return (new(request.MemberId, TeamDecisionRight.Alone, null, null, null, [TeamDecisionRight.Owner],
+                request.Outcomes, Note: "No published team names this member. In Shadow it decides alone."), null);
+        }
+    }
+
+    /// <summary>
+    /// Runs a hold verdict for any team member the flow asks: the steward, its second-opinion
+    /// giver, its dispute decider or an upward decider. The rating arrives with the verdict.
+    /// </summary>
+    private sealed class HoldRunner(CardStewardCheck check, ProjectRecord project, BriefHoldReview hold) : ITeamVerdictRunner
+    {
+        public TeamVerdictRun Start(TeamVerdictInput input, CancellationToken ct)
+        {
+            var verdict = Task.Run(() => check.HoldVerdictAsync(project, hold, input, ct), CancellationToken.None);
+            return new(RatingAsync(verdict), verdict);
+        }
+
+        private static async Task<string> RatingAsync(Task<TeamMemberVerdict> verdict) =>
+            (await verdict.ConfigureAwait(false)).Sensitivity;
+    }
+
+    private async Task<TeamMemberVerdict> HoldVerdictAsync(ProjectRecord project, BriefHoldReview hold,
+        TeamVerdictInput input, CancellationToken ct)
+    {
+        var activation = activations.FindInstance(project.WorkspaceId, input.MemberId);
+        if (activation is null || activation.State is not (TeamMemberStates.Active or TeamMemberStates.Shadow)
+            || !TeamMemberGroundsPolicy.AllowsProject(activation, project.Id, hold.Input.Project))
+            throw new InvalidOperationException("The team member is not active or shadowing in this project.");
+
+        var outcome = await CheckTeamMemberAsync(hold.Input with { DecisionId = hold.Id, TaskId = hold.TaskId },
+            project, activation, ct, hold, input).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        var current = CardStewardRole.Is(activation) ? StillCurrent(project.WorkspaceId, activation)
+            : !security.OperatorKillRequested && activations.FindInstance(project.WorkspaceId, activation.InstanceId!) is { } now
+                && now.State == activation.State && now.ActivationRevision == activation.ActivationRevision;
+        if (!current)
+            throw new InvalidOperationException("The team member's activation changed during the review.");
+        if (outcome?.HoldVerdict is not { } review)
+            throw new InvalidOperationException(outcome?.Detail ?? "The team member did not return a hold verdict.");
+
+        var decider = new StudioDecisionDecider("team-member", activation.InstanceId!, review.Verdict,
+            clock.GetUtcNow().UtcDateTime, Shadow: true)
+        {
+            Model = outcome.Model,
+            ThinkingLevel = outcome.ThinkingLevel,
+        }.WithSources(outcome.ReadSources, outcome.Citations).WithRun(outcome.VersionRun);
+        return new(activation.InstanceId!, review.Verdict, review.Reason, review.Sensitivity,
+            review.SensitivityReason, review.RequiredChange) { Decider = decider };
     }
 
     private void RecordHoldUnavailable(BriefHoldReview hold, string reason) =>

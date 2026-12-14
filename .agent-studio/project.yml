@@ -18,6 +18,8 @@ commands:
     - dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter Category!=MachineBound
     - dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound
     - bash scripts/npm-frontend.sh run test:ci
+    # AGT-5030: release image record and both k8s overlays (pinned kustomize and kubeconform).
+    - bash deploy/k8s/tests/k8s-package.test.sh
   lint:
     - bash scripts/npm-frontend.sh run lint
     - node scripts/lint-repository.mjs
@@ -43,6 +45,10 @@ testSuites:
     category: routine
     expectedDurationSeconds: 30
     command: node tools/studio-op/tools-contract.mjs
+  - id: k8s-package
+    category: routine
+    expectedDurationSeconds: 60
+    command: bash deploy/k8s/tests/k8s-package.test.sh
   - id: backend-routine
     category: routine
     expectedDurationSeconds: 1440
@@ -183,6 +189,10 @@ stages:
   - id: frontend-tests
     kind: test
     command: bash scripts/npm-frontend.sh run test:ci
+    memory: 1 GiB
+  - id: k8s-package-tests
+    kind: test
+    command: bash deploy/k8s/tests/k8s-package.test.sh
     memory: 1 GiB
   - id: frontend-lint
     kind: lint

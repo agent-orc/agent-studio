@@ -2,6 +2,7 @@ import { test, expect, Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 /**
  * Visual evidence spec for the lane-container header cleanup: captures
  * the default board and focus-expanded states into the job folder's
@@ -89,6 +90,7 @@ async function installBoardMocks(page: Page): Promise<void> {
     }
     await route.fallback();
   });
+  await stubMockedStudioSession(page);
   await page.route('**/api/watch-paths', async (route) => {
     await route.fulfill({ status: 200, contentType: 'application/json',
       body: JSON.stringify([{ name: FIXTURE_PROJECT, path: FIXTURE_WATCH, rootPath: FIXTURE_WATCH }]) });
@@ -137,7 +139,7 @@ test.describe('Lane container visual evidence', () => {
     fs.mkdirSync(JOB_RESULTS, { recursive: true });
     await installBoardMocks(page);
     await page.goto('/');
-    await expect(page.getByTestId('kanban-dashboard')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('studio-board')).toBeVisible({ timeout: 10_000 });
 
     await expect(page.getByTestId('lane-group-toggle-backlog')).toHaveCount(0);
     await expect(page.getByTestId('lane-group-toggle-active')).toHaveCount(0);
@@ -145,15 +147,15 @@ test.describe('Lane container visual evidence', () => {
     await page.screenshot({ path: path.join(JOB_RESULTS, 'after-rail-header-triangles-removed.png'), fullPage: false });
 
     // Active focus-expanded.
-    await page.getByTestId('lane-group-focus-active').click();
+    await page.keyboard.press('2');
     await expect(page.getByTestId('lane-group-active')).toBeVisible();
     await expect(page.getByTestId('lane-group-backlog')).toBeHidden();
     await expect(page.getByTestId('lane-group-decide')).toBeHidden();
     await page.screenshot({ path: path.join(JOB_RESULTS, 'after-active-focused.png'), fullPage: false });
-    await page.getByTestId('lane-group-focus-active').click();
+    await page.keyboard.press('2');
 
     // Done & Decide focus-expanded.
-    await page.getByTestId('lane-group-focus-decide').click();
+    await page.keyboard.press('3');
     await expect(page.getByTestId('lane-group-decide')).toBeVisible();
     await expect(page.getByTestId('lane-group-backlog')).toBeHidden();
     await expect(page.getByTestId('lane-group-active')).toBeHidden();

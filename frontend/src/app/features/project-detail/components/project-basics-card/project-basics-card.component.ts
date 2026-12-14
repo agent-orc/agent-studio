@@ -18,7 +18,7 @@ import { NotificationService } from '@studio/ui/services/notification.service';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';
 import { TaskService } from '../../../../services/task.service';
 // Service-only direct import avoids the Project Hub <-> shell component cycle.
-import { WorkspaceManagerService } from '../../../shell/state/workspace-manager.service';
+import { WorkspaceManagerService } from '../../../../core/workspace/workspace-manager.service';
 import { ProjectOverlaysService } from '../../state/project-overlays.service';
 import { ProjectRepositoryCardComponent } from '../project-repository-card/project-repository-card';
 import { ServerCheckoutNoticeComponent, ServerCheckoutStore, serverCheckoutMissing } from '../../../server-checkout';

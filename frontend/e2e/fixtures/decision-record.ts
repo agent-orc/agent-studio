@@ -111,3 +111,60 @@ export async function stubDecisionDetail(page: Page, rich = false): Promise<void
     aftermath: [{ card: 'AGT-183', link: '#/tasks/AGT-183', reviewOutcome: 'passed', reviewedAt: decidedAt, linkedBugs: ['AGT-184'] }],
   } }));
 }
+
+const holdAt = '2026-12-13T09:12:00Z';
+const teamVersion = '7b'.repeat(20);
+const teamStep = (role: string, extra: Record<string, unknown> = {}) => ({
+  flow: 'sha256:brief-rev-4', role, decisionKind: 'card.object', right: 'with-second-opinion', teamVersion,
+  shadow: true, ...extra,
+});
+const steward = {
+  kind: 'team-member' as const, identity: 'prs_card_steward', verdict: 'release', atUtc: '2026-12-13T09:13:10Z',
+  shadow: true, model: 'gpt-6-sol', thinkingLevel: 'medium',
+};
+const qualityLead = {
+  kind: 'team-member' as const, identity: 'prs_quality_lead', verdict: 'keep', atUtc: '2026-12-13T09:13:02Z',
+  shadow: true, model: 'claude-sonnet-5-5', thinkingLevel: 'high',
+};
+const projectLead = {
+  kind: 'team-member' as const, identity: 'prs_project_lead', verdict: 'keep', atUtc: '2026-12-13T09:14:20Z',
+  shadow: true, model: 'gpt-6-sol', thinkingLevel: 'high',
+};
+
+/** AGT-4982: a Card steward brief-check hold decided by the team in Shadow, split and adjudicated. */
+export const shadowHoldDecision: DecisionRecord = {
+  id: 'DEC-AGT-58',
+  project: 'PROJ-002',
+  question: 'Brief check for AGT-412: hold or release?',
+  status: 'open',
+  options: [
+    { id: 'findings', label: 'Hold for findings' }, { id: 'release', label: 'Release' },
+    { id: 'release-after-edit', label: 'Release after edit' }, { id: 'keep', label: 'Keep holding' },
+  ],
+  choice: 'findings',
+  reasons: 'The brief names no follow-up card for the deferred migration.',
+  sensitivity: 'sensitive',
+  places: { cardKeys: ['AGT-412'], teamMemberIds: ['prs_card_steward', 'prs_quality_lead', 'prs_project_lead'], dossierEntries: [] },
+  deciders: [steward, qualityLead, projectLead],
+  timeline: [
+    { atUtc: holdAt, kind: 'findings', status: 'open', choice: 'findings', deciders: [],
+      reasons: 'The brief names no follow-up card for the deferred migration.' },
+    { atUtc: '2026-12-13T09:12:40Z', kind: 'team-start', status: 'open', deciders: [],
+      reasons: `The team grants 'with-second-opinion' for 'card.object' in team version ${teamVersion}.`,
+      teamDecision: teamStep('start') },
+    { atUtc: qualityLead.atUtc, kind: 'team-second-opinion', status: 'open', choice: 'keep', deciders: [qualityLead],
+      sensitivity: 'sensitive', reasons: 'Without the follow-up card the migration debt has no owner.',
+      teamDecision: teamStep('second-opinion', { memberId: qualityLead.identity }) },
+    { atUtc: steward.atUtc, kind: 'team-first', status: 'open', choice: 'release', deciders: [steward],
+      sensitivity: 'not-sensitive', reasons: 'The migration is named in the out-of-scope list, so the brief is complete.',
+      teamDecision: teamStep('first', { memberId: steward.identity }) },
+    { atUtc: steward.atUtc, kind: 'team-comparison', status: 'open', deciders: [],
+      reasons: "First verdict 'release' and second opinion 'keep' differ.", teamDecision: teamStep('comparison', { comparison: 'split' }) },
+    { atUtc: projectLead.atUtc, kind: 'team-dispute', status: 'open', choice: 'keep', deciders: [projectLead],
+      sensitivity: 'sensitive', reasons: 'Out of scope still needs a named card; keep the hold until it exists.',
+      teamDecision: teamStep('dispute', { memberId: projectLead.identity }) },
+    { atUtc: projectLead.atUtc, kind: 'team-outcome', status: 'open', choice: 'keep', deciders: [],
+      reasons: 'Decided by prs_project_lead as dispute: Out of scope still needs a named card; keep the hold until it exists.',
+      teamDecision: teamStep('outcome', { memberId: projectLead.identity }) },
+  ],
+};

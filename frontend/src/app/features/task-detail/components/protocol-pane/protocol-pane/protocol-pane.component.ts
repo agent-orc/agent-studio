@@ -75,7 +75,7 @@ import {
   rateLimitTooltip,
 } from './protocol-pane-view-model';
 import { generatedFileProvenance } from '../../generated-file-provenance.util';
-import { ModelPriceStore } from '../../../../tokens/model-prices';
+import { ModelPriceStore } from '../../../../../domain/tokens/model-prices';
 import { presentActivityEvents, stripLegacyCompletionLines } from '../activity-event-presentation';
 import { mergeReplayEvents, projectRunnerReplay } from '../runner-event-replay';
 import { RunnerReplayMetadataComponent } from '../runner-replay-metadata/runner-replay-metadata';
@@ -288,12 +288,11 @@ export class ProtocolPaneComponent implements OnDestroy {
   readonly screenshots = this.screenshotsPoll.screenshots;
   readonly plan = this.planPoll.plan;
 
-  /** Feature-flagged VS Code-style chrome. The "i" header button is only
-   *  rendered when the flag is on; otherwise legacy chrome stays visible. */
+  /** Next-gen chat flag and the "i" toggle for the header telemetry chips. */
   readonly featureFlags = inject(FeatureFlagsService);
 
-  toggleVsCodeMeta(): void {
-    this.featureFlags.setVsCodeMetaOpen(!this.featureFlags.vsCodeMetaOpen());
+  toggleTelemetry(): void {
+    this.featureFlags.setProtocolTelemetryOpen(!this.featureFlags.protocolTelemetryOpen());
   }
 
   /**

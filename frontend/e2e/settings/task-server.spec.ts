@@ -78,9 +78,6 @@ test.describe('Task Server settings section', () => {
   test.beforeEach(async ({ page }) => {
     mkdirSync(SHOT_DIR, { recursive: true });
     await page.setViewportSize({ width: 1600, height: 950 });
-    // Force the legacy (modal) layout so the section renders in the modal-backed
-    // settings overlay (same choice as workspace-settings-home.spec).
-    await page.addInitScript(() => { try { localStorage.setItem('atp.flag.vsCodeLayout', '0'); } catch { /* ignore */ } });
     await stubBackgroundApis(page);
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');
@@ -89,7 +86,7 @@ test.describe('Task Server settings section', () => {
   });
 
   test('querying and pending statistics leave connection status clear', async ({ page }) => {
-    await expect(page.getByTestId('studio-titlebar-settings')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('studio-nav-settings')).toBeVisible({ timeout: 30_000 });
     let answer!: () => void;
     const held = new Promise<void>(resolve => { answer = resolve; });
     await page.route('**/api/v1/management/status', async route => {
@@ -100,7 +97,7 @@ test.describe('Task Server settings section', () => {
         evidence: { ...MANAGEMENT_STATUS.evidence, state: 'pending', eventFiles: 0, artifactFiles: 0 },
       }) });
     });
-    await page.getByTestId('studio-titlebar-settings').click();
+    await page.getByTestId('studio-nav-settings').click();
     await page.getByTestId('workspace-settings-rail-task-server').click();
     await expect(page.getByTestId('task-server-querying')).toBeVisible();
     await expect(page.getByTestId('task-server-unavailable')).toHaveCount(0);
@@ -113,7 +110,7 @@ test.describe('Task Server settings section', () => {
   });
 
   test('rail + overview expose the Task Server section', async ({ page }) => {
-    await page.getByTestId('studio-titlebar-settings').click();
+    await page.getByTestId('studio-nav-settings').click();
     await expect(settingsHome(page)).toBeVisible();
     await expect(page.getByTestId('workspace-settings-rail-task-server')).toBeVisible();
     await expect(page.getByTestId('workspace-settings-rail-task-server')).toContainText('Task Server');
@@ -121,7 +118,7 @@ test.describe('Task Server settings section', () => {
   });
 
   test('section renders connection, store, evidence, clients, and management', async ({ page }) => {
-    await page.getByTestId('studio-titlebar-settings').click();
+    await page.getByTestId('studio-nav-settings').click();
     await dismissDevErrorDialog(page);
     await page.getByTestId('workspace-settings-rail-task-server').click();
 

@@ -47,7 +47,10 @@ routes, repair cards, and follow-ups without a parent route use
 `gpt-6.2-astra` is the strong tier, available only by explicit selection
 (pin-only since policy 2026-12-01).
 Older generations are superseded for automatic routing and remain selectable
-as pins where an execution host advertises them. Explicit installation
+as pins where an execution host advertises them.
+`gpt-6.3-astra` (released 11 December 2026) is in `explicitPinModels` only.
+No default, tier, floor, economy step, provider-rejection fallback or review
+step selects it. That needs a separate owner decision after the next deploy. Explicit installation
 settings for reviews, client and legacy profiles, and the orchestrator take
 precedence over the shipped defaults.
 
@@ -364,7 +367,7 @@ Superseded generations stay visible under "Older models" when a newer
 generation is advertised. Each row shows the
 current input/output list price from the TokenEconomy cost API
 (`POST /api/token-pricing/calculate`). Rates come from the pinned TokenEconomy
-catalog. Studio holds only the dated Fable 5.2 and GPT-6.2 seeds in
+catalog. Studio holds only the dated Fable 5.2, GPT-6.2 and GPT-6.3 Astra seeds in
 `TokenEconomyPriceProvider` until a published release carries them; see
 [token pricing](token-pricing.md#gpt-62-reporting-coverage-agt-4388). Token cost for
 GPT-6 runs comes from the same dated TokenEconomy price snapshots. Cached
@@ -385,6 +388,11 @@ discovered ladder even though the API model page lists a different API ladder.
 The [Sol model page](https://developers.openai.com/api/docs/models/gpt-6-sol)
 and [Luna model page](https://developers.openai.com/api/docs/models/gpt-6-luna)
 each list a 1,050,000 token context window.
+GPT-6.3 Astra requires codex-cli `0.177.1`, the first release that ships it.
+Execution hosts below that floor advertise it as unavailable without a provider
+request. At or above the floor, the same discovery and host acceptance probe
+decide availability. Studio pins codex-cli `0.177.4`, the release the
+13 December 2026 runner-01 probe used.
 The picker disables a missing model with a version reason when an older CLI is
 installed. Pricing and aliases come from TokenEconomy `0.3.7`, using
 [Anthropic's pricing](https://platform.claude.com/docs/en/about-claude/pricing)
@@ -640,6 +648,7 @@ The model registry carries the provider ladders and Codex context windows:
 | `gpt-6.1-sol` | Execution-host advertisements | CLI reported `minimal, low, medium, high, xhigh`; default `xhigh` | 1,050,000 |
 | `gpt-6.2-sol` | Execution-host advertisements, verified from codex-cli `0.166.0` | `low, medium, high, xhigh, max, ultra`; default `low` | 500,000 |
 | `gpt-6.2-astra` | Execution-host advertisements, verified from codex-cli `0.166.0` | `low, medium, high, xhigh, max, ultra`; default `low` | 272,000 |
+| `gpt-6.3-astra` | Execution-host advertisements, from codex-cli `0.177.1` | `low, medium, high, xhigh, max, ultra`; default `medium` | 272,000 |
 
 Codex availability comes from execution-host advertisements. The ledger
 uses the pinned TokenEconomy catalogue and the dated GPT-6.2 listings
@@ -652,6 +661,17 @@ High = `high`, Extra High = `xhigh`, Max = `max`, Ultra = `ultra` (Ultra adds
 automatic subagent delegation). The API has no `none` effort for 6.2, so a
 stored `none` resolves to `low`. The context column is the Codex
 default window; both models support 1M through `model_context_window`.
+
+The GPT-6.3 Astra row comes from `codex debug models` on 0.177.4 with the
+host's ChatGPT login (runner-01, 13 December 2026). Its ladder comes from the
+registry, not from live discovery. The CLI also lists `persistent`. Codex
+describes it as a mode that uses a 24-hour time budget. Studio leaves it out
+because the CodingAgentRunner launch path maps any level outside its own
+ladder to the CLI default, so the level cannot reach the CLI. Studio
+normalizes `persistent`, `minimal` and `none` to the model default `medium`. The
+GPT-6.2 rule that maps unoffered levels to `low` does not apply to it. The
+picker lists GPT-6.3 Astra first. The available default, GPT-6.2 Sol, still
+caps the leading generation, so GPT-6.2 does not move to "Older models".
 
 Every former hardcoded `ModelIds.ClaudeHaiku45` / `ModelIds.Gpt54Mini` runtime
 default (`OrchestratorRunner.DefaultModel`, `SummaryGenerationService`,

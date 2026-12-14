@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { ProjectUrlsPanelComponent } from './project-urls-panel.component';
 import type { RegistryWorkspaceListItem } from '../../../../models/task.model';
 import { ProjectUrlRecoveryService } from '../../services/project-url-recovery.service';
+import { WORKSPACE_DIRECTORY_PROVIDER } from '../../../../services/workspace-directory.provider';
 
 function workspacesWith(urls: RegistryWorkspaceListItem['projects'][number]['urls']): RegistryWorkspaceListItem[] {
   return [{
@@ -24,6 +25,7 @@ function workspacesWith(urls: RegistryWorkspaceListItem['projects'][number]['url
 function mount(projectName = 'Demo') {
   TestBed.configureTestingModule({
     providers: [
+      WORKSPACE_DIRECTORY_PROVIDER,
       provideZonelessChangeDetection(),
       provideHttpClient(),
       provideHttpClientTesting(),

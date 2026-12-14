@@ -1804,7 +1804,9 @@ public partial class ProjectRunner
         var running = _activeRuns.RunningTasks().Select(row =>
             _scanner.FindJob(row.TaskId, Entry.Path) is { } live
                 ? row with { CardKey = live.Key ?? live.TaskKey, Version = OverlapComparisonSet.DeliveryVersion(live),
-                    Parallelism = _overlapGuard.IsLive(ProjectName) ? PredictParallelism(live) : row.Parallelism }
+                    // AGT-5029: an exclusive mark set while the card runs holds the project from then on.
+                    Parallelism = TaskScopePrediction.HonourExclusiveMark(live,
+                        _overlapGuard.IsLive(ProjectName) ? PredictParallelism(live) : row.Parallelism) }
                 : row).ToArray();
         return _overlapGuard.Decide(candidate, running,
             OverlapComparisonSet.For(candidate, inFlight), slotMax, window, "local",
@@ -3235,13 +3237,12 @@ public partial class ProjectRunner
                 var manifestPath = Path.Combine(
                     TaskPaths.ResultsDir(info.FolderPath),
                     ProjectPreparationPaths.ManifestFileName);
-                var preparation = await ProjectPreparationExecutor.RunAsync(
+                var preparation = await PrepareCodingCheckoutAsync(
                     preparationRun.WorkingDirectory!,
                     Path.Combine(BuildTestGateRunner.PreparationCacheRoot, "local", SafeProjectSegment(ProjectName)),
                     manifestPath,
                     _git.ReadHeadShaAt(preparationRun.WorktreePath!),
                     message => _logger.LogInformation("{ProjectPreparationMessage}", message),
-                    TimeSpan.FromMinutes(20),
                     ct);
                 if (preparation.Configured && !preparation.Succeeded)
                 {

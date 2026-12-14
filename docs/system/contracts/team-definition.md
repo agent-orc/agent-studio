@@ -123,6 +123,48 @@ HTTP 200 returns the requested `memberId`, `teamVersion` and `snapshotVersion`. 
 
 HTTP 400 covers missing or malformed lookup fields. HTTP 404 covers an unknown scope or member or a team whose file is absent. HTTP 409 with `team-definition-invalid` reports a published definition that fails against current member settings. HTTP 503 reports a data repository read failure. The project and workspace queries share the Studio server’s resolution service. In-process runtime callers can resolve against the locally observed branch with the same versioned result.
 
+## Decision flow
+
+The team decision coordinator (AGT-4982) applies these rights when a team member
+decides. A caller passes the decision ID, the team, the deciding member, the
+decision kind, the target and its revision, the allowed outcomes and the
+grounds. The coordinator resolves the member's right for the kind once, as
+described under [Resolution API](#resolution-api), and stores the result on the
+first step. The decision uses that team version's rights and relations until
+it ends. A newer team version applies only to decisions that start after it.
+
+| Right | Flow |
+|---|---|
+| `alone` | The member decides. A second opinion runs if the member rates the decision `sensitive` and the team names a `second-opinion-for` giver. Without a giver the record says "No second opinion in the team." |
+| `with-second-opinion` | The member and the giver start together, and the second opinion always runs. |
+| `upward-only` | The member records a proposal. Its `reports-to` member decides with the proposal. Without one, the first member on the `escalates-to` path decides, and an unavailable member passes it to the next one. Without either relation the owner receives an open decision. |
+| `owner-only` | The owner receives an open decision. No member verdict is recorded. |
+
+The giver starts as soon as the member reports its rating, before its verdict
+exists. The giver's input contains the grounds and not the first verdict. The
+verdicts are compared once both exist. If they agree, the first verdict stands.
+If they differ, the member named by `decides-disputes-of` decides with both
+verdicts and their reasons. If no dispute decider is named, or it is one of
+the two, the decision follows the member's `escalates-to` path. The first
+member on that path who is neither of the two decides, and a path that reaches
+the owner leaves an open owner decision.
+
+The coordinator imposes no time limit. A model or transport error, or a
+verdict outside the allowed outcomes, makes a check unavailable. A second
+opinion or dispute check that is unavailable is recorded, and the decision
+continues without it: the first verdict stands, or the split goes to the
+next member on the path. If the deciding member is unavailable, the owner
+receives the open decision. Denials and hard limits still apply.
+
+Every step is stored in the [decision record](decision-records.md#team-decisions).
+Before an effect, the coordinator checks only the target revision again. A
+changed revision is refused and nothing is applied. The final step and the
+effect are written in one decision-database transaction. A replay reuses
+recorded verdicts and returns the existing result without running the effect
+again. An effect that touches another store should also be idempotent for the
+decision ID. A Shadow decision applies no effect. Its steps are advisory and
+leave the record's status and choice unchanged.
+
 ## Team editor API
 
 In **Team**, the Owner can open the workspace team or a project team. Desktop
@@ -211,7 +253,7 @@ requests use the Studio's same-origin checks. A template reference is
 
 | Method and route under `/api/workspaces/{workspaceId}/team-templates` | Request | HTTP 200 response |
 |---|---|---|
-| `POST /list` | No body | `templates` lists `template`, `name`, `roles` and `runs`. `places` lists current workspace destinations. Each run or place has a nullable `projectId`, `name` and nullable active file `version`. Null project ID means the workspace and null version means no published team. |
+| `POST /list` | No body | `templates` lists `template`, `name`, `roles`, `runs` and `figures`. `figures` holds the stored [team figures](#team-evaluation-and-archive) of the current versions of the runs, one `figure`, nullable `value` and `basis` per fixed figure, each value weighted by the decisions it rests on and department status as the worst. `places` lists current workspace destinations. Each run or place has a nullable `projectId`, `name` and nullable active file `version`. Null project ID means the workspace and null version means no published team. |
 | `POST /place` | `template`, nullable `projectId` and a client-generated UUID `placementId` | `version` and `issues` from publication. Retrying a completed placement with the same ID and template returns its original version. |
 | `POST /compare` | `before` plus either `after` (a template reference) or `place` (a team scope in this workspace) | Array of `category` (Member, Relation, Right), `change` (Added, Removed, Changed), `subject` and nullable `before` and `after` descriptions. Relations match by type and endpoints, rights by holder and decision kind, and members by slot. |
 
@@ -246,3 +288,74 @@ to generate a new plan. Check returns errors in its HTTP 200 body. Saving or
 publishing an invalid draft returns HTTP 422. Malformed JSON returns HTTP 400,
 missing step-up returns HTTP 403 when required and data repository failures
 return HTTP 503.
+
+## Team evaluation and archive
+
+Owner decision E32 measures a team by fixed figures per team version and a
+monthly assessment by an Organisation department (AGT-4965). The figures come
+from the decision records whose `versions` list names the team with an entry of
+kind `team` ([version sets](decision-record-versions.md)). A decision whose
+runs used several versions of the team counts for each of them. Decisions
+without a team entry, mostly written before AGT-4975, stay out of the figures;
+the evaluation reports their number. Change records (`change`,
+`team-change`) and decisions whose first step only the owner decided carry a
+team version too but are not team decisions and are left out.
+
+| ID | Figure | Value |
+|---|---|---|
+| `q1-effect-p50`, `q1-effect-p90` | Q1 time from the first step to the first decided or overridden step | Hours, p50 and p90 |
+| `q2-overrides` | Q2 decisions with an `owner-override` step | Per 100 decisions |
+| `q3-disagreement` | Q3 the first verdict of a second non-owner decider differs from the first | Per 100 decisions with a second opinion |
+| `q4-escalated-upward` | Q4 a later step is decided by a non-owner who did not decide the first step | Per 100 decisions |
+| `q4-escalated-to-owner` | Q4 the first step had no owner and a later step, not an override, is decided by the owner | Per 100 decisions |
+| `q5-cost` | Q5 list price of the calls that made the decision, from the [decision cost](decision-records.md) ledger | USD per decision |
+| `q6-follow-up-cost` | Q6 list price of the consequences: triggered cards, rounds and deployments | USD per decision |
+| `q7-later-errors` | Q7 the override plus each card with `triggeredBy` the decision that is a bug card, was revoked after acceptance or caused a gate regression ([bug signals](project-bugs.md)); each counts once | Per 100 decisions |
+| `q8-skipped-checks` | Q8 `brief-check-shadow-unavailable` steps and `brief_check_unavailable` events on the decision's and its triggered cards | Per 100 decisions |
+| `q9-department-status` | Q9 worst status of the team's department reports in the period, without the Organisation department | 0 bad, 1 watch, 2 good |
+
+A live app incident names no card, so it cannot be attributed to a decision
+and does not enter Q7. A figure without a basis is null. The week of a
+decision is the UTC week (Monday) of its first step.
+
+The team archive is `.metadata/team-archive.sqlite` in the installation task
+repository. Each computation replaces the team's weekly series points
+(`figure`, `team`, `version`, `week`, `value`, `basis`) and its totals per
+version. Monthly assessments are written once per team and month. Decision
+records, team versions and the archive have no expiry (E37).
+
+### Evaluation API
+
+| Method and suffix under the editor route | Request | HTTP 200 response |
+|---|---|---|
+| `POST /evaluation` | No body | `teamId`, `workspaceId`, nullable `projectId`, `name`, nullable `templateName` and `templateVersion`, `definitions` (`id`, `code`, `label`, `unit`, `lowerIsBetter`), `versions`, `decisionsWithoutTeamVersion`, `sameTemplate`, `series`, `assessments`, `ledgerAvailable` and `computedAtUtc`. |
+
+Each entry of `versions` has `version` (the team file commit), nullable kept
+`number` and `keptAtUtc`, `current`, `decisions` and `figures` with `figure`,
+`value`, `basis`, `previousValue` and `direction` (`better`, `worse`, `same` or
+null) against the previous measured version. `sameTemplate` lists the teams of
+the workspace placed from the same template, any version, with the figures of
+their current version; stored figures younger than one hour are reused.
+`series` holds the stored weekly points. The request computes the figures and
+stores them before it answers. It requires a human Owner with
+`workspace.administer`. An unknown scope returns HTTP 404 and a data or archive
+read failure HTTP 503. Without a ledger client `ledgerAvailable` is false and
+Q5 and Q6 are null.
+
+### Organisation department
+
+The Agent role `organisation` (department report `department-v1`, one per
+workspace or project place) is added to a team like any other member. It works
+on no card and calls no model, and the team member scheduler never launches
+it. `OrganisationWorker` checks every hour. For each team whose published
+definition lists an active or shadow Organisation member, it writes the
+assessment of the last closed calendar month (UTC) once, when the member was
+active before that month ended. The assessment has `status` (good, watch or
+bad), a one-sentence `statusReason`, three to five `figures` with
+`previousValue` and `direction` against the previous month (the number of
+team decisions first), one `recommendation` such as "Save version 4 as
+template.", the current team `version` and `versionNumber`. The same content
+is published as the member's department report with occurrence key
+`organisation:<team>:<month>`, so the Departments view and the figure history
+show it.
+

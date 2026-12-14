@@ -2,6 +2,8 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { openSidebarItem } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-3848 (operator crisis playthrough AGT-3648, finding S6-F2): after the
@@ -83,6 +85,7 @@ async function installRoutes(page: Page): Promise<void> {
     if (url.includes('/api/cli/')) return json(route, { snapshots: [], sessions: [] });
     return json(route, []);
   });
+  await stubMockedStudioSession(page, { auth: false });
 }
 
 function clock(iso: string): string {
@@ -106,7 +109,7 @@ test.describe('review retry overdue', () => {
     await page.goto('/?includeFixtures=true');
     await page.addStyleTag({ content: '.dialog__overlay, [data-testid="offline-banner"] { display: none !important; }' });
     await dismissDevErrorDialog(page);
-    await page.getByRole('tab', { name: 'All projects · Board' }).click();
+    await openSidebarItem(page, 'taskboard');
     await expect(page.getByTestId('studio-board')).toBeVisible();
 
     const card = page.getByTestId('task-card').filter({ hasText: CARD.title });

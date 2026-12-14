@@ -64,7 +64,10 @@ internal static class CardStewardHoldReport
 
     private static Hold ReadHold(StudioDecisionRecord decision, StudioDecisionStep held) => new(decision.Id,
         decision.Places.CardKeys.First().ToUpperInvariant(), held.AtUtc, held.BriefHold!,
-        decision.Timeline.FirstOrDefault(step => step.Kind == "brief-check-shadow"),
+        // AGT-4982: the team's Shadow outcome (after second opinion and adjudication) is compared;
+        // holds reviewed before the team flow keep their single steward verdict.
+        decision.Timeline.FirstOrDefault(step => step.Kind == "brief-check-shadow"
+            || step is { TeamDecision.Role: TeamDecisionCoordinator.Outcome, Choice: not null }),
         decision.Timeline.SkipWhile(step => step != held).Skip(1).FirstOrDefault(step =>
             (step.Kind is "run-anyway" or "disagree" or BriefCheckStatuses.Skipped or "edited")
             && step.Deciders.Any(decider => TimelineActors.IsHuman(decider.Identity))));

@@ -21,7 +21,7 @@
       <div class="catalog-body">
         <section class="versions" aria-label="Template versions">
           <div class="version-columns studio-label" aria-hidden="true">
-            <span>Template version</span><span>Agent roles</span><span>Running in</span>
+            <span>Template version</span><span>Agent roles</span><span>Running in</span><span>Figures</span>
           </div>
           <ul>
             @for (entry of data.templates; track versionKey(entry)) {
@@ -32,6 +32,13 @@
                 <span class="run-list"><span class="mobile-label" aria-hidden="true">Running in</span>@for (run of entry.runs; track run.projectId) {
                   <button type="button" class="btn btn--ghost" (click)="openTeam.emit(run.projectId)">{{ run.name }}</button>
                 } @empty { <span>No placements</span> }</span>
+                @let summary = figureSummary(entry.figures);
+                <span class="figure-list" data-testid="template-figures"><span class="mobile-label" aria-hidden="true">Figures</span>
+                  @if (summary.decisions) {
+                    <span class="figure-basis">{{ summary.decisions }} decisions</span>
+                    @for (item of summary.items; track item.id) { <span>{{ item.label }} <strong>{{ item.text }}</strong></span> }
+                  } @else { <span>No measured decisions</span> }
+                </span>
               </li>
             }
           </ul>

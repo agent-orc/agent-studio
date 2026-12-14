@@ -195,9 +195,7 @@ async function stub(page: Page) {
 
 async function openHome(page: Page) {
   await page.goto('/#/workspace/settings');
-  await expect(page.locator(
-    '[data-testid="workspace-settings-inline"], [data-testid="workspace-settings-overlay"]',
-  )).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('workspace-settings-inline')).toBeVisible({ timeout: 10_000 });
   await dismissDevErrorDialog(page);
   await page.evaluate(() => document.querySelectorAll('[data-testid="error-dialog-overlay"]').forEach(node => node.remove()));
 }
@@ -211,7 +209,6 @@ test.describe('CLI Management restructure (AGT-2101)', () => {
   test.beforeEach(async ({ page }) => {
     mkdirSync(SHOT_DIR, { recursive: true });
     await page.setViewportSize({ width: 1500, height: 1000 });
-    await page.addInitScript(() => { try { localStorage.setItem('atp.flag.vsCodeLayout', '0'); } catch { /* ignore */ } });
     await stub(page);
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');
@@ -306,7 +303,7 @@ test.describe('CLI Management restructure (AGT-2101)', () => {
       }
       await dismissDevErrorDialog(page);
       await page.evaluate(() => document.querySelectorAll('[data-testid="error-dialog-overlay"]').forEach(node => node.remove()));
-      await page.getByTestId('workspace-settings-overlay').screenshot({ path: join(SHOT_DIR, `cli-settings-rail-${theme}.png`) });
+      await page.getByTestId('workspace-settings-inline').screenshot({ path: join(SHOT_DIR, `cli-settings-rail-${theme}.png`) });
     }
     for (const key of ['cli-sessions', 'cli-paths', 'working-memory']) {
       await page.goto(`/#/workspace/settings/${key}`);
