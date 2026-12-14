@@ -45,7 +45,7 @@
         }
       </section>
     }
-    @if (team(); as flow) { <app-team-decision-flow [flow]="flow" /> }
+    @if (revertProposal(); as proposal) { <app-revert-proposal [recordId]="value.id" [proposal]="proposal" [canDecide]="!!context()?.canOverride && value.status === 'open'" (decided)="record.set($event)" /> } @if (team(); as flow) { <app-team-decision-flow [flow]="flow" /> }
     <div class="decision-evidence">
       <section aria-labelledby="decision-flow">
         <h2 id="decision-flow">Decision flow</h2>
@@ -56,7 +56,7 @@
               <div class="step">
                 <strong>{{ (step.kind ?? value.status).replaceAll('-', ' ') | titlecase }}</strong>
                 @if (step.choice; as outcome) { <span> · {{ choice(value, outcome) }}</span> }
-                @if (step.reasons ?? (step.kind ? null : value.reasons); as reasons) { <p class="prose">{{ reasons }}</p> }
+                @if (step.reasons ?? (step.kind ? null : value.reasons); as reasons) { <p class="prose">{{ reasons }}</p> } @if (step.expectedEffect || step.verdict) { <app-change-watch-step [expected]="step.expectedEffect" [verdict]="step.verdict" /> }
                 @for (person of (step.deciders ?? ($last ? value.deciders : [])); track $index) {
                   <div class="decider">
                     <span>{{ person.identity }} · {{ person.kind === 'team-member' ? 'Team member' : (person.kind | titlecase) }} · {{ choice(value, person.verdict) }}

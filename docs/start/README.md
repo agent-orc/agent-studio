@@ -98,6 +98,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Decision record version sets: kinds, run capture, team version of a decision, the version API (AGT-4975) | [system/contracts/decision-record-versions.md](../system/contracts/decision-record-versions.md) |
 | Change records: watched objects, one record per new version, version history and the "Changes" filter (AGT-4976) | [system/contracts/decision-record-changes.md](../system/contracts/decision-record-changes.md) |
 | Change effects: affected area, figures before and after, windows, overlaps and outcome of each watched change (AGT-4978) | [system/contracts/change-effects.md](../system/contracts/change-effects.md) |
+| Change watch: the Organisation department's expected effect, verdict, revert proposal and "Changes this month" (AGT-4980) | [system/contracts/change-watch.md](../system/contracts/change-watch.md) |
 | Change impact before saving: "used by" index, change preview API, fixed limits that block, consequences shown on change records (AGT-4977) | [system/contracts/change-impact.md](../system/contracts/change-impact.md) |
 | Brief check before Ready: trigger, pickup hold, verdict and fail-open rules, model setting, run anyway and skip, evaluation endpoint (AGT-4727) | [system/contracts/brief-check.md](../system/contracts/brief-check.md) |
 | Manual Windows TPM and macOS Secure Enclave probe | [operator-elevated-session/hardware-probe.md](../operator-elevated-session/hardware-probe.md) |

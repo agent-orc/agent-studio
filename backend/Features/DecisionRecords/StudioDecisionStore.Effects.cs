@@ -38,10 +38,13 @@ public sealed partial class StudioDecisionStore
     }
 
     /// <summary>Keeps the effect unless the record's window is already closed; true when it was written.</summary>
+    /// A window that closes with this write queues its event for the Organisation department (AGT-4980)
+    /// in the same transaction.
     internal bool KeepEffect(StudioChangeEffect effect)
     {
         using var connection = OpenWithEffects();
-        using var upsert = Command(connection, null, """
+        using var transaction = connection.BeginTransaction(deferred: false);
+        using var upsert = Command(connection, transaction, """
             INSERT INTO change_effects (id, state, outcome, after_end, after_runs, body)
             SELECT $id, $state, $outcome, $end, $runs, $body WHERE EXISTS (SELECT 1 FROM decisions WHERE id = $id)
             ON CONFLICT(id) DO UPDATE SET state = excluded.state, outcome = excluded.outcome,
@@ -50,7 +53,11 @@ public sealed partial class StudioDecisionStore
             """, ("$id", effect.DecisionId), ("$state", effect.State), ("$outcome", effect.Outcome),
             ("$end", effect.After.EndUtc.ToString("O", CultureInfo.InvariantCulture)), ("$runs", effect.After.Runs),
             ("$body", Serialize(effect)), ("$closed", StudioChangeEffectStates.Closed));
-        return upsert.ExecuteNonQuery() == 1;
+        var written = upsert.ExecuteNonQuery() == 1;
+        if (written && effect.Closed)
+            QueueWatch(connection, transaction, effect.DecisionId, StudioChangeWatch.WindowClosedEvent, effect.After.EndUtc);
+        transaction.Commit();
+        return written;
     }
 
     public StudioChangeEffect? Effect(string id)

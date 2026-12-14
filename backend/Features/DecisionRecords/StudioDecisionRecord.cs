@@ -85,7 +85,19 @@ public sealed record StudioDecisionStep(string Kind, DateTime AtUtc, string Stat
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioTeamDecisionStep? TeamDecision { get; init; }
 
+    /// <summary>The Organisation department's expected effect of a change (AGT-4980).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioExpectedEffect? ExpectedEffect { get; init; }
+    /// <summary>The Organisation department's verdict after the change's window closed (AGT-4980).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioChangeVerdict? Verdict { get; init; }
+    /// <summary>The change a revert proposal would undo, its addressee and action (owner decision E59).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioRevertProposal? RevertProposal { get; init; }
+
+    // The department's expectation and verdict describe a change; they never change its status (AGT-4980).
     internal bool IsAdvisory => Kind is "brief-check-shadow" or "brief-check-shadow-unavailable"
+        or StudioChangeWatch.ExpectedEffectKind or StudioChangeWatch.VerdictKind
         || TeamDecision is { Shadow: true };
 }
 

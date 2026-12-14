@@ -2,7 +2,6 @@ using AgentStudio.Magazine;
 using AgentStudio.Registry;
 using AgentStudio.TeamMembers;
 using AgentStudio.Security;
-using System.Text.Json;
 
 namespace AgentStudio.DecisionRecords;
 
@@ -119,6 +118,10 @@ internal static class StudioDecisionEndpoints
             return Results.Json(new { error = "owner-required", message = "Only the Owner can override a decision." }, statusCode: 403);
         if (store.Read(id) is not { } record || !CanRead(context, record, projects))
             return Results.NotFound();
+        // AGT-4980: a revert proposal is answered by its addressee through its own route, which also reverts.
+        if (record.Timeline[0].RevertProposal is not null)
+            return Results.BadRequest(new { error = "revert-proposal-route",
+                message = "Answer a revert proposal with revert or keep on the proposal." });
 
         var choice = request.Choice?.Trim();
         var reason = request.Reason?.Trim().ReplaceLineEndings("\n");
@@ -134,7 +137,11 @@ internal static class StudioDecisionEndpoints
             return Results.Conflict(new { error = "decision-override-unavailable", message = "A settled decision needs a different outcome." });
 
         var workspace = record.Project is { } project ? projects.FindById(project)?.WorkspaceId : null;
-        var recipients = record.Deciders.Where(decider => decider.Kind == "team-member" && !decider.Shadow)
+        // The Organisation department's expectation and verdict on a change are no verdict to learn from (AGT-4980).
+        var recipients = record.Timeline
+            .Where(step => step.Kind is not (StudioChangeWatch.ExpectedEffectKind or StudioChangeWatch.VerdictKind))
+            .SelectMany(step => step.Deciders)
+            .Where(decider => decider.Kind == "team-member" && !decider.Shadow)
             .Select(decider => StudioDecisionContext.MemberKey(decider.Identity))
             .Select(member => workspace is not null && !member.StartsWith("prs_", StringComparison.Ordinal)
                 ? activations.FindByRecordKey(workspace, member)?.InstanceId ?? member : member)
@@ -149,19 +156,8 @@ internal static class StudioDecisionEndpoints
             return Results.BadRequest(new { error = "invalid-team-change-override", message = "Choose undo to reverse a team change." });
 
         lock (changes.Gate)
-            return Response(store.Override(record, request.ExpectedSteps, step, recipients, () =>
-            {
-                var scope = new TeamScope(teamChange.WorkspaceId, teamChange.ProjectId);
-                if (teamChange.Action == "edit")
-                    editor.Restore(scope, teamChange, TeamActor.Owner(owner));
-                else
-                {
-                    var before = teamChange.Action == "retire"
-                        ? teamChange.Before?.Deserialize<TeamRetirementSnapshot>(TeamDefinition.Json) : null;
-                    activations.UndoTeamChange(scope.WorkspaceId, teamChange.MemberId!, teamChange.MemberHistoryCount!.Value,
-                        before, owner.User.Id, record.Id);
-                }
-            }));
+            return Response(store.Override(record, request.ExpectedSteps, step, recipients,
+                () => StudioRevertProposalEndpoints.UndoTeamChange(record.Id, teamChange, TeamActor.Owner(owner), editor, activations)));
 
         IResult Response(bool saved) => saved
             ? Results.Ok(store.Read(record.Id))
@@ -172,7 +168,7 @@ internal static class StudioDecisionEndpoints
         ProjectRegistry projects, bool owner)
     {
         var seen = owner ? store.SeenTeamChanges() : [];
-        return store.TeamDecisions(approvals: owner)
+        var team = store.TeamDecisions(approvals: owner)
             .Where(record => CanRead(context, record, projects)
                 && (record.Timeline[0].TeamChange is not null || record.Status == StudioDecisionStatuses.Open))
             .Select(record =>
@@ -182,7 +178,16 @@ internal static class StudioDecisionEndpoints
                     owner && (first.TeamHireApproval is not null || IsTopChange(record) && !seen.Contains(record.Id)),
                     first.TeamChange?.WeeklyCostChangeUsd ?? first.TeamHireApproval?.EstimatedWeeklyUsd ?? 0,
                     first.TeamHireApproval);
-            })
+            });
+        // AGT-4980: a revert proposal stays pinned until its addressee has decided it.
+        var reverts = store.RevertProposals().Where(record => CanRead(context, record, projects))
+            .Select(record => new TeamDecisionEntry(record.Id, record.Question, record.Timeline[0].Kind,
+                record.Timeline[0].AtUtc, record.Status == StudioDecisionStatuses.Open, 0, null)
+            {
+                Status = record.Status,
+                AddresseeKind = record.Timeline[0].RevertProposal?.AddresseeKind,
+            });
+        return team.Concat(reverts)
             .OrderByDescending(entry => entry.Pinned).ThenByDescending(entry => entry.AtUtc).ToArray();
     }
 
