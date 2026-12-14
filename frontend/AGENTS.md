@@ -1,9 +1,13 @@
 # Frontend Instructions
 
-## Style-guide hard rules (prompt-known)
+## Studio design rules (prompt-known)
 
-The non-negotiable design rules live in
-[docs/quality/design/style-guide-hard-rules.md](../docs/quality/design/style-guide-hard-rules.md).
+Every Studio design rule lives in
+[docs/quality/design/studio-design-rules.md](../docs/quality/design/studio-design-rules.md)
+with an id, a kind and a check. Hard rules are enforced by `npm run lint`
+(`lint:tokens`, `lint:structure`, `lint:design`); each keeps its existing debt
+in a shrink-only baseline, so a new file has no exception. Soft rules are
+visual review concerns.
 New or touched admin surfaces also use the flat-surface contract and reference
 mockup in
 [docs/operations/admin-design-guideline/index.html](../docs/operations/admin-design-guideline/index.html).
@@ -11,27 +15,7 @@ Adoption is incremental, not a broad restyling mandate.
 The technology-aware navigation entry and prompt applicability contract live in
 [docs/quality/](../docs/quality/README.md); UI work uses its
 [Angular component guide](../docs/quality/angular-components.md).
-Read them before any visual change; they override local convention. In short:
-
-- **R1 - No left accent lines or bars.** No coloured `border-left`,
-  `border-inline-start`, or left-edge `box-shadow: inset Npx 0 0 <colour>` used
-  as a decorative or status stripe on cards, panels, list rows, banners,
-  callouts, or pill groups. Encode status via **background tint, badge, or dot**
-  instead. The only sanctioned left bar is the navigation active-item indicator
-  (`--studio-nav-active-bar`, AGT-2010) covered by the nav contract below.
-- **R2 - Full-bleed views** fill the viewport; no artificial `max-width` cap on a
-  top-level view.
-- **R3 - Aggregate numbers = sum of visible children** (AGT-2017 sum invariant).
-- **R4 - Acute signals only for acute states**; history renders quietly (AGT-2049).
-- **R5 - Both themes always**, read tokens (never a one-theme hex), and every
-  animation collapses to zero duration under `prefers-reduced-motion: reduce`.
-- **R9 - One name and one tone per lane, from one source.** A lane's display
-  name, role sentence, glyph, tone, and help topic live only in
-  `src/app/models/lane-presentation.ts`. Import `laneName()` / `laneSentence()`
-  / `laneGlyph()` / `laneTone()`; bind `[attr.data-lane-tone]` and include the
-  `styles/_lane-tone.scss` `vars` mixin instead of writing a per-lane colour
-  rule. `npm run lint:structure` fails on a hard-coded lane string. See the
-  Lane presentation section below.
+Read them before any visual change; they override local convention.
 
 ## Visual design skill
 
@@ -40,7 +24,7 @@ a dashboard or chart, a topology canvas, a 3D scene, a small game, or a landing
 page), follow the portable skill
 [.agents/skills/visual-design/SKILL.md](../.agents/skills/visual-design/SKILL.md):
 direction first, desktop and phone screenshots in both themes, a rubric
-critique, and at least one iteration. The hard rules above and the
+critique, and at least one iteration. The design rules above and the
 Playwright rules below still apply inside this app.
 
 ## Studio UI library
@@ -495,7 +479,7 @@ New `ChatEvent` kinds, renderer changes, selector changes: **make them in the li
 
 The projection's `classifyToolGroup` then collapses any contiguous run of those tool groups (across either CLI) into a single `toolBurst` carrying per-family counts, failures, file paths, parsed command executions, and test rollups. There is no codex-only or claude-only tool path in the renderer. When you add a new CLI driver, route its tool output into one of the existing activity-log tool kinds so it inherits the same burst chip automatically.
 
-**Orchestrator decisions are elevated.** `decision.orchestrator` events render with their own semantic background tint and a structured body (`.decision__body`), distinct from a plain agent bubble, carrying `data-decision-type` and `data-severity` so the tint can shift (info / warn / error / accept). R1 applies here too: do not add an accent rail. The raw kebab/snake kind never reaches the UI: `decisionTypeLabel` maps known kinds (`auto-review` to "Auto-Review", `reissue-open-items` to "Reissue · Open items", `worktree-containment`, `escalate`, `accept`, and others) to presentable labels and title-cases unknown kinds so a new decision reads cleanly without code changes.
+**Orchestrator decisions are elevated.** `decision.orchestrator` events render with their own semantic background tint and a structured body (`.decision__body`), distinct from a plain agent bubble, carrying `data-decision-type` and `data-severity` so the tint can shift (info / warn / error / accept). DR-1 applies here too: do not add an accent rail. The raw kebab/snake kind never reaches the UI: `decisionTypeLabel` maps known kinds (`auto-review` to "Auto-Review", `reissue-open-items` to "Reissue · Open items", `worktree-containment`, `escalate`, `accept`, and others) to presentable labels and title-cases unknown kinds so a new decision reads cleanly without code changes.
 
 Regression coverage is acceptance-level (DOM render via `TestBed`) in the library's `conversation-view.component.spec.ts` (grouping, header-once continuation, dated-time hover, decision elevation+label, subtle session chip, parsed status/needs-input rows) and projection-level in the library's `conversation-projection.spec.ts` (sentinel/marker parsing, codex+claude tool unification). Extend both (in the library repo) when you change event classification or rendering.
 

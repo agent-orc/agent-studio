@@ -245,11 +245,14 @@ internal static class VisualReviewScreenshotBundle
         text.AppendLf("\n## Delivered screenshot files");
         text.AppendLf(screenshotEvidence);
         text.AppendLf("Open the absolute paths above with the image-viewing tool. The filename before each path is the citation to use in the verdict. If none is available, return a concern naming missing screenshot evidence.");
-        var hardRules = Path.Combine(repositoryPath, "docs/quality/design/style-guide-hard-rules.md");
-        if (File.Exists(hardRules))
+        // AGT-5040: the Studio design rules file replaced the hard-rules page;
+        // repositories without it keep the older page.
+        var productRules = new[] { "docs/quality/design/studio-design-rules.md", "docs/quality/design/style-guide-hard-rules.md" }
+            .FirstOrDefault(path => File.Exists(Path.Combine(repositoryPath, path)));
+        if (productRules is not null)
         {
-            text.AppendLf("\n## Applicable product visual rules (docs/quality/design/style-guide-hard-rules.md)");
-            text.AppendLf(File.ReadAllText(hardRules));
+            text.AppendLf($"\n## Applicable product visual rules ({productRules})");
+            text.AppendLf(File.ReadAllText(Path.Combine(repositoryPath, productRules)));
         }
         var adminRules = Path.Combine(repositoryPath, "docs/operations/admin-design-guideline/index.html");
         if (File.Exists(adminRules))
