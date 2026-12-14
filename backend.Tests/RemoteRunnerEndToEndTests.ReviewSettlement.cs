@@ -709,8 +709,14 @@ public sealed partial class RemoteRunnerEndToEndTests
         return [candidate, candidate with { Phase = "clean-repeat", WorkspaceRole = "clean-repeat", Diagnosis = null }];
     }
 
-    [Fact]
-    public async Task Target_merge_conflict_settles_without_retry_and_queues_the_integration_round()
+    /// <param name="requiredStep">
+    /// AGT-5044: a frozen required test step has no result in a conflict report
+    /// and must not turn the merge round into RequiredTestEvidenceIncomplete.
+    /// </param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Target_merge_conflict_settles_without_retry_and_queues_the_integration_round(bool requiredStep)
     {
         const string reviewRunnerId = "review-runner-target-conflict";
         const string reviewInstance = "review-target-conflict:4243";
@@ -729,7 +735,9 @@ public sealed partial class RemoteRunnerEndToEndTests
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
         var task = scanner.FindJob(TaskKey, _watchPath)!;
         var review = SeedReviewAttempt(factory.Services, includeResultEnvelope: true,
-            plan: new Contract.ReviewPlanDto([], [], IntegrationRef: "refs/heads/" + frozenIntegrationBranch));
+            plan: requiredStep
+                ? new Contract.ReviewPlanDto([RequiredStep()], ["build-tests"], IntegrationRef: "refs/heads/" + frozenIntegrationBranch)
+                : new Contract.ReviewPlanDto([], [], IntegrationRef: "refs/heads/" + frozenIntegrationBranch));
         var envelope = Assert.IsType<Contract.ImmutableResultEnvelope>(authority.GetRun(review.SourceRunAttemptId)?.ResultEnvelope);
         ReviewSubjectStore.Write(task.FolderPath, new ReviewSubjectRecord
         {
@@ -788,6 +796,14 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal(frozenIntegrationBranch, details.GetProperty("integrationBranch").GetString());
         Assert.Equal(string.Join(", ", conflict.Files), details.GetProperty("conflictedFiles").GetString());
         Assert.Contains("src/overlap.cs", queued.GetProperty("summary").GetString());
+    }
+
+    private static Contract.ReviewCommandDto RequiredStep()
+    {
+        const string filter = "FullyQualifiedName~Example.RequiredTests.";
+        return new("verify-required-7be870d99f20f0949bd02007", "build-tests", "sh",
+            ["-lc", $"dotnet test --no-build --filter \"{filter}\""],
+            CompareToBaseline: true, RequiredTests: new(filter, ["Example.RequiredTests"]));
     }
 
     [Fact]
