@@ -6,6 +6,7 @@ Static click prototypes for the next Studio version. They have no build step and
 | --- | --- |
 | `prototype-inc3/` | Increment 3. This is the reference for the new look and navigation: a sidebar with the groups Work, Context, Run and Administration, colour tokens for light and dark in `styles.css`, and the views in `inc3-core.js` and `inc3-pages.js`. `prototype-inc3/README.md` lists the files. |
 | `prototype-inc2/` | Increment 2. It holds what Increment 3 did not take over: the concept card review with the team lead's autonomy mode, the owner's course correction and two embedded browser frames for preview comparison (`concept-workbench.js`, route `#tasks/AGT-5017`); the team member chat (`agent-chat.js`); the Progress & Story view with milestones, before and after, code change by area and the owner's seen and veto actions (`evolution-story.js`, route `#progress`); and the token, cost and decision hover inspector (`hover-telemetry.js`). |
+| `reference/` | Increment 3 views rendered at 1440 px in light and dark, with `routes.json` mapping Studio routes to them. The visual review attaches them as references (AGT-5041); `reference/README.md` explains matching and regeneration. |
 | `prototype-review.html` | The owner's review of Increments 0 to 3 in German: the hard rules R1 to R9 (R6 does not exist), the 30 improvements and the Increment 3 findings. Links to Increments 0 and 1 do not resolve here. |
 
 ## Open the prototypes
@@ -47,10 +48,10 @@ AGT-5019 replaced both Studio layouts with the Increment 3 shell: the sidebar (2
 
 | Group | Item | Opens (first view tab) | Other view tabs | Hash route |
 | --- | --- | --- | --- | --- |
-| Work | Overview | Welcome page; the project hub overview when a project is scoped | Activity (orchestrator feed), Chat sessions, Magazine (installation) | `#/overview`, `#/projects/<id>`, `#/feed`, `#/chats`, `#/magazine/installation` |
-| Work | Taskboard | Board of the scoped project, else all projects | none | `#/board`, `#/projects/<id>/board` |
-| Work | Projects | Project directory: every workspace with its projects; each project opens its hub, board, deploy, operations, URL previews, wiki, Dossiers and settings | none | `#/projects` |
-| Work | Decisions | Decision desk | none | `#/decision-desk`, `#/decisions/<id>` |
+| Work | Overview | Increment 3 Overview across all projects (AGT-5020); before any view is open the Studio shows the welcome page | Activity (orchestrator feed), Chat sessions, Magazine (installation) | `#/overview`, `#/feed`, `#/chats`, `#/magazine/installation` |
+| Work | Taskboard | Board of the scoped project, else all projects, in the groups Plan, Run and Decide with group sums, then Done; Board and List switch | none | `#/board`, `#/projects/<id>/board` |
+| Work | Projects | Projects list with open cards by lane and a total row (a row opens the project hub), above the project directory: every workspace with its projects; each project opens its hub, board, deploy, operations, URL previews, wiki, Dossiers and settings | none | `#/projects`, `#/projects/<id>` |
+| Work | Decisions | Needs decision (the decision desk queue) | Log (answered decisions), Changes (change records), Activity | `#/decisions`, `#/decisions/log`, `#/decisions/changes`, `#/decisions/activity`; the old `#/decision-desk` (the full desk with its own view switch) and `#/decisions/<id>` |
 | Work | Chat | Toggles the orchestrator side sheet beside the open view | none | none |
 | Context | Documents | Dossier overview | none | `#/workbenches` |
 | Context | Wiki | Project hub, Wiki section | none | `#/projects/<id>/wiki` |
@@ -73,6 +74,15 @@ Product and approver sessions see Overview, Taskboard, Projects, Chat, Documents
 Deviation: the card maps Style system to the component catalogue. The catalogue is a separate build (`ng build studio-ui-catalogue`) that the Studio does not serve, so Style system opens the Appearance settings until the catalogue is served by the app (follow-up card "Serve the component catalogue from the Studio").
 
 The header carries, in order: the phone menu button, the workspace name and project picker (with the auto-pickup toggle), the elevation control, global search (Ctrl K), the deploy state (the Studio deploy identity chip and the develop state), the new-task defaults, the theme switch, Needs you and the account control. The footer is the subscription usage of `<app-status-bar>` with the weekly quota.
+
+## Work area
+
+AGT-5020 built the Increment 3 Work views from existing APIs only: the board feed (`/api/v1/studio/board`), the registry, change records (`/api/decision-records/changes`), the decision desk (`/api/operator/attention` and its journal), capacity (`/api/usage/cockpit`, `/api/operator/capacity`) and the department reports (`/api/workspaces/<id>/team-members/departments`). The lane sums live in `frontend/src/app/models/work-lanes.ts`; every total is the sum of the parts it names (R3).
+
+- Open work is Plan (Backlog, Preparation, Ready), Run (In Progress, Post Processing, and Code not complete while it holds cards) and Decide (Escalated, Human review). Accepted and Archive sit in the Taskboard's Done group and stay out of every open total.
+- Left out for lack of a data source: the Overview tile "Changes in their effect window" and the effect window and verdict of a change record. Change records carry no effect window yet.
+- The Taskboard keeps Backlog expanded and Ready first in Plan. Existing drag and reorder specs start from an expanded board, so the prototype's collapsed Backlog stays a per-browser choice, one click on the lane head.
+- Focusing Decide on the wide board still shows Done beside it, so focus and card-menu move targets are as before the split.
 
 ## Token mapping
 

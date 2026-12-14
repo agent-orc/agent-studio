@@ -22,6 +22,13 @@ const PROJECT = 'PROJ-001';
 const ROUTES: readonly RouteCase[] = [
   { hash: '#/board', item: 'taskboard', title: /Board/ },
   { hash: '#/decision-desk', item: 'decisions', title: /Decision Desk/ },
+  // AGT-5020: the Work area views and the Decisions tabs.
+  { hash: '#/overview', item: 'overview', title: /Overview/ },
+  { hash: '#/projects', item: 'projects', title: /Projects/ },
+  { hash: '#/decisions', item: 'decisions', title: /Decisions/ },
+  { hash: '#/decisions/log', item: 'decisions', title: /Decisions/ },
+  { hash: '#/decisions/changes', item: 'decisions', title: /Decisions/ },
+  { hash: '#/decisions/activity', item: 'decisions', title: /Decisions/ },
   { hash: '#/decisions/DEC-AGT-1', item: 'decisions', title: /DEC-AGT-1/ },
   { hash: '#/feed', item: 'overview', title: /Activity across projects/ },
   { hash: '#/chat-history', item: 'overview', title: /Chat sessions/, canonical: '#/chats' },
@@ -43,7 +50,7 @@ const ROUTES: readonly RouteCase[] = [
   { hash: `#/projects/${PROJECT}/workbenches`, item: 'documents', title: /Documents/ },
   { hash: `#/projects/${PROJECT}/workbenches/export-retention`, item: 'documents', title: /./ },
   { hash: `#/projects/${PROJECT}/releases/latest`, item: 'delivery', title: /Releases/ },
-  { hash: `#/projects/${PROJECT}`, item: 'overview', title: /Deck/ },
+  { hash: `#/projects/${PROJECT}`, item: 'projects', title: /Deck/ },
   { hash: `#/projects/${PROJECT}/wiki`, item: 'wiki', title: /Wiki/ },
   { hash: `#/projects/${PROJECT}/git`, item: 'development', title: /Git View/ },
   { hash: `#/projects/${PROJECT}/settings`, item: 'projects', title: /Settings/ },
@@ -77,7 +84,7 @@ test('keeps Back and Forward between views opened from the sidebar', async ({ pa
   await page.getByTestId('studio-nav-delivery').click();
   await expect.poll(() => new URL(page.url()).hash).toBe('#/workspace/deployments');
   await page.getByTestId('studio-nav-decisions').click();
-  await expect.poll(() => new URL(page.url()).hash).toBe('#/decision-desk');
+  await expect.poll(() => new URL(page.url()).hash).toBe('#/decisions');
 
   await page.goBack();
   await expect(page.getByTestId('studio-nav-delivery')).toHaveAttribute('aria-current', 'page');

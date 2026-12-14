@@ -1,0 +1,6 @@
+<div class="board-headline" data-testid="board-headline">
+  <span class="board-headline__sum" data-testid="board-open-sum">{{ sum() }}</span>
+  @if (switchable()) {
+    <sui-segmented-control ariaLabel="Board view" [options]="options" [value]="view()" (valueChange)="select($event)" />
+  }
+</div>

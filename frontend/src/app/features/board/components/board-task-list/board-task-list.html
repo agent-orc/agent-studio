@@ -1,0 +1,33 @@
+<div class="task-list" data-testid="board-task-list">
+  <table class="task-list__table">
+    <thead>
+      <tr>
+        <th scope="col">Card</th>
+        <th scope="col">Title</th>
+        <th scope="col">Lane</th>
+        <th scope="col">Project</th>
+        <th scope="col">Model</th>
+        <th scope="col" class="num">In lane</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (row of rows(); track row.task.taskKey) {
+        <tr data-testid="board-task-list-row" [attr.data-state]="row.lane">
+          <td class="task-list__key">{{ key(row.task) }}</td>
+          <td class="task-list__title">
+            <button type="button" class="task-list__open" data-testid="board-task-list-open"
+                    (click)="jobClick.emit(row.task)">{{ row.task.title || row.task.id }}</button>
+          </td>
+          <td class="task-list__lane">
+            <span class="task-list__dot" [attr.data-lane-tone]="laneTone(row.lane)" aria-hidden="true"></span>{{ laneName(row.lane) }}
+          </td>
+          <td>{{ row.task.projectName }}</td>
+          <td><app-model-level-indicator [model]="row.task.model" [cliType]="row.task.cliType" [thinkingLevel]="row.task.thinkingLevel ?? null" /></td>
+          <td class="num">{{ age(row.task, nowMs()) }}</td>
+        </tr>
+      } @empty {
+        <tr><td colspan="6" class="task-list__none">No open card matches the board filters.</td></tr>
+      }
+    </tbody>
+  </table>
+</div>

@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'node:path';
+import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 
 /**
  * MC-2 (Concept §4): the orchestrator side sheet follows the operator's
@@ -161,6 +162,7 @@ async function stubWorkspace(page: Page) {
     });
   });
 
+  await installStreamedTurnBridge(page);
   return trace;
 }
 
@@ -183,7 +185,7 @@ async function openSideSheet(page: Page) {
   if (process.env.PW_BASE_URL) await expect(page).toHaveURL(new RegExp(process.env.PW_BASE_URL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   await page.waitForLoadState('domcontentloaded');
   await dismissErrorDialogs(page);
-  const toggle = page.getByTestId('orch-side-sheet-toggle');
+  const toggle = page.getByTestId('studio-nav-chat');
   await expect(toggle).toBeVisible({ timeout: 10_000 });
   await toggle.click();
   await expect(page.getByTestId('orch-side-sheet')).toBeVisible();

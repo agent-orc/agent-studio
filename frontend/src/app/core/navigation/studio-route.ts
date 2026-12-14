@@ -1,7 +1,7 @@
 import { graphQuery, readGraphOptions, workbenchItemFocus, type GraphOptions } from './graph-route-options';
 import { routeSegmentOf, withRouteSegment } from './url-hash.util';
 import { studioProjectSlug } from './studio-project-slug.util';
-import type { DecisionRecordTab, MagazineLocation, StudioTab, TeamTab, WorkspacePage } from './studio-tab';
+import { DECISIONS_VIEWS, type DecisionRecordTab, type DecisionsView, type MagazineLocation, type StudioTab, type TeamTab, type WorkspacePage } from './studio-tab';
 
 const TASK_DETAIL_TABS = [
   'overview',
@@ -18,7 +18,7 @@ export type TaskInspectorRouteTab = 'task' | 'activity' | 'protocol';
 export type StudioRoute =
   | { kind: 'board'; projectSlug: string | null }
   | { kind: 'feed' }
-  | { kind: 'decision-desk' }
+  | { kind: 'decision-desk'; view?: DecisionsView }
   | DecisionRecordTab
   | ({ kind: 'magazine' } & MagazineLocation)
   /** Retired Chat History tab; the app redirects it to the Chat sessions view. */
@@ -58,6 +58,10 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   }
   if (segments.length === 2 && segments[0] === 'decisions' && /^DEC-[A-Z0-9]+-[0-9]+$/i.test(segments[1])) {
     return { kind: 'decision-record', id: segments[1].toUpperCase() };
+  }
+  if (segments[0] === 'decisions' && segments.length <= 2) {
+    const view = segments[1] ?? 'needs';
+    if (isDecisionsView(view)) return { kind: 'decision-desk', view };
   }
   if (segments.length === 1 && segments[0] === 'feed') {
     return { kind: 'feed' };
@@ -170,7 +174,8 @@ export function studioRouteForTab(
     case 'decision-record':
       return `/decisions/${tab.id}`;
     case 'decision-desk':
-      return '/decision-desk';
+      if (!tab.view) return '/decision-desk';
+      return tab.view === 'needs' ? '/decisions' : `/decisions/${tab.view}`;
     case 'magazine':
       return magazinePath(tab);
     case 'hub': {
@@ -352,4 +357,8 @@ function safeDecode(value: string): string {
 
 function nonBlank(value: string | null): string | null {
   return value?.trim() ? value : null;
+}
+
+function isDecisionsView(value: string): value is DecisionsView {
+  return (DECISIONS_VIEWS as readonly string[]).includes(value);
 }

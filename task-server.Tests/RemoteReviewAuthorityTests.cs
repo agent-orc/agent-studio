@@ -1630,6 +1630,53 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         Assert.Equal(report, replay);
     }
 
+    /// <summary>
+    /// AGT-5044: a target merge conflict discards the measurements, so the
+    /// required step has no result. It settles as the merge round, not as
+    /// RequiredTestEvidenceIncomplete with "needs one candidate result".
+    /// </summary>
+    [Fact]
+    public async Task Target_merge_conflict_settles_as_merge_round_without_required_test_evidence()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        const string requiredClass = "Example.RequiredTests";
+        const string filter = "FullyQualifiedName~" + requiredClass + ".";
+        const string integrationRef = "refs/heads/main";
+        var plan = new ReviewPlanDto(
+            [new ReviewCommandDto("verify-1", "build-tests", "sh", ["-lc", "dotnet test --no-build"]),
+             new ReviewCommandDto("verify-required", "build-tests", "sh",
+                ["-lc", $"dotnet test --no-build --filter \"{filter}\""],
+                RequiredTests: new(filter, [requiredClass]))],
+            ["build-tests"], IntegrationRef: integrationRef);
+        var subject = await SeedReviewSubjectAsync(store, plan: plan);
+        await RegisterReviewerAsync(store, "review-a", "instance-a", "host-a");
+        var claim = await store.ClaimReviewAsync(
+            new ReviewClaimRequest("review-a", "instance-a"), "review-a", default);
+        var tip = new string('f', 40);
+        var passing = PassingReport(claim);
+        var conflict = new ReviewTargetMergeConflictDto(tip, ["docs/operations/production-configuration.md"]);
+        var request = passing with
+        {
+            Outcome = ReviewOutcomeKinds.DeliveryMergeConflict,
+            Summary = conflict.Summary() + " Step 'verify-1' stopped the review while measuring the merge with the integration tip; the report keeps no step results.",
+            Workspace = passing.Workspace with { IntegrationRef = integrationRef, IntegrationTipSha = tip },
+            Commands = [],
+            Artifacts = [],
+            Verdicts = [],
+            TargetMergeConflict = conflict,
+        };
+
+        var report = await store.ReportReviewAsync(claim.Attempt!.AttemptId, request, "review-a", default);
+
+        Assert.Equal(ReviewOutcomeKinds.DeliveryMergeConflict, report.Outcome);
+        Assert.Null(report.FailureClassification);
+        Assert.False(report.RetryScheduled);
+        var replay = await store.ReportReviewAsync(claim.Attempt.AttemptId, request, "review-a", default);
+        Assert.Equal(report, replay);
+    }
+
     [Theory]
     [InlineData(127, false)]
     [InlineData(1, true)]

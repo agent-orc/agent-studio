@@ -97,6 +97,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Installation decision records: IDs, place lookups, cost, decision detail and Owner overrides | [system/contracts/decision-records.md](../system/contracts/decision-records.md) |
 | Decision record version sets: kinds, run capture, team version of a decision, the version API (AGT-4975) | [system/contracts/decision-record-versions.md](../system/contracts/decision-record-versions.md) |
 | Change records: watched objects, one record per new version, version history and the "Changes" filter (AGT-4976) | [system/contracts/decision-record-changes.md](../system/contracts/decision-record-changes.md) |
+| Change effects: affected area, figures before and after, windows, overlaps and outcome of each watched change (AGT-4978) | [system/contracts/change-effects.md](../system/contracts/change-effects.md) |
 | Change impact before saving: "used by" index, change preview API, fixed limits that block, consequences shown on change records (AGT-4977) | [system/contracts/change-impact.md](../system/contracts/change-impact.md) |
 | Brief check before Ready: trigger, pickup hold, verdict and fail-open rules, model setting, run anyway and skip, evaluation endpoint (AGT-4727) | [system/contracts/brief-check.md](../system/contracts/brief-check.md) |
 | Manual Windows TPM and macOS Secure Enclave probe | [operator-elevated-session/hardware-probe.md](../operator-elevated-session/hardware-probe.md) |
@@ -110,6 +111,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | [Operator-Handbuch](../operations/operator-handbuch.md) | Twelve German recipes from the November 2026 operator log, covering integration, deployment, capacity, review and operator decisions. |
 | Server-first networked deploy, worker generation overlap, required release startup preflight, duration journal and rollback | [operations/setup/networked-deploy.md](../operations/setup/networked-deploy.md) |
 | Studio on k3s: package in `deploy/k8s`, one-time cluster steps (namespaces, Flux bootstrap, ingress controller, storage class, secrets), GitOps deploy and rollback, services left out of the cluster (AGT-5030) | [operations/setup/k3s-install.md](../operations/setup/k3s-install.md) |
+| Install AGT-DEV on the k3s of KORI: DEV values, `publish-images` and `write-env`, enrollment of the DEV coding and review runner roles, pod-based worker rollout, the `check-dev-isolation` inventory and checks, rollback (AGT-5033) | [operations/agt-dev/install.md](../operations/agt-dev/install.md) |
 | Develop stop from an environment fault: recognise a red post-merge run without the reference test envelope, the Owner's "Lift develop stop: environment fault", `studio-op post-merge lift-stop` and `run-again` (AGT-4760) | [operations/develop-stop-environment-fault.md](../operations/develop-stop-environment-fault.md) |
 | Deploy without lost work: host drain, quiet point, server then hosts one by one, resume; review relaunch and gate refund across restarts (AGT-3647) | [operations/deploy-drain-procedure.md](../operations/deploy-drain-procedure.md) |
 | Deployment attempt history, chain reports and historical import | [operations/deploy-records.md](../operations/deploy-records.md) |
@@ -248,6 +250,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Managed project manifest map | [architecture/project-map.md](../system/architecture/project-map.md) |
 | Agent message bus | [architecture/bus/agent-message-bus.md](../system/architecture/bus/agent-message-bus.md) |
 | Studio design rules (prompt-known; owner, ids, hard and soft rules, checks) | [design/studio-design-rules.md](../quality/design/studio-design-rules.md) |
+| Increment 3 reference images for the visual review: route mapping, screenshot matching and regeneration (AGT-5041) | [design/reference/README.md](../design/reference/README.md) |
 | Former R1 to R9 hard-rule numbers mapped to design rule ids | [design/style-guide-hard-rules.md](../quality/design/style-guide-hard-rules.md) |
 | Living frontend styling rules and compact prompt context | [living rules](../quality/frontend/style-guide/living-rules.md) · [styling context](../quality/frontend-styling.md) |
 | Project Deck visual audit and Deck-Panel v1 recommendation | [interactive Deck Audit](../concepts/visual-style-guide/deck-audit.html) · [implementation contract](../concepts/visual-style-guide/deck-panel-v1.md) |
@@ -311,6 +314,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Team member descriptor schema, starter catalogue and workspace activation (PT-1) | [schemas/team-member.schema.json](../app/schemas/team-member.schema.json) · [tasks domain](../system/domains/tasks.md#team-member-catalogue-and-workspace-activation-pt-1) · [Dossier](../persona-team/index.html) |
 | People partner hiring, candidate cost, trial and Shadow probation (AGT-4970) | [hiring.md](../system/contracts/hiring.md) |
 | Project milestones: storage, code, UI and usage comparison with the previous confirmed milestone, decision trail, seen marks, course corrections, filters, summary and day rollup, propose, confirm and reject API (AGT-5024) | [milestones.md](../system/contracts/milestones.md) |
+| People partner monthly review, proposals as open decisions, retirement with handover of notes, goals and relations (AGT-4984) | [people-partner-review.md](../system/contracts/people-partner-review.md) |
 | Team member project notes, daily Git batches, grounds and Owner operations (AGT-4907) | [team-member-notes.md](../system/contracts/team-member-notes.md) |
 | Studio data repository layout, validation, migration, backup and project Git write inventory (AGT-4961) | [system/contracts/studio-data-repository.md](../system/contracts/studio-data-repository.md) |
 | Versioned team files, validation, resolution and editor API | [system/contracts/team-definition.md](../system/contracts/team-definition.md) |

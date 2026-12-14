@@ -1,0 +1,52 @@
+<section class="activity" data-testid="decision-activity" aria-labelledby="decision-activity-title">
+  <header class="activity__head">
+    <h2 id="decision-activity-title" class="activity__title">Decision activity</h2>
+    <p class="activity__sub">Who decides and changes what: change records of the last {{ days }} days and the open decision queue</p>
+  </header>
+  @if (!allowed()) {
+    <p class="activity__sub" role="status">You do not have access to the Decision Desk.</p>
+  } @else {
+    <div class="activity__kpis">
+      <div class="activity__kpi" data-testid="decision-activity-changes">
+        <span class="activity__kpi-label">Change records ({{ days }} days)</span>
+        <span class="activity__kpi-value">{{ changeTotal() }}</span>
+        <span class="activity__sub">{{ byActor().length ? actorSum() : 'None recorded' }}</span>
+      </div>
+      <div class="activity__kpi" data-testid="decision-activity-queue">
+        <span class="activity__kpi-label">Open decisions</span>
+        <span class="activity__kpi-value">{{ queueTotal() }}</span>
+        <span class="activity__sub">{{ queue().length ? queueSum() : 'Nothing waits for a decision' }}</span>
+      </div>
+    </div>
+    @if (failed()) {
+      <p class="activity__sub" role="alert">Change records could not be loaded.</p>
+    } @else if (changes() === null) {
+      <p class="activity__sub" role="status">Loading change records…</p>
+    } @else {
+      <div class="activity__grid">
+        <ng-container *ngTemplateOutlet="countTable; context: { $implicit: byKind(), title: 'Changes by kind', testid: 'decision-activity-by-kind', head: 'Kind' }" />
+        <ng-container *ngTemplateOutlet="countTable; context: { $implicit: byActor(), title: 'Changes by who changed', testid: 'decision-activity-by-actor', head: 'Changed by' }" />
+        @if (byTeamMember().length) {
+          <ng-container *ngTemplateOutlet="countTable; context: { $implicit: byTeamMember(), title: 'Changes by team member', testid: 'decision-activity-by-member', head: 'Team member' }" />
+        }
+      </div>
+    }
+  }
+</section>
+
+<ng-template #countTable let-rows let-title="title" let-testid="testid" let-head="head">
+  <section class="activity__panel" [attr.data-testid]="testid">
+    <h3 class="activity__panel-title">{{ title }}</h3>
+    <table class="activity__table">
+      <thead><tr><th scope="col">{{ head }}</th><th scope="col" class="num">Changes</th></tr></thead>
+      <tbody>
+        @for (row of rows; track row.label) {
+          <tr><th scope="row">{{ row.label }}</th><td class="num" data-testid="decision-activity-count">{{ row.count }}</td></tr>
+        } @empty {
+          <tr><td colspan="2" class="activity__none">No change recorded.</td></tr>
+        }
+      </tbody>
+      <tfoot><tr><th scope="row">Total</th><td class="num" data-testid="decision-activity-total">{{ total(rows) }}</td></tr></tfoot>
+    </table>
+  </section>
+</ng-template>

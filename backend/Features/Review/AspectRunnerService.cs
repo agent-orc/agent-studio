@@ -47,7 +47,7 @@ public sealed class AspectRunnerService
     /// </summary>
     public Func<string, string, string, string, TimeSpan, CancellationToken, Task<string>> CliRunner { get; set; }
 
-    private Func<string, string, string, string, string?, TimeSpan, string, string, string, CancellationToken, Task<string>>? _thinkingAwareCliRunner;
+    private Func<string, string, string, string, string?, TimeSpan, string, string, string, CancellationToken, string?, Task<string>>? _thinkingAwareCliRunner;
 
     /// <summary>
     /// Backoff before the single environmental retry of an aspect whose reviewing
@@ -93,7 +93,7 @@ public sealed class AspectRunnerService
 
     internal async Task<string> RunViaOneShotAsync(string aspectId, string cli, string model, string prompt,
         string? thinkingLevel, TimeSpan timeout, string jobFolderPath, string project, string jobId,
-        CancellationToken ct)
+        CancellationToken ct, string? repositoryPath = null)
     {
         var oneShot = _oneShotRegistry?.Get(cli);
         if (oneShot == null)
@@ -127,7 +127,7 @@ public sealed class AspectRunnerService
                     admitted.CliType, admitted.Model ?? model, prompt)
                 {
                     InlineImages = aspectId == "visual-review"
-                        ? LocalVisualScreenshotEvidence.Images(jobFolderPath) : null,
+                        ? LocalVisualScreenshotEvidence.Images(jobFolderPath, repositoryPath) : null,
                     ThinkingLevel = admitted.ThinkingLevel,
                     Timeout = timeout,
                     Source = AdHocUsageSources.ReviewDecision,
@@ -149,7 +149,7 @@ public sealed class AspectRunnerService
             Prompt: prompt)
         {
             InlineImages = aspectId == "visual-review"
-                ? LocalVisualScreenshotEvidence.Images(jobFolderPath) : null,
+                ? LocalVisualScreenshotEvidence.Images(jobFolderPath, repositoryPath) : null,
             ThinkingLevel = thinkingLevel,
             Timeout = timeout,
             Source = AdHocUsageSources.ReviewDecision,
@@ -459,7 +459,7 @@ public sealed class AspectRunnerService
                 pipelineStepId);
             if (def.Id == "visual-review")
             {
-                prompt += LocalVisualScreenshotEvidence.PromptSection(inputs.JobFolderPath);
+                prompt += LocalVisualScreenshotEvidence.PromptSection(inputs.JobFolderPath, inputs.RepositoryPath);
                 if (inputs.ChangedPaths is not null)
                     prompt += "\n## Changed files at the reviewed result\n"
                               + (inputs.ChangedPaths.Count == 0
@@ -860,7 +860,7 @@ public sealed class AspectRunnerService
             var rawResponse = _thinkingAwareCliRunner is null
                 ? await CliRunner(def.Id, cliBinary, model, prompt, perAspectTimeout, ct)
                 : await _thinkingAwareCliRunner(def.Id, cliBinary, model, prompt, thinkingLevel,
-                    perAspectTimeout, inputs.JobFolderPath, inputs.Project, inputs.JobId, ct);
+                    perAspectTimeout, inputs.JobFolderPath, inputs.Project, inputs.JobId, ct, inputs.RepositoryPath);
             sw.Stop();
             var durationMs = sw.ElapsedMilliseconds;
             var deferredReason = DeferredReason(rawResponse);
@@ -1085,6 +1085,13 @@ public sealed record AspectRunInputs(
     /// <summary>Exact changed paths when the local reviewer could resolve its Git subject.</summary>
     public IReadOnlyList<string>? ChangedPaths { get; init; }
     public string? ReviewAttemptId { get; init; }
+
+    /// <summary>
+    /// Project checkout that holds the Studio design rules file and the
+    /// Increment 3 reference images. The visual review reads its soft rules
+    /// and references from here (AGT-5041); null attaches neither.
+    /// </summary>
+    public string? RepositoryPath { get; init; }
     /// <summary>
     /// Inventory of the job's <c>results/</c> folder (file list + short
     /// excerpts). Completes the evidence source so a reviewer never reads an

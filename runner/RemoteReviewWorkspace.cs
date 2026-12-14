@@ -358,7 +358,7 @@ public sealed partial class RemoteReviewWorkspace
             return new(ReviewOutcomeKinds.DeliveryMergeConflict, exception.Workspace, [], [], [])
             {
                 TargetMergeConflict = conflict,
-                Summary = conflict.Summary(),
+                Summary = exception.Summary(),
             };
         }
     }
@@ -1543,7 +1543,7 @@ public sealed partial class RemoteReviewWorkspace
         {
             var command = plannedCommand;
             var screenshots = string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase)
-                ? VisualReviewScreenshotBundle.PromptSection(_visualScreenshotEvidence, RepositoryPath)
+                ? VisualReviewScreenshotBundle.PromptSection(_visualScreenshotEvidence, RepositoryPath, AttemptRoot)
                 : string.Empty;
             var authored = string.Equals(command.Aspect, "concept-fit", StringComparison.OrdinalIgnoreCase)
                 ? ConceptRemoteReviewPolicy.PrepareCheckoutPrompt(command.Prompt!)
@@ -3554,7 +3554,7 @@ public sealed partial class RemoteReviewWorkspace
                             // merge. The unmerged index belongs to the probe, not to that tree.
                             var proof = Proof(_subject.RepositoryId, _subject.ExpectedResultSha, _initialTree!, false)
                                 with { IntegrationTipSha = target };
-                            throw new TargetMergeConflictException(new(target, files), proof);
+                            throw new TargetMergeConflictException(new(target, files), proof, command.StepId);
                         }
                     }
                 }
@@ -5217,10 +5217,20 @@ public sealed record ReviewExecutionEvidence(
 }
 
 internal sealed class TargetMergeConflictException(
-    ReviewTargetMergeConflictDto conflict, ReviewWorkspaceProofDto workspace) : Exception
+    ReviewTargetMergeConflictDto conflict, ReviewWorkspaceProofDto workspace, string stepId) : Exception
 {
     public ReviewTargetMergeConflictDto Conflict { get; } = conflict;
     public ReviewWorkspaceProofDto Workspace { get; } = workspace;
+
+    /// <summary>The step whose measurement on the integration tip found the conflict.</summary>
+    public string StepId { get; } = stepId;
+
+    /// <summary>
+    /// AGT-5044: the conflict discards every measurement, so the summary names
+    /// the step that stopped the review.
+    /// </summary>
+    public string Summary()
+        => $"{Conflict.Summary()} Step '{StepId}' stopped the review while measuring the merge with the integration tip; the report keeps no step results.";
 }
 
 internal sealed record ReviewExecutionCheckpoint(

@@ -27,14 +27,8 @@ internal static class TeamMemberMemoryEndpoints
                 owner(context, security);
                 var team = scope(context);
                 var member = activations.RequireInstance(team, instanceId);
-                var id = member.InstanceId!;
-                var now = time.GetUtcNow().UtcDateTime;
-                var currentNotes = projectNotes && notes.IsAvailable(member)
-                    ? notes.ReadForOwner(member).Select(row => row.Note).ToArray() : [];
-                var (log, ledger) = scheduling.ProfileRecords(team, member);
-                var budget = scheduling.Budget(team, now, null, [member]).TeamMembers.GetValueOrDefault(id);
-                return Results.Ok(TeamMemberProfile.Build(member, log, currentNotes, ReadDecisions(team, id, items, goals),
-                    decisions.List("team-member", id), ledger, budget, now, pricing));
+                return Results.Ok(TeamMemberProfile.Read(team, member, scheduling, notes, items, goals, decisions, pricing,
+                    time.GetUtcNow().UtcDateTime, projectNotes));
             })).RequirePermission(IamPermissions.WorkspaceAdminister);
 
         group.MapGet("/{instanceId}/decisions", (string instanceId, HttpContext context,
@@ -45,7 +39,7 @@ internal static class TeamMemberMemoryEndpoints
                 owner(context, security);
                 var team = scope(context);
                 var id = activations.RequireInstance(team, instanceId).InstanceId!;
-                return Results.Ok(ReadDecisions(team, id, items, goals)
+                return Results.Ok(TeamMemberProfile.MemberDecisions(team, id, items, goals)
                     .OrderByDescending(entry => entry.OwnerDecision?.AtUtc ?? entry.CreatedAtUtc)
                     .ThenByDescending(entry => entry.Id, StringComparer.Ordinal).ToArray());
             })).RequirePermission(IamPermissions.WorkspaceAdminister);
@@ -83,11 +77,6 @@ internal static class TeamMemberMemoryEndpoints
                 return Results.Ok(scheduling.VerifyLog(team, member.InstanceId!));
             })).RequirePermission(IamPermissions.WorkspaceAdminister);
     }
-
-    private static TeamMemberDecisionV1[] ReadDecisions(string team, string id, TeamMemberItemStore items,
-        TeamMemberGoalDecisionStore goals) =>
-        items.List(team).Where(item => item.InstanceId == id && TeamMemberDecisionV1.Includes(item))
-            .Select(TeamMemberDecisionV1.FromItem).Concat(goals.Read(id)).ToArray();
 
     private static void MapNotes(RouteGroupBuilder group, Func<HttpContext, string> scope,
         Func<HttpContext, AccessSecurityStore, HumanPrincipal> owner)

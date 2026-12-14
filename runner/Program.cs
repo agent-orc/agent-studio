@@ -203,6 +203,42 @@ if (args is ["--repository-admin"])
     }
 }
 
+// AGT-5033: a coding or review role on k3s runs as a pod. The daemon enrolls
+// as one of its role's slot identities; the readiness probe (pod-ready) and
+// the preStop hook (pod-drain) find that slot by pod name.
+var podSettings = args is ["--poll"] or ["pod-ready"] or ["pod-drain", ..]
+    ? RunnerPodSettings.FromEnvironment(Environment.GetEnvironmentVariable)
+    : null;
+if (args is ["pod-ready"] or ["pod-drain", ..])
+{
+    if (podSettings is null)
+    {
+        Log($"{args[0]} runs only in a runner pod ({RunnerPodSettings.ReleaseImageVariable} is not set).");
+        return 2;
+    }
+    var ownedSlot = RunnerPodSlots.FindOwned(podSettings);
+    if (args is ["pod-ready"])
+        return RunnerPodRelease.ReadyExitCode(podSettings, ownedSlot, Log);
+    if (ownedSlot is null || !RunnerPodRelease.OpenedAdmission(podSettings, ownedSlot))
+    {
+        // Its daemon never started, so no acknowledgement would ever come.
+        Log("pod-drain: this pod never opened claim admission, so it has no attempts to settle");
+        return 0;
+    }
+    foreach (var (key, value) in ownedSlot.Environment())
+        Environment.SetEnvironmentVariable(key, value);
+    var (drainOptions, _, _, _) = RunnerOptions.Parse(args[1..]);
+    return await RunnerPodRelease.DrainAsync(drainOptions, Log, CancellationToken.None);
+}
+using var podSlot = podSettings is null
+    ? null
+    : await RunnerPodSlots.AcquireAsync(podSettings, Log, CancellationToken.None);
+if (podSlot is not null)
+{
+    foreach (var (key, value) in podSlot.Environment())
+        Environment.SetEnvironmentVariable(key, value);
+}
+
 var (options, taskKey, once, help) = RunnerOptions.Parse(args);
 
 void Log(string message) => Console.Error.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] [agent-host] {message}");
@@ -426,7 +462,23 @@ try
     }
     if (daemonMode && options.Role is ("coding" or "review"))
         ModelAcceptanceProbeProcess.SweepAbandoned(options.Role, Log);
-    await client.EnsureCompatibleAsync(shutdown.Token);
+    if (podSlot is not null)
+    {
+        if (options.Role is not ("coding" or "review"))
+        {
+            Log($"runner pods carry the coding or review role, not {options.Role}");
+            return 2;
+        }
+        // Claim admission stays closed until the pod acknowledges the exact
+        // release: no daemon, and so no claim, starts before this returns 0.
+        var acknowledged = await RunnerPodRelease.AcknowledgeAsync(podSettings!, podSlot, client,
+            RunnerReleaseIdentity.CurrentIdentity, RunnerPodRelease.RunnerVersion, Log, shutdown.Token);
+        if (acknowledged != 0) return acknowledged;
+    }
+    else
+    {
+        await client.EnsureCompatibleAsync(shutdown.Token);
+    }
     options.EnrolledRepositoryIdentity = client.UsesEnrolledRepositoryIdentity;
     RepositoryCredentialRouting.Configure(options.StateDir, options.Role, options.EnrolledRepositoryIdentity);
     if (options.Role == "review" && !options.EnrolledRepositoryIdentity)
@@ -500,6 +552,7 @@ try
             throw new ArgumentException("Remote Review Executor runs as a polling service and does not accept coding task keys.");
         await new RemoteReviewDaemon(options, client, Log).RunAsync(shutdown.Token);
         Log("review daemon stopped");
+        podSlot?.ReleaseIfSettled(options.Role, Log);
         return 0;
     }
     if (daemonMode)
@@ -507,6 +560,7 @@ try
         await new RemoteRunnerDaemon(options, client, Log).RunAsync(shutdown.Token);
         if (codingDaemon) LogCodingDaemonStopped();
         else Log("daemon stopped");
+        podSlot?.ReleaseIfSettled(options.Role, Log);
         return 0;
     }
 
@@ -584,6 +638,8 @@ static void PrintUsage()
           agent-host --health-check [--server <url>]
           agent-host --drain --role review [--drain-timeout-seconds <n>]
           agent-host --restart-guard --role review [--hold-admission] [--force]
+          agent-host pod-ready
+          agent-host pod-drain [--drain-timeout-seconds <n>]
 
         Most configuration comes from environment variables (see the runbook,
         docs/operations/setup/linux-runner-host.md). Command-line flags override:
@@ -599,6 +655,14 @@ static void PrintUsage()
           --hold-admission        Keep an accepted restart guard closed until
                                   the replacement helper stops the old daemon.
           --force                 Let --restart-guard pass on busy slots.
+          pod-ready               Readiness probe of a runner pod on k3s: 0 once
+                                  the pod holds a slot and acknowledged the
+                                  release of its image annotation, 1 otherwise.
+          pod-drain               preStop hook of a runner pod: stop claiming,
+                                  let the running attempts settle under their
+                                  leases (0 settled, 3 timed out). Pod mode is
+                                  on when RUNNER_POD_RELEASE_IMAGE is set
+                                  (docs/operations/agt-dev/install.md).
           --drain-timeout-seconds <n>
                                   Drain wait bound     (RUNNER_DRAIN_TIMEOUT_SECONDS, default 3600)
           --review-release-drain 1

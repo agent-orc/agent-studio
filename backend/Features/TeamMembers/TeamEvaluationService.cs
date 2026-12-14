@@ -183,7 +183,7 @@ internal sealed class TeamEvaluationService(StudioDecisionStore decisions, Studi
     /// a gate regression, each card once), and checks skipped because of errors on its cards.
     /// Live app incidents name no card, so they cannot be attributed to a decision.
     /// </summary>
-    private Dictionary<string, (int LaterErrors, int SkippedChecks)> CardSignals(IReadOnlyList<StudioDecisionRecord> records)
+    internal Dictionary<string, (int LaterErrors, int SkippedChecks)> CardSignals(IReadOnlyList<StudioDecisionRecord> records)
     {
         var result = new Dictionary<string, (int LaterErrors, int SkippedChecks)>(StringComparer.OrdinalIgnoreCase);
         if (records.Count == 0) return result;

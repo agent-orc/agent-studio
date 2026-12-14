@@ -799,6 +799,7 @@ AgentStudio.Tasks.TaskTransitionService | Singleton | AgentStudio.Tasks.TaskTran
 AgentStudio.Tasks.TaskWatcherService | Singleton | AgentStudio.Tasks.TaskWatcherService
 AgentStudio.Tasks.TimelineLog | Singleton | AgentStudio.Tasks.TimelineLog
 AgentStudio.Tasks.TitleGenerationService | Singleton | AgentStudio.Tasks.TitleGenerationService
+AgentStudio.TeamMembers.ChangeEffectService | Singleton | AgentStudio.TeamMembers.ChangeEffectService
 AgentStudio.TeamMembers.ChangeImpactService | Singleton | AgentStudio.TeamMembers.ChangeImpactService
 AgentStudio.TeamMembers.DepartmentSources | Singleton | AgentStudio.TeamMembers.DepartmentSources
 AgentStudio.TeamMembers.FleetDiagnosisGrounds | Singleton | AgentStudio.TeamMembers.FleetDiagnosisGrounds
@@ -1121,6 +1122,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMember
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.PeoplePartnerWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.StudioData.StudioProjectDataWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.OrganisationWorker
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.ChangeEffectWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Watcher.StallInterventionHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.OrphanReaperHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Cli.CleanContextRetentionHostedService

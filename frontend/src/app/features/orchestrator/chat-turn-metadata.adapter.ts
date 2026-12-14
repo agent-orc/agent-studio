@@ -1,32 +1,12 @@
 import type { StudioChatTurnMetadata } from './models/orchestrator.model';
 import manifest from '../../../../package.json';
+import type { TurnMetadataBinding, TurnMetadataBindingCapabilities } from 'coding-agent-chat/core';
 
-/** Studio's bridge to CAC-26 until coding-agent-chat 0.5.0 is published. */
-export interface LibraryTurnMetadata {
-  model?: string;
-  effort?: string;
-  providerThreadId?: string;
-  host?: string;
-  inputTokens?: number;
-  cachedInputTokens?: number;
-  outputTokens?: number;
-  reasoningTokens?: number;
-  cost?: number;
-  currency?: string;
-  priceCatalogueVersion?: string;
-  queueDurationMs?: number;
-  runDurationMs?: number;
-}
+/** coding-agent-chat 0.5.0 (CAC-26) publishes the flat per-turn metadata binding. */
+export type LibraryTurnMetadata = TurnMetadataBinding;
+export type LibraryTurnMetadataCapabilities = TurnMetadataBindingCapabilities;
 
-export interface LibraryTurnMetadataCapabilities {
-  tokens: boolean;
-  cost: boolean;
-  reasoningTokens: boolean;
-  queueDuration: boolean;
-  runDuration: boolean;
-  providerThreadId: boolean;
-}
-
+/** Opens the per-turn metadata rows from library 0.5.0 on, read from the pinned dependency. */
 export function chatMetadataLibraryEnabled(version: string = manifest.dependencies['coding-agent-chat']): boolean {
   const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
   return !!match && (Number(match[1]) > 0 || Number(match[2]) > 5

@@ -5,8 +5,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  DELIVERY_GROUP_ID, buildDeliveryGroup, buildFocusLanes, buildLaneGroups, focusVisibleLaneStates, laneChrome,
-  laneGroupCount,
+  DELIVERY_GROUP_ID, boardOpenSumText, buildDeliveryGroup, buildFocusLanes, buildLaneGroups, focusVisibleLaneStates, laneChrome,
+  laneGroupCount, laneGroupSumText,
 } from './board-lane-layout.util';
 import type { DeliveryColumn, DeliveryColumnCard, DeliveryColumnsResponse } from '../../../models/delivery-column.model';
 import { READY_PHASES } from './ready-lane-split.util';
@@ -96,10 +96,11 @@ describe('buildFocusLanes', () => {
 });
 
 describe('buildLaneGroups', () => {
-  it('maps the workflow onto the three contiguous containers', () => {
+  it('maps the workflow onto Plan, Run and Decide and puts finished work in Done (AGT-5020)', () => {
     const groups = buildLaneGroups(emptyGrouped(), false);
-    expect(groups.map(group => group.id)).toEqual(['backlog', 'active', 'decide']);
-    expect(groups.map(group => group.label)).toEqual(['Backlog', 'Active', 'Done & Decide']);
+    expect(groups.map(group => group.id)).toEqual(['backlog', 'active', 'decide', 'done']);
+    expect(groups.map(group => group.label)).toEqual(['Plan', 'Run', 'Decide', 'Done']);
+    expect(groups[3].lanes.map(lane => lane.state)).toEqual([TaskState.Completed, TaskState.Archive]);
   });
 
   it('puts Ready first in the backlog container so it is not buried', () => {
@@ -129,8 +130,6 @@ describe('buildLaneGroups', () => {
     const [, , decide] = buildLaneGroups(emptyGrouped(), false);
     expect(decide.lanes.map(lane => lane.state)).toEqual([
       TaskState.HumanReview,
-      TaskState.Completed,
-      TaskState.Archive,
     ]);
   });
 
@@ -148,8 +147,6 @@ describe('buildLaneGroups', () => {
     expect(decide.lanes.map(lane => lane.state)).toEqual([
       TaskState.Escalated,
       TaskState.HumanReview,
-      TaskState.Completed,
-      TaskState.Archive,
     ]);
   });
 
@@ -181,7 +178,34 @@ describe('laneGroupCount', () => {
       archive: [task('a1', TaskState.Archive), task('a2', TaskState.Archive)],
     });
     const counts = buildLaneGroups(grouped, false).map((group) => [group.id, laneGroupCount(group)]);
-    expect(counts).toEqual([['backlog', 3], ['active', 1], ['decide', 2]]);
+    expect(counts).toEqual([['backlog', 3], ['active', 1], ['decide', 1], ['done', 1]]);
+  });
+});
+
+describe('lane group sums (AGT-5020, R3)', () => {
+  const grouped = emptyGrouped({
+    ready: [task('r1', TaskState.Ready), task('r2', TaskState.Ready)],
+    backlog: [task('b1', TaskState.Backlog)],
+    preparation: [task('pr1', TaskState.Preparation)],
+    progress: [task('p1', TaskState.Progress)],
+    escalated: [task('e1', TaskState.Escalated)],
+    humanReview: [task('h1', TaskState.HumanReview), task('h2', TaskState.HumanReview)],
+    completed: [task('c1', TaskState.Completed)],
+    archive: [task('a1', TaskState.Archive)],
+  });
+  const groups = buildLaneGroups(grouped, false);
+
+  it('names each group head as the sum of its counted lanes', () => {
+    expect(groups.map(group => [group.id, laneGroupSumText(group)])).toEqual([
+      ['backlog', '2 + 1 + 1 = 4'], ['active', '1 + 0 = 1'], ['decide', '1 + 2 = 3'], ['done', '1'],
+    ]);
+    for (const group of groups) {
+      expect(laneGroupSumText(group).endsWith(String(laneGroupCount(group)))).toBe(true);
+    }
+  });
+
+  it('sums the open groups into the board headline and leaves Done out', () => {
+    expect(boardOpenSumText(groups)).toBe('8 open = Plan 4 + Run 1 + Decide 3');
   });
 });
 
@@ -200,8 +224,13 @@ describe('focusVisibleLaneStates', () => {
   });
 
   it('narrows to the focused container', () => {
+    // Done follows Decide, as when both were one container (AGT-5020).
     expect(focusVisibleLaneStates('decide')).toEqual([
       TaskState.HumanReview,
+      TaskState.Completed,
+      TaskState.Archive,
+    ]);
+    expect(focusVisibleLaneStates('done')).toEqual([
       TaskState.Completed,
       TaskState.Archive,
     ]);
@@ -241,7 +270,7 @@ describe('buildDeliveryGroup', () => {
   ]);
   const tasks = ['AGT-1', 'AGT-3', 'AGT-4', 'AGT-5'].map((key) => keyed(key));
 
-  it('follows Done & Decide with an Integrated column and one column per environment in read-model order', () => {
+  it('follows Done with an Integrated column and one column per environment in read-model order', () => {
     const group = buildDeliveryGroup([fixture], tasks, false);
     expect(group.id).toBe(DELIVERY_GROUP_ID);
     expect(group.columns.map((c) => c.title)).toEqual([

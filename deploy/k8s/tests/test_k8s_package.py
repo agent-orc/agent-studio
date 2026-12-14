@@ -5,8 +5,8 @@ Renders both overlays, the operator's cluster setup and the environment
 repository template with the pinned kustomize, validates them with the pinned
 kubeconform against the Kubernetes 1.37 and Flux schemas, and checks the
 package contracts: images only by digest, every Compose service mapped or
-listed in the runbook, nothing cluster-scoped in a Studio overlay, and the DEV
-caps. K8S_TOOLS names the folder of tools.sh; without it the test runs tools.sh.
+listed in the runbook, nothing cluster-scoped in a Studio overlay, the DEV
+caps and the DEV runner roles (AGT-5033). K8S_TOOLS names the folder of tools.sh; without it the test runs tools.sh.
 YAML is read through the pinned yq, so the host needs no YAML package.
 """
 
@@ -151,6 +151,15 @@ def quantity(value):
     return float(text)
 
 
+def overlay_images(environment):
+    """Keys of release-images.json whose image the overlay runs: the runner image only in DEV (AGT-5033)."""
+    return set(release_images.IMAGES) - ({"runner"} if environment == "prod" else set())
+
+
+def environment_variables(container):
+    return {variable["name"]: variable for variable in container.get("env", [])}
+
+
 def runbook_left_out():
     """Names in the first column of the runbook table of services left out of the cluster."""
     section = RUNBOOK.read_text().split("## Services left out of the cluster", 1)[1].split("\n## ", 1)[0]
@@ -178,7 +187,7 @@ class KubernetesPackageTests(unittest.TestCase):
         for target, docs in self.docs.items():
             with self.subTest(target=target):
                 self.assertEqual([], image_violations(docs))
-        self.assertEqual(8, sum(len(containers(spec)) for _, spec in pod_specs(self.overlay("dev"))))
+        self.assertEqual(12, sum(len(containers(spec)) for _, spec in pod_specs(self.overlay("dev"))))
 
     def test_digest_check_rejects_tag_only_references(self):
         def deployment(image):
@@ -207,16 +216,17 @@ class KubernetesPackageTests(unittest.TestCase):
         self.assertEqual(["Deployment/frontend/frontend: ghcr.io/agent-orc/agent-studio-web:v0.9.5"], violations)
 
     def test_manifest_digests_are_the_checked_in_release_record(self):
-        expected = {f"{entry['repository']}@{entry['digest']}" for entry in self.record["images"].values()}
         for environment in release_images.ENVIRONMENTS:
             with self.subTest(environment=environment):
+                expected = {f"{entry['repository']}@{entry['digest']}"
+                            for key, entry in self.record["images"].items() if key in overlay_images(environment)}
                 used = {container["image"] for _, spec in pod_specs(self.overlay(environment))
                         for container in containers(spec)}
                 self.assertEqual(expected, used)
 
     def test_a_flux_release_replaces_every_image_digest_and_the_package_commit(self):
         record = {"schemaVersion": 1, "release": "v1.2.3", "commit": "c" * 40,
-                  "images": {key: {"repository": repository, "digest": "sha256:" + "abcd"[index] * 64}
+                  "images": {key: {"repository": repository, "digest": "sha256:" + "abcde"[index] * 64}
                              for index, (key, (repository, _)) in enumerate(release_images.IMAGES.items())}}
         scratch = Path(tempfile.mkdtemp(prefix="k8s-flux-"))
         self.addCleanup(shutil.rmtree, scratch)
@@ -246,7 +256,29 @@ class KubernetesPackageTests(unittest.TestCase):
                     "resources": [os.path.relpath(PACKAGE / "overlays" / environment, consumer)],
                     "images": images}))
                 deployed = {c["image"] for _, spec in pod_specs(documents(kustomize(consumer))) for c in containers(spec)}
-                self.assertEqual({f"{e['repository']}@{e['digest']}" for e in record["images"].values()}, deployed)
+                self.assertEqual({f"{e['repository']}@{e['digest']}" for key, e in record["images"].items()
+                                  if key in overlay_images(environment)}, deployed)
+
+    def test_flux_images_rewrite_the_runner_image_annotation_with_the_container_image(self):
+        # kustomize-controller writes spec.images into the overlay's own
+        # kustomization.yaml (fluxcd/pkg kustomize generator), so the overlay's
+        # image configuration applies to them.
+        digest = "sha256:" + "e" * 64
+        scratch = Path(tempfile.mkdtemp(prefix="k8s-flux-images-"))
+        self.addCleanup(shutil.rmtree, scratch)
+        copy = scratch / "k8s"
+        shutil.copytree(PACKAGE, copy, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        overlay = copy / "overlays/dev/kustomization.yaml"
+        overlay.write_text(overlay.read_text() + f"images:\n  - name: ghcr.io/agent-orc/agent-host\n    digest: {digest}\n")
+        runners = {name: d for name, d in by_kind(documents(kustomize(overlay.parent)), "Deployment").items()
+                   if name.startswith("runner-")}
+        self.assertEqual({"runner-coding", "runner-review"}, set(runners))
+        for name, deployment in runners.items():
+            with self.subTest(runner=name):
+                template = deployment["spec"]["template"]
+                images = {c["image"] for c in containers(template["spec"])}
+                self.assertEqual({f"ghcr.io/agent-orc/agent-host@{digest}"}, images)
+                self.assertEqual(images, {template["metadata"]["annotations"]["agent-studio/runner-image"]})
 
     def test_environment_folders_and_their_root(self):
         for environment in release_images.ENVIRONMENTS:
@@ -395,6 +427,52 @@ class KubernetesPackageTests(unittest.TestCase):
                 total += max(app, init) * (document["spec"]["replicas"] + surge)
             with self.subTest(quota=f"{side}.{resource}"):
                 self.assertLessEqual(total, quantity(quota[f"{side}.{resource}"]))
+
+    def test_dev_runs_one_coding_and_one_review_runner_role_that_roll_without_dropping_work(self):
+        docs = self.overlay("dev")
+        host = by_kind(docs, "Ingress")["studio"]["spec"]["rules"][0]["host"]
+        runners = {name: d for name, d in by_kind(docs, "Deployment").items() if name.startswith("runner-")}
+        self.assertEqual({"runner-coding", "runner-review"}, set(runners))
+        self.assertEqual(set(), {name for name in by_kind(self.overlay("prod"), "Deployment") if name.startswith("runner-")})
+        self.assertEqual("local-path", by_kind(docs, "PersistentVolumeClaim")["runner-state"]["spec"]["storageClassName"])
+        for name, deployment in runners.items():
+            role = name.removeprefix("runner-")
+            with self.subTest(role=role):
+                spec = deployment["spec"]
+                self.assertEqual(1, spec["replicas"])
+                self.assertEqual({"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 1, "maxUnavailable": 0}},
+                                 spec["strategy"])
+                template = spec["template"]
+                pod = template["spec"]
+                [runner] = pod["containers"]
+                image = runner["image"]
+                self.assertTrue(image.startswith("ghcr.io/agent-orc/agent-host@sha256:"))
+                self.assertEqual(image, template["metadata"]["annotations"]["agent-studio/runner-image"])
+                self.assertEqual("kata", pod["runtimeClassName"])
+                env = environment_variables(runner)
+                self.assertEqual(role, env["RUNNER_ROLE"]["value"])
+                self.assertEqual(f"https://{host}", env["RUNNER_SERVER_URL"]["value"])
+                self.assertEqual({"configMapKeyRef": {"name": "studio-execution-slots", "key": role}},
+                                 env["RUNNER_MAX_PARALLELISM"]["valueFrom"])
+                annotation = {"fieldRef": {"fieldPath": "metadata.annotations['agent-studio/runner-image']"}}
+                self.assertEqual(annotation, env["RUNNER_POD_RELEASE_IMAGE"]["valueFrom"])
+                self.assertEqual(annotation, env["RUNNER_REVIEW_IMAGE_REF"]["valueFrom"])
+                self.assertEqual({"fieldRef": {"fieldPath": "metadata.name"}}, env["RUNNER_POD_NAME"]["valueFrom"])
+                self.assertEqual(f"/var/lib/agent-host/{role}/slots", env["RUNNER_POD_SLOTS_DIR"]["value"])
+                self.assertEqual("a,b", env["RUNNER_POD_SLOTS"]["value"])
+                mounts = {m["mountPath"]: m for m in runner["volumeMounts"]}
+                self.assertEqual({"name": "runner-state", "subPath": role, "mountPath": f"/var/lib/agent-host/{role}"},
+                                 mounts[f"/var/lib/agent-host/{role}"])
+                # The new pod is ready only after it acknowledged its release; the
+                # old pod drains in its preStop hook within the grace period.
+                self.assertEqual(["dotnet", "/opt/agent-host/agent-host.dll", "pod-ready"],
+                                 runner["readinessProbe"]["exec"]["command"])
+                self.assertEqual(["dotnet", "/opt/agent-host/agent-host.dll", "pod-drain"],
+                                 runner["lifecycle"]["preStop"]["exec"]["command"])
+                self.assertGreater(pod["terminationGracePeriodSeconds"], int(env["RUNNER_DRAIN_TIMEOUT_SECONDS"]["value"]))
+                self.assertGreaterEqual(quantity(runner["resources"]["limits"]["cpu"]), 2 if role == "review" else 1)
+                other = "coding" if role == "review" else "review"
+                self.assertEqual("0", env[f"RUNNER_HOST_{other.upper()}_SLOTS"]["value"])
 
     def test_frontend_caddyfile_equals_the_compose_one_apart_from_the_trusted_proxy(self):
         def body(path):

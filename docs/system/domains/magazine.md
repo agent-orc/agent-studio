@@ -8,7 +8,10 @@ magazine for the installation, one per workspace, and one per project
 (AGT-3601) composes immutable workspace issues from team member items and cites
 workspace article revisions.
 
-Installation and workspace daily and weekly issues open with **Team changes**.
+Installation and workspace daily and weekly issues open with **Team changes**
+(titled "Changes and effects" since AGT-4976; each entry carries the measured
+effect of its change, and a change whose effect window closed in the period
+gets an entry of kind `effect`, see [change effects](../contracts/change-effects.md)).
 The section gives each completed hire, retirement and team publication in the
 edition's reporting window its own entry with the weekly USD change and a link
 to the underlying decision. Installation issues cite these decisions with the

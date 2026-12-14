@@ -21,6 +21,8 @@ export type { TypeFilterOption } from './components/kanban-filter-sidesheet/kanb
 export { TaskCardComponent } from './components/task-card/task-card.component';
 export { TaskColumnComponent } from './components/task-column/task-column';
 export { BoardGroupSwitcherComponent } from './components/board-group-switcher/board-group-switcher';
+export { BoardTaskListComponent } from './components/board-task-list/board-task-list';
+export { BoardHeadlineComponent } from './components/board-headline/board-headline';
 export {
   buildGitStateBadge,
   buildMergeSignal,
@@ -38,7 +40,9 @@ export {
   countedLanes,
   laneChrome,
   laneGroupCount,
+  laneGroupSumText,
   DELIVERY_GROUP_ID,
+  groupShownUnderFocus,
   type BoardDeliveryColumn,
   type BoardDeliveryGroup,
   type BoardLaneGroup,

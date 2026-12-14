@@ -2516,7 +2516,8 @@ records the Owner's decisions for PT-14.
   repository has yet to publish its initial snapshot.
 - **Instance lifecycle.** `POST {collection}/{instanceId}/pause`, `/resume`,
   `/deactivate` and `/retire` take an optional `reason` and return the updated
-  instance. `POST {collection}/{instanceId}/activate` reactivates an inactive
+  instance. `/retire` also takes `successor` and `relations` and hands over
+  notes, goals and relations ([retirement with handover](../contracts/people-partner-review.md#retirement-with-handover)). `POST {collection}/{instanceId}/activate` reactivates an inactive
   Team member at its saved place with fresh step-up and the saved settings as
   defaults. Steering always requires the current scoped preview. Workspace
   sheet, attributes, adopt and run-now routes also accept an instance ID.

@@ -6,7 +6,7 @@ import type {
   StudioTab,
   StudioTabReusePolicy,
 } from './studio-tab';
-import { studioTabKey } from './studio-tab';
+import { DECISIONS_VIEWS, studioTabKey } from './studio-tab';
 import {
   ALL_PROJECTS_BOARD_NAME,
   normalizeTaskTabScope,
@@ -459,7 +459,7 @@ export class StudioTabStateService {
       case 'decision-record':
         return { kind: 'decision-record', id: tab.id };
       case 'decision-desk':
-        return { kind: 'decision-desk' };
+        return tab.view && DECISIONS_VIEWS.includes(tab.view) ? { kind: 'decision-desk', view: tab.view } : { kind: 'decision-desk' };
       case 'magazine':
         return {
           kind: 'magazine',

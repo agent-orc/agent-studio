@@ -278,7 +278,7 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
     sessionsRequest.flush({ sessions: [] });
 
     await component.onSubmit({ text: 'Please continue', attachments: [] });
-    const send = http.expectOne('/api/runner/task:Agent%20Studio/AGT-2149/orchestrator-chat');
+    const send = http.expectOne('/api/runner/task:Agent%20Studio/AGT-2149/orchestrator-chat/turns');
     expect(send.request.method).toBe('POST');
     expect(send.request.body.navigationContext).toMatchObject({
       currentTaskId: 'agent-studio-task',
@@ -290,7 +290,16 @@ describe('OrchestratorSideSheetComponent · ORCH-1 context digest', () => {
       projectId: 'Agent Studio',
       taskKey: 'AGT-2149',
     });
-    send.flush({ project: 'Agent Studio', reply: { id: 'reply', role: 'orchestrator', text: 'Done' } });
+    send.flush({ contextKey: 'task:Agent Studio/AGT-2149', turnId: 'turn-1', status: 'running' });
+    expectSessionsRequest(http).flush({ sessions: [] });
+    http.expectOne(request => request.url === '/api/runner/task:Agent%20Studio/AGT-2149/orchestrator-chat/turns/turn-1/events')
+      .flush({
+        contextKey: 'task:Agent Studio/AGT-2149', turnId: 'turn-1', status: 'completed', lastSeq: 1, droppedEvents: 0,
+        events: [{
+          type: 'turn.finished', contextKey: 'task:Agent Studio/AGT-2149', turnId: 'turn-1', seq: 1,
+          at: '2026-12-14T08:00:01Z', label: 'Answer ready', status: 'completed', replyTurnId: 'reply',
+        }],
+      });
     const reconciliation = http.expectOne('/api/runner/task:Agent%20Studio/AGT-2149/orchestrator-chat');
     expect(reconciliation.request.method).toBe('GET');
     const activityReconciliation = expectSessionsRequest(http);

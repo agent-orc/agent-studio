@@ -256,7 +256,9 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // AGT-4727 adds the brief check evaluation on Preview: one model call,
         // like title generation and prompt enhancement.
         // AGT-4919 adds the lease-scoped team member history route on Continue.
-        Assert.Equal(185, routes.Count);
+        // AGT-5004 adds the streamed chat turn start and stop for the project,
+        // task and workbench contexts on Chat; reading turn events stays unmarked.
+        Assert.Equal(191, routes.Count);
         foreach (var (method, admissionPath) in new[]
         {
             ("GET", ExecutionAdmissionPath.Preview),
@@ -401,7 +403,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
                 [ExecutionAdmissionPath.Start] = 45,
                 [ExecutionAdmissionPath.Continue] = 44,
                 [ExecutionAdmissionPath.Review] = 11,
-                [ExecutionAdmissionPath.Chat] = 9,
+                [ExecutionAdmissionPath.Chat] = 15,
                 [ExecutionAdmissionPath.Preview] = 34,
                 [ExecutionAdmissionPath.PostStep] = 27,
             },

@@ -1,0 +1,67 @@
+@use '../../../../styles/lane-tone' as lane-tone;
+
+:host { display: block; min-width: 0; }
+
+.project-table__scroll { overflow-x: auto; }
+
+.project-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--studio-font-size-md);
+  font-variant-numeric: tabular-nums;
+
+  th,
+  td {
+    padding: var(--studio-spacing-2) var(--studio-spacing-3);
+    border-bottom: 1px solid var(--studio-border-muted);
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  thead th {
+    color: var(--studio-fg-muted);
+    font-size: var(--studio-font-size-sm);
+    font-weight: 600;
+  }
+
+  tbody tr:hover { background: var(--studio-bg-hover); }
+
+  tfoot th,
+  tfoot td {
+    border-top: 1px solid var(--studio-border-strong);
+    border-bottom: 0;
+    color: var(--studio-fg-strong);
+    font-weight: 650;
+  }
+
+  .num { text-align: right; }
+}
+
+.project-table__groups th { padding-bottom: 0; border-bottom: 0; color: var(--studio-fg-strong); }
+
+.project-table__name {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--studio-fg-strong);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+
+  &:hover { color: var(--studio-accent); text-decoration: underline; }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
+.project-table__dot {
+  @include lane-tone.vars;
+
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--studio-spacing-1);
+  border-radius: var(--studio-compat-radius-4);
+  background: var(--lane-tone-fg);
+}
+
+.project-table__attention { display: flex; gap: var(--studio-spacing-1); }
+.project-table__none { color: var(--studio-fg-faint); }

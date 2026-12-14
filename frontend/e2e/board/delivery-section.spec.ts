@@ -159,10 +159,10 @@ test('Delivery group places accepted cards by environment in both themes', async
     for (const theme of ['light', 'dark'] as const) await checkGroupHeaders(page, results, theme, width);
   }
   await page.setViewportSize({ width: 2000, height: 1900 });
-  // D5 L-B: the Delivery group directly follows Done & Decide.
+  // D5 L-B: the Delivery group directly follows the finished work (Done, AGT-5020).
   const groupOrder = await board.locator('[data-testid^="lane-group-"]:not([data-testid^="lane-group-lanes"])')
     .evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
-  expect(groupOrder.slice(-2)).toEqual(['lane-group-decide', 'lane-group-delivery']);
+  expect(groupOrder.slice(-2)).toEqual(['lane-group-done', 'lane-group-delivery']);
   // D10 A: the lane keeps its key and reads Accepted.
   await expect(board.getByTestId('lane-6-completed')).toContainText('Accepted');
 

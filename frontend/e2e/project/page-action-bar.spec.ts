@@ -3,6 +3,7 @@ import type { Page, Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 
 const PROJECT = 'Action Bar Evidence';
 const WATCH_PATH = 'C:/evidence/action-bar';
@@ -455,6 +456,7 @@ async function installMocks(page: Page): Promise<CapturedCalls> {
     sources: [],
   }));
 
+  await installStreamedTurnBridge(page);
   return captured;
 }
 
