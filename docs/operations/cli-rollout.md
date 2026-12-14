@@ -67,6 +67,47 @@ Rebuild the API and distributed runner images from their Dockerfiles. Publish
 the work image and promote its digest through the work-container image manifest.
 Existing per-attempt containers keep their original digest until they finish.
 
+## Antigravity release pin
+
+The [agy release pin](../../deploy/agy/agy-release.json) records Google's
+`version` and `buildId`, plus the versioned tarball `url` and hex `sha512`
+under `linux_amd64` (glibc) and `linux_amd64_musl` (musl). The image and
+Linux host rollout steps use this file to select the same release.
+
+Run these commands from the repository root on Linux with Bash, curl, jq,
+and SHA-512 utilities:
+
+```bash
+scripts/agy-release-pin.sh --resolve
+scripts/agy-release-pin.sh --verify
+```
+
+`--resolve` refreshes the pin from Google's two Linux x64 manifests. It
+replaces the file only after both manifests describe the same release and
+build, at version 1.5.30 or later. `--verify` downloads both pinned archives
+and exits nonzero on download or checksum failure. To check a candidate pin,
+pass its path as the optional argument to `--verify`.
+
+On a Docker-capable host, run the probe against the final `FROM` images in
+`runner/Dockerfile` and `deploy/work-container/Dockerfile` and the KORI
+`reviewBaseImage` from the active networked deployment manifest:
+
+```bash
+scripts/agy-linux-probe.sh "$(awk '$1 == "FROM" { base = $2 } END { print base }' runner/Dockerfile)"
+scripts/agy-linux-probe.sh "$(awk '$1 == "FROM" { base = $2 } END { print base }' deploy/work-container/Dockerfile)"
+scripts/agy-linux-probe.sh "$review_base_image"
+```
+
+Set `review_base_image` to the digest-pinned KORI reference before the
+third command. The probe detects the image's libc, verifies the matching
+archive on the host, then streams it into a disposable Linux x64 container.
+It runs agy with an empty home, loopback-only networking, and
+`AGY_CLI_DISABLE_AUTO_UPDATE=true`. The output records the observed version,
+the required print-mode flags, the exit code and stderr of an unauthenticated
+`agy -p ok`, and the updater lock state. A version mismatch, missing flag,
+unexpected authentication result, updater lock, or binary change makes the
+probe exit nonzero.
+
 ## Verify and resume
 
 Run these version-only checks as the runtime user on each execution identity,
