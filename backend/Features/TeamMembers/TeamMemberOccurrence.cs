@@ -594,7 +594,7 @@ public sealed partial class TeamMemberOccurrenceService
                     (hiringShadow ? HiringShadow.Prompt(_prompts) + "Prior Shadow notes are evidence: " + JsonSerializer.Serialize(shadowMemory, StrictJson) + "\n" : "") +
                     cardGuide;
                 StartRunVersions(workspace, receipt.Key, activation, route.CliType, model, effort, prompt,
-                    grounds, evidence.DecisionReadSources, now);
+                    grounds, evidence.DecisionReadSources, now, hiringShadow ? [HiringShadow.TemplateName] : []);
                 prompt += json;
                 // The guide raises the input cap by its own size, so the grounds budget stays as before.
                 return new TeamMemberLeaseV1(receipt.Key, claimed.ClaimToken!, workspace, activation.TeamMemberId,
@@ -624,13 +624,13 @@ public sealed partial class TeamMemberOccurrenceService
     /// </summary>
     private void StartRunVersions(string workspace, string key, TeamMemberActivationV1 activation, string? provider,
         string model, string? thinking, string instructions, TeamMemberGroundsV1 grounds,
-        IReadOnlyList<StudioDecisionSource>? reads, DateTime now)
+        IReadOnlyList<StudioDecisionSource>? reads, DateTime now, IReadOnlyList<string>? templates = null)
     {
         if (_versions?.Capture is not { } capture) return;
         try
         {
             _versions.StartRun(StudioRunIds.TeamMember(workspace, key), capture.TeamMemberRun(workspace, activation,
-                provider, model, thinking, instructions, grounds.Goals, reads ?? [], now), now);
+                provider, model, thinking, instructions, grounds.Goals, reads ?? [], now, templates), now);
         }
         catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
         {
@@ -1399,6 +1399,12 @@ public sealed partial class TeamMemberOccurrenceService
 
     internal static string GroundsDigest(TeamMemberGroundsV1 grounds)
         => "sha256:" + Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(grounds, GroundsStorageJson)));
+
+    /// <summary>
+    /// AGT-4979: the grounds part of a stored run's input as its prompt carried it. The stored grounds
+    /// hold notes only as their digest, so a replay sees the grounds without the notes.
+    /// </summary>
+    internal static string PromptGrounds(TeamMemberGroundsV1 grounds) => JsonSerializer.Serialize(grounds, StrictJson);
 
     internal void SaveGrounds(string token, TeamMemberGroundsV1 grounds)
     {

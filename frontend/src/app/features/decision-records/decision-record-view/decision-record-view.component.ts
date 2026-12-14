@@ -11,6 +11,7 @@ import { DecisionVersionsComponent } from '../decision-versions/decision-version
 import { stepUpErrorCode } from '../../../services/step-up-error';
 import { decisionChoice, decisionRecordUrl, sourceRows, teamFlow, type DecisionContext, type DecisionCost, type DecisionRecord } from '../decision-record';
 import { ChangeConsequencesComponent } from '../../change-impact/change-consequences/change-consequences.component';
+import { ChangeComparisonComponent } from '../change-comparison/change-comparison.component';
 import { ChangeEffectComponent } from '../change-effect/change-effect.component';
 import { TeamDecisionFlowComponent } from '../team-decision-flow/team-decision-flow.component';
 
@@ -19,7 +20,7 @@ import { TeamDecisionFlowComponent } from '../team-decision-flow/team-decision-f
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [DatePipe, TitleCasePipe, DecimalPipe, CurrencyPipe, JsonPipe, NgTemplateOutlet,
     LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, OwnerStepUpComponent, DecisionVersionsComponent,
-    ChangeConsequencesComponent, ChangeEffectComponent, TeamDecisionFlowComponent],
+    ChangeConsequencesComponent, ChangeComparisonComponent, ChangeEffectComponent, TeamDecisionFlowComponent],
   templateUrl: './decision-record-view.component.html',
   styleUrl: './decision-record-view.component.scss',
 })
@@ -52,6 +53,9 @@ export class DecisionRecordViewComponent {
   protected readonly consequences = computed(() => this.record()?.timeline[0]?.consequencesShown ?? null);
   /** AGT-4978: change and team-change records measure their effect before and after. */
   protected readonly isChange = computed(() => ['change', 'team-change'].includes(this.record()?.timeline[0]?.kind ?? ''));
+  /** AGT-4979: a prompt or skill change offers a comparison run of its old and new version. */
+  protected readonly isComparable = computed(() => this.record()?.timeline[0]?.kind === 'change'
+    && ['prompt', 'skill'].includes(this.record()?.timeline[0]?.change?.objectKind ?? ''));
   protected readonly alternatives = computed(() => this.record()?.options.filter(option => option.id !== this.record()?.choice) ?? []);
   protected readonly showOverride = computed(() => this.context()?.canOverride && this.record()?.status !== 'open'
     && !this.teamApproval() && (!this.teamChange() || this.record()?.status === 'decided')

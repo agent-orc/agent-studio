@@ -93,6 +93,7 @@
 /api/decision-records/citations	free	-	-	-
 /api/decision-records/team-changes	free	-	-	-
 /api/decision-records/{id}	free	-	-	-
+/api/decision-records/{id}/comparison	free	-	-	-
 /api/decision-records/{id}/context	free	-	-	-
 /api/decision-records/{id}/cost	free	-	-	-
 /api/decision-records/{id}/effect	free	-	-	-

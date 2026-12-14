@@ -1,0 +1,93 @@
+<section aria-labelledby="change-comparison-heading" data-testid="change-comparison">
+  <h2 id="change-comparison-heading">Comparison run</h2>
+  <p class="muted intro">Runs the old and the new version on the same recent cases in Shadow, so nothing they return is applied.
+    A judge scores both results without knowing which version made which.</p>
+  @if (view(); as value) {
+    @if (result(); as run) {
+      <div class="comparison-head">
+        <app-status-indicator [tone]="stateTone(run)" [label]="stateLabel(run)" data-testid="change-comparison-summary" />
+        <p class="numeric">{{ scored() }} of {{ run.cases.length }} {{ run.cases.length === 1 ? 'case' : 'cases' }} scored
+          @if (run.state === 'running') { · {{ run.limit }} sampled }</p>
+      </div>
+      <dl class="comparison-facts">
+        <div><dt>Started</dt><dd class="numeric">{{ run.startedAtUtc | date:'medium':'UTC' }} UTC</dd></div>
+        <div><dt>Estimated cost</dt><dd class="numeric">{{ run.estimatedUsd | currency:'USD':'code':'1.2-4' }}</dd></div>
+        <div><dt>Actual cost</dt><dd class="numeric" data-testid="change-comparison-actual">{{ run.actualUsd | currency:'USD':'code':'1.2-4' }}</dd></div>
+      </dl>
+      @if (run.cases.length) {
+        <table class="comparison-table" aria-labelledby="change-comparison-heading">
+          <thead><tr>
+            <th scope="col">Case</th>
+            <th scope="col">Old version</th>
+            <th scope="col">New version</th>
+            <th scope="col" class="number">Cost</th>
+          </tr></thead>
+          <tbody>
+            @for (item of run.cases; track item.run) {
+              <tr data-testid="change-comparison-case">
+                <th scope="row">{{ kind(item.kind) }}<span class="muted detail numeric">{{ item.atUtc | date:'mediumDate':'UTC' }} ·
+                  {{ item.model }}{{ item.thinkingLevel ? ' · ' + item.thinkingLevel : '' }}</span></th>
+                @if (item.error) {
+                  <td colspan="2" class="error">{{ item.error }}</td>
+                } @else {
+                  @for (side of [item.old, item.new]; track $index) {
+                    <td><span class="phone-label" aria-hidden="true">{{ $index === 0 ? 'Old version' : 'New version' }}</span>
+                      <span class="verdict"><span class="numeric score">{{ side.score }} of 5</span>
+                        <app-status-indicator [compact]="true" [tone]="verdictTone(side)" [label]="verdict(side)" /></span>
+                      @if (side.note) { <span class="note">{{ side.note }}</span> }</td>
+                  }
+                }
+                <td class="number"><span class="phone-label" aria-hidden="true">Cost</span>{{ item.costUsd | currency:'USD':'code':'1.2-4' }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      }
+    }
+
+    @if (plan(); as next) {
+      @if (!next.available) {
+        <p class="unavailable" data-testid="change-comparison-unavailable"><strong>No comparison possible.</strong> {{ next.reason }}</p>
+      } @else if (result()?.state !== 'running') {
+        <h3>{{ result() ? 'Run again' : 'Before you start' }}</h3>
+        <dl class="comparison-facts">
+          <div>
+            <dt><label for="change-comparison-cases">Cases</label></dt>
+            <dd><input id="change-comparison-cases" type="number" min="1" [max]="next.maxLimit" [value]="next.limit"
+              data-testid="change-comparison-cases" (change)="setCases($any($event.target).value)" />
+              <span class="muted numeric">{{ next.cases.length }} found, at most {{ next.maxLimit }}</span></dd>
+          </div>
+          <div><dt>Model and level</dt><dd>{{ models(next) }}</dd></div>
+          <div><dt>Estimated cost</dt><dd class="numeric" data-testid="change-comparison-estimate">
+            {{ next.priced ? '' : 'At least ' }}{{ next.estimatedUsd | currency:'USD':'code':'1.2-4' }}</dd></div>
+        </dl>
+        <p class="muted">Each case runs three calls on the model and level it ran with: the old version, the new version and
+          the judge.{{ next.priced ? '' : ' A model without a price adds nothing to the estimate.' }}</p>
+        <ul class="candidates">
+          @for (item of next.cases; track item.run) {
+            <li data-testid="change-comparison-candidate">
+              <span>{{ kind(item.kind) }}</span>
+              <span class="muted numeric">{{ item.atUtc | date:'mediumDate':'UTC' }}</span>
+              <span class="muted">{{ item.model }}{{ item.thinkingLevel ? ' · ' + item.thinkingLevel : '' }}</span>
+              <span class="numeric cost">{{ item.estimatedUsd | currency:'USD':'code':'1.2-4' }}</span>
+            </li>
+          }
+        </ul>
+        @if (canStart()) {
+          <button type="button" class="btn" [class.btn--primary]="!result()"
+            [appPendingButton]="starting()" [disabled]="starting()" (click)="start(next)"
+            data-testid="change-comparison-start">Start comparison</button>
+        } @else {
+          <p class="muted">Only the Owner can start a comparison.</p>
+        }
+        @if (startError()) { <p role="alert">{{ startError() }}</p> }
+      }
+    }
+  } @else if (error() === 'missing') {
+    <p class="muted">This change has no comparison run.</p>
+  } @else if (error()) {
+    <p role="status">The comparison could not be loaded.</p>
+  } @else {
+    <app-loading-surface kind="list" label="Loading comparison" />
+  }
+</section>
