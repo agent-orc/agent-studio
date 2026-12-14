@@ -3057,6 +3057,21 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   results and card summaries; unknown or ambiguous ids, ids in code, and a bare
   `D7` outside text that names exactly one Dossier stay plain text. Prompts
   sent to agents are unchanged.
+- The HTML previews of a Dossier are read-only (AGT-5027).
+  `GET /api/projects/{projectName}/workbenches/{id}/previews` returns
+  `{ workbenchId, folder, items }`: every `.html` or `.htm` file below the
+  Dossier folder (the folder named like the Dossier that holds its
+  `workbench.json`, else the entry page's folder), the entry page first, each
+  with `path` (folder-relative), `repoPath` and `bytes`; hidden folders,
+  `node_modules` and links are skipped, at most 200 files. 404 for an unknown
+  Dossier. `GET /api/projects/{projectName}/workbenches/{id}/previews/{**relPath}`
+  serves one file below that folder (HTML plus the CSS, JavaScript, JSON,
+  image and `woff2` files it loads by relative path) with
+  `Content-Security-Policy: sandbox allow-scripts; form-action 'none'; frame-ancestors 'self'`,
+  `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. A path with
+  a `..` or empty segment, a rooted path, a link, Git metadata, another type or
+  a file over 20 MiB is refused with 404. Both read the published Wiki snapshot
+  without Git. The Concept tab frames these files with `sandbox="allow-scripts"`.
 - Dossier relevance is independent of lifecycle. An optional `review` block in
   `workbench.json` records `current`, `partially-superseded`, `superseded`, or
   `historical`, successor Dossier keys, the server-assigned review time,

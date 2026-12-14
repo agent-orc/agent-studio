@@ -63,6 +63,10 @@
         }
       </div>
 
+      @if (document(); as delivered) {
+        <app-concept-preview-workbench [projectName]="job().projectName" [document]="delivered" [cardKey]="cardKey()" />
+      }
+
       <div class="concept__document">
         <div class="concept__document-head">
           <h4 class="concept__subtitle">Delivered document</h4>

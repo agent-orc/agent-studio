@@ -44,6 +44,7 @@ async function mount(info: TaskInfo, documents: WorkbenchDocument[]) {
     getWorkbenchOverview: vi.fn(() => of({ items: [{ projectName: 'Demo App',
       workbench: { id: 'export-retention', entryPath: 'docs/export-retention/index.html' } }] })),
     getWorkbench: vi.fn(() => of(reads.length > 1 ? reads.shift()! : reads[0])),
+    getWorkbenchPreviews: vi.fn(() => of({ workbenchId: 'export-retention', folder: 'docs/export-retention', items: [] })),
   };
   const decisions = { recordChoices: vi.fn(() => of({ success: true })) };
   const tasks = {

@@ -9,6 +9,7 @@ import { TaskService } from '../../../../services/task.service';
 import { WorkbenchDecisionStore } from '../../../../services/workbench-decision.store';
 import { ConceptDecisionBlockComponent } from '../concept-decision-block/concept-decision-block.component';
 import { ConceptDocumentReaderComponent } from '../concept-document-reader/concept-document-reader.component';
+import { ConceptPreviewWorkbenchComponent } from '../concept-preview-workbench/concept-preview-workbench.component';
 import {
   CONCEPT_DECIDER, approvalNote, canApproveConcept, conceptBlocks, conceptDossierPath, decidedCount,
   documentParagraphs, followUpPrompt, pendingComments, responsesWithChoice, type ConceptBlock,
@@ -20,13 +21,14 @@ type LoadState = 'loading' | 'ready' | 'missing' | 'error';
  * The Concept tab (AGT-5018): a finished concept card is reviewed on the card. The
  * owner decides the workbench decisions as blocks, comments on the delivered
  * document per paragraph (one follow-up round), and approves the concept, which
- * creates its implementation cards and accepts the card.
+ * creates its implementation cards and accepts the card. The HTML previews of
+ * the delivery open in embedded browser frames below the decisions (AGT-5027).
  */
 @Component({
   selector: 'app-concept-review-tab',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [StatusIndicatorComponent, ConceptDecisionBlockComponent, ConceptDocumentReaderComponent],
+  imports: [StatusIndicatorComponent, ConceptDecisionBlockComponent, ConceptDocumentReaderComponent, ConceptPreviewWorkbenchComponent],
   templateUrl: './concept-review-tab.component.html',
   styleUrl: './concept-review-tab.component.scss',
 })
@@ -68,7 +70,7 @@ export class ConceptReviewTabComponent {
   });
 
   /** The card, its Dossier and its lane; a change reloads the workbench, a refresh does not. */
-  private readonly cardKey = computed(() => this.job().taskKey ?? this.job().id);
+  readonly cardKey = computed(() => this.job().taskKey ?? this.job().id);
   private readonly source = computed(() => {
     const job = this.job();
     const path = conceptDossierPath(job);
