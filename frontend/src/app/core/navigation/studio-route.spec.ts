@@ -69,6 +69,33 @@ describe('Studio route contract', () => {
     expect(parseStudioRoute('#/decisions/unknown')).toBeNull();
   });
 
+  it('gives every Run page tab its own hash route; the area route names its first tab (AGT-5023)', () => {
+    const tabs = [
+      [{ kind: 'welcome', page: 'development', view: 'overview' }, '/development'],
+      [{ kind: 'welcome', page: 'development', view: 'completed' }, '/development/completed'],
+      [{ kind: 'welcome', page: 'development', view: 'hosts' }, '/development/hosts'],
+      [{ kind: 'welcome', page: 'development', view: 'usage' }, '/development/usage'],
+      [{ kind: 'welcome', page: 'delivery', view: 'environments' }, '/delivery'],
+      [{ kind: 'welcome', page: 'delivery', view: 'flow' }, '/delivery/flow'],
+      [{ kind: 'welcome', page: 'delivery', view: 'history' }, '/delivery/history'],
+      [{ kind: 'welcome', page: 'operations', view: 'overview' }, '/operations'],
+      [{ kind: 'welcome', page: 'operations', view: 'monitoring' }, '/operations/monitoring'],
+      [{ kind: 'welcome', page: 'operations', view: 'backups' }, '/operations/backups'],
+    ] as const;
+    for (const [tab, route] of tabs) {
+      expect(studioRouteForTab(tab)).toBe(route);
+      expect(parseStudioRoute(`#${route}`)).toEqual(tab);
+    }
+    expect(parseStudioRoute('#/delivery/environments')).toEqual({ kind: 'welcome', page: 'delivery', view: 'environments' });
+    expect(parseStudioRoute('#/operations/unknown')).toBeNull();
+    expect(parseStudioRoute('#/development/hosts/extra')).toBeNull();
+    // The old deploy and operations routes keep their views.
+    expect(parseStudioRoute('#/workspace/deployments')).toEqual({ kind: 'deployment-dashboard' });
+    expect(parseStudioRoute('#/workspace/operations/structure')).toEqual({ kind: 'structure' });
+    expect(parseStudioRoute('#/projects/demo-app/operations')).toMatchObject({ kind: 'hub', section: 'operations' });
+    expect(parseStudioRoute('#/projects/demo-app/deploy')).toMatchObject({ kind: 'hub', section: 'deploy' });
+  });
+
   it('shares graph focus and filters through a stable project ID', () => {
     history.replaceState(null, '', '/#/board&filters=type%3Abug');
     const options = { focus: 'document:restore', depth: '3', metric: 'tokens', types: 'card,decision', owner: 'operations-warden' };

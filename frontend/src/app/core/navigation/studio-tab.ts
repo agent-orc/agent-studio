@@ -178,8 +178,30 @@ export type WorkspacePage = 'projects' | 'chats';
  */
 interface ProgressPageTab { kind: 'welcome'; page: 'progress'; projectName?: string; }
 
+/**
+ * Increment 3 Run pages (AGT-5023): Development, Delivery and Operations
+ * across the installation. One view per area (key `welcome:<area>`) whose
+ * `view` is the page tab, each with its own hash route `#/<area>[/<view>]`.
+ */
+export const RUN_AREA_VIEWS = {
+  development: ['overview', 'completed', 'hosts', 'usage'],
+  delivery: ['environments', 'flow', 'history'],
+  operations: ['overview', 'monitoring', 'backups'],
+} as const;
+export type RunArea = keyof typeof RUN_AREA_VIEWS;
+export type RunAreaView<A extends RunArea = RunArea> = typeof RUN_AREA_VIEWS[A][number];
+export type RunPageTab = { [A in RunArea]: { kind: 'welcome'; page: A; view: RunAreaView<A> } }[RunArea];
+
+export function isRunArea(value: string | undefined): value is RunArea {
+  return value !== undefined && Object.hasOwn(RUN_AREA_VIEWS, value);
+}
+
+export function isRunAreaView<A extends RunArea>(area: A, value: string): value is RunAreaView<A> {
+  return (RUN_AREA_VIEWS[area] as readonly string[]).includes(value);
+}
+
 /** Workspace overview (welcome), or one of the workspace pages. */
-type WelcomeTab = { kind: 'welcome'; page?: WorkspacePage } | ProgressPageTab;
+type WelcomeTab = { kind: 'welcome'; page?: WorkspacePage } | ProgressPageTab | RunPageTab;
 
 export type StudioTab = BoardTab | FeedTab | DecisionDeskTab | DecisionRecordTab | MagazineTab | TaskTab | HubTab | WorkbenchesTab | GraphTab | WorkbenchTab | DiffTab | ActivityTab | UrlPreviewTab | WorkspaceSettingsTab | DeploymentDashboardTab | StructureTab | TeamTab | WelcomeTab;
 

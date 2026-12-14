@@ -1,0 +1,22 @@
+@if (!allowed()) {
+  <p class="run-area__denied" data-testid="run-area-not-allowed">Development, Delivery and Operations are for owner and operator sessions.</p>
+} @else {
+  @let page = tab();
+  @switch (page.page) {
+    @case ('development') {
+      @switch (page.view) {
+        @case ('hosts') { <app-run-hosts [usage]="usage()" [usageFailed]="usageFailed()" /> }
+        @case ('usage') { <app-run-usage [usage]="usage()" [usageFailed]="usageFailed()" /> }
+        @default { <app-run-development [view]="page.view === 'completed' ? 'completed' : 'overview'" /> }
+      }
+    }
+    @case ('delivery') {
+      @if (page.view === 'flow' || page.view === 'history') { <app-run-delivery [view]="page.view" /> }
+      @else { <app-run-delivery view="environments" /> }
+    }
+    @case ('operations') {
+      @if (page.view === 'monitoring' || page.view === 'backups') { <app-run-operations [view]="page.view" [usage]="usage()" /> }
+      @else { <app-run-operations view="overview" [usage]="usage()" /> }
+    }
+  }
+}

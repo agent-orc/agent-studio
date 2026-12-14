@@ -60,7 +60,7 @@ import { StudioPanelStateService } from '../../core/navigation/studio-panel-stat
 import { ExplorerWorkbenchStateService } from './services/explorer-workbench-state.service';
 import type { ProjectSidebarRow } from './studio-shell.project-rows';
 import { activeRegistryWorkspaces, archivedTabProject, visibleProjectRows } from './studio-shell.archive-state';
-import type { MagazineTab, StudioTab } from '../../core/navigation/studio-tab';
+import type { MagazineTab, RunPageTab, StudioTab } from '../../core/navigation/studio-tab';
 import { replaceStudioRoute } from '../../core/navigation/studio-route';
 import { studioProjectSlug } from '../../core/navigation/studio-project-slug.util';
 import { teamTabLabel } from './studio-shell.tab-labels';
@@ -75,6 +75,7 @@ import { OperatorAttentionService } from '../operator-attention';
 import { DecisionRecordViewComponent } from '../decision-records/decision-record-view/decision-record-view.component';
 import { DecisionDeskComponent, DecisionsAreaComponent } from '../operator-attention/lazy';
 import { WorkOverviewComponent, WorkProjectsComponent } from '../work-area';
+import { RunAreaComponent } from '../run-area';
 import { MilestoneDigestStore, ProgressStoryComponent } from '../progress-story';
 import { UsageDetailSurfaceComponent } from '../usage-cockpit/lazy';
 import { WorkspaceQuotaBannerComponent } from '../quota';
@@ -107,7 +108,7 @@ import { normalizeStorage } from './studio-shell.utils';
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [NgComponentOutlet, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
+  imports: [NgComponentOutlet, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, RunAreaComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -794,6 +795,12 @@ export class StudioShellComponent {
     const tab = this.activeTab();
     return tab?.kind === 'welcome' && tab.page === 'progress' && !this.productWithoutProject();
   });
+  /** AGT-5023: the Run pages Development, Delivery and Operations, owner and operator sessions only. */
+  readonly runPage = computed<RunPageTab | null>(() => {
+    const tab = this.activeTab();
+    if (tab?.kind !== 'welcome' || this.productWithoutProject()) return null;
+    return tab.page === 'development' || tab.page === 'delivery' || tab.page === 'operations' ? tab : null;
+  });
   /** AGT-5020: the Overview item and `#/overview` open the Increment 3 Overview across all projects. */
   readonly overviewVisible = computed(() => {
     const tab = this.activeTab();
@@ -857,6 +864,7 @@ export class StudioShellComponent {
       case 'projects': this.tabState.open({ kind: 'welcome', page: 'projects' }); return;
       case 'decisions': this.tabState.open({ kind: 'decision-desk', view: target.view }); return;
       case 'progress': this.openProgress(this.navProject()); return;
+      case 'run': this.tabState.open(target.tab); return;
       case 'chat': this.chatToggle.emit(); return;
       case 'documents': this.openDocumentBoard(this.activeProjectName()); return;
       case 'wiki': {
@@ -1005,7 +1013,9 @@ export class StudioShellComponent {
       case 'deployment-dashboard': return 'Deployment dashboard';
       case 'structure': return 'Structure';
       case 'welcome': return tab.page === 'projects' ? 'Projects' : tab.page === 'chats' ? 'Chat sessions'
-        : tab.page === 'progress' ? 'Progress & Story' : 'Overview';
+        : tab.page === 'progress' ? 'Progress & Story'
+        : tab.page === 'development' ? 'Development' : tab.page === 'delivery' ? 'Delivery'
+        : tab.page === 'operations' ? 'Operations' : 'Overview';
       default:
         return '';
     }

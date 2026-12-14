@@ -1,0 +1,29 @@
+import { ChangeDetectionStrategy, Component, input } from '@angular/core';
+import type { RunPageTab } from '../../../core/navigation/studio-tab';
+import type { RunUsageSnapshot } from '../models/run-sources';
+import { RunDeliveryComponent } from '../components/run-delivery/run-delivery';
+import { RunDevelopmentComponent } from '../components/run-development/run-development';
+import { RunHostsComponent } from '../components/run-hosts/run-hosts';
+import { RunOperationsComponent } from '../components/run-operations/run-operations';
+import { RunUsageComponent } from '../components/run-usage/run-usage';
+
+/**
+ * Increment 3 Run pages (AGT-5023): Development, Delivery and Operations, one
+ * tab per hash route (`#/<area>[/<view>]`). The shell's view bar carries the
+ * tabs; this component renders the open one.
+ */
+@Component({
+  selector: 'app-run-area',
+  imports: [RunDeliveryComponent, RunDevelopmentComponent, RunHostsComponent, RunOperationsComponent, RunUsageComponent],
+  templateUrl: './run-area.html',
+  styleUrl: './run-area.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class RunAreaComponent {
+  readonly tab = input.required<RunPageTab>();
+  /** Owner and operator sessions; the Run items were operator surfaces before. */
+  readonly allowed = input(false);
+  /** The usage snapshot the shell's footer reads (`GET /api/usage/cockpit`); the Run pages do not poll it again. */
+  readonly usage = input<RunUsageSnapshot | null>(null);
+  readonly usageFailed = input(false);
+}

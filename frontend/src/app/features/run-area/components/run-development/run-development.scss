@@ -1,0 +1,14 @@
+@use '../../run-page' as run;
+@use '../../../../../styles/lane-tone' as lane-tone;
+
+@include run.page;
+
+.run-lane-dot {
+  @include lane-tone.vars;
+
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--studio-compat-radius-4);
+  background: var(--lane-tone-fg);
+}

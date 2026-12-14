@@ -59,9 +59,9 @@ AGT-5019 replaced both Studio layouts with the Increment 3 shell: the sidebar (2
 | Context | Goals | Team page, Goals of the scoped project | none | `#/workspace/team/goals:<id>` |
 | Context | Team | Team page | none | `#/workspace/team` |
 | Context | Instructions | Instructions page of the project the header picker chooses, or the whole workspace with All projects (AGT-5022) | none | `#/instructions`, `#/instructions?project=<slug>`; the old `#/workspace/settings/prompts` forwards |
-| Run | Development | Project hub, Integration section | Git, Project URLs | `#/projects/<id>/integration` |
-| Run | Delivery | Deployment dashboard | Project deploy, Releases | `#/workspace/deployments` |
-| Run | Operations | Structure | Remote hosts (settings), Project operations, Environment (dialog) | `#/workspace/operations/structure` |
+| Run | Development | Increment 3 Development Overview across the installation (AGT-5023) | Completed, Hosts & slots, Usage; then Integration, Git, Project URLs of the scoped project | `#/development`, `#/development/completed`, `#/development/hosts`, `#/development/usage`; `#/projects/<id>/integration` |
+| Run | Delivery | Increment 3 Delivery Environments (AGT-5023) | Deploy flow, Deploy history; then Releases, Deployment matrix, Project deploy | `#/delivery`, `#/delivery/flow`, `#/delivery/history`; `#/workspace/deployments` |
+| Run | Operations | Increment 3 Operations Overview (AGT-5023) | Topology (the Structure view), Monitoring, Backups; then Remote hosts (settings), Project operations, Environment (dialog) | `#/operations`, `#/operations/monitoring`, `#/operations/backups`; `#/workspace/operations/structure` |
 | Run | Insights | Project hub, Throughput and cycle time section | Token usage, Graph | `#/projects/<id>/cycle-time` |
 | Administration | Users | Users page (AGT-5022) | none | `#/users`; the old `#/workspace/settings/access` forwards |
 | Administration | Installation | Installation page with the first-run checklist (AGT-5022) | none | `#/installation`; the old `#/workspace/settings/first-run` forwards |
@@ -106,6 +106,27 @@ AGT-5026 built the Increment 2 update view (`prototype-inc2/evolution-story.js`,
 - "Mark as seen" and "Course correction" call the seen and course-correction requests and read the digest again; neither changes the milestone state. The API names the caller by actor id, so whether the caller has seen a milestone comes from the `unread` filter, not from `seenBy`.
 - A proposed milestone has a dashed frame and says who proposed it and that it waits for the team lead.
 - Left out: the prototype's banner and its "Ask @chronicler" buttons (the Chronicler is AGT-5025), the per-milestone highlight list and visual delta percentage (the API has no such fields), and the hover details on the cost chips (card to be created "Hover details in Decisions, chat, Run pages and Progress & Story").
+
+## Run area
+
+AGT-5023 turned Development, Delivery and Operations into the Increment 3 Run pages (`frontend/src/app/features/run-area/`). Each tab has its own hash route; the area route names its first tab. The views the items opened before follow as further view tabs and keep their routes, so `#/workspace/deployments`, `#/workspace/operations/structure`, `#/projects/<id>/deploy` and `#/projects/<id>/operations` open as before. No API changed. The deployments, usage and remote-hosts features sit in the shell's import cycle, so the Run area reads their routes inline with its own wire shapes (`models/run-sources.ts`) and takes the usage snapshot the shell's footer already reads.
+
+| Page and tab | Shows | Source |
+| --- | --- | --- |
+| Development, Overview | Production version, In Progress, Ready and completed today, develop state per project, running now, next eight in Ready | Board feed (`/api/v1/studio/board`), `/api/deploy/matrix` (installation), `/api/develop-states` |
+| Development, Completed | Cards in Completed, newest first, and how many after production went live | Board feed, `/api/deploy/matrix` |
+| Development, Hosts & slots | Slot pools; per host its executors with advertised and occupied slots, the cards they hold and host CPU | `/api/usage/cockpit`, `/api/v1/operations/structure/execution` |
+| Development, Usage | Subscription windows, runs of the usage week with provisional cost, capacity queue | `/api/usage/cockpit`, `/api/operator/capacity` |
+| Delivery, Environments | Live version, deploys recorded, median switch outage and deploy duration, every project environment with release, health and waiting cards, installed parts | `/api/deploy/matrix`, `/api/operations/deploy-records` |
+| Delivery, Deploy flow | One deploy record's steps with their measured durations; a picker for older records | `/api/operations/deploy-records` |
+| Delivery, Deploy history | The newest 25 deploy records with outcome, cards, outage and duration | `/api/operations/deploy-records` |
+| Operations, Overview | Production, infrastructure escalations of all escalations, backups, coding slots; the infrastructure escalations with kind and reason | `/api/deploy/matrix`, board feed (`parkedBlocker` categories of hosts, gates, integration and runtime), `/api/operator/backups`, `/api/usage/cockpit` |
+| Operations, Monitoring | Server readiness and environment health | `app-server-readiness-panel`, `app-environment-health-overview` |
+| Operations, Backups | Backup status | `app-backup-status-panel` |
+
+- A value the source does not report is shown as "Not reported" or "Not measured" with the source it comes from, never as a number.
+- Left out for lack of a data source, and named on the first tab of each page: Development Security and verification counts per run; Delivery Rollout waves and Runbooks; Operations Security, Incidents and web and API traffic. The prototype's Insights stays on the cycle time section (card to be created "Concept for task journey insights").
+- The deploy flow shows the steps a deploy reported to `POST /api/operations/deploy-records`; step names are the reporter's, so the five prototype phases appear only when the deploy reports them.
 
 ## Token mapping
 

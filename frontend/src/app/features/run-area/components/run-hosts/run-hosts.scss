@@ -1,0 +1,7 @@
+@use '../../run-page' as run;
+
+@include run.page;
+
+.host-row td { background: var(--studio-bg-elevated); }
+
+.run-table .executor-name { padding-left: var(--studio-spacing-6); }
