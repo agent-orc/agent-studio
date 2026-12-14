@@ -343,8 +343,6 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`migrate-title-to-tooltip.mjs`](../frontend/scripts/migrate-title-to-tooltip.mjs)
 - [`monolith-networked-browser-smoke.mjs`](../frontend/scripts/monolith-networked-browser-smoke.mjs)
 - [`ngsw-navigation-urls.test.mjs`](../frontend/scripts/ngsw-navigation-urls.test.mjs)
-- [`patch-coding-agent-chat-model-selector.mjs`](../frontend/scripts/patch-coding-agent-chat-model-selector.mjs)
-- [`patch-coding-agent-chat-technical-blocks.mjs`](../frontend/scripts/patch-coding-agent-chat-technical-blocks.mjs)
 - [`reorganize-e2e-specs.mjs`](../frontend/scripts/reorganize-e2e-specs.mjs)
 - [`run-mocked-e2e.sh`](../frontend/scripts/run-mocked-e2e.sh)
 - [`run-prebuilt-e2e.sh`](../frontend/scripts/run-prebuilt-e2e.sh)

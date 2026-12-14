@@ -245,6 +245,14 @@ internal static class PromptUsageCatalog
         {
             new PromptUsageRef("CardStewardCheck", "RenderPrompt", "Reviews a brief-check hold in Shadow."),
         },
+        ["chronicler-story.md"] = new[]
+        {
+            new PromptUsageRef("Chronicler", "ProposeAsync", "Writes the story of a milestone proposal from a release, an approved concept or a reached goal."),
+        },
+        ["chronicler-milestone-decision.md"] = new[]
+        {
+            new PromptUsageRef("Chronicler", "VerdictAsync", "Lets the team lead confirm or reject a milestone the Chronicler proposed."),
+        },
         ["hiring-shadow.md"] = new[]
         {
             new PromptUsageRef("HiringShadow", "Prompt", "Limits a hired team member in probation Shadow to proposals and suppressed effects."),
@@ -252,6 +260,10 @@ internal static class PromptUsageCatalog
         ["hiring-trial.md"] = new[]
         {
             new PromptUsageRef("HiringTrials", "RenderPrompt", "Asks a hiring candidate for one sample status report as the optional trial task."),
+        },
+        [AgentStudio.TeamMembers.ChangeComparisonService.JudgeTemplate] = new[]
+        {
+            new PromptUsageRef("ChangeComparisonService", "CompareAsync", "Scores the two results of a change comparison without identifying their versions."),
         },
         ["task-spawner-relevance.md"] = new[]
         {

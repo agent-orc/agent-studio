@@ -14,6 +14,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { api } from '../helpers/api';
 import { createJob, getJob, moveJob } from '../helpers/jobs';
+import { openPane } from '../helpers/task-panes';
 
 interface WatchPath { path: string; name?: string }
 
@@ -85,6 +86,7 @@ test.describe('Beautiful HTML result rendering', () => {
     try {
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
 
+      await openPane(page, 'result');
       const protocolTab = page.getByTestId('inspector-tab-protocol');
       await expect(protocolTab).toBeVisible({ timeout: 15_000 });
       await expect(protocolTab).toHaveClass(/pane-tab--active/);

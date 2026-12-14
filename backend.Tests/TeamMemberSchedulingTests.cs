@@ -125,8 +125,9 @@ public sealed class TeamMemberSchedulingTests : IDisposable
                 FleetOperatorPolicy.Is(a) ? FleetOperatorPolicy.DiagnosisTrigger : TeamMemberSchedulingService.ManualRunTrigger,
                 "fixture:" + a.TeamMemberId)]);
         var refused = store.Sweep("main", Now, null, all, triggers, _ => Open);
-        Assert.Equal(all.Length - 1, refused.Count);
-        Assert.DoesNotContain(refused, receipt => receipt.RoleId == CardStewardRole.Id);
+        // The Card steward and the Chronicler run outside the base rhythm.
+        Assert.Equal(all.Length - 2, refused.Count);
+        Assert.DoesNotContain(refused, receipt => receipt.RoleId is CardStewardRole.Id or ChroniclerRole.Id);
         Assert.All(refused, r => Assert.Equal("allowances-exceed-pool", r.Reason));
     }
 

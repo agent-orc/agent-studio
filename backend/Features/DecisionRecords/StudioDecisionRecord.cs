@@ -74,6 +74,9 @@ public sealed record StudioDecisionStep(string Kind, DateTime AtUtc, string Stat
     public StudioTeamChange? TeamChange { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioTeamHireApproval? TeamHireApproval { get; init; }
+    /// <summary>A People partner proposal from the monthly review, open for the Owner or the team top (AGT-4984).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioMemberProposal? MemberProposal { get; init; }
     /// <summary>The changed object, its versions, actor and short diff of a <c>change</c> or <c>team-change</c> step (AGT-4976).</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioChange? Change { get; init; }
@@ -85,7 +88,19 @@ public sealed record StudioDecisionStep(string Kind, DateTime AtUtc, string Stat
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StudioTeamDecisionStep? TeamDecision { get; init; }
 
+    /// <summary>The Organisation department's expected effect of a change (AGT-4980).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioExpectedEffect? ExpectedEffect { get; init; }
+    /// <summary>The Organisation department's verdict after the change's window closed (AGT-4980).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioChangeVerdict? Verdict { get; init; }
+    /// <summary>The change a revert proposal would undo, its addressee and action (owner decision E59).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public StudioRevertProposal? RevertProposal { get; init; }
+
+    // The department's expectation and verdict describe a change; they never change its status (AGT-4980).
     internal bool IsAdvisory => Kind is "brief-check-shadow" or "brief-check-shadow-unavailable"
+        or StudioChangeWatch.ExpectedEffectKind or StudioChangeWatch.VerdictKind
         || TeamDecision is { Shadow: true };
 }
 
@@ -122,6 +137,26 @@ public sealed record StudioTeamChange(string WorkspaceId, string? ProjectId, str
 public sealed record StudioTeamHireApproval(string WorkspaceId, string? ProjectId, string ShortlistId, string CandidateId,
     string Candidate, decimal EstimatedWeeklyUsd, decimal CurrentWeeklyUsd, decimal? WeeklyBudgetUsd,
     IReadOnlyList<string> Rights, string RequestedBy);
+
+/// <summary>
+/// One proposal of a People partner monthly review (AGT-4984, owner decisions X8 and E59): the
+/// member, its team, who decides (<c>owner</c> or the team top's instance id) and the change an
+/// acceptance saves. <see cref="Kind"/> is <c>model</c>, <c>cadence</c>, <c>trim-sources</c> or <c>retire</c>.
+/// </summary>
+public sealed record StudioMemberProposal(string WorkspaceId, string? ProjectId, string MemberId, string Kind,
+    string Month, string AddressedTo, string Summary)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ModelCategory { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? SessionsPerWeek { get; init; }
+    /// <summary>The source kinds a trim proposal stops reading.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? ExcludedSources { get; init; }
+    /// <summary>The largest sources of the last session (profile value P6) a trim proposal names.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<StudioDecisionSource>? LargestSources { get; init; }
+}
 
 public sealed record StudioBriefHoldEvidence(string Revision, IReadOnlyList<string> FindingKeys);
 

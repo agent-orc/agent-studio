@@ -239,7 +239,7 @@ async function stubOperatorRoutes(page: Page, state: ReturnType<typeof operatorS
 
 async function openAccess(page: Page) {
   await page.goto('/#/workspace/settings/access', { waitUntil: 'domcontentloaded', timeout: 30_000 });
-  await expect(page.getByTestId('workspace-settings-rail-access')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('workspace-access-overlay')).toBeVisible({ timeout: 30_000 });
   const access = page.getByTestId('access-area');
   await expect(access.getByRole('heading', { name: /^People/ })).toBeVisible();
   return access;
@@ -926,7 +926,8 @@ test('terminal sign-in without an operator agent explains why and links to Opera
     await panel.screenshot({ path: join(resultDir, `terminal-sign-in-no-agent-${theme}--mocked.png`) });
   }
   await panel.getByTestId('terminal-sign-in-create-agent').click();
-  await expect(page).toHaveURL(/#\/workspace\/settings\/access$/);
+  // AGT-5022: the link's overlay route forwards to the Users page.
+  await expect(page).toHaveURL(/#\/users$/);
   await expect(page.locator('#access-operators')).toBeInViewport();
 
   // With an agent but nothing chosen yet, the grey Confirm names the missing step.

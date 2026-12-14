@@ -3,6 +3,7 @@ import { mkdirSync } from 'fs';
 import * as path from 'path';
 import { api } from '../helpers/api';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { openPane } from '../helpers/task-panes';
 
 /**
  * AGT-3702: a promoted Dossier slice names its position and its Dossier.
@@ -136,11 +137,14 @@ test.describe.serial('Dossier slice position (AGT-3702)', () => {
     await expect(link).toHaveText(`Planned card 2 of 3 · Dossier ${DOSSIER_KEY}`);
     await expect(link).toHaveAttribute('href', /\/workbenches\/sliced-flow$/);
 
+    // The predecessor sits in the Relations pane (AGT-5021).
+    await openPane(page, 'relations');
     const dependsOn = page.getByTestId('references-row-dependsOn');
     await dependsOn.scrollIntoViewIfNeeded();
     await expect(dependsOn.getByTestId(`reference-chip-${slices[0].key}`)).toBeVisible();
 
     await expectNoAppError(page);
+    await openPane(page, 'brief');
     const titleBlock = page.getByTestId('overview-title-block');
     await titleBlock.scrollIntoViewIfNeeded();
     for (const theme of ['light', 'dark'] as const) {

@@ -33,7 +33,7 @@
          data-testid="orch-task-context-note">
       <span class="sheet__task-context-dot" aria-hidden="true"></span>
       <span>Questions automatically refer to <strong>{{ taskKey }}</strong>.</span>
-      <span class="sheet__task-context-effect">Answers do not start, pause, or continue the task agent.</span>
+      <span class="sheet__task-context-effect">Answers only propose actions; the task agent continues only after you approve.</span>
     </div>
   }
 
@@ -160,8 +160,8 @@
               (openVerboseDebug)="onOpenVerboseDebug()" />
           </div>
 
-          <app-orchestrator-chat-waiting
-            [project]="effectiveProject()" [contextKey]="contextKey()" [sending]="sending()" />
+          <app-orchestrator-chat-waiting [project]="effectiveProject()" [contextKey]="contextKey()" [sending]="sending()" />
+          <app-orchestrator-chat-proposals [turns]="turns()" [contextKey]="contextKey()" [watchPaths]="watchPaths()" [contextSources]="contextAttachments()" (changed)="refresh(true)" (openCard)="openJobDetail.emit($event)" (addContext)="addContextAttachment($event)" />
 
           @if (latestContextReceipt(); as receipt) {
             <app-orchestrator-context-receipt [receipt]="receipt" />
@@ -206,6 +206,8 @@
             variant="embedded"
             emptyState=""
             [pending]="sending()"
+            [stoppable]="sending() && turnStream.running(contextKey()) !== null"
+            [stopLabel]="turnStream.running(contextKey())?.stopRequested ? 'Stopping…' : 'Stop'"
             [disabled]="sending() || loading() || executionReadiness()?.ready === false"
             [allowAttachments]="false"
             [contextAttachments]="cacContextAttachments()"
@@ -214,6 +216,7 @@
             (contextAttachmentAddRequested)="requestContextAttachment()"
             (contextAttachmentRemoved)="onContextAttachmentRemoved($event)"
             (submitMessage)="referenceMentions.reset(); onSubmit($event)"
+            (stopRequested)="turnStream.stop(contextKey())"
             (modelCommit)="onModelCommit($event)"
             (modelCatalogRequested)="composerModel.requestCatalog()"
             (modelRefreshRequested)="composerModel.requestCatalog(true)">

@@ -1,0 +1,43 @@
+<section class="capacity" data-testid="work-overview-capacity" aria-labelledby="work-capacity-title">
+  <header class="capacity__head">
+    <div>
+      <h2 id="work-capacity-title" class="capacity__title">Capacity</h2>
+      <p class="capacity__sub">Subscription quota per provider and run slots</p>
+    </div>
+  </header>
+  @if (snapshot() === null) {
+    <p class="capacity__sub" role="status">Loading usage…</p>
+  } @else if (snapshot()?.failed) {
+    <p class="capacity__sub" role="alert">Usage could not be loaded.</p>
+  } @else {
+    @for (row of clis(); track row.cliId) {
+      <div class="capacity__cli" data-testid="work-capacity-cli">
+        <div class="capacity__line">
+          <strong>{{ row.cliId }}</strong>
+          <span class="capacity__muted">{{ row.window.label }}</span>
+          <span class="capacity__spacer"></span>
+          <span class="capacity__value">{{ row.window.usedPct === null ? '—' : percent(row.window.usedPct) + ' %' }}</span>
+        </div>
+        <span class="capacity__meter" role="meter" aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="percent(row.window.usedPct)"
+              [attr.aria-label]="row.cliId + ' ' + row.window.label + ' used'">
+          <span class="capacity__fill" [class.capacity__fill--warn]="percent(row.window.usedPct) >= 70" [style.width.%]="percent(row.window.usedPct)"></span>
+        </span>
+        @if (row.window.resetLabel) { <span class="capacity__muted">Resets {{ row.window.resetLabel }}</span> }
+      </div>
+    } @empty {
+      <p class="capacity__sub">No provider reports its quota.</p>
+    }
+    @if (slots().length) {
+      <p class="capacity__sub" data-testid="work-capacity-slots">
+        Slots:
+        @for (slot of slots(); track slot.name) { {{ slot.name }} {{ slot.occupied ?? '—' }} of {{ slot.capacity }}{{ $last ? '' : ' · ' }} }
+      </p>
+    }
+  }
+  @if (queue(); as queue) {
+    <p class="capacity__sub" data-testid="work-capacity-queue">
+      @if (queue.total === 0) { Every Ready card runs its configured route. }
+      @else { {{ queue.total }} Ready cards would not run their configured route now: fallback {{ queue.fallback }} · wait {{ queue.wait }} · other {{ queue.other }}. }
+    </p>
+  }
+</section>

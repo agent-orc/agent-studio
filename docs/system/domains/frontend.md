@@ -62,7 +62,11 @@ The historical `src/styles` imports forward to that source. Theme semantics,
 the primitive palette and exact-value compatibility scales are owned together;
 compatibility scales preserve legacy values and do not imply a new design.
 
-`npm run ui:catalogue:build` builds the separate Components app. Each component
+`npm run ui:catalogue:build` builds the separate Components app. `npm run build`
+also builds it with base href `/catalogue/` into `dist/frontend/browser/catalogue`
+(the container image does the same), so the Studio serves it at
+`/catalogue/index.html`; the sidebar item Style system links there in a new
+browser tab (AGT-5022). Each component
 has a README and adjacent `*.catalogue.ts` state data. `npm run ui:test`,
 `npm run ui:lint` and `npm run ui:catalogue:check` run without a backend.
 Catalogue screenshots cover recorded states at 1440 and 390 px in both themes.
@@ -101,6 +105,16 @@ opens it), and the Agents / CLI panel the CLI management of Workspace settings; 
 The legacy header's Dev tools menu is the System tools menu in the Workspace
 settings view bar. `docs/design/README.md` ("Shell mapping") lists what each
 sidebar item opens.
+
+The Run items Development, Delivery and Operations open the Increment 3 Run
+pages of `features/run-area` (AGT-5023): one view per area with a tab per hash
+route, `#/development[/completed|/hosts|/usage]`,
+`#/delivery[/flow|/history]` and `#/operations[/monitoring|/backups]`. The
+views these items opened before (project Integration, Git and URLs, Releases,
+the Deployment dashboard, project Deploy and Operations, Structure as
+Topology, Remote hosts and Environment) follow as further view tabs and keep
+their routes. The Run pages read existing APIs only; `docs/design/README.md`
+("Run area") lists the sources and what is left out.
 
 ## Runtime token sets and foreground roles
 
@@ -244,8 +258,8 @@ row; Angular input reflection is verified separately by the unit tests.
 
 At 390 px the Studio board shows one lane at a time. The Board lane picker
 selects a workflow lane or delivery column; the chosen group supplies the
-single visible board track. Workspace settings replace their section rail with
-a picker below 760 px, keeping the checklist at the top of the content area.
+single visible board track. Workspace settings replace their section tabs with
+a picker below 760 px, keeping the section content at the top of the page.
 The root app initializes `ThemeService` before authentication so the auth gate
 uses the same saved or system-resolved light and dark tokens as Studio.
 
@@ -1557,13 +1571,18 @@ occur. It is not a claim about tunnel transfer time.
   project a repo-relative path belongs to. Unresolved paths stay plain text.
 - `frontend/src/app/features/polling/`: bounded polling services for detail
   panes and runtime data.
-- `frontend/src/app/features/shell/components/workspace-overlays/`: the global
-  Workspace Settings home. Its rail is the single navigation surface for CLI
-  Management, system prompts, token usage, visual evidence, and the workspace
+- `frontend/src/app/features/shell/components/workspace-overlays/`: the
+  Workspace settings page and the pages split off it (AGT-5022). Access, First
+  run and Prompts are the Users (`#/users`), Installation (`#/installation`) and
+  Instructions (`#/instructions?project=<slug>`, the project chosen with the
+  header picker) pages; `WorkspaceOverlaysService` forwards their former
+  `#/workspace/settings/<section>` routes there, query kept. The other sections
+  are tabs of the Workspace settings page, the single navigation surface for CLI
+  Management, token usage, visual evidence, and the workspace
   summary. It does not own project onboarding or a project-source catalogue.
   Legacy CLI-admin and usage links resolve to the CLI Management section at
   `#/workspace/settings/caps`.
-- The Access destination at `#/workspace/settings/access`
+- The Access destination, the Users page at `#/users` (formerly `#/workspace/settings/access`, which forwards)
   (`frontend/src/app/features/access/`) is the one Access area. It shows users
   with their role bindings, groups, service accounts (API tokens included, as
   service accounts with one `api.` token), role bindings per scope, runner

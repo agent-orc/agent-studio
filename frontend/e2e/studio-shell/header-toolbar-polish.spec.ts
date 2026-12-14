@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { api } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
 import { setTheme } from '../helpers/theme';
+import { openPane } from '../helpers/task-panes';
 
 /**
  * Header-toolbar polish (operator request, 2026-06-04).
@@ -122,7 +123,7 @@ test.describe('Header toolbar polish', () => {
     if (dossierPressedBefore === 'false') await dossierToggle.click();
   });
 
-  test('task pane header buttons expose active pressed state', async ({ page }) => {
+  test('task pane tabs expose the open pane as selected', async ({ page }) => {
     const watchPath = await pickWatchPath();
     const job = await createJob({
       title: `header-pane-active-${Date.now()}`,
@@ -135,74 +136,33 @@ test.describe('Header toolbar polish', () => {
 
     try {
       await page.setViewportSize({ width: 1600, height: 1000 });
-      await page.addInitScript(() => {
-        localStorage.setItem(
-          'taskboard.panesVisible',
-          JSON.stringify({ prompt: true, protocol: true, git: false }),
-        );
-      });
-
       await page.goto(`/?job=${encodeURIComponent(job.id)}&watchPath=${encodeURIComponent(watchPath)}`);
       await dismissTransientErrors(page);
 
-      const prompt = page.getByTestId('studio-pane-toggle-prompt');
-      const protocol = page.getByTestId('studio-pane-toggle-protocol');
-      const git = page.getByTestId('studio-pane-toggle-git');
-      const cluster = page.getByTestId('studio-pane-toggles');
-      await expect(prompt).toBeVisible({ timeout: 10_000 });
-      await expect(protocol).toBeVisible();
-      await expect(git).toBeVisible();
-
-      await expect(prompt).toHaveAttribute('aria-pressed', 'true');
-      await expect(protocol).toHaveAttribute('aria-pressed', 'true');
-      await expect(git).toHaveAttribute('aria-pressed', 'false');
-      await expect(prompt).toHaveClass(/studio-tab-action--active/);
-      await expect(protocol).toHaveClass(/studio-tab-action--active/);
-      await expect(git).not.toHaveClass(/studio-tab-action--active/);
-      const activeStyle = await prompt.evaluate((el) => {
-        const style = window.getComputedStyle(el);
-        return {
-          color: style.color,
-          background: style.backgroundColor,
-          borderColor: style.borderColor,
-          boxShadow: style.boxShadow,
-        };
+      // AGT-5021: the pane toggles gave way to one pane tab row; the open
+      // pane's tab carries the selected state.
+      const brief = page.getByTestId('task-pane-tab-brief');
+      const changes = page.getByTestId('task-pane-tab-changes');
+      const cluster = page.locator('app-pane-tabs.detail__pane-tabs');
+      await openPane(page, 'brief');
+      await expect(brief).toHaveAttribute('aria-selected', 'true');
+      await expect(changes).toHaveAttribute('aria-selected', 'false');
+      const style = (selector: typeof brief) => selector.evaluate((el) => {
+        const computed = window.getComputedStyle(el);
+        return { color: computed.color, boxShadow: computed.boxShadow, borderColor: computed.borderBottomColor };
       });
-      const inactiveStyle = await git.evaluate((el) => {
-        const style = window.getComputedStyle(el);
-        return {
-          color: style.color,
-          background: style.backgroundColor,
-          borderColor: style.borderColor,
-          boxShadow: style.boxShadow,
-        };
-      });
-      // The active toggle now reads as a centred pill: accent text + soft
-      // accent-tinted fill + a full accent border on all four sides.
-      expect(activeStyle.color).not.toBe(inactiveStyle.color);
-      expect(activeStyle.background).not.toBe(inactiveStyle.background);
-      expect(activeStyle.borderColor).not.toBe(inactiveStyle.borderColor);
-      // Regression guard (ASS-1719): the old active indicator was a 2px
-      // `inset 0 -2px 0` bottom underline that looked crooked against the
-      // rounded corners. It must NOT come back — the pill carries the state.
-      expect(activeStyle.boxShadow).not.toContain('inset');
+      const activeStyle = await style(brief);
+      const inactiveStyle = await style(changes);
+      expect(JSON.stringify(activeStyle)).not.toBe(JSON.stringify(inactiveStyle));
 
       await setTheme(page, 'dark');
       await cluster.screenshot({ path: 'test-results/header-pane-toggles-active-dark.png' });
 
-      await git.click();
-      await expect(git).toHaveAttribute('aria-pressed', 'true');
-      await expect(git).toHaveClass(/studio-tab-action--active/);
+      await openPane(page, 'changes');
+      await expect(changes).toHaveAttribute('aria-selected', 'true');
+      await expect(brief).toHaveAttribute('aria-selected', 'false');
       await expect(page.getByTestId('pane-git')).toBeVisible({ timeout: 10_000 });
-
-      await prompt.click();
-      await expect(prompt).toHaveAttribute('aria-pressed', 'false');
-      await expect(prompt).not.toHaveClass(/studio-tab-action--active/);
       await expect(page.getByTestId('pane-prompt')).toHaveCount(0);
-
-      await protocol.click();
-      await expect(protocol).toHaveAttribute('aria-pressed', 'false');
-      await expect(protocol).not.toHaveClass(/studio-tab-action--active/);
       await expect(page.getByTestId('pane-protocol')).toHaveCount(0);
 
       await setTheme(page, 'light');

@@ -67,6 +67,8 @@ import type {
   OrchestratorContextDigest,
   OrchestratorChatResponse,
   OrchestratorChatTurn,
+  OrchestratorChatTurnAccepted,
+  OrchestratorChatTurnEventPage,
 } from '../features/orchestrator';
 import type {
   ProjectTokenUsageSummary,
@@ -3300,11 +3302,12 @@ export class TaskService {
 
   /**
    * MC-2 (Concept §4): send a user message scoped to a navigation context.
-   * Hits `POST /api/runner/{contextKey}/orchestrator-chat` so a task context's
-   * turns land in and are read back from its own thread, while a `project:`
-   * context resolves to the same canonical per-project thread
-   * {@link sendOrchestratorChat} writes to. Prompt execution and usage
-   * accounting remain project-scoped while persistence stays context-scoped.
+   * Since CH-3 the send goes through the streamed turns route of CH-1,
+   * `POST /api/runner/{contextKey}/orchestrator-chat/turns`, which answers
+   * `202` with the turn id before the model finishes. The turn's steps and
+   * text then arrive as `orchestratorChatTurnEvent` on the hub and through
+   * {@link getOrchestratorChatTurnEvents}; the reply is stored in the
+   * context's own thread exactly as the synchronous route stores it.
    */
   sendOrchestratorChatByContext(
     contextKey: string,
@@ -3323,13 +3326,65 @@ export class TaskService {
       selectionSource?: 'explicit' | 'inherited';
     },
   ) {
-    return this.http.post<{
-      project: string;
-      reply: OrchestratorChatTurn;
-      executionContext?: import('../features/orchestrator').ChatExecutionContext | null;
-    }>(
-      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat`,
+    return this.http.post<OrchestratorChatTurnAccepted>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/turns`,
       body,
+    );
+  }
+
+  /** Replay a streamed turn's events whose `seq` is greater than `after` (CH-1). */
+  getOrchestratorChatTurnEvents(contextKey: string, turnId: string, after: number) {
+    return this.http.get<OrchestratorChatTurnEventPage>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/turns/${encodeURIComponent(turnId)}/events`,
+      { params: { after: String(after) } },
+    );
+  }
+
+  /**
+   * Approve, reject or undo one chat action proposal (CH-7):
+   * `POST /api/runner/{contextKey}/orchestrator-chat/proposals/{id}/{decision}`.
+   * Approve executes the action as the calling person through the board's
+   * own route; a repeated approval returns the stored outcome.
+   */
+  decideChatActionProposal(contextKey: string, proposalId: string, decision: 'approve' | 'reject' | 'undo') {
+    return this.http.post<import('../features/orchestrator').ChatActionResponse>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/proposals/${encodeURIComponent(proposalId)}/${decision}`,
+      {},
+    );
+  }
+
+  /**
+   * Run a composer directive the person typed (the `/bug` workflow, CH-7):
+   * `POST /api/runner/{contextKey}/orchestrator-chat/actions`. It creates the
+   * card through the same execution path as an approved chat proposal.
+   */
+  runChatDirectiveAction(
+    contextKey: string,
+    body: { kind: 'card.create'; args: Record<string, unknown>; rationale?: string | null },
+  ) {
+    return this.http.post<import('../features/orchestrator').ChatActionResponse>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/actions`,
+      body,
+    );
+  }
+
+  /**
+   * The Publish button of an inline Draft (CH-8): stores a `document.publish`
+   * proposal on the reply turn that created the Draft. It runs only after
+   * Approve, like every publication (decision CH-D3 option A).
+   */
+  proposeChatDocumentPublish(contextKey: string, turnId: string, document: string) {
+    return this.http.post<import('../features/orchestrator').ChatActionResponse>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/actions`,
+      { kind: 'document.publish', args: { document }, turnId, rationale: 'Publish button on the Draft in chat.' },
+    );
+  }
+
+  /** Stop a streamed turn; the backend keeps the answer text seen so far (CH-1). */
+  stopOrchestratorChatTurn(contextKey: string, turnId: string) {
+    return this.http.post<OrchestratorChatTurnAccepted>(
+      `${this.baseUrl}/runner/${orchestratorContextChatSegment(contextKey)}/orchestrator-chat/turns/${encodeURIComponent(turnId)}/stop`,
+      {},
     );
   }
 

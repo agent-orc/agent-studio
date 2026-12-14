@@ -18,6 +18,7 @@
                       [chatOpen]="chatOpen()"
                       [counts]="navCounts()"
                       (itemSelect)="onNavItem($event)"
+                      (linkOpened)="closeMobileNav()"
                       (collapsedChange)="uiPrefs.setSidebarCollapsed($event)" />
   @if (panelState.mobileNavOpen()) {
     <button type="button" class="studio__nav-backdrop" data-testid="studio-nav-backdrop"
@@ -122,7 +123,7 @@
         </button>
         @if (headerCockpit.shellAccess.operator()) {
           @defer (on immediate) { <app-attention-control #attentionControl [deskActive]="activeTab()?.kind === 'decision-desk'"
-                                                         (deskOpened)="decisionDesk()?.focusSelection()" /> }
+                                                         (deskOpened)="activeDesk()?.focusSelection()" /> }
         }
         <app-account-control />
       </div>
@@ -131,8 +132,11 @@
 
     <!-- ============ View bar ============ -->
     <!-- Names the open view, switches between the views of the active
-         sidebar area, and hosts the view's own actions (board and task
-         toolbars projected from app.html). -->
+         sidebar area, and hosts the view's own actions (the board toolbar
+         projected from app.html). A loaded task view names itself in its own
+         Increment 3 task header (AGT-5021), so it has no view bar; a task
+         that is loading or failed to load keeps it. -->
+    @if (activeTab()?.kind !== 'task' || !taskHeaderShown()) {
     <div class="studio-viewbar" data-testid="studio-viewbar">
       <h1 class="studio-viewbar__title" data-testid="studio-view-title">
         @if (viewPrefix(); as prefix) {
@@ -155,6 +159,7 @@
         }
       </div>
     </div>
+    }
 
     @if (headerCockpit.shellAccess.operator() && activeTab()?.kind === 'board') {
       <app-capacity-line [project]="activeProjectName()" />
@@ -196,7 +201,9 @@
           }
         }
         @if (tab.kind === 'welcome' && tab.page === 'projects' && !productWithoutProject()) {
-          <section class="studio-projects" data-testid="studio-projects">
+          <app-work-projects (openProject)="openHub($event)" (openBoard)="openBoard(allProjectsBoardName)" />
+          <section class="studio-projects" data-testid="studio-projects" aria-label="Workspaces and project destinations">
+            <h2 class="studio-projects__title">Workspaces and destinations</h2>
             <div class="studio-projects__actions">
               <button type="button" class="studio-viewbar__action" data-testid="studio-projects-add-workspace"
                       (click)="onAddWorkspace()">
@@ -251,13 +258,23 @@
           }
         }
       }
-      @if (activeTab()?.kind === 'decision-desk') {
-        @defer (on immediate) {
-          <app-decision-desk #decisionDesk [allowed]="headerCockpit.shellAccess.operator()"
-                             (openShortcuts)="attentionControl()?.toggle()"
-                             (openOwner)="attentionControl()?.act($event.item, $event.spec, $event.task)"
-                             (openLinkedTask)="attentionControl()?.followDecisionTask($event.task, $event.event)"
-                             (openStandingGrants)="attentionControl()?.openStandingGrants()" />
+      @if (activeTab(); as tab) {
+        @if (tab.kind === 'decision-desk' && tab.view) {
+          @defer (on immediate) {
+            <app-decisions-area #decisionsArea [view]="tab.view" [allowed]="headerCockpit.shellAccess.operator()"
+                                (openShortcuts)="attentionControl()?.toggle()"
+                                (openOwner)="attentionControl()?.act($event.item, $event.spec, $event.task)"
+                                (openLinkedTask)="attentionControl()?.followDecisionTask($event.task, $event.event)"
+                                (openStandingGrants)="attentionControl()?.openStandingGrants()" />
+          }
+        } @else if (tab.kind === 'decision-desk') {
+          @defer (on immediate) {
+            <app-decision-desk #decisionDesk [allowed]="headerCockpit.shellAccess.operator()"
+                               (openShortcuts)="attentionControl()?.toggle()"
+                               (openOwner)="attentionControl()?.act($event.item, $event.spec, $event.task)"
+                               (openLinkedTask)="attentionControl()?.followDecisionTask($event.task, $event.event)"
+                               (openStandingGrants)="attentionControl()?.openStandingGrants()" />
+          }
         }
       }
       @if (activeTab()?.kind === 'deployment-dashboard') {
@@ -276,6 +293,19 @@
             <ng-container *ngComponentOutlet="component; inputs: { projectName: $any(activeTab()).projectName ?? null, liveCanvas: true }" />
           }
         } @placeholder { <p>Loading structure…</p> }
+      }
+      @if (runPage(); as run) {
+        @defer (on immediate) { <app-run-area [tab]="run" [allowed]="headerCockpit.shellAccess.operator()"
+                                         [usage]="headerCockpit.usage.snapshot()" [usageFailed]="headerCockpit.usage.readFailed()" /> }
+      }
+      @if (progressVisible()) {
+        @defer (on immediate) { <app-progress-story [allowed]="headerCockpit.shellAccess.operator()" /> }
+      }
+      @if (overviewVisible()) {
+        @defer (on immediate) {
+          <app-work-overview [workspaces]="registryWorkspaces()" (openProject)="openHub($event)"
+                             (openBoard)="openBoard(allProjectsBoardName)" />
+        }
       }
       @if (welcomeVisible()) {
         @defer (on immediate) {

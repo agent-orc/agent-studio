@@ -122,6 +122,32 @@
             }
           </ul>
           <p class="recommendation"><span class="studio-label">Recommendation</span>{{ assessment.recommendation }}</p>
+          @if (assessment.changes; as changes) {
+            <section class="month-changes" aria-labelledby="month-changes-heading" data-testid="month-changes">
+              <h3 id="month-changes-heading">Changes this month</h3>
+              @if (changes.total) {
+                <ul class="assessment-figures">
+                  @for (kind of changes.kinds; track kind.id) {
+                    <li><span>{{ capitalize(kind.label) }}</span><span class="number"><strong>{{ kind.count }}</strong></span></li>
+                  }
+                </ul>
+                <p class="muted">Outcomes: {{ outcomesLine(changes) }}</p>
+              } @else {
+                <p class="muted">No watched change in this team's area this month.</p>
+              }
+              @if (changes.openReverts.length) {
+                <ul class="open-reverts">
+                  @for (revert of changes.openReverts; track revert.decisionId) {
+                    <li><a [href]="'#/decisions/' + revert.decisionId">{{ revert.question }}</a>
+                      <span class="muted"> · waits for the {{ revert.addresseeKind === 'owner' ? 'owner' : 'team top' }}</span></li>
+                  }
+                </ul>
+              } @else {
+                <p class="muted">No open revert proposal.</p>
+              }
+              <p><span class="studio-label">Notes</span> {{ changes.notes.summary }}</p>
+            </section>
+          }
           @if (evaluation()!.assessments.length > 1) {
             <p class="muted">{{ evaluation()!.assessments.length - 1 }} earlier assessments in the archive.</p>
           }

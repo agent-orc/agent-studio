@@ -429,10 +429,14 @@ test.describe('Post Processing lane identity', () => {
     await expect(bubble).toBeVisible();
     await bubble.focus();
 
-    const popover = page.getByTestId('task-card-token-popover');
+    const popover = page.getByTestId('hover-inspector');
     await expect(popover).toBeVisible();
     await expect(popover).toContainText('GPT-5 Codex');
     await expect(popover).toContainText('Claude Haiku 4.5');
+    // Escape goes to the open inspector first (top of the modal stack), so
+    // close it with an outside click before dismissing an error overlay.
+    await page.mouse.click(2, 2);
+    await expect(popover).toHaveCount(0);
 
     await dismissRuntimeErrorOverlay(page);
     mkdirSync(SHOTS, { recursive: true });

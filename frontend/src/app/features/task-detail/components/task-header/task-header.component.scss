@@ -1,0 +1,239 @@
+@use '../../../../../styles/work-panel' as work;
+@use '../../../../../styles/lane-tone' as lane-tone;
+
+// Increment 3 task header (AGT-5021): one bordered band above the notices,
+// tokens only so both themes follow (R5), no coloured edge (R1).
+:host { display: block; min-width: 0; }
+
+.td-header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-3) var(--studio-spacing-5);
+  border-bottom: 1px solid var(--studio-border);
+  background: var(--studio-bg-surface);
+
+  @media (width < 720px) { padding: var(--studio-spacing-2) var(--studio-spacing-3); }
+}
+
+.td-header__top,
+.td-header__title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-2) var(--studio-spacing-3);
+  min-width: 0;
+}
+
+.td-header__nav,
+.td-header__actions,
+.td-header__identity,
+.td-header__telemetry,
+.td-header__triage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  min-width: 0;
+}
+
+.td-header__actions { flex: 1 1 auto; justify-content: flex-end; }
+.td-header__identity { flex: 1 1 320px; }
+
+.td-btn {
+  @include work.button;
+  min-height: 28px;
+  white-space: nowrap;
+
+  &:disabled { opacity: 0.5; cursor: not-allowed; }
+}
+
+.td-btn--primary { @include work.button-primary; }
+.td-btn--icon { justify-content: center; min-width: 32px; }
+
+// AGT-2006: the acceptance primary waits for Git with a shimmer instead of a
+// guessed label; the min-width keeps the row from shifting when it resolves.
+.td-btn--git-loading { min-width: 108px; justify-content: center; cursor: progress; }
+
+.td-btn__skeleton {
+  display: block;
+  width: 72px;
+  height: 10px;
+  border-radius: var(--studio-radius-pill);
+  background: color-mix(in srgb, var(--studio-on-accent) 45%, transparent);
+}
+
+.td-pager {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--studio-compat-space-1);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius-pill);
+  background: var(--studio-bg-elevated);
+}
+
+.td-pager__step {
+  min-width: 26px;
+  min-height: 24px;
+  border: 0;
+  border-radius: var(--studio-radius-pill);
+  background: transparent;
+  color: var(--studio-fg-dim);
+  font: inherit;
+  cursor: pointer;
+
+  &:hover { background: var(--studio-bg-hover); color: var(--studio-fg-strong); }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
+}
+
+.td-pager__position {
+  padding: var(--studio-spacing-0) var(--studio-spacing-2);
+  color: var(--studio-fg);
+  font-family: var(--font-mono);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+// The lane the pager pages through, tinted with the lane's one tone (AGT-2715).
+.td-lane-select {
+  @include lane-tone.vars;
+  // A bordered pill with an explicit chevron reads as a control, not a label.
+  appearance: none;
+  min-height: 28px;
+  padding: var(--studio-spacing-0) var(--studio-spacing-5) var(--studio-spacing-0) var(--studio-spacing-3);
+  border: 1px solid var(--lane-tone-border, var(--studio-border-strong));
+  border-radius: var(--studio-radius-pill);
+  background-color: var(--lane-tone-bg, var(--studio-bg-surface));
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
+                    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 14px) 55%, calc(100% - 10px) 55%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+  color: var(--lane-tone-fg, var(--studio-fg));
+  font: inherit;
+  font-size: var(--studio-font-size-sm);
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover { border-color: currentColor; }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
+
+  option { color: var(--studio-fg); background: var(--studio-bg-elevated); font-weight: 400; }
+}
+
+.td-header__triage:focus-visible {
+  outline: 2px solid var(--studio-accent-strong);
+  outline-offset: 2px;
+}
+
+.td-header__run-activity { display: inline-flex; align-items: center; }
+.td-header__run-reason {
+  max-width: 280px;
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+  line-height: 1.3;
+}
+
+.td-title {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--studio-spacing-2);
+  min-width: 0;
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-xl);
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.td-title__text {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: text;
+
+  &:hover { text-decoration: underline dotted; text-underline-offset: 4px; }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
+.td-title-edit {
+  flex: 1 1 320px;
+  min-height: 32px;
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+  border: 1px solid var(--studio-accent);
+  border-radius: var(--studio-compat-radius-3);
+  background: var(--studio-bg-surface);
+  color: var(--studio-fg-strong);
+  font: inherit;
+  font-size: var(--studio-font-size-xl);
+  font-weight: 700;
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
+}
+
+.td-project {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--studio-spacing-1);
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+  font-weight: 600;
+}
+
+.td-project__disk {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--studio-radius-pill);
+  background: color-mix(in srgb, var(--project-color, var(--studio-accent)) 22%, transparent);
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-compat-type-4);
+}
+
+.td-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--studio-spacing-1);
+  padding: var(--studio-compat-space-1) var(--studio-spacing-2);
+  border: 1px solid var(--studio-border-muted);
+  border-radius: var(--studio-compat-radius-6);
+  background: var(--studio-bg-elevated);
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+  white-space: nowrap;
+
+  strong { color: var(--studio-fg-strong); }
+}
+
+.td-chip--numeric { font-variant-numeric: tabular-nums; }
+/* AGT-5028: a chip that opens the hover inspector reads as inspectable. */
+.td-chip--inspect {
+  cursor: help;
+  text-decoration: underline dotted;
+  text-decoration-color: var(--studio-border-strong);
+  text-underline-offset: 3px;
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: var(--studio-control-focus-ring);
+  }
+}
+.td-chip--model { padding-block: 0; }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}

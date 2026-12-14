@@ -1,5 +1,4 @@
 <section class="pane pane--protocol"
-         [style.--pane-weight]="maximized() ? '1 1 100%' : weight()"
          [appTaskArtifactLinks]="artifactLinkContext()"
          data-testid="pane-protocol">
   <!--
@@ -14,16 +13,14 @@
   <app-pane-header
     modifier="cool"
     testid="pane-protocol-header"
-    [maximized]="maximized()"
-    (maximize)="maximizeToggle.emit()"
-    (hide)="hide.emit()">
+    [maximizable]="false"
+    [hideable]="false">
     <ng-container tabs>
       <app-pane-tabs variant="header"
-                     ariaLabel="Task / Activity / Result"
+                     [ariaLabel]="activeInspectorTab() === 'activity' ? 'Activity' : 'Result'"
                      panelId="pane-protocol-panel"
                      [tabs]="protocolTabs()"
-                     [activeTabId]="activeInspectorTab()"
-                     (tabChange)="onInspectorTabChange($event)" />
+                     [activeTabId]="activeInspectorTab()" />
     </ng-container>
     <ng-container trailing>
       @if (sessionChip(); as chip) {
@@ -107,8 +104,7 @@
        data-testid="pane-protocol-body"
        [attr.data-active-tab]="activeInspectorTab()"
        [attr.aria-label]="activeInspectorTab() + ' task detail tab'">
-    @if (activeInspectorTab() !== 'task'
-         && (activeInspectorTab() !== 'protocol' || !detail().statusMarkdown)
+    @if ((activeInspectorTab() !== 'protocol' || !detail().statusMarkdown)
          && protocolVerdict(); as v) {
       <app-protocol-verdict-banner
         data-testid="protocol-run-outcome"
@@ -119,7 +115,7 @@
         [interimElapsedSeconds]="interimElapsedSeconds()"
         (requestInterim)="requestInterimSummary()" />
     }
-    @if (activeInspectorTab() !== 'task' && interimSummary(); as s) {
+    @if (interimSummary(); as s) {
       @if (s.status === 'pending' || s.status === 'ready' || s.status === 'failed') {
         <div class="interim-summary"
              [attr.data-status]="s.status"
@@ -160,7 +156,7 @@
       }
     }
     <!-- Visual evidence and code review live in the prompt pane (F38). -->
-    @if (activeInspectorTab() !== 'task' && followupCreated(); as fc) {
+    @if (followupCreated(); as fc) {
       <div class="evidence-followup-banner"
            data-testid="review-evidence-followup-banner">
         <span aria-hidden="true">✓</span>
@@ -178,15 +174,7 @@
     <!-- Tabs live in the pane header; this section only switches content. -->
     <section class="inspector">
       <div class="inspector__body">
-        @if (activeInspectorTab() === 'task') {
-          <app-task-inspector-tab
-            [projectName]="detail().info.projectName"
-            [promptMarkdown]="detail().promptMarkdown || ''"
-            [enrichmentReport]="detail().enrichmentReport ?? null"
-            [refinements]="runTimeline()?.refinements ?? []"
-            [jobId]="detail().info.id"
-            [watchPath]="detail().info.watchPath" />
-        } @else if (activeInspectorTab() === 'protocol') {
+        @if (activeInspectorTab() === 'protocol') {
           <section class="notes-panel">
             @if (detail().info.parkedBlocker?.blockerType !== 'environmental'
               || detail().info.parkedBlocker?.causeDetail !== 'auto-review-stranded') {

@@ -1,4 +1,5 @@
-@if (hasScope() && page() !== 'team-member') {
+@if (hasScope() && page() !== 'team-member' && trail().length) {
+  <!-- An empty trail takes no row: under the top bar it read as an empty band (AGT-5021). -->
   <nav class="lineage" aria-label="Lineage" data-testid="page-lineage">
     @for (step of trail(); track step.node.id; let last = $last; let first = $first) {
       @if (!first) { <span aria-hidden="true" class="lineage-separator">›</span> }

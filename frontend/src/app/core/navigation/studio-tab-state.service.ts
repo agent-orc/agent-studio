@@ -6,7 +6,7 @@ import type {
   StudioTab,
   StudioTabReusePolicy,
 } from './studio-tab';
-import { studioTabKey } from './studio-tab';
+import { DECISIONS_VIEWS, RUN_AREA_VIEWS, studioTabKey, type RunPageTab } from './studio-tab';
 import {
   ALL_PROJECTS_BOARD_NAME,
   normalizeTaskTabScope,
@@ -31,7 +31,10 @@ interface PersistedState {
   activeKey: string | null;
 }
 
-/** Convert a retired overview tab while retaining its project scope. */
+/**
+ * Convert a retired overview tab while retaining its project scope. Team tabs
+ * stored before AGT-4986 carry the earlier id field instead of `teamMemberId`.
+ */
 function readStoredTab(tab: PersistedState['tabs'][number]): StudioTab {
   if (tab?.kind === 'team' && 'personaId' in tab) {
     const { personaId, ...team } = tab;
@@ -336,6 +339,7 @@ export class StudioTabStateService {
       if (t.kind === 'board' && t.projectName !== ALL_PROJECTS) return validNames.has(t.projectName);
       if (t.kind === 'hub') return validNames.has(t.projectName);
       if (t.kind === 'structure' && t.projectName) return validNames.has(t.projectName);
+      if (t.kind === 'welcome' && t.page === 'progress' && t.projectName) return validNames.has(t.projectName);
       if (t.kind === 'workbenches' && t.projectName !== null) return validNames.has(t.projectName);
       if (t.kind === 'workbench') return validNames.has(t.projectName);
       if (t.kind === 'url-preview') return validNames.has(t.projectName);
@@ -367,6 +371,8 @@ export class StudioTabStateService {
         case 'url-preview':
         case 'structure':
           return tab.projectName === previousName ? { ...tab, projectName: currentName } : tab;
+        case 'welcome':
+          return tab.page === 'progress' && tab.projectName === previousName ? { ...tab, projectName: currentName } : tab;
         default:
           return tab;
       }
@@ -437,11 +443,7 @@ export class StudioTabStateService {
     try {
       const payload: PersistedState = {
         v: STORAGE_VERSION,
-        tabs: this._tabs().map(tab => {
-          if (tab.kind !== 'team') return tab;
-          const { teamMemberId, ...team } = tab;
-          return { ...team, personaId: teamMemberId };
-        }),
+        tabs: this._tabs(),
         activeKey: this._activeKey(),
       };
       window.localStorage?.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -459,7 +461,7 @@ export class StudioTabStateService {
       case 'decision-record':
         return { kind: 'decision-record', id: tab.id };
       case 'decision-desk':
-        return { kind: 'decision-desk' };
+        return tab.view && DECISIONS_VIEWS.includes(tab.view) ? { kind: 'decision-desk', view: tab.view } : { kind: 'decision-desk' };
       case 'magazine':
         return {
           kind: 'magazine',
@@ -522,6 +524,11 @@ export class StudioTabStateService {
       case 'structure':
         return { kind: 'structure', ...(tab.projectName ? { projectName: tab.projectName } : {}) };
       case 'welcome':
+        if (tab.page === 'progress') return { kind: 'welcome', page: 'progress', ...(tab.projectName ? { projectName: tab.projectName } : {}) };
+        if (tab.page === 'development' || tab.page === 'delivery' || tab.page === 'operations') {
+          const views: readonly string[] = RUN_AREA_VIEWS[tab.page];
+          return { kind: 'welcome', page: tab.page, view: views.includes(tab.view) ? tab.view : views[0] } as RunPageTab;
+        }
         return tab.page === 'projects' || tab.page === 'chats' ? { kind: 'welcome', page: tab.page } : { kind: 'welcome' };
     }
   }

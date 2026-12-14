@@ -3,6 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { dismissDevErrorDialog } from '../helpers/theme';
 import { SNAPSHOT } from '../../src/mockups/usage-chips/app/usage-chips.fixtures';
+import { openPipeline } from '../helpers/task-panes';
 
 const JOB_ID = 'core-token-usage-fixture';
 const WATCH_PATH = 'C:/fixtures/agent-taskboard';
@@ -333,9 +334,11 @@ test('task detail pipeline names run and task totals, aligns disclosures, and ex
 
   await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
 
+  await openPipeline(page);
   const pipelineBlock = page.getByTestId('overview-pipeline');
   await expect(pipelineBlock).toBeVisible({ timeout: 30_000 });
   await dismissDevErrorDialog(page);
+  await openPipeline(page);
   await page.getByTestId('overview-pipeline-phase').click();
   await expect(page.getByTestId('overview-pipeline-step-name')).toContainText('Agent execution');
   await expect(page.getByTestId('overview-pipeline-agent-runs')).toContainText('8 runs');
@@ -380,6 +383,8 @@ for (const runCase of [
         await installFixtureRoutes(page, runCase.count);
         await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
 
+        // The pipeline and its totals sit in the Runs pane (AGT-5021).
+        await openPipeline(page, 30_000);
         const overview = page.getByTestId('overview-tab');
         await expect(overview).toBeVisible({ timeout: 30_000 });
         await dismissDevErrorDialog(page);
@@ -399,6 +404,7 @@ for (const runCase of [
 
         await restoreCurrentFinding(page);
         if (runCase.count === 1) {
+          await openPipeline(page);
           await expect(page.getByTestId('overview-pipeline-total')).toContainText('This run · pipeline total');
           await expect(page.getByTestId('pipeline-token-usage-total')).toHaveCount(0);
         } else {
@@ -414,22 +420,25 @@ for (const runCase of [
   }
 }
 
-// AGT-3794-F13: at the default 1280 px split layout the Overview pane is about
-// 340 px wide. The per-run tokens and cost must stay rendered there (duration
-// may collapse first) and the task total title must not be cut off.
+// AGT-3794-F13: in a split layout the Pipeline column is narrow. The per-run
+// tokens and cost must stay rendered there (duration may collapse first) and
+// the task total title must not be cut off. AGT-5021: the Runs pane splits
+// Pipeline and Activity at 1440 px and stacks them at 1280 px.
 for (const theme of ['light', 'dark'] as const) {
-  test(`run rows keep tokens and cost in the default 1280 px split layout in ${theme}`, async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 800 });
+  test(`run rows keep tokens and cost in the 1440 px Runs split layout in ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 800 });
     await page.addInitScript(({ selectedTheme }) => {
       localStorage.setItem('atp.studio.theme', selectedTheme);
     }, { selectedTheme: theme });
     await installFixtureRoutes(page, 4);
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
 
+    await openPipeline(page);
     const usage = page.getByTestId('pipeline-token-usage');
     await expect(usage).toBeVisible({ timeout: 10_000 });
     await dismissDevErrorDialog(page);
 
+    await openPipeline(page);
     const paneWidth = await page.getByTestId('overview-pipeline').evaluate(el => el.getBoundingClientRect().width);
     expect(paneWidth).toBeLessThan(620);
 
@@ -453,7 +462,7 @@ for (const theme of ['light', 'dark'] as const) {
     expect(await page.getByTestId('pipeline-token-usage-grand-total-cost').boundingBox()).not.toBeNull();
 
     await usage.screenshot({
-      path: join(RESULTS_DIR || 'test-results', `pipeline-token-usage-1280-split-${theme}.png`),
+      path: join(RESULTS_DIR || 'test-results', `pipeline-token-usage-1440-split-${theme}.png`),
     });
   });
 }
@@ -463,6 +472,7 @@ test('partial-price run keeps token columns aligned across narrow Overview width
   await page.setViewportSize({ width: 1280, height: 800 });
   await installFixtureRoutes(page, 4, true);
   await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+  await openPipeline(page);
   await expect(page.getByTestId('pipeline-token-usage-run')).toHaveCount(4, { timeout: 30_000 });
   await dismissDevErrorDialog(page);
   await expect(page.getByTestId('pipeline-token-usage-run-cost').filter({ hasText: 'incomplete' })).toHaveCount(1);

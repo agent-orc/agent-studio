@@ -9,11 +9,14 @@ namespace AgentStudio.TeamMembers;
 /// The Organisation department (owner decision E32, AGT-4965). A team includes it like any other
 /// department. It works on no card and calls no model: once a month it reads the figures of its
 /// team and writes an assessment into the team archive, which is also its department report.
+/// Each wake is also a run of the department for its team's change records (AGT-4980): events
+/// queued since the last wake wait for it (owner decision E23).
 /// </summary>
 internal sealed class OrganisationDepartment(TeamEvaluationService evaluation, TeamArchiveStore archive,
     TeamMemberActivationStore activations, TeamMemberReportStore reports, StudioDataRepository data,
     TeamDefinitionEditor editor, StudioDecisionStore decisions, ProjectRegistry projects, WorkspaceRegistry workspaces,
-    TimeProvider clock, ILogger<OrganisationDepartment> logger)
+    ChangeEffectService effects, OrganisationChangeWatch watch, TeamMemberNotesService notes, TimeProvider clock,
+    ILogger<OrganisationDepartment> logger)
 {
     internal const string RoleId = "organisation";
 
@@ -43,6 +46,7 @@ internal sealed class OrganisationDepartment(TeamEvaluationService evaluation, T
                 if (Member(scope, snapshot) is not { } member) continue;
                 try
                 {
+                    watch.Run(scope, member, snapshot, clock.GetUtcNow().UtcDateTime);
                     if (await AssessAsync(scope, member, ct) is not null) written++;
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException
@@ -168,9 +172,88 @@ internal sealed class OrganisationDepartment(TeamEvaluationService evaluation, T
         else
             recommendation = $"Keep version {label} and compare it again next month.";
 
+        var members = TeamDefinitionEditor.Definition(snapshot, scope)?.Members.ToHashSet(StringComparer.Ordinal) ?? [];
         return new(run.TeamId, monthStart.ToString("yyyy-MM", CultureInfo.InvariantCulture), status, reason, figures,
-            recommendation, version, number, author, now);
+            recommendation, version, number, author, now)
+        {
+            Changes = MonthChanges(scope, run.TeamId, members, monthStart, monthEnd),
+            StillMeasuring = effects.StillMeasuring(run.TeamId, members)
+                .Select(effect => new TeamStillMeasuring(effect.DecisionId, effect.ChangedAtUtc, effect.After.Runs, effect.Reason))
+                .ToArray(),
+        };
     }
+
+    /// <summary>
+    /// The section "Changes this month" (AGT-4980 Do 5): the changes the department watched in the
+    /// month per kind and outcome, the team's open revert proposals, and the notes its members wrote.
+    /// </summary>
+    private TeamMonthChanges MonthChanges(TeamScope scope, string teamId, IReadOnlySet<string> members,
+        DateTime monthStart, DateTime monthEnd)
+    {
+        var summaries = decisions.EffectSummaries();
+        var changes = decisions.WatchedChanges(teamId).Select(StudioDecisionStore.Entry).OfType<StudioChangeEntry>()
+            .Where(entry => entry.AtUtc >= monthStart && entry.AtUtc < monthEnd).ToArray();
+        var kinds = changes.GroupBy(entry => entry.Change?.ObjectKind ?? StudioVersionKinds.Team)
+            .Select(group => new TeamMonthCount(group.Key, StudioChanges.Label(group.Key), group.Count()))
+            .OrderByDescending(count => count.Count).ThenBy(count => count.Id, StringComparer.Ordinal).ToArray();
+        var outcomes = changes.GroupBy(entry => summaries.GetValueOrDefault(entry.DecisionId) is { } effect
+                ? effect.Outcome ?? effect.State : StudioChangeEffectStates.Measuring)
+            .Select(group => new TeamMonthCount(group.Key, OutcomeLabel(group.Key), group.Count()))
+            .OrderByDescending(count => count.Count).ThenBy(count => count.Id, StringComparer.Ordinal).ToArray();
+        var reverts = decisions.RevertProposals()
+            .Where(record => record.Status == StudioDecisionStatuses.Open && record.Timeline[0].RevertProposal?.Team == teamId)
+            .Select(record => record.Timeline[0].RevertProposal is { } proposal
+                ? new TeamOpenRevert(record.Id, record.Question, proposal.ChangeDecisionId, proposal.AddresseeKind, proposal.Addressee)
+                : null)
+            .OfType<TeamOpenRevert>().ToArray();
+        return new(changes.Length, kinds, outcomes, reverts, MonthNotes(scope, members, monthStart, monthEnd));
+    }
+
+    /// <summary>Notes are not watched one by one (E54); the month looks at them as a whole.</summary>
+    private TeamMonthNotes MonthNotes(TeamScope scope, IReadOnlySet<string> members, DateTime monthStart, DateTime monthEnd)
+    {
+        var (from, to) = (DateOnly.FromDateTime(monthStart), DateOnly.FromDateTime(monthEnd));
+        var written = new List<(string Member, string Kind)>();
+        var readable = false;
+        foreach (var member in activations.Instances(scope.WorkspaceId)
+            .Where(member => member.InstanceId is { } id && members.Contains(id) && !Is(member)))
+        {
+            try
+            {
+                if (!notes.IsAvailable(member)) continue;
+                readable = true;
+                written.AddRange(notes.Read(member)
+                    .Where(view => view.Note.Created >= from && view.Note.Created < to
+                        && view.Note.Kind != TeamMemberNote.OwnerPreference)
+                    .Select(view => (member.InstanceId!, view.Note.Kind)));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                or AgentStudio.Security.SecurityOperationException or InvalidOperationException)
+            {
+                logger.LogInformation(error, "Organisation could not read the notes of {Member}.", member.InstanceId);
+            }
+        }
+        if (!readable) return new(false, 0, 0, [], "The notes of this team could not be read.");
+        var kinds = written.GroupBy(note => note.Kind)
+            .Select(group => new TeamMonthCount(group.Key, group.Key.Replace('-', ' '), group.Count()))
+            .OrderByDescending(count => count.Count).ThenBy(count => count.Id, StringComparer.Ordinal).ToArray();
+        var writers = written.Select(note => note.Member).Distinct(StringComparer.Ordinal).Count();
+        var summary = written.Count == 0
+            ? "Team members wrote no notes this month."
+            : string.Create(CultureInfo.InvariantCulture,
+                $"{writers} of {members.Count} team members wrote {written.Count} notes, most of kind {kinds[0].Label}.");
+        return new(true, written.Count, writers, kinds, summary);
+    }
+
+    private static string OutcomeLabel(string outcome) => outcome switch
+    {
+        StudioChangeOutcomes.Better => "Better",
+        StudioChangeOutcomes.Worse => "Worse",
+        StudioChangeOutcomes.NoVisibleEffect => "No visible effect",
+        StudioChangeOutcomes.NotAttributable => "Not attributable",
+        StudioChangeEffectStates.StillMeasuring => "Still measuring",
+        _ => "Measuring",
+    };
 
     /// <summary>The assessment is also the member's department report, once per month.</summary>
     private void Publish(TeamScope scope, TeamMemberActivationV1 member, TeamAssessment assessment)
@@ -178,7 +261,12 @@ internal sealed class OrganisationDepartment(TeamEvaluationService evaluation, T
         reports.SaveCompleted(scope.WorkspaceId, new TeamMemberReportRecordV1("prp_" + Guid.CreateVersion7().ToString("N"),
             member.TeamMemberId, RoleId, $"organisation:{assessment.Team}:{assessment.Month}", DepartmentReport.Template,
             "published", "completed", assessment.WrittenAtUtc,
-            [new TeamMemberReportItemV1("recommendation", assessment.Recommendation, 50)],
+            [new TeamMemberReportItemV1("recommendation", assessment.Recommendation, 50),
+                .. assessment.StillMeasuring.Select(open => new TeamMemberReportItemV1("still-measuring:" + open.DecisionId,
+                    $"Still measuring {open.DecisionId}, changed {open.ChangedAtUtc:yyyy-MM-dd}", 20) { Body = open.Reason }),
+                .. (assessment.Changes?.OpenReverts ?? []).Select(open => new TeamMemberReportItemV1("revert-proposal:" + open.DecisionId,
+                    $"Revert proposal {open.DecisionId} waits for the {(open.AddresseeKind == StudioChangeActorKinds.Owner ? "owner" : "team top")}", 40)
+                    { Body = open.Question })],
             [$"team-archive:{assessment.Team}:{assessment.Month}"], [], 0, 0)
         {
             InstanceId = member.InstanceId,

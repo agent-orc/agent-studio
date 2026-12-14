@@ -21,7 +21,7 @@ const VIEWS = [
   { name: 'overview', hash: '#/overview', prototype: '#overview', item: 'overview' },
   { name: 'taskboard', hash: '#/board', prototype: '#tasks', item: 'taskboard' },
   { name: 'projects', hash: '#/projects', prototype: '#projects', item: 'projects' },
-  { name: 'decisions', hash: '#/decision-desk', prototype: '#decisions/activity', item: 'decisions' },
+  { name: 'decisions', hash: '#/decisions/activity', prototype: '#decisions/activity', item: 'decisions' },
   { name: 'delivery', hash: '#/workspace/deployments', prototype: '#delivery/environments', item: 'delivery' },
   { name: 'settings', hash: '#/workspace/settings', prototype: '#settings/models', item: 'settings' },
 ] as const;
@@ -64,7 +64,7 @@ test('shows the Increment 3 sidebar, header and footer and none of the retired c
     items: Array.from(group.querySelectorAll('.studio-nav__label')).map(label => label.textContent?.trim()),
   })));
   expect(layout).toEqual([
-    { label: 'Work', items: ['Overview', 'Taskboard', 'Projects', 'Decisions', 'Chat'] },
+    { label: 'Work', items: ['Overview', 'Taskboard', 'Projects', 'Decisions', 'Progress & Story', 'Chat'] },
     { label: 'Context', items: ['Documents', 'Wiki', 'Goals', 'Team', 'Instructions'] },
     { label: 'Run', items: ['Development', 'Delivery', 'Operations', 'Insights'] },
     { label: 'Administration', items: ['Users', 'Installation', 'Workspace settings', 'Style system'] },

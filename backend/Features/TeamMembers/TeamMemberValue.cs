@@ -29,7 +29,7 @@ public sealed class TeamMemberReportRatingStore
     private readonly Dictionary<string, List<TeamMemberReportRatingV1>> _memory = new(StringComparer.Ordinal);
     public TeamMemberReportRatingStore(IConfiguration configuration) : this(
         string.IsNullOrWhiteSpace(configuration["TaskRepository"]) ? null :
-            Path.Combine(configuration["TaskRepository"]!, ".metadata", "persona-report-ratings")) { }
+            TeamMemberStorageFolders.Migrate(Path.Combine(configuration["TaskRepository"]!, ".metadata", "team-member-report-ratings"))) { }
     public TeamMemberReportRatingStore(string? root) => _root = root;
     public IReadOnlyList<TeamMemberReportRatingV1> List(string workspaceId)
     {

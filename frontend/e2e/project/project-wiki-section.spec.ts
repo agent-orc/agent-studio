@@ -368,7 +368,7 @@ test.describe('Project detail - Knowledge section', () => {
     await expect(page.getByTestId('project-wiki-meta-panel')).toBeHidden();
     await page.getByTestId('project-wiki-tab-source').click();
     await expect(page.getByTestId('project-wiki-source-editor')).toBeVisible();
-    await page.getByTestId('project-shell-back').click();
+    // AGT-5022: the Wiki is a page of its own; there is no project hub rail to collapse.
     await expect(page.getByTestId('project-shell-sidebar-header')).toHaveCount(0);
 
     await page.reload({ waitUntil: 'networkidle' });
@@ -381,7 +381,6 @@ test.describe('Project detail - Knowledge section', () => {
     await expect(page.getByTestId('project-wiki-meta-toggle')).toHaveAttribute('aria-expanded', 'false');
     await expect(page.getByTestId('project-wiki-meta-panel')).toBeHidden();
     await expect(page.getByTestId('project-shell-sidebar-header')).toHaveCount(0);
-    await expect(page.getByTestId('project-shell-expand-nav')).toBeVisible();
   });
 
   test('Knowledge reader remains reachable on narrow project-hub viewports', async ({ page }) => {

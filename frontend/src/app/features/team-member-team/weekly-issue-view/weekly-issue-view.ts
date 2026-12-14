@@ -28,8 +28,21 @@ interface WeeklyIssue { id: string; workspaceId: string; kind: string; masthead:
   corrections: IssueStory[]; colophon: string[]; editorSkipped: boolean; articles?: IssueArticle[];
   articleLead?: string | null; citedArticles?: IssueArticle[];
   /** AGT-4976 'Changes and effects': team changes, and other changes grouped per object and day. */
-  teamChanges?: { id: string; title: string; weeklyCostChangeUsd: number; kind?: 'team-change' | 'change'; changes?: number }[];
+  teamChanges?: IssueChange[];
   reviewMonth: string | null; monthlyReview: IssueMonthlyReview[] }
+/** AGT-4978: an entry of kind 'effect' reports a change made earlier whose effect window closed in the period. */
+interface IssueChange { id: string; title: string; weeklyCostChangeUsd: number; kind?: 'team-change' | 'change' | 'effect';
+  changes?: number; effect?: { state: string; outcome: string | null; afterRuns: number } | null;
+  /** AGT-4980: the Organisation department's verdict after the window. */
+  verdict?: { recommendation: 'keep' | 'watch-longer' | 'revert'; reason: string; revertProposalId?: string | null } | null }
+const verdictLines: Record<string, string> = {
+  keep: 'Organisation verdict: keep.', 'watch-longer': 'Organisation verdict: watch longer.',
+  revert: 'Organisation verdict: revert proposed.',
+};
+const effectOutcomes: Record<string, string> = {
+  'better': 'better', 'worse': 'worse', 'no-visible-effect': 'no visible effect',
+  'not-attributable': 'not attributable, another change overlapped',
+};
 interface DeckBlock { kind: string; label: string; itemId: string | null; issueId: string;
   sourceField: string | null; value: string | null; role: string | null }
 interface DeckSlide { id: string; layout: string; title: string; blocks: DeckBlock[]; speakerNotes: string | null }
@@ -43,6 +56,19 @@ export class WeeklyIssueViewComponent {
   readonly issueId = input<string>();
   readonly compact = input(false);
   /** AGT-4976: the line under a grouped change of one object on one day. */
+  /** AGT-4978: the measured effect after the entry's line, worded as the HTML and Markdown issues word it. */
+  protected effectLine(change: IssueChange): string {
+    const effect = change.effect;
+    if (!effect) return '';
+    const text = effect.outcome ? `Effect: ${effectOutcomes[effect.outcome] ?? effect.outcome}.`
+      : effect.state === 'still-measuring' ? 'Effect: still measuring after 60 days.'
+        : `Effect: measuring, ${effect.afterRuns} affected runs so far.`;
+    return change.kind === 'effect' ? text : ' ' + text;
+  }
+  /** AGT-4980: worded as the HTML and Markdown issues word it. */
+  protected verdictLine(change: IssueChange): string {
+    return change.verdict ? ' ' + (verdictLines[change.verdict.recommendation] ?? verdictLines['keep']) : '';
+  }
   protected versionCount(changes?: number): string {
     return (changes ?? 1) === 1 ? 'One new version.' : `${changes} new versions on this day.`;
   }

@@ -30,17 +30,17 @@ describe('TaskResourceStatusComponent', () => {
     selection.resourceStates.set(idleResources());
   });
 
-  it('requests Git only once its pane is visible, and again after a reset to idle', () => {
+  it('requests Git only once the Changes pane shows, and again after a reset to idle', () => {
     const load = vi.spyOn(selection, 'loadResource').mockImplementation(name =>
       selection.resourceStates.update(states => ({ ...states, [name]: { phase: 'loading', reason: null } })));
-    layout.panesVisible.set({ prompt: true, protocol: true, git: false });
+    layout.activePane.set('brief');
     const fixture = TestBed.createComponent(TaskResourceStatusComponent);
     fixture.detectChanges();
     TestBed.tick();
     expect(fixture.nativeElement.querySelector('[data-testid="task-resource-status"]')).toBeNull();
     expect(load).not.toHaveBeenCalled();
 
-    layout.panesVisible.set({ prompt: true, protocol: true, git: true });
+    layout.activePane.set('changes');
     TestBed.tick();
     TestBed.tick();
     expect(load).toHaveBeenCalledTimes(1);
@@ -54,7 +54,7 @@ describe('TaskResourceStatusComponent', () => {
 
   it('announces each unavailable resource with its reason and its own retry', () => {
     const retry = vi.spyOn(selection, 'retryResource').mockImplementation(() => undefined);
-    layout.panesVisible.set({ prompt: true, protocol: true, git: false });
+    layout.activePane.set('brief');
     selection.resourceStates.set({ ...idleResources(),
       git: { phase: 'unavailable', reason: 'git-snapshot-pending' },
       documents: { phase: 'error', reason: 'Document request failed' } });
@@ -77,7 +77,7 @@ describe('TaskResourceStatusComponent', () => {
 
   it('announces a warming review projection and lets the operator retry it', () => {
     const retry = vi.spyOn(selection, 'retryResource').mockImplementation(() => undefined);
-    layout.panesVisible.set({ prompt: true, protocol: true, git: false });
+    layout.activePane.set('brief');
     selection.resourceStates.set({ ...idleResources(),
       review: { phase: 'warming', reason: 'review-projection-pending' } });
     const fixture = TestBed.createComponent(TaskResourceStatusComponent);

@@ -8,11 +8,17 @@
     "acceptance-readiness": [
       "features/acceptance-readiness/index.ts"
     ],
+    "backups": [
+      "features/backups/index.ts"
+    ],
     "access": [
       "features/access/index.ts"
     ],
     "board": [
       "features/board/index.ts"
+    ],
+    "change-impact": [
+      "features/change-impact/index.ts"
     ],
     "claude": [
       "features/claude/index.ts"
@@ -35,6 +41,9 @@
     "git": [
       "features/git/index.ts"
     ],
+    "hover-inspector": [
+      "features/hover-inspector/index.ts"
+    ],
     "operator-attention": [
       "features/operator-attention/index.ts"
     ],
@@ -52,6 +61,9 @@
     ],
     "project-token-usage": [
       "features/project-token-usage/index.ts"
+    ],
+    "progress-story": [
+      "features/progress-story/index.ts"
     ],
     "quota": [
       "features/quota/index.ts"
@@ -130,6 +142,12 @@
     ],
     "watcher": [
       "features/watcher/index.ts"
+    ],
+    "run-area": [
+      "features/run-area/index.ts"
+    ],
+    "work-area": [
+      "features/work-area/index.ts"
     ]
   }
 }

@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import * as path from 'path';
+import { openPipeline } from '../helpers/task-panes';
 
 /**
  * Ralph-loop early detection in the pipeline table.
@@ -261,6 +262,7 @@ test.describe('Pipeline loop guard (Ralph-loop early detection)', () => {
     );
     await dismissErrorDialog(page);
 
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
 

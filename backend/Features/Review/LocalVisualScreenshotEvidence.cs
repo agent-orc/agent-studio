@@ -6,25 +6,44 @@ using AgentStudio.Shared;
 
 namespace AgentStudio.Review;
 
-/// <summary>Supplies local review screenshots to the multimodal one-shot adapter.</summary>
+/// <summary>Supplies local review screenshots and design references to the multimodal one-shot adapter.</summary>
 internal static class LocalVisualScreenshotEvidence
 {
-    private static string[] Paths(string jobFolderPath)
+    private const int MaximumImages = 8;
+
+    /// <summary>
+    /// The images attached to one visual-review call, in attachment order:
+    /// delivered screenshots, then the Increment 3 references (AGT-5041). Within
+    /// the eight-image limit after screenshots come first, references for them
+    /// next, and before screenshots take the slots that remain.
+    /// </summary>
+    private sealed record Selection(string[] Delivered, IReadOnlyList<DesignReviewReferences.ReferenceImage> References);
+
+    private static Selection Select(string jobFolderPath, string? repositoryPath)
     {
         var results = Path.Combine(jobFolderPath, "results");
-        if (!Directory.Exists(results)) return [];
-        return Directory.EnumerateFiles(results, "*", SearchOption.AllDirectories)
+        if (!Directory.Exists(results)) return new([], []);
+        var readable = Directory.EnumerateFiles(results, "*", SearchOption.AllDirectories)
             .Where(path => path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith(".webp", StringComparison.OrdinalIgnoreCase))
-            .OrderBy(path => VisualReviewEvidence.IsAfterScreenshot(
-                Path.GetRelativePath(results, path)) ? 0 : 1)
-            .ThenBy(path => path, StringComparer.Ordinal)
+            .OrderBy(path => path, StringComparer.Ordinal)
             .Where(IsReadableImage)
-            .Take(8)
             .ToArray();
+        var after = readable.Where(path => VisualReviewEvidence.IsAfterScreenshot(
+            Path.GetRelativePath(results, path))).Take(MaximumImages).ToArray();
+        var references = DesignReviewReferences.Select(repositoryPath,
+                after.Select(path => Path.GetRelativePath(results, path).Replace('\\', '/')),
+                MaximumImages - after.Length)
+            .Where(reference => IsReadableImage(Path.Combine(repositoryPath!, reference.RelativePath)))
+            .ToArray();
+        var before = readable.Where(path => !VisualReviewEvidence.IsAfterScreenshot(
+            Path.GetRelativePath(results, path))).Take(MaximumImages - after.Length - references.Length);
+        return new([.. after, .. before], references);
     }
+
+    private static string[] Paths(string jobFolderPath) => Select(jobFolderPath, null).Delivered;
 
     private static bool IsReadableImage(string path)
     {
@@ -48,23 +67,32 @@ internal static class LocalVisualScreenshotEvidence
         }
     }
 
-    internal static string PromptSection(string jobFolderPath)
+    internal static string PromptSection(string jobFolderPath, string? repositoryPath = null)
     {
-        var paths = Paths(jobFolderPath);
+        var selection = Select(jobFolderPath, repositoryPath);
+        var paths = selection.Delivered;
         var text = new StringBuilder("\n\n## Attached screenshot images\n");
         if (paths.Length == 0) text.AppendLf("No delivered screenshots were attached to this run.");
         for (var i = 0; i < paths.Length; i++)
             text.AppendLf($"- Image {i + 1}: {Path.GetRelativePath(Path.Combine(jobFolderPath, "results"), paths[i])}");
         text.AppendLf("The numbered images above are attached to this model call in the same order. Inspect their pixels and cite each relevant filename and region.");
+        if (repositoryPath is not null)
+            text.Append(DesignReviewReferences.PromptSection(DesignReviewReferences.LoadSoftRules(repositoryPath),
+                selection.References, (i, _) => $"Image {paths.Length + i + 1} (reference)"));
         return text.ToString();
     }
 
-    internal static IReadOnlyList<CliOneShotImage> Images(string jobFolderPath) => Paths(jobFolderPath)
-        .Select(path => new CliOneShotImage(Convert.ToBase64String(File.ReadAllBytes(path)),
-            path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png"
-            : path.EndsWith(".webp", StringComparison.OrdinalIgnoreCase) ? "image/webp"
-            : "image/jpeg"))
-        .ToArray();
+    internal static IReadOnlyList<CliOneShotImage> Images(string jobFolderPath, string? repositoryPath = null)
+    {
+        var selection = Select(jobFolderPath, repositoryPath);
+        return selection.Delivered
+            .Concat(selection.References.Select(reference => Path.Combine(repositoryPath!, reference.RelativePath)))
+            .Select(path => new CliOneShotImage(Convert.ToBase64String(File.ReadAllBytes(path)),
+                path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png"
+                : path.EndsWith(".webp", StringComparison.OrdinalIgnoreCase) ? "image/webp"
+                : "image/jpeg"))
+            .ToArray();
+    }
 
     internal static bool HasAfterScreenshot(string jobFolderPath) =>
         Paths(jobFolderPath).Any(path =>

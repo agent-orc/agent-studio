@@ -1,0 +1,16 @@
+:host { display: block; }
+
+.board-headline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-2) var(--studio-spacing-3);
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+}
+
+.board-headline__sum {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}

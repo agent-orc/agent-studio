@@ -44,6 +44,52 @@ describe('DecisionRecordViewComponent', () => {
     http.verify();
   });
 
+  it('shows a revert proposal and lets the Owner revert or keep the change', () => {
+    TestBed.configureTestingModule({
+      imports: [DecisionRecordViewComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
+    const fixture = TestBed.createComponent(DecisionRecordViewComponent);
+    const http = TestBed.inject(HttpTestingController);
+    const page: HTMLElement = fixture.nativeElement;
+    const url = '/api/decision-records/DEC-ALPHA-9';
+    const atUtc = '2026-12-10T10:42:00Z';
+    const record: DecisionRecord = {
+      id: 'DEC-ALPHA-9', question: 'Revert: Change team member settings prs_a', status: 'open',
+      options: [{ id: 'revert', label: 'Revert the change' }, { id: 'keep', label: 'Keep the change' }],
+      choice: null, reasons: null, deciders: [],
+      timeline: [{
+        atUtc, kind: 'revert-proposal', status: 'open', reasons: 'Outcome worse (Owner overrides worse).',
+        revertProposal: {
+          changeDecisionId: 'DEC-INST-4', objectKind: 'team-member', objectId: 'prs_a', restoreVersion: 'v1',
+          action: 'undo-team-change', addresseeKind: 'owner', addressee: 'human:owner', team: 'ws:alpha', outcome: 'worse',
+          figures: [{ figure: 'm3-overrides', label: 'Owner overrides', unit: 'per 100 decisions', before: 5, after: 30, movement: 'worse' }],
+        },
+      }],
+    };
+    fixture.componentRef.setInput('id', record.id);
+    fixture.detectChanges();
+    http.expectOne(url).flush(record);
+    http.expectOne(url + '/context').flush({ canOverride: true, workspace: 'ws', articles: [] });
+    http.expectOne(url + '/cost').flush(null, { status: 503, statusText: 'Unavailable' });
+    fixture.detectChanges();
+
+    const section = page.querySelector('[data-testid="revert-proposal"]')!;
+    expect(section.textContent).toContain('Owner · human:owner');
+    expect(section.textContent).toContain('Undo the team change');
+    expect(section.textContent).toContain('Owner overrides');
+    expect(page.querySelector('form')).toBeNull();
+    const revert = Array.from(section.querySelectorAll('button')).find(button => button.textContent?.includes('Revert the change'))!;
+    revert.click();
+    const request = http.expectOne(url + '/revert');
+    expect(request.request.body).toEqual({ choice: 'revert', reason: null });
+    request.flush({ ...record, status: 'decided', choice: 'revert',
+      timeline: [...record.timeline, { atUtc, kind: 'revert-decision', status: 'decided', choice: 'revert', reasons: 'Reverted the change.' }] });
+    fixture.detectChanges();
+    expect(section.querySelectorAll('button').length).toBe(0);
+    http.verify();
+  });
+
   it('lists each version then and today, marks a changed entry and opens kept content', () => {
     TestBed.configureTestingModule({
       imports: [DecisionRecordViewComponent],

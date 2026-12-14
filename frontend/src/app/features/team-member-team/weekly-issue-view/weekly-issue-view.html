@@ -53,10 +53,10 @@
         </header>
         <section aria-labelledby="weekly-team-changes">
           <h3 id="weekly-team-changes">Changes and effects</h3>
-          @for (change of issue.teamChanges ?? []; track change.id) {
+          @for (change of issue.teamChanges ?? []; track (change.kind ?? 'team-change') + ':' + change.id) {
             <article>
               <h4><a [href]="'#/decisions/' + change.id">{{ change.title }}</a></h4>
-              <p>{{ change.kind === 'change' ? versionCount(change.changes) : (change.weeklyCostChangeUsd | currency:'USD':'code':'1.2-6') + ' per week' }}</p>
+              <p>{{ change.kind === 'effect' ? '' : change.kind === 'change' ? versionCount(change.changes) : (change.weeklyCostChangeUsd | currency:'USD':'code':'1.2-6') + ' per week' }}{{ effectLine(change) }}{{ verdictLine(change) }}</p>
             </article>
           } @empty { <p>No changes in this period.</p> }
         </section>

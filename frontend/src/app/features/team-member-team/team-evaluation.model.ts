@@ -74,6 +74,18 @@ interface TeamAssessment {
   versionNumber: number | null;
   authorInstanceId: string;
   writtenAtUtc: string;
+  /** AGT-4980: the section "Changes this month"; absent on assessments written before it. */
+  changes?: TeamMonthChanges | null;
+}
+
+interface TeamMonthCount { id: string; label: string; count: number }
+
+export interface TeamMonthChanges {
+  total: number;
+  kinds: TeamMonthCount[];
+  outcomes: TeamMonthCount[];
+  openReverts: { decisionId: string; question: string; changeDecisionId: string; addresseeKind: 'owner' | 'team-member'; addressee: string }[];
+  notes: { available: boolean; written: number; members: number; kinds: TeamMonthCount[]; summary: string };
 }
 
 export interface TeamEvaluation {

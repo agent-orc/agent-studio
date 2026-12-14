@@ -112,10 +112,11 @@ public sealed partial class TeamMemberEndpointsTests
         Assert.Equal(assessment.Recommendation, Assert.Single(report.OpenItems).Title);
     }
 
-    // The test wakes the department itself; the hourly worker would race it on the fake clock.
+    // The test wakes the department and measures change effects itself; the hourly workers would race it on the fake clock.
     private static void WithoutOrganisationWorker(IServiceCollection services)
     {
-        foreach (var hosted in services.Where(service => service.ImplementationType == typeof(OrganisationWorker)).ToArray())
+        foreach (var hosted in services.Where(service => service.ImplementationType == typeof(OrganisationWorker)
+            || service.ImplementationType == typeof(ChangeEffectWorker)).ToArray())
             services.Remove(hosted);
     }
 

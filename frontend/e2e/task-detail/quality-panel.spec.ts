@@ -4,6 +4,7 @@ import { api, BACKEND } from '../helpers/api';
 import { setTheme } from '../helpers/theme';
 import * as path from 'path';
 import * as fs from 'fs';
+import { openPaneTab } from '../helpers/task-panes';
 
 const BASE = 'a'.repeat(40);
 const HEAD_ONE = 'b'.repeat(40);
@@ -40,7 +41,7 @@ function view(state: string, landedEquals = true) {
 
 async function openEvidence(page: Page, id: string, watchPath: string): Promise<void> {
   await page.goto(`/?job=${encodeURIComponent(id)}&watchPath=${encodeURIComponent(watchPath)}`);
-  await page.getByTestId('prompt-tab-evidence').click();
+  await openPaneTab(page, 'evidence');
   await expect(page.getByTestId('quality-panel')).toBeVisible();
 }
 

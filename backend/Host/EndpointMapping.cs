@@ -159,7 +159,11 @@ public static class EndpointMapping
         AgentStudio.FocusGraph.FocusGraphEndpoints.MapFocusGraphEndpoints(app);
         app.MapBriefCheckProjectEndpoints();
         app.MapStudioDecisionEndpoints();
+        app.MapStudioChangeEffectEndpoints();
+        app.MapStudioChangeComparisonEndpoints();
+        app.MapStudioRevertProposalEndpoints();
         app.MapStudioVersionEndpoints();
+        AgentStudio.Milestones.MilestoneEndpoints.MapMilestoneEndpoints(app);
         AgentStudio.TeamMembers.ChangeImpactEndpoints.MapChangeImpactEndpoints(app);
         app.MapProjectProposalEndpoints();
         app.MapWikiGradingEndpoints();

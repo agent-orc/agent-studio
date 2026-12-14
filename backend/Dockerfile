@@ -14,7 +14,6 @@ ARG VERSION=0.0.0-dev
 ARG SHA=unknown
 ARG CODEX_CLI_VERSION=0.177.4
 ARG CLAUDE_CLI_VERSION=2.1.332
-ARG GEMINI_CLI_VERSION=0.39.1
 LABEL org.opencontainers.image.title="agent-studio-api" \
       org.opencontainers.image.version="$VERSION" \
       org.opencontainers.image.revision="$SHA" \
@@ -31,7 +30,6 @@ RUN apt-get update \
  && npm install --global \
       "@openai/codex@${CODEX_CLI_VERSION}" \
       "@anthropic-ai/claude-code@${CLAUDE_CLI_VERSION}" \
-      "@google/gemini-cli@${GEMINI_CLI_VERSION}" \
  && rm -rf /var/lib/apt/lists/* \
  && git config --system safe.directory '*' \
  && git config --system user.name 'Agent Studio' \

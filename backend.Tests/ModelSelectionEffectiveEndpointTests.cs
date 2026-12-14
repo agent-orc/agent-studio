@@ -24,6 +24,34 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "model-effective-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
+    public void A_policy_with_the_earlier_consumer_key_is_read_and_rewritten_with_the_team_member_key()
+    {
+        Directory.CreateDirectory(_root);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root,
+        }).Build();
+        var projects = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
+        ModelSelectionPolicyStore Open() => new(config, projects,
+            new LoggingModelSelectionLedger(NullLogger<LoggingModelSelectionLedger>.Instance, config));
+        var path = Path.Combine(_root, "model-selection-policy.json");
+        Open().Get();
+        var current = File.ReadAllText(path);
+        Assert.Contains("\"team-member\"", current);
+        File.WriteAllText(path, current
+            .Replace("\"team-member\"", "\"persona\"", StringComparison.Ordinal)
+            .Replace("\"Balanced\"", "\"Light\"", StringComparison.Ordinal));
+
+        Assert.Equal("Light", Open().Get().Consumers[SelectionConsumers.TeamMember].Category);
+
+        Open().SetConsumer(SelectionConsumers.TeamMember, new(Category: "Light"));
+        var rewritten = File.ReadAllText(path);
+        Assert.Contains("\"team-member\"", rewritten);
+        Assert.DoesNotContain("\"persona\"", rewritten);
+        Assert.Equal("Light", Open().Get().Consumers[SelectionConsumers.TeamMember].Category);
+    }
+
+    [Fact]
     public async Task Existing_installation_can_configure_teamMember_without_rewriting_an_explicit_project_route()
     {
         Directory.CreateDirectory(_root);
@@ -57,7 +85,8 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
         Assert.Null(seeded.Consumers[SelectionConsumers.TeamMember].Primary);
         Assert.Equal(legacy.Migration, seeded.Migration);
         Assert.Equal(oldOneShot, seeded.Consumers["one-shot"].Primary);
-        Assert.Contains("\"persona\"", File.ReadAllText(path));
+        Assert.Contains("\"team-member\"", File.ReadAllText(path));
+        Assert.DoesNotContain("\"persona\"", File.ReadAllText(path));
 
         using var invalid = await client.PutAsJsonAsync(endpoint + "/consumers/team-member", new { category = "balanced" });
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);

@@ -3,6 +3,7 @@ import * as path from 'path';
 import { mkdirSync } from 'node:fs';
 import { setTheme } from '../helpers/theme';
 import { captureLocalAxeContrast } from '../helpers/local-axe-contrast';
+import { openPipeline, openDeck } from '../helpers/task-panes';
 
 /**
  * Pipeline column headers (Time / Duration / Tokens / Cost) and phase headers.
@@ -404,6 +405,7 @@ test.describe('Pipeline: per-step metric column headers', () => {
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
     await page.addStyleTag({ content: '[data-testid="offline-banner"] { display: none !important; }' });
     await dismissErrorDialog(page);
+    await openPipeline(page);
     await expect(page.getByTestId('overview-pipeline')).toBeVisible({ timeout: 40_000 });
     const dir = process.env.JOB_RESULTS_DIR ?? 'test-results';
     const phase = process.env.CONTRAST_EVIDENCE_PHASE ?? 'after';
@@ -432,6 +434,7 @@ test.describe('Pipeline: per-step metric column headers', () => {
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
     await dismissErrorDialog(page);
 
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
     await expandAllPipelineSections(page);
@@ -483,6 +486,7 @@ test.describe('Pipeline: per-step metric column headers', () => {
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
     await dismissErrorDialog(page);
 
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
 
@@ -578,9 +582,11 @@ test.describe('Pipeline: per-step metric column headers', () => {
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
     await dismissErrorDialog(page);
 
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
     await expandAllPipelineSections(page);
+    await openPipeline(page);
     await expect(page.getByTestId('overview-pipeline-step')).toHaveCount(6);
 
     const geometry = await page.evaluate(() => {
@@ -627,6 +633,7 @@ test.describe('Pipeline: per-step metric column headers', () => {
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
     await dismissErrorDialog(page);
 
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
     await expandAllPipelineSections(page);
@@ -685,9 +692,11 @@ test.describe('Pipeline: per-step metric column headers', () => {
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
     await dismissErrorDialog(page);
 
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
     await expandAllPipelineSections(page);
+    await openPipeline(page);
     await expect(page.getByTestId('overview-pipeline-step')).toHaveCount(6);
 
     // The metric columns degrade off the pipeline block's own inline-size, not
@@ -745,6 +754,7 @@ test.describe('Pipeline: per-step metric column headers', () => {
     await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
     await dismissErrorDialog(page);
 
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     await expect(pipeline).toBeVisible({ timeout: 10_000 });
     await expandAllPipelineSections(page);
@@ -761,6 +771,7 @@ test.describe('Pipeline: per-step metric column headers', () => {
     const aspectPhase = page.locator('[data-testid="overview-pipeline-phase"][data-phase="aspect"]');
     const aspectSummary = aspectPhase.getByTestId('overview-pipeline-phase-summary');
     await expect(aspectSummary).toContainText('Attention');
+    await openPipeline(page);
     await expect(aspectSummary.getByTestId('overview-pipeline-phase-ran')).toHaveText('4/4');
     await expect(aspectSummary.getByTestId('overview-pipeline-phase-concern')).toHaveText('2');
     await expect(aspectSummary.getByTestId('overview-pipeline-phase-concern')).toHaveAttribute('data-tone', 'warning');
@@ -889,6 +900,7 @@ test.describe('Pipeline: per-step metric column headers', () => {
     await dismissErrorDialog(page);
 
     const overview = page.getByTestId('overview-tab');
+    await openPipeline(page);
     const pipeline = page.getByTestId('overview-pipeline');
     const protocol = page.getByTestId('pane-protocol');
 
@@ -976,6 +988,8 @@ test('card pin mode persists hard and preference routing choices', async ({ page
   });
   await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
   await dismissErrorDialog(page);
+  // The pin mode sits in the deck (AGT-5021).
+  await openDeck(page);
   const pin = page.getByTestId('card-pin-mode');
   await expect(pin).toHaveValue('preference');
   await pin.selectOption('hard');
@@ -987,6 +1001,7 @@ test('card pin mode persists hard and preference routing choices', async ({ page
   await expect.poll(() => bodies.length).toBe(2);
   await page.reload();
   await dismissErrorDialog(page);
+  await openDeck(page);
   await expect(pin).toHaveValue('hard');
   if (RESULTS_DIR) {
     mkdirSync(RESULTS_DIR, { recursive: true });

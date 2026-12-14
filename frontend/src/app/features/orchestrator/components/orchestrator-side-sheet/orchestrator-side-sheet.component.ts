@@ -44,15 +44,18 @@ import { OrchestratorContextReceiptComponent } from '../orchestrator-context-rec
 import { OrchestratorContextPickerComponent } from '../orchestrator-context-picker/orchestrator-context-picker.component';
 import { OrchestratorChatWaitingComponent } from '../orchestrator-chat-waiting/orchestrator-chat-waiting.component';
 import { OrchestratorChatUsageHeaderComponent } from '../orchestrator-chat-usage-header/orchestrator-chat-usage-header.component';
+import { OrchestratorChatProposalsComponent } from '../orchestrator-chat-proposals/orchestrator-chat-proposals.component';
 import { OrchestratorPanelStateService } from '../../state/orchestrator-panel-state.service';
 import { OrchestratorChatActivityService } from '../../state/orchestrator-chat-activity.service';
 import { OrchestratorChatSessionsStore } from '../../state/orchestrator-chat-sessions.store';
 import { OrchestratorContextDigestService } from '../../state/orchestrator-context-digest.service';
 import { OrchestratorComposerModelService } from '../../state/orchestrator-composer-model.service';
+import { OrchestratorChatTurnStreamStore, type LiveChatTurn } from '../../state/orchestrator-chat-turn-stream.store';
 import {
   buildOrchestratorConversationEvents,
   contextFreshnessTone,
   sameOrchestratorChatTurns,
+  settleLocalTurns,
 } from './orchestrator-side-sheet.util';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import {
@@ -91,7 +94,7 @@ import { ConversationScrollFocusDirective } from '../../../../directives/convers
     OrchestratorContextReceiptComponent,
     OrchestratorContextPickerComponent,
     OrchestratorChatWaitingComponent,
-    OrchestratorChatUsageHeaderComponent,
+    OrchestratorChatUsageHeaderComponent, OrchestratorChatProposalsComponent,
     OrchestratorPanelHeaderComponent,
     OrchestratorJumpLatestComponent,
     PlanStripComponent,
@@ -362,6 +365,8 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     const key = this.contextKey();
     return key ? this.chatActivity.pendingContextKeys().has(key) : false;
   });
+  readonly turnStream = inject(OrchestratorChatTurnStreamStore);
+  readonly liveTurns = computed(() => this.turnStream.turnsFor(this.contextKey()));
   readonly errorMsg = signal<string | null>(null);
   readonly executionContext = signal<ChatExecutionContext | null>(null);
   readonly executionReadiness = signal<ChatExecutionReadiness | null>(null);
@@ -444,6 +449,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     if (request.kind === 'open') this.openChatContext(request.contextKey);
     else this.onNavigateToContext(request.contextKey);
   });
+  private readonly turnEnded = this.turnStream.ended.subscribe(turn => this.onTurnEnded(turn));
   private previousProjectEntryRevision = 0;
   private pendingStandardProjectEntry = false;
 
@@ -455,6 +461,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     this.effectiveProject(),
     this.contextKey() ?? this.effectiveProject() ?? 'orchestrator-chat',
     this.uiPreferences.chatMetadataEnabled(),
+    this.liveTurns(),
   ));
 
   readonly contextChipText = computed<string | null>(() => {
@@ -626,9 +633,10 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     // Slow poll: the chat history only changes when the user sends a
     // message (which we already refresh after) or when something else
-    // appends a turn. 30s keeps the UI honest without burning quota.
+    // appends a turn. 30s keeps the UI honest without burning quota; a running turn replays its events.
     this.pollTimer = setVisibleInterval(() => {
-      if (this.open() && this.effectiveProject() && !this.loading() && !this.sending()) {
+      this.turnStream.replayRunning();
+      if (!this.sending() && this.open() && this.effectiveProject() && !this.loading()) {
         this.refresh(true);
       }
     }, 30_000);
@@ -661,6 +669,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     this.detachSessions?.();
     this.detachSessions = null;
     this.requestSubscription.unsubscribe();
+    this.turnEnded.unsubscribe();
   }
 
   show(): void { this.panelState.setOpen(true); }
@@ -838,7 +847,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     this.refreshChat(silent, true);
   }
 
-  private refreshChat(silent: boolean, reconcileMissingSession: boolean): void {
+  private refreshChat(silent: boolean, reconcileMissingSession: boolean, settled?: () => void): void {
     const proj = this.effectiveProject();
     if (!proj) return;
     const key = this.contextKey();
@@ -859,9 +868,11 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
           this.refreshContextSessions();
         }
         if (!silent) this.loading.set(false);
+        settled?.();
       },
       error: (err) => {
         if (this.contextKey() !== key) return;
+        settled?.();
         const message = orchestratorContextErrorMessage(err, 'Failed to load orchestrator chat');
         this.errorMsg.set(message);
         this.executionReadiness.set({ ready: false, code: 'readiness-unavailable',
@@ -907,12 +918,13 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
 
     // The bug directive uses the active project and appends to this chat's events.
     if (text === '/bug' || text.startsWith('/bug ') || text.startsWith('/bug\n')) {
-      this.handleBugDirective(text, proj);
+      this.handleBugDirective(text, proj, contextKey);
       return;
     }
 
     // Render the user's turn immediately so the chat doesn't sit silent
-    // while the orchestrator thinks (Opus replies often take 30-60s).
+    // until the first step arrives: 20 turns measured on 6-7 December 2026 (studio-chat-claude-code-parity,
+    // Measurements) answered after a median 9.1 s (3.3 to 35.7 s, up to 26.2 s of it queue; run median 6.3 s).
     const localId = `local:${Date.now()}`;
     const localTurn: OrchestratorChatTurn & { pending?: boolean } = {
       id: localId,
@@ -957,36 +969,15 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       thinkingLevel: this.composerModel.effectiveSelection().thinkingLevel,
       selectionSource: this.composerModel.selectionSource(),
     };
-    const send$ = this.jobService.sendOrchestratorChatByContext(contextKey, sendBody);
-    send$.subscribe({
-      next: (response) => {
+    this.jobService.sendOrchestratorChatByContext(contextKey, sendBody).subscribe({
+      next: (accepted) => {
         const contextStillVisible = this.contextKey() === contextKey;
-        if (contextStillVisible && response.executionContext) {
-          this.executionContext.set(response.executionContext);
-        }
         if (contextStillVisible && !mandatoryScope && !contextIncludedSnapshot) {
           this.contextDismissed.set(false);
         }
         if (contextStillVisible) this.contextAttachments.set([]);
-        this.chatActivity.finish(contextKey);
         this.refreshContextSessions();
-        // Fetch the server's view of the conversation. While the local turn
-        // is still in the list, `suppressLocalDuplicates` hides the matching
-        // server user turn so the bubble does not duplicate momentarily.
-        this.readChat(contextKey).subscribe({
-          next: (resp) => {
-            if (this.contextKey() === contextKey) {
-              this.turns.set(resp.turns ?? []);
-              this.errorMsg.set(null);
-              this.localTurns.set([]);
-            }
-          },
-          error: () => {
-            // Fallback: clear local turn anyway so the user is not stuck
-            // looking at a pending bubble forever.
-            if (this.contextKey() === contextKey) this.localTurns.set([]);
-          }
-        });
+        this.turnStream.begin(contextKey, accepted.turnId);
       },
       error: (err) => {
         this.chatActivity.finish(contextKey);
@@ -1001,18 +992,23 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     });
   }
 
+  /** A streamed turn ended: its stored reply replaces the streamed text (CH-3). */
+  private onTurnEnded(turn: LiveChatTurn): void {
+    this.refreshContextSessions();
+    if (this.contextKey() !== turn.contextKey) return;
+    this.refreshChat(true, false, () => this.localTurns.update(local => settleLocalTurns(turn, local)));
+  }
+
   /**
-   * Slice E: parse `/bug <description>` and create a backlog task via
-   * the existing `POST /api/tasks` endpoint. The directive must land in
-   * `0-backlog` with `taskType=bug` so it goes through triage instead of
-   * skipping straight into `2-ready`. Hashtag patterns at the start of
-   * any line in the description are parsed into workspace tag ids.
+   * Slice E: file `/bug <description>` as a `0-backlog` card with `taskType=bug`
+   * through the chat action route (CH-7), so it goes through triage. Hashtags
+   * at the start of a description line become workspace tag ids.
    */
-  private handleBugDirective(text: string, project: string): void {
+  private handleBugDirective(text: string, project: string, contextKey: string): void {
     void import('./orchestrator-side-sheet.lazy').then(({ handleBugDirective }) => {
       handleBugDirective({
         text,
-        project,
+        project, contextKey,
         watchPaths: this.watchPaths(),
         jobService: this.jobService,
         appendUser: (id, ts, body) => this.localTurns.update(current => [

@@ -1,0 +1,169 @@
+<section class="run-page" data-testid="run-development" [attr.data-view]="view()">
+  <header class="run-head">
+    <h2 class="run-head__title">{{ view() === 'overview' ? 'Overview' : 'Completed' }}</h2>
+    <p class="run-head__meta">Agent runs, integrations on develop and what production runs</p>
+  </header>
+
+  @if (view() === 'overview') {
+    <div class="run-kpis" data-testid="run-development-kpis">
+      <div class="run-kpi" data-testid="run-kpi-production">
+        <span class="run-kpi__label">On production</span>
+        @switch (matrix().state) {
+          @case ('loading') { <span class="run-kpi__value run-kpi__value--missing">Loading…</span> }
+          @case ('failed') {
+            <span class="run-kpi__value run-kpi__value--missing">Not available</span>
+            <span class="run-kpi__sub">The deploy matrix could not be read.</span>
+          }
+          @default {
+            @if (production(); as live) {
+              <span class="run-kpi__value run-kpi__value--mono">{{ live.installation.version || sha(live.installation.commit) || 'Unknown version' }}</span>
+              <span class="run-kpi__sub">
+                <span class="run-mono">{{ sha(live.installation.commit) }}</span>
+                @if (live.installation.sinceUtc) { since {{ utc(live.installation.sinceUtc) }} }
+              </span>
+            } @else {
+              <span class="run-kpi__value run-kpi__value--missing">Not reported</span>
+              <span class="run-kpi__sub">The deploy matrix reports no Studio installation.</span>
+            }
+          }
+        }
+      </div>
+      <div class="run-kpi" data-testid="run-kpi-progress">
+        <span class="run-kpi__label">{{ laneName('3-progress') }}</span>
+        <span class="run-kpi__value" data-testid="run-kpi-progress-value">{{ inProgress().length }}</span>
+        <span class="run-kpi__sub">{{ autoReview().length }} more in {{ laneName('4-auto-review') }}</span>
+      </div>
+      <div class="run-kpi" data-testid="run-kpi-ready">
+        <span class="run-kpi__label">{{ laneName('2-ready') }}</span>
+        <span class="run-kpi__value" data-testid="run-kpi-ready-value">{{ ready().length }}</span>
+        <span class="run-kpi__sub">Waiting for a slot</span>
+      </div>
+      <div class="run-kpi" data-testid="run-kpi-completed">
+        <span class="run-kpi__label">Completed today (UTC)</span>
+        <span class="run-kpi__value" data-testid="run-kpi-completed-value">{{ completedToday() }}</span>
+        <span class="run-kpi__sub">{{ completed().length }} cards in {{ laneName('6-completed') }} on the board</span>
+      </div>
+    </div>
+
+    <section class="run-panel run-panel--flush" data-testid="run-development-develop">
+      <header class="run-panel__head">
+        <h3 class="run-panel__title">Develop per project</h3>
+        <p class="run-panel__sub">Post-merge verification of the integration branch</p>
+      </header>
+      @switch (developStates().state) {
+        @case ('loading') { <p class="run-empty" role="status">Loading develop states…</p> }
+        @case ('failed') { <p class="run-empty" role="alert">Develop states could not be read (GET /api/develop-states).</p> }
+        @default {
+          <div class="run-table-wrap">
+            <table class="run-table">
+              <thead><tr><th scope="col">Project</th><th scope="col">Develop</th><th scope="col">Last green</th><th scope="col" class="run-num">Quarantined tests</th><th scope="col">Line stop</th></tr></thead>
+              <tbody>
+                @for (row of developRows(); track row.project) {
+                  <tr data-testid="run-develop-row">
+                    <td class="run-strong">{{ row.project }}</td>
+                    <td><app-status-indicator [tone]="developTone(row.developState)" [label]="developLabel(row.developState)" [compact]="true" /></td>
+                    <td class="run-mono">{{ sha(row.lastGreenSha) || '—' }}</td>
+                    <td class="run-num">{{ row.quarantinedCount ?? 0 }}</td>
+                    <td class="run-dim">{{ row.lineStop || 'None' }}</td>
+                  </tr>
+                } @empty {
+                  <tr><td colspan="5" class="run-dim">No project reports a develop state.</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      }
+    </section>
+
+    <section class="run-panel run-panel--flush" data-testid="run-development-running">
+      <header class="run-panel__head">
+        <h3 class="run-panel__title">Running now<span class="run-count">{{ running().length }}</span></h3>
+        <p class="run-panel__sub">{{ laneName('3-progress') }} and {{ laneName('4-auto-review') }}, longest running first</p>
+      </header>
+      @if (running().length) {
+        <div class="run-table-wrap">
+          <table class="run-table">
+            <thead><tr><th scope="col">Card</th><th scope="col">Title</th><th scope="col">Lane</th><th scope="col">Model</th><th scope="col" class="run-num">Since</th></tr></thead>
+            <tbody>
+              @for (task of running(); track trackTask(task)) {
+                <tr data-testid="run-running-row">
+                  <td><a class="run-key" [href]="'#/tasks/' + reference(task)">{{ reference(task) }}</a></td>
+                  <td>{{ task.title || task.id }}<div class="run-dim">{{ task.projectName }}</div></td>
+                  <td class="run-nowrap"><span class="run-lane-dot" [attr.data-lane-tone]="laneTone(task.state)" aria-hidden="true"></span> {{ laneName(task.state) }}</td>
+                  <td><app-model-level-indicator [model]="task.model" [cliType]="task.cliType" [thinkingLevel]="task.thinkingLevel ?? null" /></td>
+                  <td class="run-num run-dim">{{ age(task) }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else {
+        <p class="run-empty">Nothing runs right now.</p>
+      }
+    </section>
+
+    <section class="run-panel run-panel--flush" data-testid="run-development-ready">
+      <header class="run-panel__head">
+        <h3 class="run-panel__title">Next in {{ laneName('2-ready') }}<span class="run-count">{{ ready().length }}</span></h3>
+        @if (ready().length > nextReady().length) {
+          <a class="run-link" href="#/board">All {{ ready().length }} on the taskboard →</a>
+        } @else {
+          <p class="run-panel__sub">Oldest first</p>
+        }
+      </header>
+      @if (nextReady().length) {
+        <div class="run-table-wrap">
+          <table class="run-table">
+            <thead><tr><th scope="col">Card</th><th scope="col">Title</th><th scope="col">Project</th><th scope="col">Model</th><th scope="col" class="run-num">Waiting</th></tr></thead>
+            <tbody>
+              @for (task of nextReady(); track trackTask(task)) {
+                <tr data-testid="run-ready-row">
+                  <td><a class="run-key" [href]="'#/tasks/' + reference(task)">{{ reference(task) }}</a></td>
+                  <td>{{ task.title || task.id }}</td>
+                  <td class="run-dim">{{ task.projectName }}</td>
+                  <td><app-model-level-indicator [model]="task.model" [cliType]="task.cliType" [thinkingLevel]="task.thinkingLevel ?? null" /></td>
+                  <td class="run-num run-dim">{{ age(task) }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else {
+        <p class="run-empty">No card waits in {{ laneName('2-ready') }}.</p>
+      }
+    </section>
+
+    <app-run-missing [items]="missing" />
+  } @else {
+    <section class="run-panel run-panel--flush" data-testid="run-development-completed">
+      <header class="run-panel__head">
+        <h3 class="run-panel__title">Recently completed<span class="run-count">{{ recent().length }} of {{ completed().length }}</span></h3>
+        <p class="run-panel__sub">
+          Newest first, by the time each card entered {{ laneName('6-completed') }}
+          @if (sinceProduction() !== null) { · {{ sinceProduction() }} after production went live }
+        </p>
+      </header>
+      @if (recent().length) {
+        <div class="run-table-wrap">
+          <table class="run-table">
+            <thead><tr><th scope="col">Card</th><th scope="col">Title</th><th scope="col">Project</th><th scope="col">Model</th><th scope="col" class="run-num">Completed</th></tr></thead>
+            <tbody>
+              @for (task of recent(); track trackTask(task)) {
+                <tr data-testid="run-completed-row">
+                  <td><a class="run-key" [href]="'#/tasks/' + reference(task)">{{ reference(task) }}</a></td>
+                  <td>{{ task.title || task.id }}</td>
+                  <td class="run-dim">{{ task.projectName }}</td>
+                  <td><app-model-level-indicator [model]="task.model" [cliType]="task.cliType" [thinkingLevel]="task.thinkingLevel ?? null" /></td>
+                  <td class="run-num run-dim">{{ utc(task.enteredLaneAt) }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else {
+        <p class="run-empty">No card is in {{ laneName('6-completed') }} on the board.</p>
+      }
+    </section>
+  }
+</section>

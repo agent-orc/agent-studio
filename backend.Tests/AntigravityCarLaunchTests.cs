@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using CodingAgentRunner.Abstractions;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -29,6 +30,39 @@ public sealed class AntigravityCarLaunchTests : IDisposable
         Assert.Equal(CliTypes.Antigravity, GenericCliExecutionService.CarCliTypeFor("GEMINI"));
         Assert.Equal(CliTypes.Claude, GenericCliExecutionService.CarCliTypeFor(CliTypes.Claude));
         Assert.Equal(CliTypes.Codex, GenericCliExecutionService.CarCliTypeFor(CliTypes.Codex));
+    }
+
+    [Theory]
+    [InlineData("gemini", null, "agentapi")]
+    [InlineData("gemini", AgentApiPath, AgentApiPath)]
+    [InlineData(null, null, "agentapi")]
+    public void Path_resolution_ignores_the_retired_setting_and_startup_warns_once_if_configured(
+        string? legacyPath, string? antigravityPath, string expectedPath)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["GeminiCli:Path"] = legacyPath,
+                ["AntigravityCli:Path"] = antigravityPath,
+            })
+            .Build();
+        var logger = new RecordingLogger();
+
+        CliRegistration.WarnIfLegacyGeminiPathConfigured(configuration, logger);
+        var service = GenericCliExecutionService.ForAntigravity(logger, configuration);
+
+        Assert.Equal(expectedPath, service.GetCliPath());
+        Assert.Equal(expectedPath, service.GetCliPath());
+        if (legacyPath is null)
+        {
+            Assert.Empty(logger.Warnings);
+        }
+        else
+        {
+            var warning = Assert.Single(logger.Warnings);
+            Assert.Contains("GeminiCli:Path", warning);
+            Assert.Contains("AntigravityCli:Path", warning);
+        }
     }
 
     [Fact]
@@ -129,6 +163,21 @@ public sealed class AntigravityCarLaunchTests : IDisposable
     }
 
     private sealed record RecordedLaunch(string Executable, IReadOnlyList<string> Argv);
+
+    private sealed class RecordingLogger : ILogger
+    {
+        public List<string> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Warning;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning) Warnings.Add(formatter(state, exception));
+        }
+    }
 
     private sealed class RecordingSpawner : ICliProcessSpawner
     {

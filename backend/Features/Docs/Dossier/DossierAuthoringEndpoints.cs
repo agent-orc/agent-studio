@@ -1,11 +1,15 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.Docs;
 
 /// <summary>
 /// Dossier authoring from the terminal (AGT-4761, Owner decision S3): create a
-/// draft, publish a page, set fields, move the status or record an embedded decision. Every write declares
+/// draft, publish a page, set fields, move the status or record an embedded decision, and delete a
+/// Draft again (CH-8, the Undo of a create). Every write declares
 /// <see cref="IamPermissions.ProjectDossiersWrite"/>, which the operator agent
 /// role holds, and resolves to its own operator operation (dossier.create,
-/// dossier.publish, dossier.set, dossier.move, dossier.decision) at confirmation level free.
+/// dossier.publish, dossier.set, dossier.move, dossier.decision) at confirmation level free;
+/// deleting a Draft is data.delete, like deleting a card.
 /// Contract: docs/operations/setup/studio-op.md, section "Dossiers".
 /// </summary>
 public static class DossierAuthoringEndpoints
@@ -16,6 +20,8 @@ public static class DossierAuthoringEndpoints
     public const string PageRoute = "/api/projects/{projectName}/dossiers/{id}/page";
     public const string FieldsRoute = "/api/projects/{projectName}/dossiers/{id}/fields";
     public const string MoveRoute = "/api/projects/{projectName}/dossiers/{id}/move";
+    /// <summary>DELETE on the read route: removes a Dossier that is still a Draft (CH-8).</summary>
+    public const string DeleteRoute = ReadRoute;
 
     public const string DecisionRoute = "/api/projects/{projectName}/dossiers/{id}/decisions";
 
@@ -61,6 +67,13 @@ public static class DossierAuthoringEndpoints
                 DossierAuthoringService dossiers, ProjectDocsService docs) =>
             Answer(dossiers.Move(projectName, id, body ?? new(), Actor(context)), docs, projectName))
             .RequirePermission(IamPermissions.ProjectDossiersWrite);
+
+        // The revision rides in the query: a DELETE carries no body.
+        app.MapDelete(DeleteRoute, (HttpContext context, string projectName, string id, string? expectedRevision,
+                DossierAuthoringService dossiers, ProjectDocsService docs) =>
+            Answer(dossiers.DeleteDraft(projectName, id, expectedRevision, Actor(context)), docs, projectName))
+            .RequirePermission(IamPermissions.ProjectDossiersWrite)
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
     }
 
     /// <summary>The answer of <see cref="ReadRoute"/>: the catalogue item, its revision and, on request, its page.</summary>
@@ -81,7 +94,7 @@ public static class DossierAuthoringEndpoints
         { Success: true } when created => Results.Json(result, statusCode: StatusCodes.Status201Created),
         { Success: true } => Results.Ok(result),
         { ErrorCode: "not-found" } => Results.NotFound(result),
-        { ErrorCode: "stale-revision" or "decision-changed" or "slug-taken" or "dirty-descriptor" or "schema-unsupported" } => Results.Conflict(result),
+        { ErrorCode: "stale-revision" or "decision-changed" or "slug-taken" or "dirty-descriptor" or "schema-unsupported" or "not-draft" } => Results.Conflict(result),
         { ErrorCode: "revision-required" } => Results.Json(result, statusCode: StatusCodes.Status428PreconditionRequired),
         { ErrorCode: "write-failed" } => Results.Json(result, statusCode: StatusCodes.Status500InternalServerError),
         _ => Results.BadRequest(result),

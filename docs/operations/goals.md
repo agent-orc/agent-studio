@@ -142,7 +142,10 @@ Every state change appends an entry to `history`: actor, time (UTC), reason,
 previous state and new state. The reason is one line of 1 to 500 characters;
 the actor defaults to `Operator`. A governance change (rank, hard limit,
 threshold confirmation) also appends an entry; it carries `field` with
-`rank`, `hardLimit` or `threshold`. `lastStateChange` is the newest entry
+`rank`, `hardLimit` or `threshold`. A retirement handover that moves the goal
+to a successor or to the Owner appends an entry with `field: "owner"`; a goal
+held by the Owner has owner `owner` and `ownerName` `Owner`
+([retirement with handover](../system/contracts/people-partner-review.md#retirement-with-handover)). `lastStateChange` is the newest entry
 without `field`.
 
 ## Rank

@@ -1,24 +1,20 @@
 import { graphQuery, readGraphOptions, workbenchItemFocus, type GraphOptions } from './graph-route-options';
 import { routeSegmentOf, withRouteSegment } from './url-hash.util';
 import { studioProjectSlug } from './studio-project-slug.util';
-import type { DecisionRecordTab, MagazineLocation, StudioTab, TeamTab, WorkspacePage } from './studio-tab';
+import { DECISIONS_VIEWS, RUN_AREA_VIEWS, isRunArea, isRunAreaView, type DecisionRecordTab, type DecisionsView, type MagazineLocation, type RunPageTab, type StudioTab, type TeamTab, type WorkspacePage } from './studio-tab';
+import { isTaskDetailPane, taskPaneForLegacyView, taskPanePath, type TaskDetailPane, type TaskDetailSubTab } from './task-detail-pane';
 
-const TASK_DETAIL_TABS = [
-  'overview',
-  'concept',
-  'timeline',
-  'evidence',
-  'code-review',
-  'description',
-] as const;
-
-export type TaskDetailRouteTab = typeof TASK_DETAIL_TABS[number];
-export type TaskInspectorRouteTab = 'task' | 'activity' | 'protocol';
+const SETTINGS_PAGE_SECTIONS: Readonly<Record<string, string>> = {
+  users: 'access',
+  installation: 'first-run',
+  instructions: 'prompts',
+  settings: 'overview',
+};
 
 export type StudioRoute =
   | { kind: 'board'; projectSlug: string | null }
   | { kind: 'feed' }
-  | { kind: 'decision-desk' }
+  | { kind: 'decision-desk'; view?: DecisionsView }
   | DecisionRecordTab
   | ({ kind: 'magazine' } & MagazineLocation)
   /** Retired Chat History tab; the app redirects it to the Chat sessions view. */
@@ -28,10 +24,20 @@ export type StudioRoute =
   | { kind: 'graph'; projectSlug: string | null; options: GraphOptions }
   | { kind: 'workbenches'; projectSlug: string | null; legacy?: true }
   | { kind: 'workbench'; projectSlug: string; workbenchId: string; objectFocus?: string }
-  | { kind: 'task'; reference: string; tab: TaskDetailRouteTab; inspector: TaskInspectorRouteTab }
+  /**
+   * A task, on the pane its path names (`/tasks/<key>/<pane>`) or, without
+   * one, on the pane its lane calls for. `legacyView` marks an old
+   * `?view=<tab>:<inspector>` address mapped onto a pane, which the app
+   * rewrites to the pane path.
+   */
+  | { kind: 'task'; reference: string; pane: TaskDetailPane | null; subTab: TaskDetailSubTab | null; legacyView?: true }
   | { kind: 'workspace-settings'; section: string; detail: string | null }
   | { kind: 'deployment-dashboard' }
   | { kind: 'structure'; projectSlug?: string }
+  /** AGT-5026: `#/progress` shows the scoped project, `#/progress/<project>` names one. */
+  | { kind: 'progress'; projectSlug?: string }
+  /** AGT-5023: the Run pages `#/development`, `#/delivery`, `#/operations`, each tab at `#/<area>/<view>`. */
+  | RunPageTab
   | TeamTab;
 
 /**
@@ -59,6 +65,10 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   if (segments.length === 2 && segments[0] === 'decisions' && /^DEC-[A-Z0-9]+-[0-9]+$/i.test(segments[1])) {
     return { kind: 'decision-record', id: segments[1].toUpperCase() };
   }
+  if (segments[0] === 'decisions' && segments.length <= 2) {
+    const view = segments[1] ?? 'needs';
+    if (isDecisionsView(view)) return { kind: 'decision-desk', view };
+  }
   if (segments.length === 1 && segments[0] === 'feed') {
     return { kind: 'feed' };
   }
@@ -70,6 +80,15 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   }
   if (segments.length === 1 && segments[0] === 'overview') {
     return { kind: 'welcome' };
+  }
+  if (segments[0] === 'progress' && segments.length <= 2) {
+    return segments[1] ? { kind: 'progress', projectSlug: segments[1] } : { kind: 'progress' };
+  }
+  if (isRunArea(segments[0]) && segments.length <= 2) {
+    const area = segments[0];
+    const view = segments[1] ?? RUN_AREA_VIEWS[area][0];
+    if (isRunAreaView(area, view)) return { kind: 'welcome', page: area, view } as RunPageTab;
+    return null;
   }
   if (segments.length === 1 && segments[0] === 'epics') {
     return { kind: 'workbenches', projectSlug: null, legacy: true };
@@ -94,14 +113,20 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   if (segments.join('/') === 'workspace/operations/structure') return { kind: 'structure' };
   if (segments.length === 4 && segments[0] === 'projects' && segments[2] === 'operations' && segments[3] === 'structure')
     return { kind: 'structure', projectSlug: segments[1] };
+  if (segments.length === 3 && segments[0] === 'tasks' && segments[1] && isTaskDetailPane(segments[2])) {
+    return { kind: 'task', reference: segments[1], pane: segments[2], subTab: null };
+  }
   if (segments.length === 2 && segments[0] === 'tasks' && segments[1]) {
-    const [viewTab, viewInspector] = (query.get('view') ?? '').split(':', 2);
-    return {
-      kind: 'task',
-      reference: segments[1],
-      tab: isTaskDetailTab(viewTab) ? viewTab : 'overview',
-      inspector: isTaskInspectorTab(viewInspector) ? viewInspector : 'protocol',
-    };
+    const legacy = taskPaneForLegacyView(query.get('view'));
+    return legacy
+      ? { kind: 'task', reference: segments[1], ...legacy, legacyView: true }
+      : { kind: 'task', reference: segments[1], pane: null, subTab: null };
+  }
+  // AGT-5022: the Users, Installation and Instructions pages, and the
+  // prototype's address of Workspace settings; WorkspaceOverlaysService owns
+  // the section and forwards the old overlay routes here.
+  if (segments.length === 1 && Object.hasOwn(SETTINGS_PAGE_SECTIONS, segments[0])) {
+    return { kind: 'workspace-settings', section: SETTINGS_PAGE_SECTIONS[segments[0]], detail: null };
   }
   if (segments[0] === 'workspace' && segments[1] === 'settings') {
     if (segments.length === 2) {
@@ -170,7 +195,8 @@ export function studioRouteForTab(
     case 'decision-record':
       return `/decisions/${tab.id}`;
     case 'decision-desk':
-      return '/decision-desk';
+      if (!tab.view) return '/decision-desk';
+      return tab.view === 'needs' ? '/decisions' : `/decisions/${tab.view}`;
     case 'magazine':
       return magazinePath(tab);
     case 'hub': {
@@ -199,6 +225,9 @@ export function studioRouteForTab(
     case 'structure':
       return tab.projectName ? `/projects/${studioProjectSlug(tab.projectName)}/operations/structure` : '/workspace/operations/structure';
     case 'welcome':
+      if (tab.page === 'progress') return tab.projectName ? `/progress/${studioProjectSlug(tab.projectName)}` : '/progress';
+      if (tab.page === 'development' || tab.page === 'delivery' || tab.page === 'operations')
+        return tab.view === RUN_AREA_VIEWS[tab.page][0] ? `/${tab.page}` : `/${tab.page}/${tab.view}`;
       return tab.page ? `/${tab.page}` : '/overview';
     default:
       return null;
@@ -294,6 +323,30 @@ export function replaceStudioRoute(route: string): void {
   window.history.replaceState(null, '', window.location.pathname + window.location.search + target);
 }
 
+/**
+ * Show another pane of the open task without a history entry (AGT-5021). The
+ * history state stays, so the lane pager's position survives a pane switch,
+ * and so does the route query of the same task (an evidence `focus`), except
+ * the retired `view`.
+ */
+export function replaceTaskPaneRoute(reference: string, pane: TaskDetailPane | null): void {
+  if (typeof window === 'undefined') return;
+  const current = routeSegmentOf(window.location.hash) ?? '';
+  const query = new URLSearchParams(isTaskRouteOf(reference) ? current.split('?', 2)[1] ?? '' : '');
+  query.delete('view');
+  const suffix = query.toString();
+  const target = withRouteSegment(window.location.hash, taskPanePath(reference, pane) + (suffix ? `?${suffix}` : ''));
+  if (target === window.location.hash) return;
+  window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search + target);
+}
+
+/** True when the address shows this task, on any pane (AGT-5021). */
+export function isTaskRouteOf(reference: string): boolean {
+  if (typeof window === 'undefined') return false;
+  const route = parseStudioRoute(window.location.hash);
+  return route?.kind === 'task' && route.reference.toLowerCase() === reference.toLowerCase();
+}
+
 /** Replace only the query carried by the current canonical route. */
 export function replaceStudioRouteQuery(
   updates: Readonly<Record<string, string | null>>,
@@ -319,24 +372,6 @@ export function replaceStudioRouteQuery(
   );
 }
 
-/** Route the two visible Task-detail tab strips through one hash query value. */
-export function replaceTaskViewRoute(
-  tab: TaskDetailRouteTab,
-  inspector: TaskInspectorRouteTab,
-): void {
-  replaceStudioRouteQuery({
-    view: tab === 'overview' && inspector === 'protocol' ? null : `${tab}:${inspector}`,
-  });
-}
-
-function isTaskDetailTab(value: string | null): value is TaskDetailRouteTab {
-  return value !== null && (TASK_DETAIL_TABS as readonly string[]).includes(value);
-}
-
-function isTaskInspectorTab(value: string | null): value is TaskInspectorRouteTab {
-  return value === 'task' || value === 'activity' || value === 'protocol';
-}
-
 function sameRouteBase(current: string | null, target: string): boolean {
   if (!current) return false;
   return current.split('?', 1)[0] === target.split('?', 1)[0];
@@ -352,4 +387,8 @@ function safeDecode(value: string): string {
 
 function nonBlank(value: string | null): string | null {
   return value?.trim() ? value : null;
+}
+
+function isDecisionsView(value: string): value is DecisionsView {
+  return (DECISIONS_VIEWS as readonly string[]).includes(value);
 }

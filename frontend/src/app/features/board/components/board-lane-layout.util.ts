@@ -82,13 +82,17 @@ export function buildFocusLanes(grouped: GroupedJobs): BoardLane[] {
 }
 
 /**
- * Board lane groups. Three contiguous containers map the workflow:
+ * Board lane groups. The Increment 3 Taskboard (AGT-5020) names the open
+ * workflow Plan, Run and Decide; finished work follows in a quiet Done group:
  *
- *  - backlog: 0-backlog, 1-preparation, 2-ready
- *  - active:  3-progress, 4-auto-review
- *  - decide:  5e-escalated, 5-human-review, 6-completed, 7-archive ("Done &
- *             Decide" - intervention precedes acceptance in the user-owned
- *             tail.)
+ *  - backlog ("Plan"):   2-ready, 1-preparation, 0-backlog
+ *  - active ("Run"):     3-progress, 4-auto-review
+ *  - decide ("Decide"):  5e-escalated, 5-human-review (intervention precedes
+ *                        acceptance)
+ *  - done ("Done"):      6-completed, 7-archive
+ *
+ * The container ids stay as they were, so focus keys, scroll memory and the
+ * narrow-board switcher keep their keys.
  *
  * The previous human/agent axis suffix was misleading (Backlog mixes agent prep
  * with human triage) and is removed.
@@ -132,20 +136,59 @@ export function buildLaneGroups(grouped: GroupedJobs, dragActive: boolean): Boar
   // lanes such as 1-preparation. For now it is intentionally Escalated-only.
   const showEscalated = escalatedJobs.length > 0 || dragActive;
   return [
-    { id: 'backlog', label: 'Backlog', lanes: backlogLanes },
-    { id: 'active', label: 'Active', lanes: activeLanes },
+    { id: 'backlog', label: 'Plan', lanes: backlogLanes },
+    { id: 'active', label: 'Run', lanes: activeLanes },
     {
       id: 'decide',
-      label: 'Done & Decide',
+      label: 'Decide',
       lanes: [
         // Intervention comes before acceptance in the visible workflow.
         ...(showEscalated ? [{ ...laneChrome(TaskState.Escalated), jobs: escalatedJobs }] : []),
         { ...laneChrome(TaskState.HumanReview), jobs: grouped.humanReview },
+      ],
+    },
+    {
+      id: DONE_GROUP_ID,
+      label: 'Done',
+      lanes: [
         { ...laneChrome(TaskState.Completed), jobs: grouped.completed },
         { ...laneChrome(TaskState.Archive), jobs: grouped.archive ?? [] },
       ],
     },
   ];
+}
+
+/** Container id of finished work; it is not open work, so it stays out of the open sum. */
+export const DONE_GROUP_ID = 'done';
+
+/**
+ * Whether a container shows under the wide-board focus. Done follows Decide:
+ * focusing Decide keeps finished work beside it, as when both were one
+ * "Done & Decide" container, so focus and card-menu targets are unchanged.
+ * The narrow board's switcher still shows one container at a time.
+ */
+export function groupShownUnderFocus(groupId: string, focus: string | null): boolean {
+  return focus === null || groupId === focus || (focus === 'decide' && groupId === DONE_GROUP_ID);
+}
+
+/**
+ * "3 + 1 + 4 = 8": a group head's sum of its counted lanes (R3); a group with
+ * one counted lane shows its count alone.
+ */
+export function laneGroupSumText(group: BoardLaneGroup): string {
+  const counts = countedLanes(group).map((lane) => lane.jobs.length);
+  const total = counts.reduce((sum, count) => sum + count, 0);
+  return counts.length > 1 ? `${counts.join(' + ')} = ${total}` : String(total);
+}
+
+/**
+ * "12 open = Plan 5 + Run 3 + Decide 4": the Taskboard headline over the open
+ * groups the board renders, so it agrees with every group head (R3).
+ */
+export function boardOpenSumText(groups: readonly BoardLaneGroup[]): string {
+  const open = groups.filter((group) => group.id !== DONE_GROUP_ID);
+  const total = open.reduce((sum, group) => sum + laneGroupCount(group), 0);
+  return `${total} open = ${open.map((group) => `${group.label} ${laneGroupCount(group)}`).join(' + ')}`;
 }
 
 /**
@@ -175,11 +218,11 @@ const EMPTY_GROUPED: GroupedJobs = {
  */
 export function focusVisibleLaneStates(focusedContainer: string | null): string[] {
   return buildLaneGroups(EMPTY_GROUPED, false)
-    .filter((group) => focusedContainer === null || group.id === focusedContainer)
+    .filter((group) => groupShownUnderFocus(group.id, focusedContainer))
     .flatMap((group) => group.lanes.map((lane) => lane.state));
 }
 
-/** Container id of the Delivery group; it follows "Done & Decide". */
+/** Container id of the Delivery group; it follows "Done". */
 export const DELIVERY_GROUP_ID = 'delivery';
 
 /** One tile in a Delivery column: the board's own task and the release that placed it. */

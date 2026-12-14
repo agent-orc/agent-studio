@@ -1,4 +1,4 @@
-// AGT-4761 (Owner decision S3): Dossiers from the terminal. doc new, publish, set and move write through
+// AGT-4761 (Owner decision S3): Dossiers from the terminal. doc new, publish, set, move and delete (CH-8) write through
 // /api/projects/{project}/dossiers; doc show and the revision reads use GET /api/projects/{project}/dossiers/{id},
 // which serves the published Wiki snapshot without Git; doc list and board read /api/workbenches and the shared
 // kind map at /api/dossiers/kinds. Kinds, states and columns live only in that map (backend/Policies/dossier-kinds.v1.json):
@@ -55,8 +55,8 @@ function oneId(positionals, line) {
  * status (400 is 2, 404 is 5, 409 and 428 are 6) and takes the Dossier
  * route's own code and sentence, with the allowed values when it names them.
  */
-async function write(ctx, method, route, body) {
-  try { return await ctx.client.request(method, route, { body }); }
+async function write(ctx, method, route, body, query) {
+  try { return await ctx.client.request(method, route, { body, query }); }
   catch (error) {
     if (!(error instanceof OperationError) || !error.body?.errorCode) throw error;
     const allowed = Array.isArray(error.body.allowed) && error.body.allowed.length ? ` Allowed: ${error.body.allowed.join(', ')}.` : '';
@@ -246,6 +246,18 @@ export const docCommands = {
       return { data: { dossier: result }, text: result.changed === false
         ? `${result.key ?? id} is already ${result.state ?? result.status}; nothing changed.`
         : writtenLine('Moved', result) };
+    },
+  },
+
+  'doc delete': {
+    summary: 'doc delete ID --project P [--revision R]: delete a Dossier that is still a Draft (its folder, in one commit).',
+    spec: { project: 'string', revision: 'string' },
+    async run(ctx, positionals, options) {
+      const id = oneId(positionals, 'doc delete ID --project P [--revision R]');
+      const project = required(options, 'project');
+      const expectedRevision = await revisionFor(ctx, project, id, options);
+      const result = await write(ctx, 'DELETE', dossierRoute(project, id), undefined, { expectedRevision });
+      return { data: { dossier: result }, text: `Deleted draft ${result.key ?? result.id} ${result.id} (${result.path})` };
     },
   },
 

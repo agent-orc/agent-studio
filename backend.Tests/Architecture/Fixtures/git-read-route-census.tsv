@@ -93,8 +93,10 @@
 /api/decision-records/citations	free	-	-	-
 /api/decision-records/team-changes	free	-	-	-
 /api/decision-records/{id}	free	-	-	-
+/api/decision-records/{id}/comparison	free	-	-	-
 /api/decision-records/{id}/context	free	-	-	-
 /api/decision-records/{id}/cost	free	-	-	-
+/api/decision-records/{id}/effect	free	-	-	-
 /api/decision-records/{id}/versions	free	-	-	-
 /api/deploy/cards	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/deploy/hosts/{hostId}/containers	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
@@ -338,6 +340,7 @@
 /api/projects/{projectName}/graph	free	-	-	-
 /api/projects/{projectName}/incident-webhook	free	-	-	-
 /api/projects/{projectName}/lane-sort-strategies	free	-	-	-
+/api/projects/{projectName}/milestones	free	-	-	-
 /api/projects/{projectName}/operator-sweeps	free	-	-	-
 /api/projects/{projectName}/post-work/shadow	free	-	-	-
 /api/projects/{projectName}/pipeline-definition	reachable	gap	Pipeline	Pipeline reads from the Git fact store
@@ -637,6 +640,7 @@
 /api/workspaces/{id}/team-members/manager-actions	free	-	-	-
 /api/workspaces/{id}/team-members/reports	free	-	-	-
 /api/workspaces/{id}/team-members/reports/ratings	free	-	-	-
+/api/workspaces/{id}/team-members/reviews	free	-	-	-
 /api/workspaces/{id}/team-members/steering/activation-preview	free	-	-	-
 /api/workspaces/{id}/team-members/steering/cases	free	-	-	-
 /api/workspaces/{id}/team-members/steering/operator-activation-preview	free	-	-	-

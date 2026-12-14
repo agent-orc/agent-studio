@@ -404,6 +404,20 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-5044-required-test-evidence-merge-conflict">
+          <td>2026-12-14</td>
+          <td><code>AGT-4978</code>, <code>AGT-4984</code>, <code>AGT-5024</code><br><span class="small">required-test-evidence-merge-conflict (fix <code>AGT-5044</code>)</span></td>
+          <td>No CLI crashed. Each card spent three review rounds on 13 and 14 December that settled as <code>ReviewInfra / RequiredTestEvidenceIncomplete</code> with "verify-required-7be870d99f20f0949bd02007: The planned command needs one candidate result." Terminal at discovery: parked after the third round.</td>
+          <td>Each delivery conflicted with develop. A step red on both the delivery and its merge base measured the repaired integration tip, hit the conflict and returned <code>DeliveryMergeConflict</code> with no measurements. Required-test settlement replaced that outcome because the required step had no candidate result. The required-step runner path itself records one candidate result, and its clean repeat stays a separate <code>clean-repeat</code> result.</td>
+          <td>Settlement keeps a valid <code>DeliveryMergeConflict</code> report and opens the existing integration conflict round. Its summary names the step that stopped the review. Accepted replays keep their original settlement. The operator starts fresh reviews of the three cards after deployment.</td>
+        </tr>
+        <tr id="case-agt-5045-runtime-asset-fixture-limit">
+          <td>2026-12-14</td>
+          <td><code>AGT-5045</code><br><span class="small">runtime-asset-fixture-limit</span></td>
+          <td>No CLI crashed. TE-100 passed review and the merge gate, then waited six hours for the runtime catalog and reached <span class="lane">5e-escalated</span> as <code>runtime-catalog-timeout</code> on 14 December at 04:14Z, although the catalog resolved.</td>
+          <td>The runtime asset check counted every file that <code>scripts/check-website.mjs</code> names, about 2.1 MB of website JSON data, against its 2 MiB input limit. The refusal reported <code>runtime-compatibility-unavailable</code> like a missing catalog, so the lane waited.</td>
+          <td>Only files the deployed readers read by content count against the limit; a referenced file that the readers only check for existence is digested by its Git blob id and written into the fixture empty. A fixture over the limit now refuses publication at once with <code>runtime-asset-fixture-limit</code>, names the limit, the measured total and the three largest files, and escalates without a catalog wait. A missing catalog still waits.</td>
+        </tr>
         <tr id="case-agt-5018-concept-review-not-escalated">
           <td>2026-12-13</td>
           <td><code>AGT-5018</code><br><span class="small">concept-review-not-escalated</span></td>

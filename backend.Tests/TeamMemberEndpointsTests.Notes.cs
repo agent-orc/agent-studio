@@ -55,7 +55,7 @@ public sealed partial class TeamMemberEndpointsTests
         var body = JsonSerializer.Serialize(grounds, json);
         var digest = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(body)));
         var claim = scheduling.Claim(project.WorkspaceId, admitted.Key, "runner", now, digest, "model")!;
-        var groundDir = Path.Combine(_workspace, ".metadata", "persona-grounds");
+        var groundDir = Path.Combine(_workspace, ".metadata", "team-member-grounds");
         Directory.CreateDirectory(groundDir);
         File.WriteAllText(Path.Combine(groundDir, claim.ClaimToken + ".json"), body);
 

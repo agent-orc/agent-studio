@@ -253,6 +253,9 @@ The Decision Desk links to that page from its queue, receipts and journal.
   `overridden` status. Earlier choices and reasons stay in the timeline.
   Retrying the same Owner, expected step count, choice and reason returns
   the current record without writing another step or lesson.
+  A revert proposal of the Organisation department is refused with 400
+  `revert-proposal-route`; its addressee answers it through
+  `POST /api/decision-records/{id}/revert` ([change watch](change-watch.md)).
 - The override and its lesson recipients commit in a single transaction in
   the installation decision database. Each distinct deciding team member
   receives one Lesson note per override. Shadow verdicts do not get a lesson.
@@ -304,4 +307,6 @@ The installation decision store writes one `team-change` record for each complet
 
 An open `team-hire-approval` step includes `teamHireApproval` with the team, shortlist, candidate, estimated weekly cost, current weekly cost and team budget. `POST /api/decision-records/{id}/approve-team-hire` uses that record ID, needs a human Owner with activation step-up, and returns the settled decision after activation and onboarding. A repeated approval returns the settled record.
 
-The Owner sends `choice: "undo"` with the current `expectedSteps` and a reason to the existing override endpoint. Undo retires a hire, restores a retirement with its instance identity and notes, or restores the previous team version. A later team version or incompatible member lifecycle change returns 409. Retrying the same override returns the existing override record.
+An open `people-partner-proposal` step includes `memberProposal` with the member, its team, the proposal kind and change and who decides it (`addressedTo`). The team editor's `/proposals/{id}/accept` and `/decline` routes settle it ([People partner review](people-partner-review.md#proposals)); a retirement closes the member's open proposals with `choice: "withdrawn"`.
+
+The Owner sends `choice: "undo"` with the current `expectedSteps` and a reason to the existing override endpoint. Undo retires a hire, restores a retirement with its instance identity and notes, or restores the previous team version. Undoing a retirement also restores the team files its handover rewrote (`before.handover`) where they are unchanged since; moved goals and copied notes stay with their new holders. A later team version or incompatible member lifecycle change returns 409. Retrying the same override returns the existing override record.

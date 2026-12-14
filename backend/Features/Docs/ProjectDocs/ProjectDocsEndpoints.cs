@@ -281,11 +281,7 @@ public static class ProjectDocsEndpoints
         app.MapPost("/api/projects/{projectName}/workbenches/{id}/document",
             (string projectName, string id, DocumentWorkbenchRequest body,
                 WorkbenchLifecycleService lifecycle, ProjectDocsService docs) =>
-            {
-                var result = lifecycle.Document(projectName, id, body);
-                if (result.Success) docs.InvalidateWikiContent(projectName);
-                return WorkbenchLifecycleHttpResult(result);
-            });
+                DocumentWorkbench(projectName, id, body, lifecycle, docs));
 
         // The hand-set state of record (Owner decisions E2 and E14): a state of
         // the document's kind with a one-line reason. The system status of the
@@ -720,6 +716,18 @@ public static class ProjectDocsEndpoints
         : result.ErrorCode == "not-found" ? Results.NotFound(result)
         : result.ErrorCode is "stale-revision" or "write-failed" or "unsupported-schema" ? Results.Conflict(result)
         : Results.BadRequest(result);
+
+    /// <summary>
+    /// The handler of <c>POST /api/projects/{projectName}/workbenches/{id}/document</c>.
+    /// Chat action proposals (CH-7) call it after the person approved.
+    /// </summary>
+    internal static IResult DocumentWorkbench(string projectName, string id, DocumentWorkbenchRequest body,
+        WorkbenchLifecycleService lifecycle, ProjectDocsService docs)
+    {
+        var result = lifecycle.Document(projectName, id, body);
+        if (result.Success) docs.InvalidateWikiContent(projectName);
+        return WorkbenchLifecycleHttpResult(result);
+    }
 
     internal static IResult WorkbenchLifecycleHttpResult(DocumentWorkbenchResult result)
     {

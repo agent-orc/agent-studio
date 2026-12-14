@@ -804,7 +804,7 @@ public sealed partial class GoalService
             Title = goal["title"]!.GetValue<string>(),
             State = goal["state"]!.GetValue<string>(),
             Owner = resolvedOwner?.Handle ?? owner,
-            OwnerName = resolvedOwner?.DisplayName,
+            OwnerName = resolvedOwner?.DisplayName ?? (owner == OwnerReference ? "Owner" : null),
             OwnerInstanceId = resolvedOwner?.InstanceId,
             OwnerRoleId = resolvedOwner?.RoleId,
             Contributors = contributors.Select((id, i) => resolvedContributors[i]?.Handle ?? id).ToArray(),

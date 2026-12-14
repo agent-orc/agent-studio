@@ -121,7 +121,7 @@ describe('TaskDetailComponent remote stop path', () => {
     (component.isRunning as unknown as { set(value: boolean): void }).set(false);
     expect(component.effectiveRunActive()).toBe(true);
     expect(component.canStartJob()).toBe(false);
-    expect(component.setupCollapsed()).toBe(true);
+    expect(component.runControl()).toEqual({ kind: 'stop', busy: false, disabledReason: null });
   });
 });
 
@@ -234,7 +234,7 @@ describe('TaskDetailComponent Enter shortcut (AGT-3828)', () => {
       info: { id: 'AGT-3828', watchPath: '/workspace', state: '5-human-review' },
     });
     const triggerPrimary = vi.fn();
-    (fixture.componentInstance as unknown as { detailHeaderRef: unknown }).detailHeaderRef = { triggerPrimary };
+    fixture.componentInstance.triagePrimaryShortcut.subscribe(triggerPrimary);
     const host = fixture.nativeElement as HTMLElement;
     document.body.appendChild(host);
     const surface = document.createElement('div');

@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import { api } from '../helpers/api';
 import { createJob } from '../helpers/jobs';
+import { openPaneTab } from '../helpers/task-panes';
 import { setTheme } from '../helpers/theme';
 
 const legacyTitle = 'Keep overnight build receipts';
@@ -68,8 +69,7 @@ test('creates and edits a summary and shows the right brief disclosure for both 
 
     for (const [id, kind, expected] of [[summaryId!, 'summarized', summary], [legacyId, 'legacy', null]] as const) {
       await page.goto(detailUrl(id));
-      const mobileOverview = page.getByTestId('detail-mobile-pane-overview');
-      if (await mobileOverview.isVisible()) await mobileOverview.click();
+      await openPaneTab(page, 'overview');
       const disclosure = page.getByTestId('overview-agent-brief');
       await expect(disclosure).toHaveAttribute('aria-expanded', expected ? 'false' : 'true');
       if (expected) await expect(page.getByTestId('overview-summary')).toHaveText(expected);

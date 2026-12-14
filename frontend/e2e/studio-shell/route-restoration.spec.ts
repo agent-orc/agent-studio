@@ -2,6 +2,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { openPaneTab } from '../helpers/task-panes';
 
 const PROJECT = 'Route Project';
 const PROJECT_SLUG = 'route-project';
@@ -422,7 +423,8 @@ test.describe('Studio route restoration', () => {
       await expect.poll(() => new URL(page.url()).hash).toBe(`#/tasks/${TASK_REFERENCE}`);
       await expect(page.getByTestId('studio-task')).toBeVisible();
       await expect(page.getByTestId('studio-nav-taskboard')).toHaveAttribute('aria-current', 'page');
-      await expect(page.getByTestId('prompt-tab-overview')).toHaveAttribute('aria-selected', 'true');
+      // The card opens on the pane its lane calls for (AGT-5021).
+      await expect(page.locator('[data-testid^="task-pane-tab-"][aria-selected="true"]')).toHaveCount(1);
 
       if (restored.name === 'board') {
         await setTheme(page, 'light');
@@ -452,20 +454,22 @@ test.describe('Studio route restoration', () => {
     });
   }
 
-  test('Task detail route restores its tab state and survives reload', async ({ page }, testInfo) => {
+  test('Task detail route restores its pane and survives reload', async ({ page }, testInfo) => {
+    // AGT-5021: an old ?view= address opens the pane that holds its tab and
+    // is rewritten to that pane's path.
     await page.goto(`/#/tasks/${TASK_REFERENCE}?view=evidence%3Aprotocol`, { waitUntil: 'commit' });
 
+    await expect(page.getByTestId('task-pane-tab-review')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('prompt-tab-evidence')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId('inspector-tab-protocol')).toHaveAttribute('aria-selected', 'true');
-    await expect.poll(() => new URL(page.url()).hash).toBe('#/tasks/AGT-2291?view=evidence%3Aprotocol');
+    await expect.poll(() => new URL(page.url()).hash).toBe('#/tasks/AGT-2291/review');
     await expect(page.getByTestId('error-dialog')).toHaveCount(0);
 
     await page.screenshot({ path: evidencePath(testInfo, 'route-restoration-task-tabs.png') });
-    await page.getByTestId('prompt-tab-timeline').click();
-    await expect.poll(() => new URL(page.url()).hash).toBe('#/tasks/AGT-2291?view=timeline%3Aprotocol');
+    await openPaneTab(page, 'timeline');
+    await expect.poll(() => new URL(page.url()).hash).toBe('#/tasks/AGT-2291/runs');
     await page.reload({ waitUntil: 'commit' });
-    await expect(page.getByTestId('prompt-tab-timeline')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId('inspector-tab-protocol')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('task-pane-tab-runs')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('inspector-tab-activity')).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('error-dialog')).toHaveCount(0);
   });
 

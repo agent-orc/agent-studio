@@ -73,6 +73,19 @@ describe('DetailKeyboardSurfaceDirective', () => {
     board.remove();
   });
 
+  // AGT-5021: a pane mounts when its tab is chosen; the tab keeps focus.
+  it('leaves focus on a control inside the task detail when a pane mounts', async () => {
+    const fixture = TestBed.createComponent(SurfaceHostComponent);
+    document.body.appendChild(fixture.nativeElement);
+    const tab = fixture.nativeElement.querySelector('.pane-tab') as HTMLButtonElement;
+    tab.focus();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(document.activeElement).toBe(tab);
+    fixture.nativeElement.remove();
+  });
+
   // AGT-3833: a card opened from Needs you keeps focus on its decision area.
   it('leaves focus alone while a decision-focus request is open', async () => {
     const board = document.createElement('button');

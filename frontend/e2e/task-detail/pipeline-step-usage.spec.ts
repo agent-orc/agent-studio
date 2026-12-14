@@ -2,6 +2,7 @@ import { test as bareTest, type Page } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, expect } from '../fixtures/dev-backend';
+import { openPaneTab, openPipeline } from '../helpers/task-panes';
 
 const JOB_ID = 'pipeline-step-usage-fixture';
 const WATCH_PATH = 'C:/fixtures/agent-taskboard';
@@ -587,6 +588,7 @@ test('missing historical prices never render as zero and mixed totals stay expli
   const url = `/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`;
   await page.goto(url);
 
+  await openPipeline(page);
   await expect(page.getByTestId('overview-pipeline')).toBeVisible({ timeout: 10_000 });
   await page.getByText('CORE AGENT WORK', { exact: true }).click();
   const coreCost = page.locator('[data-step-id="core-agent-run"]').getByTestId('overview-pipeline-step-cost');
@@ -605,6 +607,7 @@ test('missing historical prices never render as zero and mixed totals stay expli
   await savePipelineShot(page, 'pipeline-price-before-legacy-zero-light--mocked.png');
 
   await page.goto(url);
+  await openPipeline(page);
   await expect(page.getByTestId('overview-pipeline')).toBeVisible({ timeout: 10_000 });
   await page.getByText('CORE AGENT WORK', { exact: true }).click();
   await expect(page.getByTestId('overview-pipeline-total-cost')).toContainText('no price data');
@@ -614,6 +617,7 @@ test('missing historical prices never render as zero and mixed totals stay expli
 
   await page.route(pipelineRoute, route => route.fulfill(json(pipelineWithMissingPrices(true))));
   await page.goto(url);
+  await openPipeline(page);
   await expect(page.getByTestId('overview-pipeline')).toBeVisible({ timeout: 10_000 });
   await page.getByText('CORE AGENT WORK', { exact: true }).click();
   await page.getByText('ASPECT', { exact: true }).click();
@@ -630,6 +634,7 @@ test('missing historical prices never render as zero and mixed totals stay expli
 
   await page.route(pipelineRoute, route => route.fulfill(json(pipelineWithResolvedGpt56Price())));
   await page.goto(url);
+  await openPipeline(page);
   await expect(page.getByTestId('overview-pipeline')).toBeVisible({ timeout: 10_000 });
   await page.getByText('CORE AGENT WORK', { exact: true }).click();
   const resolvedCoreCost = page.locator('[data-step-id="core-agent-run"]')
@@ -671,6 +676,7 @@ test('six visible runs show their priced partial total and keep pipeline rows al
   })));
 
   await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+  await openPipeline(page);
   await expect(page.getByTestId('overview-pipeline')).toBeVisible({ timeout: 10_000 });
   await expandPipelineSections(page);
 
@@ -796,8 +802,10 @@ test('token usage: each pipeline step surfaces its own usage, without the aggreg
 
   await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
 
+  await openPipeline(page);
   const pipeline = page.getByTestId('overview-pipeline');
   await expect(pipeline).toBeVisible({ timeout: 10000 });
+  await openPipeline(page);
   await expect(page.getByTestId('overview-pipeline-tokens-by-model')).toHaveCount(0);
   await page.getByText('CORE AGENT WORK', { exact: true }).click();
   await page.getByText('ASPECT', { exact: true }).click();
@@ -898,6 +906,7 @@ test('task totals show no price data, never $0.00, when all recorded usage is un
   await page.route(new RegExp(`/api/tasks/${id}/pipeline(\\?|$)`), route => route.fulfill(json(unpriced)));
   await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
 
+  await openPipeline(page);
   await expect(page.getByTestId('overview-pipeline-total-cost')).toContainText('no price data');
   await expect(page.getByTestId('pipeline-token-usage-grand-total-cost')).toContainText('no price data');
 
@@ -937,6 +946,7 @@ test('post-step lifecycle shows backend activation, history, and the exact setti
   });
   await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
 
+  await openPipeline(page);
   await expect(page.getByTestId('overview-pipeline')).toBeVisible({ timeout: 10_000 });
   await page.getByText('TOOL', { exact: true }).click();
   await page.getByText('ASPECT', { exact: true }).click();
@@ -1015,7 +1025,7 @@ test('council reaction links the targeted follow-up round and renders in both th
     },
   }] })));
   await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
-  await page.getByTestId('prompt-tab-code-review').click();
+  await openPaneTab(page, 'code-review');
 
   await expect(page.getByTestId('code-review-grade-run')).toBeVisible();
   await expect(page.getByTestId('code-review-list')).toContainText('Grade B');
@@ -1057,6 +1067,7 @@ test('token panel: own band, one label per quantity, and model + reasoning level
     route.fulfill(json(pipelineWithReasoningLevels())));
 
   await page.goto(`/?job=${encodeURIComponent(JOB_ID)}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
+  await openPipeline(page);
   const panel = page.getByTestId('pipeline-token-usage');
   await expect(panel).toBeVisible({ timeout: 10_000 });
 
@@ -1078,6 +1089,7 @@ test('token panel: own band, one label per quantity, and model + reasoning level
 
   // One label per quantity: the step list keeps "Task total", the panel head
   // names its own scope.
+  await openPipeline(page);
   await expect(page.getByTestId('overview-pipeline-total')).toContainText('Task total');
   const head = page.getByTestId('pipeline-token-usage-total-toggle');
   await expect(head).toContainText('Tokens across all runs');

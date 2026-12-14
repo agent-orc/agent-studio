@@ -1,27 +1,5 @@
 <section class="ov-section ov-title-block studio-measure studio-measure--prose" data-testid="overview-title-block">
-  @if (editingTitle()) {
-    <input #titleInput class="ov-title-input" data-testid="overview-title-input" type="text"
-           [value]="titleDraft()" maxlength="200" placeholder="Task title"
-           (input)="onTitleDraftInput($any($event.target).value)"
-           (keydown.enter)="saveTitle(); $event.stopPropagation()"
-           (keydown.escape)="cancelTitleEdit(); $event.stopPropagation()"
-           (blur)="saveTitle()" />
-  } @else {
-    <h1 class="ov-title" data-testid="overview-title" tabindex="0"
-        [cacTooltip]="'Click to rename'"
-        (click)="startTitleEdit()" (keydown.enter)="startTitleEdit()">
-      <span class="ov-title__text">{{ displayedTitle() }}</span>
-      <button type="button" class="ov-title__edit-affordance"
-              data-testid="overview-title-edit-affordance"
-              aria-label="Rename task"
-              (click)="$event.stopPropagation(); startTitleEdit()">edit</button>
-    </h1>
-  }
   <div class="ov-subline" data-testid="overview-title-subline">
-    @if (job().key; as taskKey) {
-      <app-copyable-task-key variant="detail" [key]="taskKey" testId="overview-title-key" />
-      <span class="ov-subline__sep" aria-hidden="true">·</span>
-    }
     <span class="ov-lane-pill ov-subline__lane" data-testid="overview-title-lane"
           [attr.data-lane-tone]="laneTone(job().state)" [attr.data-state]="job().state">
       <span class="ov-lane-pill__dot" aria-hidden="true">●</span>
@@ -34,13 +12,6 @@
         [compact]="true"
         testId="overview-title-phase" />
     }
-    <span class="ov-subline__sep" aria-hidden="true">·</span>
-    <span class="ov-subline__project" data-testid="overview-title-project"
-          [style.--project-color]="identity().color"
-          [style.--project-border]="identity().border">
-      <span class="ov-subline__project-disk" aria-hidden="true">{{ identity().initial }}</span>
-      <span class="ov-subline__project-name">{{ job().projectName }}</span>
-    </span>
     @if (job().dossier; as dossier) {
       <span class="ov-subline__sep" aria-hidden="true">·</span>
       <app-dossier-slice-link [dossier]="dossier" [projectName]="job().projectName" testId="overview-title-dossier" />
@@ -85,6 +56,9 @@
       </button>
     }
   }
+
+  <!-- AGT-5028: decision record keys named in the summary or brief open the decision popover. -->
+  <app-decision-key-chips [text]="decisionText()" label="Decisions named in the brief" />
 
   @if (promptMarkdown()) {
     <section class="ov-brief">

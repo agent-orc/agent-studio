@@ -1,233 +1,176 @@
-﻿@if (inline()) {
-  <section class="ws-settings ws-settings--inline"
-           role="region"
-           aria-labelledby="ws-settings-title"
-           data-testid="workspace-settings-inline">
-    <ng-container [ngTemplateOutlet]="settingsContent"></ng-container>
-  </section>
-} @else if (overlays.settingsOpen()) {
-  <div class="ws-settings__backdrop"
-       appOverlayPortal="modal"
-       data-testid="workspace-settings-overlay"
-       (click)="onBackdrop($event)"
-       tabindex="0"
-       (keydown.enter)="onBackdrop($event)"
-       (keydown.space)="onBackdrop($event); $event.preventDefault()">
-    <section class="ws-settings" [class.ws-settings--environment]="overlays.section() === 'remote-hosts'"
-             role="dialog"
-             aria-modal="true"
-             aria-labelledby="ws-settings-title"
-             (click)="$event.stopPropagation()"
-             tabindex="0"
-             (keydown.enter)="$event.stopPropagation()"
-             (keydown.space)="$event.stopPropagation()">
-      <ng-container [ngTemplateOutlet]="settingsContent"></ng-container>
-    </section>
-  </div>
-}
-
-<ng-template #settingsContent>
-  <header class="ws-settings__head" role="presentation">
-    <div class="ws-settings__title-row">
-      <h1 id="ws-settings-title"
-          class="ws-settings__title"
-          data-testid="workspace-settings-title">Settings</h1>
-      <span class="ws-settings__chip">global &amp; workspace</span>
-      <span class="ws-settings__spacer"></span>
-      @if (!inline()) {
-        <button class="ws-settings__close"
-                type="button"
-                data-testid="workspace-settings-close"
-                [cacTooltip]="'Close settings'"
-                (click)="overlays.close()">✕</button>
-      }
-    </div>
-  </header>
-
-  <div class="ws-settings__body">
+<section class="ws-settings"
+         role="region"
+         [attr.aria-label]="pageTitle()"
+         [attr.data-page]="page()"
+         data-testid="workspace-settings-inline">
+  @if (page() === 'settings') {
+    <!-- AGT-5022: the Workspace settings page switches sections with a tab row
+         (Increment 3); phones pick the section from a list. Users,
+         Installation and Instructions are pages of their own. -->
     <label class="ws-settings__picker" data-testid="workspace-settings-picker">
       <span>Settings section</span>
       <select (change)="overlays.select($any($event.target).value)" aria-label="Settings section">
-        @for (item of railItems; track item.key) {
+        @for (item of settingsItems; track item.key) {
           <option [value]="item.key" [selected]="item.key === overlays.section()">{{ item.label }}</option>
         }
       </select>
     </label>
-    <aside class="ws-settings__rail"
-           data-testid="workspace-settings-rail"
-           aria-label="Settings sections">
-      @for (group of railGroups; track group; let first = $first) {
-        <app-section-header
-          [title]="groupLabels[group]"
-          [collapsible]="true"
-          [collapsed]="isGroupCollapsed(group)"
-          [divider]="!first"
-          [testid]="'workspace-settings-group-' + group"
-          (collapsedChange)="setGroupCollapsed(group, $event)" />
-        @if (!isGroupCollapsed(group)) {
-          @for (item of railItemsFor(group); track item.key) {
-            <app-tree-row
-              level="root"
-              [glyph]="item.icon"
-              [reserveChevron]="true"
-              [reserveGlyph]="true"
-              [label]="item.label"
-              [active]="item.key === overlays.section()"
-              [ariaCurrent]="item.key === overlays.section() ? 'page' : null"
-              [ariaLabel]="item.label"
-              [testid]="'workspace-settings-rail-' + item.key"
-              (selectRequest)="overlays.select(item.key)" />
+    <nav class="ws-settings__tabs" data-testid="workspace-settings-rail" aria-label="Settings sections">
+      @for (item of settingsItems; track item.key) {
+        <button type="button"
+                class="ws-settings__tab"
+                [attr.aria-current]="item.key === overlays.section() ? 'page' : null"
+                [attr.data-testid]="'workspace-settings-rail-' + item.key"
+                (click)="overlays.select(item.key)">{{ item.label }}</button>
+      }
+    </nav>
+  }
+
+  <main class="ws-settings__panel"
+        [class.ws-settings__panel--wide]="overlays.section() !== 'overview'"
+        [attr.data-testid]="panelTestid()"
+        [attr.data-section]="overlays.section()">
+    @switch (overlays.section()) {
+      @case ('overview') {
+        <header class="ws-settings__panel-head">
+          <h2 class="ws-settings__panel-title">Settings</h2>
+          <p class="ws-settings__panel-desc">
+            Everything in one place: your preferences, the installation, and the
+            defaults applied across the workspace's projects. Users, Installation
+            and Instructions have pages of their own.
+          </p>
+        </header>
+        <div class="ws-settings__cards" data-testid="workspace-settings-overview">
+          @for (item of contentItems; track item.key) {
+            <button class="ws-settings__card"
+                    type="button"
+                    [attr.data-testid]="'workspace-settings-card-' + item.key"
+                    (click)="overlays.select(item.key)">
+              <span class="ws-settings__card-icon" aria-hidden="true">
+                <app-studio-icon [name]="item.icon" [size]="16" />
+              </span>
+              <span class="ws-settings__card-title">{{ item.label }}</span>
+              <span class="ws-settings__card-desc">{{ item.description }}</span>
+            </button>
           }
+        </div>
+      }
+      @case ('appearance') {
+        <app-appearance-settings />
+      }
+      @case ('access') {
+        @defer (on immediate) {
+          <app-access-area />
         }
       }
-    </aside>
-
-    <main class="ws-settings__panel"
-          [class.ws-settings__panel--wide]="overlays.section() !== 'overview'"
-          [attr.data-testid]="panelTestid()"
-          [attr.data-section]="overlays.section()">
-      @switch (overlays.section()) {
-        @case ('overview') {
-          <header class="ws-settings__panel-head">
-            <h2 class="ws-settings__panel-title">Settings</h2>
+      @case ('first-run') {
+        @defer (on immediate) {
+        <app-first-run-checklist (openProjectSettings)="openProjectSettings.emit($event)" />
+        }
+      }
+      @case ('updates') {
+        <app-updates-settings />
+      }
+      @case ('workspaces') {
+        @defer (on immediate) {
+        <app-workspace-management />
+        }
+      }
+      @case ('task-server') {
+        @defer (on immediate) {
+        <app-task-server-panel />
+        }
+      }
+      @case ('credentials') {
+        <app-credential-inventory />
+      }
+      @case ('github') {
+        @defer (on immediate) {
+          <app-github-app-panel />
+        }
+      }
+      @case ('secrets') {
+        @defer (on immediate) {
+          <app-secrets-panel [projects]="watchPaths()" />
+        }
+      }
+      @case ('remote-hosts') {
+        @defer (on immediate) {
+        <app-remote-hosts-panel [workspaces]="watchPaths()" (openTask)="openJobDetail.emit($event)" />
+        }
+      }
+      @case ('operations') {
+        <section class="ws-settings__section ws-settings__operations" data-testid="workspace-operations">
+          <header class="ws-settings__section-head">
+            <h2 class="ws-settings__panel-title">Installation operations</h2>
+            <p class="ws-settings__panel-desc">Hosts, quota, usage, security and backups for this installation.</p>
+          </header>
+          <nav class="ws-settings__operations-links" aria-label="Installation operations">
+            <button type="button" (click)="overlays.select('remote-hosts')">Hosts and environment</button>
+            <button type="button" (click)="overlays.select('caps')">CLI quota</button>
+            <button type="button" (click)="overlays.select('tokens')">Token usage</button>
+          </nav>
+          @defer (on immediate) {
+            <app-execution-monitor />
+            <app-task-server-cpu />
+            <app-operations-security (openTask)="openJobDetail.emit($event)" />
+            <app-backup-status-panel />
+          }
+        </section>
+      }
+      @case ('orchestrator') {
+        <section class="ws-settings__section" data-testid="workspace-orchestrator">
+          <header class="ws-settings__section-head">
+            <h2 class="ws-settings__panel-title">Orchestrator</h2>
             <p class="ws-settings__panel-desc">
-              Everything in one place. <strong>Global</strong> preferences apply
-              to you across every workspace; <strong>Workspace</strong> sections
-              are defaults applied across the workspace's projects.
+              Platform-global runtime flags for the orchestrator, supervisor,
+              meta-cycle, and auto-intervention loops. These gate whole hosted
+              loops for this backend, so they are a single instance-wide value
+              (not a per-workspace default). Per-workspace orchestrator
+              <strong>model</strong> and <strong>autonomy</strong> defaults live
+              on each project's Settings → Workspace defaults instead.
             </p>
           </header>
-          <div class="ws-settings__cards" data-testid="workspace-settings-overview">
-            @for (item of contentItems; track item.key) {
-              <button class="ws-settings__card"
-                      type="button"
-                      [attr.data-testid]="'workspace-settings-card-' + item.key"
-                      (click)="overlays.select(item.key)">
-                <span class="ws-settings__card-icon" aria-hidden="true">
-                  <app-studio-icon [name]="item.icon" [size]="16" />
-                </span>
-                <span class="ws-settings__card-title">{{ item.label }}</span>
-                <span class="ws-settings__card-desc">{{ item.description }}</span>
-              </button>
-            }
-          </div>
-        }
-        @case ('appearance') {
-          <app-appearance-settings />
-        }
-        @case ('access') {
           @defer (on immediate) {
-            <app-access-area />
+            <app-orchestrator-logic-panel />
+            <app-transition-rollout-panel />
+            <app-decision-rules-panel />
           }
-        }
-        @case ('first-run') {
-          @defer (on immediate) {
-          <app-first-run-checklist (openProjectSettings)="openProjectSettings.emit($event)" />
-          }
-        }
-        @case ('updates') {
-          <app-updates-settings />
-        }
-        @case ('workspaces') {
-          @defer (on immediate) {
-          <app-workspace-management />
-          }
-        }
-        @case ('task-server') {
-          @defer (on immediate) {
-          <app-task-server-panel />
-          }
-        }
-        @case ('credentials') {
-          <app-credential-inventory />
-        }
-        @case ('github') {
-          @defer (on immediate) {
-            <app-github-app-panel />
-          }
-        }
-        @case ('secrets') {
-          @defer (on immediate) {
-            <app-secrets-panel [projects]="watchPaths()" />
-          }
-        }
-        @case ('remote-hosts') {
-          @defer (on immediate) {
-          <app-remote-hosts-panel [workspaces]="watchPaths()" (openTask)="openJobDetail.emit($event)" />
-          }
-        }
-        @case ('operations') {
-          <section class="ws-settings__section ws-settings__operations" data-testid="workspace-operations">
-            <header class="ws-settings__section-head">
-              <h2 class="ws-settings__panel-title">Installation operations</h2>
-              <p class="ws-settings__panel-desc">Hosts, quota, usage, security and backups for this installation.</p>
-            </header>
-            <nav class="ws-settings__operations-links" aria-label="Installation operations">
-              <button type="button" (click)="overlays.select('remote-hosts')">Hosts and environment</button>
-              <button type="button" (click)="overlays.select('caps')">CLI quota</button>
-              <button type="button" (click)="overlays.select('tokens')">Token usage</button>
-            </nav>
-            @defer (on immediate) {
-              <app-execution-monitor />
-              <app-task-server-cpu />
-              <app-operations-security (openTask)="openJobDetail.emit($event)" />
-              <app-backup-status-panel />
-            }
-          </section>
-        }
-        @case ('orchestrator') {
-          <section class="ws-settings__section" data-testid="workspace-orchestrator">
-            <header class="ws-settings__section-head">
-              <h2 class="ws-settings__panel-title">Orchestrator</h2>
-              <p class="ws-settings__panel-desc">
-                Platform-global runtime flags for the orchestrator, supervisor,
-                meta-cycle, and auto-intervention loops. These gate whole hosted
-                loops for this backend, so they are a single instance-wide value
-                (not a per-workspace default). Per-workspace orchestrator
-                <strong>model</strong> and <strong>autonomy</strong> defaults live
-                on each project's Settings → Workspace defaults instead.
-              </p>
-            </header>
-            @defer (on immediate) {
-              <app-orchestrator-logic-panel />
-              <app-transition-rollout-panel />
-              <app-decision-rules-panel />
-            }
-          </section>
-        }
-        @case ('caps') {
-          @defer (on immediate) {
-          <app-cli-admin-panel />
-          }
-        }
-        @case ('prompts') {
-          @defer (on immediate) {
-          <app-prompt-admin-panel />
-          }
-        }
-        @case ('retention') {
-          @defer (on immediate) {
-          @if (auth.status()?.profile === 'networked') {
-            <app-retention-admin />
-          } @else {
-            <p>Retention management is available on a networked installation.</p>
-          }
-          }
-        }
-        @case ('tokens') {
-          @defer (on immediate) {
-          <app-token-usage-section
-            [page]="overlays.tokenUsagePage()"
-            [ledgerScope]="overlays.tokenLedgerScope()"
-            (pageChange)="overlays.selectTokenUsagePage($event)"
-            (openProjectSettings)="openProjectSettings.emit($event)" />
-          }
-        }
-        @case ('screenshots') {
-          @defer (on immediate) {
-          <app-workspace-screenshots (openTask)="openTask.emit($event)" />
-          }
+        </section>
+      }
+      @case ('caps') {
+        @defer (on immediate) {
+        <app-cli-admin-panel />
         }
       }
-    </main>
-  </div>
-</ng-template>
+      @case ('prompts') {
+        @defer (on immediate) {
+        <app-prompt-admin-panel [projectName]="instructionsProjectName()" />
+        }
+      }
+      @case ('retention') {
+        @defer (on immediate) {
+        @if (auth.status()?.profile === 'networked') {
+          <app-retention-admin />
+        } @else {
+          <p>Retention management is available on a networked installation.</p>
+        }
+        }
+      }
+      @case ('tokens') {
+        @defer (on immediate) {
+        <app-token-usage-section
+          [page]="overlays.tokenUsagePage()"
+          [ledgerScope]="overlays.tokenLedgerScope()"
+          (pageChange)="overlays.selectTokenUsagePage($event)"
+          (openProjectSettings)="openProjectSettings.emit($event)" />
+        }
+      }
+      @case ('screenshots') {
+        @defer (on immediate) {
+        <app-workspace-screenshots (openTask)="openTask.emit($event)" />
+        }
+      }
+    }
+  </main>
+</section>

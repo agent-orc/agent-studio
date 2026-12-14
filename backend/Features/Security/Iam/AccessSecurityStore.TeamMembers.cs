@@ -14,7 +14,7 @@ namespace AgentStudio.Security;
 /// </summary>
 public sealed partial class AccessSecurityStore
 {
-    public const string TeamMemberAuditTargetKind = TeamMemberDataNames.LegacyKind;
+    public const string TeamMemberAuditTargetKind = TeamMemberDataNames.Kind;
 
     /// <summary>Refuses anyone but an active Owner with <c>403 owner-required</c>.</summary>
     public void RequireTeamMemberOwner(HumanPrincipal principal) => RequireTeamMemberOwner(principal.User.Id);
@@ -65,7 +65,7 @@ public sealed partial class AccessSecurityStore
     public void AppendTeamMemberAudit(string actingUserId, string action, string workspaceId, string teamMemberId, object details)
     {
         lock (_gate)
-            AppendIamAudit(actingUserId, TeamMemberDataNames.LegacyToken(action), TeamMemberAuditTargetKind, $"{workspaceId}/{teamMemberId}", details);
+            AppendIamAudit(actingUserId, action, TeamMemberAuditTargetKind, $"{workspaceId}/{teamMemberId}", details);
     }
 
     private static void RequireActiveTeamMemberOwnerLocked(SecurityState state, string? userId)

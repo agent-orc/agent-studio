@@ -8,18 +8,22 @@ repository, and Flux in the cluster applies it. Agents never hold cluster-admin
 rights, and no Studio object needs a ClusterRole.
 
 This runbook lists the steps the operator runs once with cluster-admin rights.
-The package installs nothing by itself. The DEV installation files for KORI
-follow in AGT-5033, and the pull, source and deploy identities in AGT-5031.
+The package installs nothing by itself. The DEV installation on KORI, with
+its runner roles, deploy scripts and isolation check, follows
+[Install AGT-DEV on the k3s of KORI](../agt-dev/install.md) (AGT-5033); the
+pull, source and deploy identities are in
+[DEV and PROD identities](dev-prod-identities.md) (AGT-5031).
 
 ## Package
 
 | Path | Content | Applied by |
 |---|---|---|
 | `deploy/k8s/base/` | Deployments, Services, Ingress, PersistentVolumeClaim, ConfigMaps, Secret references, NetworkPolicies, ServiceAccount and Role of the Studio | Flux |
-| `deploy/k8s/overlays/dev/`, `deploy/k8s/overlays/prod/` | Namespace, hostname, ingress, storage and runtime class, replicas, resources; DEV quota and slots | Flux |
+| `deploy/k8s/overlays/dev/`, `deploy/k8s/overlays/prod/` | Namespace, hostname, ingress, storage and runtime class, replicas, resources; DEV quota, slots and the coding and review runner roles | Flux |
 | `deploy/k8s/cluster/dev/`, `deploy/k8s/cluster/prod/` | Namespaces and the namespace-scoped applier identity of Flux | Operator, once |
 | `deploy/k8s/flux/environment-repository/` | Template of the private environment repository (`clusters/dev/`, `clusters/prod/`) | Operator copies it once |
 | `deploy/k8s/release-images.json` | Release image digests, format in [`release-images.md`](../../../deploy/k8s/release-images.md) | Release workflow step, applied by the owner ([deploy](#deploy)) |
+| `deploy/k8s/scripts/` | `publish-images`, `write-env` and `check-dev-isolation` of the DEV install | Operator ([DEV install](../agt-dev/install.md)) |
 
 ## Prerequisites
 
@@ -180,7 +184,10 @@ git -C /path/to/environment-repository push
 ```
 
 The command refuses a record without release digests. The commit changes only
-`clusters/dev/studio/release.env`. Flux then:
+`clusters/dev/studio/release.env`. For DEV,
+`deploy/k8s/scripts/write-env --release v<version> --env dev` performs these
+steps as `studio-dev-deployer` and checks the changed path against the
+authorization matrix first ([DEV install, step 7](../agt-dev/install.md#7-deploy-the-release-to-dev)). Flux then:
 
 1. reconciles `clusters/dev` and copies release id, commit and digests into
    GitRepository `studio-dev` and Kustomization `studio-dev` (ConfigMap
@@ -233,8 +240,10 @@ These services and Compose files have no workload, for the reason given:
 
 Differences to the Compose stack that later cards close:
 
-- The Operations Server is not published on host loopback port 5081. Host
-  agents outside the cluster reach it in AGT-5033.
+- The Operations Server is not published on host loopback port 5081. The DEV
+  runner roles run in the cluster (AGT-5033) and need no host agent, so it
+  stays cluster-internal; a host agent outside the cluster still has no
+  route to it.
 - Web bundles of earlier releases (`/srv/retained`) are staged only by the
   networked Compose deploy; in the cluster the folder is empty, so tabs opened
   before a deploy reload their shell.

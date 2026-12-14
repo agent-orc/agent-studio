@@ -191,17 +191,7 @@ html[data-studio-theme='light'] {
 
   // ---- Detail view: top-level container + panes ----
   .detail { background: var(--studio-bg-editor); color: var(--studio-fg-strong); }
-  .detail__header {
-    background: var(--studio-bg-surface);
-    border-bottom-color: var(--studio-border);
-    color: var(--studio-fg-strong);
-  }
-  .detail__title, .detail__project, .detail__meta { color: var(--studio-fg-strong); }
-  .pane {
-    background: transparent;
-    border: none;
-    color: var(--studio-fg-strong);
-  }
+  .pane { color: var(--studio-fg-strong); }
   .pane__header {
     background: transparent;
     border-bottom-color: var(--studio-border);
@@ -841,8 +831,46 @@ select option:hover {
   grid-template-columns: repeat(3, minmax(0, 1fr)) 72px;
 }
 
+/* AGT-5020: Plan, Run and Delivery fill their columns; Decide and the
+   finished work (Done) share the third column, Done below, where the old
+   "Done & Decide" column stacked them. */
+.studio .dashboard--studio > [data-group='backlog'],
+.studio .dashboard--studio > [data-group='active'],
+.studio .dashboard--studio > app-delivery-section {
+  grid-row: 1 / -1;
+}
+
+.studio .dashboard--studio > [data-group='decide'] {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.studio .dashboard--studio > [data-group='done'] {
+  grid-column: 3;
+  grid-row: 2;
+  border-top: 1px solid var(--studio-border);
+}
+
 .studio .dashboard--studio.dashboard--has-focus {
   grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.studio .dashboard--studio.dashboard--has-focus > .lane-group {
+  grid-column: 1;
+  grid-row: auto;
+}
+
+/* Focusing Decide on the wide board keeps Done below it. */
+.studio .dashboard--studio.dashboard--has-focus.dashboard--focus-decide {
+  grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+}
+
+/* AGT-5020: the Taskboard List view is one table across the board width. */
+.studio .dashboard--studio.dashboard--list {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  padding: var(--studio-spacing-2) var(--studio-spacing-3) var(--studio-spacing-3);
 }
 
 .studio .dashboard--studio > .lane-group.lane-group--hidden-by-focus {

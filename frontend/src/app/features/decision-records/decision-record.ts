@@ -34,10 +34,60 @@ interface DecisionStep {
   teamHireApproval?: TeamHireApproval;
   /** AGT-4977: the consequences shown before a watched change was saved. */
   consequencesShown?: ChangePreview | null;
+  /** AGT-4976: the changed object and its versions on a change step. */
+  change?: DecisionChange | null;
   sensitivity?: string | null;
   /** AGT-4982: one step of a team decision flow. */
   teamDecision?: TeamDecisionStep | null;
+  /** AGT-4980: the Organisation department's expected effect of a change. */
+  expectedEffect?: ExpectedEffect | null;
+  /** AGT-4980: the Organisation department's verdict after the change's window closed. */
+  verdict?: ChangeVerdict | null;
+  /** AGT-4980: the change a revert proposal would undo, its addressee and action. */
+  revertProposal?: RevertProposal | null;
 }
+
+type ExpectedDirection = 'better' | 'worse' | 'unchanged';
+
+export interface ExpectedEffect {
+  team: string;
+  author: string;
+  figures: { figure: string; label: string; direction: ExpectedDirection; reason: string }[];
+  reason: string;
+  writtenAtUtc: string;
+  writtenAfterChange: boolean;
+}
+
+export type ChangeRecommendation = 'keep' | 'watch-longer' | 'revert';
+
+export interface ChangeVerdict {
+  team: string;
+  author: string;
+  outcome: string;
+  comparison: { figure: string; label: string; expected: ExpectedDirection; movement: string; result: 'met' | 'missed' | 'unknown' }[];
+  alsoChanged: { kind: string; atUtc: string; label: string; decisionId: string | null; sameArea: boolean }[];
+  recommendation: ChangeRecommendation;
+  reason: string;
+  writtenAtUtc: string;
+  revertProposalId?: string | null;
+}
+
+export interface RevertProposal {
+  changeDecisionId: string;
+  objectKind: string;
+  objectId: string;
+  restoreVersion: string | null;
+  action: 'undo-team-change' | 'restore-version';
+  addresseeKind: 'owner' | 'team-member';
+  addressee: string;
+  team: string;
+  outcome: string;
+  figures: { figure: string; label: string; unit: string; before: number | null; after: number | null; movement: string }[];
+}
+
+export const RECOMMENDATION_LABELS: Record<ChangeRecommendation, string> = {
+  keep: 'Keep', 'watch-longer': 'Watch longer', revert: 'Revert',
+};
 
 interface TeamDecisionStep {
   flow: string;
@@ -132,8 +182,11 @@ interface TeamHireApproval {
 export interface TeamDecisionEntry {
   id: string;
   question: string;
-  kind: 'team-change' | 'team-hire-approval';
+  kind: 'team-change' | 'team-hire-approval' | 'revert-proposal';
   pinned: boolean;
+  /** AGT-4980: status and addressee of a revert proposal. */
+  status?: DecisionRecord['status'];
+  addresseeKind?: 'owner' | 'team-member';
 }
 
 export interface DecisionRecord {
@@ -300,7 +353,135 @@ export interface DecisionChangeEntry {
   change: DecisionChange | null;
   projectId: string | null;
   weeklyCostChangeUsd?: number | null;
+  /** AGT-4978: the measured effect; absent until the first measurement. */
+  effect?: ChangeEffectSummary | null;
 }
+
+type ChangeEffectOutcome = 'better' | 'worse' | 'no-visible-effect' | 'not-attributable';
+type ChangeEffectState = 'measuring' | 'still-measuring' | 'closed';
+
+/** AGT-4978: the outcome of a change as version histories, the decision log and the magazine list it. */
+export interface ChangeEffectSummary {
+  state: ChangeEffectState;
+  outcome: ChangeEffectOutcome | null;
+  afterEndUtc: string;
+  afterRuns: number;
+}
+
+export interface ChangeEffectFigure {
+  figure: string;
+  label: string;
+  unit: string;
+  lowerIsBetter: boolean;
+  before: number | null;
+  beforeBasis: number;
+  after: number | null;
+  afterBasis: number;
+  beforeWeeks: (number | null)[];
+  variation: number | null;
+  movement: 'better' | 'worse' | 'within-variation' | 'unknown';
+}
+
+/** AGT-4978: figures before and after a watched change, its windows, what overlapped and the outcome. */
+export interface ChangeEffect {
+  decisionId: string;
+  changedAtUtc: string;
+  area: { level: 'team' | 'member' | 'instruction'; objectKind: string; objectId: string; teamIds: string[]; teamMemberIds: string[] };
+  before: { startUtc: string; endUtc: string; runs: number };
+  after: { startUtc: string; endUtc: string; runs: number };
+  state: ChangeEffectState;
+  outcome: ChangeEffectOutcome | null;
+  reason: string;
+  figures: ChangeEffectFigure[];
+  overlaps: { kind: 'change' | 'platform' | 'model'; atUtc: string; label: string; decisionId: string | null; sameArea: boolean }[];
+  computedAtUtc: string;
+}
+
+const effectOutcomeLabels: Record<ChangeEffectOutcome, string> = {
+  'better': 'Better', 'worse': 'Worse', 'no-visible-effect': 'No visible effect', 'not-attributable': 'Not attributable',
+};
+
+/** The outcome, or the window state while it is still open. */
+export function changeEffectLabel(effect: Pick<ChangeEffectSummary, 'state' | 'outcome'>): string {
+  if (effect.outcome) return effectOutcomeLabels[effect.outcome];
+  return effect.state === 'still-measuring' ? 'Still measuring' : 'Measuring';
+}
+
+export function changeEffectTone(effect: Pick<ChangeEffectSummary, 'state' | 'outcome'>):
+  'success' | 'danger' | 'neutral' | 'warning' | 'info' {
+  switch (effect.outcome) {
+    case 'better': return 'success';
+    case 'worse': return 'danger';
+    case 'not-attributable': return 'warning';
+    case 'no-visible-effect': return 'neutral';
+    default: return effect.state === 'still-measuring' ? 'warning' : 'info';
+  }
+}
+
+/** AGT-4979: one sampled run a comparison would replay, with the estimate of its three calls. */
+export interface ComparisonCandidate {
+  run: string;
+  kind: 'team-member' | 'engine';
+  atUtc: string;
+  cli: string | null;
+  model: string;
+  thinkingLevel: string | null;
+  estimatedUsd: number;
+  priced: boolean;
+}
+
+/** AGT-4979: what a comparison run would replay and cost, or why none is possible. */
+export interface ComparisonPlan {
+  decisionId: string;
+  objectKind: string;
+  objectId: string;
+  beforeVersion: string | null;
+  afterVersion: string | null;
+  available: boolean;
+  reason: string | null;
+  limit: number;
+  maxLimit: number;
+  cases: ComparisonCandidate[];
+  estimatedUsd: number;
+  priced: boolean;
+}
+
+type ComparisonVerdict = 'better' | 'worse' | 'same';
+
+export interface ComparisonSide { score: number | null; verdict: ComparisonVerdict | null; note: string | null; costUsd: number }
+
+interface ComparisonCase {
+  run: string;
+  kind: ComparisonCandidate['kind'];
+  atUtc: string;
+  model: string;
+  thinkingLevel: string | null;
+  scoring: 'judge';
+  old: ComparisonSide;
+  new: ComparisonSide;
+  costUsd: number;
+  error?: string | null;
+}
+
+/** AGT-4979: a comparison run of the old and the new version, kept on the change record. */
+export interface ChangeComparison {
+  decisionId: string;
+  objectKind: string;
+  objectId: string;
+  beforeVersion: string;
+  afterVersion: string;
+  state: 'running' | 'completed' | 'failed' | 'interrupted';
+  summary: 'new-better' | 'new-worse' | 'same' | null;
+  limit: number;
+  startedBy: string;
+  startedAtUtc: string;
+  finishedAtUtc: string | null;
+  estimatedUsd: number;
+  actualUsd: number;
+  cases: ComparisonCase[];
+}
+
+export interface ChangeComparisonView { plan: ComparisonPlan; result: ChangeComparison | null }
 
 export interface VersionHistoryEntry {
   version: string | null;

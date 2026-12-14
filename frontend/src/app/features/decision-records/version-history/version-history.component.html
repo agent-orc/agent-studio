@@ -13,6 +13,10 @@
                 <app-status-indicator tone="info" label="Current" />
               }
               <span class="muted numeric">{{ date(entry) }}</span>
+              @if (entry.change?.effect; as effect) {
+                <app-status-indicator data-testid="version-history-effect" [tone]="effectTone(effect)"
+                  [label]="'Effect: ' + effectLabel(effect)" />
+              }
             </div>
             @if (entry.change; as change) {
               <p>

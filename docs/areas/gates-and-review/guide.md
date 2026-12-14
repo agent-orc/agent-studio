@@ -84,7 +84,7 @@ Review and gates produce evidence; the acceptance check reads only Git ancestry 
 | Batch lane indicator | Board, Auto Review and Human Review lane headers (`#/projects/:p/board`) | Current batch state and red alerts; click opens the batch panel. |
 | Batch verification panel | Dialog from the lane indicator, the attention control, or a Magazine batch entry | Red and running batches, recurring failed tests, current plan, isolation, quarantine and per-task gates. |
 | Acceptance readiness bar | Human Review lane header | Which cards would be accepted now and why others are refused. |
-| Card Evidence and Code Review tabs | `#/tasks/:key?view=evidence`, `?view=code-review` | Review attempts, aspects, grade, gate results; the batch detail on the card. |
+| Card Review pane (Evidence and Code Review tabs) | `#/tasks/:key/review`; the old `?view=evidence` and `?view=code-review` open it | Review attempts, aspects, grade, gate results; the batch detail on the card. |
 | Batch settings | Project Settings rail entry (`#/projects/:p/settings`), section "Batch verification" | Enable, scope (documentation or code), planner (threshold or look-ahead), sizes. |
 | After-merge runs | Deploy area, Operations view | Post-merge runs of the project. |
 

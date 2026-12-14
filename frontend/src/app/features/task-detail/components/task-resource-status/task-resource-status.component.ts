@@ -47,7 +47,7 @@ export class TaskResourceStatusComponent {
   constructor() {
     // Re-requests after a new task or core generation reset Git to idle.
     effect(() => {
-      if (!this.layout.panesVisible().git || this.selection.resourceStates().git.phase !== 'idle') return;
+      if (!this.layout.gitVisible() || this.selection.resourceStates().git.phase !== 'idle') return;
       untracked(() => this.selection.loadResource('git'));
     });
   }

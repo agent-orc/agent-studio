@@ -148,7 +148,11 @@ public sealed class OrchestratorChatTurnStream
         {
             if (item.Phase != "completed" || string.IsNullOrWhiteSpace(item.Text)) return;
             lock (_gate) _messages.Add(item.Text);
-            Append(OrchestratorChatTurnEventTypes.TextCompleted, "Answer", item.Id, item.Kind, null, item.Text);
+            // CH-7: studio-action blocks become proposals on the stored reply,
+            // never streamed text.
+            var shown = ChatActionParser.StripForDisplay(item.Text);
+            if (shown.Length > 0)
+                Append(OrchestratorChatTurnEventTypes.TextCompleted, "Answer", item.Id, item.Kind, null, shown);
             return;
         }
 

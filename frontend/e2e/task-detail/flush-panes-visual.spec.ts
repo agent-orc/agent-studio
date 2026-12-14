@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { listJobs } from '../helpers/jobs';
 import { api } from '../helpers/api';
+import { openPane } from '../helpers/task-panes';
 
 interface JobDetail {
   info: { id: string; watchPath: string };
@@ -20,14 +21,15 @@ async function pickJobWithProtocol(): Promise<JobDetail | null> {
 }
 
 /**
- * Flush panes — visual verification.
+ * Pane frame: visual verification.
  *
- * Confirms that the prompt and protocol panes sit directly on the
- * detail-view surface without card chrome (no own border, border-radius,
- * or box-shadow).
+ * AGT-5021: the Increment 3 task detail frames each pane as one quiet card
+ * (a 1 px border and a small radius, as in the prototype) instead of the
+ * earlier flush panes. Confirms the Runs pane's two columns carry that one
+ * frame and no shadow, and that pane headers stay transparent.
  */
-test.describe('Flush panes — no card chrome', () => {
-  test('panes have no border, border-radius, or box-shadow', async ({ page }) => {
+test.describe('Pane frame: one quiet card', () => {
+  test('panes have a 1 px border, a small radius and no box-shadow', async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 1100 });
     const detail = await pickJobWithProtocol();
     if (!detail) {
@@ -39,6 +41,7 @@ test.describe('Flush panes — no card chrome', () => {
       `/?job=${encodeURIComponent(detail.info.id)}&watchPath=${encodeURIComponent(detail.info.watchPath)}`
     );
 
+    await openPane(page, 'runs', 10_000);
     const promptPane = page.getByTestId('pane-prompt');
     const protocolPane = page.getByTestId('pane-protocol');
     await expect(promptPane).toBeVisible({ timeout: 10_000 });
@@ -54,10 +57,10 @@ test.describe('Flush panes — no card chrome', () => {
         background: cs.background,
       };
     });
-    expect(promptStyles.borderRadius).toBe('0px');
+    expect(parseFloat(promptStyles.borderRadius)).toBeGreaterThan(0);
+    expect(parseFloat(promptStyles.borderRadius)).toBeLessThanOrEqual(12);
     expect(promptStyles.boxShadow).toBe('none');
-    // Border should be "none" or "0px none ..."
-    expect(promptStyles.border).toMatch(/\b(none|0px)\b/);
+    expect(promptStyles.border).toMatch(/^1px solid /);
 
     // Verify no card chrome on protocol pane
     const protocolStyles = await protocolPane.evaluate(el => {
@@ -69,18 +72,9 @@ test.describe('Flush panes — no card chrome', () => {
         background: cs.background,
       };
     });
-    expect(protocolStyles.borderRadius).toBe('0px');
+    expect(protocolStyles.borderRadius).toBe(promptStyles.borderRadius);
     expect(protocolStyles.boxShadow).toBe('none');
-    expect(protocolStyles.border).toMatch(/\b(none|0px)\b/);
-
-    // Verify the splitter between panes is thin (1px, not 10px)
-    const splitter = page.locator('.pane__splitter').first();
-    if (await splitter.count() > 0) {
-      const splitterWidth = await splitter.evaluate(el => {
-        return parseFloat(getComputedStyle(el).flexBasis);
-      });
-      expect(splitterWidth).toBeLessThanOrEqual(3);
-    }
+    expect(protocolStyles.border).toMatch(/^1px solid /);
 
     // Verify pane headers have transparent background
     const promptHeader = page.getByTestId('pane-prompt-header');
@@ -94,7 +88,7 @@ test.describe('Flush panes — no card chrome', () => {
 
     // Screenshot — light theme
     await page.screenshot({
-      path: 'test-results/flush-panes-light.png',
+      path: 'test-results/pane-frame-light.png',
       fullPage: false,
     });
 
@@ -110,7 +104,7 @@ test.describe('Flush panes — no card chrome', () => {
       await themeToggle.first().click({ force: true });
       await page.waitForTimeout(500);
       await page.screenshot({
-        path: 'test-results/flush-panes-alt-theme.png',
+        path: 'test-results/pane-frame-alt-theme.png',
         fullPage: false,
       });
       // Switch back

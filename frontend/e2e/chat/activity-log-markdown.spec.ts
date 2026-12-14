@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { listJobs } from '../helpers/jobs';
 import { api } from '../helpers/api';
+import { openPane } from '../helpers/task-panes';
 
 interface CliOutputLine {
   timestamp: string;
@@ -150,7 +151,7 @@ test.describe('Activity log — Conversation markdown rendering', () => {
     await page.goto(
       `/?job=${encodeURIComponent(target.id)}&watchPath=${encodeURIComponent(target.watchPath)}`
     );
-    await page.getByTestId('inspector-tab-activity').click();
+    await openPane(page, 'runs');
     // The activity log auto-scrolls to bottom while content streams in, which
     // makes Playwright's stability check race the layout. Use force:true to
     // bypass — the element resolves to the right button reliably; the click
@@ -186,7 +187,7 @@ test.describe('Activity log — Conversation markdown rendering', () => {
     await page.goto(
       `/?job=${encodeURIComponent(target.id)}&watchPath=${encodeURIComponent(target.watchPath)}`
     );
-    await page.getByTestId('inspector-tab-activity').click();
+    await openPane(page, 'runs');
     // The activity log auto-scrolls to bottom while content streams in, which
     // makes Playwright's stability check race the layout. Use force:true to
     // bypass — the element resolves to the right button reliably; the click

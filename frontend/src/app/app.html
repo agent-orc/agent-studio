@@ -18,6 +18,7 @@
       <app-studio-shell #studioShell data-testid="studio-shell-root"
                         [knownProjectNames]="projectNames()"
                         [openTaskProjectName]="selectedJob()?.info?.projectName ?? detailPreview()?.projectName ?? null"
+                        [taskHeaderShown]="!detailPreview() && !!selectedJob()"
                         [pickupModes]="jobService.projectPickupModes()"
                         [projectWatchPaths]="watchPaths()"
                         (projectDeleted)="loadWatchPaths()"
@@ -51,7 +52,7 @@
              board gets filters + grouping + add-task; task views reuse the
              detail-pane toggles, pager and triage cluster. -->
         <div studioTabActions class="studio-tab-actions">
-          @if (studioTabState.activeTab()?.kind === 'workspace-settings') {
+          @if (workspaceSettingsPageActive()) {
             <!-- System tools of the retired legacy header, now beside the settings they belong to. -->
             <div class="devtools-menu">
               <button #devtoolsTrigger type="button"
@@ -83,22 +84,10 @@
               [filterCount]="filterBadgeCount()"
               [groupByDossier]="groupByDossier()"
               [mutationsBlocked]="updateClient.mutationsBlocked()"
-              [task]="studioTabActionsTask()"
-              [runActivity]="studioRunActivityBadge()"
-              [panes]="shellPanesVisible()"
-              [pager]="studioTabActionsPager()"
-              [laneOptions]="studioLaneOptions"
-              [triage]="studioTabActionsTriage()"
               (navigateDocumentHistory)="projectHubUrls.navigateDocumentHistory($event)"
               (toggleFilters)="studioPanelState.toggleFilters()"
               (toggleGroupByDossier)="toggleGroupByDossier()"
-              (addTask)="openCreate()"
-              (togglePane)="onShellTogglePane($event)"
-              (previousTask)="onStudioPagerPrev()"
-              (nextTask)="onStudioPagerNext()"
-              (laneChange)="onStudioLaneChange($event)"
-              (triagePrimary)="onStudioTriagePrimary()"
-              (triageMenuItem)="onStudioTriageMenuItemClick($event)" />
+              (addTask)="openCreate()" />
           }
         </div>
         <div studioContent class="studio-projected-content" [class.studio-projected-content--hidden]="studioProjectedContentHidden()">
@@ -153,6 +142,7 @@
               } @else {
               <app-active-board-filters [resultCount]="filteredTaskCount()" /><app-tag-filters [projectName]="boardProjectScope()" />
               <app-server-checkout-board-notice [projectScope]="boardProjectScope()" />
+              <app-board-headline [groups]="laneGroups()" [switchable]="!groupByDossier()" />
               <ng-container [appBoardDocumentFocus]="dossierBoardTasks()" #documentFocus="boardDocumentFocus">
               @if (groupByDossier()) {
                 <main class="dashboard dashboard--studio dashboard--dossier-board"
@@ -162,6 +152,10 @@
                       [tasks]="dossierBoardTasks()"
                       (jobClick)="openDetail($event)" />
                   }
+                </main>
+              } @else if (boardView() === 'list') {
+                <main class="dashboard dashboard--studio dashboard--list" data-testid="studio-board-list">
+                  <app-board-task-list [groups]="laneGroups()" [nowMs]="nowMs()" (jobClick)="openDetail($event)" />
                 </main>
               } @else {
               @if (singleGroupBoard()) {
@@ -179,16 +173,18 @@
                 }
               }
               <main class="dashboard dashboard--studio" data-testid="studio-board" [appScrollMemory]="'board:' + (boardProjectScope() ?? '*')"
-                    [class.dashboard--has-focus]="studioBoardFocus() !== null" [class.dashboard--single-group]="singleGroupBoard()">
+                    [class.dashboard--has-focus]="studioBoardFocus() !== null" [class.dashboard--single-group]="singleGroupBoard()"
+                    [class.dashboard--focus-decide]="!singleGroupBoard() && studioBoardFocus() === 'decide'">
                 @for (g of laneGroups(); track g.id) {
                   <section class="lane-group"
-                           [attr.data-testid]="'lane-group-' + g.id"
+                           [attr.data-testid]="'lane-group-' + g.id" [attr.data-group]="g.id"
                            [attr.data-states]="g.lanes.length > 0 ? g.lanes.map(l => l.state).join(',') : null"
                            [class.lane-group--focused]="studioBoardFocus() === g.id"
-                           [class.lane-group--hidden-by-focus]="studioBoardFocus() !== null && studioBoardFocus() !== g.id"
+                           [class.lane-group--hidden-by-focus]="singleGroupBoard() ? studioBoardFocus() !== g.id : !groupShown(g.id, studioBoardFocus())"
                            [style.flex-grow]="expandedLaneCount(g)">
                     <header class="lane-group__head">
                       <span class="lane-group__label">{{ g.label }}</span>
+                      <span class="lane-group__sum" [attr.data-testid]="'board-group-sum-' + g.id">{{ laneGroupSum(g) }}</span>
                     </header>
                     <div class="lane-group__lanes" [attr.data-testid]="'lane-group-lanes-' + g.id" [appScrollMemory]="'board:' + (boardProjectScope() ?? '*') + ':group:' + g.id">
                       @for (lane of g.lanes; track lane.state) {
@@ -251,16 +247,14 @@
                                   [detail]="detail"
                                   [mobilePrimary]="studioTabActionsTriage()"
                                   [watchPaths]="watchPaths()"
-                                  [lanePeers]="triageLanePeers()"
                                   [mutationsBlocked]="updateClient.mutationsBlocked()"
+                                  [routePane]="routeTaskPane()"
                                   [routeDetailTab]="routeDetailTab()"
-                                  [routeInspectorTab]="routeInspectorTab()"
+                                  [toolbar]="studioTaskToolbar()"
                                   (back)="closeDetail()"
                                   (mobilePrimaryRequest)="onStudioTriagePrimary()"
                                   (fileSaved)="onFileSaved()"
                                   (projectChanged)="onProjectChanged($event)"
-                                  (deleteRequested)="onDeleteFromDetail(detail.info)"
-                                  (navigateLaneRequested)="onNavigateLane($event)"
                                   (triageMoveRequested)="onTriageMove(detail.info, $event)"
                                   (triageMoveToTopRequested)="onTriageMoveToTop(detail.info, $event)"
                                   (triageDeleteRequested)="onTriageDelete(detail.info, $event)"
@@ -268,7 +262,11 @@
                                   (nextInLaneRequested)="onTriageNext(detail.info)"
                                   (prevInLaneRequested)="onTriagePrev(detail.info)"
                                   (detailTabChange)="onTaskDetailTabChange($event)"
-                                  (inspectorTabChange)="onTaskInspectorTabChange($event)" />
+                                  (paneChange)="onTaskPaneChange($event)"
+                                  (laneSelectChange)="onStudioLaneChange($event)"
+                                  (triagePrimaryRequested)="onStudioTriagePrimary()"
+                                  (triagePrimaryShortcut)="onStudioTriagePrimaryShortcut()"
+                                  (triageMenuItemRequested)="onStudioTriageMenuItemClick($event)" />
                 </main>
               } @else if (detailLoading()) {
                 <app-loading-surface kind="task-detail" label="Loading task details…" />
@@ -350,7 +348,7 @@
               }
             } } }
             @case ('workspace-settings') {
-              <app-workspace-overlays-host [inline]="true" [open]="workspaceOverlaysOpen()"
+              <app-workspace-overlays-host [open]="workspaceOverlaysOpen()"
                                       [watchPaths]="watchPaths()"
                                       (openTask)="onOpenTaskFromReel($event)"
                                       (openProjectSettings)="onOpenProjectSettingsFromUsage($event)"
