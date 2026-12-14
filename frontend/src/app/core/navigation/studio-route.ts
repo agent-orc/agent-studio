@@ -5,6 +5,7 @@ import type { DecisionRecordTab, MagazineLocation, StudioTab, TeamTab, Workspace
 
 const TASK_DETAIL_TABS = [
   'overview',
+  'concept',
   'timeline',
   'evidence',
   'code-review',

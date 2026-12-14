@@ -41,7 +41,7 @@ Use this page as the first stop when you need the right document quickly.
 | [codex-only-installation/](../codex-only-installation/index.html) | Coding, review and integration with only a Codex sign-in across supported installations. |
 | [deployment-dashboard-charts/](../deployment-dashboard-charts/index.html) | Deployment dashboard chart designs and interactive prototypes. |
 | [deployment-structure-view/](../deployment-structure-view/index.html) | Graphical deployment inventory and topology across hosts, workloads and stores. |
-| [design/](../design/README.md) | Studio design prototypes Increment 2 and 3, the owner's review and decisions, the Increment 3 shell mapping and token mapping (AGT-5019). |
+| [design/](../design/README.md) | Studio design prototypes Increment 2 and Increment 3 ([Increment 3 files](../design/prototype-inc3/README.md)), the owner's prototype review, the owner decisions E1 to E9 of 13 December 2026, and the Increment 3 shell mapping and token mapping (AGT-5019). |
 | [dossier-review-round-2-2026-09/](../dossier-review-round-2-2026-09/index.html) | September Dossier review reconciliation and remaining metadata corrections. |
 | [economy-dial/](../economy-dial/index.html) | Proposed workspace control for model, reasoning level and quota use. |
 | [execution-patterns/](../execution-patterns/index.html) | Single-run execution, cross-family critique and escalation experiments. |
@@ -185,6 +185,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Proposed tagging golden set: 60 cards, 20 Dossiers, item rationales and area glossaries (AGT-2804) | [quality/tagging-golden-set/index.html](../quality/tagging-golden-set/index.html) |
 | Operator decision on the proposed tagging golden set and glossaries (AGT-2804) | [operations/tagging-golden-set-approval/index.html](../operations/tagging-golden-set-approval/index.html) |
 | Remote execution outcome and recovery | [contracts/run-outcome.md](../system/contracts/run-outcome.md#remote-execution-outcome-adapter) |
+| Execution contract: one contract for process, container and later Kubernetes Job executors (submit, lookup, cancel, collect result, acknowledge), states, error classes and the executor and capability choice on every attempt record (AGT-5038) | [areas/execution-and-runner/execution-contract.md](../areas/execution-and-runner/execution-contract.md) |
 | Operator API reference: continue with the card's result ref (`baseRef`, resolved `base`), the `batch-isolation-active` guard on continue, steer and requeue, and eject (AGT-3483) | [contracts/operator-api.md](../system/contracts/operator-api.md) |
 | Scoped operator shadow cases and stable comparison export | [API reference](../system/contracts/operator-api.md#operator-shadow-cases) · [v1 schema](../app/schemas/operator-case-export.schema.json) |
 | Review Plane claim/report/replay contract (two-phase report hand-off, idempotent replay, stale-lease claim requeue; AGT-2762) | [contracts/review-plane.md](../system/contracts/review-plane.md) |
@@ -326,7 +327,6 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Installation connectivity manifest, resolved ports and single RunnerLinks owner (I04) | [operations/setup/connectivity-manifest.md](../operations/setup/connectivity-manifest.md) |
 | Structure view: observed hosts, placement file, live deltas, work placement matrix and Task Server modes (AGT-3954, AGT-4411) | [operations/setup/structure-placement.md](../operations/setup/structure-placement.md) |
 | Live structure view: the prototype the owner chose on 24 November 2026, kept as a reference copy for the product view (AGT-4024) | [live-structure-canvas/reference/owner-choice-2026-11-24/README.md](../live-structure-canvas/reference/owner-choice-2026-11-24/README.md) |
-| Studio prototype Increment 3: the file list of the reference for the Increment 3 shell, tokens and areas (AGT-5019 to AGT-5023) | [design/prototype-inc3/README.md](../design/prototype-inc3/README.md) |
 | Contributor source-build setup | [operations/setup/contributor-setup.md](../operations/setup/contributor-setup.md) |
 | Update Service operations: loopback bind, owner-only trigger token file, allowed Studio origins, forced triggers (AGT-3713) | [operations/setup/update-service.md](../operations/setup/update-service.md) |
 | Preparation, isolation, and orchestrator setup | [operations/setup/preparation-isolation-orchestrator.md](../operations/setup/preparation-isolation-orchestrator.md) |
@@ -359,6 +359,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Windows Task Server fallback runbook (Phase B slice B4: install, warm standby, sub-15-minute switch drill both directions; AGT-2735) | [operations/setup/windows-fallback-runbook.md](../operations/setup/windows-fallback-runbook.md) |
 | Hosted Wiki publication (published revision, freshness SLO, credentials, atomic promotion, typed failures, rollback drill) | [operations/setup/hosted-wiki-publication.md](../operations/setup/hosted-wiki-publication.md) |
 | GitHub App: connect in the browser, short-lived tokens for every host and repository, host keys, migration from personal tokens | [operations/setup/github-app.md](../operations/setup/github-app.md) |
+| Separate AGT-DEV and AGT-PROD identities: GitHub Apps, runner enrollment, environment-repository folders, registry push and pull, studio-op profiles, DEV provider accounts and the DEV live-probe cap, dry-run authorization matrix (AGT-5031) | [operations/setup/dev-prod-identities.md](../operations/setup/dev-prod-identities.md) |
 | Secret provider: `secret://` references, scopes, versions, rotation, revocation, write without read, built-in envelope-encrypted store, scoped Vault/OpenBao and 1Password Connect adapters, key custody, audit and log scrubbing (IP-6, IP-9) | [operations/security/secret-provider.md](../operations/security/secret-provider.md) |
 | Common problems | [common-problems/README.md](../operations/common-problems/README.md) |
 | Background polling leaves an open HTTP request at `verify()` | [system/common-problems/open-http-request-at-verify-from-chat-polling/](../system/common-problems/open-http-request-at-verify-from-chat-polling/) |

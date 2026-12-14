@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, ViewChild, computed, effect, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ViewChild, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { LayoutPanesService } from '../../services/layout-panes.service';
 import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
 import {TaskArtifact, TaskArtifactKind, TaskInfo, TaskPromptHistoryEntry, TaskTitleHistoryEntry, ReviewEvidenceEntry, ReviewEvidenceSource} from '../../../../models/task.model';
@@ -21,7 +21,9 @@ import type { ProtocolVerdict } from '../protocol-pane/protocol-verdict';
 import { TaskArtifactLinksDirective } from '../task-artifact-links/task-artifact-links.directive';
 import { TestEvidenceStatusComponent, visibleTestEvidence } from '../../../test-evidence';
 import { DetailKeyboardSurfaceDirective } from '../detail-keyboard-surface/detail-keyboard-surface.directive';
-import { buildPromptTabs, nextPromptPaneTabForJobSwitch, type PromptPaneTabId } from './prompt-tabs.model';
+import { buildPromptTabs, isPromptPaneTabId, nextPromptPaneTabForJobSwitch, type PromptPaneTabId } from './prompt-tabs.model';
+import { awaitsConceptReview, showsConceptTab } from '../concept-review.model';
+import { ConceptReviewTabComponent } from '../concept-review-tab/concept-review-tab.component';
 export { buildPromptTabs, nextPromptPaneTabForJobSwitch } from './prompt-tabs.model';
 export type { PromptPaneTabId } from './prompt-tabs.model';
 import type { ResourceName } from '../../../../models/task-core.model';
@@ -41,7 +43,7 @@ interface EvidenceSection {
   selector: 'app-prompt-pane',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FilesPaneComponent, MarkdownViewComponent, OverviewPaneComponent, TaskTimelinePaneComponent, PaneHeaderComponent, PaneTabsComponent, ScreenshotStripComponent, ReviewEvidencePanelComponent, QualityPanelComponent, CodeReviewPanelComponent, TestEvidenceStatusComponent, TaskArtifactLinksDirective, DetailKeyboardSurfaceDirective, CycleTimeTaskRunTimeComponent],
+  imports: [FilesPaneComponent, MarkdownViewComponent, OverviewPaneComponent, TaskTimelinePaneComponent, PaneHeaderComponent, PaneTabsComponent, ScreenshotStripComponent, ReviewEvidencePanelComponent, QualityPanelComponent, CodeReviewPanelComponent, TestEvidenceStatusComponent, TaskArtifactLinksDirective, DetailKeyboardSurfaceDirective, CycleTimeTaskRunTimeComponent, ConceptReviewTabComponent],
   templateUrl: './prompt-pane.component.html',
   styleUrls: ['./prompt-pane.component.scss']
 })
@@ -123,7 +125,7 @@ export class PromptPaneComponent {
   private lastJobKey: string | null = null;
   private resetTabOnJobSwitch = effect(() => {
     const key = this.job()?.taskKey ?? null;
-    const nextTab = nextPromptPaneTabForJobSwitch(this.activeTab(), this.lastJobKey, key);
+    const nextTab = nextPromptPaneTabForJobSwitch(this.activeTab(), this.lastJobKey, key, untracked(() => awaitsConceptReview(this.job())));
     if (nextTab !== this.activeTab()) {
       this.activeTab.set(nextTab);
     }
@@ -175,9 +177,7 @@ export class PromptPaneComponent {
 
   /** Type-safe bridge from the generic pane-tabs `tabChange` event. */
   onPromptTabChange(id: string): void {
-    if (id === 'overview' || id === 'description' || id === 'timeline' || id === 'evidence' || id === 'code-review') {
-      this.setTab(id);
-    }
+    if (isPromptPaneTabId(id)) this.setTab(id);
   }
 
   openDocument(fileName: string): void {
@@ -208,7 +208,7 @@ export class PromptPaneComponent {
    * access to every supported source file in the job folder.
    */
   readonly promptTabs = computed<readonly PaneTabDef[]>(() =>
-    buildPromptTabs(this.filesCount(), this.visualEvidenceCount()));
+    buildPromptTabs(this.filesCount(), this.visualEvidenceCount(), showsConceptTab(this.job())));
 
   /** Evidence entries grouped into the reference's Evidence-tab sections. */
   readonly evidenceSections = computed<EvidenceSection[]>(() => {

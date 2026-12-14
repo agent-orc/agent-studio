@@ -120,8 +120,7 @@ public sealed class ConceptDeliveryPostSteps
 
         var review = ReviewIntegratedDossier(check.RepositoryRoot!, integratedSha, record, current);
         ConceptSightReviewHandoff.Record(_pipelineLog, _chatLog, _logger, current, review, record);
-        if (review.IsComplete)
-            _scanner.InvalidateCache(changedPath: SteerPendingMarker.PathFor(current.FolderPath));
+        _scanner.InvalidateCache(changedPath: SteerPendingMarker.PathFor(current.FolderPath));
         _logger.LogInformation(
             "concept_delivery_post_steps project={Project} job={JobId} path={Path} commit={Commit} complete={Complete}",
             request.Project, card.Id, record.RepoRelativeEntrypoint, integratedSha, review.IsComplete);
@@ -398,7 +397,8 @@ public static class ConceptSightReviewHandoff
         ILogger? logger,
         TaskInfo card,
         ConceptWorkbenchReview review,
-        ConceptWorkbenchRecord? record)
+        ConceptWorkbenchRecord? record,
+        bool awaitReviewWithGaps = true)
     {
         var now = DateTime.UtcNow;
         pipelineLog?.RecordStep(card.FolderPath, new PipelineStepExecution
@@ -412,11 +412,25 @@ public static class ConceptSightReviewHandoff
             VerdictSummary = review.Summary,
             Reason = review.IsComplete ? null : review.Summary,
         });
-        if (!review.IsComplete || record is null) return;
+        if (!review.IsComplete)
+        {
+            if (!awaitReviewWithGaps) return;
+            // AGT-5018 (owner decision E3): a concept review with gaps is a concept review
+            // result. The card waits in Human review with the findings, never in Escalated.
+            AwaitSightReview(pipelineLog, chatLog, logger, card, now, ReviewGapsQuestion(review),
+                $"Concept review found gaps: {review.Summary} The concept waits in Human review for a follow-up round.",
+                "Concept review found gaps; awaiting the owner's concept review.");
+            return;
+        }
+        if (record is null) return;
 
         AwaitSightReview(pipelineLog, chatLog, logger, card, now, SightReviewQuestion,
             $"Concept delivered: `{record.RepoRelativeEntrypoint}`. Awaiting sight review; NeedsInput is expected and is not an escalation.");
     }
+
+    /// <summary>The sight-review question of a concept whose review found gaps (AGT-5018).</summary>
+    public static string ReviewGapsQuestion(ConceptWorkbenchReview review) =>
+        $"The concept review found gaps: {review.Summary} Send comments as a follow-up round, or accept the concept.";
 
     /// <summary>
     /// The concept-review row and sight-review hand-off of a small story. A
@@ -459,7 +473,8 @@ public static class ConceptSightReviewHandoff
         TaskInfo card,
         DateTime now,
         string question,
-        string chatNote)
+        string chatNote,
+        string summary = "Concept delivered successfully; awaiting human sight review.")
     {
         SteerPendingMarker.Write(card.FolderPath, new SteerPendingRecord
         {
@@ -475,7 +490,7 @@ public static class ConceptSightReviewHandoff
             Status = PipelineStepStatus.Running,
             StartedAt = now,
             Verdict = "awaiting-sight-review",
-            VerdictSummary = "Concept delivered successfully; awaiting human sight review.",
+            VerdictSummary = summary,
         });
         chatLog?.Append(card, OrchestratorMessageKind.Decision, chatNote);
     }

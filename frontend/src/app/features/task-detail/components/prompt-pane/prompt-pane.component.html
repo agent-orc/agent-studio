@@ -53,6 +53,10 @@
         }
       }
 
+      @case ('concept') {
+        @if (job(); as conceptJob) { <app-concept-review-tab [job]="conceptJob" (changed)="referencesChanged.emit()" /> }
+      }
+
       @case ('timeline') {
         @if (tabProblem('history'); as reason) {
           <div class="tab-load-error" role="alert" data-testid="timeline-history-error">

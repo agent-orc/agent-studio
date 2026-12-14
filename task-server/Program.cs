@@ -183,6 +183,8 @@ await using var app = builder.Build();
 var attemptKeyDataDirectory = app.Services.GetRequiredService<IOptions<TaskServerOptions>>().Value.ResolveDataDirectory();
 using var attemptKeyLease = RootKeyRotation.Lock(attemptKeyDataDirectory, exclusive: false);
 new RootKeyRotation(EncryptedAttemptRootSecretStore.DirectoryFor(attemptKeyDataDirectory)).RequireIdle();
+if (command.Kind == TaskServerCommandKind.Serve)
+    app.Services.GetRequiredService<IOptions<TaskServerOptions>>().Value.ValidateInstallationEnvironment();
 if (command.Kind == TaskServerCommandKind.Serve && modelRouteAdmissionEnabled)
     app.Services.GetRequiredService<IOptions<TaskServerOptions>>().Value.ValidateModelRouteAdmission();
 if (command.Kind == TaskServerCommandKind.WorkspaceGit)

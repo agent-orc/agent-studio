@@ -3237,13 +3237,12 @@ public partial class ProjectRunner
                 var manifestPath = Path.Combine(
                     TaskPaths.ResultsDir(info.FolderPath),
                     ProjectPreparationPaths.ManifestFileName);
-                var preparation = await ProjectPreparationExecutor.RunAsync(
+                var preparation = await PrepareCodingCheckoutAsync(
                     preparationRun.WorkingDirectory!,
                     Path.Combine(BuildTestGateRunner.PreparationCacheRoot, "local", SafeProjectSegment(ProjectName)),
                     manifestPath,
                     _git.ReadHeadShaAt(preparationRun.WorktreePath!),
                     message => _logger.LogInformation("{ProjectPreparationMessage}", message),
-                    TimeSpan.FromMinutes(20),
                     ct);
                 if (preparation.Configured && !preparation.Succeeded)
                 {

@@ -245,8 +245,13 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         settings.SetAutoPushStrategy(Project, AutoPushStrategies.Never);
         if (gateRunner != null)
             settings.SetBuildProfile(Project, new BuildProfile { BuildCmds = ["cd ."] });
-        var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
-        if (integrationGit is not null) git.IntegrationGitForTesting = integrationGit;
+        // A scripted transport sees every command of the service; the
+        // scenario's handler answers the integration commands it targets.
+        var git = integrationGit is null
+            ? new GitService(NullLogger<GitService>.Instance, scanner, config)
+            : new GitService(new ScriptedGitCommandTransport(call =>
+                    integrationGit(call.StartInfo, call.Stdin, call.Timeout, call.CancellationToken)),
+                NullLogger<GitService>.Instance, scanner, config);
         var pipeline = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
         var authority = new AttemptAuthorityService(
             config,

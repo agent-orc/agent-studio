@@ -1,0 +1,59 @@
+<section class="block" data-testid="concept-block" [attr.data-block-id]="block().id"
+         [attr.data-decided]="block().decision ? 'true' : 'false'"
+         [attr.aria-labelledby]="'concept-block-title-' + block().id">
+  <header class="block__head">
+    <span class="block__count">Block {{ position() }} of {{ total() }}</span>
+    <h4 class="block__title" [id]="'concept-block-title-' + block().id">{{ block().title }}</h4>
+    @if (block().decision) {
+      <app-status-indicator tone="success" [label]="'Decided by ' + block().decision!.decidedBy"
+        testId="concept-block-state" [compact]="true" />
+    } @else {
+      <app-status-indicator tone="info" label="Open" testId="concept-block-state" [compact]="true" />
+    }
+  </header>
+
+  @if (block().question !== block().title) {
+    <p class="block__question">{{ block().question }}</p>
+  }
+
+  <fieldset class="block__options" [disabled]="busy() || locked()">
+    <legend class="block__legend">Options</legend>
+    @for (option of block().options; track option.id) {
+      <label class="block__option" [class.block__option--picked]="selection().includes(option.id)"
+             [attr.data-option-id]="option.id" data-testid="concept-block-option">
+        <input [type]="multi() ? 'checkbox' : 'radio'" [name]="'concept-block-' + block().id"
+               [checked]="selection().includes(option.id)"
+               (change)="toggle(option.id, $any($event.target).checked)" />
+        <span class="block__option-label">{{ option.label }}</span>
+        @if (option.recommended) {
+          <span class="block__tag" data-testid="concept-block-recommended">Recommended</span>
+        }
+      </label>
+    }
+  </fieldset>
+
+  @if (block().recommendation || block().reason) {
+    <dl class="block__facts">
+      @if (block().recommendation) {
+        <dt>Recommendation</dt>
+        <dd data-testid="concept-block-recommendation">{{ block().recommendation }}</dd>
+      }
+      @if (block().reason) {
+        <dt>Reason</dt>
+        <dd data-testid="concept-block-reason">{{ block().reason }}</dd>
+      }
+    </dl>
+  }
+
+  <footer class="block__foot">
+    @if (block().decision) {
+      <p class="block__decided" data-testid="concept-block-decision">
+        Workbench decision: <strong>{{ chosenLabels() }}</strong>, decided by {{ block().decision!.decidedBy }}.
+      </p>
+    }
+    <button type="button" class="block__button" [class.block__button--primary]="!block().decision"
+            data-testid="concept-block-decide" [disabled]="!canDecide()" (click)="submit()">
+      {{ busy() ? 'Saving…' : block().decision ? 'Change decision' : 'Decide' }}
+    </button>
+  </footer>
+</section>

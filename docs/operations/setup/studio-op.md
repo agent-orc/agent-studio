@@ -178,6 +178,19 @@ routing, green acceptance and archives run at once.
    a relative `tokenFile` resolves beside that config file. Without a `url`,
    `studio-op` uses the local stable backend on IPv4 loopback, port 5031.
 
+   **Installation profiles** (AGT-5031): a config with a `profile` key (for
+   example `agt-dev` or `agt-prod`, lowercase letters, digits and hyphens) is
+   one explicit installation profile. It must name its own `url` (HTTPS; a
+   loopback address is allowed for tests), `clientId` (not `local-default`) and
+   `tokenFile` or `credential`; otherwise it is refused with `config-invalid`.
+   It refuses `STUDIO_OP_TOKEN`, `AGENT_STUDIO_API_TOKEN`, `STUDIO_OP_URL` and
+   `--token-file` with `profile-ambient-override` (exit 3) before any request,
+   so nothing in the environment can send another installation's token or
+   reach another origin. `auth status` prints `Profile:` with the profile name,
+   client id and config file, and `--json` returns them under `profile`
+   (`name` is `null` without a profile). The AGT-DEV and AGT-PROD setup is in
+   [Separate AGT-DEV and AGT-PROD identities](dev-prod-identities.md#3-two-studio-op-profiles-owner).
+
    The config `url` is the origin a credential belongs to. A token file or
    token variable is sent only to that origin, and an `operator-session` only
    to the origin `studio-op login` recorded for it. `--url` and
@@ -784,7 +797,9 @@ this mode. It:
 1. creates the local lock `~/.config/agent-studio/studio-op-watch.lock`
    (mode 600, holding the process id and lease id); a second watch on the same
    machine exits 9 with `scope: local-lock` without a request, and a lock left
-   by a dead process is replaced;
+   by a dead process is replaced. The lock belongs to the home, not to the
+   selected config file: run one watcher per home, and give the AGT-DEV and
+   AGT-PROD watchers separate OS users when both run at once;
 2. takes the installation's watcher lease; a watcher on another machine gets
    409 `watcher-active` and exits 9 with `scope: server-lease`, the holder, its
    session label and its last heartbeat;

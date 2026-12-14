@@ -34,6 +34,7 @@ const files = [
   'tools/studio-op/test/login.test.mjs',
   'tools/studio-op/test/qr.test.mjs',
   'tools/studio-op/test/studio.test.mjs',
+  'tools/studio-op/test/profiles.test.mjs',
 ];
 const options = ['--test', '--test-concurrency=1', '--test-timeout=60000'];
 const testPaths = files.map(file => '../' + file);
@@ -61,7 +62,9 @@ function inputDigest() {
     .filter(entry => !entry.isDirectory())
     .map(entry => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'));
   sources.push('.nvmrc', 'frontend/package.json', 'frontend/package-lock.json',
-    'contracts/TaskServer.Contracts/TaskStates.cs');
+    'contracts/TaskServer.Contracts/TaskStates.cs',
+    // profiles.test.mjs reads the checked-in AGT-DEV and AGT-PROD profiles (AGT-5031).
+    'deploy/identities/studio-op/agt-dev.studio-op.json', 'deploy/identities/studio-op/agt-prod.studio-op.json');
   return hash(JSON.stringify(sources.sort().map(file => [file, hash(fs.readFileSync(path.join(root, file)))])));
 }
 

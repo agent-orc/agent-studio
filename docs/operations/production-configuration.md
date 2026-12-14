@@ -233,8 +233,8 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>GitFacts:MaxRangeReadsPerPass</code> | <code>64</code> | Default | Default | Default | [GitCardFactProducer.cs](../../backend/Features/Git/Facts/GitCardFactProducer.cs) |
 | <code>GitFacts:StorePath</code> | <code>unset</code> | Default | Default | Default | [GitFactStore.cs](../../backend/Features/Git/Facts/GitFactStore.cs) |
 | <code>GitFacts:WorkBudgetSeconds</code> | <code>20</code> | Default | Default | Default | [GitCardFactProducer.cs](../../backend/Features/Git/Facts/GitCardFactProducer.cs) |
-| <code>GitNetwork:IntegrationCommandTimeoutSeconds</code> | <code>(int)GitNetworkProcessRunner.DefaultTimeout.TotalSeconds</code> | Default | Default | Default | [GitService.IntegrationTimeouts.cs](../../backend/Features/Git/GitService.IntegrationTimeouts.cs) |
-| <code>GitNetwork:IntegrationFetchCatchUpTimeoutSeconds</code> | <code>300</code> | Default | Default | Default | [GitService.cs](../../backend/Features/Git/GitService.cs) |
+| <code>GitNetwork:IntegrationCommandTimeoutSeconds</code> | <code>(int)GitNetworkProcessRunner.DefaultTimeout.TotalSeconds</code> | Default | Default | Default | [GitCommandRunner.cs](../../backend/Features/Git/GitCommandRunner.cs) |
+| <code>GitNetwork:IntegrationFetchCatchUpTimeoutSeconds</code> | <code>300</code> | Default | Default | Default | [GitCommandRunner.cs](../../backend/Features/Git/GitCommandRunner.cs) |
 | <code>GitReadGuard:Mode</code> | <code>unset</code> | Default | Default | Default | [GitReadRequestGuardMiddleware.cs](../../backend/Features/Git/ReadGuard/GitReadRequestGuardMiddleware.cs) |
 | <code>GitRetention:Enabled</code> | <code>true</code> | Default | Default | Default | [BranchReclaimTriggerService.cs](../../backend/Features/Git/BranchReclaimTriggerService.cs), [GitBranchRetention.cs](../../backend/Features/Git/GitBranchRetention.cs), [appsettings.json](../../backend/appsettings.json) |
 | <code>GitRetention:IntervalHours</code> | <code>24</code> | Default | Default | Default | [GitBranchRetention.cs](../../backend/Features/Git/GitBranchRetention.cs), [appsettings.json](../../backend/appsettings.json) |
@@ -907,6 +907,11 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>TaskServer:ContentInlineLimitBytes</code> | <code>1024 * 1024</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:ContentObjectStorePath</code> | <code>unset</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:DataDirectory</code> | <code>data</code> | Default | Default | Default | [TaskServerBootstrapOptions.cs](../../task-server/TaskServerBootstrapOptions.cs), [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs), [appsettings.json](../../task-server/appsettings.json) |
+| <code>TaskServer:DevLiveProbeCap:DailySpendCapUsd</code> | <code>0</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
+| <code>TaskServer:DevLiveProbeCap:EstimatedProbeCostUsd</code> | <code>0</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
+| <code>TaskServer:DevLiveProbeCap:LeaseSeconds</code> | <code>45</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
+| <code>TaskServer:DevLiveProbeCap:MaxConcurrentProbes</code> | <code>0</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
+| <code>TaskServer:DevLiveProbeCap:MeterLabel</code> | <code>""</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:DynamicPlacementCanaryHostIds</code> | <code>[]</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:DynamicPlacementCanaryProjectId</code> | <code>unset</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:DynamicPlacementMode</code> | <code>"shadow"</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
@@ -918,6 +923,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>TaskServer:GateGrantCanaryHostIds</code> | <code>[]</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:GateGrantHalfCores</code> | <code>2</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:GitCommand</code> | <code>"git"</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
+| <code>TaskServer:InstallationEnvironment</code> | <code>"prod"</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:InvariantReconciliationSeconds</code> | <code>30</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:InventoryGraceSeconds</code> | <code>120</code> | Default | Default | Default | [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs) |
 | <code>TaskServer:ListenUrl</code> | <code>http://127.0.0.1:5071</code> | Default | Default | Default | [Program.cs](../../task-server/Program.cs), [TaskServerBootstrapOptions.cs](../../task-server/TaskServerBootstrapOptions.cs), [TaskServerOptions.cs](../../task-server/TaskServerOptions.cs), [appsettings.json](../../task-server/appsettings.json) |
