@@ -246,6 +246,13 @@ public static class TeamMemberEndpoints
                 });
             })).RequirePermission(IamPermissions.WorkspaceRead);
 
+        // AGT-4984: the team page line per member: its last People partner monthly review and proposals.
+        teamMembers.MapGet("/reviews", (string id, HttpContext context, AccessSecurityStore security,
+            TeamMemberActivationStore store, PeoplePartnerReviews reviews) => AccessSecurityEndpoints.Execute(() =>
+            {
+                security.RequireTeamMemberOwner(AccessSecurityEndpoints.RequireHuman(context, security));
+                return Results.Ok(reviews.Lines(store.List(id).WorkspaceId));
+            })).RequirePermission(IamPermissions.WorkspaceAdminister);
         teamMembers.MapPut("/budget", (string id, TeamMemberBudgetSettings request, HttpContext context,
             AccessSecurityStore security, TeamMemberActivationStore store,
             TeamMemberSchedulingService scheduling, WorkspaceQuotaService quota) =>
@@ -347,7 +354,7 @@ public static class TeamMemberEndpoints
         MapChange(teamMembers, "pause", (store, id, teamMemberId, request, owner) => store.Pause(id, teamMemberId, request, owner));
         MapChange(teamMembers, "resume", (store, id, teamMemberId, request, owner) => store.Resume(id, teamMemberId, request, owner));
         MapChange(teamMembers, "deactivate", (store, id, teamMemberId, request, owner) => store.Deactivate(id, teamMemberId, request, owner));
-        teamMembers.MapPost("/{teamMemberId}/retire", (string id, string teamMemberId, TeamMemberChangeRequest? request,
+        teamMembers.MapPost("/{teamMemberId}/retire", (string id, string teamMemberId, TeamMemberRetireRequest? request,
             HttpContext context, AccessSecurityStore security, TeamRetirements retirements) =>
             AccessSecurityEndpoints.Execute(() => Results.Ok(retirements.Retire(id, teamMemberId, request ?? new(),
                 AccessSecurityEndpoints.RequireHuman(context, security)))))
@@ -481,7 +488,7 @@ public static class TeamMemberEndpoints
         Change("pause", (store, team, instance, request, owner) => store.Pause(team, instance, request, owner));
         Change("resume", (store, team, instance, request, owner) => store.Resume(team, instance, request, owner));
         Change("deactivate", (store, team, instance, request, owner) => store.Deactivate(team, instance, request, owner));
-        group.MapPost("/{instanceId}/retire", (string instanceId, TeamMemberChangeRequest? request, HttpContext context,
+        group.MapPost("/{instanceId}/retire", (string instanceId, TeamMemberRetireRequest? request, HttpContext context,
             AccessSecurityStore security, TeamMemberActivationStore store, TeamRetirements retirements) =>
             AccessSecurityEndpoints.Execute(() =>
             {

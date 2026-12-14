@@ -1,0 +1,43 @@
+<section class="handover" aria-labelledby="handover-title" data-testid="team-member-handover">
+  <h3 id="handover-title">Hand over before retiring</h3>
+  @if (base(); as preview) {
+    <label class="handover__field">Successor
+      <select data-testid="handover-successor" [disabled]="busy()" (change)="successor.set($any($event.target).value)">
+        <option value="" [selected]="!successor()">No successor</option>
+        @for (mate of preview.successors ?? []; track mate.id) {
+          <option [value]="mate.id" [selected]="mate.id === successor()">{{ mate.label }}</option>
+        }
+      </select>
+    </label>
+    <p class="handover__note">
+      @if (successor()) { Notes go to the successor within its limit of 40 notes, expired notes are dropped first. Owned goals go to the successor where it can own them, otherwise to the Owner. }
+      @else { Notes stay archived and readable. Owned goals go to the Owner. }
+      The name is never given again.
+    </p>
+    @if (relations().length) {
+      <fieldset class="handover__relations">
+        <legend>Relations and decision rights</legend>
+        @for (relation of relations(); track key(relation)) {
+          <label class="handover__field">
+            <span>{{ relation.text }}</span>
+            <select [attr.data-testid]="'handover-relation-' + relation.kind + '-' + relation.subject"
+              [disabled]="busy()" (change)="choose(relation, $any($event.target).value)">
+              <option value="successor" [selected]="choice(relation) === 'successor'">{{ successor() ? 'Successor' : 'Successor (none chosen, left empty)' }}</option>
+              @for (holder of others(); track holder.id) {
+                <option [value]="holder.id" [selected]="choice(relation) === holder.id">{{ holder.label }}</option>
+              }
+              <option value="" [selected]="choice(relation) === ''">Leave empty</option>
+            </select>
+          </label>
+        }
+      </fieldset>
+    }
+    <app-change-preview [request]="request()" [confirmLabel]="confirmLabel()" [busy]="busy()"
+      (confirmed)="confirm($event)" (cancelled)="cancelled.emit()" />
+  } @else if (failed()) {
+    <p role="alert">The retirement could not be prepared. Try again.</p>
+    <button type="button" class="btn btn--ghost" (click)="cancelled.emit()">Cancel</button>
+  } @else {
+    <p class="handover__note" role="status">Loading the relations of this member…</p>
+  }
+</section>

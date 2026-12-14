@@ -3,7 +3,7 @@ using AgentStudio.StudioData;
 
 namespace AgentStudio.TeamMembers;
 
-internal sealed class PeoplePartnerWorker(PeoplePartner partner, HiringStore store,
+internal sealed class PeoplePartnerWorker(PeoplePartner partner, PeoplePartnerReviews reviews, HiringStore store,
     StudioDataRepository data, WorkspaceRegistry workspaces, TimeProvider clock, ILogger<PeoplePartnerWorker> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -28,6 +28,13 @@ internal sealed class PeoplePartnerWorker(PeoplePartner partner, HiringStore sto
                     {
                         if (store.ScanDue(team, partner.Now - TeamMemberDescriptorValidator.ReportPeriod(partner.Role.Cadence)))
                             partner.Scan(team, TeamDefinitionEditor.Definition(snapshot, team) ?? new(1, [], [], []));
+                    }
+                    // AGT-4984: the monthly review of every active member that has none this month.
+                    try { reviews.RunDue(workspace.Id, snapshot); }
+                    catch (Exception error) when (error is IOException or Microsoft.Data.Sqlite.SqliteException
+                        or AgentStudio.Security.SecurityOperationException)
+                    {
+                        logger.LogWarning(error, "People partner could not hold the monthly reviews of {Workspace}.", workspace.Id);
                     }
                 }
             }

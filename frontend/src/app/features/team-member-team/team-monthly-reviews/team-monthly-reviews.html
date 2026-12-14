@@ -1,0 +1,52 @@
+<section class="reviews" aria-labelledby="reviews-title" data-testid="team-monthly-reviews">
+  <div class="reviews__heading">
+    <h2 id="reviews-title">Monthly reviews</h2>
+    <p class="reviews__note">People partner reviews every active member once a month. A proposal changes nothing until it is accepted.</p>
+  </div>
+  @if (error()) { <p class="reviews__error" role="alert">{{ error() }}</p> }
+  @if (loaded()) {
+    <ul class="reviews__list">
+      @for (line of lines(); track line.memberId) {
+        <li class="reviews__line" [attr.data-testid]="'review-' + line.memberId">
+          <div class="reviews__head">
+            <strong>{{ name(line.memberId) }}</strong>
+            <span class="reviews__date">Reviewed <time [attr.datetime]="line.atUtc">{{ line.atUtc | date:'mediumDate':'UTC' }}</time></span>
+            @if (open(line).length) {
+              <app-status-indicator tone="info" [label]="open(line).length === 1 ? '1 open proposal' : open(line).length + ' open proposals'" />
+            }
+          </div>
+          <p class="reviews__summary">{{ line.summary }}</p>
+          @for (proposal of open(line); track proposal.decisionId) {
+            <div class="reviews__proposal" [attr.data-testid]="'proposal-' + proposal.decisionId">
+              <p><strong>{{ proposal.question }}.</strong> {{ proposal.summary }}</p>
+              <p class="reviews__note">Decided by {{ decider(proposal) }} · {{ proposal.decisionId }}</p>
+              @if (isPending(proposal)) {
+                @if (proposal.kind === 'retire') {
+                  <app-team-member-handover [workspaceId]="workspaceId()" [memberId]="line.memberId" [holders]="holders()"
+                    confirmLabel="Accept and retire" [busy]="busy() === proposal.decisionId"
+                    (confirmed)="accept(line, proposal, $event.previewId, $event)" (cancelled)="pending.set(null)" />
+                } @else {
+                  @if (verification(); as template) { <ng-container *ngTemplateOutlet="template" /> }
+                  <app-change-preview [request]="settingsRequest(line, proposal)" confirmLabel="Accept proposal"
+                    [busy]="busy() === proposal.decisionId" (confirmed)="accept(line, proposal, $event)" (cancelled)="pending.set(null)" />
+                }
+              } @else {
+                <div class="reviews__actions">
+                  <button type="button" class="btn btn--primary" [disabled]="!!busy()" [attr.data-testid]="'proposal-review-' + proposal.decisionId"
+                    (click)="pending.set({ line, proposal })">Review and accept</button>
+                  <button type="button" class="btn btn--ghost" [disabled]="!!busy()" (click)="decline(line, proposal)">Decline</button>
+                </div>
+              }
+            </div>
+          } @empty {
+            <p class="reviews__note">No open proposals.</p>
+          }
+        </li>
+      } @empty {
+        <li class="reviews__note">People partner has not reviewed a member yet.</li>
+      }
+    </ul>
+  } @else {
+    <p class="reviews__note" role="status">Loading the monthly reviews…</p>
+  }
+</section>
