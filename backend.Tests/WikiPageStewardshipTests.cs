@@ -295,6 +295,9 @@ public sealed class WikiPageStewardshipTests : IDisposable
 
         Assert.Contains(AreaTaxonomy.ProductDefaults, area => area.Id == areaId);
         Assert.Equal("guide", rules.KindFor(relPath));
+        // Other pages of an area (a contract page, the glossary) are not Guides.
+        Assert.Null(rules.KindFor($"areas/{areaId}/execution-contract.md"));
+        Assert.Null(rules.KindFor($"areas/{areaId}/glossary.md"));
         Assert.Equal((owner, WikiStewardshipSources.FolderRule), rules.OwnerFor(relPath));
         Assert.Equal($"docs/{relPath}", sidecar["source"]!["path"]!.GetValue<string>());
         Assert.Equal("guide", sidecar["kind"]!.GetValue<string>());

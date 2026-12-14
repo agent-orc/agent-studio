@@ -225,12 +225,7 @@ internal static class VisualReviewScreenshotBundle
     }
 
     /// <summary>Reads <c>light</c> or <c>dark</c> from screenshot names such as <c>after-1920-light.png</c>.</summary>
-    internal static string? Theme(string name)
-    {
-        var match = Regex.Match(Path.ChangeExtension(name.Replace('\\', '/'), null) ?? name,
-            @"(?:^|[-_./])(light|dark)(?=$|[-_./])", RegexOptions.IgnoreCase | RegexOptions.RightToLeft);
-        return match.Success ? match.Groups[1].Value.ToLowerInvariant() : null;
-    }
+    internal static string? Theme(string name) => DesignReviewReferences.Theme(name);
 
     internal static bool HasReadableAfterScreenshot(string attemptRoot)
     {
@@ -239,7 +234,27 @@ internal static class VisualReviewScreenshotBundle
             && Directory.EnumerateFiles(directory, "after-image-*", SearchOption.TopDirectoryOnly).Any();
     }
 
-    internal static string PromptSection(string screenshotEvidence, string repositoryPath)
+    /// <summary>
+    /// Delivered names of the screenshots copied for this attempt, read from
+    /// its index; empty when no index exists or it cannot be read.
+    /// </summary>
+    private static IReadOnlyList<string> CapturedNames(string? attemptRoot)
+    {
+        if (attemptRoot is null) return [];
+        var indexPath = Path.Combine(attemptRoot, DirectoryName, IndexFileName);
+        try
+        {
+            if (!File.Exists(indexPath)) return [];
+            return JsonSerializer.Deserialize<VisualScreenshotIndex>(File.ReadAllText(indexPath), IndexJson)?
+                .Screenshots?.Select(screenshot => screenshot.Name).ToArray() ?? [];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return [];
+        }
+    }
+
+    internal static string PromptSection(string screenshotEvidence, string repositoryPath, string? attemptRoot = null)
     {
         var text = new StringBuilder();
         text.AppendLf("\n## Delivered screenshot files");
@@ -270,6 +285,12 @@ internal static class VisualReviewScreenshotBundle
                     text.AppendLf(Regex.Replace(plain, @"\s+", " ").Trim());
             }
         }
+        // AGT-5041: soft rules as a checklist and the Increment 3 reference of
+        // each delivered view, within the review's image limit.
+        var captured = CapturedNames(attemptRoot);
+        var references = DesignReviewReferences.Select(repositoryPath, captured, MaximumImages - captured.Count);
+        text.Append(DesignReviewReferences.PromptSection(DesignReviewReferences.LoadSoftRules(repositoryPath), references,
+            (_, reference) => JsonSerializer.Serialize(Path.GetFullPath(Path.Combine(repositoryPath, reference.RelativePath)))));
         return text.ToString();
     }
 }

@@ -208,6 +208,7 @@ AgentStudio.Git.GitMaintenanceService | Singleton | AgentStudio.Git.GitMaintenan
 AgentStudio.Git.GitOriginStore | Singleton | AgentStudio.Git.GitOriginStore
 AgentStudio.Git.GitReachabilityIndex | Singleton | AgentStudio.Git.GitReachabilityIndex
 AgentStudio.Git.GitRefLockJanitor | Singleton | AgentStudio.Git.GitRefLockJanitor
+AgentStudio.Git.GitRepositoryReader | Singleton | factory -> AgentStudio.Git.GitRepositoryReader
 AgentStudio.Git.GitService | Singleton | AgentStudio.Git.GitService
 AgentStudio.Git.GitStaleLockGuard | Singleton | AgentStudio.Git.GitStaleLockGuard
 AgentStudio.Git.GitStateIndexService | Singleton | AgentStudio.Git.GitStateIndexService
@@ -477,11 +478,25 @@ AgentStudio.Reports.ReportStore`1<AgentStudio.Analysis.AnalysisReport> | Singlet
 AgentStudio.Reports.ReportStore`1<AgentStudio.Drift.DriftReport> | Singleton | AgentStudio.Reports.ReportStore`1<AgentStudio.Drift.DriftReport>
 AgentStudio.Review.AspectRunnerService | Singleton | AgentStudio.Review.AspectRunnerService
 AgentStudio.Review.AttemptAuthorityService | Singleton | AgentStudio.Review.AttemptAuthorityService
+AgentStudio.Review.CheckReviewProtocolCompatibilityHandler | Transient | AgentStudio.Review.CheckReviewProtocolCompatibilityHandler
+AgentStudio.Review.ClaimHostQuotaHandler | Transient | AgentStudio.Review.ClaimHostQuotaHandler
+AgentStudio.Review.CleanupReviewAttemptHandler | Transient | AgentStudio.Review.CleanupReviewAttemptHandler
 AgentStudio.Review.CodeReviewStepService | Singleton | AgentStudio.Review.CodeReviewStepService
+AgentStudio.Review.GetReviewAttemptHandler | Transient | AgentStudio.Review.GetReviewAttemptHandler
+AgentStudio.Review.GetReviewProtocolHandler | Transient | AgentStudio.Review.GetReviewProtocolHandler
+AgentStudio.Review.GetRunResultHandoffHandler | Transient | AgentStudio.Review.GetRunResultHandoffHandler
 AgentStudio.Review.IReviewPackageAuthority | Singleton | factory -> AgentStudio.Review.IReviewPackageAuthority
 AgentStudio.Review.IReviewPackageDeliveryFacts | Singleton | AgentStudio.Review.ReviewPackageDeliveryFacts
+AgentStudio.Review.ReclaimReviewLeaseHandler | Transient | AgentStudio.Review.ReclaimReviewLeaseHandler
+AgentStudio.Review.RegisterReviewRunnerHandler | Transient | AgentStudio.Review.RegisterReviewRunnerHandler
 AgentStudio.Review.RemoteResultFinalizationService | Singleton | AgentStudio.Review.RemoteResultFinalizationService
 AgentStudio.Review.RemoteReviewPlanBuilder | Singleton | AgentStudio.Review.RemoteReviewPlanBuilder
+AgentStudio.Review.RenewReviewLeaseHandler | Transient | AgentStudio.Review.RenewReviewLeaseHandler
+AgentStudio.Review.ReportCheckoutReadProbeHandler | Transient | AgentStudio.Review.ReportCheckoutReadProbeHandler
+AgentStudio.Review.ReportHostQuotaHandler | Transient | AgentStudio.Review.ReportHostQuotaHandler
+AgentStudio.Review.ReportRunnerCapabilitiesHandler | Transient | AgentStudio.Review.ReportRunnerCapabilitiesHandler
+AgentStudio.Review.ReportRunnerCapabilityFailureHandler | Transient | AgentStudio.Review.ReportRunnerCapabilityFailureHandler
+AgentStudio.Review.ReportRunnerOutboxStatusHandler | Transient | AgentStudio.Review.ReportRunnerOutboxStatusHandler
 AgentStudio.Review.ResultSummaryRetryScheduler | Singleton | AgentStudio.Review.ResultSummaryRetryScheduler
 AgentStudio.Review.ReviewBaselineService | Singleton | AgentStudio.Review.ReviewBaselineService
 AgentStudio.Review.ReviewClaimUnclaimableLog | Singleton | AgentStudio.Review.ReviewClaimUnclaimableLog
