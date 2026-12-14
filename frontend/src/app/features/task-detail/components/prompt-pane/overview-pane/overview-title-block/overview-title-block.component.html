@@ -57,6 +57,9 @@
     }
   }
 
+  <!-- AGT-5028: decision record keys named in the summary or brief open the decision popover. -->
+  <app-decision-key-chips [text]="decisionText()" label="Decisions named in the brief" />
+
   @if (promptMarkdown()) {
     <section class="ov-brief">
       <h2 class="ov-brief__heading">

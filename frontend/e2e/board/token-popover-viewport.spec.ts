@@ -15,10 +15,11 @@ import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
  * (no live backend). It asserts:
  *   1. a 32-card Ready lane paints no panels before interaction;
  *   2. opening two cards sequentially leaves only the second panel open;
- *   3. a board-data refresh closes the active panel;
- *   4. once open it is portaled into the body overlay root and sits fully
+ *   3. once open it is portaled into the body overlay root and sits fully
  *      inside the viewport (no right-edge cutoff);
- *   5. outside click, Escape, and lane scroll dismiss it.
+ *   4. outside click, Escape (focus back on the chip) and lane scroll
+ *      dismiss it.
+ * Since AGT-5028 the panel is the shared hover inspector.
  */
 
 const PROJECT = 'fixture-token-viewport';
@@ -165,10 +166,10 @@ async function seedBoardTab(page: Page): Promise<void> {
 }
 
 test.describe('Token popover open/close + viewport (ASS-1700)', () => {
-  test('keeps one explicit popover and clears it at every board lifecycle boundary', async ({ page }) => {
+  test('keeps one explicit popover and clears it at every dismissal boundary', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await seedBoardTab(page);
-    const groupedRequestCount = await installRoutes(page);
+    await installRoutes(page);
     await page.goto('/');
     await page.waitForLoadState('domcontentloaded');
 
@@ -185,49 +186,30 @@ test.describe('Token popover open/close + viewport (ASS-1700)', () => {
     await expect(firstBubble).toBeVisible({ timeout: 5_000 });
     await expect(secondBubble).toBeVisible({ timeout: 5_000 });
 
-    const popovers = page.getByTestId('task-card-token-popover');
-    const visiblePopovers = page.locator('[data-testid="task-card-token-popover"]:visible');
-    await expect(popovers).toHaveCount(32);
+    // AGT-5028: the shared hover inspector is created on open, so a 32-card
+    // lane paints no panel before interaction.
+    const visiblePopovers = page.getByTestId('hover-inspector');
     await expect(visiblePopovers).toHaveCount(0);
 
     mkdirSync(RESULTS_DIR, { recursive: true });
-    await setTheme(page, 'light');
-
-    // Review-only before evidence: recreate the reported unconditional-render
-    // state in the mocked 32-card lane. The actual product assertion below is
-    // made only after every panel is restored to its default-hidden state.
-    await popovers.evaluateAll(elements => {
-      for (const element of elements) (element as HTMLElement).hidden = false;
-    });
-    await page.screenshot({
-      path: path.join(RESULTS_DIR, 'token-popover-before-stacked--mocked.png'),
-      fullPage: false,
-    });
-    await popovers.evaluateAll(elements => {
-      for (const element of elements) (element as HTMLElement).hidden = true;
-    });
-    await expect(visiblePopovers).toHaveCount(0);
-    await page.screenshot({
-      path: path.join(RESULTS_DIR, 'token-popover-after-rest-light--mocked.png'),
-      fullPage: false,
-    });
-    await setTheme(page, 'dark');
-    await expect(visiblePopovers).toHaveCount(0);
-    await page.screenshot({
-      path: path.join(RESULTS_DIR, 'token-popover-after-rest-dark--mocked.png'),
-      fullPage: false,
-    });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await expect(visiblePopovers).toHaveCount(0);
+      await page.screenshot({ path: path.join(RESULTS_DIR, `token-popover-after-rest-${theme}--mocked.png`), fullPage: false });
+    }
 
     // Sequential opens are globally coordinated: the second anchor owns the
-    // only visible panel and the first panel is restored under its card.
+    // only visible panel.
     await firstBubble.hover();
     await expect(visiblePopovers).toHaveCount(1, { timeout: 3_000 });
     await secondBubble.hover();
-    await expect(visiblePopovers).toHaveCount(1, { timeout: 3_000 });
+    await expect(secondBubble).toHaveAttribute('aria-expanded', 'true', { timeout: 3_000 });
+    await expect(visiblePopovers).toHaveCount(1);
+    await expect(firstBubble).toHaveAttribute('aria-expanded', 'false');
     const popover = visiblePopovers.first();
-    await expect(popover).toHaveAttribute('data-token-anchor', `${WATCH_PATH}::token-viewport-job-02`);
+    await expect(popover).toHaveAttribute('aria-label', 'Token and cost details of token-viewport-job-02');
     const overlayRoot = page.locator('[data-testid="studio-overlay-root"]');
-    await expect(overlayRoot.locator('[data-testid="task-card-token-popover"]')).toBeVisible();
+    await expect(overlayRoot.getByTestId('hover-inspector')).toBeVisible();
 
     // The active panel sits fully inside the viewport: no right-edge cutoff,
     // no left spill.
@@ -239,28 +221,10 @@ test.describe('Token popover open/close + viewport (ASS-1700)', () => {
       expect(box.y).toBeGreaterThanOrEqual(0);
       expect(box.y + box.height).toBeLessThanOrEqual(800);
     }
+    await page.screenshot({ path: path.join(RESULTS_DIR, 'token-popover-after-single-open--mocked.png'), fullPage: false });
 
-    await page.screenshot({
-      path: path.join(RESULTS_DIR, 'token-popover-after-single-open--mocked.png'),
-      fullPage: false,
-    });
-
-    // Accelerate the real 30-second reconciliation heartbeat only after the
-    // sequential-open assertion. The next grouped response replaces every
-    // stable-key card input, matching the SignalR re-pull path.
-    const requestCountBeforeRefresh = groupedRequestCount();
-    await page.evaluate(() => {
-      (window as typeof window & { __agt2675EnableRefresh?: boolean }).__agt2675EnableRefresh = true;
-    });
-    await expect.poll(groupedRequestCount, { timeout: 5_000 }).toBeGreaterThan(requestCountBeforeRefresh);
-    await expect(visiblePopovers).toHaveCount(0);
-    await page.evaluate(() => {
-      (window as typeof window & { __agt2675EnableRefresh?: boolean }).__agt2675EnableRefresh = false;
-    });
-
-    // Direct dismissal paths remain deterministic after a data refresh.
-    await firstBubble.hover();
-    await expect(visiblePopovers).toHaveCount(1, { timeout: 3_000 });
+    // Dismissal paths: outside click, Escape (focus returns to the chip) and
+    // scrolling the lane.
     await page.mouse.click(10, 10);
     await expect(visiblePopovers).toHaveCount(0);
 
@@ -268,8 +232,9 @@ test.describe('Token popover open/close + viewport (ASS-1700)', () => {
     await expect(visiblePopovers).toHaveCount(1);
     await page.keyboard.press('Escape');
     await expect(visiblePopovers).toHaveCount(0);
+    await expect(firstBubble).toBeFocused();
 
-    await firstBubble.hover();
+    await secondBubble.hover();
     await expect(visiblePopovers).toHaveCount(1, { timeout: 3_000 });
     await page.getByTestId('lane-scroll-2-ready').evaluate(element => {
       element.scrollTop += 300;

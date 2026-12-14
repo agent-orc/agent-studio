@@ -1,12 +1,12 @@
 {
   "description": "Exact existing frontend import exceptions (AGT-4998, slice F01 of docs/frontend-layering). Remove entries as the layering cards land; never add new ones.",
   "graph": {
-    "features": 57,
+    "features": 58,
     "featureEdges": 193,
     "directSccs": [
       {
         "size": 26,
-        "edges": 109,
+        "edges": 108,
         "members": [
           "acceptance-readiness",
           "batch-gate",
@@ -39,8 +39,8 @@
     ],
     "projectedSccs": [
       {
-        "size": 51,
-        "edges": 286,
+        "size": 52,
+        "edges": 288,
         "members": [
           "components",
           "features/acceptance-readiness",
@@ -55,6 +55,7 @@
           "features/flow-health",
           "features/focus-graph",
           "features/github-app",
+          "features/hover-inspector",
           "features/magazine",
           "features/operator-attention",
           "features/orchestrator",
@@ -94,7 +95,7 @@
           "pipes",
           "services"
         ],
-        "features": 47
+        "features": 48
       }
     ]
   },
@@ -146,10 +147,6 @@
     {"source":"features/board/components/task-card/task-card.component.ts","target":"features/remote-hosts/index.ts","kind":"import","rule":"feature-cycle","owner":"F24 Remove board and orchestration cycle edges"},
     {"source":"features/board/components/task-card/task-card.component.ts","target":"features/task-detail/runtime.ts","kind":"import","rule":"feature-cycle","owner":"F17 Separate board commands from task detail"},
     {"source":"features/board/components/task-card/task-card.component.ts","target":"features/task-detail/runtime.ts","kind":"import","rule":"feature-private-entry","owner":"F17 Separate board commands from task detail"},
-    {"source":"features/board/components/task-card/token-usage-popover/token-usage-popover.component.ts","target":"features/token-analysis/token-analysis-navigation.util.ts","kind":"import","rule":"feature-cycle","owner":"F24 Remove board and orchestration cycle edges"},
-    {"source":"features/board/components/task-card/token-usage-popover/token-usage-popover.component.ts","target":"features/token-analysis/token-analysis-navigation.util.ts","kind":"import","rule":"feature-private-entry","owner":"F28 Enforce strict frontend layer and timer rules"},
-    {"source":"features/board/components/task-card/token-usage-popover/token-usage-popover.component.ts","target":"features/tokens/index.ts","kind":"import","rule":"feature-cycle","owner":"F24 Remove board and orchestration cycle edges"},
-    {"source":"features/board/components/task-card/token-usage-popover/token-usage-popover.util.ts","target":"features/tokens/index.ts","kind":"import","rule":"feature-cycle","owner":"F24 Remove board and orchestration cycle edges"},
     {"source":"features/board/components/task-column/task-column.ts","target":"features/acceptance-readiness/index.ts","kind":"import","rule":"feature-cycle","owner":"F24 Remove board and orchestration cycle edges"},
     {"source":"features/board/components/task-column/task-column.ts","target":"features/acceptance-readiness/lazy.ts","kind":"import","rule":"feature-cycle","owner":"F24 Remove board and orchestration cycle edges"},
     {"source":"features/board/components/task-column/task-column.ts","target":"features/acceptance-readiness/lazy.ts","kind":"import","rule":"feature-private-entry","owner":"F28 Enforce strict frontend layer and timer rules"},

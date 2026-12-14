@@ -215,6 +215,18 @@
 }
 
 .td-chip--numeric { font-variant-numeric: tabular-nums; }
+/* AGT-5028: a chip that opens the hover inspector reads as inspectable. */
+.td-chip--inspect {
+  cursor: help;
+  text-decoration: underline dotted;
+  text-decoration-color: var(--studio-border-strong);
+  text-underline-offset: 3px;
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: var(--studio-control-focus-ring);
+  }
+}
 .td-chip--model { padding-block: 0; }
 
 .visually-hidden {

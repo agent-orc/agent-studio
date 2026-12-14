@@ -6,7 +6,7 @@
      [style.--project-color]="identity().color" [style.--project-border]="identity().border"
      [style.--project-soft]="identity().soft" [style.--project-on]="identity().onColor"
      [attr.data-task-type]="taskTypeChip().kind"
-     data-token-popover-anchor-card data-testid="task-card"
+     data-testid="task-card"
      [attr.data-project]="job().projectName" [attr.data-running]="isRunning() ? 'true' : null"
      [attr.data-stalled]="stalledState()?.reason ?? null" [attr.data-compact]="compact() ? 'true' : null"
      [appBoardDocumentCard]="job()"
@@ -273,9 +273,7 @@
                               [compact]="true" testId="task-card-external-done" />
       }
       @if (tokenBubble(); as tb) {
-        <span class="task-card__token-wrap" appTokenPopover
-              (mouseenter)="tokenUsagePopover.ensureTypeBreakdownLoaded()"
-              (focusin)="tokenUsagePopover.ensureTypeBreakdownLoaded()">
+        <span class="task-card__token-wrap">
           <button type="button"
                   class="task-card__token-bubble"
                   [class.task-card__token-bubble--neutral]="tb.tier === 'neutral'"
@@ -285,19 +283,14 @@
                   data-testid="task-card-token-bubble"
                   [attr.data-token-tier]="tb.tier"
                   [attr.data-token-total]="tb.total"
-                  [attr.aria-label]="'Token usage: ' + tb.label + ' total tokens'"
+                  [attr.aria-label]="'Token usage: ' + tb.label + ' total tokens, ' + tb.costLine"
+                  [appHoverInspector]="usageInspector()"
                   (click)="$event.stopPropagation()">
             <span class="task-card__token-bars" aria-hidden="true">
               <span></span><span></span><span></span>
             </span>
             <span class="task-card__token-label">{{ tb.label }}</span>
           </button>
-          <app-task-token-usage-popover #tokenUsagePopover="tokenUsagePopover"
-            role="tooltip" data-token-popover hidden
-            data-testid="task-card-token-popover"
-            [attr.data-token-anchor]="job().taskKey"
-            [job]="job()"
-            [bubble]="tb" />
         </span>
       }
     </span>

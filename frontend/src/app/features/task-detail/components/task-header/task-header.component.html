@@ -175,7 +175,8 @@
         </span>
       }
       @if (usage(); as spent) {
-        <span class="td-chip td-chip--numeric" data-testid="task-header-usage" [cacTooltip]="spent.tooltip">
+        <span class="td-chip td-chip--numeric td-chip--inspect" data-testid="task-header-usage" tabindex="0"
+              [attr.aria-label]="spent.label" [appHoverInspector]="usageInspector()">
           {{ spent.tokens }}@if (spent.cost) { · <strong>{{ spent.cost }}</strong> }
         </span>
       }

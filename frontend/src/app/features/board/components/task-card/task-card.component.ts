@@ -76,8 +76,7 @@ import { IntegrationStatusBadgeComponent } from '../../../../components/integrat
 import { ReviewDecisionBadgesComponent } from '../review-decision-badges/review-decision-badges.component';
 import { TaskLiveStatusComponent, taskLiveStatusHost } from '../../../../components/task-live-status/task-live-status.component';
 import { TaskPreviewComponent } from '../../../../components/task-preview/task-preview.component';
-import { TokenPopoverDirective } from './token-popover.directive';
-import { TaskTokenUsagePopoverComponent } from './token-usage-popover/token-usage-popover.component';
+import { HoverInspectorDirective, cardUsageTarget } from '../../../hover-inspector';
 import { TaskCardQuotaWaitComponent } from '../task-card-quota-wait/task-card-quota-wait.component';
 import { taskCardNow } from './task-card-clock';
 import { NotificationService } from '@studio/ui/services/notification.service';
@@ -112,7 +111,7 @@ if (typeof window !== 'undefined') {
 @Component({
   selector: 'app-task-card, app-job-card',
   standalone: true,
-  imports: [BoardDocumentCardDirective, CardWaitingLineComponent, IdentityChipComponent, StatusIndicatorComponent, TaskCardDecisionChipsComponent, TooltipDirective, TaskStatusPopoverDirective, MenuComponent, StudioIconComponent, TokenPopoverDirective, TaskTokenUsagePopoverComponent, ModelLevelIndicatorComponent, ModelMigrationBadgeComponent, RunDispositionBadgesComponent, IntegrationStatusBadgeComponent, ReviewDecisionBadgesComponent, PostProcessingActivityComponent, TestEvidenceStatusComponent, TaskLiveStatusComponent, TaskPreviewComponent, TaskCardQuotaWaitComponent, CopyableTaskKeyComponent, FailureInterventionChipComponent, BetterCandidateLinesComponent, RemoteDispatchRejectionComponent, TagProposalsComponent, BatchMemberComponent, ReviewQueuePillComponent, TaskCardQuotaNoticeComponent, CardEnvironmentBadgesComponent, DossierSliceLinkComponent, AcceptanceReadinessNoteComponent, ServerCheckoutNoticeComponent, TaskCardLaneFactsComponent],
+  imports: [BoardDocumentCardDirective, CardWaitingLineComponent, IdentityChipComponent, StatusIndicatorComponent, TaskCardDecisionChipsComponent, TooltipDirective, TaskStatusPopoverDirective, MenuComponent, StudioIconComponent, HoverInspectorDirective, ModelLevelIndicatorComponent, ModelMigrationBadgeComponent, RunDispositionBadgesComponent, IntegrationStatusBadgeComponent, ReviewDecisionBadgesComponent, PostProcessingActivityComponent, TestEvidenceStatusComponent, TaskLiveStatusComponent, TaskPreviewComponent, TaskCardQuotaWaitComponent, CopyableTaskKeyComponent, FailureInterventionChipComponent, BetterCandidateLinesComponent, RemoteDispatchRejectionComponent, TagProposalsComponent, BatchMemberComponent, ReviewQueuePillComponent, TaskCardQuotaNoticeComponent, CardEnvironmentBadgesComponent, DossierSliceLinkComponent, AcceptanceReadinessNoteComponent, ServerCheckoutNoticeComponent, TaskCardLaneFactsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './task-card.component.html',
   styleUrl: './task-card.component.scss',
@@ -422,6 +421,7 @@ export class TaskCardComponent implements OnInit, OnDestroy {
    * orchestrator activity (input + output + cacheRead + cacheWrite == 0).
    */
   readonly tokenBubble = computed(() => buildTokenBubble(this.job().tokenSummary));
+  readonly usageInspector = computed(() => this.tokenBubble() ? cardUsageTarget(this.job()) : null); // AGT-5028 hover inspector
 
   readonly agentIcon = computed(() => {
     const t = this.job().cliType;

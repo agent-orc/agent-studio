@@ -25,6 +25,7 @@ import { AcceptanceRefusalComponent } from '../acceptance-refusal/acceptance-ref
 import { TASK_DETAIL_PRIMARY_SHORTCUT } from '../../task-detail-keyboard.util';
 import { taskPhoneLayout } from '../../state/phone-layout';
 import { runActivityTone, type TaskToolbar } from '../../state/task-toolbar.model';
+import { HoverInspectorDirective, cardUsageTarget } from '../../../hover-inspector';
 
 /** The header's Run or Stop control beside the lane's primary action. */
 export interface TaskRunControl {
@@ -49,7 +50,7 @@ export interface TaskRunControl {
   imports: [
     TooltipDirective, MenuComponent, PendingButtonDirective, StatusIndicatorComponent, CopyableTaskKeyComponent,
     DecisionFocusDirective, ExecutionLocationBadgeComponent, ModelLevelIndicatorComponent, ModelMigrationBadgeComponent,
-    RemoteDispatchRejectionComponent, ProjectHygieneBadgeComponent, AcceptanceRefusalComponent,
+    RemoteDispatchRejectionComponent, ProjectHygieneBadgeComponent, AcceptanceRefusalComponent, HoverInspectorDirective,
   ],
   templateUrl: './task-header.component.html',
   styleUrl: './task-header.component.scss',
@@ -113,10 +114,13 @@ export class TaskHeaderComponent {
     return {
       tokens: `${formatTokens(summary.totalTokens)} tok`,
       cost: cost == null ? null : `$${cost.toFixed(2)}${summary.allModelsPriced === false ? '+' : ''}`,
-      tooltip: `${summary.calls} model call${summary.calls === 1 ? '' : 's'} recorded`
-        + (summary.allModelsPriced === false ? '. Some models have no price, so the cost is a lower bound.' : '.'),
+      label: `Token usage: ${formatTokens(summary.totalTokens)} tokens`
+        + (cost == null ? '' : `, ${summary.allModelsPriced === false ? 'at least ' : ''}$${cost.toFixed(2)}`),
     };
   });
+
+  /** AGT-5028: the usage chip opens the card's token and cost breakdown on hover or focus. */
+  readonly usageInspector = computed(() => this.usage() ? cardUsageTarget(this.info()) : null);
 
   readonly reviewRound = computed(() => {
     const budget = this.info().reviewProjection?.roundBudget;

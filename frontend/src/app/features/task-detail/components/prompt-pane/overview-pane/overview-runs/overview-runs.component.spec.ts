@@ -112,6 +112,9 @@ describe('OverviewRunsComponent', () => {
 
     expect(all(fixture, 'overview-run-tokens')).toHaveLength(1);
     expect(testText(rows[0], 'overview-run-tokens')).toBe('1k tokens');
+    // AGT-5028: the recorded usage is a focusable hover inspector anchor.
+    expect(rows[0].querySelector('[data-testid="overview-run-tokens"]')?.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(rows[0].querySelector('[data-testid="overview-run-tokens"]')?.getAttribute('tabindex')).toBe('0');
     expect(rows[1].querySelector('[data-testid="overview-run-tokens"]')).toBeNull();
   });
 

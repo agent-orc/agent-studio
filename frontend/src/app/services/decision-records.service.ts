@@ -3,7 +3,7 @@ import { computed, inject, Injectable, type Signal } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import type { WorkbenchDocument } from '../models/project-docs.model';
 import { catchError, map, of, switchMap } from 'rxjs';
-import { decisionRecordUrl, type DecisionRecord } from '../features/decision-records/decision-record';
+import { decisionRecordUrl, type DecisionCost, type DecisionRecord } from '../features/decision-records/decision-record';
 
 @Injectable({ providedIn: 'root' })
 export class DecisionRecordsService {
@@ -11,6 +11,11 @@ export class DecisionRecordsService {
 
   read(id: string) {
     return this.http.get<DecisionRecord>(decisionRecordUrl(id)).pipe(catchError(() => of(null)));
+  }
+
+  /** Making, waiting and consequence cost of one decision; null when the ledger is unavailable (AGT-5028). */
+  cost(id: string) {
+    return this.http.get<DecisionCost>(decisionRecordUrl(id) + '/cost').pipe(catchError(() => of(null)));
   }
 
   citing(kind: 'document' | 'rule' | 'note', key: string, project: string | null) {
