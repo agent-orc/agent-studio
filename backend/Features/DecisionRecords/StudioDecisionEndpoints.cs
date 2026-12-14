@@ -83,9 +83,9 @@ internal static class StudioDecisionEndpoints
 
         records.MapPost("/{id}/override", (string id, DecisionOverrideRequest request, HttpContext context,
             StudioDecisionStore store, ProjectRegistry projects, AccessSecurityStore security, TimeProvider clock,
-            TeamMemberActivationStore activations, TeamDefinitionEditor editor, TeamChangeLog changes) =>
+            TeamMemberActivationStore activations, TeamDefinitionEditor editor, TeamChangeLog changes, TeamRetirements retirements) =>
             AccessSecurityEndpoints.Execute(() => Override(id, request, context, store, projects, security, clock,
-                activations, editor, changes)))
+                activations, editor, changes, retirements)))
             .RequirePermission(IamPermissions.WorkspaceAdminister);
 
         // AGT-4975: each listed version then and today, marked when it changed since.
@@ -112,7 +112,7 @@ internal static class StudioDecisionEndpoints
 
     private static IResult Override(string id, DecisionOverrideRequest request, HttpContext context,
         StudioDecisionStore store, ProjectRegistry projects, AccessSecurityStore security, TimeProvider clock,
-        TeamMemberActivationStore activations, TeamDefinitionEditor editor, TeamChangeLog changes)
+        TeamMemberActivationStore activations, TeamDefinitionEditor editor, TeamChangeLog changes, TeamRetirements retirements)
     {
         if (StudioDecisionContext.Owner(context, security) is not { } owner)
             return Results.Json(new { error = "owner-required", message = "Only the Owner can override a decision." }, statusCode: 403);
@@ -157,7 +157,7 @@ internal static class StudioDecisionEndpoints
 
         lock (changes.Gate)
             return Response(store.Override(record, request.ExpectedSteps, step, recipients,
-                () => StudioRevertProposalEndpoints.UndoTeamChange(record.Id, teamChange, TeamActor.Owner(owner), editor, activations)));
+                () => StudioRevertProposalEndpoints.UndoTeamChange(record.Id, teamChange, TeamActor.Owner(owner), editor, retirements)));
 
         IResult Response(bool saved) => saved
             ? Results.Ok(store.Read(record.Id))

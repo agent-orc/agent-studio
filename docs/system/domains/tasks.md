@@ -2516,7 +2516,8 @@ records the Owner's decisions for PT-14.
   repository has yet to publish its initial snapshot.
 - **Instance lifecycle.** `POST {collection}/{instanceId}/pause`, `/resume`,
   `/deactivate` and `/retire` take an optional `reason` and return the updated
-  instance. `POST {collection}/{instanceId}/activate` reactivates an inactive
+  instance. `/retire` also takes `successor` and `relations` and hands over
+  notes, goals and relations ([retirement with handover](../contracts/people-partner-review.md#retirement-with-handover)). `POST {collection}/{instanceId}/activate` reactivates an inactive
   Team member at its saved place with fresh step-up and the saved settings as
   defaults. Steering always requires the current scoped preview. Workspace
   sheet, attributes, adopt and run-now routes also accept an instance ID.
@@ -2566,7 +2567,7 @@ records the Owner's decisions for PT-14.
 - **Digest.** `TeamMemberDescriptorDigest`: `sha256:` over the descriptor as
   compact JSON with keys sorted ordinally. Formatting never changes it.
 - **Activation store.** `TeamMemberActivationStore` keeps activations and forks
-  per workspace in `.metadata/personas/<workspace>.json`, written only through
+  per workspace in `.metadata/team-members/<workspace>.json`, written only through
   the routes below. An activation stores a snapshot of the descriptor it runs,
   so a new catalogue revision changes nothing until the Owner adopts it.
 - **Transition.** Use `/api/team-members/…` for installation routes and
@@ -2581,11 +2582,11 @@ records the Owner's decisions for PT-14.
   the corresponding fields existed before. Request binding accepts the former
   field names during rollout. `instanceId` remains the identifier for follow-up
   instance, identity, lifecycle and memory requests.
-- **Storage rollout.** Readers accept both record vocabularies. Writes retain
-  existing persisted keys, kinds, IDs and paths, including
-  `.metadata/personas/<workspace>.json`. A separate rollout starts writing the
-  new names when every host has these readers. It removes the aliases and old
-  readers when every host and studio-op installation runs the renamed version.
+- **Storage rollout.** Readers accept both record vocabularies. Since AGT-4986
+  writers use the team member names in stored fields, folders, the model-call
+  ledger and settings keys; see [Stored names](#stored-names-agt-4986).
+  AGT-4987 removes the aliases and old readers when every host and studio-op
+  installation writes the new names.
 - **Routes.** `GET /api/workspaces/{id}/team-members` lists every catalogue entry
   and custom Agent role with its compatibility activation (state `shadow`, `active`, `paused`
   or `inactive`) and `adoptableRevision` when the catalogue has a newer one.
@@ -2818,6 +2819,45 @@ records the Owner's decisions for PT-14.
   Experience uses
   accepted importance with a 90-day half-life. Rank is eligibility for Owner
   review only and never changes grants or allowances.
+
+### Stored names (AGT-4986)
+
+AGT-4967 renamed the code, API paths and UI and kept the stored names. AGT-4986
+writes the team member names in stored data. Readers accept both spellings
+until AGT-4987. The table lists every stored name that still said persona and
+what happens to it now.
+
+| Store | Earlier name | Written now | Existing data |
+|---|---|---|---|
+| JSON fields of stored records (`TeamMemberDataNames.StorageResolver`): activations, scheduling state and log, items, reports, ratings, manager, grounds, notes queue, goals, dispatch, magazine, deploy, bus, access security, line guardian, steering ledger, ops posture, fleet operator journal, Task Server lifecycle extras | `personaId`, `persona…` fields; values `persona`/`personas` in `kind`, `reason`, `operation`, `operationId`, `consumer`, `operations`, `areas`, `triggers`, `triggerKinds` and `focus` keys | `teamMemberId`, `teamMember…`; `team-member`/`team-members` | Read with either name. A record takes the new names on its next write. |
+| Team member folders under `.metadata` of the task repository | `personas`, `persona-scheduling`, `persona-items`, `persona-reports`, `persona-report-ratings`, `persona-manager`, `persona-grounds` | `team-members`, `team-member-scheduling`, `team-member-items`, `team-member-reports`, `team-member-report-ratings`, `team-member-manager`, `team-member-grounds` | Moved when the store opens. When a file exists under both names, the one written last wins; an older earlier file stays in place unread. A failed move is logged; readers still find files in the earlier folder. A second run moves nothing. |
+| Model-call ledger `model-calls.sqlite`: `model_call_backfill.source` | `persona` | `team-member` | Renamed when the Task Server opens the ledger (`UPDATE OR IGNORE`, only rows that still say `persona`). |
+| Model-call ledger: `one_shot_execution.source_json` | `Step` and `Invocation.Kind` `persona`; `Invocation.Persona` | `team-member`; `Invocation.TeamMember` | Renamed when the ledger opens, only rows that still carry the earlier spelling. |
+| Model-call daily rollups `model_call_daily.step` | `persona` | `team-member` for newly folded days | Not migrated: rollup repair fingerprints cover the bucket key. Earlier days keep `persona`. |
+| Model selection policy `model-selection-policy.json`, `consumers` key | `persona` | `team-member` | Read with either key. The file takes the new key on its next write. |
+| IAM and control plane audit actions and targets | `persona.*`, `persona-principal.*`, `persona-session.start`, target kinds `persona`, `persona-principal` | `team-member.*`, `team-member-principal.*`, `team-member-session.start`, `team-member`, `team-member-principal` | Append-only. Earlier entries keep their names and still verify. |
+| Browser tab state `atp.studio.tabs.v1` | team tab `personaId` | `teamMemberId` | Read with either field. Rewritten on the next tab change. |
+| Notes queue Git ref in the project repository | `refs/agent-studio/persona-notes/<project>` and the rollout spelling `refs/agent-studio/team-member-notes/<project>` | `refs/agent-studio/data-notes/<project>` in the installation data repository (since AGT-4983) | The first load copies the earlier queue into the data repository ref; the earlier refs are only read. |
+| Notes files in the project repository | `.agent-studio/personas/<handle>/notes.md`, `# Persona notes` heading | `workspaces/<ws>/projects/<project>/members/<handle>/notes.md`, `# Team member notes` | Imported once with the receipt `installation/migrations/team-member-notes/…`; the earlier files are only read. |
+| Configuration keys | `InstallationPersonas:MaintenanceProject`, `InstallationPersonas:AssignmentOpenAiApiKey` | `InstallationTeamMembers:…` | Written by the operator. The new key wins; the earlier key is still read. |
+
+Hash forms keep the earlier spelling, because a digest an existing record
+carries must be recomputed from the same bytes: the descriptor digest
+(`TeamMemberDescriptorDigest`), the entry digests of the team member log chain,
+the one-shot invocation delivery hash and the backfill payload hash and source
+key (`scripts/reconcile-model-calls.py`). They use
+`TeamMemberDataNames.HashResolver` or `TeamMemberDataNames.LegacyToken` and are
+not stored names.
+
+Identity values are not renamed by this card. Participant and actor IDs
+(`persona:<id>`, `persona:line-guardian:<project>`, `persona:packer`), card
+creation sources (`persona-proposal:`, `persona-goal-breach:`,
+`persona-research-card:`, `installation-persona:`), the principal account ID
+prefix `opa_persona_`, reservation and research IDs (`persona-assignment-`,
+`persona-research-`), watcher fingerprints and the lease executor
+`executor:persona-routed` identify existing records across stores and hosts.
+Readers already accept the `team-member:` actor prefix. Changing an identity
+would split existing records, so the identities stay as they are.
 
 ### Departments overview
 

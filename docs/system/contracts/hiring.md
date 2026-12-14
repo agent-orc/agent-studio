@@ -1,5 +1,7 @@
 # Hiring with the People partner
 
+The People partner's monthly review of every active member and the retirement handover are in [people-partner-review.md](people-partner-review.md) (AGT-4984).
+
 AGT-4970 implements the owner's 10 December 2026 hiring decisions E46 to E48. The installation has one built-in People partner. It scans published workspace and project teams on its seven-day role rhythm and refreshes the selected team when an Owner opens **Add team member**. The gap scan records active goals without a serving owner, department roles without a serving member at the place, and team topics without a completed report in the previous 14 days. The scan records observations in the installation database.
 
 ## Owner API

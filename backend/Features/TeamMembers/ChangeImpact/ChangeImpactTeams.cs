@@ -98,25 +98,98 @@ internal static class ChangeImpactTeams
     }
 
     /// <summary>
-    /// Fixed-limit violations a retirement adds: the existing team checks run on every team
-    /// of the workspace that lists the member, with the member removed as the editor removes
-    /// it. A workspace team check includes its project teams. Errors already present before
-    /// the retirement are not the retirement's.
+    /// AGT-4984: the team files a retirement with handover leaves. A team that lists the member
+    /// loses it, and each relation it holds and each decision right goes to the chosen holder or
+    /// is left empty. A team that only points at the member (a workspace escalation) changes
+    /// only where a holder is chosen; a relation left without one stays for the fixed-limit check.
+    /// A relation or right without an explicit choice goes to the successor, if there is one.
     /// </summary>
-    internal static IReadOnlyList<StudioChangeLimit> RetirementLimits(TeamDefinitionEditor editor, StudioDataSnapshot snapshot,
-        TeamMemberActivationV1 member, string workspace)
+    internal static IReadOnlyDictionary<TeamScope, TeamDefinition> Handover(StudioDataSnapshot snapshot,
+        TeamMemberActivationV1 member, string workspace, TeamMemberHandover? handover,
+        IReadOnlyDictionary<string, TeamMemberActivationV1> members)
     {
         var id = member.InstanceId ?? member.TeamMemberId;
         var handles = Handles(member);
-        var limits = new List<StudioChangeLimit>();
-        foreach (var (scope, team) in Teams(snapshot, workspace).Where(team => team.Definition.Members.Contains(id)))
+        var planned = new Dictionary<TeamScope, TeamDefinition>();
+        foreach (var (scope, team) in Teams(snapshot, workspace))
         {
-            var before = editor.Issues(scope, team, snapshot).Where(TeamDefinitionValidator.IsError)
-                .Select(issue => (issue.Code, issue.Message)).ToHashSet();
-            limits.AddRange(editor.Issues(scope, Without(team, id, handles), snapshot)
+            var listed = team.Members.Contains(id);
+            if (!listed && !team.Relations.Any(relation => relation.From == id || relation.To == id)
+                && !team.Rights.Any(right => handles.Contains(right.Holder))) continue;
+            string? Next(string kind, string subject) => handover?.Relations?.FirstOrDefault(choice =>
+                choice.Team == TeamId(scope) && choice.Kind == kind && choice.Subject == subject) is { } choice
+                ? choice.NewHolder : handover?.Successor;
+            var relations = new List<TeamRelation>();
+            foreach (var relation in team.Relations)
+            {
+                if (relation.From != id && relation.To != id) { relations.Add(relation); continue; }
+                if (Holder(relation) != id || Subject(relation) == id)
+                {
+                    if (!listed) relations.Add(relation);
+                    continue;
+                }
+                var next = Next(relation.Kind, Subject(relation));
+                if (next is null || next == Subject(relation))
+                {
+                    if (!listed) relations.Add(relation);
+                    continue;
+                }
+                var moved = relation.Kind is TeamRelation.SecondOpinionFor or TeamRelation.DecidesDisputesOf
+                    ? relation with { From = next } : relation with { To = next };
+                if (!relations.Contains(moved) && !team.Relations.Contains(moved)) relations.Add(moved);
+            }
+            var rights = new List<TeamDecisionRight>();
+            foreach (var right in team.Rights)
+            {
+                if (!handles.Contains(right.Holder)) { rights.Add(right); continue; }
+                var next = Next("decision-right", right.DecisionKind);
+                if (next is not null && members.GetValueOrDefault(next)?.Handle is { } handle)
+                {
+                    var moved = right with { Holder = handle };
+                    if (!rights.Contains(moved) && !team.Rights.Contains(moved)) rights.Add(moved);
+                }
+                else if (!listed) rights.Add(right);
+            }
+            var left = team with
+            {
+                Members = listed ? team.Members.Where(entry => entry != id).ToArray() : team.Members,
+                Relations = relations, Rights = rights,
+            };
+            if (Json(left) != Json(team)) planned[scope] = left;
+        }
+        return planned;
+    }
+
+    /// <summary>
+    /// Fixed-limit violations a retirement adds: the existing team checks run on every team the
+    /// handover changes, as <see cref="Handover"/> leaves it; a workspace team check includes
+    /// its project teams. Errors already present before the retirement are not the retirement's.
+    /// </summary>
+    internal static IReadOnlyList<StudioChangeLimit> RetirementLimits(TeamDefinitionEditor editor, StudioDataSnapshot snapshot,
+        TeamMemberActivationV1 member, string workspace, TeamMemberHandover? handover,
+        IReadOnlyDictionary<string, TeamMemberActivationV1> members)
+    {
+        var planned = Handover(snapshot, member, workspace, handover, members);
+        var after = After(snapshot, planned);
+        var limits = new List<StudioChangeLimit>();
+        foreach (var (scope, team) in planned)
+        {
+            var before = editor.Issues(scope, TeamDefinitionEditor.Definition(snapshot, scope)!, snapshot)
+                .Where(TeamDefinitionValidator.IsError).Select(issue => (issue.Code, issue.Message)).ToHashSet();
+            limits.AddRange(editor.Issues(scope, team, after)
                 .Where(issue => TeamDefinitionValidator.IsError(issue) && !before.Contains((issue.Code, issue.Message)))
                 .Select(issue => new StudioChangeLimit(issue.Code, issue.Message, issue.MemberIds)));
         }
         return limits.DistinctBy(limit => (limit.Code, limit.Message)).ToArray();
     }
+
+    /// <summary>The snapshot with the planned team files written.</summary>
+    internal static StudioDataSnapshot After(StudioDataSnapshot snapshot, IReadOnlyDictionary<TeamScope, TeamDefinition> planned)
+    {
+        var files = snapshot.Files.ToDictionary(StringComparer.Ordinal);
+        foreach (var (scope, team) in planned) files[scope.Path] = Json(team);
+        return new(snapshot.CommitSha, files);
+    }
+
+    internal static string Json(TeamDefinition team) => System.Text.Json.JsonSerializer.Serialize(team, TeamDefinition.Json);
 }

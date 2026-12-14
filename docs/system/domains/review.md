@@ -1150,7 +1150,10 @@ on the timeline.
 
 When the target merge used to measure a repaired baseline has unmerged paths,
 the executor stops before running controls on that target. It reports
-`DeliveryMergeConflict` with the exact integration tip and paths. The accepted
+`DeliveryMergeConflict` with the exact integration tip and paths. Its summary
+names the step whose measurement stopped the review, and the report keeps no
+step results. Settlement keeps that outcome even when the frozen plan contains a required
+test step, which has no result in such a report (AGT-5044). The accepted
 report releases the review slot without scheduling another review of that
 delivery. The settlement reconciler or the Engine applies the existing bounded
 integration conflict round with the branch from the frozen review plan and the

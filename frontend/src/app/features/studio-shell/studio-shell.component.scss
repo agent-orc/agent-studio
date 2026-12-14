@@ -311,6 +311,14 @@
   gap: var(--studio-spacing-2);
   padding: var(--studio-spacing-3) var(--studio-spacing-4);
 
+  // AGT-5020: the Increment 3 Projects list sits above the directory.
+  &__title {
+    margin: 0;
+    color: var(--studio-fg-strong);
+    font-size: var(--studio-font-size-lg);
+    font-weight: 650;
+  }
+
   &__actions {
     display: flex;
     gap: var(--studio-spacing-1);
@@ -766,14 +774,15 @@
 // when the dashboard is rendered inside the studio shell — the legacy
 // (flag-off) chrome keeps its 7-column side-by-side layout.
 .studio .dashboard--studio {
-  // Three super-columns of equal width fill the editor body. The
+  // Three super-columns of equal width fill the editor body (Plan, Run,
+  // Decide); finished work (Done, AGT-5020) sits below Decide. The
   // minmax(0, 1fr) row template is what lets each super-column shrink
   // below its content's intrinsic height — without it, the row sizes
   // to fit the tallest column (sum of all stacked cards) and the
   // lane-group__lanes never get a fixed height to scroll inside.
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
   // BACKLOG / ACTIVE / DONE & DECIDE share ONE continuous pane instead of
   // floating as three elevated cards over a gutter of editor surface. The
   // grid gap is dropped to zero so no editor background shows between the
@@ -1298,6 +1307,8 @@
   flex-direction: column;
 }
 .studio-projected-content:has(+ app-studio-welcome) { flex: 0 0 auto; min-height: auto; }
+// AGT-5020: the Work views own the free height, as the welcome page does.
+.studio-projected-content:has(~ app-work-overview, ~ app-decisions-area, ~ app-work-projects) { flex: 0 0 auto; min-height: auto; }
 .studio-projected-content + app-studio-welcome { margin-top: var(--studio-spacing-4); }
 .studio-projected-content:has(+ app-workspace-deployment-dashboard),
 .studio-projected-content--hidden { display: none; }

@@ -1,0 +1,81 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideZonelessChangeDetection } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { GroupedJobs, TaskInfo } from '../../../models/task.model';
+import { TaskService } from '../../../services/task.service';
+import { WorkOverviewComponent } from './work-overview';
+
+function card(projectName: string, state: string, id: string, enteredLaneAt = new Date().toISOString()): TaskInfo {
+  return { id, key: id, taskKey: `${projectName}::${id}`, title: `Title ${id}`, state, projectName, enteredLaneAt,
+    lastActivity: enteredLaneAt, model: null, cliType: null } as TaskInfo;
+}
+
+const GROUPED: GroupedJobs = {
+  backlog: [card('Alpha', '0-backlog', 'A-1')], preparation: [card('Beta', '1-preparation', 'B-1')], orchestratorPrep: [],
+  ready: [card('Alpha', '2-ready', 'A-2'), card('Beta', '2-ready', 'B-2')], progress: [card('Alpha', '3-progress', 'A-3')],
+  failedPickup: [], codeNotComplete: [], autoReview: [card('Beta', '4-auto-review', 'B-3')],
+  humanReview: [card('Alpha', '5-human-review', 'A-4'), card('Beta', '5-human-review', 'B-4', '2026-01-01T00:00:00Z')],
+  escalated: [card('Beta', '5e-escalated', 'B-5')], review: [], completed: [card('Alpha', '6-completed', 'A-5')], archive: [],
+};
+
+function text(root: HTMLElement, testid: string): string {
+  return root.querySelector(`[data-testid="${testid}"]`)?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+}
+
+function numbers(root: HTMLElement, selector: string): number[] {
+  return [...root.querySelectorAll(selector)].map(node => Number(node.textContent?.trim()));
+}
+
+describe('WorkOverviewComponent (AGT-5020)', () => {
+  afterEach(() => TestBed.inject(HttpTestingController).verify({ ignoreCancelled: true }));
+
+  async function render(): Promise<HTMLElement> {
+    await TestBed.configureTestingModule({
+      imports: [WorkOverviewComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    TestBed.inject(TaskService).grouped.set(GROUPED);
+    const fixture = TestBed.createComponent(WorkOverviewComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const http = TestBed.inject(HttpTestingController);
+    for (const request of http.match(() => true)) request.flush([]);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    return fixture.nativeElement as HTMLElement;
+  }
+
+  it('shows the open total as Plan + Run + Decide and the needs-you tiles from the board', async () => {
+    const root = await render();
+
+    expect(text(root, 'work-overview-open-sum')).toContain('Plan 4 + Run 2 + Decide 3 = 9');
+    expect(text(root, 'work-tile-escalated-value')).toBe('1');
+    expect(text(root, 'work-tile-human-review-value')).toBe('2');
+    expect(text(root, 'work-tile-human-review')).toContain('Oldest B-4');
+  });
+
+  it('draws the sum bar legend with counts that add up to the open total (R3)', async () => {
+    const root = await render();
+
+    const legend = numbers(root, '[data-testid="work-sum-legend-count"]');
+    expect(legend.reduce((sum, value) => sum + value, 0)).toBe(9);
+    expect(root.querySelectorAll('[data-testid="work-overview-running-row"]')).toHaveLength(2);
+    expect(text(root, 'work-overview-running')).toContain('= 2');
+  });
+
+  it('makes the projects total row the column sum of its rows (R3)', async () => {
+    const root = await render();
+
+    const rows = numbers(root, '[data-testid="work-project-open-count"]');
+    expect(rows).toEqual([4, 5]);
+    expect(Number(text(root, 'work-project-total-open'))).toBe(9);
+    for (const group of ['plan', 'run', 'decide']) {
+      const cells = numbers(root, `[data-testid="work-project-group"][data-group="${group}"]`);
+      const total = root.querySelector(`[data-testid="work-project-total-group"][data-group="${group}"]`);
+      expect(Number(total?.textContent)).toBe(cells.reduce((sum, value) => sum + value, 0));
+    }
+  });
+});

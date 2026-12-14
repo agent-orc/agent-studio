@@ -38,6 +38,8 @@ internal sealed partial class ChangeImpactService
             OpenCards = Cards(workspace, member),
             RunningDecisions = Running(decisions.List(StudioVersionKinds.TeamMember, id)),
         };
+        if (action == Retire && member.State != TeamMemberStates.Retired)
+            TeamHandover.Validate(snapshot, member, workspace, change.Handover, members);
         return action switch
         {
             Retire => preview with
@@ -45,7 +47,10 @@ internal sealed partial class ChangeImpactService
                 UnheldRelations = teams.SelectMany(team => ChangeImpactTeams.Unheld(team.Scope, team.Definition, id, handles, Named)).ToArray(),
                 WeeklyCost = RetireCost(workspace, member),
                 Violations = member.State == TeamMemberStates.Retired ? []
-                    : ChangeImpactTeams.RetirementLimits(editor, snapshot, member, workspace),
+                    : ChangeImpactTeams.RetirementLimits(editor, snapshot, member, workspace, change.Handover, members),
+                Successors = TeamHandover.Successors(snapshot, member, workspace, members)
+                    .Select(mate => new StudioChangeUser(StudioVersionKinds.TeamMember, mate.InstanceId!, Named(mate.InstanceId!),
+                        mate.Descriptor.Title)).ToArray(),
             },
             Adopt => preview with { WeeklyCost = AdoptCost(workspace, member) },
             Settings => preview with { WeeklyCost = SettingsCost(workspace, member, change) },

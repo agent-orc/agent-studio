@@ -18,9 +18,10 @@ internal static class StudioRevertProposalEndpoints
     {
         app.MapPost("/api/decision-records/{id}/revert", (string id, RevertDecisionRequest request, HttpContext context,
             StudioDecisionStore store, ProjectRegistry projects, AccessSecurityStore security, TimeProvider clock,
-            TeamMemberActivationStore activations, TeamDefinitionEditor editor, TeamChangeLog changes, StudioDataRepository data) =>
+            TeamMemberActivationStore activations, TeamDefinitionEditor editor, TeamChangeLog changes, StudioDataRepository data,
+            TeamRetirements retirements) =>
             AccessSecurityEndpoints.Execute(() => Decide(id, request, context, store, projects, security, clock,
-                activations, editor, changes, data)))
+                activations, editor, changes, data, retirements)))
             .RequirePermission(IamPermissions.WorkspaceAdminister)
             // A team top's session reaches the handler, which checks the addressee and the current grant.
             .WithMetadata(new TeamDelegation(TeamAuthority.Edit));
@@ -28,7 +29,7 @@ internal static class StudioRevertProposalEndpoints
 
     private static IResult Decide(string id, RevertDecisionRequest request, HttpContext context, StudioDecisionStore store,
         ProjectRegistry projects, AccessSecurityStore security, TimeProvider clock, TeamMemberActivationStore activations,
-        TeamDefinitionEditor editor, TeamChangeLog changes, StudioDataRepository data)
+        TeamDefinitionEditor editor, TeamChangeLog changes, StudioDataRepository data, TeamRetirements retirements)
     {
         if (store.Read(id) is not { } record || !StudioDecisionEndpoints.CanReadProject(context, record.Project, projects)
             || record.Timeline[0].RevertProposal is not { } proposal)
@@ -62,7 +63,7 @@ internal static class StudioRevertProposalEndpoints
                 bool undone;
                 lock (changes.Gate)
                     undone = store.Override(change, change.Timeline.Count, undo, [],
-                        () => UndoTeamChange(change.Id, teamChange, actor, editor, activations));
+                        () => UndoTeamChange(change.Id, teamChange, actor, editor, retirements));
                 if (!undone)
                     return Results.Conflict(new { error = "decision-changed", message = "The change record changed. Reload it and decide again." });
             }
@@ -105,7 +106,7 @@ internal static class StudioRevertProposalEndpoints
 
     /// <summary>The undo of AGT-4971 for a hire, retirement or team edit.</summary>
     internal static void UndoTeamChange(string decisionId, StudioTeamChange teamChange, TeamActor actor,
-        TeamDefinitionEditor editor, TeamMemberActivationStore activations)
+        TeamDefinitionEditor editor, TeamRetirements retirements)
     {
         var scope = new TeamScope(teamChange.WorkspaceId, teamChange.ProjectId);
         if (teamChange.Action == "edit")
@@ -115,7 +116,7 @@ internal static class StudioRevertProposalEndpoints
         }
         var before = teamChange.Action == "retire"
             ? teamChange.Before?.Deserialize<TeamRetirementSnapshot>(TeamDefinition.Json) : null;
-        activations.UndoTeamChange(scope.WorkspaceId, teamChange.MemberId!, teamChange.MemberHistoryCount!.Value,
-            before, actor.OwnerId, decisionId);
+        // AGT-4984: undoing a retirement also restores the team files its handover rewrote.
+        retirements.Undo(teamChange, before, actor, decisionId);
     }
 }

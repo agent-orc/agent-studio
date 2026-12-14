@@ -81,6 +81,28 @@ public sealed partial class StudioDecisionStore
         return command.ExecuteScalar() is string json ? JsonSerializer.Deserialize<TeamChangeIntent>(json, Json) : null;
     }
 
+    /// <summary>
+    /// A retirement of the member that prepared its record and has not finished it yet (AGT-4984):
+    /// its handover may already have taken the member out of its team.
+    /// </summary>
+    internal (string Source, TeamChangeIntent Intent)? PendingTeamRetirement(string workspace, string memberId)
+    {
+        if (_path is null || !File.Exists(_path)) return null;
+        using var connection = Open();
+        using var command = Command(connection, null, """
+            SELECT i.source, i.body FROM team_change_intents i
+            WHERE NOT EXISTS (SELECT 1 FROM decisions d WHERE d.source = i.source)
+            AND json_extract(i.body, '$.change.workspaceId') = $workspace
+            AND json_extract(i.body, '$.change.memberId') = $member
+            AND json_extract(i.body, '$.change.action') = 'retire'
+            LIMIT 1
+            """, ("$workspace", workspace), ("$member", memberId));
+        using var reader = command.ExecuteReader();
+        return reader.Read()
+            ? (reader.GetString(0), JsonSerializer.Deserialize<TeamChangeIntent>(reader.GetString(1), Json)!)
+            : null;
+    }
+
     internal TeamChangeIntent PrepareTeamChange(string source, TeamChangeIntent intent)
     {
         using var connection = Open();

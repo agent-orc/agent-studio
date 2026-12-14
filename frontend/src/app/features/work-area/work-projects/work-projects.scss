@@ -1,0 +1,39 @@
+@use '../../../../styles/work-panel' as work;
+
+:host { display: block; min-width: 0; }
+
+.work-projects {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-3);
+  padding: var(--studio-spacing-4) var(--studio-spacing-5) 0;
+  font-family: var(--font-ui);
+
+  @media (width < 720px) { padding: var(--studio-spacing-3) var(--studio-spacing-3) 0; }
+}
+
+.work-projects__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-3);
+}
+
+.work-projects__meta { @include work.panel-sub; }
+.work-projects__actions { display: flex; flex-wrap: wrap; gap: var(--studio-spacing-2); }
+.work-projects__btn { @include work.button; }
+.work-projects__panel { @include work.panel; }
+
+.work-projects__filter {
+  min-width: 180px;
+  padding: var(--studio-spacing-1) var(--studio-spacing-3);
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-radius-pill);
+  background: var(--studio-bg-surface);
+  color: var(--studio-fg);
+  font: inherit;
+  font-size: var(--studio-font-size-sm);
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
+}

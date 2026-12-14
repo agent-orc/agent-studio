@@ -1,11 +1,13 @@
-import type { StudioTab } from '../../core/navigation/studio-tab';
+import type { DecisionsView, StudioTab } from '../../core/navigation/studio-tab';
 import type { WorkspaceSettingsSection } from '../../core/workspace/workspace-overlays.service';
 
 /**
  * Increment 3 sidebar (AGT-5019, docs/design/README.md "Shell mapping").
  *
  * The sidebar names areas; each area opens an existing Studio view until its
- * area card replaces it (AGT-5020 to AGT-5023). An area with more than one
+ * area card replaces it (AGT-5020 to AGT-5023). AGT-5020 replaced the Work
+ * group: Overview across all projects, the Taskboard in Plan / Run / Decide,
+ * the Projects list and one Decisions area with a tab per hash route. An area with more than one
  * view shows the others as view tabs in the view bar, so every view the
  * retired activity bar, Explorer tree, tab strip and More menu reached stays
  * reachable from the sidebar.
@@ -24,7 +26,7 @@ export type StudioNavTarget =
   | { kind: 'magazine' }
   | { kind: 'board' }
   | { kind: 'projects' }
-  | { kind: 'decision-desk' }
+  | { kind: 'decisions'; view: DecisionsView }
   | { kind: 'chat' }
   | { kind: 'workbenches' }
   | { kind: 'hub'; section: string }
@@ -79,7 +81,11 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         view('magazine', 'Magazine', { kind: 'magazine' })),
       item('taskboard', 'Taskboard', view('board', 'Board', { kind: 'board' })),
       item('projects', 'Projects', view('projects', 'Projects', { kind: 'projects' })),
-      operatorItem('decisions', 'Decisions', view('desk', 'Decision desk', { kind: 'decision-desk' })),
+      operatorItem('decisions', 'Decisions',
+        view('needs', 'Needs decision', { kind: 'decisions', view: 'needs' }),
+        view('log', 'Log', { kind: 'decisions', view: 'log' }),
+        view('changes', 'Changes', { kind: 'decisions', view: 'changes' }),
+        view('activity', 'Activity', { kind: 'decisions', view: 'activity' })),
       item('chat', 'Chat', view('chat', 'Chat', { kind: 'chat' })),
     ],
   },
@@ -145,7 +151,8 @@ export interface StudioNavLocation {
 }
 
 const HUB_RAIL_LOCATIONS: Readonly<Record<string, StudioNavLocation>> = {
-  overview: { item: 'overview', view: 'overview' },
+  // AGT-5020: Overview spans all projects; a project's hub opens from the Projects list.
+  overview: { item: 'projects', view: null },
   wiki: { item: 'wiki', view: 'wiki' },
   integration: { item: 'development', view: 'integration' },
   git: { item: 'development', view: 'git' },
@@ -185,9 +192,8 @@ export function resolveStudioNav(tab: StudioTab | null, settingsSection: string,
     case 'activity':
       return { item: 'taskboard', view: 'board' };
     case 'hub': return HUB_RAIL_LOCATIONS[hubRail ?? tab.section ?? 'overview'] ?? { item: 'projects', view: null };
-    case 'decision-desk':
-    case 'decision-record':
-      return { item: 'decisions', view: 'desk' };
+    case 'decision-desk': return { item: 'decisions', view: tab.view ?? 'needs' };
+    case 'decision-record': return { item: 'decisions', view: 'log' };
     case 'workbenches':
     case 'workbench':
       return { item: 'documents', view: 'documents' };

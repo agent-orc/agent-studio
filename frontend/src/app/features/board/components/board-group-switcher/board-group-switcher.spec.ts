@@ -26,16 +26,18 @@ const delivery: BoardDeliveryGroup = { id: 'delivery', label: 'Delivery', column
 describe('boardGroupOptions', () => {
   it('labels every container with its card count', () => {
     expect(boardGroupOptions(groups, null).map((option) => [option.value, option.label])).toEqual([
-      ['backlog', 'Backlog 3'],
-      ['active', 'Active 1'],
-      ['decide', 'Done & Decide 1'],
+      ['backlog', 'Plan 3'],
+      ['active', 'Run 1'],
+      ['decide', 'Decide 1'],
+      ['done', 'Done 0'],
     ]);
   });
 
   it('names the summed lanes on hover and says the Archive is not counted', () => {
     const decide = boardGroupOptions(groups, null).find((option) => option.value === 'decide')!;
     expect(decide.tooltip).toContain(laneName(TaskState.HumanReview));
-    expect(decide.tooltip).toContain(`${laneName(TaskState.Archive)} is not counted.`);
+    const done = boardGroupOptions(groups, null).find((option) => option.value === 'done')!;
+    expect(done.tooltip).toContain(`${laneName(TaskState.Archive)} is not counted.`);
     expect(boardGroupOptions(groups, null)[0].tooltip).toBe(
       `3 tasks in ${[TaskState.Ready, TaskState.Preparation, TaskState.Backlog].map(laneName).join(', ')}.`,
     );

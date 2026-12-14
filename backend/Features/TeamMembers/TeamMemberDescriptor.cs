@@ -176,9 +176,10 @@ public static class TeamMemberDescriptorJson
 /// </summary>
 public static class TeamMemberDescriptorDigest
 {
+    // Activations and receipts carry digests computed over the earlier field names (AGT-4986).
     private static readonly JsonSerializerOptions DigestJson = new(TeamMemberDescriptorJson.Options)
     {
-        TypeInfoResolver = TeamMemberDataNames.StorageResolver,
+        TypeInfoResolver = TeamMemberDataNames.HashResolver,
     };
 
     public static string Compute(TeamMemberDescriptorV1 descriptor)

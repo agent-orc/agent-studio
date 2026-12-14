@@ -6,7 +6,7 @@ import type {
   StudioTab,
   StudioTabReusePolicy,
 } from './studio-tab';
-import { studioTabKey } from './studio-tab';
+import { DECISIONS_VIEWS, studioTabKey } from './studio-tab';
 import {
   ALL_PROJECTS_BOARD_NAME,
   normalizeTaskTabScope,
@@ -31,7 +31,10 @@ interface PersistedState {
   activeKey: string | null;
 }
 
-/** Convert a retired overview tab while retaining its project scope. */
+/**
+ * Convert a retired overview tab while retaining its project scope. Team tabs
+ * stored before AGT-4986 carry the earlier id field instead of `teamMemberId`.
+ */
 function readStoredTab(tab: PersistedState['tabs'][number]): StudioTab {
   if (tab?.kind === 'team' && 'personaId' in tab) {
     const { personaId, ...team } = tab;
@@ -437,11 +440,7 @@ export class StudioTabStateService {
     try {
       const payload: PersistedState = {
         v: STORAGE_VERSION,
-        tabs: this._tabs().map(tab => {
-          if (tab.kind !== 'team') return tab;
-          const { teamMemberId, ...team } = tab;
-          return { ...team, personaId: teamMemberId };
-        }),
+        tabs: this._tabs(),
         activeKey: this._activeKey(),
       };
       window.localStorage?.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -459,7 +458,7 @@ export class StudioTabStateService {
       case 'decision-record':
         return { kind: 'decision-record', id: tab.id };
       case 'decision-desk':
-        return { kind: 'decision-desk' };
+        return tab.view && DECISIONS_VIEWS.includes(tab.view) ? { kind: 'decision-desk', view: tab.view } : { kind: 'decision-desk' };
       case 'magazine':
         return {
           kind: 'magazine',

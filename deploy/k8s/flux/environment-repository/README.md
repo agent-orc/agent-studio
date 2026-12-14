@@ -19,7 +19,8 @@ clusters/
 
 A deploy is one commit that changes `clusters/<env>/studio/release.env`,
 written by `deploy/k8s/release_images.py environment` of the Studio
-repository. A rollback reverts that commit. Flux applies the Studio package of
+repository; for DEV, `deploy/k8s/scripts/write-env` writes and commits it as
+the DEV deploy identity. A rollback reverts that commit. Flux applies the Studio package of
 the recorded commit with the recorded digests, as the namespace-scoped
 ServiceAccount `studio-<env>-applier`.
 

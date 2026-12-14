@@ -218,7 +218,7 @@ public sealed partial class TeamMemberEndpointsTests
             Assert.True((await owner.GetFromJsonAsync<TeamMemberLogVerificationV1>($"{path}/{id}/log/verify"))!.Valid);
         }
 
-        var file = Path.Combine(_workspace, ".metadata", "persona-scheduling", workspace + ".json");
+        var file = Path.Combine(_workspace, ".metadata", "team-member-scheduling", workspace + ".json");
         var state = JsonNode.Parse(File.ReadAllText(file))!;
         var entries = state["logs"]![first]!["entries"]!.AsArray();
         var originalModel = entries[0]!["event"]!["model"]!.GetValue<string>();

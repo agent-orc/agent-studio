@@ -21,6 +21,7 @@ public sealed record RuntimeAssetPublicationResult(RuntimeAssetPublicationAction
         RuntimeAssetPublicationAction.Incompatible => ProjectDefinitionIncompatible
             ? ProjectDefinitionIssueText.Incompatibility : IncompatibleStatus,
         RuntimeAssetPublicationAction.EvidenceChanged => RuntimeAssetPublicationPolicy.EvidenceChanged,
+        RuntimeAssetPublicationAction.FixtureLimitExceeded => RuntimeAssetPublicationPolicy.FixtureLimitExceeded,
         _ => "runtime-compatible",
     };
 }
@@ -102,6 +103,11 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
         {
             return Result(evidenceAvailable: false, detail: "Runtime compatibility evidence timed out.");
         }
+        catch (RuntimeAssetFixtureLimitException ex)
+        {
+            // No catalog change can make this commit fit; never hold it as unavailable evidence.
+            return Result(fixtureWithinLimits: false, detail: ex.Message);
+        }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException
             or HttpRequestException or InvalidOperationException or ArgumentException or Win32Exception)
         {
@@ -110,9 +116,11 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
     }
 
     private static RuntimeAssetPublicationResult Result(bool assetsChanged = true, bool evidenceAvailable = true,
-        bool readersCompatible = true, bool evidenceCurrent = true, string? detail = null, string? receipt = null)
+        bool readersCompatible = true, bool evidenceCurrent = true, string? detail = null, string? receipt = null,
+        bool fixtureWithinLimits = true)
     {
-        var action = RuntimeAssetPublicationPolicy.Decide(assetsChanged, evidenceAvailable, readersCompatible, evidenceCurrent);
+        var action = RuntimeAssetPublicationPolicy.Decide(assetsChanged, evidenceAvailable, readersCompatible,
+            evidenceCurrent, fixtureWithinLimits);
         return action == RuntimeAssetPublicationAction.Publish
             ? new(action, null, receipt) : new(action, detail, null);
     }

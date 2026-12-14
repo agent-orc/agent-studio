@@ -312,6 +312,39 @@ work; after the claim, the Runner finishes its CLI process and the result is
 discarded. When quota admission routes a turn to a CLI other than Codex, the
 turn likewise emits only its terminal event.
 
+### Side sheet rendering (CH-3)
+
+Slice CH-3 renders streamed turns in the Studio side sheet with
+`coding-agent-chat` 0.5.1. It keeps decision CH-D1 option A and implements
+CH-D7 option A (owner release of 13 December 2026): the library owns the
+generic parts (step rows, the pending answer, Stop, turn metadata), the
+Studio owns the turn transport and the Stopped marker.
+
+- The composer sends through `POST .../orchestrator-chat/turns`
+  (`TaskService.sendOrchestratorChatByContext`). The synchronous POST stays
+  for other callers. While the turn runs, the composer and the context
+  picker stay locked; the composer's Send becomes Stop (button or Esc).
+- `OrchestratorChatTurnStreamStore` tracks the turns this browser started.
+  It applies `orchestratorChatTurnEvent` hub events in `seq` order and reads
+  the events route after the last applied `seq` right after the `202`, on a
+  gap in `seq`, after every hub connect or reconnect, and on the side
+  sheet's 30 s tick while a turn runs. Events at or below the last applied
+  `seq` are ignored, so a replay never duplicates a row. When no turn runs,
+  the same tick reads the history as before.
+- `step.*` events become `toolBurst` rows (one row per CLI item, status
+  `running`, `done` or `failed`); `text.completed` and `text.delta` events
+  become the pending answer. When the turn ends the side sheet reads the
+  history again: the stored reply replaces the streamed text, the turn's
+  step rows stay right before it and fold into one summary row, and a
+  stopped turn gets a "Stopped" marker after its partial answer.
+- Stop calls `POST .../turns/{turnId}/stop`; the terminal event ends the
+  turn. A `404` from the events or stop route (for example after a backend
+  restart) ends the turn as failed in the browser.
+- Steps and the Stopped marker live in the browser for the session, because
+  stored turns carry no step or status fields yet. After a reload the stored
+  reply shows without its steps; a turn stopped before the model answered
+  still shows its stored error message "Stopped before the model answered."
+
 ## Execution Location and Checkout Context
 
 ### Chat execution readiness
@@ -621,8 +654,9 @@ turns use the workstation host and the per-context chat gate; queue time is
 measured from send until the gate admits the turn. Missing provider
 fields remain absent rather than becoming zero. Workspace visibility defaults
 on; a project can override it, and the chat header has a user preference.
-The `coding-agent-chat` 0.5.0 metadata binding is gated by its exact package
-version. Agent Studio keeps the adapter and DTO ready on the current 0.4.1 pin.
+The `coding-agent-chat` metadata binding is gated by the pinned package
+version (`chatMetadataLibraryEnabled`, open from 0.5.0). Agent Studio pins
+0.5.1, so every turn row shows the stored model, tokens and cost.
 
 ### Visibility settings API
 

@@ -2,6 +2,7 @@ import { expect, test, type Page, type Request, type Route, type TestInfo } from
 import { mkdirSync } from 'node:fs';
 import * as path from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 
 const TASK_ID = 'task-orchestrator-chat-fixture';
 const TASK_KEY = 'AGT-2577';
@@ -172,6 +173,7 @@ async function installRoutes(
     }
     return json(route, []);
   });
+  await installStreamedTurnBridge(page);
 }
 
 async function captureWorkspace(page: Page, testInfo: TestInfo, name: string): Promise<void> {
@@ -216,7 +218,7 @@ test('Task detail uses the Orchestrator side sheet for task context without a Ch
       decodeURIComponent(new URL(request.url()).pathname),
     ),
   );
-  await page.getByTestId('orch-side-sheet-toggle').click();
+  await page.getByTestId('studio-nav-chat').click();
   const openedRequest = await transcriptRequest;
   expect(decodeURIComponent(openedRequest.url())).toContain(CONTEXT_KEY);
 

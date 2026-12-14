@@ -37,3 +37,7 @@ replacements:
     targets:
       - select: {kind: Kustomization, name: studio-prod}
         fieldPaths: ["spec.images.[name=ghcr.io/agent-orc/agent-operations-agent].digest"]
+  - source: {kind: ConfigMap, name: studio-prod-release, fieldPath: data.STUDIO_RUNNER_DIGEST}
+    targets:
+      - select: {kind: Kustomization, name: studio-prod}
+        fieldPaths: ["spec.images.[name=ghcr.io/agent-orc/agent-host].digest"]
