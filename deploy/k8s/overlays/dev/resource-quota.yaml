@@ -1,0 +1,11 @@
+# AGT-4893 pilot cap for DEV: 8 cores and 16 GiB for the namespace.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: studio-dev-pilot-cap
+spec:
+  hard:
+    requests.cpu: "8"
+    requests.memory: 16Gi
+    limits.cpu: "8"
+    limits.memory: 16Gi

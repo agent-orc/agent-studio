@@ -1,0 +1,39 @@
+# The Studio release of the dev environment. release.env carries the release id,
+# commit and image digests; the replacements below copy them into the Flux
+# objects of studio.yaml. A deploy changes only release.env.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - studio.yaml
+configMapGenerator:
+  # Also the in-cluster record of the release Flux applies.
+  - name: studio-dev-release
+    namespace: flux-system
+    envs: [release.env]
+    options:
+      disableNameSuffixHash: true
+replacements:
+  - source: {kind: ConfigMap, name: studio-dev-release, fieldPath: data.STUDIO_COMMIT}
+    targets:
+      - select: {kind: GitRepository, name: studio-dev}
+        fieldPaths: [spec.ref.commit]
+  - source: {kind: ConfigMap, name: studio-dev-release, fieldPath: data.STUDIO_RELEASE}
+    targets:
+      - select: {kind: Kustomization, name: studio-dev}
+        fieldPaths: [metadata.annotations.agent-studio/release]
+  - source: {kind: ConfigMap, name: studio-dev-release, fieldPath: data.STUDIO_API_DIGEST}
+    targets:
+      - select: {kind: Kustomization, name: studio-dev}
+        fieldPaths: ["spec.images.[name=ghcr.io/agent-orc/agent-studio-api].digest"]
+  - source: {kind: ConfigMap, name: studio-dev-release, fieldPath: data.STUDIO_WEB_DIGEST}
+    targets:
+      - select: {kind: Kustomization, name: studio-dev}
+        fieldPaths: ["spec.images.[name=ghcr.io/agent-orc/agent-studio-web].digest"]
+  - source: {kind: ConfigMap, name: studio-dev-release, fieldPath: data.STUDIO_OPERATIONS_SERVER_DIGEST}
+    targets:
+      - select: {kind: Kustomization, name: studio-dev}
+        fieldPaths: ["spec.images.[name=ghcr.io/agent-orc/agent-operations-server].digest"]
+  - source: {kind: ConfigMap, name: studio-dev-release, fieldPath: data.STUDIO_OPERATIONS_AGENT_DIGEST}
+    targets:
+      - select: {kind: Kustomization, name: studio-dev}
+        fieldPaths: ["spec.images.[name=ghcr.io/agent-orc/agent-operations-agent].digest"]

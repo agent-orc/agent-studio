@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "release": "unreleased",
+  "commit": null,
+  "images": {
+    "api": {
+      "repository": "ghcr.io/agent-orc/agent-studio-api",
+      "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "web": {
+      "repository": "ghcr.io/agent-orc/agent-studio-web",
+      "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "operations-server": {
+      "repository": "ghcr.io/agent-orc/agent-operations-server",
+      "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "operations-agent": {
+      "repository": "ghcr.io/agent-orc/agent-operations-agent",
+      "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  }
+}
