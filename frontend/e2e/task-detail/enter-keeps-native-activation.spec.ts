@@ -162,7 +162,7 @@ test.describe('Enter keeps native activation while a card detail is open (AGT-38
 
         // Settings opens Workspace settings.
         await openReadyCard(page, jobId, wp.path);
-        await pressEnterOn(page.getByTestId('studio-titlebar-settings'));
+        await pressEnterOn(page.getByTestId('studio-nav-settings'));
         await expect(page.getByTestId('workspace-settings-title')).toBeVisible({ timeout: 15_000 });
         await saveScreenshot(page, `agt-3828-enter-settings-1280-${theme}.png`);
         await expectNoMove(page, moves, 'Settings');

@@ -288,12 +288,11 @@ export class ProtocolPaneComponent implements OnDestroy {
   readonly screenshots = this.screenshotsPoll.screenshots;
   readonly plan = this.planPoll.plan;
 
-  /** Feature-flagged VS Code-style chrome. The "i" header button is only
-   *  rendered when the flag is on; otherwise legacy chrome stays visible. */
+  /** Next-gen chat flag and the "i" toggle for the header telemetry chips. */
   readonly featureFlags = inject(FeatureFlagsService);
 
-  toggleVsCodeMeta(): void {
-    this.featureFlags.setVsCodeMetaOpen(!this.featureFlags.vsCodeMetaOpen());
+  toggleTelemetry(): void {
+    this.featureFlags.setProtocolTelemetryOpen(!this.featureFlags.protocolTelemetryOpen());
   }
 
   /**

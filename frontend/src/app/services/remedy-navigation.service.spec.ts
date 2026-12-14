@@ -1,22 +1,21 @@
-import { provideZonelessChangeDetection, signal } from '@angular/core';
+import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RemedyNavigationService } from './remedy-navigation.service';
-import { FeatureFlagsService } from './feature-flags.service';
 import { TaskReferenceNavigationService } from './task-reference-navigation.service';
 import { StudioTabStateService } from '../core/navigation/studio-tab-state.service';
 import { WorkspaceOverlaysService } from '../core/workspace/workspace-overlays.service';
 
 describe('RemedyNavigationService', () => {
   const overlays = { open: vi.fn(), close: vi.fn() };
+  const tabs = { open: vi.fn() };
 
   function service(): RemedyNavigationService {
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),
         { provide: WorkspaceOverlaysService, useValue: overlays },
-        { provide: StudioTabStateService, useValue: { open: vi.fn() } },
-        { provide: FeatureFlagsService, useValue: { vsCodeLayout: signal(false) } },
+        { provide: StudioTabStateService, useValue: tabs },
         { provide: TaskReferenceNavigationService, useValue: { openReferenceOrNotify: vi.fn() } },
       ],
     });
@@ -25,6 +24,7 @@ describe('RemedyNavigationService', () => {
 
   afterEach(() => {
     overlays.open.mockClear();
+    tabs.open.mockClear();
     window.location.hash = '';
   });
 
@@ -45,5 +45,6 @@ describe('RemedyNavigationService', () => {
   it('keeps opening the host list when the action names no host', () => {
     expect(service().open({ kind: 'route', target: 'execution-hosts' })).toBe(true);
     expect(overlays.open).toHaveBeenCalledWith('remote-hosts');
+    expect(tabs.open).toHaveBeenCalledWith({ kind: 'workspace-settings' });
   });
 });

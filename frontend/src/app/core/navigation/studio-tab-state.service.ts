@@ -1,4 +1,4 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, computed, signal } from '@angular/core';
 import type {
   BoardTab,
   DocumentTabHistory,
@@ -7,7 +7,6 @@ import type {
   StudioTabReusePolicy,
 } from './studio-tab';
 import { studioTabKey } from './studio-tab';
-import { StudioPanelStateService } from './studio-panel-state.service';
 import {
   ALL_PROJECTS_BOARD_NAME,
   normalizeTaskTabScope,
@@ -20,6 +19,11 @@ const ALL_PROJECTS = ALL_PROJECTS_BOARD_NAME;
 const ALL_BOARD_TAB: BoardTab = { kind: 'board', projectName: ALL_PROJECTS };
 const ALL_BOARD_KEY = studioTabKey(ALL_BOARD_TAB);
 const DOCUMENT_HISTORY_LIMIT = 50;
+/**
+ * The Increment 3 shell shows one view at a time and has no tab strip to close
+ * views, so only the most recently used views are kept for Back-on-close.
+ */
+const OPEN_VIEW_LIMIT = 20;
 
 interface PersistedState {
   v: number;
@@ -34,21 +38,22 @@ function readStoredTab(tab: PersistedState['tabs'][number]): StudioTab {
     return { ...team, teamMemberId: 'teamMemberId' in team ? team.teamMemberId as string | null : personaId };
   }
   const legacy = tab as { kind?: string; projectName?: string | null };
+  if (legacy?.kind === 'chat-history') return { kind: 'welcome', page: 'chats' };
   return legacy?.kind === 'epics'
     ? { kind: 'workbenches', projectName: legacy.projectName ?? null }
     : tab;
 }
 
 /**
- * Owns the open-editor-tab list and the active tab for the studio shell.
+ * Owns the recently opened views ("tabs") and the active view for the studio
+ * shell. The Increment 3 shell (AGT-5019) shows only the active view.
  *
- * Behaviour mirrors the VS-Code editor surface: opening a tab that is
- * already present focuses it instead of duplicating; closing the active
- * tab returns to the most recently active tab that is still open. When that
- * in-memory history has no survivor, the last remaining tab is the fallback.
- * When the list goes empty the editor surface shows the creative idle
- * empty-state (no tab is active). Drag-reorder is supported through
- * {@link move}.
+ * Opening a view that is already present focuses it instead of duplicating;
+ * closing the active view returns to the most recently active view that is
+ * still open. When that in-memory history has no survivor, the last remaining
+ * view is the fallback. When the list goes empty the shell shows the
+ * workspace overview. At most {@link OPEN_VIEW_LIMIT} views are kept; opening
+ * another drops the least recently used one.
  *
  * Every tab is a first-class, closable tab - including the cross-project
  * "All projects" board (`board:__all__`). On a fresh boot (no persisted
@@ -86,15 +91,8 @@ export class StudioTabStateService {
     return this.isDocumentTab(tab) ? (tab.documentHistory?.entries.length ?? 1) : 0;
   });
 
-  private readonly panels = inject(StudioPanelStateService);
-
   constructor() {
     const hadSnapshot = this.restore();
-    if (this.restoredRetiredChatHistory) {
-      // The Chat History tab was retired in favour of the sidebar Chats
-      // panel; a persisted tab lands on that panel instead.
-      this.panels.open('chats');
-    }
     if (!hadSnapshot) {
       // Fresh boot / dropped payload: seed the cross-project board so the
       // user isn't dropped straight onto the empty-state on first run.
@@ -153,6 +151,7 @@ export class StudioTabStateService {
       return next;
     });
     this.activate(key);
+    this.dropLeastRecentViews();
     this.persist();
     if (emptyProjectEntry) this._emptyProjectEntryRevision.update(revision => revision + 1);
   }
@@ -398,8 +397,6 @@ export class StudioTabStateService {
    * A valid-but-empty tab list counts as a snapshot: it means the user
    * deliberately closed every tab and should land on the empty-state.
    */
-  private restoredRetiredChatHistory = false;
-
   private restore(): boolean {
     if (typeof window === 'undefined') return false;
     try {
@@ -410,8 +407,8 @@ export class StudioTabStateService {
       if (!Array.isArray(parsed.tabs)) return false;
       // Drop retired and future tab kinds that don't round-trip through
       // studioTabKey. This is also the migration for persisted Backlog Triage
-      // tabs from builds that still exposed that feature.
-      this.restoredRetiredChatHistory = parsed.tabs.some(t => (t as { kind?: string })?.kind === 'chat-history');
+      // tabs from builds that still exposed that feature. A retired Chat
+      // History tab becomes the Chat sessions view (readStoredTab).
       const safeTabs = parsed.tabs.map(readStoredTab).filter(t => {
         try { return typeof studioTabKey(t) === 'string'; }
         catch { return false; }
@@ -421,7 +418,7 @@ export class StudioTabStateService {
       const normalizedTabs = this._tabs();
       const activeKey = parsed.activeKey?.startsWith('epics:')
         ? `workbenches:${parsed.activeKey.slice('epics:'.length)}`
-        : parsed.activeKey;
+        : parsed.activeKey === 'chat-history' ? 'welcome:chats' : parsed.activeKey;
       const validKey = normalizedTabs.some(t => studioTabKey(t) === activeKey);
       this._activeKey.set(
         validKey
@@ -525,7 +522,7 @@ export class StudioTabStateService {
       case 'structure':
         return { kind: 'structure', ...(tab.projectName ? { projectName: tab.projectName } : {}) };
       case 'welcome':
-        return { kind: 'welcome' };
+        return tab.page === 'projects' || tab.page === 'chats' ? { kind: 'welcome', page: tab.page } : { kind: 'welcome' };
     }
   }
 
@@ -665,11 +662,23 @@ export class StudioTabStateService {
   }
 
   private activate(key: string): void {
-    // Only a real switch hands the ActivityBar marker to the editor; a boot-time
-    // route restore re-activating the same tab must keep a persisted panel marker.
-    if (this._activeKey() !== key) this.panels.noteEditorActivation();
     this._activeKey.set(key);
     this.recordActivation(key);
+  }
+
+  /** Keep the newest {@link OPEN_VIEW_LIMIT} views; views never activated this session count as oldest. */
+  private dropLeastRecentViews(): void {
+    const list = this._tabs();
+    if (list.length <= OPEN_VIEW_LIMIT) return;
+    const recent = new Map(this.activationHistory.map((key, index) => [key, index]));
+    const keep = new Set(list
+      .map((tab, index) => ({ key: studioTabKey(tab), rank: recent.get(studioTabKey(tab)) ?? index - list.length }))
+      .sort((left, right) => right.rank - left.rank)
+      .slice(0, OPEN_VIEW_LIMIT)
+      .map(entry => entry.key));
+    const next = list.filter(tab => keep.has(studioTabKey(tab)));
+    this._tabs.set(next);
+    this.reconcileActivationHistory(next);
   }
 
   private recordActivation(key: string | null): void {

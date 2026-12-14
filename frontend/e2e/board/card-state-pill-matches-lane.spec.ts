@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { dismissDevErrorDialog } from '../helpers/theme';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * The card "Running" cue must follow the lane, not a stale execution snapshot.
@@ -106,6 +107,7 @@ async function installRoutes(page: Page) {
     }
     route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }).catch(() => undefined);
   });
+  await stubMockedStudioSession(page);
 
   await page.route('**/api/v1/studio/auth/status', (route) =>
     route.fulfill({
@@ -182,7 +184,7 @@ async function gotoBoard(page: Page): Promise<void> {
   await installRoutes(page);
   await page.goto('/?includeFixtures=true');
   await page.waitForLoadState('domcontentloaded');
-  await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+  await expect(page.locator('[data-testid="studio-board"]').first())
     .toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[data-testid="task-card"]').first()).toBeVisible({ timeout: 15_000 });
 }

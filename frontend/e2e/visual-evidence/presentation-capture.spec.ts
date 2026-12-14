@@ -199,6 +199,8 @@ async function openDecisionTask(page: Page): Promise<void> {
 
 async function openProjectHub(page: Page): Promise<void> {
   await openBoard(page);
+  // AGT-5019: the Explorer tree is the sidebar Projects page.
+  await page.getByTestId('studio-nav-projects').click();
   const row = page.getByTestId(`studio-explorer-project-${DEMO_APP}`);
   await expect(row).toBeVisible();
   await row.getByRole('button', { name: 'Open Deck' }).click();
@@ -227,7 +229,7 @@ test('presentation still 03 - review evidence', async ({ page }, testInfo) => {
 
 test('presentation still 04 - orchestrator conversation', async ({ page }, testInfo) => {
   await openBoard(page);
-  await page.getByTestId('studio-titlebar-chat').click();
+  await page.getByTestId('studio-nav-chat').click();
   await expect(page.getByTestId('orch-side-sheet')).toBeVisible();
   await expect(page.getByTestId('orchestrator-conversation')).toContainText('MVP walkthrough');
   await captureBoth(page, testInfo, '04', 'orchestrator-conversation');

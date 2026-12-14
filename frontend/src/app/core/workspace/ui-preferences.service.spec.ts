@@ -166,39 +166,26 @@ describe('UiPreferencesService', () => {
     expect(svc.treeMetricView()).toBe('numbers');
   });
 
-  it('mirrors a sibling tab taskNavCollapsed write via the storage event', () => {
+  it('mirrors a sibling tab sidebar rail write via the storage event (AGT-5019)', () => {
     const svc = TestBed.inject(UiPreferencesService);
-    expect(svc.taskNavCollapsed()).toBe(false);
+    svc.setSidebarCollapsed(false);
+    expect(svc.sidebarCollapsed()).toBe(false);
 
     window.dispatchEvent(
       new StorageEvent('storage', {
-        key: 'taskNavCollapsed',
+        key: 'atp.studio.sidebarCollapsed.v1',
         newValue: '1',
         storageArea: localStorage,
       }),
     );
-    expect(svc.taskNavCollapsed()).toBe(true);
-  });
-
-  it('mirrors a sibling tab sideSheetWidth write via the storage event', () => {
-    const svc = TestBed.inject(UiPreferencesService);
-    expect(svc.sideSheetWidth()).toBe(280);
-
-    window.dispatchEvent(
-      new StorageEvent('storage', {
-        key: 'sideSheetWidth',
-        newValue: '420',
-        storageArea: localStorage,
-      }),
-    );
-    expect(svc.sideSheetWidth()).toBe(420);
+    expect(svc.sidebarCollapsed()).toBe(true);
+    svc.setSidebarCollapsed(false);
   });
 
   it('ignores storage events targeting unrelated keys', () => {
     const svc = TestBed.inject(UiPreferencesService);
     const before = {
-      nav: svc.taskNavCollapsed(),
-      width: svc.sideSheetWidth(),
+      sidebar: svc.sidebarCollapsed(),
       metrics: svc.treeMetricView(),
     };
     window.dispatchEvent(
@@ -208,8 +195,7 @@ describe('UiPreferencesService', () => {
         storageArea: localStorage,
       }),
     );
-    expect(svc.taskNavCollapsed()).toBe(before.nav);
-    expect(svc.sideSheetWidth()).toBe(before.width);
+    expect(svc.sidebarCollapsed()).toBe(before.sidebar);
     expect(svc.treeMetricView()).toBe(before.metrics);
   });
 });

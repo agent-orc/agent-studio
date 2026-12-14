@@ -54,7 +54,7 @@ interface SettingsRailItem {
  * scattered workspace overlays: one rail + panel with a clean Global-vs-
  * Workspace grouping.
  *
- * Global group (per-user / app-wide): Appearance (Theme + Activity bar),
+ * Global group (per-user / app-wide): Appearance (Theme + sidebar),
  * Updates, Workspaces (registry management), Task Server (the durable task
  * server's URL, store, evidence git, client registry and management sweeps -
  * AGT-1924), Environment, Orchestrator (the platform-global lifecycle flags
@@ -132,7 +132,7 @@ export class WorkspaceOverlaysComponent {
   readonly railItems: readonly SettingsRailItem[] = [
     { key: 'overview', label: 'Overview', description: 'Everything in one place, split into Global and Workspace.', icon: 'grid', group: 'general' },
     { key: 'first-run', label: 'First-run checklist', description: 'Set up access, a project, an execution host, and a proof card.', icon: 'list', group: 'general' },
-    { key: 'appearance', label: 'Appearance', description: 'Theme and activity-bar side. Applies to you everywhere.', icon: 'sun', group: 'global' },
+    { key: 'appearance', label: 'Appearance', description: 'Theme, token set and sidebar. Applies to you everywhere.', icon: 'sun', group: 'global' },
     { key: 'access', label: 'Access', description: 'Users, groups, service accounts, API tokens, role bindings, and runner enrollments.', icon: 'settings', group: 'global' },
     { key: 'updates', label: 'Updates', description: 'Keep this instance in sync with stable.', icon: 'refresh', group: 'global' },
     { key: 'workspaces', label: 'Workspaces', description: 'Manage every workspace and its projects.', icon: 'folder', group: 'global' },

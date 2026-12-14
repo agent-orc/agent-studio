@@ -73,6 +73,35 @@ references, including literal inline style bindings. Existing debt lives in
 `scripts/style-token-baseline.json`; `--shrink` only removes debt, and the guard
 rejects growth against the checked-in baseline.
 
+## Studio shell (Increment 3)
+
+AGT-5019 replaced the VS Code-like layout and the legacy header layout (and
+their `vsCodeLayout` flag) with the shell of prototype Increment 3
+(`docs/design/prototype-inc3/`). `StudioShellComponent` renders:
+
+- a sidebar with the groups Work, Context, Run and Administration
+  (`components/studio-sidebar`, items and their views in `studio-nav.model.ts`).
+  It is 212 px wide or a 56 px icon rail; `UiPreferencesService.sidebarCollapsed`
+  stores the choice and the Appearance settings offer it too. Below 820 px the
+  sidebar is a drawer opened from the header menu button. Product and approver
+  sessions see only the Work and Context items they could reach before;
+- the header: project picker, elevation, global search (Ctrl K), deploy state
+  (Studio deploy identity and develop state), new-task defaults, theme, Needs
+  you and account;
+- a view bar that names the open view, shows the view tabs of the active area
+  and hosts the board and task toolbars (`studio-tab-actions`);
+- one view at a time, and the `<app-status-bar>` footer with the weekly quota.
+
+`StudioTabStateService` keeps the 20 most recently used views for Back-on-close;
+there is no tab strip. The retired sidebar panels became pages or panels: the
+Explorer tree is the Projects page (`#/projects`), the chat session list the
+Chat sessions page (`#/chats`, also the target of the retired
+`#/chat-history`), the Filters panel the board's Filters toolbar button (`/`
+opens it), and the Agents / CLI panel the CLI management of Workspace settings; its per-project CLI permission modes now sit in the project hub's Settings section.
+The legacy header's Dev tools menu is the System tools menu in the Workspace
+settings view bar. `docs/design/README.md` ("Shell mapping") lists what each
+sidebar item opens.
+
 ## Runtime token sets and foreground roles
 
 `ThemeService` owns two independent choices. `atp.studio.theme` remains the
@@ -636,7 +665,7 @@ does not open the generic error dialog. The limited status bar identifies the
 board without showing a fabricated local runner state. The server remains the
 authority for every request.
 
-For restricted sessions, the Explorer groups projects returned by the
+For restricted sessions, the project directory groups projects returned by the
 authorized `/api/projects` list under Projects headings. The public demo
 banner skips its environment flag read for restricted signed-in roles. The DEV
 favicon check waits for operator access before reading that endpoint.
@@ -744,8 +773,8 @@ schema, transient-state boundary,
 route map, and visual ownership diagram are in
 [Studio Route Restoration](../../concepts/studio-route-restoration.md).
 
-The status-bar Feed and left-rail Activity controls focus the same workspace
-feed tab at `#/feed`. Its active state follows the selected tab, and opening it
+The status-bar Feed control and the Overview area's Activity view tab focus the
+same workspace feed view at `#/feed`. Its active state follows the selected tab, and opening it
 marks workspace alerts seen. Project Hub feed entries and
 `#/project/<slug>/feed` retain their project-scoped overlay behavior.
 
@@ -796,16 +825,13 @@ the bounded stack with the current target; transient viewer modes remain local
 component state. On hydration, an explicit stable route still wins over the
 persisted active target and reconciles the matching document history entry.
 
-The tab strip keeps project or task identity in a compact prefix chip and the
+The view bar keeps project or task identity in a compact prefix chip and the
 title on the same line. Wiki targets carry the catalogue title derived from
 front matter or the first H1, with a humanized path only as a loading fallback.
-Long visible titles are shortened at a word boundary while the full title and
-path remain in the tooltip. Tabs have a legible minimum width and horizontal
-overflow instead of shrinking below that width; active styling and close-button
-alignment are stable in both themes.
+Long visible titles are shortened at a word boundary.
 
 The workspace Activity Feed is the embedded `#/feed` main view and is opened
-by the Activity icon. Its capped backend snapshots are rendered through a
+from the Activity view tab of the sidebar Overview area. Its capped backend snapshots are rendered through a
 bounded, variable-height history window based on the Activity scroll fix, so
 live prepends preserve the operator's reading position without FixedSize
 virtual-scroll assumptions. The entry default is all projects and all event
@@ -997,8 +1023,8 @@ occur. It is not a claim about tunnel transfer time.
   Pipeline reuses the parsed diagram from `/pipeline-definition`, including
   validation issues when the file is invalid. Production approvals and running
   aborts require confirmation; the server remains the authority for refusals.
-  At phone widths the shell hides its Explorer sidebar so the Deploy cards use
-  the editor width while the activity bar stays available.
+  At phone widths the shell closes its sidebar drawer so the Deploy cards use
+  the full view width.
 - The Operations environment cards and the Deploy Runbooks tab show repository-defined
   runbooks for each environment. The tab stays deferred until opened and marks
   itself current for assistive technology. They read

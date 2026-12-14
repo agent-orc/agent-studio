@@ -4,12 +4,18 @@ import * as path from 'path';
 import { api } from '../helpers/api';
 import { createJob, getJob, moveJob } from '../helpers/jobs';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { openAreaView, viewTitle } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-3836 (playthrough AGT-3796, finding F9): at 390 px the 48 px activity
  * rail stayed, Area and Tag stacked above the lane, the first card started at
  * about y=500, the board tab read "All" because the tab actions took the row,
  * earlier tabs scrolled off the left edge, and "Code Review" clipped.
+ *
+ * AGT-5019: the Increment 3 shell has no rail and no tab strip. On a phone the
+ * sidebar is a drawer opened from the header menu button, and the view bar
+ * names the one open view and carries its actions.
  *
  * The board test is fully mocked (`--mocked` screenshots); the pane-tab test
  * opens a real fixture card. Both themes.
@@ -71,6 +77,7 @@ async function bootBoard(page: Page, viewport: { width: number; height: number }
   });
   // Specific routes after the catch-all: Playwright matches the newest first.
   await page.route('**/api/**', (route) => json(route, []));
+  await stubMockedStudioSession(page);
   await page.route('**/api/v1/studio/auth/status', (route) =>
     json(route, { profile: 'local', bootstrapRequired: false, authenticated: false, user: null }));
   await page.route('**/api/crash-recovery/pending', (route) => json(route, { pending: [] }));
@@ -114,14 +121,14 @@ async function bootBoard(page: Page, viewport: { width: number; height: number }
   return errors;
 }
 
-/** Every visible control of a strip lies inside the viewport. */
-async function expectControlsOnScreen(strip: Locator, width: number, label: string): Promise<void> {
+/** Every visible control of a strip lies inside the viewport. A view without view tabs or actions has none. */
+async function expectControlsOnScreen(strip: Locator, width: number, label: string, requireControls = true): Promise<void> {
   const boxes = await strip.locator('button, select, [role="tab"]').evaluateAll((els) => els
     .map((el) => ({ el, r: el.getBoundingClientRect() }))
     .filter(({ el, r }) => r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'
       && !el.closest('[aria-hidden="true"]'))
     .map(({ el, r }) => ({ text: (el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40), left: r.left, right: r.right })));
-  expect(boxes.length, `${label}: controls render`).toBeGreaterThan(0);
+  if (requireControls) expect(boxes.length, `${label}: controls render`).toBeGreaterThan(0);
   for (const box of boxes) {
     expect(box.left, `${label}: "${box.text}" starts on screen`).toBeGreaterThanOrEqual(-0.5);
     expect(box.right, `${label}: "${box.text}" ends on screen`).toBeLessThanOrEqual(width + 0.5);
@@ -151,11 +158,12 @@ test.describe('Phone shell gives the content the screen (AGT-3836)', () => {
       const errors = await bootBoard(page, PHONE);
       await setTheme(page, theme);
 
-      // The rail gives way: the editor starts at the left edge.
-      await expect(page.getByTestId('studio-activity-bar')).toBeHidden();
-      const editor = await page.getByTestId('studio-editor').boundingBox();
-      expect(editor!.x).toBe(0);
-      expect(editor!.width).toBe(PHONE.width);
+      // The sidebar gives way: the view starts at the left edge.
+      await expect(page.getByTestId('studio-sidebar')).toBeHidden();
+      await expect(page.getByTestId('studio-nav-menu')).toBeVisible();
+      const view = await page.getByTestId('studio-main').boundingBox();
+      expect(view!.x).toBe(0);
+      expect(view!.width).toBe(PHONE.width);
 
       // The first card is on screen above the status bar, without scrolling.
       const card = await page.getByTestId('task-card').first().boundingBox();
@@ -170,129 +178,104 @@ test.describe('Phone shell gives the content the screen (AGT-3836)', () => {
       ]);
       expect(Math.abs(area!.y - tag!.y), 'Area and Tag on one row').toBeLessThanOrEqual(1);
 
-      // Only the active tab shows, with its full label; the rest sit in the overflow menu.
-      const tabbar = page.getByTestId('studio-tabbar');
-      await expect(page.locator('.studio-tab:visible')).toHaveCount(1);
-      await expect(page.getByTestId('studio-tab-board:__all__')).toBeVisible();
-      expect(await clippedLabels(tabbar.locator('.studio-tab__title'))).toEqual([]);
-      await expectControlsOnScreen(tabbar, PHONE.width, `${theme} tab bar`);
-      // The board actions take their own row inside the tab bar instead of the tab's room.
+      // The view bar names the board in full and keeps every action on screen.
+      const viewbar = page.getByTestId('studio-viewbar');
+      await expect(viewTitle(page)).toContainText('Board');
+      expect(await clippedLabels(viewTitle(page))).toEqual([]);
+      await expectControlsOnScreen(viewbar, PHONE.width, `${theme} view bar`);
       const [bar, addTask] = await Promise.all([
-        tabbar.boundingBox(), page.getByTestId('studio-board-add-task').boundingBox(),
+        viewbar.boundingBox(), page.getByTestId('studio-board-add-task').boundingBox(),
       ]);
-      expect(addTask!.y + addTask!.height, 'Add task inside the tab bar').toBeLessThanOrEqual(bar!.y + bar!.height + 0.5);
+      expect(addTask!.y + addTask!.height, 'Add task inside the view bar').toBeLessThanOrEqual(bar!.y + bar!.height + 0.5);
       await page.screenshot({ path: path.join(RESULTS_DIR, `phone-board-390-${theme}--mocked.png`) });
 
-      const overflow = page.getByTestId('studio-tab-overflow');
-      await expect(overflow).toHaveAttribute('aria-label', 'Open tabs: 3');
-      await overflow.click();
-      const rows = page.locator('[data-testid^="studio-tab-overflow-menu-item-"]');
-      await expect(rows).toHaveCount(3);
-      await page.screenshot({ path: path.join(RESULTS_DIR, `phone-tab-overflow-390-${theme}--mocked.png`) });
-      await rows.filter({ hasText: 'Documents' }).click();
-      await expect(page.getByTestId('studio-tab-workbenches:__all__')).toBeVisible();
-      await expect(page.getByTestId('studio-tab-board:__all__')).toBeHidden();
-      await expectControlsOnScreen(tabbar, PHONE.width, `${theme} tab bar after switch`);
+      // The drawer carries the other areas and closes after a choice.
+      await page.getByTestId('studio-nav-menu').click();
+      await expect(page.getByTestId('studio-sidebar')).toBeVisible();
+      await page.screenshot({ path: path.join(RESULTS_DIR, `phone-drawer-390-${theme}--mocked.png`) });
+      await page.getByTestId('studio-nav-documents').click();
+      await expect(page.getByTestId('studio-sidebar')).toBeHidden();
+      await expect(viewTitle(page)).toContainText('Documents');
+      // Documents is a single view with no view tabs or view bar actions.
+      await expectControlsOnScreen(viewbar, PHONE.width, `${theme} view bar after switch`, false);
 
-      // The rail's Activity destination moved into the header More menu.
-      await page.getByTestId('cockpit-header-more').click();
-      await expect(page.getByTestId('cockpit-header-more-menu-item-dossiers')).toBeVisible();
-      await page.getByTestId('cockpit-header-more-menu-item-activity').click();
-      await expect(page.getByTestId('studio-tab-feed')).toBeVisible();
+      // The former rail Activity destination is a view tab of Overview.
+      await openAreaView(page, 'overview', 'feed');
+      await expect(viewTitle(page)).toContainText('Activity across projects');
       expect(errors, 'no page errors').toEqual([]);
     });
   }
 
   for (const width of [375, 390]) {
-    for (const count of [1, 2]) {
-      test(`board controls have distinct pointer and keyboard targets at ${width}px with ${count} tab(s)`, async ({ page }) => {
-        await bootBoard(page, { width, height: PHONE.height }, { ...OPEN_TABS, tabs: OPEN_TABS.tabs.slice(-count) });
-        const theme = width === 375 ? 'dark' : 'light';
-        await setTheme(page, theme);
-        const tab = page.getByRole('tab', { selected: true });
-        const close = page.getByTestId('studio-tab-close-board:__all__');
-        const group = page.getByTestId('studio-board-dossier-toggle');
-        const add = page.getByTestId('studio-board-add-task');
-        const overflow = page.getByTestId('studio-tab-overflow');
-        await expect(overflow).toHaveCount(count - 1);
-        for (const control of [tab, close, group, add, ...(count === 2 ? [overflow] : [])]) {
-          expect(await control.evaluate(el => {
-            const r = el.getBoundingClientRect();
-            return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-          }), await control.getAttribute('data-testid') ?? 'selected tab').toBe(true);
-        }
+    test(`board controls have distinct pointer and keyboard targets at ${width}px`, async ({ page }) => {
+      await bootBoard(page, { width, height: PHONE.height });
+      const theme = width === 375 ? 'dark' : 'light';
+      await setTheme(page, theme);
+      const menu = page.getByTestId('studio-nav-menu');
+      const filters = page.getByTestId('studio-board-filters-toggle');
+      const group = page.getByTestId('studio-board-dossier-toggle');
+      const add = page.getByTestId('studio-board-add-task');
+      for (const control of [menu, filters, group, add]) {
+        expect(await control.evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        }), await control.getAttribute('data-testid') ?? 'control').toBe(true);
+      }
 
-        await tab.focus();
-        await page.keyboard.press('Tab');
-        await expectFocusRing(close);
-        await page.screenshot({ path: path.join(RESULTS_DIR, `board-focus-${width}-${count}-${theme}--mocked.png`) });
-        await page.keyboard.press('Shift+Tab');
-        await expectFocusRing(tab);
-        await page.keyboard.press('Enter');
-        await expect(tab).toHaveAttribute('aria-selected', 'true');
-        await page.keyboard.press('Tab');
-        if (count === 2) {
-          await page.keyboard.press('Tab');
-          await expectFocusRing(overflow);
-        }
-        await page.keyboard.press('Tab');
-        await expectFocusRing(group);
-        await page.keyboard.press('Space');
-        await expect(group).toHaveAttribute('aria-pressed', 'true');
-        await page.keyboard.press('Tab');
-        await expectFocusRing(add);
-        await page.keyboard.press('Enter');
-        const dismiss = page.getByTestId('create-dialog-close');
-        await expect(dismiss).toBeVisible();
-        await dismiss.press('Enter');
-        await expect(dismiss).toBeHidden();
-        await close.press('Enter');
-        await expect(close).toHaveCount(0);
-      });
-    }
+      await filters.focus();
+      await page.keyboard.press('Tab');
+      await expectFocusRing(group);
+      await page.screenshot({ path: path.join(RESULTS_DIR, `board-focus-${width}-${theme}--mocked.png`) });
+      await page.keyboard.press('Shift+Tab');
+      await expectFocusRing(filters);
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Space');
+      await expect(group).toHaveAttribute('aria-pressed', 'true');
+      await page.keyboard.press('Tab');
+      await expectFocusRing(add);
+      await page.keyboard.press('Enter');
+      const dismiss = page.getByTestId('create-dialog-close');
+      await expect(dismiss).toBeVisible();
+      await dismiss.press('Enter');
+      await expect(dismiss).toBeHidden();
+    });
   }
 
-  test('More opens Team from Magazine and returns focus on Escape', async ({ page }) => {
+  test('the phone drawer opens Team after Magazine', async ({ page }) => {
     await bootBoard(page, PHONE);
-    const more = page.getByTestId('cockpit-header-more');
-    await more.click();
-    await page.getByTestId('cockpit-header-more-menu-item-magazine').click();
+    await openAreaView(page, 'overview', 'magazine');
     await expect(page.getByTestId('magazine-view')).toBeVisible();
-    await more.press('Enter');
-    const team = page.getByRole('menuitem', { name: 'Team', exact: true });
+    const menu = page.getByTestId('studio-nav-menu');
+    // Reach the menu button by keyboard: a focus() after the mouse clicks above shows no focus ring.
+    await menu.focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expectFocusRing(menu);
+    await page.keyboard.press('Enter');
+    const team = page.getByTestId('studio-nav-team');
     await expect(team).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expectFocusRing(more);
+    await team.focus();
     await page.keyboard.press('Enter');
-    const rows = page.getByRole('menuitem');
-    await expect(rows.first()).toBeFocused();
-    const itemCount = await rows.count();
-    for (let i = 0; i < itemCount && !await team.evaluate(el => el === document.activeElement); i++) {
-      await page.keyboard.press('ArrowDown');
-    }
-    await expect(team).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(page.getByTestId('studio-tab-team:all').getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('studio-sidebar')).toBeHidden();
+    await expect(viewTitle(page)).toContainText('Team');
     await expect(page.getByTestId('team-page')).toBeVisible();
   });
 
-  test('desktop keeps the rail, every tab, and no overflow control', async ({ page }) => {
+  test('desktop keeps the sidebar beside the view and needs no menu button', async ({ page }) => {
     const errors = await bootBoard(page, DESKTOP);
-    await expect(page.getByTestId('studio-activity-bar')).toBeVisible();
-    await expect(page.locator('.studio-tab:visible')).toHaveCount(3);
-    await expect(page.getByTestId('studio-tab-overflow')).toBeHidden();
-    await page.getByTestId('cockpit-header-more').click();
-    await expect(page.getByTestId('cockpit-header-more-menu-item-activity')).toHaveCount(0);
-    await expect(page.getByTestId('cockpit-header-more-menu-item-dossiers')).toHaveCount(0);
-    await expect(page.getByTestId('cockpit-header-more-menu-item-team')).toHaveCount(0);
-    await page.keyboard.press('Escape');
-    const team = page.getByTestId('studio-titlebar-team');
+    await expect(page.getByTestId('studio-sidebar')).toBeVisible();
+    await expect(page.getByTestId('studio-nav-menu')).toBeHidden();
+    const [sidebar, view] = await Promise.all([
+      page.getByTestId('studio-sidebar').boundingBox(), page.getByTestId('studio-main').boundingBox(),
+    ]);
+    expect(view!.x).toBeGreaterThanOrEqual(sidebar!.x + sidebar!.width - 1);
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       await page.screenshot({ path: path.join(RESULTS_DIR, `desktop-navigation-${theme}--mocked.png`) });
     }
-    await team.click();
-    await expect(page.getByTestId('studio-tab-team:all').getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+    await page.getByTestId('studio-nav-team').click();
+    await expect(page.getByTestId('studio-nav-team')).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('team-page')).toBeVisible();
     expect(errors, 'no page errors').toEqual([]);
   });
 });

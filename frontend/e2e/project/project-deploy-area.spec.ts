@@ -41,6 +41,8 @@ const results = process.env.JOB_RESULTS_DIR ?? path.resolve(__dirname, '..', '..
 const MISSING = Symbol('missing route');
 // AGT-3879 running Studio instance fixtures; imports hoist, so this sits apart from the shared import block.
 import { instanceDeployFixture } from '../../src/app/features/project-detail/testing/instance-deploy-fixtures';
+import { openProjectDirectory } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 /** Refreshes the area after moving the pinned clock: the AGT-3879 instance section re-reads when the area clock moves. */
 async function refreshLater(page: Page, seconds: number): Promise<void> {
   await page.clock.setFixedTime(new Date(DEPLOY_FIXTURE_NOW + seconds * 1000));
@@ -79,6 +81,7 @@ const HOST_ONLY = { status: MISSING, releases: MISSING, deployments: MISSING };
 
 async function mockApp(page: Page, deploy: DeployMocks, missingCheckout = false): Promise<void> {
   await page.route('**/api/**', route => route.fulfill(json([])).catch(() => undefined));
+  await stubMockedStudioSession(page);
   await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill(json({
     negotiateVersion: 1, connectionId: 'deploy-area-mock', connectionToken: 'deploy-area-mock',
     availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }],
@@ -219,6 +222,14 @@ async function openDeploy(page: Page, deploy: DeployMocks, navigationTimeoutMs =
   await page.evaluate(() => document.querySelectorAll('[data-testid="error-dialog-overlay"], vite-error-overlay')
     .forEach(element => ((element as HTMLElement).style.display = 'none')));
   await expect(page.getByTestId('project-deploy-area')).toBeVisible({ timeout: 60_000 });
+}
+
+/** The project's Operations row lives in the project directory (the former Explorer tree). */
+async function openProjectOperations(page: Page): Promise<void> {
+  await openProjectDirectory(page);
+  const row = page.getByTestId(`studio-explorer-project-operations-${PROJECT}`);
+  if (!(await row.isVisible())) await page.getByTestId(`studio-explorer-project-${PROJECT}`).click();
+  await row.click();
 }
 
 async function capture(page: Page, name: string): Promise<void> {
@@ -535,7 +546,7 @@ test.describe('Project Deploy area (mocked)', () => {
       dora: { successfulProductionDeploys: 1, deploysPerWeek: 0.25, medianCardToProductionHours: null,
         cardsMeasured: 0, changeFailureRate: 0, medianRecoveryHours: null, recoveriesMeasured: 0 },
     }));
-    await page.getByTestId(`studio-explorer-project-operations-${PROJECT}`).click();
+    await openProjectOperations(page);
     await expect(page.getByTestId('operations-release-release-35')).toBeVisible();
     const firstPageRequests: string[] = [];
     await page.route(`**${DEPLOY}/releases/page?*`, route => {
@@ -579,7 +590,7 @@ test.describe('Project Deploy area (mocked)', () => {
       { spanId: '3333333333333333', parentSpanId: '2222222222222222', name: 'inventory HTTP', kind: 'CLIENT',
         startedAt: '2026-10-20T00:00:00.100Z', durationMs: 780, failed: true, attributes: {} },
     ]));
-    await page.getByTestId(`studio-explorer-project-operations-${PROJECT}`).click();
+    await openProjectOperations(page);
     await page.getByTestId('operations-search-traces').click();
     await expect(page.getByTestId('operations-traces')).toContainText('GET /checkout');
     await page.getByTestId('operations-search-logs').click();

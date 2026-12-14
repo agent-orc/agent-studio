@@ -10,7 +10,6 @@ import {
   withProjectHubRoute,
 } from '../../project-detail/route';
 import { WorkspaceManagerService } from '../../../core/workspace/workspace-manager.service';
-import { FeatureFlagsService } from '../../../services/feature-flags.service';
 import { TaskService } from '../../../services/task.service';
 import { withRouteSegment } from '../../../core/navigation/url-hash.util';
 import type { StudioTab, StudioTabReusePolicy, WikiTabTarget } from '../../../core/navigation/studio-tab';
@@ -23,7 +22,6 @@ import { StudioTabStateService } from '../../../core/navigation/studio-tab-state
  */
 @Injectable({ providedIn: 'root' })
 export class ProjectHubUrlService {
-  private readonly featureFlags = inject(FeatureFlagsService);
   private readonly tabs = inject(StudioTabStateService);
   private readonly tasks = inject(TaskService);
   private readonly workspaceManager = inject(WorkspaceManagerService);
@@ -37,12 +35,11 @@ export class ProjectHubUrlService {
 
   constructor() {
     effect(() => {
-      const studio = this.featureFlags.vsCodeLayout();
       const started = this.started();
       const loaded = this.registryLoaded();
       this.projects();
       const tab = this.tabs.activeTab();
-      if (!studio || !started || !loaded) return;
+      if (!started || !loaded) return;
       untracked(() => {
         if (!this.routeInitialized) {
           this.routeInitialized = true;

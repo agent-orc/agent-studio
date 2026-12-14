@@ -9,11 +9,6 @@ import { DestroyRef, computed, inject, Injectable, signal } from '@angular/core'
  * Browser-local signals persist through reload and mirror sibling-tab writes.
  * Surface density is independent of the retired compactCards preference.
  *
- * `startResize` lives here because the drag handlers it installs
- * directly call `sideSheetWidth.set` on every mousemove and persist
- * on mouseup; keeping that flow inside the service avoids leaking
- * "I am editing the side-sheet width right now" state into the shell.
- *
  * F24: a `storage` listener mirrors writes from sibling browser tabs
  * back into the local signals so two tabs of the same app converge on
  * a shared UI posture within a single event loop. localStorage is
@@ -27,11 +22,12 @@ function surfaceDensity(value: string | null): SurfaceDensity {
   return value === 'default' || value === 'cozy' ? value : 'compact';
 }
 
-const STORAGE_KEY_TASK_NAV = 'taskNavCollapsed';
+// AGT-5019: the legacy focused view (task nav and its resizable width) was
+// removed with the legacy layout; its keys are cleared on boot.
+const RETIRED_FOCUSED_VIEW_KEYS = ['taskNavCollapsed', 'sideSheetWidth', 'collapsedGroups'];
 // AGT-2035: the card-density feature was abolished. `compactCards` is no longer
 // a live preference; the key is proactively cleared on boot (see constructor).
 const STORAGE_KEY_COMPACT_CARDS = 'compactCards';
-const STORAGE_KEY_SIDE_SHEET_WIDTH = 'sideSheetWidth';
 const STORAGE_KEY_GROUP_BY_DOSSIER = 'boardGroupByDossier';
 const STORAGE_KEY_OPEN_PROJECT_CHAT_ON_ENTRY = 'atp.studio.openProjectChatOnEntry.v1';
 const STORAGE_KEY_CHAT_METADATA = 'atp.studio.chatMetadata.enabled.v1';
@@ -41,6 +37,8 @@ const STORAGE_KEY_CHAT_METADATA = 'atp.studio.chatMetadata.enabled.v1';
 // is proactively cleared on boot (see constructor).
 const STORAGE_KEY_ORCHESTRATOR_SETTINGS_OPEN = 'orchestratorSettingsOpen';
 const STORAGE_KEY_TREE_METRICS = 'atp.studio.explorer.metrics';
+/** Increment 3 shell sidebar shown as the 56 px icon rail (AGT-5019). */
+const STORAGE_KEY_SIDEBAR_COLLAPSED = 'atp.studio.sidebarCollapsed.v1';
 
 @Injectable({ providedIn: 'root' })
 export class UiPreferencesService {
@@ -48,12 +46,8 @@ export class UiPreferencesService {
   private readonly density = signal<SurfaceDensity>(this.savedSurfaceDensity());
   readonly surfaceDensity = this.density.asReadonly();
 
-  readonly taskNavCollapsed = signal<boolean>(localStorage.getItem(STORAGE_KEY_TASK_NAV) === '1');
   readonly treeMetricView = signal<'numbers' | 'dots'>(
     localStorage.getItem(STORAGE_KEY_TREE_METRICS) === 'dots' ? 'dots' : 'numbers',
-  );
-  readonly sideSheetWidth = signal<number>(
-    parseInt(localStorage.getItem(STORAGE_KEY_SIDE_SHEET_WIDTH) ?? '280'),
   );
   /** Project Chat is the standard project entry unless the operator opts out. */
   readonly openProjectChatOnEntry = signal<boolean>(
@@ -74,7 +68,8 @@ export class UiPreferencesService {
    */
   readonly groupByDossier = signal<boolean>(localStorage.getItem(STORAGE_KEY_GROUP_BY_DOSSIER) === '1');
 
-  private resizing = false;
+  /** The shell sidebar shows only its icon rail. Persisted per browser like the other UI preferences. */
+  readonly sidebarCollapsed = signal<boolean>(localStorage.getItem(STORAGE_KEY_SIDEBAR_COLLAPSED) === '1');
 
   constructor() {
     this.reflectSurfaceDensity();
@@ -86,6 +81,9 @@ export class UiPreferencesService {
     // hash. Drop the modal's stale open-flag so a saved '1' can never try to
     // reopen a component that no longer exists.
     try { localStorage.removeItem(STORAGE_KEY_ORCHESTRATOR_SETTINGS_OPEN); } catch { /* ignore */ }
+    for (const key of RETIRED_FOCUSED_VIEW_KEYS) {
+      try { localStorage.removeItem(key); } catch { /* ignore */ }
+    }
     if (typeof window !== 'undefined') {
       window.addEventListener('storage', this.onStorageEvent);
       this.destroyRef.onDestroy(() => window.removeEventListener('storage', this.onStorageEvent));
@@ -108,14 +106,6 @@ export class UiPreferencesService {
         this.density.set(surfaceDensity(e.newValue));
         this.reflectSurfaceDensity();
         return;
-      case STORAGE_KEY_TASK_NAV:
-        this.taskNavCollapsed.set(e.newValue === '1');
-        return;
-      case STORAGE_KEY_SIDE_SHEET_WIDTH: {
-        const parsed = parseInt(e.newValue ?? '280');
-        this.sideSheetWidth.set(Number.isFinite(parsed) ? parsed : 280);
-        return;
-      }
       case STORAGE_KEY_GROUP_BY_DOSSIER:
         this.groupByDossier.set(e.newValue === '1');
         return;
@@ -124,6 +114,9 @@ export class UiPreferencesService {
         return;
       case STORAGE_KEY_TREE_METRICS:
         this.treeMetricView.set(e.newValue === 'dots' ? 'dots' : 'numbers');
+        return;
+      case STORAGE_KEY_SIDEBAR_COLLAPSED:
+        this.sidebarCollapsed.set(e.newValue === '1');
         return;
       default:
         return;
@@ -145,11 +138,6 @@ export class UiPreferencesService {
     try { localStorage.setItem(STORAGE_KEY_SURFACE_DENSITY, value); } catch { /* storage blocked */ }
   }
 
-  setTaskNavCollapsed(collapsed: boolean): void {
-    this.taskNavCollapsed.set(collapsed);
-    localStorage.setItem(STORAGE_KEY_TASK_NAV, collapsed ? '1' : '0');
-  }
-
   setTreeMetricView(value: 'numbers' | 'dots'): void {
     this.treeMetricView.set(value);
     localStorage.setItem(STORAGE_KEY_TREE_METRICS, value);
@@ -165,43 +153,14 @@ export class UiPreferencesService {
     localStorage.setItem(STORAGE_KEY_CHAT_METADATA, enabled ? '1' : '0');
   }
 
+  setSidebarCollapsed(collapsed: boolean): void {
+    this.sidebarCollapsed.set(collapsed);
+    try { localStorage.setItem(STORAGE_KEY_SIDEBAR_COLLAPSED, collapsed ? '1' : '0'); } catch { /* storage blocked */ }
+  }
+
   toggleGroupByDossier(): void {
     const value = !this.groupByDossier();
     this.groupByDossier.set(value);
     localStorage.setItem(STORAGE_KEY_GROUP_BY_DOSSIER, value ? '1' : '0');
-  }
-
-
-  /**
-   * Side-sheet drag handler. Adds a `body.resizing` class while drag
-   * is active so the cursor stays as the resize affordance even when
-   * the pointer leaves the handle. Min width 200 px; no max - the
-   * sheet can grow as wide as the viewport allows.
-   */
-  startResize(event: MouseEvent): void {
-    event.preventDefault();
-    this.resizing = true;
-    document.body.classList.add('resizing');
-
-    const startX = event.clientX;
-    const startWidth = this.sideSheetWidth();
-
-    const onMouseMove = (e: MouseEvent) => {
-      if (!this.resizing) return;
-      const deltaX = e.clientX - startX;
-      const newWidth = Math.max(200, startWidth + deltaX);
-      this.sideSheetWidth.set(newWidth);
-    };
-
-    const onMouseUp = () => {
-      this.resizing = false;
-      document.body.classList.remove('resizing');
-      localStorage.setItem(STORAGE_KEY_SIDE_SHEET_WIDTH, this.sideSheetWidth().toString());
-      document.removeEventListener('mousemove', onMouseMove);
-      document.removeEventListener('mouseup', onMouseUp);
-    };
-
-    document.addEventListener('mousemove', onMouseMove);
-    document.addEventListener('mouseup', onMouseUp);
   }
 }

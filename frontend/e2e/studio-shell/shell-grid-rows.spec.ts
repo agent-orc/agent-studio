@@ -5,25 +5,34 @@ import { setTheme } from '../helpers/theme';
 
 const screenshots = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'shell-grid');
 
+/**
+ * Increment 3 shell rows (AGT-5019): inside the main column the header comes
+ * first, the optional quota banner follows it, then the view bar, then the
+ * scrolling view (`studio-main`), which ends on the footer.
+ */
 async function expectShellRows(page: import('@playwright/test').Page, banner: boolean): Promise<void> {
-  const [titlebar, body, footer, quota] = await Promise.all([
+  const [titlebar, viewbar, main, footer, quota] = await Promise.all([
     page.getByTestId('studio-titlebar').boundingBox(),
-    page.getByTestId('studio-body').boundingBox(),
+    page.getByTestId('studio-viewbar').boundingBox(),
+    page.getByTestId('studio-main').boundingBox(),
     page.getByTestId('studio-statusbar').boundingBox(),
     banner ? page.getByTestId('workspace-quota-status').boundingBox() : Promise.resolve(null),
   ]);
   expect(titlebar).not.toBeNull();
-  expect(body).not.toBeNull();
+  expect(viewbar).not.toBeNull();
+  expect(main).not.toBeNull();
   expect(footer).not.toBeNull();
+  expect(titlebar!.y, 'header starts the main column').toBeCloseTo(0, 0);
   if (banner) {
     expect(quota).not.toBeNull();
-    expect(quota!.y, 'quota follows titlebar').toBeCloseTo(titlebar!.y + titlebar!.height, 0);
+    expect(quota!.y, 'quota follows the header').toBeCloseTo(titlebar!.y + titlebar!.height, 0);
     expect(quota!.height, 'quota uses only its content height').toBeLessThan(80);
   }
-  expect(body!.y, 'body follows header content').toBeCloseTo(
+  expect(viewbar!.y, 'view bar follows header content').toBeCloseTo(
     banner ? quota!.y + quota!.height : titlebar!.y + titlebar!.height, 0);
-  expect(body!.height, 'body fills the available viewport').toBeGreaterThan(600);
-  expect(body!.y + body!.height, 'body bottom meets footer').toBeCloseTo(footer!.y, 0);
+  expect(main!.y, 'view starts below the view bar').toBeGreaterThanOrEqual(viewbar!.y + viewbar!.height - 1);
+  expect(main!.height, 'view fills the available viewport').toBeGreaterThan(500);
+  expect(main!.y + main!.height, 'view bottom meets footer').toBeCloseTo(footer!.y, 0);
 }
 
 async function expectTallContentKeepsShellRows(page: import('@playwright/test').Page, banner: boolean): Promise<void> {
@@ -40,7 +49,7 @@ async function expectTallContentKeepsShellRows(page: import('@playwright/test').
   await page.getByTestId('shell-tall-content').evaluate(element => element.remove());
 }
 
-test('the short studio body starts below the titlebar and ends above the footer', async ({ page }) => {
+test('the short studio view starts below the header and view bar and ends above the footer', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
     v: 1, tabs: [{ kind: 'workbenches', projectName: null }], activeKey: 'workbenches:__all__',
   })));
@@ -125,5 +134,5 @@ test('Dossiers Review here stays above the phone footer and opens the Dossier', 
     await page.screenshot({ path: join(screenshots, `dossiers-390-${theme}.png`), animations: 'disabled' });
   }
   await action.click();
-  await expect(page.getByTestId(`studio-tab-workbench:${projectName}:${id}`)).toBeVisible();
+  await expect(page.getByTestId('studio-view-title')).toContainText('Layout decision');
 });

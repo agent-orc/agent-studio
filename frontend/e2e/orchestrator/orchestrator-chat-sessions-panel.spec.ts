@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-3032: the left sidebar "Chats" panel is the one place that lists
@@ -150,6 +151,7 @@ async function stubWorkspace(page: Page): Promise<{ sessions: MockSession[]; arc
     }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
+  await stubMockedStudioSession(page, { projects: false });
   await page.route(/\/api\/v1\/studio\/auth\/status$/, route => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -215,22 +217,23 @@ async function dismissErrorDialogs(page: Page): Promise<void> {
   }
 }
 
+/** AGT-5019: the session list is the Chat sessions page (Overview area view tab). */
 async function openChatsPanel(page: Page): Promise<void> {
   await page.goto('/#/board');
   await dismissErrorDialogs(page);
-  const panel = page.getByTestId('chat-sessions-panel');
-  if (!(await panel.isVisible())) await page.getByTestId('studio-ab-chats').click();
-  await expect(panel).toBeVisible();
+  await page.getByTestId('studio-nav-overview').click();
+  await page.getByTestId('studio-view-tab-chats').click();
+  await expect(page.getByTestId('chat-sessions-panel')).toBeVisible();
 }
 
-test('redirects the retired /chat-history route to the sidebar Chats panel', async ({ page }) => {
+test('redirects the retired /chat-history route to the Chat sessions page', async ({ page }) => {
   await stubWorkspace(page);
   await page.goto('/#/chat-history');
   await dismissErrorDialogs(page);
 
   await expect(page.getByTestId('chat-sessions-panel')).toBeVisible();
-  await expect(page.getByTestId('studio-ab-chats')).toHaveClass(/studio-ab__btn--active/);
-  await expect(page).not.toHaveURL(/chat-history/);
+  await expect(page.getByTestId('studio-view-tab-chats')).toHaveAttribute('aria-selected', 'true');
+  await expect(page).toHaveURL(/#\/chats$/);
   await expect(page.getByTestId('orchestrator-chat-history')).toHaveCount(0);
 });
 
@@ -307,7 +310,6 @@ for (const theme of ['light', 'dark'] as const) {
   test(`renders active, recent, and archived rows in the ${theme} theme`, async ({ page }, testInfo) => {
     await page.addInitScript(selectedTheme => {
       localStorage.setItem('atp.studio.theme', selectedTheme);
-      localStorage.setItem('atp.studio.sidebarWidth', '320');
       // The Documentation chat changed since it was last read: one unread dot.
       localStorage.setItem('atp.chatSwitcher.seen.v1', JSON.stringify({
         'project:Documentation Platform': '2000-01-01T00:00:00Z',
@@ -324,7 +326,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByTestId(`chat-session-row-workbench:${PROJECT}/AGT-W43`).hover();
 
     const panelShot = join(RESULTS, `chat-sessions-panel-${theme}--mocked.png`);
-    await page.getByTestId('studio-sidebar').screenshot({ path: panelShot });
+    await page.getByTestId('studio-chats').screenshot({ path: panelShot });
     await testInfo.attach(`Chats panel ${theme}`, { path: panelShot, contentType: 'image/png' });
 
     const fullShot = join(RESULTS, `chat-sessions-studio-${theme}--mocked.png`);

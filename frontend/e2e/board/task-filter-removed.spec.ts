@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { openBoardFilters } from '../helpers/studio-nav';
 
 /**
  * POLISH: "Taskfilter aus Filter-Liste entfernen".
@@ -29,11 +30,8 @@ test.describe('Task filter axis removed from filter list', () => {
   }
 
   async function openFilterPanel(page: Page): Promise<void> {
-    const filterBtn = page.getByTestId('studio-ab-filters');
-    await expect(filterBtn).toBeVisible();
-    await filterBtn.click();
-    await expect(page.getByTestId('studio-sidebar')).toBeVisible();
-    await expect(page.getByTestId('kanban-filter-sidesheet-inline')).toBeVisible();
+    const panel = await openBoardFilters(page);
+    await expect(panel.getByTestId('kanban-filter-sidesheet-inline')).toBeVisible();
   }
 
   test.beforeEach(async ({ page }) => {
@@ -82,9 +80,9 @@ test.describe('Task filter axis removed from filter list', () => {
     await page.goto('/#filters=task:legacy-bookmark-value');
     await openBoard(page);
 
-    // The unknown `task:` segment must apply no filter, so the activity-bar
-    // filter badge (which counts active faceted filters) stays absent.
-    await expect(page.getByTestId('studio-ab-badge-filters')).toHaveCount(0);
+    // The unknown `task:` segment must apply no filter, so the board
+    // toolbar's filter count (which counts active faceted filters) stays absent.
+    await expect(page.getByTestId('studio-board-filters-count')).toHaveCount(0);
     // And nothing threw while parsing the legacy hash.
     expect(errors).toEqual([]);
   });
@@ -96,7 +94,7 @@ test.describe('Task filter axis removed from filter list', () => {
 
     // Apply a real Type filter; this triggers the hash write path.
     await page.getByTestId('kanban-filter-type-bug').click();
-    await expect(page.getByTestId('studio-ab-badge-filters')).toBeVisible();
+    await expect(page.getByTestId('studio-board-filters-count')).toBeVisible();
 
     const decodedHash = await page.evaluate(() => decodeURIComponent(window.location.hash));
     expect(decodedHash).toContain('type:bug');

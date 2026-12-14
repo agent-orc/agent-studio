@@ -7,46 +7,29 @@
     <app-public-demo-banner />
     @defer (when codexSignInRequest() !== null) { <app-codex-sign-in-dialog /> }
     @defer (when claudeSignInRequest() !== null) { <app-claude-sign-in-dialog /> }
-    @if (featureFlags.vsCodeLayout()) {
-      <!--
-        Agent Software Studio redesign — VS-Code-inspired shell.
-        Currently behind the `vsCodeLayout` flag; flip to default once
-        Project Hub, full diff view, and full activity view are
-        migrated. The legacy dashboard + detail markup is projected
-        into the shell's editor slot so the existing handlers
-        (drag/drop, triage, dialogs) keep working unchanged.
-
-        The wrapper is a flex row so the persistent right-edge sheets
-        (CLI usage, orchestrator chat) push the studio-shell when they
-        open rather than overlaying it. The filter UI is no longer a
-        right-edge sheet (F25); it lives only as the inline panel
-        projected into studio-shell's activity-bar "Filters" slot.
-      -->
+    <!--
+      Increment 3 shell (AGT-5019). The wrapper is a flex row so the
+      persistent right-edge sheets push the studio shell when they open
+      rather than overlaying it. The board and task markup is projected into
+      the shell's view slot so the existing handlers (drag/drop, triage,
+      dialogs) keep working unchanged.
+    -->
       <div class="app-shell" data-testid="app-shell">
       <app-studio-shell #studioShell data-testid="studio-shell-root"
                         [knownProjectNames]="projectNames()"
                         [openTaskProjectName]="selectedJob()?.info?.projectName ?? detailPreview()?.projectName ?? null"
                         [pickupModes]="jobService.projectPickupModes()"
                         [projectWatchPaths]="watchPaths()"
-                        [filterBadgeCount]="filterBadgeCount()"
                         (projectDeleted)="loadWatchPaths()"
                         (chatToggle)="toggleOrchestratorChat()"
-                        (openCliAdmin)="toggleCliAdmin()"
-                        (openWorkspaceScreenshots)="toggleWorkspaceScreenshots()"
-                        (openOrchFeed)="toggleOrchFeed()"
-                        (openOrchSettings)="openOrchestratorSettings()"
-                        (toggleSettings)="toggleWorkspaceSettings()"
                         (defaultCliChange)="onDefaultCliChange($event)"
                         (defaultModelChange)="onDefaultModelChange($event)"
                         (toggleAuto)="onToggleAuto($event)">
         <app-status-bar studioStatusbar [projectNames]="projectNames()"
           (openUsageDetail)="studioShell.headerCockpit.onUsage($event)" />
-        <!-- Orchestrator rail lives inside studio-shell now (right-edge
-             column of studio-body) so the titlebar + statusbar + activity
-             bar all wrap around it. Previously sat as a sibling of
-             studio-shell in .app-shell and pushed the whole shell left
-             when opened, leaving status/nav bars cut off short of the
-             panel. -->
+        <!-- Orchestrator rail lives inside studio-shell (right-edge grid
+             column beside the main column) so the footer spans the whole
+             shell below it. -->
         <app-orchestrator-side-sheet-host
           studioOrchestratorRail
           [open]="orchestratorPanelOpen()"
@@ -64,37 +47,31 @@
           (openJobDetail)="onOpenJobDetailFromSheet($event)"
           (navigateToContext)="onNavigateToChatContext($event)"
           (openSettings)="openOrchestratorSettings()" />
-        <!-- Inline filter UI for the activity-bar Filter panel. Same
-             component as the right-edge sheet, just rendered without
-             the slide-in chrome. Hosted inside studio-shell's filter
-             panel slot so the user can scope the board from the left
-             sidebar instead of opening a separate sheet. -->
-        <ng-container studioFilterPanel>
-          @defer (when studioShell.activePanel() === 'filters') {
-            <app-kanban-filter-sidesheet
-              [inline]="true"
-              [open]="true"
-              [query]="searchQuery()"
-              [typeOptions]="typeFilterOptions"
-              [activeType]="activeType()"
-              [tags]="tagRegistry()"
-              [activeTagIds]="activeTagFilter()"
-              [owners]="clientService.clients()"
-              [activeOwnerId]="activeClientFilter()"
-              [hitCount]="filteredTaskCount()"
-              [totalCount]="totalTaskCount()"
-              [hasAnyFilter]="hasActiveFiltersOrSearch()"
-              (queryChange)="setSearchQuery($event)"
-              (setType)="onSetType($event)"
-              (toggleTag)="toggleTagFilter($event)"
-              (setOwner)="setClientFilter($event)"
-              (clearAll)="onSidesheetClearAll()" />
-          }
-        </ng-container>
-        <!-- Per-tab actions land in the tab bar via this slot. The board
-             tab gets filter + compact + add-task; task tabs reuse the
-             existing detail-pane toggles via the TaskDetail's own header. -->
+        <!-- Per-view actions land in the shell's view bar via this slot. The
+             board gets filters + grouping + add-task; task views reuse the
+             detail-pane toggles, pager and triage cluster. -->
         <div studioTabActions class="studio-tab-actions">
+          @if (studioTabState.activeTab()?.kind === 'workspace-settings') {
+            <!-- System tools of the retired legacy header, now beside the settings they belong to. -->
+            <div class="devtools-menu">
+              <button #devtoolsTrigger type="button"
+                      class="studio-tab-action studio-tab-action--toggle"
+                      data-testid="devtools-menu-trigger"
+                      [class.studio-tab-action--active]="devToolsMenuOpen()"
+                      aria-haspopup="menu"
+                      (click)="devToolsMenuOpen.set(!devToolsMenuOpen()); $event.stopPropagation()">System tools</button>
+              <app-menu
+                [items]="devtoolsMenuItems()"
+                [open]="devToolsMenuOpen()"
+                [anchorEl]="devtoolsTrigger"
+                placement="below"
+                testIdPrefix="devtools-menu"
+                ariaLabel="System tools"
+                [minWidth]="240"
+                (itemClick)="onDevtoolsMenuItemClick($event)"
+                (closeRequest)="devToolsMenuOpen.set(false)" />
+            </div>
+          }
           @defer (on immediate) {
             <app-studio-tab-actions
               [documentHistoryVisible]="isDocumentTabActive()"
@@ -102,6 +79,8 @@
               [canNavigateForward]="studioTabState.canNavigateDocumentForward()"
               [documentHistoryLength]="studioTabState.activeDocumentHistoryLength()"
               [boardActionsVisible]="studioTabState.activeTab()?.kind === 'board'"
+              [filtersOpen]="studioPanelState.filtersOpen()"
+              [filterCount]="filterBadgeCount()"
               [groupByDossier]="groupByDossier()"
               [mutationsBlocked]="updateClient.mutationsBlocked()"
               [task]="studioTabActionsTask()"
@@ -111,6 +90,7 @@
               [laneOptions]="studioLaneOptions"
               [triage]="studioTabActionsTriage()"
               (navigateDocumentHistory)="projectHubUrls.navigateDocumentHistory($event)"
+              (toggleFilters)="studioPanelState.toggleFilters()"
               (toggleGroupByDossier)="toggleGroupByDossier()"
               (addTask)="openCreate()"
               (togglePane)="onShellTogglePane($event)"
@@ -142,6 +122,32 @@
               }
             }
             @case ('board') {
+              <div class="studio-board-view" [class.studio-board-view--filters]="studioPanelState.filtersOpen()">
+              @if (studioPanelState.filtersOpen()) {
+                <aside class="studio-board-view__filters" data-testid="studio-board-filters" aria-label="Board filters">
+                  @defer (on immediate) {
+                    <app-kanban-filter-sidesheet
+                      [inline]="true"
+                      [open]="true"
+                      [query]="searchQuery()"
+                      [typeOptions]="typeFilterOptions"
+                      [activeType]="activeType()"
+                      [tags]="tagRegistry()"
+                      [activeTagIds]="activeTagFilter()"
+                      [owners]="clientService.clients()"
+                      [activeOwnerId]="activeClientFilter()"
+                      [hitCount]="filteredTaskCount()"
+                      [totalCount]="totalTaskCount()"
+                      [hasAnyFilter]="hasActiveFiltersOrSearch()"
+                      (queryChange)="setSearchQuery($event)"
+                      (setType)="onSetType($event)"
+                      (toggleTag)="toggleTagFilter($event)"
+                      (setOwner)="setClientFilter($event)"
+                      (clearAll)="onSidesheetClearAll()" />
+                  }
+                </aside>
+              }
+              <div class="studio-board-view__board">
               @if (boardLoading() && jobService.jobs().length === 0) {
                 <app-loading-surface kind="board" label="Loading board…" />
               } @else {
@@ -229,6 +235,8 @@
               <app-board-document-summary [focus]="documentFocus" [lanes]="laneGroups().flatMap(group => group.lanes).map(lane => lane.state)" />
               </ng-container>
               }
+              </div>
+              </div>
             }
             @case ('task') {
               @defer (on immediate) {
@@ -434,383 +442,7 @@
       }
       @defer (when verboseDebugContext() !== null) { <app-verbose-debug-host [context]="verboseDebugContext()" (closeRequest)="closeVerboseDebug()" /> }
       </div>
-    } @else {
-    <!-- Legacy layout (VS Code layout switched off): its header chrome loads on demand. -->
-    @defer (on immediate) {
-    <div class="app"
-         [class.app--vscode-layout]="featureFlags.vsCodeLayout()"
-         [class.app--vscode-meta-open]="featureFlags.vsCodeLayout() && featureFlags.vsCodeMetaOpen()"
-         [class.app--kanban-spec-v1]="featureFlags.kanbanDesignSpecV1()"
-         [class.app--task-open]="!!selectedJob()"
-         data-testid="app-root">
-      <header class="header">
-        <div class="header__brand">
-          <img class="header__icon" src="icons/icon.svg" alt="Agent Studio" width="20" height="20" />
-          <h1 class="header__title">
-            <span class="header__title-ai">Agent</span><span class="header__title-sep"></span><span class="header__title-name">Studio</span>
-          </h1>
-        </div>
-        <app-project-tabs
-          [names]="projectNames()"
-          [isActive]="isProjectActiveFn"
-          [runnerIndicator]="getRunnerIndicatorFn"
-          [autoInfo]="getAutoInfoFn"
-          [projectTokens]="getProjectTokenChipFn"
-          (toggleRequest)="toggleProject($event)"
-          (toggleAuto)="onToggleAuto($event)"
-          (openShell)="openProjectShell($event)" />
-        <div class="header__actions">
-          @if (shellAccess.operator()) {
-            @defer (on immediate) {
-              <app-task-defaults-control (cliChange)="onDefaultCliChange($event)"
-                                         (modelChange)="onDefaultModelChange($event)" />
-            }
-          }
-          @if (gitStateAgeLabel(); as age) {
-            <span class="git-state-stamp"
-                  data-testid="git-state-stamp"
-                  [attr.data-git-state-at]="jobService.gitStateAt()"
-                  [attr.data-stale]="jobService.gitStateStale()"
-                  [cacTooltip]="jobService.gitStateStale()
-                    ? 'Git-derived board state (merge/integration/publish/test-run) is updating - as of ' + age
-                    : 'Git-derived board state (merge/integration/publish/test-run) as of ' + age">
-              Git state: {{ age }}
-            </span>
-          }
-          @if (shellAccess.operator()) {
-            @defer (on immediate) { <app-auto-review-indicator /> }
-          }
-          @if (updateClient.enabled) { <app-update-version-badge /> }
-          <label class="client-filter" data-testid="client-filter">
-            <span class="client-filter__label">Owner:</span>
-            <select class="client-filter__select"
-                    data-testid="client-filter-select"
-                    [value]="activeClientFilter() ?? ''"
-                    (change)="setClientFilter(clientFilterChange($event))">
-              <option value="">All</option>
-              @for (c of clientService.clients(); track c.id) {
-                <option [value]="c.id">{{ c.emoji || '·' }} {{ c.displayName }}</option>
-              }
-            </select>
-          </label>
-          <app-filters-dropdown
-            [typeOptions]="typeFilterOptions"
-            [activeType]="activeType()"
-            [tags]="tagRegistry()"
-            [activeTagIds]="activeTagFilter()"
-            (setType)="onSetType($event)"
-            (toggleTag)="toggleTagFilter($event)" /><app-tag-filters [projectName]="boardProjectScope()" />
-          <button class="btn btn--create" [disabled]="updateClient.mutationsBlocked()" (click)="openCreate()">
-            ＋ Add Task
-          </button>
-          <div class="devtools-menu">
-            <button #devtoolsTrigger
-                    class="devtools-menu__trigger"
-                    data-testid="devtools-menu-trigger"
-                    [cacTooltip]="'Dev tools'"
-                    [class.devtools-menu__trigger--open]="devToolsMenuOpen()"
-                    (click)="devToolsMenuOpen.set(!devToolsMenuOpen()); $event.stopPropagation()" tabindex="0" (keydown.enter)="devToolsMenuOpen.set(!devToolsMenuOpen()); $event.stopPropagation()" (keydown.space)="devToolsMenuOpen.set(!devToolsMenuOpen()); $event.stopPropagation(); $event.preventDefault()">⋮</button>
-            <app-menu
-              [items]="devtoolsMenuItems()"
-              [open]="devToolsMenuOpen()"
-              [anchorEl]="devtoolsTrigger"
-              placement="below"
-              testIdPrefix="devtools-menu"
-              ariaLabel="Dev tools menu"
-              [minWidth]="240"
-              (itemClick)="onDevtoolsMenuItemClick($event)"
-              (closeRequest)="devToolsMenuOpen.set(false)" />
-          </div>
-          <button type="button" class="header-btn header__settings" data-testid="studio-titlebar-settings"
-                  (click)="toggleWorkspaceSettings()">Settings</button>
-          <app-account-control />
-        </div>
-      </header>
 
-      @defer (when updateClient.centerOpen()) { <app-update-center /> }
-      @defer (when updateClient.isRunning()) { <app-update-block-modal /> }
-      <app-workspace-banner [projects]="bannerProjects()" />
-
-      <div class="app__body">
-        <div class="layout" [class.layout--focus]="selectedJob()">
-        @if (selectedJob(); as detail) {
-          <div class="workspace"
-               [class.workspace--nav-collapsed]="taskNavCollapsed()"
-               [style.--side-sheet-width]="sideSheetWidth() + 'px'">
-            @if (taskNavCollapsed()) {
-              <aside class="task-nav task-nav--collapsed" data-testid="task-nav-collapsed">
-                <button class="task-nav__expand"
-                        data-testid="task-nav-expand"
-                        [cacTooltip]="'Expand task list'"
-                        (click)="setTaskNavCollapsed(false)">›</button>
-                <button class="task-nav__expand task-nav__expand--board"
-                        data-testid="back-to-board"
-                        [cacTooltip]="'Back to board'"
-                        (click)="closeDetail()">←</button>
-              </aside>
-            } @else {
-            <aside class="task-nav">
-              <div class="task-nav__header">
-                <div class="task-nav__header-row">
-                  <button class="btn btn--ghost" data-testid="back-to-board" (click)="closeDetail()">← Board</button>
-                  <button class="task-nav__collapse"
-                          data-testid="task-nav-collapse"
-                          [cacTooltip]="'Collapse task list'"
-                          (click)="setTaskNavCollapsed(true)" tabindex="0" (keydown.enter)="setTaskNavCollapsed(true)" (keydown.space)="setTaskNavCollapsed(true); $event.preventDefault()">‹</button>
-                </div>
-                <div>
-                  <div class="task-nav__eyebrow">Task list</div>
-                  <h2 class="task-nav__title">Focused view</h2>
-                </div>
-              </div>
-
-              <app-tag-filters /><div class="task-nav__groups">
-                @for (group of focusGroups(); track group.state) {
-                  <section class="task-nav__group" [class.task-nav__group--collapsed]="isGroupCollapsed(group.state)">
-                    <div class="task-nav__group-header"
-                         tabindex="0"
-                         (click)="toggleGroupCollapse(group.state)"
-                         (keydown.enter)="toggleGroupCollapse(group.state)"
-                         (keydown.space)="toggleGroupCollapse(group.state); $event.preventDefault()">
-                      <span>
-                        <span class="task-nav__group-toggle">{{ isGroupCollapsed(group.state) ? '▶' : '▼' }}</span>
-                        {{ group.icon }} {{ group.title }}
-                      </span>
-                      <span class="task-nav__count">{{ group.jobs.length }}</span>
-                    </div>
-
-                    @if (group.jobs.length > 0 && !isGroupCollapsed(group.state)) {
-                      <div class="task-nav__items">
-                        @for (job of group.jobs; track job.taskKey) {
-                          <button class="task-nav__item"
-                                  [class.task-nav__item--active]="isSelectedJob(job)"
-                                  [style.--project-color]="identityFor(job.projectName).color"
-                                  [style.--project-on]="identityFor(job.projectName).onColor"
-                                  (click)="openDetail(job)">
-                            <span class="task-nav__item-title">{{ job.title || job.id }}</span><app-tag-chips [ids]="job.tags ?? []" [projectName]="job.projectName" />
-                            <span class="task-nav__item-meta">
-                              <span class="task-nav__item-project">
-                                <span class="task-nav__item-disk" aria-hidden="true">{{ identityFor(job.projectName).initial }}</span>
-                                {{ job.projectName }}
-                              </span>
-                            </span>
-                          </button>
-                        }
-                      </div>
-                    }
-                    @if (canAddTaskToGroup(group.state) && !isGroupCollapsed(group.state)) {
-                      <button class="task-nav__add" [disabled]="updateClient.mutationsBlocked()" (click)="openCreate(group.state)">
-                        <span>＋</span>
-                        <span>Add task</span>
-                      </button>
-                    }
-                  </section>
-                }
-              </div>
-
-              <div class="task-nav__resize-handle"
-                   (mousedown)="startResize($event)"></div>
-            </aside>
-            }
-
-            <main class="workspace__main">
-              @if (triage.moveRefusal(); as refusal) {
-                @if (detail.info.taskKey === refusal.taskKey) {
-                  @defer (on immediate) {
-                    <app-task-move-refusal [refusal]="refusal" [job]="detail.info" [mutationsBlocked]="updateClient.mutationsBlocked()" />
-                  }
-                }
-              }
-              @defer (when selectedJob() !== null) {
-              <app-job-detail #jobDetail
-                              [detail]="detail"
-                              [watchPaths]="watchPaths()"
-                              [lanePeers]="triageLanePeers()"
-                              [mutationsBlocked]="updateClient.mutationsBlocked()"
-                              (back)="closeDetail()"
-                              (fileSaved)="onFileSaved()"
-                              (projectChanged)="onProjectChanged($event)"
-                              (deleteRequested)="onDeleteFromDetail(detail.info)"
-                              (navigateLaneRequested)="onNavigateLane($event)"
-                              (triageMoveRequested)="onTriageMove(detail.info, $event)"
-                              (triageMoveToTopRequested)="onTriageMoveToTop(detail.info, $event)"
-                              (triageDeleteRequested)="onTriageDelete(detail.info, $event)"
-                              (triageStartRequested)="onTriageStart(detail.info, $event)" (triageExclusiveRequested)="onTriageExclusive(detail.info, $event)"
-                              (nextInLaneRequested)="onTriageNext(detail.info)"
-                              (prevInLaneRequested)="onTriagePrev(detail.info)" />
-              } @placeholder {
-                <app-loading-surface kind="task-detail" label="Loading task details…" />
-              }
-            </main>
-          </div>
-        } @else {
-          <ng-container [appBoardDocumentFocus]="dossierBoardTasks()" #documentFocus="boardDocumentFocus">
-          <main class="dashboard" data-testid="kanban-dashboard"
-                [class.dashboard--has-focus]="focusedContainer() !== null">
-            @for (g of laneGroups(); track g.id) {
-              <section class="lane-group"
-                       [attr.data-testid]="'lane-group-' + g.id"
-                       [attr.data-states]="g.lanes.length > 0 ? g.lanes.map(l => l.state).join(',') : null"
-                       [class.lane-group--focused]="isContainerFocused(g.id)"
-                       [class.lane-group--hidden-by-focus]="focusedContainer() !== null && !isContainerFocused(g.id)"
-                       [style.flex-grow]="expandedLaneCount(g)">
-                <header class="lane-group__head">
-                  <span class="lane-group__label">{{ g.label }}</span>
-                  <button type="button"
-                          class="lane-group__focus"
-                          [attr.data-testid]="'lane-group-focus-' + g.id"
-                          [attr.aria-pressed]="isContainerFocused(g.id)"
-                          [attr.aria-label]="(isContainerFocused(g.id) ? 'Exit focus on ' : 'Focus ') + g.label"
-                          (click)="toggleContainerFocus(g.id)">⤢</button>
-                </header>
-                <div class="lane-group__lanes">
-                  @for (lane of g.lanes; track lane.state) {
-                    <app-job-column
-                      [title]="lane.title"
-                      [icon]="lane.icon"
-                      [state]="lane.state"
-                      [jobs]="lane.jobs" [allBoardJobs]="dossierBoardTasks()"
-                      [collapsed]="isLaneCollapsed(lane.state)"
-                      [compact]="effectiveCompactCards()"
-                      [archiving]="archivingInProgress()"
-                      [highlightJobId]="justCreatedJobId()"
-                      [sortStrategy]="laneSortStrategy(lane.state, lane.jobs)"
-                      [reorderDisabled]="laneReorderDisabled(lane.state, lane.jobs)" [mutationsBlocked]="updateClient.mutationsBlocked()"
-                      (collapseToggle)="toggleLaneCollapse(lane.state)"
-                      (jobClick)="openDetail($event)"
-                      (jobDrop)="onJobDrop($event)"
-                      (jobReorder)="onJobReorder($event)"
-                      (jobDeleteRequest)="onDeleteFromBoard($event)"
-                      (addTask)="openCreate($event)"
-                      (archiveAll)="onArchiveAll()" />
-                  }
-                </div>
-              </section>
-            }
-            @defer (on immediate) {
-              <app-delivery-section #deliverySection class="lane-group" data-testid="lane-group-delivery"
-                [class.lane-group--hidden-by-focus]="focusedContainer() !== null" [tasks]="dossierBoardTasks()"
-                [projects]="projectNames()" [mutationsBlocked]="updateClient.mutationsBlocked()" (jobClick)="openDetail($event)" />
-            }
-          </main>
-          <app-board-document-summary [focus]="documentFocus" [lanes]="laneGroups().flatMap(group => group.lanes).map(lane => lane.state)" />
-          </ng-container>
-        }
-      </div>
-
-        <app-orchestrator-side-sheet-host
-          [legacy]="true"
-          [open]="orchestratorPanelOpen()"
-          [projects]="projectNames()"
-          [preferredProject]="orchSideSheetPreferredProject()"
-          [requestedProject]="chatProjectRequest()"
-          (projectRequestHandled)="onChatProjectRequestHandled($event)"
-          [watchPaths]="watchPaths()" [pageContext]="pageContext.activePage()"
-          [activeJobId]="pageContext.activePage() ? null : (selectedJob()?.info?.id ?? null)" [activeJobTitle]="pageContext.activePage() ? null : (selectedJob()?.info?.title ?? null)"
-          [activeWatchPath]="pageContext.activePage() ? null : (selectedJob()?.info?.watchPath ?? null)" [activeJobKey]="pageContext.activePage() ? null : (selectedJob()?.info?.displayKey ?? selectedJob()?.info?.taskKey ?? null)" [activeJobState]="pageContext.activePage() ? null : (selectedJob()?.info?.state ?? null)"
-          [activeRun]="orchSideSheetActiveRun()"
-          [composerContext]="orchestratorComposerContext()"
-          (openVerboseDebug)="onOpenVerboseDebugFromSheet($event)"
-          (openJobDetail)="onOpenJobDetailFromSheet($event)"
-          (navigateToContext)="onNavigateToChatContext($event)"
-          (openSettings)="openOrchestratorSettings()" />
-      </div>
-
-      <app-status-bar-usage-host [projectNames]="projectNames()" />
-
-      @defer (when projectOverlays.anyOpen()) {
-      <app-project-overlays
-        (securityFollowUp)="onSecurityFollowUp($event)"
-        (securityOpenEvidence)="onSecurityOpenEvidence($event)"
-        (securityAuditQueued)="onSecurityAuditQueued($event)"
-        (uxuiFollowUp)="onUxuiFollowUp($event)"
-        (uxuiActionQueued)="onUxuiActionQueued($event)"
-        (openTask)="onOpenTaskFromReel($event)" />
-      }
-
-
-      <app-workspace-overlays-host [open]="workspaceOverlaysOpen()" [watchPaths]="watchPaths()"
-                              (openTask)="onOpenTaskFromReel($event)"
-                              (openProjectSettings)="onOpenProjectSettingsFromUsage($event)"
-                              (openJobDetail)="onOpenTaskFromSession($event)" />
-
-
-      @if (showCreate()) {
-        @defer (on immediate) {
-        <app-create-job-dialog
-          [watchPaths]="watchPaths()" [availableModels]="availableModels()"
-          [cliTypeDraft]="createJobForm.newCliType()"
-          [routing]="createJobForm.routing()" [routingPending]="createJobForm.routingPending()"
-          [submitting]="createJobForm.submitting()"
-          [defaultsPending]="createJobForm.agentPending()"
-          [defaultsError]="createJobForm.defaultsError()" (retryDefaultsRequest)="createJobForm.retryProjectDefaults()"
-          [policySuggestion]="createJobForm.policySuggestion()" [modelSelectionExplicit]="createJobForm.modelSelectionExplicit()"
-          [(newTitle)]="createJobForm.newTitle"
-          [(newWatchPath)]="createJobForm.newWatchPath"
-          (watchPathChange)="createJobForm.selectProject($event)"
-          [(newModel)]="createJobForm.newModel"
-          [(newThinkingLevel)]="createJobForm.newThinkingLevel"
-          [(newSummary)]="createJobForm.newSummary"
-          [(newPrompt)]="createJobForm.newPrompt"
-          [(attachments)]="createJobForm.newAttachments"
-          [(newTaskType)]="createJobForm.newTaskType" (newTaskTypeChange)="createJobForm.onTaskTypeChange($event)"
-          [(newTags)]="createJobForm.newTags"
-          [(newTargetState)]="createJobForm.newTargetState"
-          [(newMode)]="createJobForm.newMode"
-          [(newAllowWebAccess)]="createJobForm.newAllowWebAccess"
-          (cliTypeChange)="onCreateCliTypeChange($event)"
-          (modelSelectionTouched)="createJobForm.markModelSelectionExplicit()" (policySelectionRequest)="createJobForm.usePolicySelection()"
-          (cancelRequest)="cancelCreate()"
-          (openChatRequest)="cancelCreate(); openOrchestratorChat()"
-          (submitRequest)="submitCreate()" />
-        }
-      }
-
-      @if (showE2ECleanup()) {
-        @defer (on immediate) {
-        <app-e2e-cleanup-dialog
-          (closed)="showE2ECleanup.set(false)"
-          (didDelete)="onE2EDidDelete()" />
-        }
-      }
-
-      @if (showTagManager()) {
-        @defer (on immediate) {
-        <app-tag-manager-dialog
-          (closed)="onTagManagerClosed()" />
-        }
-      }
-
-      @defer (when errorDialog.activeError() !== null; prefetch on idle) {
-        @if (errorDialog.activeError(); as error) {
-          <app-error-dialog
-            [error]="error"
-            [canOpenCliConfig]="error.canOpenCliConfig && selectedJobUsesCopilot()"
-            [copyButtonLabel]="copyErrorButtonLabel()"
-            (closeRequest)="closeErrorDialog()"
-            (copyRequest)="copyErrorDetails()"
-            (openCliConfig)="openCliConfigFromError()" />
-        }
-      }
-
-      @defer (when confirmDialog.active() !== null; prefetch on idle) { <app-confirm-dialog /> }
-      @if (workspaceManager.createOpen()) {
-        @defer (on immediate) {
-        <app-workspace-create-dialog />
-        }
-      }
-      @if (workspaceManager.onboardProjectOpen()) {
-        @defer (on immediate) {
-        <app-onboard-project-dialog />
-        }
-      }
-      <app-notification-stack />
-      @defer (when mediaLightboxOpen() !== null) { <app-media-lightbox /> }
-
-      @defer (when verboseDebugContext() !== null) { <app-verbose-debug-host [context]="verboseDebugContext()" (closeRequest)="closeVerboseDebug()" /> }
-    </div>
-    }
-    }
 } @else if (noProjectAccess()) {
   <main data-testid="no-project-access" class="no-project-access"><p>You currently have no access to any project. Ask the owner.</p></main>
 } @else {

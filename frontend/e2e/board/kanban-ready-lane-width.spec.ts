@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 /**
  * Regression: the Ready lane was visibly wider than the other lanes and
  * surfaced an unexplained horizontal scroll indicator at the bottom of
@@ -119,6 +120,7 @@ async function installBoardMocks(page: Page): Promise<void> {
     }
     await route.fallback();
   });
+  await stubMockedStudioSession(page);
   await page.route('**/api/watch-paths', async (route) => {
     await route.fulfill({
       status: 200,
@@ -223,8 +225,8 @@ test.describe('Ready lane width parity and lack of horizontal scrollbar', () => 
     await page.addInitScript(() => {
       try {
         window.localStorage.removeItem('collapsedLanes');
-        // Pre-seed the studio tab so the board renders on startup instead
-        // of the Welcome pane (vsCodeLayout is default since 2026).
+        // Pre-seed the studio view so the board renders on startup instead
+        // of the Welcome pane.
         localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
           v: 1,
           tabs: [{ kind: 'board', projectName: '__all__' }],
@@ -239,7 +241,7 @@ test.describe('Ready lane width parity and lack of horizontal scrollbar', () => 
   test('all expanded lanes have equal width and no horizontal overflow at 1920x1080', async ({ page }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await page.goto('/');
-    await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+    await expect(page.locator('[data-testid="studio-board"]').first())
       .toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId('lane-2-ready')).toBeVisible();
 

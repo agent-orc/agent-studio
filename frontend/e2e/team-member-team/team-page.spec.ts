@@ -5,6 +5,8 @@ import { captureDecisionSurface, releaseDecision, stubDecisionDetail } from '../
 import { contrastRatio } from '../helpers/contrast';
 import { sampleColours, setTheme } from '../helpers/theme';
 import type { InstallationCost, InstallationDetail, InstallationRole } from '../../src/app/features/team-member-team/installation-team/installation-team.model';
+import { openAreaView } from '../helpers/studio-nav';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const resultDir = process.env.JOB_RESULTS_DIR || 'test-results/team-member-team';
 /** AGT-4976: the settings history of a team member with one model change by the Owner. */
@@ -292,6 +294,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
         codingAllowed: true, hostingAllowed: true, limited: false } });
     return json({});
   });
+  await stubMockedStudioSession(page, { auth: false, shellReads: false });
   const projects = options.instanceTeam ? qualityProjects : options.researchCatalogue ? [project, { ...project, id: 'PROJ-003', displayName: 'Operations',
     shortCode: 'OPS', storageLocation: '/tmp/operations-project' }] : [project];
   await page.route(url => ['/api/v1/workspaces', '/api/workspaces'].includes(url.pathname),
@@ -1189,7 +1192,7 @@ test('ranked issue opens from an empty Team and preserves its workspace and froz
 
 test('workspace Magazine opens the eight-report Studio Review and links the owner index', async ({ page }) => {
   await setup(page, { reportIssues: true });
-  await page.getByTestId('studio-titlebar-magazine').click();
+  await openAreaView(page, 'overview', 'magazine');
   await page.getByRole('button', { name: workspace.displayName, exact: true }).click();
   await page.getByRole('button', { name: /Studio Review.*8 reports · 8 findings/ }).click();
   const cover = page.getByTestId('issue-cover');

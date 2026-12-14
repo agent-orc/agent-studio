@@ -342,14 +342,6 @@ test.describe('Execution Hosts settings section', () => {
     }
     mkdirSync(SHOT_DIR, { recursive: true });
     await page.setViewportSize({ width: 1600, height: 950 });
-    // Most coverage uses the legacy modal; the scroll ownership regression
-    // exercises the editor tab that owns studio-editor__main.
-    const editorLayout = testInfo.title.includes('host row focus')
-      || testInfo.title.includes('Claude sign-in expired')
-      || testInfo.title.includes('responsive Environment geometry')
-      || testInfo.title === 'keeps settings in one scroll owner and fits actions with real project response fields'
-      || testInfo.title.includes('shows open operational stalls');
-    await page.addInitScript((value) => { try { localStorage.setItem('atp.flag.vsCodeLayout', value); } catch { /* ignore */ } }, editorLayout ? '1' : '0');
     await stubBackgroundApis(page);
     await stubOnlineJobsHub(page);
     if (renewalCase) await page.goto('/', { waitUntil: 'commit', timeout: 60_000 });
@@ -478,7 +470,7 @@ test.describe('Execution Hosts settings section', () => {
   test('hosts, topology, installation and history render at readable sizes in both themes', async ({ page }) => {
     await stubGroupedHostApis(page);
     await page.setViewportSize({ width: 1600, height: 900 });
-    await page.getByTestId('studio-titlebar-settings').click();
+    await page.getByTestId('studio-nav-settings').click();
     await page.getByTestId('workspace-settings-rail-remote-hosts').click();
     const panel = page.getByTestId('remote-hosts-panel');
     const output = process.env.JOB_RESULTS_DIR ?? SHOT_DIR;
@@ -557,7 +549,7 @@ test.describe('Execution Hosts settings section', () => {
   });
 
   test('rail + overview expose the Execution Hosts section', async ({ page }) => {
-    await page.getByTestId('studio-titlebar-settings').click();
+    await page.getByTestId('studio-nav-settings').click();
     await expect(settingsHome(page)).toBeVisible();
     await expect(page.getByTestId('workspace-settings-rail-remote-hosts')).toBeVisible();
     await expect(page.getByTestId('workspace-settings-rail-remote-hosts')).toContainText('Environment');
@@ -613,7 +605,8 @@ test.describe('Execution Hosts settings section', () => {
         const item = bar.getByTestId(id);
         await expect(item).toHaveCSS('white-space', 'nowrap');
       }
-      await expect(page.getByTestId('studio-titlebar-settings')).toBeVisible();
+      if (width === 1280) await expect(page.getByTestId('studio-nav-settings')).toBeVisible();
+      else await expect(page.getByTestId('studio-nav-menu')).toBeVisible();
       if (width === 390) await expect(bar.getByTestId('status-bar-review')).toBeHidden();
       await page.screenshot({ path: join(output, `environment-responsive-${width}-light.png`), animations: 'disabled' });
       await setTheme(page, 'dark');
@@ -853,7 +846,7 @@ test.describe('Execution Hosts settings section', () => {
       }
     }
     expect(checkpointRequests).toEqual([]);
-    await page.getByTestId('workspace-settings-close').click();
+    await page.getByTestId('studio-nav-taskboard').click();
     await page.getByTestId('crash-recovery-entry').click();
     await expect(page.getByTestId('crash-recovery-prompt')).toBeVisible();
   });

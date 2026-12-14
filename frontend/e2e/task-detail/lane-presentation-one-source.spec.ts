@@ -1,4 +1,5 @@
 import { test, expect, Page, Locator } from '@playwright/test';
+import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
  * AGT-2715 — a lane's name and tone come from one source, on every surface.
@@ -97,6 +98,7 @@ async function installMocks(page: Page): Promise<void> {
     }
     await route.fallback();
   });
+  await stubMockedStudioSession(page);
   // The shell renders behind an auth gate; without this the mocked board never
   // mounts and every assertion below fails on a sign-in card instead.
   await page.route('**/api/v1/studio/auth/status', async (route) => {
@@ -189,7 +191,7 @@ test.describe('AGT-2715 lane presentation comes from one source', () => {
 
   test('board column, header chip, and Result header use the same lane name', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+    await expect(page.getByTestId('studio-board'))
       .toBeVisible({ timeout: 10_000 });
 
     // 1. The board column header. It used to read "Review".
@@ -221,7 +223,7 @@ test.describe('AGT-2715 lane presentation comes from one source', () => {
       await pinTheme(page, theme);
 
       await page.goto('/');
-      await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+      await expect(page.getByTestId('studio-board'))
         .toBeVisible({ timeout: 10_000 });
 
       // The token must resolve to a real colour in this theme, not an unset
@@ -260,7 +262,7 @@ test.describe('AGT-2715 lane presentation comes from one source', () => {
 
   test('every board lane header declares a tone, so no lane is left uncoloured', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('[data-testid="studio-board"], [data-testid="kanban-dashboard"]').first())
+    await expect(page.getByTestId('studio-board'))
       .toBeVisible({ timeout: 10_000 });
 
     const headers = page.locator('.column__header');
