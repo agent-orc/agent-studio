@@ -1,4 +1,7 @@
 import { DestroyRef, computed, effect, inject, signal, untracked, type Signal } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
+import { catchError, of, switchMap } from 'rxjs';
 
 import type { RegistryWorkspaceListItem } from '../../models/task.model';
 import { StudioTabStateService } from '../../core/navigation/studio-tab-state.service';
@@ -18,7 +21,7 @@ const QUOTA_POLL_MS = 60_000;
 /** The parts of the studio shell the header cockpit drives. */
 export interface StudioHeaderHost {
   readonly registryWorkspaces: Signal<readonly RegistryWorkspaceListItem[]>;
-  readonly activeWorkspaceName: Signal<string | null>;
+  readonly projectWorkspaceId: Signal<string | null>;
   readonly activeProjectName: Signal<string | null>;
   readonly knownProjectNames: Signal<readonly string[]>;
 }
@@ -30,6 +33,18 @@ export interface StudioHeaderHost {
  */
 export class StudioHeaderCockpit {
   readonly shellAccess = inject(ShellAccessService);
+  private readonly http = inject(HttpClient);
+  private readonly build = toSignal(toObservable(this.shellAccess.operator).pipe(
+    switchMap(operator => operator
+      ? this.http.get<{ version: string | null; commit: string | null }>('/api/system/version').pipe(catchError(() => of(null)))
+      : of(null)),
+  ));
+  readonly liveDeploy = computed(() => {
+    const build = this.build();
+    return build?.commit && /^[a-f0-9]{7,40}$/i.test(build.commit)
+      ? `Live${build.version ? ' ' + build.version : ''} · ${build.commit.slice(0, 9)}`
+      : null;
+  });
   private currentWorkspaceId: string | null | undefined;
   readonly usage = inject(UsageCockpitService);
   readonly alarms = inject(UsageAlarmStateService);
@@ -38,8 +53,8 @@ export class StudioHeaderCockpit {
   /** Workspace whose quota the board shows: the selected one, else the default (all-projects view). */
   private readonly quotaWorkspaceId = computed<string | null>(() => {
     const workspaces = this.host.registryWorkspaces();
-    const name = this.host.activeWorkspaceName();
-    return (workspaces.find(ws => ws.displayName === name) ?? workspaces.find(ws => ws.isDefault) ?? workspaces[0])?.id ?? null;
+    return (workspaces.find(ws => ws.id === this.host.projectWorkspaceId()) ?? workspaces.find(ws => ws.isDefault)
+      ?? workspaces[0])?.id ?? null;
   });
   readonly detailFocus = signal<UsageDetailFocus | null>(null);
   readonly detailNow = signal(Date.now());
@@ -57,8 +72,7 @@ export class StudioHeaderCockpit {
       destroyRef.onDestroy(() => clearVisibleInterval(quotaPoll));
     }
     effect(() => {
-      const name = host.activeWorkspaceName();
-      const workspaceId = host.registryWorkspaces().find(ws => ws.displayName === name)?.id ?? null;
+      const workspaceId = host.registryWorkspaces().find(ws => ws.id === host.projectWorkspaceId())?.id ?? null;
       if (workspaceId === this.currentWorkspaceId) return;
       this.currentWorkspaceId = workspaceId;
       this.usage.setWorkspace(workspaceId);

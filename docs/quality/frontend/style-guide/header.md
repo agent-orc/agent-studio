@@ -16,9 +16,9 @@ projected from `app.html` before `app-task-detail`. Navigation is the sidebar
 | Level and order | Slot | Owned fact or action | Render condition | Treatment and origin |
 |---|---|---|---|---|
 | App 1 | Menu | Opens the sidebar drawer | Below 820 px | Icon button; the sidebar is the navigation (AGT-5019). |
-| App 2 | Workspace name and project picker | Active workspace, project, auto mode, open task count | Workspace/project known; picker always | Workspace text and one picker pill; `d6b11df5d`. |
+| App 2 | Workspace and project pickers | Project picker scope, active project, auto mode, open task count | Workspace list available on desktop; project access available | Two shared menus separated by a slash. Keep the workspace label readable before shortening the project pill. |
 | App 3 | Search | Global search action | Studio shell open | Bordered search field with the Ctrl K hint; `5962926653`, AGT-5019. |
-| App 4 | Deploy state | Studio deploy identity and develop usability with the active quarantine count | Identity when the update service has a source; develop state for operators, state known | Deploy identity chip and the shared status indicator; green, quiet warning with count, running, or error only with a line-stop reason. Test, kind and end time in the accessible tooltip (RT-7). Opens Delivery. |
+| App 4 | Deploy state | Running Studio version and commit, develop usability and the active quarantine count | Operator session; Live when the running build has a commit; Develop when its state is known | The Live and Develop indicators open Delivery. Update Center retains its own entry when configured. Test, kind and end time belong in the Develop tooltip (RT-7). |
 | App 5 | Task defaults | New-task CLI and model defaults | Operator | Shared header control; `7fb0177069`. |
 | App 6 | Theme, Needs you, account | User actions and the operator attention count | Needs you for operators; its count takes the warning tint only when nonzero | Icon button plus account control; theme `d6b11df5d`, account `7fb0177069`, AGT-3356 moved usage to footer, AGT-3576 replaced the stall bell with `app-attention-control`. |
 | Board 1 | Coding capacity | Used and total coding slots, claimable cards, dependency width | Operator on a board tab, published capacity available | One quiet line below the view bar on the board, scoped to the selected project or fleet; wraps on phones, tabular numbers. `app-capacity-line` owns this fact; dependency width is the minimum chain cover, including forks and joins (AGT-4053). |
@@ -51,23 +51,31 @@ incident record and operator links. The task toolbar and phone lane primary are
 omitted for those cards because coding and lane actions do not apply. This is a
 conditional rendering of the existing task header slots, not a new slot.
 
-The global top row's child order is menu (phone), workspace name, project
+The global top row's child order is menu (phone), workspace picker, project
 picker, elevation, search, deploy state, defaults, theme, Needs you, and
 account. Workspace Settings, Team, Magazine, Environment and Project Chat moved
-to the sidebar and its area view tabs (AGT-5019). The workspace name needs an
-active workspace; the project picker is always available. Search and the
-account control are buttons. Theme is an icon button.
+to the sidebar and its area view tabs (AGT-5019). The workspace picker uses
+the registry's workspace IDs and membership. A project URL selects its
+workspace. The current workspace filters the project choices and stays
+selected across unscoped views. The All workspaces option exposes legacy
+projects and projects without a registry workspace. All projects opens the
+installation-wide board. Search and the account control are buttons. Theme
+is an icon button.
+The Live chip reads the running build's version and commit from
+`GET /api/system/version`, as defined by the
+[Stable release contract](../../../operations/stable-release-contract.md#release-identity).
 Needs you (`app-attention-control`) counts open decisions, including Dossier
 gates. A quiet Notices count includes operational signals, backup warnings and
 credential warnings. Both counts equal the rows in their respective sections
-(R3). The button opens the Decision Desk editor tab. Its queue is ordered
+(R3). The button opens the Needs decision view at `#/decisions`, the same
+destination as the sidebar Decisions item. Its queue is ordered
 by known blocked cards, then occurrence age and identity. The selected decision
 reads its evidence separately from queue membership. Notices open on demand.
 Attention shortcuts retains the grouped list and its guarded actions. Below
 768 px the Agent Studio mark opens the sidebar drawer, and the project picker and Needs you remain in the header. More exposes auto-pickup for a
 selected project, session elevation when active, search, deploy identity and
 develop state, task defaults, theme, Sessions and account controls under the
-same access conditions as desktop. From 768 to 1150 px the search button
+same access conditions as desktop. From 768 to 1440 px the search button
 uses its icon and accessible name. Search retains its keyboard shortcut at
 every width.
 The connection warning sits in flow immediately below the top bar in the

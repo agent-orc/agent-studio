@@ -671,7 +671,6 @@
     "src/app/features/studio-shell/components/global-search/global-search.service.ts#SearchTasksFrame",
     "src/app/features/studio-shell/components/global-search/global-search.service.ts#SearchWikiFrame",
     "src/app/features/studio-shell/components/studio-keyboard-entry/main-scroll-keys.ts#mainScrollContainer",
-    "src/app/features/studio-shell/studio-shell.menu-builders.ts#ProjectPickerRow",
     "src/app/features/summary/index.ts#ExecutiveSummaryCommit",
     "src/app/features/summary/index.ts#ExecutiveSummaryCrash",
     "src/app/features/summary/index.ts#ExecutiveSummaryDecision",

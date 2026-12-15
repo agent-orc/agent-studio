@@ -84,15 +84,23 @@
     min-width: 0;
   }
 
-  &__workspace {
-    overflow: hidden;
-    max-width: 190px;
+  .studio &__workspace {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: var(--studio-spacing-1);
+    max-width: 42ch;
+    min-height: var(--studio-shell-control-h);
     padding: 0 var(--studio-spacing-2);
+    border-radius: var(--studio-shell-radius-sm);
     color: var(--studio-fg-strong);
     font-size: var(--studio-shell-nav-size);
     font-weight: 600;
-    white-space: nowrap;
-    text-overflow: ellipsis;
+    text-align: start;
+    overflow-wrap: anywhere;
+
+    &:hover { background: var(--studio-bg-hover); }
+    app-studio-icon { flex: none; }
   }
 
   &__sep {
@@ -191,9 +199,33 @@
   @media (pointer: coarse) {
     .studio &__search,
     .studio &__iconbtn,
+    .studio &__workspace,
     .studio-pill--picker {
       min-height: var(--studio-target-coarse-min);
     }
+  }
+}
+
+@media (width >= 768px) {
+  .studio-topbar {
+    flex-wrap: wrap;
+    gap: var(--studio-spacing-1) var(--studio-spacing-2);
+    height: auto;
+    min-height: var(--studio-topbar-h);
+    padding-block: var(--studio-spacing-1);
+
+    &__scope { flex: 1 1 auto; }
+
+    &__actions {
+      flex: 0 1 auto;
+      flex-wrap: wrap;
+      margin-inline-start: auto;
+    }
+
+    .studio-pill--picker { max-width: 32ch; }
+    .studio-pill__glyph,
+    .studio-pill__code,
+    .studio-pill__caret { flex: none; }
   }
 }
 
@@ -1136,7 +1168,7 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
 // drawer opened from the header menu button; the orchestrator rail covers
 // the view instead of squeezing it.
 // -------------------------------------------------------------------------
-@media (max-width: 1150px) {
+@media (max-width: 1440px) {
   .studio-topbar {
     &__search-label,
     &__kbd { display: none; }
@@ -1181,8 +1213,6 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
     padding: 0 10px;
 
     .studio &__menu { display: inline-flex; }
-    &__workspace,
-    &__sep { display: none; }
   }
 
   .studio-board-view {
