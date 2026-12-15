@@ -55,7 +55,15 @@ app-status-bar {
 .statusbar__group--right::-webkit-scrollbar { display: none; }
 .statusbar__usage-entry, .statusbar__host-problem { flex: 0 0 auto; }
 .statusbar__usage-entry strong { color: var(--studio-text-primary); font-weight: 600; }
-.statusbar__usage-entry span + span::before { content: '·'; margin-inline-end: var(--studio-spacing-1); color: var(--studio-text-muted); }
+.statusbar__account-detail {
+  display: none;
+}
+
+.statusbar__weekly-caption {
+  flex: 0 0 auto;
+}
+
+.statusbar__account-detail span + span::before { content: '·'; margin-inline-end: var(--studio-spacing-1); color: var(--studio-text-muted); }
 .statusbar__age { color: var(--studio-text-muted); }
 .statusbar__host-problem { color: var(--severity-warn); }
 .statusbar__usage app-usage-alarm-status { position: absolute; width: 0; height: 0; overflow: hidden; }
@@ -233,6 +241,11 @@ app-status-bar {
 
 @media (width < 768px) {
   .statusbar { height: calc(var(--studio-footer-h) - 1px); border-top: 0; }
+
+  .statusbar__weekly-caption,
+  .statusbar__weekly-value { display: none; }
+
+  .statusbar__account-detail { display: inline; }
 
   .statusbar .statusbar__summary {
     display: flex;

@@ -123,13 +123,13 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
     expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'chat' });
   });
 
-  it('links Style system to the component catalogue in a new tab (AGT-5022)', async () => {
-    const { root } = await mount();
-    const link = root.querySelector<HTMLAnchorElement>('[data-testid="studio-nav-style-system"]')!;
-    expect(link.tagName).toBe('A');
-    expect(link.getAttribute('href')).toBe('/catalogue/index.html');
-    expect(link.target).toBe('_blank');
-    expect(link.rel).toBe('noopener');
+  it('opens Style system in the same shell and links to the Handbook from the footer', async () => {
+    const { root, tabs } = await mount();
+    click(root, 'studio-nav-style-system');
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'style-system' });
+    const handbook = root.querySelector<HTMLAnchorElement>('.studio-nav__footer a')!;
+    expect(handbook.textContent).toContain('Handbook');
+    expect(handbook.href).toContain('/docs/start/README.md');
   });
 
   it('lets the header project picker choose the project of the Instructions page (AGT-5022)', async () => {

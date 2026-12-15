@@ -99,6 +99,8 @@ export class StatusBarComponent implements OnInit, OnDestroy {
     const stale = new Set(this.staleUsageClis());
     return this.footerClis().filter(cli => !stale.has(cli));
   });
+  readonly weeklyQuotaAvailable = computed(() => this.visibleUsageClis()
+    .some(cli => findWindow(cli.windows, 'weekly')?.usedPct != null));
   readonly lowestRemaining = computed(() => {
     const now = this.usageClock();
     let lowest = Infinity;
@@ -134,7 +136,8 @@ export class StatusBarComponent implements OnInit, OnDestroy {
       name, view.detail, ...windows.map(window => `${window.text}: ${window.reset}`),
       view.state === 'stale' ? 'Refresh the usage source or check the provider connection in Execution Hosts.' : 'Open provider settings.',
     ].join('\n');
-    return { name, state: view.state, windows, age, ariaLabel, tooltip };
+    const weekly = formatUsedPct(findWindow(cli.windows, 'weekly')?.usedPct);
+    return { name, state: view.state, windows, weekly, age, ariaLabel, tooltip };
   }
 
   private footerWindows(cli: UsageCli, timeZone: string, now: number, weeklyTag: string, fableTag: string) {

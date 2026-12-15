@@ -65,8 +65,9 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     }
   });
 
-  it('links Style system to the component catalogue instead of a view (AGT-5022)', () => {
-    expect(studioNavItem('style-system')).toMatchObject({ href: '/catalogue/index.html', views: [] });
+  it('opens Style system as an operator view', () => {
+    expect(studioNavItem('style-system').views[0].target).toEqual({ kind: 'style-system' });
+    expect(resolveStudioNav({ kind: 'welcome', page: 'style-system' }, '')).toEqual({ item: 'style-system', view: 'style-system' });
   });
 
   it('opens Users, Installation and Instructions on their own pages (AGT-5022)', () => {

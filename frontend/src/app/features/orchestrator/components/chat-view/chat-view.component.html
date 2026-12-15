@@ -1,6 +1,11 @@
 <sui-pane-tabs variant="header" ariaLabel="Chat threads" panelId="chat-threads-panel"
                [tabs]="tabs()" [activeTabId]="activeTab()" (tabChange)="selectTab($event)" />
 
+<header class="chat-heading">
+  <h1 data-testid="studio-view-title">Chat</h1>
+  <p>Conversations scoped to projects, tasks and other Studio records</p>
+</header>
+
 <div class="chat-workspace" id="chat-threads-panel" role="tabpanel"
      [attr.aria-labelledby]="'chat-threads-panel-tab-' + activeTab()">
   <section class="chat-list" aria-labelledby="chat-list-title" data-testid="chat-thread-list">
