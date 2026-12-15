@@ -148,14 +148,22 @@ public sealed partial class TeamMemberActivationStore
     private static TeamMemberScopeNarrowingV1 BindProject(TeamMemberDescriptorV1 descriptor, TeamMemberScopeNarrowingV1? request,
         string projectId, string? projectName)
     {
+        var projectsInScope = ProjectScope(descriptor, projectId).Projects;
         bool IdentifiesProject(string value) => string.Equals(value, projectId, StringComparison.OrdinalIgnoreCase)
             || string.Equals(value, projectName, StringComparison.OrdinalIgnoreCase);
-        if (!descriptor.Scope.Projects.Contains("*") && !descriptor.Scope.Projects.Any(IdentifiesProject)
+        if (!projectsInScope.Contains("*") && !projectsInScope.Any(IdentifiesProject)
             || request?.Projects is { } projects && (projects.Count == 0 || !projects.All(IdentifiesProject)))
             throw new SecurityOperationException(400, "invalid-team-member-scope", "The Team member's scope must cover exactly its project.");
         // Narrow validates against the role's existing spelling. The effective scope is then pinned to the stable ID.
-        return (request ?? new()) with { Projects = [descriptor.Scope.Projects.FirstOrDefault(IdentifiesProject) ?? projectId] };
+        return (request ?? new()) with { Projects = [projectsInScope.FirstOrDefault(IdentifiesProject) ?? projectId] };
     }
+
+    private static TeamMemberScopeV1 ProjectScope(TeamMemberDescriptorV1 descriptor, string? projectId) =>
+        projectId is not null && descriptor.ProjectPlacementScope == "destination"
+            ? descriptor.Scope with { Projects = [projectId] }
+            : descriptor.Scope;
+
+    private static string? ProjectId(TeamMemberPlace? place) => place?.Kind == TeamMemberPlaces.Project ? place.Id : null;
 
     internal static string InstanceKey(string workspaceId, string recordKey) => recordKey.StartsWith("prs_", StringComparison.Ordinal)
         ? recordKey : InstanceId(workspaceId, "legacy", recordKey);

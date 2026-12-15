@@ -2,7 +2,8 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, effect, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
 import { stepUpErrorCode } from '../../../services/step-up-error';
-import { templateLabel, templatePath, versionKey, type TemplateCatalog, type TemplateEntry, type TemplatePreview, type TemplateVersion } from '../team-template.model';
+import { templateLabel, versionKey, type TemplateEntry, type TemplateVersion } from '../../../models/team-template.model';
+import { TeamTemplateApi } from '../../../services/team-template-api';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type { Observable } from 'rxjs';
 import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
@@ -15,7 +16,8 @@ import { VersionHistoryComponent } from '../../decision-records/version-history/
 import { ChangePreviewComponent } from '../../change-impact/change-preview/change-preview.component';
 import { changePreviewHeaders, type ChangePreviewRequest } from '../../change-impact/change-impact.model';
 import { editorMemberMessage, editorPath, holdsRight, withNamingStrategy, type NamingStrategyValue, type RelationDraft, type RightMode, type TeamCheck, type TeamDefinition,
-  type TeamEditorMember, type TeamEditorState, type TeamIssue, type TeamPublication, type TeamRelation, type TeamScope } from '../team-editor.model';
+  type TeamEditorMember, type TeamEditorState, type TeamIssue, type TeamPublication, type TeamRelation, type TeamScope,
+  type TemplatePreview } from '../team-editor.model';
 
 const NO_ISSUES: readonly TeamIssue[] = [];
 
@@ -29,6 +31,7 @@ const NO_ISSUES: readonly TeamIssue[] = [];
 })
 export class TeamEditorComponent {
   private readonly http = inject(HttpClient);
+  private readonly templateApi = inject(TeamTemplateApi);
   private readonly destroyRef = inject(DestroyRef);
   readonly scope = input.required<TeamScope>();
   readonly scopeLabel = input.required<string>();
@@ -245,7 +248,7 @@ export class TeamEditorComponent {
     this.templateNotice.set('');
     this.error.set('');
     if (panel === 'load') {
-      this.run('templates', this.http.post<TemplateCatalog>(templatePath(this.scope().workspaceId) + "/list", null),
+      this.run('templates', this.templateApi.list(this.scope().workspaceId),
         result => this.templates.set(result.templates));
     }
   }

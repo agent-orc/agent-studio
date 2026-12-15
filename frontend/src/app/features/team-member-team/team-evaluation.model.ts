@@ -1,4 +1,5 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import type { TeamFigureValue } from '../../models/team-template.model';
 
 /** Figures per team version (AGT-4965). Mirrors TeamEvaluationService in the backend. */
 export interface TeamFigureDefinition {
@@ -7,12 +8,6 @@ export interface TeamFigureDefinition {
   label: string;
   unit: string;
   lowerIsBetter: boolean;
-}
-
-export interface TeamFigureValue {
-  figure: string;
-  value: number | null;
-  basis: number;
 }
 
 export type FigureDirection = 'better' | 'worse' | 'same';

@@ -254,12 +254,57 @@ workspace associated with the version. An archived project is omitted. Changes
 made in the team editor keep the team's association until a different template
 draft is published there.
 
+### Shipped starter teams
+
+Studio ships four read-only starter teams alongside Owner templates. Each
+version has a purpose, role slots, reporting relations, and scoped decision
+rights. Versions live in `backend/Policies/team-templates/<id>.v<version>.json`
+and are embedded in the release. The `shipped-` ID prefix keeps these versions
+distinct from saved templates, including a saved copy with the same name.
+Publish changes as a new integer version and retain earlier files so existing
+placement origins and comparisons can still resolve them.
+
+| Version 1 | Purpose and roles |
+|---|---|
+| Software product team (`shipped-software-product`) | Build a product from roadmap through release with Product manager, Developer, Design lead, Review, Quality lead, Deployment and hosting, and Card steward. |
+| Website team (`shipped-website`) | Build and publish a website with Product manager, Developer, Design lead, Documentation editor, and Deployment and hosting. |
+| Operations and hosting team (`shipped-operations-hosting`) | Keep services healthy and recoverable with Deployment and hosting, Operations warden, Reliability engineer, Fleet operator, and Security officer. |
+| Research and concept team (`shipped-research-concept`) | Turn research findings into briefs and decisions with Surveyor, Improvement scout, Product manager, and Documentation editor. |
+
+Both implementation teams use one `developer` role. Its existing skill IDs are
+`studio/angular`, `studio/dotnet`, and `studio/design` at `^1.0.0`.
+Website work uses the web skills applicable to the card. Task-based skill
+selection belongs to the role-skill follow-ups. The roster's Developer has no
+scheduled team-member session allowance, since coding cards have their own
+execution and budgets.
+
+Place a shipped version in a project or workspace through the catalog, or load
+it as an editable draft. Saving from that draft or from a placed team creates
+an ordinary Owner template, with the source purpose and a version number in
+the Owner's name sequence. Project placements pin every role to the destination.
+Deployment and hosting declares `projectPlacementScope: "destination"` to
+support that pin while keeping its `scope.projects` for installation and
+workspace placements.
+
+The Owner's project creation dialog offers the catalog's versions and defaults
+to **None**. The project creation request and response keep their existing
+shape. With a selection, the dialog uses the returned project ID as
+`projectId` for a separate catalog `/place` request. It prompts for Owner
+verification when needed and keeps the same `placementId` on retry. If
+placement needs attention, the created project remains available and the Owner
+can retry placement or continue to the project. Standalone Task Server
+registration has no team catalog and uses its existing registration flow.
+
+### Owner-saved versions
+
 Save a version to `installation/team-templates/<id>/<version>.json`. A new
 name starts at version 1. Saving again under the same name, case-insensitively,
 adds the next integer version. The 24-character ID is the lowercase hexadecimal
 prefix of the SHA-256 of the invariant-uppercase name. Published version files
 are immutable. Each schema-1 file has `schemaVersion`, `id`, `version`,
-`name`, `saveId` and `shape`. The shape contains `members`, `relations` and
+`name`, `saveId` and `shape`. An optional `purpose` carries the description
+from the source template. Earlier saved files load with no purpose.
+The shape contains `members`, `relations` and
 `rights`. Members use template-local `id` slots with `roleId`, `role`,
 activation `settings` and `ownerPreferences`. Relations use slot IDs. Rights
 use a slot or the literal `owner` as `holder`, plus `decisionKind` and `right`.
@@ -297,7 +342,7 @@ requests use the Studio's same-origin checks. A template reference is
 
 | Method and route under `/api/workspaces/{workspaceId}/team-templates` | Request | HTTP 200 response |
 |---|---|---|
-| `POST /list` | No body | `templates` lists `template`, `name`, `roles`, `runs` and `figures`. `figures` holds the stored [team figures](#team-evaluation-and-archive) of the current versions of the runs, one `figure`, nullable `value` and `basis` per fixed figure, each value weighted by the decisions it rests on and department status as the worst. `places` lists current workspace destinations. Each run or place has a nullable `projectId`, `name` and nullable active file `version`. Null project ID means the workspace and null version means no published team. |
+| `POST /list` | No body | `templates` lists `template`, `name`, `roles`, `runs`, `figures`, `shipped` and nullable `purpose`. `shipped` is true for embedded versions and false for Owner versions. `figures` holds the stored [team figures](#team-evaluation-and-archive) of the current versions of the runs, one `figure`, nullable `value` and `basis` per fixed figure, each value weighted by the decisions it rests on and department status as the worst. `places` lists current workspace destinations. Each run or place has a nullable `projectId`, `name` and nullable active file `version`. Null project ID means the workspace and null version means no published team. |
 | `POST /place` | `template`, nullable `projectId` and a client-generated UUID `placementId` | `version` and `issues` from publication. Retrying a completed placement with the same ID and template returns its original version. |
 | `POST /compare` | `before` plus either `after` (a template reference) or `place` (a team scope in this workspace) | Array of `category` (Member, Relation, Right), `change` (Added, Removed, Changed), `subject` and nullable `before` and `after` descriptions. Relations match by type and endpoints, rights by holder and decision kind, and members by slot. |
 

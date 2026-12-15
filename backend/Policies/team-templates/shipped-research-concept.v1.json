@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "id": "shipped-research-concept",
+  "version": 1,
+  "name": "Research and concept team",
+  "saveId": "00000000-0000-0000-0000-000000000000",
+  "purpose": "Turn research and improvement findings into decisions and clear briefs. The Surveyor maps work and dependencies, the Improvement scout finds opportunities, the Product manager connects recommendations to goals, and the Documentation editor records the outcome.",
+  "shape": {
+    "members": [
+      {
+        "id": "surveyor",
+        "roleId": "surveyor",
+        "role": "Surveyor",
+        "settings": { "attributes": null, "allowance": null, "scope": null },
+        "ownerPreferences": []
+      },
+      {
+        "id": "improvement-scout",
+        "roleId": "improvement-scout",
+        "role": "Improvement scout",
+        "settings": { "attributes": null, "allowance": null, "scope": null },
+        "ownerPreferences": []
+      },
+      {
+        "id": "product-manager",
+        "roleId": "product-manager",
+        "role": "Product manager",
+        "settings": { "attributes": null, "allowance": null, "scope": null },
+        "ownerPreferences": []
+      },
+      {
+        "id": "documentation-editor",
+        "roleId": "documentation-editor",
+        "role": "Documentation editor",
+        "settings": { "attributes": null, "allowance": null, "scope": null },
+        "ownerPreferences": []
+      }
+    ],
+    "relations": [
+      {
+        "kind": "reports-to",
+        "from": "surveyor",
+        "to": "product-manager"
+      },
+      {
+        "kind": "reports-to",
+        "from": "improvement-scout",
+        "to": "product-manager"
+      },
+      {
+        "kind": "reports-to",
+        "from": "documentation-editor",
+        "to": "product-manager"
+      }
+    ],
+    "rights": [
+      {
+        "holder": "surveyor",
+        "decisionKind": "dispatch.shadow.record",
+        "right": "alone"
+      },
+      {
+        "holder": "improvement-scout",
+        "decisionKind": "team-member.proposal.draft",
+        "right": "alone"
+      },
+      {
+        "holder": "product-manager",
+        "decisionKind": "team-member.proposal.draft",
+        "right": "alone"
+      },
+      {
+        "holder": "documentation-editor",
+        "decisionKind": "team-member.report.publish",
+        "right": "alone"
+      }
+    ]
+  }
+}
