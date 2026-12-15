@@ -1,8 +1,18 @@
 import fs from 'node:fs';
 import { usage } from './args.mjs';
+import { cardLink } from './card-link.mjs';
 import { isTokenShaped } from './credential.mjs';
 
 const PATH = '/api/auth/operator-session/batches';
+
+function withAcceptanceLinks(ctx, batch, kind) {
+  if (kind !== 'accept' || !batch.items) return batch;
+  // Studio attaches the inspected revision to resolved items. Other items can
+  // echo a submitted identifier for a missing or inaccessible card.
+  return { ...batch, items: batch.items.map(item => ({
+    ...item, link: cardLink(ctx.configuredOrigin, item.revision ? item.request.card : null),
+  })) };
+}
 
 /** Submit typed items and read Studio's result. Only the Owner confirms in Studio. */
 export async function submitBatch(ctx, options, kind) {
@@ -39,11 +49,14 @@ export async function submitBatch(ctx, options, kind) {
   if (ctx.output && !ctx.output.json) await new Promise(resolve => ctx.output.stdout.write(ctx.output.clean(`${first}\n`), resolve));
   else ctx.output?.note(first);
   if (options.noWait)
-    return { data: { ...batch, link }, text: `Batch ${batch.id} is ${batch.state}; it waits for the Owner. Read it later with the link above.` };
+    return { data: { ...withAcceptanceLinks(ctx, batch, kind), link },
+      text: `Batch ${batch.id} is ${batch.state}; it waits for the Owner. Read it later with the link above.` };
   while (['pending', 'executing'].includes(batch.state)) {
     await (ctx.waitForBatchPoll ?? (ms => new Promise(resolve => setTimeout(resolve, ms))))(5000);
     batch = await ctx.client.request('GET', `${PATH}/${encodeURIComponent(batch.id)}`);
   }
+  batch = withAcceptanceLinks(ctx, batch, kind);
   return { data: { ...batch, link }, text: `Batch ${batch.id}: ${batch.state}.\n` + batch.items.map(item =>
-    `${item.request.card}: ${item.state}, ${item.resultReason ?? item.refusal ?? 'waiting'}`).join('\n') };
+    `${item.request.card}: ${item.state}, ${item.resultReason ?? item.refusal ?? 'waiting'}`
+    + (item.link ? ` ${item.link}` : '')).join('\n') };
 }

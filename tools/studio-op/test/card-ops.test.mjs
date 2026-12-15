@@ -82,15 +82,16 @@ async function fixture(t, cards) {
 test('Ready move reports a brief-check hold after repeated pending reads', async t => {
   const { run, studio, writes } = await fixture(t, { 'AGT-4900': {
     card: card('AGT-4900', { state: '1-preparation', briefCheck: { status: 'pending' } }),
-    detailReads: [{}, {}, { state: '1-preparation', briefCheck: briefFindings }],
+    detailReads: [{}, {}, {}, { state: '1-preparation', briefCheck: briefFindings }],
   } });
   const output = await run(['move', 'AGT-4900', '2-ready', '--project', 'Demo App'], { json: false });
   assert.equal(output.code, 16, output.stdout + output.stderr);
   assert.match(output.stdout, /AGT-4900.*1-preparation.*brief check/i);
+  assert.ok(output.stdout.split('\n')[0].endsWith(` ${studio.url}/#/tasks/AGT-4900`));
   assertBriefFindings(output.stdout);
   assert.equal(writes().length, 1, 'polling only reads the card');
   const reads = studio.requests.filter(request => request.method === 'GET');
-  assert.equal(reads.length, 3);
+  assert.equal(reads.length, 4);
   assert.ok(reads.every(request => request.path === '/api/tasks/AGT-4900' && request.query.project === 'Demo App'));
 });
 
@@ -102,20 +103,22 @@ test('Ready move reports an unresolved running check after the wait and exits 0'
   const output = await run(['move', 'AGT-4901', '2-ready'], { json: false });
   assert.equal(output.code, 0, output.stderr);
   assert.match(output.stdout, /AGT-4901.*2-ready.*brief check.*unresolved/i);
+  assert.ok(output.stdout.trimEnd().endsWith(` ${studio.url}/#/tasks/AGT-4901`));
   assert.ok(performance.now() - started >= 14_900);
   assert.ok(studio.requests.filter(request => request.method === 'GET').length > 2);
 });
 
 test('Ready move reports the observed later lane and settled brief check in JSON', async t => {
   const briefCheck = { status: 'pass', findings: [] };
-  const { run } = await fixture(t, { 'AGT-4904': {
+  const { run, studio } = await fixture(t, { 'AGT-4904': {
     card: card('AGT-4904', { state: '1-preparation', briefCheck: { status: 'running' } }),
-    detailReads: [{}, { state: '3-progress', briefCheck }],
+    detailReads: [{}, {}, { state: '3-progress', briefCheck }],
   } });
   const output = await run(['move', 'ready', 'AGT-4904']);
   assert.equal(output.code, 0, output.stderr);
   const { answer, ...outcome } = output.data.items[0].answer;
-  assert.deepEqual(outcome, { card: 'AGT-4904', lane: '3-progress', briefCheck, briefCheckUnresolved: false });
+  assert.deepEqual(outcome, { card: 'AGT-4904', lane: '3-progress', briefCheck, briefCheckUnresolved: false,
+    link: `${studio.url}/#/tasks/AGT-4904` });
   assert.equal(answer.moved, true);
 });
 
@@ -130,9 +133,9 @@ test('card shows brief-check status and findings and preserves the brief-check r
   const plain = await run(['card', ...keys], { json: false });
   assert.equal(plain.code, 0, plain.stderr);
   const [held, rest] = plain.stdout.split('\nAGT-4901 ');
-  assert.match(held, /^AGT-4900 .* brief=findings\(2\)$/m);
+  assert.match(held, /^AGT-4900 .* brief=findings\(2\) link=\S+$/m);
   assertBriefFindings(held);
-  assert.match(rest, /^[^\n]* brief=pass\(0\)\nAGT-4904 .* brief=-\(0\)\n$/);
+  assert.match(rest, /^[^\n]* brief=pass\(0\) link=\S+\nAGT-4904 .* brief=-\(0\) link=\S+\n$/);
   const json = await run(['card', ...keys]);
   assert.deepEqual(json.data.cards.map(summary => summary.briefCheck), [briefFindings, pass, null]);
 });
@@ -209,7 +212,7 @@ test('exclusive on marks a card to run alone with a reason; card shows it; exclu
   assert.ok(!writes().some(request => request.path.endsWith('/move')), 'marking never moves the card');
 
   const shown = await run(['card', 'DEMO-7'], { json: false });
-  assert.match(shown.stdout, /^DEMO-7 2-ready .* exclusive=Migration touches every module \(by service-account:demo at 2026-12-13T10:00:00Z\)$/m);
+  assert.match(shown.stdout, /^DEMO-7 2-ready .* exclusive=Migration touches every module \(by service-account:demo at 2026-12-13T10:00:00Z\) link=\S+$/m);
   const json = await run(['card', 'DEMO-7']);
   assert.equal(json.data.cards[0].exclusive.reason, 'Migration touches every module');
 

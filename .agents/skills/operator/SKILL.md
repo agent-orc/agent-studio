@@ -148,6 +148,16 @@ while the Owner compares the displayed request code and approves in Studio
 Access. The host writes its credential directly to its private configuration
 directory. See [Enroll a Runner](../../../docs/operations/setup/networked-task-server.md#enroll-a-runner).
 
+## Reporting to the Owner
+
+Make every card you name in a message to the Owner a Markdown link using the
+card URL printed by `studio-op`. Use `studio-op card <key>` to retrieve the
+link when needed. A card key without a link is a reporting defect.
+
+Link each Dossier to its `docs/<name>/index.html` on the repository host at
+the project's integration branch. Use that host and branch to link any
+other repository file you name.
+
 ## Archive cards
 
 Archiving is routine for the operator role (Owner decision 06.12.2026). Archive
@@ -592,6 +602,7 @@ resets, while Codex keeps its quota. Running cards are never re-routed.
 
 ## Anti-patterns
 
+- Bare card keys in an Owner report.
 - Polling `/api/tasks/grouped` in a loop instead of `studio-op watch`.
 - Running two watchers, or killing another session's watcher.
 - Accepting a card because "the review is probably fine".
