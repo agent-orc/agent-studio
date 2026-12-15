@@ -47,8 +47,18 @@
                 aria-label="Open Agent Studio navigation" (click)="openMobileNav()">
           <span class="studio-topbar__brand"><app-studio-nav-icon name="brand" /></span>
         </button>
-        @if (activeWorkspaceName(); as workspaceName) {
-          <span class="studio-topbar__workspace" data-testid="studio-titlebar-active-workspace">{{ workspaceName }}</span>
+        @if (!compactHeader() && registryWorkspaces().length && !productWithoutProject()) {
+          <button #workspaceTrigger type="button" class="studio-topbar__workspace" data-testid="studio-workspace-picker-trigger"
+                  [attr.aria-label]="'Workspace: ' + activeWorkspaceName()"
+                  aria-haspopup="menu" [attr.aria-expanded]="workspacePickerOpen()"
+                  (click)="toggleWorkspacePicker($event)">
+            <span data-testid="studio-titlebar-active-workspace">{{ activeWorkspaceName() }}</span>
+            <app-studio-icon name="chevronDown" [size]="12" />
+          </button>
+          <sui-menu [items]="workspacePickerItems()" [open]="workspacePickerOpen()" [anchorEl]="workspaceTrigger"
+                    testIdPrefix="studio-workspace-picker" ariaLabel="Workspace picker"
+                    (itemClick)="pickWorkspace($event.id === '__all__' ? '' : $event.id)"
+                    (closeRequest)="workspacePickerOpen.set(false)" />
           <span class="studio-topbar__sep" aria-hidden="true">/</span>
         }
         @if (!productWithoutProject()) {
@@ -58,13 +68,17 @@
                     class="studio-pill studio-pill--picker studio-pill--active"
                     [style.--studio-pill-color]="activeProjectColor()"
                     data-testid="studio-project-picker-trigger"
+                    aria-haspopup="menu" [attr.aria-expanded]="pickerOpen()"
                     [cacTooltip]="activeProjectPickerLabel() + ' — click to switch project'"
                     (click)="togglePickerMenu($event)">
               @if (activeProjectName(); as name) {
                 <span class="studio-pill__glyph"
                       [style.background]="activeProjectColor()"
                       aria-hidden="true">{{ activeProjectInitial() }}</span>
-                <span class="studio-pill__label">{{ name }}</span>
+                <span class="studio-pill__label" data-testid="studio-titlebar-project-name">{{ pickerProject()?.displayLabel ?? name }}</span>
+                @if (pickerProject()?.shortCode; as code) {
+                  <span class="studio-pill__code">{{ ' (' + code + ')' }}</span>
+                }
                 @if (archivedProjectNames().has(name)) {
                   <app-status-indicator tone="neutral" label="Archived" [compact]="true" />
                 }
@@ -122,6 +136,12 @@
           </button>
           @if (deployIdentityAvailable) { <app-update-version-badge /> }
           @if (headerCockpit.shellAccess.operator()) {
+            @if (headerCockpit.liveDeploy(); as liveDeploy) {
+              <button type="button" class="studio-topbar__deploy" data-testid="studio-live-deploy"
+                      cacTooltip="Open Delivery" (click)="headerMoreOpen.set(false); onNavItem('delivery')">
+                <app-status-indicator tone="success" [label]="liveDeploy" [compact]="true" />
+              </button>
+            }
             <button type="button" class="studio-topbar__deploy" data-testid="studio-deploy-state"
                     cacTooltip="Open Delivery" (click)="headerMoreOpen.set(false); onNavItem('delivery')">
               <app-develop-state-indicator [project]="activeProjectName()" />
@@ -144,7 +164,7 @@
         </div>
         @if (headerCockpit.shellAccess.operator()) {
           @defer (on immediate) { <app-attention-control #attentionControl [deskActive]="activeTab()?.kind === 'decision-desk'"
-                                                         (deskOpened)="headerMoreOpen.set(false); activeDesk()?.focusSelection()" /> }
+                                                         (decisionsRequested)="openHeaderDecisions()" /> }
         }
         @if (!compactHeader()) { <ng-container *ngTemplateOutlet="account" /> }
       </div>

@@ -51,7 +51,7 @@ export class AttentionControlComponent {
   private returnFocus: HTMLElement | null = null;
   private cancelHandoff: (() => void) | null = null;
   readonly deskActive = input(false);
-  readonly deskOpened = output<void>();
+  readonly decisionsRequested = output<void>();
   private releaseModal: (() => void) | null = null;
 
   readonly overlapPending = signal<string | null>(null);
@@ -98,10 +98,9 @@ export class AttentionControlComponent {
     });
   }
 
-  openDesk(): void {
+  openDecisions(): void {
     this.attention.refresh();
-    this.tabs.open({ kind: 'decision-desk' });
-    this.deskOpened.emit();
+    this.decisionsRequested.emit();
   }
 
   toggle(): void {

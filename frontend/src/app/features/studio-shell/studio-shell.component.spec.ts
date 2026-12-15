@@ -243,11 +243,11 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
     const picker = root.querySelector<HTMLElement>('[data-testid="studio-project-picker-trigger"]');
 
     expect(workspaceEl?.textContent?.trim()).toBe('Product Lab');
-    expect(picker?.textContent).toContain('Agent Task Processor');
+    expect(picker?.textContent).toContain('Renamed Registry Label (PROJ-ATP)');
     expect(titlebar?.textContent).not.toContain('Agent Software Studio');
     expect(titlebar?.textContent).not.toContain('Workspace');
     expect(titlebar?.textContent).not.toContain('Board');
-    expect(root.querySelector('[data-testid="studio-titlebar-workspace"]')).toBeNull();
+    expect(root.querySelector('[data-testid="studio-workspace-picker-trigger"]')?.getAttribute('aria-haspopup')).toBe('menu');
     expect(root.querySelector('[data-testid="studio-titlebar-active-tab"]')).toBeNull();
   });
 });
