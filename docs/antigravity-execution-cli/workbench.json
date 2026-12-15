@@ -75,7 +75,20 @@
       "recommendation": "A. Versioned tarball with a checked-in pin file",
       "rationale": "Google documents no version pin; install.sh always installs the latest manifest entry. The versioned tarball URL plus the SHA-512 the install script already checks gives a reproducible image and a reviewable pin, like the Codex and Claude pins. C adds a store to operate; it stays the fallback if Google removes old tarballs.",
       "decisionId": "agy-install-source",
-      "status": "open"
+      "status": "assumed",
+      "assumedOption": "A",
+      "history": [
+        {
+          "state": "assumed",
+          "editedBy": "service-account:sa_62c9a37021db4c3588fc6a55a2331520",
+          "editedAt": "2026-12-15T17:15:27.6784725Z",
+          "note": "Accepted linked card.",
+          "changes": {
+            "assumedOption": "A"
+          },
+          "card": "AGT-5061"
+        }
+      ]
     },
     {
       "id": "agy-step-scope",
