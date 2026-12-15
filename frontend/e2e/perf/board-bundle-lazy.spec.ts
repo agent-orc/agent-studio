@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { selectWorkspaceSettingsSection } from '../helpers/studio-nav';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadavg } from 'node:os';
@@ -220,7 +221,7 @@ test('update center and diff2html styles load on first use, not with the cold bo
   await expect(page.locator('app-auth-gate')).toHaveCount(0);
 
   await page.getByTestId('studio-nav-settings').click();
-  await page.getByTestId('workspace-settings-rail-updates').click();
+  await selectWorkspaceSettingsSection(page, 'appearance', 'updates');
   await page.getByTestId('settings-update-open-center').click();
   await expect(page.getByTestId('update-center')).toBeVisible();
   await page.getByTestId('update-center-close').click();

@@ -17,13 +17,16 @@ import { ledgerScopeFromHash, type UsageLedgerScope } from '../navigation/usage-
  *   - Workspace defaults: `caps` (the "CLI Management" hub - CLI catalog,
  *     models/routes, usage caps and completion contracts), `prompts`,
  *     `tokens` (now the single usage area), `screenshots`.
- * `overview` is the landing rail item that links into each section.
+ * `overview` is the Models and CLIs landing section.
  *
  * The `summary` section was removed (executive summary is a project-level
  * concern); its old deep-links now resolve to `overview` instead of crashing.
  */
 export type WorkspaceSettingsSection =
   | 'overview'
+  | 'guardrails'
+  | 'notifications'
+  | 'installation'
   | 'first-run'
   | 'github'
   | 'appearance'
@@ -51,6 +54,7 @@ export type WorkspaceSettingsPage = 'settings' | 'users' | 'installation' | 'ins
 
 const SECTION_PAGES: Readonly<Partial<Record<string, WorkspaceSettingsPage>>> = {
   access: 'users',
+  installation: 'installation',
   'first-run': 'installation',
   prompts: 'instructions',
 };
@@ -274,7 +278,8 @@ export class WorkspaceOverlaysService {
       case '/workspace/settings/task-server': return 'task-server';
       case '/workspace/settings/credentials': return 'credentials';
       case '/workspace/settings/secrets': return 'secrets';
-      case '/installation':
+      case '/installation': return 'installation';
+      case '/installation/setup':
       case '/workspace/settings/first-run': return 'first-run';
       case '/workspace/settings/github': return 'github';
       case '/workspace/settings/environment':
@@ -283,6 +288,8 @@ export class WorkspaceOverlaysService {
       case '/workspace/settings/operations': return 'operations';
       // Retired project-source catalogue: old bookmarks land safely on Overview.
       case '/workspace/settings/project-sources': return 'overview';
+      case '/workspace/settings/guardrails': return 'guardrails';
+      case '/workspace/settings/notifications': return 'notifications';
       case '/workspace/settings/orchestrator': return 'orchestrator';
       // Retired 'summary' aliases resolve to the overview (migration: no
       // crash); `/settings` is the Increment 3 prototype's address of the page.
@@ -317,7 +324,10 @@ export class WorkspaceOverlaysService {
       case 'task-server': return '/workspace/settings/task-server';
       case 'credentials': return '/workspace/settings/credentials';
       case 'secrets': return '/workspace/settings/secrets';
-      case 'first-run': return '/installation';
+      case 'installation': return '/installation';
+      case 'first-run': return '/installation/setup';
+      case 'guardrails': return '/workspace/settings/guardrails';
+      case 'notifications': return '/workspace/settings/notifications';
       case 'github': return '/workspace/settings/github';
       case 'remote-hosts': return '/workspace/settings/environment';
       case 'operations': return '/workspace/settings/operations';

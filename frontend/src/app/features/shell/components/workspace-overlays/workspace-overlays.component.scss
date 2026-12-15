@@ -10,32 +10,27 @@
   background: var(--studio-bg-editor);
 }
 
-// AGT-5022: Increment 3 section tabs of the Workspace settings page. They wrap
-// instead of folding into a menu, so every section stays one click away.
 .ws-settings__tabs {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0;
-  padding: var(--studio-spacing-2) var(--studio-spacing-4) 0;
+  flex: 0 0 auto;
+  min-height: var(--studio-tabbar-h);
+  padding: 0 var(--studio-spacing-5);
   border-bottom: 1px solid var(--studio-border);
 }
-.ws-settings__tab {
-  min-height: 32px;
-  padding: var(--studio-spacing-1) var(--studio-spacing-2);
-  border: 0;
-  border-radius: var(--studio-card-compact-radius) var(--studio-card-compact-radius) 0 0;
-  background: transparent;
-  color: var(--studio-fg-dim);
-  font: inherit;
-  font-size: var(--studio-font-size-sm);
-  cursor: pointer;
+
+.ws-settings__tabs > app-pane-tabs { flex: 1 1 auto; }
+
+.ws-settings__sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-1);
+  padding: var(--studio-spacing-1) var(--studio-spacing-5);
+  border-bottom: 1px solid var(--studio-border);
 }
-.ws-settings__tab:hover { color: var(--studio-fg-strong); background: var(--studio-bg-hover); }
-.ws-settings__tab:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
-.ws-settings__tab[aria-current='page'] {
+
+.ws-settings__sections button[aria-current='page'] {
+  background: var(--studio-bg-selected);
   color: var(--studio-fg-strong);
-  font-weight: 600;
-  box-shadow: inset 0 -2px 0 var(--studio-accent);
 }
 
 .ws-settings__picker { display: none; }
@@ -46,15 +41,7 @@
   min-width: 0;
   overflow: auto;
   background: var(--studio-bg-editor);
-  padding: var(--studio-spacing-5) var(--studio-spacing-6);
-}
-.ws-settings__panel--wide {
   padding: var(--studio-spacing-4) var(--studio-spacing-5);
-}
-.ws-settings__panel-head {
-  padding-bottom: var(--studio-spacing-3);
-  border-bottom: 1px solid var(--studio-border-strong);
-  margin-bottom: var(--studio-spacing-4);
 }
 .ws-settings__panel-title {
   margin: var(--studio-spacing-0) var(--studio-spacing-0) var(--studio-spacing-1);
@@ -95,47 +82,6 @@
 .ws-settings__operations-links button:hover { background: var(--studio-bg-selected); }
 .ws-settings__operations-links button:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
 
-.ws-settings__cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: var(--studio-spacing-3);
-}
-.ws-settings__card {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  grid-template-rows: auto auto;
-  column-gap: var(--studio-spacing-2);
-  row-gap: var(--studio-spacing-1);
-  align-items: start;
-  padding: var(--studio-spacing-3) var(--studio-spacing-4);
-  border-radius: var(--studio-compat-radius-5);
-  border: 1px solid var(--studio-border-strong);
-  background: var(--studio-bg-hover);
-  color: var(--studio-fg);
-  cursor: pointer;
-  text-align: left;
-  font: inherit;
-}
-.ws-settings__card:hover {
-  background: var(--studio-bg-selected);
-  border-color: var(--studio-border-strong);
-}
-.ws-settings__card-icon {
-  grid-row: 1 / 3;
-  color: var(--studio-fg-muted);
-  line-height: 0;
-}
-.ws-settings__card-title {
-  font-weight: 600;
-  color: var(--studio-fg-strong);
-  font-size: var(--studio-compat-type-8);
-}
-.ws-settings__card-desc {
-  grid-column: 2;
-  color: var(--studio-fg-dim);
-  font-size: var(--studio-compat-type-12);
-}
-
 // Prompt administration is a rail + detail workbench. Keep it full-bleed like
 // the project Prompts surface so the one shared catalogue starts at the same
 // panel edge in both hosts.
@@ -160,7 +106,7 @@
     border: 1px solid var(--studio-border-strong);
     border-radius: var(--studio-card-compact-radius);
   }
-  .ws-settings__tabs { display: none; }
-  .ws-settings__panel,
-  .ws-settings__panel--wide { padding: var(--studio-spacing-3); }
+  .ws-settings__tabs,
+  .ws-settings__sections { display: none; }
+  .ws-settings__panel { padding: var(--studio-spacing-3); }
 }

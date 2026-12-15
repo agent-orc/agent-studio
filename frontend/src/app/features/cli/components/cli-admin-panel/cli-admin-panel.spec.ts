@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { CliAdminPanelComponent } from './cli-admin-panel';
@@ -53,6 +53,12 @@ describe('CliAdminPanelComponent usage caps empty state', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(CliAdminPanelComponent);
+    fixture.detectChanges();
+
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/cli/quota/caps').flush({ defaultCapPct: 95, caps: {} });
+    for (const request of http.match('/api/cli/quota')) request.flush({ snapshots: [] });
+    http.expectOne('/api/cli/quota/wait-policy').flush({ enabled: false, thresholdMinutes: 30 });
     fixture.detectChanges();
 
     const empty = fixture.nativeElement.querySelector('[data-testid="cli-admin-caps-empty"]');

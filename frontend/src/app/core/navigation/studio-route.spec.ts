@@ -194,7 +194,8 @@ describe('Studio route contract', () => {
     });
      // AGT-5022: Increment 3 pages of the settings sections.
     expect(parseStudioRoute('#/users?approval=apr_1')).toEqual({ kind: 'workspace-settings', section: 'access', detail: null });
-    expect(parseStudioRoute('#/installation')).toEqual({ kind: 'workspace-settings', section: 'first-run', detail: null });
+    expect(parseStudioRoute('#/installation')).toEqual({ kind: 'workspace-settings', section: 'installation', detail: null });
+    expect(parseStudioRoute('#/installation/setup')).toEqual({ kind: 'workspace-settings', section: 'first-run', detail: null });
     expect(parseStudioRoute('#/instructions?project=docs')).toEqual({ kind: 'workspace-settings', section: 'prompts', detail: null });
     expect(parseStudioRoute('#/settings')).toEqual({ kind: 'workspace-settings', section: 'overview', detail: null });
     expect(parseStudioRoute('#/constructor')).toBeNull();

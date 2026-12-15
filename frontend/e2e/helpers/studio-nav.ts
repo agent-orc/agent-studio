@@ -106,3 +106,27 @@ export async function openChatSessions(page: Page): Promise<Locator> {
 export function viewTitle(page: Page): Locator {
   return page.getByTestId('studio-view-title');
 }
+
+/** Select a section within a Workspace settings group. */
+export async function selectWorkspaceSettingsSection(
+  page: Page, group: string, section: string, options?: { timeout?: number; force?: boolean },
+): Promise<void> {
+  const tabs = page.getByTestId('workspace-settings-rail');
+  const picker = page.getByTestId('workspace-settings-picker').locator('select');
+  await expect(tabs.or(picker).filter({ visible: true })).toBeVisible();
+  if (await picker.isVisible()) {
+    await picker.selectOption(section);
+    return;
+  }
+  const link = page.getByTestId(`workspace-settings-rail-${section}`);
+  if (!(await link.isVisible())) {
+    const tab = tabs.getByTestId(`workspace-settings-group-${group}`);
+    if (await tab.isVisible()) {
+      await tab.click(options);
+    } else {
+      await tabs.getByTestId('pane-tabs-overflow').click(options);
+      await tabs.getByTestId(`pane-tabs-overflow-item-${group}`).click(options);
+    }
+  }
+  await link.click(options);
+}

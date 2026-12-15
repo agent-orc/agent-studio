@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { openProjectDirectory, openWorkspaceSettings } from '../helpers/studio-nav';
+import { selectWorkspaceSettingsSection, openProjectDirectory, openWorkspaceSettings } from '../helpers/studio-nav';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 const resultsDir = process.env.RESULTS_DIR ?? path.join(process.cwd(), 'test-results');
@@ -89,7 +89,7 @@ test('numbers default, dots toggle, cap, order, a11y, and both themes', async ({
   // The tree view preference sits in Workspace settings, Appearance
   // (AGT-5022: Style system opens the component catalogue).
   await openWorkspaceSettings(page);
-  await page.getByTestId('workspace-settings-rail-appearance').click();
+  await selectWorkspaceSettingsSection(page, 'appearance', 'appearance');
   await page.getByTestId('settings-tree-metrics-dots').click();
   await expect.poll(() => page.evaluate(() => localStorage.getItem('atp.studio.explorer.metrics'))).toBe('dots');
   await openProjectDirectory(page);

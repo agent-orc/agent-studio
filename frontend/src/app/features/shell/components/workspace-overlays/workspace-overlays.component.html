@@ -4,56 +4,58 @@
          [attr.data-page]="page()"
          data-testid="workspace-settings-inline">
   @if (page() === 'settings') {
-    <!-- AGT-5022: the Workspace settings page switches sections with a tab row
-         (Increment 3); phones pick the section from a list. Users,
-         Installation and Instructions are pages of their own. -->
     <label class="ws-settings__picker" data-testid="workspace-settings-picker">
       <span>Settings section</span>
       <select (change)="overlays.select($any($event.target).value)" aria-label="Settings section">
-        @for (item of settingsItems; track item.key) {
-          <option [value]="item.key" [selected]="item.key === overlays.section()">{{ item.label }}</option>
+        @for (group of groups; track group.id) {
+          <optgroup [label]="group.label">
+            @for (key of group.sections; track key) {
+              <option [value]="key" [selected]="key === overlays.section()">{{ sectionLabels[key] }}</option>
+            }
+          </optgroup>
         }
       </select>
     </label>
-    <nav class="ws-settings__tabs" data-testid="workspace-settings-rail" aria-label="Settings sections">
-      @for (item of settingsItems; track item.key) {
-        <button type="button"
-                class="ws-settings__tab"
-                [attr.aria-current]="item.key === overlays.section() ? 'page' : null"
-                [attr.data-testid]="'workspace-settings-rail-' + item.key"
-                (click)="overlays.select(item.key)">{{ item.label }}</button>
-      }
-    </nav>
+    <div class="ws-settings__tabs" data-testid="workspace-settings-rail">
+      <app-pane-tabs [tabs]="tabs" [activeTabId]="activeGroup().id"
+                     ariaLabel="Workspace settings" panelId="workspace-settings-panel"
+                     (tabChange)="selectGroup($event)" />
+    </div>
+    @if (activeGroup().sections.length > 1) {
+      <nav class="ws-settings__sections" aria-label="Settings sections">
+        @for (key of activeGroup().sections; track key) {
+          <button type="button" class="studio-button studio-button--ghost"
+                  [attr.aria-current]="key === overlays.section() ? 'page' : null"
+                  [attr.data-testid]="'workspace-settings-rail-' + key"
+                  (click)="overlays.select(key)">{{ sectionLabels[key] }}</button>
+        }
+      </nav>
+    }
   }
 
   <main class="ws-settings__panel"
-        [class.ws-settings__panel--wide]="overlays.section() !== 'overview'"
+        id="workspace-settings-panel"
+        [attr.role]="page() === 'settings' ? 'tabpanel' : null"
+        [attr.aria-labelledby]="page() === 'settings' ? 'workspace-settings-panel-tab-' + activeGroup().id : null"
         [attr.data-testid]="panelTestid()"
         [attr.data-section]="overlays.section()">
+    @if (cliMode(); as mode) {
+      @defer (on immediate) {
+        <app-cli-admin-panel [mode]="mode" />
+      }
+    }
     @switch (overlays.section()) {
-      @case ('overview') {
-        <header class="ws-settings__panel-head">
-          <h2 class="ws-settings__panel-title">Settings</h2>
-          <p class="ws-settings__panel-desc">
-            Everything in one place: your preferences, the installation, and the
-            defaults applied across the workspace's projects. Users, Installation
-            and Instructions have pages of their own.
-          </p>
+      @case ('installation') {
+        @defer (on immediate) {
+          <app-installation-overview />
+        }
+      }
+      @case ('notifications') {
+        <header class="ws-settings__section-head">
+          <h2 class="ws-settings__panel-title">Notifications</h2>
+          <p class="ws-settings__panel-desc">Review recent alerts and attention items in the Operator feed.</p>
         </header>
-        <div class="ws-settings__cards" data-testid="workspace-settings-overview">
-          @for (item of contentItems; track item.key) {
-            <button class="ws-settings__card"
-                    type="button"
-                    [attr.data-testid]="'workspace-settings-card-' + item.key"
-                    (click)="overlays.select(item.key)">
-              <span class="ws-settings__card-icon" aria-hidden="true">
-                <app-studio-icon [name]="item.icon" [size]="16" />
-              </span>
-              <span class="ws-settings__card-title">{{ item.label }}</span>
-              <span class="ws-settings__card-desc">{{ item.description }}</span>
-            </button>
-          }
-        </div>
+        <a class="studio-button studio-button--secondary" href="#/feed">Open Operator feed</a>
       }
       @case ('appearance') {
         <app-appearance-settings />
@@ -65,7 +67,8 @@
       }
       @case ('first-run') {
         @defer (on immediate) {
-        <app-first-run-checklist (openProjectSettings)="openProjectSettings.emit($event)" />
+          <button type="button" class="studio-button studio-button--ghost" (click)="overlays.select('installation')">Installation overview</button>
+          <app-first-run-checklist (openProjectSettings)="openProjectSettings.emit($event)" />
         }
       }
       @case ('updates') {
@@ -107,7 +110,7 @@
           </header>
           <nav class="ws-settings__operations-links" aria-label="Installation operations">
             <button type="button" (click)="overlays.select('remote-hosts')">Hosts and environment</button>
-            <button type="button" (click)="overlays.select('caps')">CLI quota</button>
+            <button type="button" (click)="overlays.select('guardrails')">CLI quota</button>
             <button type="button" (click)="overlays.select('tokens')">Token usage</button>
           </nav>
           @defer (on immediate) {
@@ -137,11 +140,6 @@
             <app-decision-rules-panel />
           }
         </section>
-      }
-      @case ('caps') {
-        @defer (on immediate) {
-        <app-cli-admin-panel />
-        }
       }
       @case ('prompts') {
         @defer (on immediate) {

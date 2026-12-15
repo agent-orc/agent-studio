@@ -1,4 +1,5 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { selectWorkspaceSettingsSection } from '../helpers/studio-nav';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { setTheme } from '../helpers/theme';
@@ -817,7 +818,7 @@ test.describe('Studio route restoration', () => {
     await expect.poll(() => new URL(page.url()).hash)
       .toBe('#/workspace/settings/task-server');
 
-    await page.getByTestId('workspace-settings-rail-tokens').click();
+    await selectWorkspaceSettingsSection(page, 'guardrails', 'tokens');
     await expect(page.getByTestId('workspace-tokens-overlay')).toBeVisible();
     await expect.poll(() => new URL(page.url()).hash)
       .toBe('#/workspace/settings/tokens');

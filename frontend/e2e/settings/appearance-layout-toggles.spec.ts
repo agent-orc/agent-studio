@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { selectWorkspaceSettingsSection } from '../helpers/studio-nav';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -86,7 +87,7 @@ test.describe('Settings — Appearance/Layout segmented toggles', () => {
     // AGT-2035: the gear opens the consolidated Settings view; Theme lives in
     // the Appearance section (Global group).
     await page.getByTestId('studio-nav-settings').click();
-    await page.getByTestId('workspace-settings-rail-appearance').click({ timeout: 10_000 });
+    await selectWorkspaceSettingsSection(page, 'appearance', 'appearance', { timeout: 10_000 });
 
     const themeGroup = page.getByRole('group', { name: 'Theme' });
     await expect(themeGroup).toBeVisible({ timeout: 10_000 });
