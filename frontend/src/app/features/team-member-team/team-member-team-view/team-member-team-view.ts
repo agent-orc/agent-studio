@@ -25,7 +25,8 @@ import { TeamMemberBudget, TeamMemberEntry, TeamMemberInstance, TeamMemberItem, 
 import { GuardianReviewComponent } from '../guardian-review/guardian-review';
 import { DispatchReviewComponent } from '../dispatch-review/dispatch-review';
 import { GoalsViewComponent } from '../goals-view/goals-view';
-import { goalsProjectOf } from '../goals-view/goals.model';
+import { WORKSPACE_GOALS_ROUTE, goalsProjectOf } from '../goals-view/goals.model';
+import { WorkspaceGoalsComponent } from '../workspace-goals/workspace-goals';
 import { TeamMemberReportContentComponent } from '../team-member-report-content/team-member-report-content';
 import { TeamMemberReportCardComponent } from '../team-member-report-card/team-member-report-card';
 import { AgentRoleCatalogueComponent } from '../agent-role-catalogue/agent-role-catalogue';
@@ -46,7 +47,7 @@ import { TeamMonthlyReviewsComponent, type ReviewMember } from '../team-monthly-
 interface PendingChange { request: ChangePreviewRequest; label: string; save: (previewId: string) => void }
 
 @Component({ selector: 'app-team-member-team-view', standalone: true,
-  imports: [TeamOverviewComponent, TeamTemplateCatalogComponent, TeamEditorComponent, TeamEvaluationComponent, TeamScopeNavigationComponent, TeamMemberNameFormComponent, RelatedLayoutComponent, AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, TeamMemberStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, LoadingSurfaceComponent, PendingButtonDirective, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, TeamMemberReportCardComponent, TeamMemberReportContentComponent, AgentRoleCatalogueComponent, TeamMemberInstructionsComponent, GoalsViewComponent, TeamMemberMemoryComponent, TeamMemberProfileComponent, DepartmentsViewComponent, ChangePreviewComponent, TeamMemberSettingsComponent, TeamMemberHandoverComponent, TeamMonthlyReviewsComponent], templateUrl: './team-member-team-view.html', styleUrl: './team-member-team-view.scss',
+  imports: [TeamOverviewComponent, TeamTemplateCatalogComponent, TeamEditorComponent, TeamEvaluationComponent, TeamScopeNavigationComponent, TeamMemberNameFormComponent, RelatedLayoutComponent, AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, TeamMemberStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, LoadingSurfaceComponent, PendingButtonDirective, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, TeamMemberReportCardComponent, TeamMemberReportContentComponent, AgentRoleCatalogueComponent, TeamMemberInstructionsComponent, GoalsViewComponent, WorkspaceGoalsComponent, TeamMemberMemoryComponent, TeamMemberProfileComponent, DepartmentsViewComponent, ChangePreviewComponent, TeamMemberSettingsComponent, TeamMemberHandoverComponent, TeamMonthlyReviewsComponent], templateUrl: './team-member-team-view.html', styleUrl: './team-member-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class TeamMemberTeamViewComponent {
   readonly editorProject = computed(() => teamEditorProject(this.teamMemberId()));
@@ -68,6 +69,8 @@ export class TeamMemberTeamViewComponent {
   });
   readonly departments = computed(() => this.teamMemberId() === 'departments');
   readonly goalsProject = computed(() => goalsProjectOf(this.teamMemberId()));
+  /** AGT-5116: Goals with All projects chosen lists the goals of every project in the header workspace. */
+  readonly workspaceGoals = computed(() => this.teamMemberId() === WORKSPACE_GOALS_ROUTE);
   readonly dispatchProject = computed(() => this.teamMemberId()?.startsWith('dispatch:') ? this.teamMemberId()!.slice(9) : null);
   readonly installationRole = computed(() => {
     const id = this.teamMemberId();
@@ -150,7 +153,7 @@ export class TeamMemberTeamViewComponent {
     if (this.departments()) return 'Departments';
     if (this.teamMemberId() === 'line-guardian') return 'Line guardian';
     if (this.dispatchProject()) return 'Dispatch review';
-    if (this.goalsProject()) return 'Goals';
+    if (this.goalsProject() || this.workspaceGoals()) return 'Goals';
     if (this.teamMemberId() === 'magazine') return 'Magazine';
     const entry = this.current();
     const member = entry?.activation;
@@ -194,7 +197,7 @@ export class TeamMemberTeamViewComponent {
       }
     });
     effect(() => { const id = this.teamMemberId(); const workspace = this.workspaceId(); this.sheet.set(null);
-      if (id && workspace && this.editorProject() === undefined && this.evaluationProject() === undefined && !this.installationRole() && !this.departments() && id !== 'magazine' && id !== 'catalog' && id !== 'line-guardian' && !id.startsWith('dispatch:') && !id.startsWith('goals:')) this.loadSheet(workspace, id); });
+      if (id && workspace && this.editorProject() === undefined && this.evaluationProject() === undefined && !this.installationRole() && !this.departments() && id !== 'magazine' && id !== 'catalog' && id !== 'line-guardian' && !id.startsWith('dispatch:') && !id.startsWith('goals:') && id !== WORKSPACE_GOALS_ROUTE) this.loadSheet(workspace, id); });
     effect(() => { this.current(); this.pendingChange.set(null); this.pendingRetire.set(null); });
   }
 

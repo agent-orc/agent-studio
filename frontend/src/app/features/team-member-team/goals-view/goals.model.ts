@@ -6,6 +6,9 @@ export type { GoalDocument, GoalList, GoalView } from '../../../models/project-g
 /** Team route id of the Goals page for one project (display name, registry id or short code). */
 export function goalsRoute(project: string): string { return `goals:${project}`; }
 
+/** Team route id of the workspace-wide Goals page, opened with All projects (AGT-5116). */
+export const WORKSPACE_GOALS_ROUTE = 'goals';
+
 /** The project part of a `goals:<project>` team route id, or null for any other id. */
 export function goalsProjectOf(teamMemberId: string | null | undefined): string | null {
   return teamMemberId?.startsWith('goals:') ? teamMemberId.slice('goals:'.length) || null : null;

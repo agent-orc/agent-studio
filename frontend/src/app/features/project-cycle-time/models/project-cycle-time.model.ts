@@ -117,6 +117,10 @@ export interface TaskCycleTimeRow {
   transitions?: TaskLaneTransition[] | null;
   /** Seconds per review aspect step (`aspect-*`) in Post Processing; absent from an older backend. */
   reviewAspectSeconds?: Record<string, number>;
+  /** The card's model (AGT-5116); null when the card names none, absent from an older backend. */
+  model?: string | null;
+  /** Set by the browser on the rows of a workspace-wide read: the project the row was read from. */
+  projectName?: string;
 }
 
 export type TransitionDirection = 'forward' | 'backward' | 'lateral';

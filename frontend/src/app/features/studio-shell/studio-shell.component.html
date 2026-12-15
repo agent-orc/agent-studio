@@ -308,6 +308,16 @@
             </app-chat-view>
           }
         }
+        @if (tab.kind === 'welcome' && tab.page === 'insights' && !productWithoutProject() && headerCockpit.shellAccess.operator()) {
+          @defer (on immediate) {
+            <app-workspace-journeys />
+          }
+        }
+        @if (tab.kind === 'welcome' && tab.page === 'wiki' && !productWithoutProject()) {
+          @defer (on immediate) {
+            <app-workspace-wiki />
+          }
+        }
         @if (tab.kind === 'welcome' && tab.page === 'chats') {
           @defer (on immediate) {
             <app-chat-sessions-panel class="studio-chats" data-testid="studio-chats" [projects]="knownProjectNames()" />
@@ -349,7 +359,13 @@
                                          [securityContent]="runSecurityContent()" [infrastructureContent]="runInfrastructureContent()" /> }
       }
       @if (progressVisible()) {
-        @defer (on immediate) { <app-progress-story [allowed]="headerCockpit.shellAccess.operator()" /> }
+        @defer (on immediate) {
+          <app-progress-story [allowed]="headerCockpit.shellAccess.operator()" [scopeLabel]="activeWorkspaceName()">
+            <app-filter-select progressFilter label="Project" allLabel="All projects" testid="progress-project-filter"
+                               [options]="progressProjectOptions()" [value]="activeProjectName() ?? ''"
+                               (valueChange)="openProgress($event || null)" />
+          </app-progress-story>
+        }
       }
       @if (overviewVisible()) {
         @defer (on immediate) {

@@ -1,24 +1,28 @@
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
+import { FilterSelectComponent, type FilterSelectOption } from '../../../../components/filter-select/filter-select.component';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { laneName } from '../../../../models/lane-presentation';
 import { TaskState } from '../../../../models/task.model';
 import type { ProjectCycleTimeResponse } from '../../models/project-cycle-time.model';
 import { formatDuration } from '../project-cycle-time-panel/cycle-time-format';
-import { journeyStages, matchesPath, summarizeJourneys, type JourneyMetric, type JourneyPath } from './journey-statistics';
+import { NO_MODEL, journeyModel, journeyStages, matchesPath, summarizeJourneys, type JourneyMetric, type JourneyPath } from './journey-statistics';
 
 type JourneyScale = 'linear' | 'log';
 type ChangePeriod = 'all' | 'before' | 'after';
 
 @Component({
   selector: 'app-task-journeys',
-  imports: [DisclosureMarkerComponent, SegmentedControlComponent],
+  imports: [DisclosureMarkerComponent, FilterSelectComponent, SegmentedControlComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './task-journeys.component.html',
   styleUrl: './task-journeys.component.scss',
 })
 export class TaskJourneysComponent {
   readonly data = input.required<ProjectCycleTimeResponse>();
+  /** Chosen Project and Model filters; `''` is all. A choice the data no longer holds counts as all. */
+  readonly project = signal('');
+  readonly model = signal('');
   readonly metric = signal<JourneyMetric>('lead');
   readonly path = signal<JourneyPath>('all');
   readonly period = signal<ChangePeriod>('all');
@@ -46,7 +50,20 @@ export class TaskJourneysComponent {
   ] as const;
 
   readonly metricLabel = computed(() => this.metrics.find(option => option.value === this.metric())?.label);
-  private readonly pathCohort = computed(() => this.data().tasks.filter(task => matchesPath(task, this.path())));
+  /** Projects of the rows; a single-project read names its own project. */
+  readonly projectOptions = computed<FilterSelectOption[]>(() => distinctOptions(this.data().tasks.map(task => this.rowProject(task)))
+    .map(project => ({ value: project, label: project })));
+  readonly modelOptions = computed<FilterSelectOption[]>(() => distinctOptions(this.data().tasks.map(journeyModel))
+    .map(model => ({ value: model, label: model === NO_MODEL ? 'No model recorded' : model })));
+  readonly activeProject = computed(() => this.projectOptions().some(option => option.value === this.project()) ? this.project() : '');
+  readonly activeModel = computed(() => this.modelOptions().some(option => option.value === this.model()) ? this.model() : '');
+  private readonly filtered = computed(() => {
+    const project = this.activeProject();
+    const model = this.activeModel();
+    return this.data().tasks.filter(task => (!project || this.rowProject(task) === project)
+      && (!model || journeyModel(task) === model));
+  });
+  private readonly pathCohort = computed(() => this.filtered().filter(task => matchesPath(task, this.path())));
   private readonly periodsByDate = computed(() => {
     const cutoff = Date.parse(this.changeDate());
     const before = this.pathCohort().filter(task => Date.parse(task.completedAt) < cutoff);
@@ -110,6 +127,10 @@ export class TaskJourneysComponent {
       : fraction * max);
   });
 
+  private rowProject(task: { projectName?: string }): string {
+    return task.projectName ?? this.data().project;
+  }
+
   setChangeDate(date: string): void {
     this.changeDate.set(date);
     if (!date) this.period.set('all');
@@ -133,4 +154,8 @@ export class TaskJourneysComponent {
   percent(value: number | null | undefined): string {
     return value == null ? '–' : `${Number(value.toFixed(1))}%`;
   }
+}
+
+function distinctOptions(values: readonly string[]): string[] {
+  return [...new Set(values)].sort((a, b) => a.localeCompare(b));
 }

@@ -75,7 +75,8 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   if (segments.length === 1 && segments[0] === 'chat-history') {
     return { kind: 'chat-history' };
   }
-  if (segments.length === 1 && (segments[0] === 'chat' || segments[0] === 'chats' || segments[0] === 'projects' || segments[0] === 'style-system')) {
+  if (segments.length === 1 && (segments[0] === 'chat' || segments[0] === 'chats' || segments[0] === 'projects' || segments[0] === 'style-system'
+    || segments[0] === 'insights' || segments[0] === 'wiki')) {
     return { kind: 'welcome', page: segments[0] };
   }
   if (segments.length === 1 && segments[0] === 'overview') {

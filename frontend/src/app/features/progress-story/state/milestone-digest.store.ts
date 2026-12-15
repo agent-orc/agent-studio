@@ -1,7 +1,8 @@
 import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { firstValueFrom, forkJoin, of, type Subscription } from 'rxjs';
-import { apiFilter, type Milestone, type MilestoneFilter, type MilestoneList } from '../models/milestone';
+import { firstValueFrom, forkJoin, map, of, type Observable, type Subscription } from 'rxjs';
+import { readEachProject, sameProjects } from '../../../core/workspace/per-project-reads';
+import { apiFilter, mergeMilestoneLists, type Milestone, type MilestoneFilter, type MilestoneList } from '../models/milestone';
 
 /**
  * Progress & Story state (AGT-5026): the milestone digest of one project from
@@ -9,7 +10,9 @@ import { apiFilter, type Milestone, type MilestoneFilter, type MilestoneList } f
  * seen and course correction.
  *
  * The shell sets the project (the scoped project of the header picker), so
- * the sidebar badge and the open view read the same unread count. The API
+ * the sidebar badge and the open view read the same unread count. With All
+ * projects the shell sets the projects of the header workspace instead, and
+ * the digest is their digests merged (AGT-5116). The API
  * names the caller by actor id, which the browser cannot rebuild, so whether
  * the caller has seen a milestone is read from the `unread` filter instead of
  * `seenBy`. Neither action changes a milestone's state; after each one the
@@ -20,8 +23,17 @@ export class MilestoneDigestStore {
   private readonly http = inject(HttpClient);
 
   private readonly projectState = signal<string | null>(null);
+  /** The projects of the workspace-wide digest; empty while one project is shown. */
+  private readonly projectsState = signal<readonly string[]>([]);
   private readonly filterState = signal<MilestoneFilter>('all');
   readonly project = this.projectState.asReadonly();
+  readonly projects = this.projectsState.asReadonly();
+  /** True while the digest merges the projects of the header workspace. */
+  readonly workspace = computed(() => !this.projectState() && this.projectsState().length > 0);
+  /** Projects of the workspace-wide digest whose milestones could not be read. */
+  readonly failedProjects = signal<readonly string[]>([]);
+  /** The project each listed milestone was read from, for its actions. */
+  private milestoneProjects = new Map<string, string>();
   readonly filter = this.filterState.asReadonly();
 
   /** The listed digest of the current project and filter; null before the first answer. */
@@ -42,8 +54,21 @@ export class MilestoneDigestStore {
 
   /** Show another project; the filter starts again at all. */
   setProject(project: string | null): void {
-    if (project === this.projectState()) return;
+    if (project === this.projectState() && !this.projectsState().length) return;
     this.projectState.set(project);
+    this.projectsState.set([]);
+    this.resetDigest();
+  }
+
+  /** Show the projects of the header workspace together; the filter starts again at all. */
+  setWorkspace(projects: readonly string[]): void {
+    if (!this.projectState() && sameProjects(projects, this.projectsState())) return;
+    this.projectState.set(null);
+    this.projectsState.set([...projects]);
+    this.resetDigest();
+  }
+
+  private resetDigest(): void {
     this.filterState.set('all');
     this.list.set(null);
     this.unread.set(new Set());
@@ -65,23 +90,32 @@ export class MilestoneDigestStore {
   reload(): void {
     this.request?.unsubscribe();
     const project = this.projectState();
+    const projects = project ? [project] : this.projectsState();
     const generation = ++this.generation;
-    if (!project) {
+    if (!projects.length) {
       this.loading.set(false);
       this.error.set(null);
+      this.failedProjects.set([]);
       this.list.set(null);
       return;
     }
     const filter = apiFilter(this.filterState());
     this.loading.set(true);
-    this.request = forkJoin({
-      list: this.read(project, filter),
-      unread: filter === 'unread' ? of(null) : this.read(project, 'unread'),
-    }).subscribe({
-      next: ({ list, unread }) => {
+    const digest = project ? this.readDigest(project, filter).pipe(map(read => ({ reads: [{ project, value: read }], failed: false })))
+      : readEachProject(projects, name => this.readDigest(name, filter)).pipe(map(reads => ({ reads, failed: reads.every(read => !read.value) })));
+    this.request = digest.subscribe({
+      next: ({ reads, failed }) => {
         if (generation !== this.generation) return;
-        this.list.set(list);
-        this.unread.set(new Set((unread ?? list).milestones.map(milestone => milestone.id)));
+        if (failed) {
+          this.error.set('The milestones could not be loaded.');
+          this.loading.set(false);
+          return;
+        }
+        const answered = reads.flatMap(read => read.value ? [{ project: read.project, ...read.value }] : []);
+        this.milestoneProjects = new Map(answered.flatMap(read => read.list.milestones.map(milestone => [milestone.id, read.project] as const)));
+        this.list.set(project ? answered[0].list : mergeMilestoneLists(answered.map(read => read.list)));
+        this.unread.set(new Set(answered.flatMap(read => (read.unread ?? read.list).milestones.map(milestone => milestone.id))));
+        this.failedProjects.set(reads.filter(read => !read.value).map(read => read.project));
         this.error.set(null);
         this.loading.set(false);
       },
@@ -109,7 +143,8 @@ export class MilestoneDigestStore {
   }
 
   private async act(id: string, send: (project: string) => ReturnType<HttpClient['post']>, failure: string): Promise<boolean> {
-    const project = this.projectState();
+    const project = this.projectState() ?? this.milestoneProjects.get(id) ?? null;
+    const digest = this.digestKey();
     if (!project || this.pending().has(id)) return false;
     this.pending.update(ids => new Set(ids).add(id));
     this.actionErrors.update(errors => withoutKey(errors, id));
@@ -117,12 +152,25 @@ export class MilestoneDigestStore {
       await firstValueFrom(send(project));
       return true;
     } catch (error) {
-      if (project === this.projectState()) this.actionErrors.update(errors => ({ ...errors, [id]: errorText(error, failure) }));
+      if (digest === this.digestKey()) this.actionErrors.update(errors => ({ ...errors, [id]: errorText(error, failure) }));
       return false;
     } finally {
       this.pending.update(ids => { const next = new Set(ids); next.delete(id); return next; });
-      if (project === this.projectState()) this.reload();
+      if (digest === this.digestKey()) this.reload();
     }
+  }
+
+  /** Names the digest on screen, so an action answered after a switch leaves the new digest alone. */
+  private digestKey(): string {
+    return this.projectState() ?? `workspace:${this.projectsState().join('\n')}`;
+  }
+
+  /** One project's listed milestones and, unless the filter is unread, its unread ones. */
+  private readDigest(project: string, filter: string | null): Observable<{ list: MilestoneList; unread: MilestoneList | null }> {
+    return forkJoin({
+      list: this.read(project, filter),
+      unread: filter === 'unread' ? of(null) : this.read(project, 'unread'),
+    });
   }
 
   private read(project: string, filter: string | null) {

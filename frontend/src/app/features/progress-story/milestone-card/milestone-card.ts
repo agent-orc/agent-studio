@@ -24,6 +24,8 @@ import { MilestoneUiChangeComponent } from '../milestone-ui-change/milestone-ui-
 })
 export class MilestoneCardComponent {
   readonly milestone = input.required<Milestone>();
+  /** The workspace-wide digest names the project of each milestone (AGT-5116). */
+  readonly showProject = input(false);
 
   private readonly store = inject(MilestoneDigestStore);
   protected readonly unread = computed(() => this.store.isUnread(this.milestone().id));

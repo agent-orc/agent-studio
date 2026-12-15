@@ -125,12 +125,16 @@ test('Progress & Story sits in the Work group with the unread badge and shows th
   await page.getByTestId('studio-nav-progress').click();
   await expect(page.getByTestId('progress-story')).toBeVisible();
   await expect(page.getByTestId('studio-nav-progress')).toHaveAttribute('aria-current', 'page');
-  await expect.poll(() => new URL(page.url()).hash).toMatch(/^#\/progress\/[^/]+$/);
+  // AGT-5116: with All projects the item shows the digest of the header workspace.
+  await expect.poll(() => new URL(page.url()).hash).toBe('#/progress');
+  await expect(page.getByTestId('progress-story')).toHaveAttribute('data-workspace', 'true');
 
-  // The bare route takes the scoped or first project and names it in the route.
+  // The bare route stays workspace-wide; the Project filter switches to one project.
   await page.goto('/#/progress');
-  await expect(page.getByTestId('progress-story')).toBeVisible({ timeout: 30_000 });
-  await expect.poll(() => new URL(page.url()).hash).toMatch(/^#\/progress\/[^/]+$/);
+  await expect(page.getByTestId('progress-story')).toHaveAttribute('data-workspace', 'true', { timeout: 30_000 });
+  await page.getByTestId('progress-project-filter').selectOption(FIXTURE_PROJECT);
+  await expect(page.getByTestId('progress-story')).toHaveAttribute('data-project', FIXTURE_PROJECT);
+  await expect.poll(() => new URL(page.url()).hash).toBe(`#/progress/${PROJECT_SLUG}`);
 
   await openProgress(page);
   await expect(page.getByTestId('progress-story')).toHaveAttribute('data-project', FIXTURE_PROJECT);

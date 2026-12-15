@@ -13,6 +13,9 @@ import { MilestoneCardComponent } from '../milestone-card/milestone-card';
  * (docs/design/prototype-inc2/evolution-story.js, route `#progress`) with
  * data from the milestone API (AGT-5024). The header sums the project, the
  * filters go to the API, and the milestones sit in day chapters, newest first.
+ * With All projects it shows the digest of every project in the header
+ * workspace (AGT-5116); the shell projects its Project filter into the header
+ * (`[progressFilter]`), which switches to one project and back.
  */
 @Component({
   selector: 'app-progress-story',
@@ -24,6 +27,8 @@ import { MilestoneCardComponent } from '../milestone-card/milestone-card';
 export class ProgressStoryComponent {
   /** Owner and operator sessions; the item is not in the sidebar of other sessions. */
   readonly allowed = input(true);
+  /** The header workspace the workspace-wide digest covers. */
+  readonly scopeLabel = input('all workspaces');
   protected readonly store = inject(MilestoneDigestStore);
 
   protected readonly chapters = computed(() => {

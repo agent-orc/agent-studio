@@ -38,6 +38,44 @@ describe('MilestoneDigestStore (AGT-5026)', () => {
     expect(store.isUnread('MS-2')).toBe(false);
   });
 
+  it('merges the digests of the workspace projects and acts on a milestone through its own project (AGT-5116)', async () => {
+    const platform = '/api/projects/Demo%20Platform/milestones';
+    const own = fixtureMilestones().slice(0, 2);
+    const other = fixtureMilestones().slice(2).map(milestone => ({ ...milestone, project: 'Demo Platform' }));
+    store.setWorkspace(['demo-app', 'Demo Platform']);
+    expect(store.workspace()).toBe(true);
+    expect(store.project()).toBeNull();
+    for (const [path, milestones] of [[PATH, own], [platform, other]] as const) {
+      http.expectOne(request => request.url === path && request.params.get('filter') === null).flush(fixtureMilestoneList(milestones));
+      http.expectOne(request => request.url === path && request.params.get('filter') === 'unread').flush(fixtureMilestoneList(milestones, 'unread'));
+    }
+    expect(store.list()?.milestones.map(milestone => milestone.id)).toEqual(['MS-4', 'MS-3', 'MS-2', 'MS-1']);
+    expect(store.unreadCount()).toBe(fixtureMilestoneList(own).summary.unreadCount + fixtureMilestoneList(other).summary.unreadCount);
+    expect(store.isUnread('MS-4')).toBe(true);
+    expect(store.failedProjects()).toEqual([]);
+
+    const id = other[0].id;
+    expect(own.map(milestone => milestone.id)).not.toContain(id);
+    const seen = store.markSeen(id);
+    http.expectOne(request => request.url === `${platform}/${id}/seen`).flush(other[0]);
+    expect(await seen).toBe(true);
+    // The digest is read again for both projects.
+    expect(http.match(request => request.url === PATH || request.url === platform)).toHaveLength(4);
+  });
+
+  it('keeps the readable projects of the workspace and names the one that failed (AGT-5116)', () => {
+    store.setWorkspace(['demo-app', 'Broken']);
+    answer(null);
+    answer('unread');
+    // The failed list read cancels the project's unread read.
+    for (const request of http.match(request => request.url === '/api/projects/Broken/milestones')) {
+      if (!request.cancelled) request.flush('down', { status: 500, statusText: 'Error' });
+    }
+    expect(store.list()?.milestones).toHaveLength(4);
+    expect(store.failedProjects()).toEqual(['Broken']);
+    expect(store.error()).toBeNull();
+  });
+
   it('sends each filter to the API, and needs no second read for unread', () => {
     store.setProject('demo-app');
     answer(null);

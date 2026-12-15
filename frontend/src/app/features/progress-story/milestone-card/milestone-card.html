@@ -5,6 +5,7 @@
   <header class="ms__head">
     <div class="ms__facts">
       <span class="ms__id">{{ m.id }}</span>
+      @if (showProject()) { <span class="ms__tag" data-testid="milestone-project">{{ m.project }}</span> }
       <time class="ms__time" [attr.datetime]="m.createdAt" data-testid="milestone-time">{{ time(m.createdAt) }}</time>
       <span class="ms__tag" data-testid="milestone-category">{{ category() }}</span>
       <app-status-indicator [tone]="state().tone" [label]="state().label" [compact]="true" testId="milestone-state" />

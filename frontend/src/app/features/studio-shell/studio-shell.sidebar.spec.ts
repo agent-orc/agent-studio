@@ -102,8 +102,9 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
     click(root, 'studio-nav-documents');
     expect(window.location.hash).toBe('#/workbenches?board=1');
 
+    // AGT-5116: with All projects the Wiki of the workspace opens, not the first project's.
     click(root, 'studio-nav-wiki');
-    expect(tabs.activeTab()).toMatchObject({ kind: 'hub', projectName: 'Alpha', section: 'wiki' });
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'wiki' });
 
     click(root, 'studio-nav-delivery');
     expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'delivery', view: 'environments' });
@@ -154,6 +155,34 @@ describe('StudioShellComponent Increment 3 sidebar (AGT-5019)', () => {
     click(root, 'studio-nav-delivery');
     component.pickProject('Alpha');
     expect(tabs.activeTab()).toEqual({ kind: 'board', projectName: 'Alpha' });
+  });
+
+  it('opens Goals, Insights, Wiki and Progress workspace-wide with All projects and per project otherwise (AGT-5116)', async () => {
+    const { component, tabs } = await mount();
+    tabs.open({ kind: 'board', projectName: '__all__' });
+    component.onNavItem('goals');
+    expect(tabs.activeTab()).toEqual({ kind: 'team', teamMemberId: 'goals' });
+    component.onNavItem('insights');
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'insights' });
+    component.onNavItem('wiki');
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'wiki' });
+    component.onNavItem('progress');
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'progress' });
+
+    // The header picker keeps the view and switches it to one project and back.
+    component.pickProject('Beta');
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'progress', projectName: 'Beta' });
+    component.onNavItem('wiki');
+    expect(tabs.activeTab()).toMatchObject({ kind: 'hub', projectName: 'Beta', section: 'wiki' });
+    component.onNavItem('insights');
+    expect(tabs.activeTab()).toMatchObject({ kind: 'hub', projectName: 'Beta', section: 'cycle-time' });
+    component.pickProject(null);
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'insights' });
+    component.onNavItem('goals');
+    component.pickProject('Alpha');
+    expect(tabs.activeTab()).toMatchObject({ kind: 'team', teamMemberId: expect.stringMatching(/^goals:/) });
+    component.pickProject(null);
+    expect(tabs.activeTab()).toEqual({ kind: 'team', teamMemberId: 'goals' });
   });
 
   it('switches between the views of an area from the view bar', async () => {

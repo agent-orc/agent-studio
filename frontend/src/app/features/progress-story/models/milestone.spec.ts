@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fixtureMilestoneList, fixtureMilestones } from '../testing/milestone-fixtures';
 import {
   apiFilter, areaBars, autonomyLabel, chaptersOf, dayTitle, decidedByLabel, decisionHref, formatCost, formatTokens, liveRoute,
-  milestoneTime, modelsLabel, newestFirst, statePresentation, usageLabel,
+  mergeMilestoneLists, milestoneTime, modelsLabel, newestFirst, statePresentation, usageLabel,
 } from './milestone';
 
 describe('Progress & Story milestone helpers (AGT-5026)', () => {
@@ -93,5 +93,33 @@ describe('Progress & Story milestone helpers (AGT-5026)', () => {
     expect(liveRoute('javascript:alert(1)')).toBeNull();
     expect(liveRoute('#/board" onload="x')).toBeNull();
     expect(liveRoute('//example.com')).toBeNull();
+  });
+
+  it('merges the digests of several projects so every total is the sum of the projects (AGT-5116)', () => {
+    const [m1, m2, m3, m4] = fixtureMilestones();
+    const app = fixtureMilestoneList([m1, m2]);
+    const platform = fixtureMilestoneList([m3, m4].map(milestone => ({ ...milestone, project: 'Demo Platform' })));
+    const merged = mergeMilestoneLists([app, platform]);
+
+    expect(merged.milestones.map(milestone => milestone.id)).toEqual(['MS-4', 'MS-3', 'MS-2', 'MS-1']);
+    expect(merged.summary.unreadCount).toBe(app.summary.unreadCount + platform.summary.unreadCount);
+    expect(merged.summary.teamMemberDecisions).toBe(app.summary.teamMemberDecisions + platform.summary.teamMemberDecisions);
+    expect(merged.summary.ownerDecisions).toBe(app.summary.ownerDecisions + platform.summary.ownerDecisions);
+    const counted = merged.summary.teamMemberDecisions + merged.summary.ownerDecisions;
+    expect(merged.summary.autonomyShare).toBe(counted ? merged.summary.teamMemberDecisions / counted : null);
+    expect(merged.summary.openCourseCorrections).toHaveLength(
+      app.summary.openCourseCorrections.length + platform.summary.openCourseCorrections.length);
+    const lines = (areas: { linesAdded: number }[]) => areas.reduce((total, area) => total + area.linesAdded, 0);
+    expect(lines(merged.summary.codeChangeByArea)).toBe(lines(app.summary.codeChangeByArea) + lines(platform.summary.codeChangeByArea));
+    expect(new Set(merged.summary.codeChangeByArea.map(area => area.area)).size).toBe(merged.summary.codeChangeByArea.length);
+    expect(merged.days.map(day => day.date)).toEqual([...new Set([...app.days, ...platform.days].map(day => day.date))].sort().reverse());
+    expect(merged.days.reduce((total, day) => total + day.milestoneCount, 0)).toBe(4);
+    expect(chaptersOf(merged).flatMap(chapter => chapter.milestones)).toHaveLength(4);
+  });
+
+  it('merges nothing into an empty digest without an autonomy share', () => {
+    const merged = mergeMilestoneLists([]);
+    expect(merged.milestones).toEqual([]);
+    expect(merged.summary.autonomyShare).toBeNull();
   });
 });

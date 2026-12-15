@@ -156,6 +156,18 @@ project, applies no filter. Opening a project makes its workspace the scope.
 Facts without a project (installation, hosts, quota, change records) stay in
 every scope. A new view with workspace-wide data reads through the same service.
 
+With All projects, Progress & Story (`#/progress`), Wiki (`#/wiki`), Goals
+(`#/workspace/team/goals`) and Insights (`#/insights`) open their
+workspace-wide form instead of the first project (AGT-5116). They read the
+per-project endpoints (`.../milestones`, `.../wiki/recent`, `.../goals`,
+`.../cycle-time?detail=transitions`) for every project in
+`WorkspaceScopeService.projects()` through `readEachProject`
+(`core/workspace/per-project-reads.ts`, four reads at a time; a project that
+fails is named and the others still show), and each carries a Project filter
+(`components/filter-select`). The header project picker keeps these views and
+switches between a project and the workspace form. The Goals sidebar badge
+counts the goals of what the view lists.
+
 ## Runtime token sets and foreground roles
 
 `ThemeService` owns two independent choices. `atp.studio.theme` remains the
@@ -1198,7 +1210,9 @@ occur. It is not a claim about tunnel transfer time.
   transition section (backward moves by cause with rework, from x to matrix,
   dwell per lane, tasks with the most backward moves), and a sortable per-task
   drill-down that opens the task and expands its lane change history from
-  `GET .../cycle-time/tasks/{taskKey}`. Its Run time section reads
+  `GET .../cycle-time/tasks/{taskKey}`. The task journeys filter by Project,
+  Model (each row's `model`, the card's model or null, AGT-5116), Metric, Path
+  and Change date. Its Run time section reads
   `GET .../cycle-time/run-time?window=` (share bars for coding runs and
   reviews, hours per day, the check table by host, check duration by host
   load, check time at a load of two per thread or more, groups by host, CLI
