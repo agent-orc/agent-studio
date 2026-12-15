@@ -58,10 +58,13 @@ test('Documents opens the workspace lifecycle board and reloads a shared board f
   const target = catalogue.items.find(({ workbench }) => workbench.valid && workbench.column
     && workbench.column !== 'archived' && workbench.key && workbench.kind && !!workbench.openDecisionCount)!;
   expect(target).toBeDefined();
-  const card = board.getByRole('article').filter({
-    has: page.getByRole('button', { name: target.workbench.title, exact: true }),
-  });
   const { workbench } = target;
+  const cardsWithId = board.locator(`[data-document-id="${workbench.id}"]`);
+  const cardInProject = (projectName: string) => {
+    const projectText = projectName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return cardsWithId.filter({ has: page.getByText(new RegExp(`^${projectText}(?:$| · )`)) });
+  };
+  const card = cardInProject(target.projectName);
   await expect(card).toContainText(workbench.key!);
   await expect(card).toContainText(workbench.ownerTitle ?? workbench.owner ?? 'Unassigned');
   await expect(card.getByRole('time')).toHaveAttribute('datetime', workbench.updatedAtUtc);
@@ -84,10 +87,7 @@ test('Documents opens the workspace lifecycle board and reloads a shared board f
   expect(decodeURIComponent(page.url())).toContain(`/workbenches/${workbench.id}`);
 
   const project = studioProjectSlug(target.projectName);
-  const other = {
-    projectName: 'Second project',
-    workbench: { ...workbench, id: 'other-project-document', title: 'Document from the second project' },
-  };
+  const other = { projectName: 'Second project', workbench };
   await page.route(/\/api\/workbenches$/, route => route.fulfill({
     json: { ...catalogue, count: catalogue.count + 1, items: [...catalogue.items, other] },
   }));
@@ -95,8 +95,8 @@ test('Documents opens the workspace lifecycle board and reloads a shared board f
   await page.goto(`/#/projects/${project}/workbenches`);
   expect(new URL((await firstWorkspaceRequest).url()).searchParams.has('project')).toBe(false);
   await expect(board).toBeVisible();
-  await expect(card).toContainText(target.projectName);
-  await expect(board.getByRole('button', { name: other.workbench.title, exact: true })).toBeVisible();
+  await expect(card.getByRole('button', { name: workbench.title, exact: true })).toBeVisible();
+  await expect(cardInProject(other.projectName).getByRole('button', { name: workbench.title, exact: true })).toBeVisible();
 
   await view.getByRole('button', { name: 'List' }).click();
   await expect(page.getByTestId('workbench-overview-scope')).toHaveText(target.projectName);
