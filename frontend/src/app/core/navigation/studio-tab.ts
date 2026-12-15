@@ -158,6 +158,7 @@ export interface TeamTab {
   issueId?: string;
   goalKey?: string;
   reportId?: string;
+  memberSection?: 'notes';
 }
 
 /**

@@ -180,7 +180,12 @@ public sealed record OrchestratorContextTurnDto(
     public OrchestratorChatHandoverDto? Handover { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<OrchestratorChatDecisionDto>? Decisions { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OrchestratorChatNotesReceiptDto? Noted { get; init; }
 }
+
+public sealed record OrchestratorChatNotesReceiptDto(
+    string WorkspaceId, string InstanceId, IReadOnlyList<string> NoteIds);
 
 public sealed record OrchestratorContextTranscriptResponse(
     OrchestratorContextDto Context,

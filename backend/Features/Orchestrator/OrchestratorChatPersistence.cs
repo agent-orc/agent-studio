@@ -471,6 +471,7 @@ public sealed class TaskServerOrchestratorChatPersistence(
             Handover = turn.Handover,
             Decisions = turn.Decisions?.Select(item => new OrchestratorChatDecisionDto(
                 item.Id, item.Mode, item.LeadHandle, item.Question)).ToArray(),
+            Noted = turn.Noted is { } noted ? new(noted.WorkspaceId, noted.InstanceId, noted.NoteIds) : null,
         };
     }
 
@@ -531,6 +532,7 @@ public sealed class TaskServerOrchestratorChatPersistence(
             Handover = turn.Handover,
             Decisions = turn.Decisions?.Select(item => new ChatDecisionResponse(
                 item.Id, item.Mode, item.LeadHandle, item.Question)).ToArray(),
+            Noted = turn.Noted is { } noted ? new(noted.WorkspaceId, noted.InstanceId, noted.NoteIds) : null,
             TokenUsage = usage,
             Metadata = turn.Metadata is { } metadata
                 ? new ChatTurnMetadata

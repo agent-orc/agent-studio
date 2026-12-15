@@ -7,7 +7,37 @@ import { OrchestratorPanelStateService } from '../../orchestrator/state/orchestr
 import { TeamMemberTeamViewComponent } from './team-member-team-view';
 import type { TeamMemberEntry } from './team-member-team.model';
 
-describe('TeamMemberTeamViewComponent activation', () => {
+describe('TeamMemberTeamViewComponent', () => {
+  it('retains the report deep link and updates the section when navigating to and from Memory', () => {
+    const route = { kind: 'team', teamMemberId: 'member-1', workspaceId: 'ws-one', memberSection: 'notes' };
+    const tabs = { activeTab: () => route, open: vi.fn() };
+    const fixture = TestBed.configureTestingModule({ providers: [
+      provideHttpClient(), provideHttpClientTesting(),
+      { provide: StudioTabStateService, useValue: tabs },
+      { provide: OrchestratorPanelStateService, useValue: {} },
+    ] }).createComponent(TeamMemberTeamViewComponent);
+    const view = fixture.componentInstance;
+    fixture.componentRef.setInput('teamMemberId', 'member-1');
+    fixture.componentRef.setInput('reportId', 'r1');
+    expect(view.sections.selection()).toBe('reports');
+
+    fixture.componentRef.setInput('reportId', undefined);
+    fixture.componentRef.setInput('memberSection', 'notes');
+    expect(view.sections.selection()).toBe('notes');
+    expect(view.sections.selected()).toBe('feed');
+
+    view.selectSection('charter');
+    expect(tabs.open).toHaveBeenCalledWith({ ...route, memberSection: undefined });
+    fixture.componentRef.setInput('memberSection', null);
+    expect(view.sections.selection()).toBe('charter');
+    fixture.componentRef.setInput('memberSection', 'notes');
+    expect(view.sections.selection()).toBe('notes');
+
+    fixture.componentRef.setInput('memberSection', null);
+    fixture.componentRef.setInput('teamMemberId', 'member-2');
+    expect(view.sections.selection()).toBe('feed');
+  });
+
   it('uses the current session for each activation until the server asks for another factor', async () => {
     TestBed.configureTestingModule({ providers: [
       provideHttpClient(), provideHttpClientTesting(),

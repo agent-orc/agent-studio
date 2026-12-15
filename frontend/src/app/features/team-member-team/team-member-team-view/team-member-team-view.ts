@@ -35,6 +35,7 @@ import { TeamMemberMemoryComponent } from '../team-member-memory/team-member-mem
 import { DepartmentsViewComponent } from '../departments-view/departments-view';
 import { TeamMemberInstructionsComponent } from '../team-member-instructions/team-member-instructions';
 
+import { teamMemberSections } from './team-member-sections';
 import { TeamMemberStatsTemplateDirective } from './team-member-stats-template.directive';
 import { ChangePreviewComponent } from '../../change-impact/change-preview/change-preview.component';
 import { changePreviewHeaders, type ChangePreviewRequest } from '../../change-impact/change-impact.model';
@@ -76,6 +77,7 @@ export class TeamMemberTeamViewComponent {
   });
   readonly selectedWorkspaces = computed(() => this.workspaces().filter(w => w.id === this.workspaceId()));
   readonly teamMemberId = input<string | null>(null);
+  readonly memberSection = input<'notes' | null>(null);
   readonly reportId = input<string>();
   readonly goalKey = input<string | null>(null);
   readonly requestedWorkspaceId = input<string>();
@@ -128,15 +130,10 @@ export class TeamMemberTeamViewComponent {
       && !this.entries().some(entry => entry.activation?.roleId === instance.roleId
         && entry.activation?.place?.id === project.id && entry.activation?.state !== 'retired')) : [];
   });
-  readonly tabOptions = computed(() => [
-    { value: 'feed', label: 'Feed' }, { value: 'reports', label: 'Reports' },
-    { value: 'proposals', label: 'Proposals' },
-    ...(this.noteEndpoint() ? [{ value: 'notes', label: 'Memory' }] as const : []),
-    ...(this.memoryEndpoint() ? [{ value: 'decisions', label: 'Decisions' }, { value: 'log', label: 'Log' }] as const : []),
-    { value: 'budget', label: 'Budget' }, { value: 'sheet', label: 'Sheet' },
-    { value: 'charter', label: 'Charter' }, { value: 'history', label: 'History' },
-  ] as const);
-  readonly tab = signal<ReturnType<typeof this.tabOptions>[number]['value']>('feed');
+  readonly sections = teamMemberSections(() => ({
+    memberId: this.teamMemberId(), workspaceId: this.requestedWorkspaceId(),
+    notes: this.memberSection(), reportId: this.reportId(),
+  }), this.noteEndpoint, this.memoryEndpoint);
   readonly sort = signal<'importance' | 'time'>('importance');
   readonly kind = signal('all');
   readonly state = signal('open');
@@ -179,7 +176,6 @@ export class TeamMemberTeamViewComponent {
       && (place?.kind !== 'project' || project.id === place.id)).map(project => project.displayName);
   });
   constructor() {
-    effect(() => { if (this.reportId()) this.tab.set('reports'); });
     effect(() => {
       const workspaces = this.workspaces();
       const requested = this.requestedWorkspaceId();
@@ -335,7 +331,14 @@ export class TeamMemberTeamViewComponent {
     const start = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
     this.tabs.open({ kind: 'magazine', scope: `workspace:${this.workspaceId()}`, slug: `operator-night-${start}`, label: 'Operator brief' });
   }
-  open(id: string | null): void { this.tabs.open({ kind: 'team', teamMemberId: id, workspaceId: this.workspaceId() }); this.tab.set('feed'); }
+  selectSection(section: ReturnType<typeof this.sections.selection>): void {
+    this.sections.selection.set(section);
+    const active = this.tabs.activeTab();
+    if (section !== 'notes' && active?.kind === 'team' && active.memberSection === 'notes') {
+      this.tabs.open({ ...active, memberSection: undefined });
+    }
+  }
+  open(id: string | null): void { this.tabs.open({ kind: 'team', teamMemberId: id, workspaceId: this.workspaceId() }); this.sections.selection.set('feed'); }
   async action(path: string, key: string, rollback?: () => void, previewId?: string, body: object = {}): Promise<void> {
     const workspace = this.workspaceId();
     if (!workspace) return;

@@ -17,6 +17,13 @@ describe('team member team routes', () => {
     expect(studioRouteForTab({ kind: 'team', teamMemberId: 'prs_one' })).toBe('/workspace/team/prs_one');
   });
 
+  it('round-trips a member Memory link', () => {
+    const tab = { kind: 'team', teamMemberId: 'member-1', workspaceId: 'ws-one', memberSection: 'notes' } as const;
+    const href = teamHref(tab);
+    expect(href).toBe('#/workspace/team/member-1?workspace=ws-one&section=notes');
+    expect(parseStudioRoute(href)).toEqual(tab);
+  });
+
   it('round-trips a focused Goal and accepts the existing Goals page link', () => {
     const tab = { kind: 'team', teamMemberId: 'goals:PROJ-002', goalKey: 'AGT-G1', workspaceId: 'ws-one' } as const;
     const path = '/workspace/team/goals%3APROJ-002';

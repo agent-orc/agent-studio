@@ -212,6 +212,7 @@ export interface OrchestratorChatTurn {
   /** Typed action proposals of this reply (CH-7), attached by the backend on read. */
   proposals?: ChatActionProposal[] | null;
   decisions?: ChatDecision[] | null;
+  noted?: { workspaceId: string; instanceId: string; noteIds: string[] } | null;
 }
 
 export interface ChatDecision {

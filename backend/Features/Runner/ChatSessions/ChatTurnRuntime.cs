@@ -24,7 +24,7 @@ public interface IChatSessionAdmission
     ChatSessionSignIn? Resolve(ChatSessionAdmission request);
 }
 
-public sealed record ChatSessionSender(string? ClientId, string? AuthenticatedUserId);
+public sealed record ChatSessionSender(string? ClientId, string? AuthenticatedUserId, bool IsOwner = false);
 
 /// <summary>Server-resolved member context for a chat turn.</summary>
 public sealed record ChatSessionMember(string InstanceId, string Instructions);

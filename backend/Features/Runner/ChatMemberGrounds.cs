@@ -34,6 +34,22 @@ public sealed class ChatMemberGrounds(TeamMemberNotesService notes, TeamMemberIt
         return Compose(context, member, [.. availableNotes, .. notes.DecisionLessons(member, [project])], decisions, now);
     }
 
+    internal bool CanWriteNotes(TeamMemberActivationV1 member) => notes.IsAvailable(member);
+
+    internal ChatNotesReceiptResponse? AcceptNotes(ChatRecipientContext context, TeamMemberActivationV1 member,
+        OrchestratorChatTurn reply, bool isOwner, IReadOnlyList<TeamMemberNoteChange?> changes)
+    {
+        if (changes.Count == 0 || !CanWriteNotes(member)) return null;
+        var receipt = reply.ContextReceipt!;
+        var runId = reply.RunId!;
+        var grounds = new TeamMemberGroundsV1(1, runId, member.TeamMemberId,
+            member.RoleId ?? member.Descriptor.Id, context.Project.WorkspaceId, member.DescriptorRevision,
+            member.DescriptorDigest, [], []) { AllowedAreas = member.Scope.Areas };
+        var accepted = notes.AcceptRun(member, runId, reply.FinishedAt ?? reply.Ts, grounds, changes,
+            ($"chat:{receipt.ContextKey}/{receipt.UserTurnId}", isOwner));
+        return accepted.Count == 0 ? null : new(context.Project.WorkspaceId, reply.MemberInstanceId!, accepted);
+    }
+
     internal static ChatMemberMemory Compose(ChatRecipientContext context, TeamMemberActivationV1 member,
         IEnumerable<TeamMemberNoteView> notes, IEnumerable<TeamMemberDecisionV1> decisions, DateTime now)
     {
