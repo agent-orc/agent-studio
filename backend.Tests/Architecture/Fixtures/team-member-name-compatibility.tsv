@@ -67,7 +67,7 @@ backend/Features/TeamMembers/TeamMemberOccurrence.cs	Id = "persona:" + teamMembe
 backend/Features/TeamMembers/TeamMemberOccurrence.cs	ParticipantId = "persona:" + item.TeamMemberId, Role = "actor",
 backend/Features/TeamMembers/TeamMemberOccurrence.cs	ParticipantId = "persona:" + report.TeamMemberId, Role = "actor", Kind = "advisory",
 backend/Features/TeamMembers/TeamMemberOccurrence.cs	ParticipantId = "persona:" + teamMemberId, Role = "system", Kind = "lifecycle",
-backend/Features/TeamMembers/TeamMemberProposalLifecycle.cs	}, "persona-proposal:" + item.Id);
+backend/Features/TeamMembers/TeamMemberProposalLifecycle.cs	"persona-proposal:" + item.Id);
 backend/Features/TeamMembers/TeamMemberResearchCard.cs	private const string Source = "persona-research-card:";
 backend/Features/Tokens/Ledger/ProjectTokenLedger.cs	ParticipantId = "persona:" + receipt.TeamMemberId,
 backend/Shared/Models/ProjectSettings.cs	/// <c>docs/dispatcher-personas/index.html</c>): which cards the pick-gate

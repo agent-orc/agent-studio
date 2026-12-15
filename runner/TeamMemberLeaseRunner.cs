@@ -8,7 +8,7 @@ public sealed record TeamMemberLeaseWire(string Key, string ClaimToken, string W
     string TeamMemberId, string RoleId, string Prompt, string Model, string Thinking,
     int TimeoutSeconds, int MaxInputTokens, int MaxOutputTokens, bool Investigation,
     string? SessionId, IReadOnlyList<string>? RepositoryPaths, bool EvidenceOnly = false, string? UsageGrant = null, string? CliType = null,
-    bool HistorySupported = false);
+    bool HistorySupported = false, IReadOnlyList<OneShotJobImage>? Images = null);
 public sealed record TeamMemberLeaseCompletionWire(string RunnerId, string WorkspaceId, string Key,
     string ClaimToken, bool Success, string? Response, long InputTokens, long OutputTokens,
     string? Model, string? Error, long CacheReadTokens = 0, long CacheWriteTokens = 0, bool? UsageMetered = null);
@@ -81,7 +81,8 @@ internal sealed class TeamMemberLeaseRunner(RunnerOptions options, TaskServerCli
             if (!TeamMemberLeaseProtocol.Supports(cli, providerAware: true))
                 throw new InvalidDataException("team-member-provider-unsupported");
             var request = new OneShotJobRequest(cli, lease.Model, lease.Prompt, lease.Thinking, seconds, 65_536,
-                ClaudeMaxOutputTokens: lease.EvidenceOnly ? lease.MaxOutputTokens : null);
+                Images: lease.Images,
+                ClaudeMaxOutputTokens: lease.EvidenceOnly || lease.Images is not null ? lease.MaxOutputTokens : null);
             var readOnlyTools = lease.Investigation && !lease.EvidenceOnly;
             var workingDirectory = readOnlyTools
                 ? await PrepareInvestigationAsync(lease.RepositoryPaths ?? [], directory, timeout.Token)

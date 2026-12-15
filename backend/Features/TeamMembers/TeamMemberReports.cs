@@ -22,6 +22,8 @@ public sealed record TeamMemberReportRecordV1(string Id, string TeamMemberId, st
     public string? StatusReason { get; init; }
     [JsonPropertyOrder(-1), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<TeamMemberFigure>? Figures { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DesignWalkReport? DesignWalk { get; init; }
     public string? InstanceId { get; init; }
     public IReadOnlyList<string> Coverage { get; init; } = [];
     /// <summary>Published article refs (<c>magazine:scope/slug@revision</c>) this report contributes to the team issue.</summary>
@@ -113,6 +115,8 @@ public sealed class TeamMemberReportStore
                     new TeamMemberFigure(figure!.Name.Trim(), figure.Value, figure.Unit.Trim(), figure.Source.Trim(), null)).ToArray(),
             };
         }
+        if (grounds.DesignWalk is { } walk && response?.DesignWalkFindings is { } findings)
+            report = report with { DesignWalk = DesignWalkSession.Report(walk, findings) };
         return SaveCompleted(workspaceId, report);
     }
 

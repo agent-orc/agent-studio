@@ -33,6 +33,8 @@ public sealed record TeamMemberItemDraftV1(string Kind, string Title, string Bod
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<DecisionCitationV1>? Citations { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DesignWalkProposalEvidence? DesignWalk { get; init; }
     public string? Summary { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? GoalKeys { get; init; }
@@ -58,6 +60,8 @@ public sealed record TeamMemberItemV1(string Id, string TeamMemberId, string Rol
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? InstanceId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DesignWalkProposalEvidence? DesignWalk { get; init; }
     public string? Summary { get; init; }
     public int ActivationRevision { get; init; }
     public DateTime? FirstPublishedAtUtc { get; init; }
@@ -236,6 +240,7 @@ public sealed class TeamMemberItemStore
                     ActivationRevision = grounds?.ActivationRevision ?? 0,
                     FirstPublishedAtUtc = now,
                     Summary = draft.Summary,
+                    DesignWalk = draft.DesignWalk,
                 };
                 items.Add(item);
             }
@@ -285,7 +290,7 @@ public sealed class TeamMemberItemStore
         DossierKey = draft.DossierKey, DossierSection = draft.DossierSection, DraftTitle = draft.DraftTitle,
         DraftPrompt = draft.DraftPrompt, Area = draft.Area, Summary = draft.Summary,
         DraftCard = draft.DraftCard, Options = draft.Options, RecommendedOption = draft.RecommendedOption,
-        DeadlineUtc = draft.DeadlineUtc,
+        DeadlineUtc = draft.DeadlineUtc, DesignWalk = draft.DesignWalk,
     };
 
     public TeamMemberItemV1? Find(string workspaceId, string itemId)
