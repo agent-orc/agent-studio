@@ -58,6 +58,9 @@ public static class CapabilityProtocol
     public static string CliExecution(string cliType)
         => $"cli-execution:{cliType.Trim().ToLowerInvariant()}";
 
+    // Native host inventory and update support. Gemini execution has its own capability.
+    public const string HostAgyInstallation = "toolchain:agy";
+
     public static string ProviderAuthentication(string provider)
         => $"provider-auth:{provider.Trim().ToLowerInvariant()}";
 
@@ -485,7 +488,8 @@ public sealed record HostCliUpdateDto(
     int ActiveSlots,
     bool CanCancel,
     string? Detail = null,
-    DateTime? CompletedAt = null);
+    DateTime? CompletedAt = null,
+    string? AgyTargetVersion = null);
 
 public sealed record HostCliUpdateResultRequest(
     string State,
@@ -646,19 +650,18 @@ public static class InstalledCliProjection
     public static IReadOnlyList<InstalledCliDto> FromCapabilities(
         IEnumerable<CapabilityHealthDto> capabilities,
         string? codexTargetVersion = null,
-        string? claudeTargetVersion = null)
+        string? claudeTargetVersion = null,
+        string? agyTargetVersion = null)
         => capabilities
-            .Where(item => item.Key.StartsWith("cli-execution:", StringComparison.Ordinal)
+            .Where(item => (item.Key.StartsWith("cli-execution:", StringComparison.Ordinal)
+                            || item.Key == CapabilityProtocol.HostAgyInstallation)
                            && !string.IsNullOrWhiteSpace(item.Version)
                            && !string.IsNullOrWhiteSpace(item.Identity))
             .Select(item =>
             {
-                var name = item.Key["cli-execution:".Length..];
-                var target = string.Equals(name, "codex", StringComparison.OrdinalIgnoreCase)
-                    ? codexTargetVersion
-                    : string.Equals(name, "claude", StringComparison.OrdinalIgnoreCase)
-                        ? claudeTargetVersion
-                        : null;
+                var name = item.Key == CapabilityProtocol.HostAgyInstallation
+                    ? "agy" : item.Key["cli-execution:".Length..];
+                var target = TargetVersion(name, codexTargetVersion, claudeTargetVersion, agyTargetVersion);
                 return new InstalledCliDto(
                     name,
                     item.Version!,
@@ -670,6 +673,14 @@ public static class InstalledCliProjection
             .OrderBy(item => item.Name, StringComparer.Ordinal)
             .ToArray();
 
+    public static string? TargetVersion(string name, string? codex, string? claude, string? agy)
+        => name.ToLowerInvariant() switch
+        {
+            "codex" => codex,
+            "claude" => claude,
+            "agy" => agy,
+            _ => null,
+        };
 }
 
 /// <summary>SemVer comparison shared by snapshot drift and host policy.</summary>

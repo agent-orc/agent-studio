@@ -63,11 +63,11 @@ public class CliInvocationCentralizationGuardTests
 
     /// <summary>
     /// Evidence near the spawn that the command is a coding-agent CLI: a quoted
-    /// binary name, or one of the runner option knobs that resolve to one.
+    /// binary name, a runner option that resolves to one, or the host update helper.
     /// </summary>
     private static readonly Regex NearbyCliIdentity = new(
         """
-        "[^"\r\n]*\b(?:claude|codex|agentapi|gemini)\b[^"\r\n]*"|\b(?:Claude|Codex|Gemini|AgentApi)?CliBin\b|\bCliArgs\b|\bCliResumeArgs\b|\b(?:GetCliPath|ResolveExecutable|ResolveCliPath|ResolveCliExecutable)\s*\(
+        "/usr/local/sbin/agent-runner-deploy",\s*"update-clis"|"[^"\r\n]*\b(?:claude|codex|agentapi|gemini)\b[^"\r\n]*"|\b(?:Claude|Codex|Gemini|AgentApi)?CliBin\b|\bCliArgs\b|\bCliResumeArgs\b|\b(?:GetCliPath|ResolveExecutable|ResolveCliPath|ResolveCliExecutable)\s*\(
         """,
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
 

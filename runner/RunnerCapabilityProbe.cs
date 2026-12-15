@@ -177,6 +177,22 @@ internal static class RunnerCapabilityProbe
         if (options.Role is "coding" or "review")
             list.Add(Capability(CapabilityProtocol.RepositoryCredentialAccess, "source", null, "GitHub App",
                 repositoryAccessRefusal is null ? "ready" : "unavailable", repositoryAccessRefusal));
+        if (OperatingSystem.IsLinux() && (options.Role is "coding" or "review")
+            && File.Exists("/etc/agent-host/agy-release.json"))
+        {
+            const string agy = "/usr/local/bin/agy";
+            var observation = File.Exists(agy) ? ReadCliVersionOutput(agy, 5_000,
+                environment: new Dictionary<string, string?>
+                {
+                    ["HOME"] = Environment.GetEnvironmentVariable("HOME"),
+                    ["PATH"] = Environment.GetEnvironmentVariable("PATH"),
+                    ["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true",
+                }) : null;
+            var version = observation is { Success: true } ? observation.StdOut.Trim() : null;
+            if (!InstalledCliVersionPolicy.IsAtLeast(version, "0.0.0")) version = null;
+            list.Add(Capability(CapabilityProtocol.HostAgyInstallation, "toolchain", version, agy,
+                version is null ? "unavailable" : "ready"));
+        }
         if (OperatingSystem.IsWindows())
         {
             AddToolchain(list, "toolchain:msbuild", "msbuild");

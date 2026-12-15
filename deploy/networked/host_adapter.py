@@ -143,6 +143,8 @@ def build(config, action, commit, retry=None):
         run_build(publish, source, retry)
         if name == "agent_host":
             shutil.copytree(source / "deploy/agent-host", output / "deploy/agent-host")
+            if (source / "deploy/agy").is_dir():
+                shutil.copytree(source / "deploy/agy", output / "deploy/agy")
             (output / "scripts").mkdir(exist_ok=True)
             shutil.copy2(source / "scripts/upgrade-agent-runner-deploy.sh",
                          output / "scripts/upgrade-agent-runner-deploy.sh")

@@ -84,5 +84,7 @@ grep -Fq 'sudo systemctl enable agent-runner-deploy.service' "$onboard"
 printf 'remote-runner-onboard deploy role contract passed\n'
 
 # Existing hosts receive the current helper and exact sudoers rule on onboarding.
-grep -Fq 'scripts/upgrade-agent-runner-deploy.sh deploy/agent-host' "$onboard"
+grep -Fq 'scripts/upgrade-agent-runner-deploy.sh deploy/agent-host deploy/agy' "$onboard"
+grep -Fq 'agent-runner-deploy --install-agy "$(id -un)"' "$onboard"
+grep -Fq 'Environment=AGY_CLI_DISABLE_AUTO_UPDATE=true' "$onboard"
 grep -Fq 'sudo bash "$upgrade_tmp/scripts/upgrade-agent-runner-deploy.sh" --apply' "$onboard"
