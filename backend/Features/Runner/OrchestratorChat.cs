@@ -1994,6 +1994,9 @@ public class OrchestratorChatService
             ["document.create"] = "document.create (args: title, body as Markdown, optional summary, optional kind plan, decision, research, guide or story; creates a Draft document)",
             ["document.publish"] = "document.publish (args: document id or key of a Draft)",
             ["document.move"] = "document.move (args: document id or key, to: a state of its kind)",
+            [ChatActionKinds.MemberModelSet] = "member.model.set (args: member handle or instance id in member, and modelCategory)",
+            [ChatActionKinds.AgentRuleSet] = "agent-rule.set (args: existing project rule id in rule, and full markdown)",
+            [ChatActionKinds.TeamEdit] = "team.edit (args: full proposed project team definition in definition)",
             [ChatActionKinds.GoalSet] = "goal.set (args: goal key in goal and the proposed field values in changes)",
         };
 

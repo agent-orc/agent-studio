@@ -38,6 +38,8 @@ export interface ChangePreviewRequest {
   kind: string;
   id: string;
   workspaceId?: string;
+  /** Binds a chat confirmation to the proposal that requested this preview. */
+  chatProposalId?: string;
   change?: {
     action?: 'settings' | 'retire' | 'adopt' | 'publish' | 'hire' | 'edit';
     modelCategory?: string | null;

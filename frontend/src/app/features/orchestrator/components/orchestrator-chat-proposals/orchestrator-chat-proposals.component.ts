@@ -1,3 +1,7 @@
+import { JsonPipe } from '@angular/common';
+import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
+import { stepUpErrorCode } from '../../../../services/step-up-error';
+import { ChangePreviewComponent, changePreviewHeaders } from '../../../change-impact';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -17,6 +21,10 @@ const KIND_TITLES: Readonly<Record<string, string>> = {
   'document.create': 'Create document',
   'document.publish': 'Publish document',
   'document.move': 'Move document',
+  'goal.set': 'Edit goal',
+  'member.model.set': 'Change member model',
+  'agent-rule.set': 'Edit agent rule',
+  'team.edit': 'Edit team',
 };
 
 /** The context chip of a document a chat created (CH-8): the same `page:` reference as the picker's documents. */
@@ -81,7 +89,7 @@ export function visibleChatProposals(turns: readonly OrchestratorChatTurn[]): Ch
   selector: 'app-orchestrator-chat-proposals',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [StatusIndicatorComponent, OrchestratorChatDocumentDraftComponent],
+  imports: [StatusIndicatorComponent, OrchestratorChatDocumentDraftComponent, ChangePreviewComponent, OwnerStepUpComponent, JsonPipe],
   templateUrl: './orchestrator-chat-proposals.component.html',
   styleUrl: './orchestrator-chat-proposals.component.scss',
 })
@@ -111,6 +119,7 @@ export class OrchestratorChatProposalsComponent {
   readonly busy = signal<string | null>(null);
   /** Last refusal per proposal id, shown until the next decision. */
   readonly errors = signal<Readonly<Record<string, string>>>({});
+  readonly verifying = signal<string | null>(null);
 
   title(proposal: ChatActionProposal): string {
     return KIND_TITLES[proposal.kind] ?? (proposal.kind || 'Action');
@@ -172,7 +181,8 @@ export class OrchestratorChatProposalsComponent {
   statusLabel(proposal: ChatActionProposal): string {
     if (proposal.undoneAt) return 'Undone';
     switch (proposal.status) {
-      case 'proposed': return proposal.requiresApproval ? 'Needs approval' : 'Draft';
+      case 'proposed':
+        return proposal.impactPreview ? 'Proposed' : proposal.requiresApproval ? 'Needs approval' : 'Draft';
       case 'approved': return 'Running';
       case 'executed': return proposal.resultKey ? `Done: ${proposal.resultKey}` : 'Done';
       case 'rejected': return 'Dismissed';
@@ -233,18 +243,25 @@ export class OrchestratorChatProposalsComponent {
     });
   }
 
-  decide(proposal: ChatActionProposal, decision: ProposalDecision): void {
+  decide(proposal: ChatActionProposal, decision: ProposalDecision, previewId?: string): void {
     const contextKey = this.contextKey();
-    if (!contextKey || this.busy()) return;
+    if (!contextKey || this.busy() || (decision === 'approve' && proposal.impactPreview && !previewId)) return;
     this.busy.set(proposal.id);
     this.clearError(proposal.id);
-    this.tasks.decideChatActionProposal(contextKey, proposal.id, decision).subscribe({
+    this.tasks.decideChatActionProposal(contextKey, proposal.id, decision,
+      previewId ? changePreviewHeaders(previewId) : undefined).subscribe({
       next: () => {
         this.busy.set(null);
+        if (this.verifying() === proposal.id) this.verifying.set(null);
         this.changed.emit();
       },
       error: (err) => this.fail(proposal.id, err),
     });
+  }
+
+  verified(id: string): void {
+    this.verifying.set(null);
+    this.clearError(id);
   }
 
   private clearError(id: string): void {
@@ -256,6 +273,7 @@ export class OrchestratorChatProposalsComponent {
 
   private fail(id: string, err: { error?: { error?: string; message?: string }; message?: string } | null): void {
     this.busy.set(null);
+    if (stepUpErrorCode(err) === 'step-up-required') this.verifying.set(id);
     const message = err?.error?.error || err?.error?.message || err?.message || 'The action could not be completed.';
     this.errors.update(current => ({ ...current, [id]: String(message) }));
     this.changed.emit();

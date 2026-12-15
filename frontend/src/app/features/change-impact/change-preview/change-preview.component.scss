@@ -5,10 +5,11 @@
 :host { display: block; }
 
 .change-preview {
-  @include m.deck-panel;
   display: grid;
   gap: var(--studio-spacing-3);
 }
+
+.change-preview:not(.change-preview--embedded) { @include m.deck-panel; }
 
 h3 { margin: 0; font-size: var(--studio-font-size-lg); }
 p { margin: 0; }

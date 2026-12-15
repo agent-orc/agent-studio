@@ -82,7 +82,7 @@ public sealed partial class StudioDecisionStore
             """, kind + "\u001f" + id).Where(record => record.Status == StudioDecisionStatuses.Open).ToArray();
 
     /// <summary>Keeps a shown preview; previews older than a week are removed.</summary>
-    internal void KeepPreview(StudioChangePreview preview, string actor)
+    internal void KeepPreview(StudioChangePreview preview, string actor, JsonElement? chatRequest = null)
     {
         if (_versionsPath is null) return;
         using var connection = OpenVersions();
@@ -91,9 +91,10 @@ public sealed partial class StudioDecisionStore
             ("$before", preview.AtUtc.AddDays(-7).ToString("O", CultureInfo.InvariantCulture))))
             prune.ExecuteNonQuery();
         using var insert = Command(connection, transaction, """
-            INSERT INTO change_previews (id, kind, object, actor, at, body) VALUES ($id, $kind, $object, $actor, $at, $body)
+            INSERT INTO change_previews (id, kind, object, actor, at, body) VALUES ($id, $kind, $object, $actor, $at, json_set($body, '$._chatRequest', json($request)))
             """, ("$id", preview.Id), ("$kind", preview.Kind), ("$object", preview.ObjectId), ("$actor", actor),
-            ("$at", preview.AtUtc.ToString("O", CultureInfo.InvariantCulture)), ("$body", Serialize(preview)));
+            ("$at", preview.AtUtc.ToString("O", CultureInfo.InvariantCulture)), ("$body", Serialize(preview)),
+            ("$request", chatRequest?.GetRawText() ?? "null"));
         insert.ExecuteNonQuery();
         transaction.Commit();
     }
@@ -108,6 +109,22 @@ public sealed partial class StudioDecisionStore
         if (StudioChangePreviewScope.Current is null || _versionsPath is null || !File.Exists(_versionsPath)) return null;
         using var connection = OpenVersions();
         return ShownPreview(connection, null, kind, id, at);
+    }
+
+    /// <summary>A chat confirmation is bound to the exact preview request and the person who saw it.</summary>
+    internal StudioChangePreview? ShownChatPreview(JsonElement request, string actor, DateTime at)
+    {
+        if (StudioChangePreviewScope.Current is not { } previewId || _versionsPath is null || !File.Exists(_versionsPath))
+            return null;
+        using var connection = OpenVersions();
+        using var query = Command(connection, null, """
+            SELECT body FROM change_previews WHERE id = $id AND actor = $actor AND at >= $after
+            """, ("$id", previewId), ("$actor", actor),
+            ("$after", (at - StudioChangePreviewScope.MaxAge).ToString("O", CultureInfo.InvariantCulture)));
+        if (query.ExecuteScalar() is not string body) return null;
+        using var document = JsonDocument.Parse(body);
+        return document.RootElement.TryGetProperty("_chatRequest", out var shown) && JsonElement.DeepEquals(shown, request)
+            ? document.RootElement.Deserialize<StudioChangePreview>(Json) : null;
     }
 
     private static StudioChangePreview? ShownPreview(SqliteConnection connection, SqliteTransaction? transaction,

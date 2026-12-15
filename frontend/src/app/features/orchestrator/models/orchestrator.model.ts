@@ -13,6 +13,8 @@
  * `OrchestratorLogEntry`. Kinds: decision / action / observation /
  * intervention. Topics group entries in the UI feed.
  */
+import type { ChangePreviewRequest } from '../../change-impact';
+
 export interface OrchestratorLogEntry {
   /**
    * Present on workspace-wide feed responses. Null for a Watcher finding
@@ -259,6 +261,7 @@ export interface ChatActionProposal {
   undoneAt?: string | null;
   undoneBy?: string | null;
   decisionId?: string | null;
+  impactPreview?: ChangePreviewRequest | null;
 }
 
 /** Answer of the chat action routes (CH-7). */

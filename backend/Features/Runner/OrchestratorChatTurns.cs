@@ -409,7 +409,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
             if (stream.StoppedReplyStored)
                 stream.Finish(OrchestratorChatTurnStatus.Stopped, reply.Id, null);
             else if (string.IsNullOrEmpty(reply.ErrorMessage))
-                stream.Finish(OrchestratorChatTurnStatus.Completed, reply.Id, null, reply.RunId is null ? null : reply);
+                stream.Finish(OrchestratorChatTurnStatus.Completed, reply.Id, null, reply.RunId is null ? null : _chat.PresentForViewer(reply, owner: false));
             else
                 stream.Finish(OrchestratorChatTurnStatus.Failed, reply.Id, reply.ErrorMessage);
         }

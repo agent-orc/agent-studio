@@ -16,6 +16,7 @@ import { changeUserKind, costBasisLabel, type ChangePreview } from '../change-im
 })
 export class ChangeConsequencesComponent {
   readonly preview = input.required<ChangePreview>();
+  readonly showEmpty = input(false);
   protected readonly userKind = changeUserKind;
   protected readonly basis = costBasisLabel;
   protected readonly delta = computed(() => {

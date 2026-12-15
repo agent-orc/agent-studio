@@ -3,6 +3,7 @@ using AgentStudio.Registry;
 using AgentStudio.TeamMembers;
 using AgentStudio.Security;
 using AgentStudio.Review;
+using AgentStudio.Runner;
 
 namespace AgentStudio.DecisionRecords;
 
@@ -94,8 +95,10 @@ internal static class StudioDecisionEndpoints
         {
             if (StudioDecisionContext.Owner(context, security) is not { } owner) return Results.StatusCode(403);
             if (store.Read(id) is not { } record || !CanRead(context, record, projects)
-                || record.Timeline[0].ChatProposal is not { Mode: TeamDecisionRight.OwnerOnly })
+                || record.Timeline[0].ChatProposal is not { Mode: TeamDecisionRight.OwnerOnly } proposal)
                 return Results.NotFound();
+            if (ChatActionKinds.IsConfigurationChange(proposal.Kind))
+                return Results.Conflict(new { error = "chat-preview-required", message = "Decide this change in the chat with its impact preview." });
             if (!record.Options.Any(option => option.Id == request.Choice))
                 return Results.BadRequest(new { error = "invalid-decision-choice" });
 

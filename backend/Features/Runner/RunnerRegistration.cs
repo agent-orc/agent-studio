@@ -42,6 +42,7 @@ internal static class RunnerRegistration
             new OrchestratorChatTurnGate(services.GetRequiredService<IConfiguration>()));
         registrations.AddSingleton<ChatActionStore>();
         registrations.AddSingleton<ChatActionService>();
+        registrations.AddSingleton<ChatConfigurationChanges>();
         registrations.AddSingleton<ITeamChatDecisionCoordinator>(sp => sp.GetRequiredService<TeamDecisionCoordinator>());
         registrations.AddSingleton(sp => new ChatMemberProposals(sp.GetRequiredService<ITeamChatDecisionCoordinator>(),
             sp.GetRequiredService<ChatActionService>(), sp.GetRequiredService<StudioDecisionStore>(),
