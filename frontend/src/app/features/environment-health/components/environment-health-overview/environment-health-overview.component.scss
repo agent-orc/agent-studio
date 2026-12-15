@@ -21,6 +21,11 @@
     border-bottom: 1px solid var(--studio-border);
   }
   thead { color: var(--studio-text-secondary); font-size: var(--studio-compat-type-17); }
+  .health-overview__incident-summary {
+    min-width: 16ch;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   tbody th { font-weight: 500; }
   tbody th small { color: var(--studio-text-secondary); }
   tr[data-status='down'] { background: color-mix(in srgb, var(--studio-error) 8%, var(--studio-surface)); }

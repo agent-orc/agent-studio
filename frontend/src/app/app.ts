@@ -77,6 +77,7 @@ import {
   OrchestratorSideSheetHostComponent,
 } from './features/orchestrator';
 import { OrchestratorFeedComponent } from './features/orchestrator/lazy';
+import { OperationsSecurityComponent } from './features/project-detail';
 import { ProjectOverlaysService } from './features/project-detail/runtime';
 import {
   StatusBarComponent,
@@ -161,7 +162,7 @@ import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/in
 import { AuthService } from './services/auth.service';
 import { AuthGateComponent } from './components/auth-gate/auth-gate';
 import { CodexSignInDialogService, ClaudeSignInDialogService } from './features/remote-hosts';
-import { CodexSignInDialogComponent, ClaudeSignInDialogComponent } from './features/remote-hosts/lazy';
+import { CodexSignInDialogComponent, ClaudeSignInDialogComponent, RemoteHostsPanelComponent } from './features/remote-hosts/lazy';
 import { ScrollMemoryDirective } from './directives/scroll-memory.directive';
 import { ServerCheckoutBoardNoticeComponent } from './features/server-checkout';
 @Component({
@@ -177,6 +178,8 @@ import { ServerCheckoutBoardNoticeComponent } from './features/server-checkout';
     OrchestratorSideSheetHostComponent,
     OrchestratorFeedComponent,
     ProjectOverlaysComponent,
+    OperationsSecurityComponent,
+    RemoteHostsPanelComponent,
     StatusBarComponent,
     CreateTaskDialogComponent,
     DossierGroupBoardComponent,

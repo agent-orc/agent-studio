@@ -39,26 +39,34 @@ function byLaneTime(tasks: readonly TaskInfo[], order: 'newest' | 'oldest'): Tas
   return tasks.slice().sort((a, b) => order === 'newest' ? time(b) - time(a) : time(a) - time(b));
 }
 
-/**
- * Escalation categories of `HumanReviewEscalationCategories` that point at
- * hosts, gates, integration or the runtime rather than at the card's work.
- */
-const INFRASTRUCTURE_CATEGORIES: ReadonlySet<string> = new Set([
-  'infra-crash', 'gate-infrastructure', 'gate-capacity', 'runner-environment-broken', 'remote-claim-environment',
-  'remote-environment-preparation', 'remote-repository-unavailable', 'environment-blocker', 'environmental',
-  'integration-recovery-exhausted', 'worktree-blocked', 'cli-launch-failed', 'auth-refresh-failed',
-  'provider-rejected-request', 'quota-exhausted', 'watchdog-kill', 'remote-outcome-unknown',
-  'review-subject-unmaterialisierbar', 'auto-review-stranded',
-]);
+const INFRASTRUCTURE_KINDS = {
+  'Review infrastructure': [
+    'review-infrastructure', 'gate-infrastructure', 'gate-capacity', 'review-subject-unmaterialisierbar', 'auto-review-stranded',
+  ],
+  'Integration': ['integration', 'integration-recovery-exhausted', 'worktree-blocked'],
+  'Host environment': [
+    'host-environment', 'infra-crash', 'runner-environment-broken', 'remote-claim-environment',
+    'remote-environment-preparation', 'remote-repository-unavailable', 'environment-blocker', 'environmental',
+    'cli-launch-failed', 'auth-refresh-failed', 'provider-rejected-request', 'quota-exhausted', 'watchdog-kill', 'remote-outcome-unknown',
+  ],
+} as const;
 
-function isInfrastructureEscalation(task: TaskInfo): boolean {
-  const category = task.parkedBlocker?.blockerType?.trim().toLowerCase();
-  return !!category && INFRASTRUCTURE_CATEGORIES.has(category);
+/** Prefer the specific escalation cause when the marker's category is broad. */
+export function infrastructureKind(task: TaskInfo): string | null {
+  const park = task.parkedBlocker;
+  if (!park) return null;
+  const kinds: readonly [string, readonly string[]][] = Object.entries(INFRASTRUCTURE_KINDS);
+  for (const value of [park.causeDetail, park.blockerType]) {
+    const category = value?.trim().toLowerCase().replace(/\s+/g, '-');
+    const match = kinds.find(([, aliases]) => !!category && aliases.includes(category));
+    if (match) return match[0];
+  }
+  return null;
 }
 
 /** Escalated cards with an infrastructure category, longest parked first. */
 export function infrastructureEscalations(grouped: GroupedJobs): TaskInfo[] {
-  return (grouped.escalated ?? []).filter(isInfrastructureEscalation)
+  return (grouped.escalated ?? []).filter(task => infrastructureKind(task) !== null)
     .sort((a, b) => parkedTime(a) - parkedTime(b));
 }
 
@@ -106,6 +114,73 @@ export function environmentRows(matrix: RunMatrix | null): EnvironmentRow[] {
       newerVersion: status.newerRelease?.version ?? null,
       cardsWaiting: status.cardsSinceLastDeploy.length,
     })));
+}
+
+/** Join a successful deploy report to the running installation by commit and switch time. */
+export function liveDeploy(installation: RunInstallation | undefined, records: readonly RunDeployRecord[]): RunDeployRecord | null {
+  const commit = installation?.commit?.toLowerCase();
+  if (!commit) return null;
+  const since = Date.parse(installation?.sinceUtc ?? '');
+  return records.find(record => record.outcome === 'succeeded' && record.toCommit.toLowerCase() === commit
+    && (!Number.isFinite(since) || Date.parse(record.startedAtUtc) <= since)) ?? null;
+}
+
+/** Some reporters use a numbered human-facing ID. Other attempt IDs are opaque. */
+export function deployNumber(record: RunDeployRecord | null): string | null {
+  return /^(?:deploy[- ]+)?([1-9]\d*)$/i.exec(record?.id ?? '')?.[1] ?? null;
+}
+
+export interface InstallationEnvironment {
+  readonly key: string;
+  readonly name: string;
+  readonly where: string;
+  readonly version: string | null;
+  readonly commit: string | null;
+  readonly at: string | null;
+  readonly state: string;
+  readonly tone: 'success' | 'warning' | 'danger' | 'neutral';
+}
+
+export function installationEnvironments(installation: RunInstallation | undefined): InstallationEnvironment[] {
+  if (!installation) return [];
+  const rows: InstallationEnvironment[] = [];
+  const api = installation.components.find(part => part.id === 'studio-api');
+  if (api || installation.commit || installation.version) {
+    rows.push({ key: 'production', name: 'Production', where: api?.machine ?? '',
+      version: installation.version, commit: installation.commit, at: installation.sinceUtc,
+      state: api?.health ?? 'Observed release', tone: api?.health === 'Responding' ? 'success' : 'neutral' });
+  }
+  for (const [role, label] of [['gate', 'Gate worker'], ['review', 'Review hosts']] as const) {
+    const parts = installation.components.filter(part => part.id.startsWith(role + ':') || part.name.endsWith(' · ' + role));
+    for (const part of parts) {
+      const name = part.name.replace(' · ' + role, '');
+      const where = name === part.machine ? name : name + ' · ' + part.machine;
+      rows.push({ key: part.id, name: label, where,
+        version: part.version, commit: part.commit, at: part.seenAtUtc ?? null,
+        state: part.health, tone: part.health === 'Reporting' ? 'success' : part.health === 'Stale heartbeat' ? 'warning' : 'neutral' });
+    }
+  }
+  if (installation.branch || installation.tip) {
+    const verification = installation.verification;
+    const state = verification?.state;
+    rows.push({ key: 'develop', name: installation.branch || 'develop', where: 'Integration branch',
+      version: null, commit: installation.tip ?? null, at: verification?.atUtc ?? null,
+      state: state === 'green' ? 'Verified' : state === 'red' ? 'Verification failed' : 'Unverified',
+      tone: state === 'green' ? 'success' : state === 'red' ? 'danger' : 'neutral' });
+  }
+  return rows;
+}
+
+/** Build start through the last reported successful coding-host installation. */
+export function buildToHostSeconds(record: RunDeployRecord): number | null {
+  if (record.outcome !== 'succeeded') return null;
+  const steps = record.steps ?? [];
+  const build = steps.find(step => step.name.toLowerCase() === 'build');
+  const installs = steps.filter(step => step.outcome === 'succeeded' && step.endedAtUtc
+    && (/^coding_install:/.test(step.name) || /^host installed$/i.test(step.name)));
+  const last = installs.reduce<string | null>((latest, step) =>
+    !latest || Date.parse(step.endedAtUtc!) > Date.parse(latest) ? step.endedAtUtc : latest, null);
+  return span(build?.startedAtUtc ?? null, last);
 }
 
 export interface StepDuration {

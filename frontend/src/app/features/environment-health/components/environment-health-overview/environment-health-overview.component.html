@@ -1,28 +1,61 @@
-<section class="health-overview" aria-labelledby="health-overview-title" data-testid="environment-health-overview">
-  <h2 id="health-overview-title">Application health
-    <small>{{ snapshot()?.environments?.length ?? 0 }} environments · {{ openIncidents() }} open incidents · probed from the control plane</small>
-  </h2>
-  @if (error(); as message) { <p role="status">{{ message }}</p> }
-  @if (snapshot(); as state) {
-    @if (state.environments.length) {
-      <div class="health-overview__table-wrap"><table>
-        <thead><tr><th>Environment</th><th>Status</th><th>24 h</th><th>7 d</th><th>30 d</th><th>p50</th><th>p95</th><th>Current incident</th></tr></thead>
-        <tbody>
-          @for (environment of state.environments; track environment.project + '/' + environment.environmentId) {
-            <tr [attr.data-status]="environment.status" [attr.data-testid]="'health-overview-' + environment.project + '-' + environment.environmentId">
-              <th>{{ environment.project }} · {{ environment.name }} <small>{{ environment.kind }}</small></th>
-              <td><app-status-indicator [tone]="statusTone(environment.status)" [label]="statusLabel[environment.status]" [compact]="true" testId="health-overview-status" /></td>
-              <td>{{ uptime(environment.uptime24h) }}</td>
-              <td>{{ uptime(environment.uptime7d) }}</td>
-              <td>{{ uptime(environment.uptime30d) }}</td>
-              <td>{{ latency(environment.latency24h.p50Ms) }}</td>
-              <td>{{ latency(environment.latency24h.p95Ms) }}</td>
-              @let incident = incidentDisplay(environment);
-              <td><app-status-indicator [tone]="incident.tone" [label]="incident.label" [detail]="incident.detail" [compact]="true" testId="health-overview-incident" /></td>
-            </tr>
-          }
-        </tbody>
-      </table></div>
-    } @else { <p>No project declares an environment yet.</p> }
-  } @else if (!error()) { <p role="status">Loading application health…</p> }
-</section>
+@if (incidentsOnly()) {
+  <section class="health-overview" aria-labelledby="health-incidents-title" data-testid="run-operations-incidents">
+    <h2 id="health-incidents-title">Environment incidents
+      <small>{{ openIncidents() }} open · current or most recent per environment</small>
+    </h2>
+    @if (error(); as message) { <p role="status">{{ message }}</p> }
+    @if (snapshot()) {
+      @if (incidents().length) {
+        <div class="health-overview__table-wrap">
+          <table>
+            <thead><tr><th scope="col">Environment</th><th scope="col">Started</th><th scope="col">Check and summary</th><th scope="col">State</th></tr></thead>
+            <tbody>
+              @for (row of incidents(); track row.environment.project + '/' + row.environment.environmentId) {
+                <tr>
+                  <th scope="row">{{ row.environment.project }} · {{ row.environment.name }}</th>
+                  <td><time [attr.datetime]="row.incident.startedAt">{{ incidentTime(row.incident.startedAt) }}</time></td>
+                  <td class="health-overview__incident-summary">
+                    <strong>{{ row.incident.checkId }}</strong> · {{ row.incident.firstError }}
+                    @if (row.active && row.environment.incidentCardKey; as key) {
+                      <a [href]="'#/tasks/' + key">{{ key }}</a>
+                    }
+                  </td>
+                  <td><app-status-indicator [tone]="row.active ? 'danger' : 'success'" [label]="row.active ? 'Active' : 'Resolved'" /></td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else { <p>No environment incidents have been reported.</p> }
+    } @else if (!error()) { <p role="status">Loading environment incidents…</p> }
+  </section>
+} @else {
+  <section class="health-overview" aria-labelledby="health-overview-title" data-testid="environment-health-overview">
+    <h2 id="health-overview-title">Application health
+      <small>{{ snapshot()?.environments?.length ?? 0 }} environments · {{ openIncidents() }} open incidents · probed from the control plane</small>
+    </h2>
+    @if (error(); as message) { <p role="status">{{ message }}</p> }
+    @if (snapshot(); as state) {
+      @if (state.environments.length) {
+        <div class="health-overview__table-wrap"><table>
+          <thead><tr><th>Environment</th><th>Status</th><th>24 h</th><th>7 d</th><th>30 d</th><th>p50</th><th>p95</th><th>Current incident</th></tr></thead>
+          <tbody>
+            @for (environment of state.environments; track environment.project + '/' + environment.environmentId) {
+              <tr [attr.data-status]="environment.status" [attr.data-testid]="'health-overview-' + environment.project + '-' + environment.environmentId">
+                <th>{{ environment.project }} · {{ environment.name }} <small>{{ environment.kind }}</small></th>
+                <td><app-status-indicator [tone]="statusTone(environment.status)" [label]="statusLabel[environment.status]" [compact]="true" testId="health-overview-status" /></td>
+                <td>{{ uptime(environment.uptime24h) }}</td>
+                <td>{{ uptime(environment.uptime7d) }}</td>
+                <td>{{ uptime(environment.uptime30d) }}</td>
+                <td>{{ latency(environment.latency24h.p50Ms) }}</td>
+                <td>{{ latency(environment.latency24h.p95Ms) }}</td>
+                @let incident = incidentDisplay(environment);
+                <td><app-status-indicator [tone]="incident.tone" [label]="incident.label" [detail]="incident.detail" [compact]="true" testId="health-overview-incident" /></td>
+              </tr>
+            }
+          </tbody>
+        </table></div>
+      } @else { <p>No project declares an environment yet.</p> }
+    } @else if (!error()) { <p role="status">Loading application health…</p> }
+  </section>
+}

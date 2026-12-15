@@ -417,7 +417,6 @@
     "src/app/features/project-detail/index.ts#AutonomySliderComponent",
     "src/app/features/project-detail/index.ts#DEFAULT_PROJECT_RAIL_KEY",
     "src/app/features/project-detail/index.ts#DEPLOY_STEPS_QUERY",
-    "src/app/features/project-detail/index.ts#OperationsSecurityComponent",
     "src/app/features/project-detail/index.ts#PageActionBarComponent",
     "src/app/features/project-detail/index.ts#ProjectDeploymentPanelComponent",
     "src/app/features/project-detail/index.ts#ProjectExecutionDefinitionComponent",
