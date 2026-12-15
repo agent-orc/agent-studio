@@ -1,0 +1,102 @@
+using AgentStudio.OrchestrationDecisions;
+using AgentStudio.TaskServer.Contracts;
+
+namespace AgentRunner;
+
+public sealed partial class RemoteTaskRunner
+{
+    private async Task<(PersistedRunnerSlot? Resume, RemoteExecutionResult Result)> CheckSkillDeliveryAsync(
+        PersistedRunnerSlot slot, GitWorkspace workspace, LogShipper shipper, RemoteExecutionResult result,
+        CancellationToken ct)
+    {
+        var selection = slot.RunSpec!.SkillSelection!;
+        var results = ResultsDir(slot.TaskKey);
+        if (slot.SkillExtension is { } completed)
+        {
+            if (result.Decision.RawFacts.SessionId is { } sessionId && sessionId != slot.InputSessionId)
+                return (null, BlockSkillDelivery(result, "skill-extension-session-changed"));
+            var receipt = selection.Revise(completed);
+            selection.WriteReceipt(results, receipt);
+            selection = selection with { Receipt = receipt };
+        }
+
+        if (!selection.Receipt.Candidates.Any(candidate => candidate.Reason == "excluded-trigger"))
+            return (null, result);
+
+        var baseSha = slot.BaseSha ?? throw new InvalidDataException("The skill delivery check requires the run base SHA.");
+        IReadOnlyList<string> paths;
+        try { paths = await workspace.ReadSkillDeliveryPathsAsync(baseSha, ct); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+            shipper.Add("system", $"[runner] Developer skill delivery diff could not be read. {ex.Message}");
+            return (null, BlockSkillDelivery(result, "skill-delivery-diff-unavailable"));
+        }
+        var entries = RunSkillPolicy.Delivery(selection, paths);
+        if (entries.Count == 0) return (null, result);
+
+        var failure = RunSkillPolicy.AdmissionFailure(entries);
+        if (failure is not null)
+        {
+            if (slot.SkillExtension is null) selection.WriteReceipt(results, selection.Revise(entries));
+            return (null, BlockSkillDelivery(result, failure));
+        }
+        if (slot.SkillExtension is not null)
+            return (null, BlockSkillDelivery(result, "skill-extension-changed-scope"));
+
+        var session = result.Decision.RawFacts.SessionId ?? slot.InputSessionId;
+        if (string.IsNullOrWhiteSpace(session))
+            return (null, BlockSkillDelivery(result, "skill-extension-session-missing"));
+
+        // Persist the new worker location before spawn. The daemon can recover
+        // the worker identity from that directory if it exits during handoff.
+        var previousSpec = DurableAgentProcess.TryReadSpec(slot.WorkerDirectory);
+        var extension = _state.Save(slot with
+        {
+            WorkerDirectory = Path.Combine(slot.WorkerDirectory, "skill-extension"),
+            ProcessId = null,
+            ProcessStartedAtUtc = null,
+            LastOutputSequence = 0,
+            FinalizationStage = null,
+            Phase = "launching",
+            InputSessionId = session,
+            SkillExtension = entries,
+        });
+        DurableAgentProcess process;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            process = DurableAgentProcess.Start(_options, extension.WorkerDirectory, workspace.RepoPath,
+                selection.ExtensionPrompt(entries), results, runSpec: extension.RunSpec,
+                runId: extension.AttemptId, resumeSessionId: session, cleanContextKey: extension.TaskKey,
+                timeoutSeconds: EffectiveRunTimeoutSeconds(extension.RunSpec, mechanicalResume: false),
+                environment: previousSpec?.Environment, statusGuardDirectory: previousSpec?.StatusGuardDirectory,
+                log: _log, modelCallCapture: ModelCallCapture(extension, technicalRetry: true),
+                physicalGrant: extension.PhysicalGrant, providerFederation: previousSpec?.ProviderFederation,
+                requireSessionResume: true);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _state.Save(slot);
+            shipper.Add("system", $"[runner] Developer skill extension failed to start. {ex.Message}");
+            return (null, BlockSkillDelivery(result, "skill-extension-launch-failed"));
+        }
+        extension = _state.Save(extension with
+        {
+            ProcessId = process.ProcessId,
+            ProcessStartedAtUtc = process.ProcessStartedAtUtc,
+            Phase = "running",
+        });
+        _inventory.AttachProcess(extension.RunId ?? extension.AttemptId, process.ProcessId);
+        shipper.Add("system", $"[runner] same-session Developer skill extension for {string.Join(", ", entries.Select(entry => entry.SkillId))}");
+        return (extension, result);
+    }
+
+    private static RemoteExecutionResult BlockSkillDelivery(RemoteExecutionResult result, string reason)
+    {
+        var decision = ExecutionOutcomeAdapter.WithUpdatedFacts(result.Decision, result.Decision.RawFacts with
+        {
+            SkillDeliveryFailure = reason,
+        });
+        return result with { Outcome = new(RunOutcomeKind.Blocked, reason), Decision = decision };
+    }
+}

@@ -162,6 +162,11 @@
   }
 }
 
+.studio-nav__footer {
+  padding: var(--studio-spacing-2);
+  border-top: 1px solid var(--studio-border);
+}
+
 .studio-nav__label {
   flex: 1 1 auto;
   min-width: 0;

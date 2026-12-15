@@ -68,6 +68,9 @@
       }
       <div class="statusbar__group statusbar__group--right statusbar__usage"
            role="group" aria-label="Subscription usage" data-testid="status-bar-usage-entries">
+          @if (weeklyQuotaAvailable()) {
+            <span class="statusbar__weekly-caption" data-testid="footer-weekly-quota">Weekly quota</span>
+          }
           @for (cli of visibleUsageClis(); track usageKey(cli)) {
             @let v = usageView(cli);
             <a class="statusbar__item statusbar__item--btn statusbar__usage-entry" [attr.data-testid]="'footer-usage-' + cli.cliId"
@@ -75,16 +78,19 @@
                     [attr.data-state]="v.state" [attr.data-usage-trigger]="'cli:' + usageKey(cli)"
                     [attr.aria-label]="v.ariaLabel" [title]="v.tooltip">
               <strong>{{ v.name }} </strong>
-              @for (window of v.windows; track window.id) {
-                <span>{{ window.text }} {{ window.reset }} </span>
-              } @empty { <span>Usage unavailable </span> }
-              @if (cli.probeFailedAt) { <span>Probe failed </span> }
-              @if (v.age) { <span class="statusbar__age">{{ v.age }}</span> }
+              <span class="statusbar__weekly-value">{{ v.weekly ?? 'Unavailable' }}</span>
+              <span class="statusbar__account-detail">
+                @for (window of v.windows; track window.id) {
+                  <span>{{ window.text }} {{ window.reset }} </span>
+                } @empty { <span>Usage unavailable </span> }
+                @if (cli.probeFailedAt) { <span>Probe failed </span> }
+                @if (v.age) { <span class="statusbar__age">{{ v.age }}</span> }
+              </span>
             </a>
             @if (hostProblem(cli.cliId); as problem) {
               <button type="button" class="statusbar__item statusbar__item--btn statusbar__host-problem" [attr.data-testid]="'footer-host-problem-' + cli.cliId"
-                      [title]="'Open Execution Hosts to restore ' + v.name + ' sign-in.'"
-                      (click)="navigateToExecutionHosts()">{{ v.name }}: {{ problem }}</button>
+                      [title]="v.name + ': ' + problem + '. Open Execution Hosts to restore sign-in.'"
+                      (click)="navigateToExecutionHosts()">{{ v.name }}: Sign-in needed</button>
             }
           }
           @if (usage.snapshot()?.cost; as cost) {

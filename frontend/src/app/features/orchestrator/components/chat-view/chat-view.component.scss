@@ -10,13 +10,34 @@
 
 sui-pane-tabs {
   flex: 0 0 auto;
-  padding: var(--studio-spacing-1) var(--studio-spacing-4) var(--studio-spacing-0);
+  padding: var(--studio-spacing-3) var(--studio-spacing-4) var(--studio-spacing-0);
   border-bottom: 1px solid var(--studio-border);
+}
+
+.chat-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  padding: var(--studio-spacing-3) var(--studio-spacing-4) var(--studio-spacing-0);
+
+  h1 {
+    margin: 0;
+    color: var(--studio-fg-strong);
+    font-size: var(--studio-compat-type-35);
+    font-weight: 650;
+  }
+
+  p {
+    margin: 0;
+    color: var(--studio-fg-muted);
+    font-size: var(--studio-font-size-sm);
+  }
 }
 
 .chat-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   flex: 1;
   min-height: 0;
   gap: var(--studio-spacing-3);

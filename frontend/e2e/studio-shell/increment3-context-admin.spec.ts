@@ -10,7 +10,7 @@ import { setTheme, type Theme } from '../helpers/theme';
  * file). Documents opens as a board by state, Wiki and Instructions are pages
  * whose project the header picker chooses, Users, Installation and Workspace
  * settings are pages instead of the settings overlay (whose routes forward to
- * them), and Style system links to the component catalogue. The pages are
+ * them), and Style system opens inside the shell. The pages are
  * captured in both themes at 1440 and 390 px beside the matching prototype
  * view from docs/design.
  */
@@ -162,10 +162,12 @@ test('Users, Installation and Workspace settings are pages; the overlay routes f
   }
 });
 
-test('Style system opens the component catalogue', async ({ page, context }) => {
-  const link = page.getByTestId('studio-nav-style-system');
+test('Style system opens inside Studio and offers the component catalogue', async ({ page, context }) => {
+  await nav(page, 'style-system', 'studio-view-title');
+  await expect(page).toHaveURL(/#\/style-system$/);
+  await expect(page.getByRole('heading', { name: 'Style system', level: 1 })).toBeVisible();
+  const link = page.getByRole('link', { name: 'Component catalogue' });
   await expect(link).toHaveAttribute('href', '/catalogue/index.html');
-  await expect(link).toHaveAttribute('target', '_blank');
   const [catalogue] = await Promise.all([context.waitForEvent('page'), link.click()]);
   await catalogue.waitForLoadState('domcontentloaded');
   await expect(catalogue.getByRole('heading', { name: 'Components', level: 1 })).toBeVisible({ timeout: 30_000 });

@@ -2208,6 +2208,14 @@ public sealed partial class GitWorkspace
             repository: SharedRepoPath);
     }
 
+    internal async Task<IReadOnlyList<string>> ReadSkillDeliveryPathsAsync(string baseSha, CancellationToken ct)
+    {
+        var changed = await Git(["diff", "--name-only", "--no-renames", "-z", baseSha, "--"], RepoPath, ct);
+        var untracked = await Git(["ls-files", "--others", "--exclude-standard", "-z"], RepoPath, ct);
+        return changed.StdOut.Split('\0', StringSplitOptions.RemoveEmptyEntries)
+            .Concat(untracked.StdOut.Split('\0', StringSplitOptions.RemoveEmptyEntries)).ToArray();
+    }
+
     private async Task<ProcessResult> Git(IReadOnlyList<string> args, string workingDirectory, CancellationToken ct)
     {
         if (args.Count > 0 && args[0] == "fetch")

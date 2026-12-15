@@ -503,7 +503,7 @@ public sealed partial class TeamMemberOccurrenceService
                     DeclineFleet(receipt, now, "no-current-unresolved-cases");
                     continue;
                 }
-                DesignWalkInput? walkInput = null;
+                (DesignWalkInput Input, string Prompt)? walkMaterial = null;
                 if (_designCapture.Enabled && receipt.RoleId == DesignWalkCapture.Role &&
                     receipt.TriggerRefs.Contains("cadence", StringComparer.Ordinal) &&
                     !hiringShadow)
@@ -519,6 +519,7 @@ public sealed partial class TeamMemberOccurrenceService
                     {
                         if (!request.DesignWalkSupported ||
                             !HasWalkGrant(activation, workspace, OperatorOperationIds.TeamMemberReportPublish)) continue;
+                        DesignWalkInput? walkInput = null;
                         try { walkInput = _designCapture.Read(id); }
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
                         {
@@ -532,6 +533,17 @@ public sealed partial class TeamMemberOccurrenceService
                             && scopedProjects.Any(p => WatchPathComparison.PathsEqual(p.StorageLocation, source.WatchPath))
                             ? source.ProjectName : null;
                         var walk = DesignWalkSession.Grounds(id, walkInput, proposalProject, activation, _reports.List(workspace));
+                        try
+                        {
+                            var renderedWalkPrompt = DesignWalkSession.Prompt(_prompts, walk, walkInput,
+                                new(proposalProject, DesignWalkCapture.Role, model));
+                            walkMaterial = (walkInput, renderedWalkPrompt);
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                            SilentCatch.Warn(ex, "Design walk prompt could not be loaded.");
+                            continue;
+                        }
                         var sources = walk.Views.SelectMany(view => DesignWalkCapture.Themes.SelectMany(theme =>
                         {
                             var filename = view + "-" + theme + ".png";
@@ -553,7 +565,7 @@ public sealed partial class TeamMemberOccurrenceService
                     }
                 }
                 var json = JsonSerializer.Serialize(grounds, StrictJson);
-                (string cardGuide, IReadOnlyList<StudioDecisionSource> rules) = fleet || hiringShadow || walkInput is not null
+                (string cardGuide, IReadOnlyList<StudioDecisionSource> rules) = fleet || hiringShadow || walkMaterial is not null
                     ? ("", []) : CardGuide(workspace, activation);
                 var evidence = TeamMemberGroundsPolicy.ReceiptEvidence(grounds, StrictJson) with
                 {
@@ -620,16 +632,15 @@ public sealed partial class TeamMemberOccurrenceService
                         Project: sourceProjects.Count == 1 ? sourceProjects[0] : null,
                         ModelMode: activation.State == TeamMemberStates.Shadow ? "shadow" : "live", Host: host.HostId, CliType: route.CliType);
                 }
-                if (walkInput is not null)
+                if (walkMaterial is { } walkRun)
                 {
-                    var walkPrompt = DesignWalkSession.Prompt(grounds.DesignWalk!, walkInput);
-                    StartRunVersions(workspace, receipt.Key, activation, route.CliType, model, effort, walkPrompt,
-                        grounds, evidence.DecisionReadSources, now);
+                    StartRunVersions(workspace, receipt.Key, activation, route.CliType, model, effort, walkRun.Prompt,
+                        grounds, evidence.DecisionReadSources, now, [DesignWalkSession.PromptTemplate]);
                     return new(receipt.Key, claimed.ClaimToken!, workspace, activation.TeamMemberId,
-                        receipt.RoleId, walkPrompt, model, effort, 300, 12_000, 2_500,
+                        receipt.RoleId, walkRun.Prompt, model, effort, 300, 12_000, 2_500,
                         SessionId: sessionId, DescriptorRevision: receipt.DescriptorRevision,
                         ModelMode: activation.State == TeamMemberStates.Shadow ? "shadow" : "live",
-                        Host: host.HostId, CliType: route.CliType, Images: walkInput.Images);
+                        Host: host.HostId, CliType: route.CliType, Images: walkRun.Input.Images);
                 }
                 var goalPrompt = TeamMemberGoals.Prompt(grounds.RoleId, grounds.Goals is not null,
                     activation.Operations.Contains("team-member.report.publish", StringComparer.Ordinal));

@@ -88,17 +88,25 @@ public sealed class DurableLocalCliRestartTests : IDisposable
         SeedActiveJob(worker, "AGT-finished-gap");
         var service = CreateReplacement();
         var finished = CaptureFinished(service);
+        var allowDelivery = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        service.OnPostRun += (_, _) => allowDelivery.Task;
 
         service.ReattachOnStartup();
         Assert.True(service.ConfirmRecoveredExecution(JobKey("AGT-finished-gap")));
 
-        // A result-ready worker remains visible until the replacement runner
-        // has had a chance to rebook the slot, then takes the normal terminal
-        // callback exactly once.
-        Assert.Single(service.RunningExecutions());
-        var execution = await finished.Task.WaitAsync(TimeSpan.FromSeconds(10));
-        Assert.Equal(0, execution.ExitCode);
-        Assert.Equal(1, finished.Count);
+        try
+        {
+            var execution = await finished.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(0, execution.ExitCode);
+            Assert.Equal(1, finished.Count);
+            service.ReapStaleOrphans();
+            Assert.Equal(1, ActiveLedgerCount());
+            Assert.NotNull(worker.ReadResult());
+        }
+        finally
+        {
+            allowDelivery.SetResult();
+        }
         await WaitUntilAsync(() => ActiveLedgerCount() == 0, TimeSpan.FromSeconds(5));
         AssertActiveLedgerEmpty();
     }

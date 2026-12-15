@@ -168,7 +168,7 @@ export interface TeamTab {
  * (every workspace with its projects and their destinations) and the
  * orchestrator chat sessions, whose rows open in the orchestrator side sheet.
  */
-export type WorkspacePage = 'projects' | 'chats' | 'chat';
+export type WorkspacePage = 'projects' | 'chats' | 'chat' | 'style-system';
 
 /**
  * Progress & Story (AGT-5026): the milestone digest of one project, a page of

@@ -529,7 +529,8 @@ export class StudioTabStateService {
           const views: readonly string[] = RUN_AREA_VIEWS[tab.page];
           return { kind: 'welcome', page: tab.page, view: views.includes(tab.view) ? tab.view : views[0] } as RunPageTab;
         }
-        return tab.page === 'projects' || tab.page === 'chats' || tab.page === 'chat' ? { kind: 'welcome', page: tab.page } : { kind: 'welcome' };
+        return tab.page === 'projects' || tab.page === 'chats' || tab.page === 'chat' || tab.page === 'style-system'
+          ? { kind: 'welcome', page: tab.page } : { kind: 'welcome' };
     }
   }
 

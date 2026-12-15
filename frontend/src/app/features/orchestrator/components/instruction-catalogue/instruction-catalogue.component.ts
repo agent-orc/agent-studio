@@ -22,6 +22,7 @@ import {
   INSTRUCTION_TYPE_LABELS,
   InstructionCatalogResponse,
   InstructionCatalogService,
+  instructionsInProject,
   InstructionItem,
   InstructionType,
 } from '../../../../services/instruction-catalog.service';
@@ -81,14 +82,7 @@ export class InstructionCatalogueComponent implements OnInit {
   readonly typeLabels = INSTRUCTION_TYPE_LABELS;
   readonly unowned = UNOWNED;
 
-  readonly scopedItems = computed(() => {
-    const project = this.projectName();
-    const items = this.catalog()?.items ?? [];
-    return project
-      ? items.filter(item => item.overrideScope !== 'project'
-        || item.overrideProject?.localeCompare(project, undefined, { sensitivity: 'accent' }) === 0)
-      : items;
-  });
+  readonly scopedItems = computed(() => instructionsInProject(this.catalog()?.items ?? [], this.projectName()));
 
   readonly typeOptions = computed<readonly SegmentedOption<TypeFilter>[]>(() => {
     const items = this.scopedItems();
