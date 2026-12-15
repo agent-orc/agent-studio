@@ -214,10 +214,15 @@ test('the owner checks and publishes a project team and sees both members of a h
   await page.goto(`/#/workspace/team?workspace=${encodeURIComponent(workspace.id)}`);
   await page.getByRole('button', { name: 'Edit Demo App team', exact: true }).click();
   const surface = page.getByTestId('team-editor');
+  const unprovisionedProjectReads = new Set<string>();
   page.on('console', message => {
     const expectedStepUp = message.location().url.endsWith('/team-templates/place')
       && message.text().includes('403 (Forbidden)');
-    if (message.type() === 'error' && !expectedStepUp) errors.push(message.text());
+    const expectedMissing = unprovisionedProjectReads.has(message.location().url)
+      && message.text().includes('404 (Not Found)');
+    if (message.type() === 'error' && !expectedStepUp && !expectedMissing) {
+      errors.push(`${message.text()} ${message.location().url}`);
+    }
   });
   const currentVersion = surface.getByTestId('active-team-version');
   await expect(currentVersion).toHaveAttribute('title', initialVersion.version);
@@ -418,6 +423,56 @@ test('the owner checks and publishes a project team and sees both members of a h
   const kept = (await json<TeamEditorState>(await page.request.post(projectRoute + '/load', { headers })))
     .members.find(row => row.id === cost.instanceId)!;
   expect(kept.name).toBe('Avery Chen');
+
+  const design = await activate('design-lead', 'Sasha Reed', 8, place);
+  const withDesign = await json<TeamPublication>(await page.request.post(projectRoute + '/publish', { headers, data: {
+    baseVersion: named.version,
+    definition: {
+      ...named.definition,
+      members: [...named.definition.members, design.instanceId, added.instanceId],
+      relations: [
+        ...named.definition.relations,
+        { kind: 'reports-to', from: design.instanceId, to: lead.instanceId },
+        { kind: 'reports-to', from: added.instanceId, to: lead.instanceId },
+      ],
+    },
+  } }));
+  await surface.getByRole('button', { name: 'Team', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit Demo App team', exact: true }).click();
+  await expect(currentVersion).toHaveAttribute('title', withDesign.version);
+  await surface.getByRole('button', { name: 'Check', exact: true }).click();
+  const draftCheck = surface.getByRole('region', { name: 'Draft check' });
+  const addDesignRights = draftCheck.getByTestId('add-design-rights');
+  await expect(draftCheck).toContainText('Add design decision rights for Sasha Reed.');
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
+    expect(await draftCheck.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    await capturePanel(page, draftCheck, `design-rights-warning-${width}`);
+  }
+  await addDesignRights.click();
+  await expect(surface.getByText('Unpublished draft')).toBeVisible();
+  await expect(inspector.getByRole('heading', { name: 'Sasha Reed' })).toBeVisible();
+  const designKinds = ['design.rule.change', 'design.review.ui'];
+  for (const kind of designKinds) {
+    await inspector.getByLabel('Decision kind').selectOption(kind);
+    await expect(inspector.getByRole('combobox', { name: 'Decision right', exact: true })).toHaveValue('alone');
+  }
+  await capturePanel(page, inspector, 'design-rights-draft-390');
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await capturePanel(page, inspector, 'design-rights-draft-1440');
+  await expect(currentVersion).toHaveAttribute('title', withDesign.version);
+  await surface.getByRole('button', { name: 'Check', exact: true }).click();
+  await expect(draftCheck).toContainText('No errors or warnings');
+  await surface.getByRole('button', { name: 'Publish', exact: true }).click();
+  await surface.getByTestId('change-preview-confirm').click();
+  await expect(surface.getByText('Version published')).toBeVisible();
+  const designTeam = await json<TeamEditorState>(await page.request.post(projectRoute + '/load', { headers }));
+  for (const decisionKind of designKinds) {
+    expect(designTeam.definition.rights).toContainEqual({ decisionKind, right: 'alone', holder: design.handle, team: scope });
+  }
+  expect(designTeam.definition.relations).toContainEqual(expect.objectContaining({
+    kind: 'second-opinion-for', from: added.instanceId, to: design.instanceId,
+  }));
   expect(errors).toEqual([]);
 
   await page.setViewportSize({ width: 1440, height: 960 });
@@ -443,14 +498,24 @@ test('the owner checks and publishes a project team and sees both members of a h
   }
 
   const create = page.waitForResponse(response => response.request().method() === 'POST'
-    && new URL(response.url()).pathname === '/api/v1/projects' && response.ok());
+    && new URL(response.url()).pathname === '/api/v1/projects' && response.ok()).then(async response => {
+    const created = await response.json() as { id: string };
+    // The demo stack registers the project without a checkout, execution placement or management policy.
+    for (const path of [
+      '/api/projects/Starter%20website/pipeline-definition',
+      '/api/projects/Starter%20website/checkout/status',
+      '/api/v1/management/retention/policy',
+      `/api/v1/projects/${created.id}/placement`,
+    ]) unprovisionedProjectReads.add(new URL(path, response.url()).href);
+    return created;
+  });
   const placements: { projectId: string; placementId: string }[] = [];
   await page.route('**/team-templates/place', route => {
     placements.push(route.request().postDataJSON());
     return route.continue();
   });
   await dialog.getByTestId('onboard-project-submit').click();
-  const created = await (await create).json() as { id: string };
+  const created = await create;
   await expect(dialog.getByRole('heading', { name: 'Place the starter team' })).toBeVisible();
   const factor = dialog.getByLabel('Authenticator or recovery code');
   await expect(factor).toBeVisible();

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using AgentStudio.Registry;
+using AgentStudio.Security;
 using AgentStudio.StudioData;
 using AgentStudio.TeamMembers;
 using Microsoft.Extensions.DependencyInjection;
@@ -10,6 +11,58 @@ namespace AgentStudio.Tests;
 
 public sealed partial class TeamMemberEndpointsTests
 {
+    [Fact]
+    public async Task Design_rights_clear_the_editor_warning_and_place_from_a_saved_template()
+    {
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var workspace = factory.Services.GetRequiredService<WorkspaceRegistry>().EnsureDefaultWorkspace(_clock);
+        var project = RegisterAlpha(factory);
+        var scope = new TeamScope(workspace.Id, project.Id);
+        var route = $"/api/projects/{project.Id}/team";
+        var design = await CreateNoteTeamMember(owner, $"/api/workspaces/{workspace.Id}/team-members/instances",
+            new("design-lead", new(TeamMemberPlaces.Project, project.Id)));
+        var draft = new TeamDefinition(1, [design.InstanceId!], [], []);
+        var check = await Post<TeamEditorCheck>(route + "/check", draft);
+        var warning = Assert.Single(check.Issues);
+        Assert.Equal("warning", warning.Severity);
+        Assert.Equal("design-rights-missing", warning.Code);
+        Assert.Equal([design.InstanceId!], warning.MemberIds);
+
+        var kinds = new[] { OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi };
+        var editor = await Post<TeamEditorState>(route + "/load", null);
+        Assert.All(kinds, kind => Assert.Contains(editor.Operations, operation => operation.Id == kind && !operation.OwnerOnly));
+        var rights = kinds.Select(kind => new TeamDecisionRight(kind, TeamDecisionRight.Alone, design.Handle!, scope)).ToArray();
+        foreach (var right in rights)
+            Assert.Empty((await Post<TeamEditorCheck>(route + "/check", draft with { Rights = [right] })).Issues);
+        draft = draft with { Rights = rights };
+        Assert.Empty((await Post<TeamEditorCheck>(route + "/check", draft)).Issues);
+        Assert.Empty((await Post<TeamEditorCheck>(route + "/check", draft with { Members = [], Rights = [] })).Issues);
+
+        var template = await Post<TeamTemplateRef>(route + "/templates/save", new TeamTemplateSave("Design team", Guid.NewGuid(), draft));
+        _clock.Advance(TimeSpan.FromSeconds(30));
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        var placement = await Post<TeamEditorPublication>($"/api/workspaces/{workspace.Id}/team-templates/place",
+            new TeamTemplatePlacement(template, null, Guid.NewGuid()));
+        Assert.NotNull(placement.Version);
+        Assert.Empty(placement.Issues);
+        var workspaceRoute = $"/api/workspaces/{workspace.Id}/team";
+        var placed = await Post<TeamEditorState>(workspaceRoute + "/load", null);
+        var memberId = Assert.Single(placed.Definition.Members);
+        var member = Assert.Single(placed.Members, member => member.Id == memberId);
+        Assert.Equal("design-lead", member.RoleId);
+        Assert.All(kinds, kind => Assert.Contains(new TeamDecisionRight(kind, TeamDecisionRight.Alone, member.Handle, scope.Workspace),
+            placed.Definition.Rights));
+        Assert.Empty((await Post<TeamEditorCheck>(workspaceRoute + "/check", placed.Definition)).Issues);
+
+        async Task<T> Post<T>(string path, object? body)
+        {
+            using var response = await owner.PostAsJsonAsync(path, body);
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+            return (await response.Content.ReadFromJsonAsync<T>())!;
+        }
+    }
+
     [Theory]
     [InlineData("shipped-software-product", "Software product team",
         "product-manager developer design-lead review-lead quality-lead deployment-hosting card-steward")]
