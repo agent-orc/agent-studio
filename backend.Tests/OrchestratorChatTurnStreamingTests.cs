@@ -6,6 +6,7 @@ using AgentStudio.Host;
 using AgentStudio.Orchestrator;
 using AgentStudio.Registry;
 using AgentStudio.Runner;
+using AgentStudio.TeamMembers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.SignalR;
@@ -422,31 +423,63 @@ public sealed class OrchestratorChatTurnStreamingTests : IDisposable
     {
         Skip.If(OperatingSystem.IsWindows(), "The fake app-server uses Python over POSIX stdio.");
         var (codex, home, admission) = CreateFakeAppServer();
+        var (developer, reviewer) = SeedChatMembers();
         using var factory = CreateFactory(codex, "codex-app-server", admission);
         using var client = CreateClient(factory);
-        var service = factory.Services.GetRequiredService<OrchestratorChatTurnService>();
-        var context = ProjectContext();
-        var sender = new ChatSessionSender("local-default", null);
-        var developer = new ChatSessionMember("member-a", "Developer charter.");
-        var reviewer = new ChatSessionMember("member-b", "Reviewer charter.");
 
         foreach (var member in new[] { developer, reviewer, developer })
         {
-            var accepted = service.Start(Project, _watchPath, new SendOrchestratorChatRequest("Question", null),
-                sender.ClientId, context, sender, member);
-            Assert.Equal("completed", (await WaitForTerminalAsync(client, accepted.TurnId)).Status);
+            var turnId = await StartSessionTurnAsync(client, $"Question for {member.Handle}.");
+            var completed = await WaitForTerminalAsync(client, turnId);
+            Assert.Equal("completed", completed.Status);
+            var reply = await ReadReplyAsync(client, completed.Events[^1].ReplyTurnId!);
+            Assert.Equal(member.InstanceId, reply.GetProperty("memberInstanceId").GetString());
         }
 
         var requests = ReadRequests(home);
         Assert.Single(requests, frame => IsMethod(frame, "initialize"));
         var starts = requests.Where(frame => IsMethod(frame, "thread/start")).ToArray();
         Assert.Equal(2, starts.Length);
-        Assert.Contains(developer.Instructions, starts[0].GetProperty("params").GetProperty("developerInstructions").GetString());
-        Assert.Contains(reviewer.Instructions, starts[1].GetProperty("params").GetProperty("developerInstructions").GetString());
+        Assert.Contains(developer.Descriptor.Charter, starts[0].GetProperty("params").GetProperty("developerInstructions").GetString());
+        Assert.Contains(reviewer.Descriptor.Charter, starts[1].GetProperty("params").GetProperty("developerInstructions").GetString());
         var ids = requests.Where(frame => IsMethod(frame, "turn/start")).Select(frame =>
             frame.GetProperty("params").GetProperty("threadId").GetString()).ToArray();
         Assert.Equal(ids[0], ids[2]);
         Assert.NotEqual(ids[0], ids[1]);
+    }
+
+    private (TeamMemberActivationV1 Developer, TeamMemberActivationV1 Reviewer) SeedChatMembers()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build();
+        var workspace = new WorkspaceRegistry(config, NullLogger<WorkspaceRegistry>.Instance).EnsureDefaultWorkspace();
+        var project = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance)
+            .EnsureProjectForStorage(_watchPath, Project, workspace.Id);
+        var catalogue = new TeamMemberCatalogue();
+        var developer = Member("developer", "prs_000000000001", "@dev-project-a");
+        var reviewer = Member("quality-lead", "prs_000000000002", "@review-project-a");
+        var directory = Path.Combine(_root, ".metadata", "team-members");
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, workspace.Id + ".json"),
+            JsonSerializer.Serialize(new TeamMemberWorkspaceStateV1(1, workspace.Id, [developer, reviewer], []),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        return (developer, reviewer);
+
+        TeamMemberActivationV1 Member(string role, string id, string handle)
+        {
+            var descriptor = catalogue.Find(role)!.Descriptor;
+            return new(id, TeamMemberSources.Catalogue, TeamMemberStates.Active, 1, descriptor.Revision,
+                TeamMemberDescriptorDigest.Compute(descriptor), descriptor, new(null, null, null), descriptor.Attributes,
+                descriptor.Budget, new([project.Id], descriptor.Scope.Areas), descriptor.Operations,
+                CapturedAt, "fixture-owner", CapturedAt, null, null, [])
+            {
+                InstanceId = id,
+                RoleId = role,
+                Name = descriptor.Title,
+                Handle = handle,
+                Place = new(TeamMemberPlaces.Project, project.Id),
+            };
+        }
     }
 
     [SkippableFact]
