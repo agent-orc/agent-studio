@@ -180,5 +180,15 @@
       }
     }
   ],
-  "key": "AGT-W3500"
+  "key": "AGT-W3500",
+  "tags": [
+    "dossiers-and-documentation",
+    "decision",
+    "evidence",
+    "architecture",
+    "docs",
+    "delivery-chain",
+    "execution-and-runner"
+  ],
+  "taggingStatus": "tagged"
 }
