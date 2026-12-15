@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-5105-chat-app-server-disconnect">
+          <td>2026-12-15</td>
+          <td><code>AGT-5105</code><br><span class="small">chat-app-server-disconnect</span></td>
+          <td>The scripted Codex app-server exited during an active Studio chat turn. The turn reached <code>turn.failed</code>.</td>
+          <td>Several chat threads can share a process and lose their transport when it exits.</td>
+          <td>The next send starts a new process and resumes the thread from its durable pointer. The interrupt timeout also retires the process, and the stopped turn persists its partial reply.</td>
+        </tr>
         <tr id="case-agt-5044-required-test-evidence-merge-conflict">
           <td>2026-12-14</td>
           <td><code>AGT-4978</code>, <code>AGT-4984</code>, <code>AGT-5024</code><br><span class="small">required-test-evidence-merge-conflict (fix <code>AGT-5044</code>)</span></td>

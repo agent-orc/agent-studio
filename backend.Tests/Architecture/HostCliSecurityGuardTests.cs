@@ -225,6 +225,7 @@ public sealed class HostCliSecurityGuardTests
         {
             ["backend/Features/Cli/Execution/BuiltInCliBehaviors.cs"] = (2, 4, 1),
             ["backend/Features/Cli/Execution/CliExecutionServiceBase.cs"] = (2, 0, 1),
+            ["backend/Features/Cli/Execution/HostCliSpawnGuard.cs"] = (1, 1, 1),
             ["backend/Features/Cli/Routing/OneShot/ClaudeOneShot.cs"] = (1, 1, 2),
             ["backend/Features/Cli/Routing/OneShot/CodexOneShot.cs"] = (1, 1, 1),
             ["backend/Features/Git/GitService.cs"] = (2, 1, 2),

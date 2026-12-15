@@ -307,8 +307,7 @@ events per turn and counts later ones in `droppedEvents`; the terminal event
 is always kept. The service keeps the 200 most recent finished turns next to
 all running ones.
 
-Steps and turn status live only in that in-memory log. Stored transcript
-turns get no new fields in this slice, so transcripts written before CH-1
+Step history lives in that in-memory log. Transcripts written before CH-1
 load unchanged. A finished turn stores its reply exactly as the synchronous
 route does. A stopped turn cancels the turn's token, which kills the Codex
 process tree, and stores the agent message text seen so far as the reply
@@ -354,10 +353,10 @@ Studio owns the turn transport and the Stopped marker.
 - Stop calls `POST .../turns/{turnId}/stop`; the terminal event ends the
   turn. A `404` from the events or stop route (for example after a backend
   restart) ends the turn as failed in the browser.
-- Steps and the Stopped marker live in the browser for the session, because
-  stored turns carry no step or status fields yet. After a reload the stored
-  reply shows without its steps; a turn stopped before the model answered
-  still shows its stored error message "Stopped before the model answered."
+- The browser retains steps and the Stopped marker for the session. After a
+  reload the stored reply shows without its steps. A turn stopped before the
+  model answered still shows "Stopped before the model answered." Stored
+  stopped replies carry `metadata.status` (see [TM-11](#codex-session-runtime-tm-11)).
 
 ## Execution Location and Checkout Context
 
@@ -478,6 +477,48 @@ be completed. The prompt contains stable project ids, repository/package
 identifiers, mapping evidence, confidence, and mapping version only. It does
 not include filesystem paths or secrets. A low-confidence or conflicting route
 instructs the orchestrator to ask before proposing or creating a task.
+
+## Codex session runtime (TM-11)
+
+`Orchestrator:ChatSessionRuntime` defaults to `off`. The
+`codex-app-server` setting makes streamed workstation turns eligible after
+model routing. Eligibility requires a provider-terms allow-list decision for the
+resolved CLI, runtime, model and Studio profile, plus a credential binding
+that the sender owns. Until that integration supplies a binding, the existing
+one-shot runtime runs the turn. Synchronous sends and remote routes keep
+one-shot execution. See [TM-D8 and TM-D10](../team-member-chat/index.html#open-decisions).
+
+Studio owns one stdio app-server per active sign-in binding. It opens a thread
+per context and member instance, when present. New threads use the scoped
+preamble, member instructions and current evidence. Later turns send changed
+evidence in the next input. Uploaded images and inline image data are sent as
+image inputs. The server runs with a read-only sandbox and denies approvals.
+
+`Orchestrator:ChatMaxOpenSessions` defaults to 8, with a minimum of 1.
+Studio unsubscribes idle threads after 15 minutes. When the pool is full, it
+unsubscribes the least recently used idle thread before opening another and
+waits when every slot is busy. Codex unloads an unsubscribed thread after its
+own grace period. Studio can retire a process once its last thread closes.
+Studio keeps the opaque thread pointer in machine-local state
+under `agentstudio/chat-sessions/`, keyed by workspace, credential binding,
+context and member. The next send resumes the provider thread after an idle
+close or process restart. If Codex reports the thread history missing, Studio
+starts a thread with recent transcript continuity.
+
+The existing turn API emits `text.delta` for answer chunks and the shared
+Codex renderer supplies step labels. `POST .../turns/{turnId}/stop` sends
+`turn/interrupt`. Studio retires the app-server process tree if the turn
+fails to settle within five seconds. A process disconnect fails its active
+turns, and the next send starts a fresh process. Stop still stores a partial
+reply through the transcript writer before emitting `turn.stopped` with that
+reply's id. The stored reply has `metadata.status: "stopped"`. Older turns
+without this optional field retain their existing representation.
+
+`GET /api/diagnostics/memory-footprint` adds a live `chatSessions` snapshot
+with `openSessions`, `appServerProcesses` and `appServerTreeRssBytes`.
+The RSS field sums the working set of the app-server processes and their
+descendants on Linux and Windows. It is zero when no processes are alive
+and null when the host cannot sample the process tree.
 
 ## Chats Sidebar Panel
 
