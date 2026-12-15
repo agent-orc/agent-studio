@@ -1,9 +1,11 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http.Json;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Runner;
 using AgentStudio.Security;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -609,7 +611,24 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Assert.Equal(3, reserved.Host!.AttemptsSpent);
         var reservation = Assert.Single(reserved.Host.ReplayReservations).Value;
         if (resumeByOperator)
+        {
+            using var factory = RetryEndpointFactory(restarted);
+            var transitions = factory.Services.GetRequiredService<TaskTransitionService>();
+            var actor = OperatorActor.ForApiToken("test-account", "test-token-id", "test-owner");
+            GateEnvironmentRetryResult queued;
+            using (OperatorActorScope.Enter(actor))
+                queued = await restarted.Retries.QueueOperatorRetryAsync(
+                    job, actor.Actor, transitions, new CancellationToken(canceled: true));
+            Assert.Equal(reservation.Id, queued.ReplayId);
+            await WaitForReplayAsync(restarted.Retries, job);
+            var interrupted = Assert.Single(restarted.Timeline.ReadAll(job.FolderPath),
+                entry => entry.Details?.GetValueOrDefault("replayState") == "interrupted");
+            Assert.Equal(actor.Actor, interrupted.Actor);
+            Assert.Equal(reservation.Id, interrupted.Details![GateEnvironmentRetryReceipts.ReplayIdKey]);
+            Assert.Equal(0, restarted.Gate.Invocations);
+
             Assert.Equal(GateEnvironmentRetryStatus.Replayed, (await restarted.Retries.RetryNowAsync(job)).Status);
+        }
         else
             Assert.Equal(1, (await restarted.Retries.RunOnceAsync()).Retried);
 
@@ -658,6 +677,13 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         client.DefaultRequestHeaders.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={session.SessionToken}");
         client.DefaultRequestHeaders.Add("Origin", "http://localhost");
         return client;
+    }
+
+    internal static async Task WaitForReplayAsync(GateEnvironmentRetryService retries, TaskInfo job)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        while (retries.IsReplayInFlight(job))
+            await Task.Delay(20, timeout.Token);
     }
 
     private void MoveToFlatStore(Stack stack, string id, int number)
@@ -776,6 +802,59 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Assert.Equal(1, stack.Gate.Invocations);
     }
 
+    [Fact]
+    public async Task Retry_endpoint_publishes_after_request_cancellation()
+    {
+        var origin = Path.Combine(_root, "origin.git");
+        Git(_root, "init", "--bare", "-b", "develop", origin);
+        Git(_repo, "remote", "add", "origin", origin);
+        Git(_repo, "push", "-u", "origin", "develop");
+        using var requestAborted = new CancellationTokenSource();
+        using var gateEntered = new SemaphoreSlim(0, 1);
+        using var releaseGate = new SemaphoreSlim(0, 1);
+        var stack = Build(catalogReplay: true, onGateRun: () =>
+        {
+            gateEntered.Release();
+            Assert.True(releaseGate.Wait(TimeSpan.FromSeconds(30)));
+        });
+        const string id = "disconnected-retry";
+        var delivery = SeedGateEnvironmentFailure(stack, id, failedMinutesAgo: 3);
+        var job = stack.Scanner.FindJob(id, _watchPath)!;
+        using var factory = RetryEndpointFactory(stack);
+        using var client = CreateRetryEndpointClient(factory);
+
+        var request = factory.Server.SendAsync(context =>
+        {
+            context.Request.Method = "POST";
+            context.Request.Scheme = "http";
+            context.Request.Host = new HostString("localhost");
+            context.Request.Path = $"/api/tasks/{id}/integration/retry";
+            context.Request.QueryString = new QueryString(
+                $"?watchPath={Uri.EscapeDataString(_watchPath)}");
+            foreach (var header in client.DefaultRequestHeaders)
+                context.Request.Headers[header.Key] = header.Value.ToArray();
+            context.RequestAborted = requestAborted.Token;
+        });
+        try
+        {
+            Assert.True(await gateEntered.WaitAsync(TimeSpan.FromSeconds(30)));
+            requestAborted.Cancel();
+        }
+        finally
+        {
+            releaseGate.Release();
+        }
+
+        var response = await request.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(StatusCodes.Status202Accepted, response.Response.StatusCode);
+        await WaitForReplayAsync(stack.Retries, job);
+
+        var publication = stack.Pipeline.Read(job.FolderPath)!.Steps
+            .Last(step => step.StepId == PipelineCatalogue.MergeIntoDevelopPushStepId);
+        Assert.True(publication.Status == PipelineStepStatus.Passed, publication.Reason);
+        Assert.Equal(0, RunGit(origin, "merge-base", "--is-ancestor", delivery, "develop"));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -799,20 +878,35 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             using var factory = RetryEndpointFactory(restarted);
             using var client = CreateRetryEndpointClient(factory);
 
-            var request = client.PostAsync($"/api/tasks/{id}/integration/retry?watchPath={Uri.EscapeDataString(_watchPath)}", null);
+            var url = $"/api/tasks/{id}/integration/retry?watchPath={Uri.EscapeDataString(_watchPath)}";
+            var request = client.PostAsync(url, null).WaitAsync(TimeSpan.FromSeconds(5));
             try
             {
                 Assert.True(await gateEntered.WaitAsync(TimeSpan.FromSeconds(30)));
+                using var response = await request;
+                Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+                var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+                Assert.Equal("queued", body.GetProperty("status").GetString());
+                Assert.Equal("queued", body.GetProperty("replayState").GetString());
+                Assert.Equal(decisionId, body.GetProperty("admissionReceipt").GetProperty("decisionRunId").GetString());
+                var replayId = body.GetProperty("replayId").GetString();
+                Assert.False(string.IsNullOrEmpty(replayId));
+                Assert.Equal(replayId, Assert.Single(Receipts(restarted, id)).Details!["replayId"]);
+                Assert.DoesNotContain(restarted.Timeline.ReadAll(job.FolderPath),
+                    entry => entry.Kind == TimelineEventKinds.IntegrationSucceeded
+                        && entry.Details?.GetValueOrDefault("replayId") == replayId);
+
+                using var duplicate = await client.PostAsync(url, null).WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+                var conflict = await duplicate.Content.ReadFromJsonAsync<JsonElement>();
+                Assert.Equal(GateEnvironmentRetryReasons.AlreadyRunning, conflict.GetProperty("code").GetString());
                 Assert.Equal(0, (await restarted.Retries.RunOnceAsync()).Retried);
             }
-            finally { releaseGate.Release(); }
-
-            using var response = await request;
-            response.EnsureSuccessStatusCode();
-            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-            Assert.Equal("integrated", body.GetProperty("status").GetString());
-            Assert.Equal("settled", body.GetProperty("replayState").GetString());
-            Assert.Equal(decisionId, body.GetProperty("admissionReceipt").GetProperty("decisionRunId").GetString());
+            finally
+            {
+                releaseGate.Release();
+                await WaitForReplayAsync(restarted.Retries, job);
+            }
         }
         else
         {
@@ -835,6 +929,10 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Assert.Equal(delivery, receipt.Details!["deliverySha"]);
         Assert.Equal(decisionId, receipt.Details["admissionDecisionRunId"]);
         Assert.Equal("AGT-4366", receipt.Details["followUpTaskKey"]);
+        if (useOperatorEndpoint)
+            Assert.Contains(restarted.Timeline.ReadAll(job.FolderPath),
+                entry => entry.Kind == TimelineEventKinds.IntegrationSucceeded
+                    && entry.Details?.GetValueOrDefault("replayId") == receipt.Details["replayId"]);
         Assert.True(IsAncestor(delivery, "develop"));
         var after = Build();
         Assert.Equal(0, (await after.Retries.RunOnceAsync()).Retried);
@@ -862,9 +960,10 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             using var client = CreateRetryEndpointClient(factory);
             using var response = await client.PostAsync(
                 $"/api/tasks/{id}/integration/retry?watchPath={Uri.EscapeDataString(_watchPath)}", null);
-            response.EnsureSuccessStatusCode();
+            Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
             var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-            Assert.Equal("integrated", body.GetProperty("status").GetString());
+            Assert.Equal("queued", body.GetProperty("status").GetString());
+            await WaitForReplayAsync(stack.Retries, job);
         }
         else
             Assert.Equal(1, (await stack.Retries.RunOnceAsync()).Retried);
@@ -1590,10 +1689,11 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
             $"/api/tasks/{id}/integration/retry?watchPath={Uri.EscapeDataString(_watchPath)}", null);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
 
-        Assert.True(response.IsSuccessStatusCode, body.ToString());
-        Assert.True(body.GetProperty("status").GetString() == "integrated", body.ToString());
+        Assert.True(response.StatusCode == HttpStatusCode.Accepted, body.ToString());
+        Assert.Equal("queued", body.GetProperty("status").GetString());
         Assert.Equal(sha, body.GetProperty("deliverySha").GetString());
         Assert.Equal(review.AttemptId, body.GetProperty("latestAttempt").GetProperty("id").GetString());
+        await WaitForReplayAsync(stack.Retries, card);
         Assert.Single(stack.Authority.GetTaskProjection(stack.TaskKey(id)).ReviewAttempts);
         Assert.Equal(0, RunGit(origin, "merge-base", "--is-ancestor", sha, "develop"));
     }

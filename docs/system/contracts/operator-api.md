@@ -86,6 +86,35 @@ read only and sends the round through the route above (AGT-3582).
 `POST /api/tasks/{id}/failure/continue`, without continuing. The task detail
 offers "Continue with delivery context" only when `available` is true.
 
+### Retry integration
+
+`POST /api/tasks/{id}/integration/retry` takes no body. It resolves the task
+with the optional `project` or `watchPath` query parameter and reuses the
+review admission for the unchanged delivery. A missing task returns `404`.
+
+On admission the route returns `202 Accepted` within five seconds with
+`status: "queued"`, `replayState: "queued"`, and an opaque `replayId`.
+The receipt also carries `reason`, `deliverySha`, `integrationBranch`,
+`reviewReused: true`, `rung: 0`, `latestAttempt`, and `admissionReceipt`.
+`outcome` and `movedTo` are null at admission. Clients that previously used a
+`200` result to report success or failure should acknowledge the queue entry
+and read the card's integration status, lane, and timeline for the outcome.
+The timeline correlates the replay's start and result by `replayId`.
+
+The duplicate request returns `409` with `status: "already-running"` and
+`code: "gate-environment-retry-already-running"` while the card has a replay
+in flight. Other admission refusals still return `409` with a policy `code`
+and an operator-facing `error`. Admission uses local evidence. When a
+configured server checkout needs a remote base check, the worker refreshes
+the ref and records any refusal in the timeline.
+
+Studio owns the replay from admission through the gate, merge, publication,
+and any resulting lane change. A client disconnect cannot cancel it. The
+queue entry lives for the current host process. After a restart, the existing
+integration recovery uses the recorded gate and publication evidence, and an
+eligible card can be retried again. See the [integration workflow](../../concepts/task-integration-and-merge-workflow.md#gate-environment-retry-agt-2824)
+for the retry policy and its receipts.
+
 ### Decide an older-brief delivery
 
 `POST /api/tasks/{id}/older-brief-delivery/decision?watchPath=<project path>`

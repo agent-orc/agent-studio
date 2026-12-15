@@ -149,11 +149,15 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
             client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
             client.DefaultRequestHeaders.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={sessionToken}");
             client.DefaultRequestHeaders.Add("Origin", "http://localhost");
-            using var refused = await client.PostAsync(RetryUrl(), null);
-            Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
-            var failedBody = await refused.Content.ReadFromJsonAsync<JsonElement>();
-            Assert.Equal("failed", failedBody.GetProperty("status").GetString());
-            Assert.Equal(JsonValueKind.Null, failedBody.GetProperty("movedTo").ValueKind);
+            using var failedRetry = await client.PostAsync(RetryUrl(), null);
+            Assert.Equal(HttpStatusCode.Accepted, failedRetry.StatusCode);
+            var failedBody = await failedRetry.Content.ReadFromJsonAsync<JsonElement>();
+            var replayId = failedBody.GetProperty("replayId").GetString();
+            Assert.False(string.IsNullOrEmpty(replayId));
+            await GateEnvironmentRetryServiceTests.WaitForReplayAsync(failing.Retries, job);
+            using var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+            Assert.Contains(timeline.ReadAll(job.FolderPath), entry => entry.Kind == TimelineEventKinds.IntegrationFailed
+                && entry.Details?.GetValueOrDefault("replayId") == replayId);
             Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Escalated, Id)));
         }
 
@@ -163,11 +167,13 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
         readyClient.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
         readyClient.DefaultRequestHeaders.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={sessionToken}");
         readyClient.DefaultRequestHeaders.Add("Origin", "http://localhost");
+        // Only origin has the base. The queued retry must still discover it.
+        Git(_repo, "update-ref", "-d", "refs/remotes/origin/develop");
         using var response = await readyClient.PostAsync(RetryUrl(), null);
-        response.EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal("integrated", body.GetProperty("status").GetString());
-        Assert.Equal(TaskStates.HumanReview, body.GetProperty("movedTo").GetString());
+        Assert.Equal("queued", body.GetProperty("status").GetString());
+        await GateEnvironmentRetryServiceTests.WaitForReplayAsync(configured.Retries, job);
         Assert.Equal(TaskStates.HumanReview,
             readyFactory.Services.GetRequiredService<TaskScannerService>().FindJob(Id, _watchPath)!.State);
     }
@@ -239,12 +245,13 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
         using var factory = EndpointFactory(stack, withCheckout: true);
         using var client = CreateRetryClient(factory);
         using var response = await client.PostAsync(RetryUrl(), null);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal("integrated", body.GetProperty("status").GetString());
-        Assert.Equal(TaskStates.HumanReview, body.GetProperty("movedTo").GetString());
+        Assert.Equal("queued", body.GetProperty("status").GetString());
         Assert.Equal(delivery, body.GetProperty("deliverySha").GetString());
         Assert.True(body.GetProperty("reviewReused").GetBoolean());
+        await GateEnvironmentRetryServiceTests.WaitForReplayAsync(stack.Retries, parked);
+        Assert.Equal(TaskStates.HumanReview, stack.Scanner.FindJob(Id, _watchPath)!.State);
         Assert.Equal(3, gate.Calls);
         Assert.True(IsAncestor(delivery, "develop"));
         var attempts = stack.Authority.GetTaskProjection(Id);
@@ -320,10 +327,11 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
         using var factory = EndpointFactory(stack, withCheckout: true);
         using var client = CreateRetryClient(factory);
         using var response = await client.PostAsync(RetryUrl(), null);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(delivery, body.GetProperty("deliverySha").GetString());
         Assert.True(body.GetProperty("reviewReused").GetBoolean());
+        await GateEnvironmentRetryServiceTests.WaitForReplayAsync(stack.Retries, parked);
         Assert.Equal(2, gate.Calls);
         Assert.Single(stack.Authority.GetTaskProjection(Id).ReviewAttempts);
     }
