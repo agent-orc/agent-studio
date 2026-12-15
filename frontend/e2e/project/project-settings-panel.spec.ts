@@ -13,7 +13,7 @@ import { api } from '../helpers/api';
  * The default-agent card now labels the workspace value as a fallback because
  * Project Basics owns the editable per-project override. Usage caps remain
  * inherited and read-only. We assert both scope badges and that the "Open
- * Workspace settings" / "Manage usage caps" links open the global overlay on
+ * Workspace settings" / "Manage usage caps" links open the global settings page on
  * the right section. AGT-1812 adds a third,
  * editable "Orchestrator" card (workspace-default model + autonomy); we
  * assert it renders with interactive controls. The embedded project-detail
@@ -108,13 +108,10 @@ test('default-agent link opens the global Workspace-settings home', async ({ pag
 
   await page.getByTestId('project-settings-open-workspace').click();
 
-  await expect(page.getByTestId('workspace-settings-overlay')).toBeVisible();
-  await expect(page.getByTestId('workspace-settings-overview')).toBeVisible();
+  await expect(page.getByTestId('workspace-settings-inline')).toBeVisible();
+  await expect(page.getByTestId('workspace-settings-models-panel')).toBeVisible();
 
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, '02-workspace-home.png'), fullPage: true });
-
-  await page.getByTestId('workspace-settings-close').click();
-  await expect(page.getByTestId('workspace-settings-overlay')).not.toBeVisible();
 });
 
 test('usage-caps link opens the global usage-caps section', async ({ page }) => {
@@ -124,13 +121,10 @@ test('usage-caps link opens the global usage-caps section', async ({ page }) => 
 
   await page.getByTestId('project-settings-open-caps').click();
 
-  await expect(page.getByTestId('workspace-settings-overlay')).toBeVisible();
+  await expect(page.getByTestId('workspace-settings-inline')).toBeVisible();
   await expect(page.getByTestId('cli-admin-panel')).toBeVisible();
 
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, '03-usage-caps.png'), fullPage: true });
-
-  await page.getByTestId('workspace-settings-close').click();
-  await expect(page.getByTestId('workspace-settings-overlay')).not.toBeVisible();
 });
 
 test('owner can configure and test a production incident webhook', async ({ page }) => {

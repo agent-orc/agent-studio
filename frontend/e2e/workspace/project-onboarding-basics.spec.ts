@@ -455,7 +455,7 @@ test.describe('project onboarding and editable project basics', () => {
     await page.goto('/#/workspace/settings/project-sources');
     await dismissDevErrorDialog(page);
 
-    await expect(page.getByTestId('workspace-settings-overview')).toBeVisible();
+    await expect(page.getByTestId('workspace-settings-models-panel')).toBeVisible();
     await expect.poll(() => new URL(page.url()).hash).toBe('#/workspace/settings');
     await expect(page.getByTestId('workspace-settings-rail-overview')).toHaveAttribute('aria-current', 'page');
     await expect(page.getByTestId('workspace-settings-rail-project-sources')).toHaveCount(0);

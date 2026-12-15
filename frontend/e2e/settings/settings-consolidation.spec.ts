@@ -1,4 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
+import { selectWorkspaceSettingsSection } from '../helpers/studio-nav';
 
 /**
  * AGT-2035 — Settings consolidation acceptance.
@@ -73,9 +74,8 @@ test.describe('Settings consolidation (AGT-2035)', () => {
     await openSettings(page);
     await expect(page.getByTestId('studio-view-title')).toHaveText('Workspace settings');
 
-    for (const key of ['overview', 'appearance', 'updates', 'workspaces', 'caps', 'retention', 'tokens', 'screenshots']) {
-      await expect(page.getByTestId(`workspace-settings-rail-${key}`)).toBeVisible();
-    }
+    await expect(page.getByTestId('workspace-settings-rail').getByRole('tab')).toHaveCount(6);
+    await expect(page.getByTestId('workspace-settings-group-models')).toHaveAttribute('aria-selected', 'true');
     // Summary is gone; AGT-5022 moved Instructions, Users and Installation to pages of their own.
     for (const key of ['summary', 'prompts', 'access', 'first-run']) {
       await expect(page.getByTestId(`workspace-settings-rail-${key}`)).toHaveCount(0);
@@ -85,13 +85,13 @@ test.describe('Settings consolidation (AGT-2035)', () => {
     await expect(page.getByTestId('studio-chat-rail')).toHaveCount(0);
   });
 
-  test('Appearance holds Theme (global, flips the document) + Activity bar; no chat-rail or density controls', async ({ page }) => {
+  test('Appearance keeps the theme, sidebar and density controls', async ({ page }) => {
     await page.addInitScript(() => { try { localStorage.setItem('atp.studio.theme', 'light'); } catch { /* ignore */ } });
     await openSettings(page);
-    await page.getByTestId('workspace-settings-rail-appearance').click();
+    await selectWorkspaceSettingsSection(page, 'appearance', 'appearance');
 
     await expect(page.getByRole('group', { name: 'Theme' })).toBeVisible();
-    await expect(page.getByRole('group', { name: 'Activity bar' })).toBeVisible();
+    await expect(page.getByRole('group', { name: 'Sidebar' })).toBeVisible();
 
     await page.getByTestId('settings-theme-dark').click();
     await expect(page.locator('html')).toHaveAttribute('data-studio-theme', 'dark');
@@ -100,12 +100,12 @@ test.describe('Settings consolidation (AGT-2035)', () => {
 
     const appearance = page.getByTestId('appearance-settings');
     await expect(appearance).not.toContainText(/chat rail/i);
-    await expect(appearance).not.toContainText(/density/i);
+    await expect(appearance.getByRole('group', { name: 'Surface density' })).toBeVisible();
   });
 
   test('Updates is compact: one status line + one action + a history link', async ({ page }) => {
     await openSettings(page);
-    await page.getByTestId('workspace-settings-rail-updates').click();
+    await selectWorkspaceSettingsSection(page, 'appearance', 'updates');
     await expect(page.getByTestId('settings-update-status')).toBeVisible();
     await expect(page.getByTestId('settings-update-trigger')).toBeVisible();
     await expect(page.getByTestId('settings-update-open-center')).toBeVisible();

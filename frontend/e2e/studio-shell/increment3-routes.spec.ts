@@ -55,7 +55,7 @@ const ROUTES: readonly RouteCase[] = [
   { hash: '#/workspace/settings', item: 'settings', title: /Workspace settings/ },
   // AGT-5022: the overlay routes forward to the Users, Installation and Instructions pages.
   { hash: '#/workspace/settings/access', item: 'users', title: /Users/, canonical: '#/users' },
-  { hash: '#/workspace/settings/first-run', item: 'installation', title: /Installation/, canonical: '#/installation' },
+  { hash: '#/workspace/settings/first-run', item: 'installation', title: /Installation/, canonical: '#/installation/setup' },
   { hash: '#/workspace/settings/prompts', item: 'instructions', title: /Instructions/, canonical: '#/instructions' },
   { hash: '#/users', item: 'users', title: /Users/ },
   { hash: '#/installation', item: 'installation', title: /Installation/ },

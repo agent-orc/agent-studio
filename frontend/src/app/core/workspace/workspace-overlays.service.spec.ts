@@ -156,7 +156,7 @@ describe('WorkspaceOverlaysService Increment 3 pages', () => {
   it.each([
     ['/workspace/settings/access', 'access', '#/users'],
     ['/workspace/settings/access?approval=apr_1', 'access', '#/users?approval=apr_1'],
-    ['/workspace/settings/first-run', 'first-run', '#/installation'],
+    ['/workspace/settings/first-run', 'first-run', '#/installation/setup'],
     ['/workspace/settings/prompts', 'prompts', '#/instructions'],
     ['/workspace/prompts', 'prompts', '#/instructions'],
     ['/settings', 'overview', '#/workspace/settings'],
@@ -173,7 +173,8 @@ describe('WorkspaceOverlaysService Increment 3 pages', () => {
 
   it.each([
     ['/users', 'access'],
-    ['/installation', 'first-run'],
+    ['/installation', 'installation'],
+    ['/installation/setup', 'first-run'],
     ['/instructions', 'prompts'],
   ] as const)('opens the page route %s in place', (route, section) => {
     history.replaceState(null, '', `/#${route}`);
@@ -190,8 +191,10 @@ describe('WorkspaceOverlaysService Increment 3 pages', () => {
 
     service.open('access');
     expect(window.location.hash).toBe('#/users');
-    service.select('first-run');
+    service.select('installation');
     expect(window.location.hash).toBe('#/installation');
+    service.select('first-run');
+    expect(window.location.hash).toBe('#/installation/setup');
     service.select('prompts');
     expect(window.location.hash).toBe('#/instructions');
     service.select('caps');

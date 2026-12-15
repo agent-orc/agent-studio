@@ -2,30 +2,9 @@ import { test, expect, Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme, type Theme } from '../helpers/theme';
-import { openSidebarItem } from '../helpers/studio-nav';
-
-/**
- * Global Workspace-settings home ("Dach") - ASS-695.
- *
- * The formerly scattered workspace overlays (CLI usage caps, token
- * timeline, visual-evidence reel, executive summary) now live with
- * system prompts as sections of one rail+panel home, mirroring the
- * project-level settings layout. The sidebar Workspace settings item
- * (AGT-5019) opens it inline as a view; deep-links still resolve to the
- * right section.
- *
- * This spec stubs every backend route the sections poll so it runs
- * against a clean dev frontend with no backend up. It asserts:
- *   - The sidebar Workspace settings item opens the home on the overview.
- *   - The overview lists a card per content section.
- *   - The rail navigates between sections and each section keeps its
- *     legacy outer test id + inner component (so old deep-links/specs
- *     still resolve).
- *   - A `#/workspace/settings` deep-link opens the home directly.
- */
+import { openSidebarItem, selectWorkspaceSettingsSection } from '../helpers/studio-nav';
 
 const SHOT_DIR = process.env.OVERLAY_SHOT_DIR ?? 'test-results';
-const SETTINGS_SHOT_PHASE = process.env.SETTINGS_SHOT_PHASE ?? 'after';
 
 function settingsHome(page: Page) {
   return page.locator(
@@ -81,6 +60,14 @@ async function stubBackgroundApis(page: Page) {
   await page.route('**/api/cli/quota/model-routes', json({ profiles: {} }));
   await page.route('**/api/cli/usage', json({ entries: [] }));
   await page.route('**/api/cli/contracts', json([]));
+  await page.route('**/api/model-selection/policy', json({
+    version: 1, consumers: {}, migration: { inheritedSteps: 0, explicitSteps: 0, projects: 0, applied: true },
+  }));
+  await page.route('**/api/model-selection/effective*', json({ routes: [] }));
+  await page.route('**/api/model-selection/events*', json({ events: [], nextCursor: null }));
+  await page.route('**/api/model-selection/active', json([]));
+  await page.route('**/api/projects/*/milestones*', json({ summary: { unreadCount: 0 }, milestones: [] }));
+
   await page.route('**/api/cli/*/models*', json({ models: [], source: 'stubbed' }));
   await page.route('**/api/admin/prompts', json({
     overrideDirectory: 'stubbed',
@@ -149,19 +136,15 @@ async function stubBackgroundApis(page: Page) {
   await page.route('**/api/v1/management/backups/full', json({ backups: [] }));
 }
 
-// AGT-2035 — the consolidated Settings view. Summary was removed; Appearance,
-// Updates, Workspaces (Global) were added. AGT-5022 moved Instructions, Users
-// and Installation to pages of their own (tested below). Each
-// section keeps a stable outer overlay test id + an inner component test id.
-const SECTIONS: { key: string; overlayTestid: string; innerTestid: string }[] = [
-  { key: 'operations', overlayTestid: 'workspace-operations-overlay', innerTestid: 'workspace-operations' },
-  { key: 'appearance', overlayTestid: 'workspace-appearance-overlay', innerTestid: 'appearance-settings' },
-  { key: 'updates', overlayTestid: 'workspace-updates-overlay', innerTestid: 'updates-settings' },
-  { key: 'workspaces', overlayTestid: 'workspace-management-overlay', innerTestid: 'workspace-management' },
-  { key: 'caps', overlayTestid: 'cli-admin-overlay', innerTestid: 'cli-admin-panel' },
-  { key: 'retention', overlayTestid: 'workspace-retention-overlay', innerTestid: 'retention-admin' },
-  { key: 'tokens', overlayTestid: 'workspace-tokens-overlay', innerTestid: 'token-usage-section' },
-  { key: 'screenshots', overlayTestid: 'workspace-screenshots-overlay', innerTestid: 'workspace-screenshots' },
+const SECTIONS: { key: string; group: string; overlayTestid: string; innerTestid: string | null }[] = [
+  { key: 'operations', group: 'automation', overlayTestid: 'workspace-operations-overlay', innerTestid: 'workspace-operations' },
+  { key: 'appearance', group: 'appearance', overlayTestid: 'workspace-appearance-overlay', innerTestid: 'appearance-settings' },
+  { key: 'updates', group: 'appearance', overlayTestid: 'workspace-updates-overlay', innerTestid: 'updates-settings' },
+  { key: 'workspaces', group: 'security', overlayTestid: 'workspace-management-overlay', innerTestid: 'workspace-management' },
+  { key: 'caps', group: 'models', overlayTestid: 'cli-admin-overlay', innerTestid: 'cli-admin-panel' },
+  { key: 'retention', group: 'security', overlayTestid: 'workspace-retention-overlay', innerTestid: null },
+  { key: 'tokens', group: 'guardrails', overlayTestid: 'workspace-tokens-overlay', innerTestid: 'token-usage-section' },
+  { key: 'screenshots', group: 'automation', overlayTestid: 'workspace-screenshots-overlay', innerTestid: 'workspace-screenshots' },
 ];
 
 test.describe('Workspace settings home (Dach)', () => {
@@ -175,52 +158,7 @@ test.describe('Workspace settings home (Dach)', () => {
     await dismissDevErrorDialog(page);
   });
 
-  test('Workspace settings item opens the home; overview lists every section', async ({ page }) => {
-    await openSidebarItem(page, 'settings');
-
-    await expect(settingsHome(page)).toBeVisible();
-    await expect(page.getByTestId('studio-view-title')).toHaveText('Workspace settings');
-    await expect(page.getByTestId('workspace-settings-overview')).toBeVisible();
-
-    for (const { key } of SECTIONS) {
-      await expect(page.getByTestId(`workspace-settings-card-${key}`)).toBeVisible();
-      await expect(page.getByTestId(`workspace-settings-rail-${key}`)).toBeVisible();
-    }
-    // AGT-2101: the rail entry for the CLI hub is now labelled "CLI Management"
-    // (was "Usage caps"), matching the panel's own heading. Session inventory
-    // and on-disk paths were split into their own "CLI sessions" / "CLI paths"
-    // rail pages.
-    await expect(page.getByTestId('workspace-settings-rail-caps')).toContainText('CLI Management');
-
-    await page.screenshot({ path: join(SHOT_DIR, 'workspace-settings-overview--mocked.png'), fullPage: false });
-  });
-
-  test('visual settings rail evidence in both themes', async ({ page }) => {
-    await openSidebarItem(page, 'settings');
-    await expect(settingsHome(page)).toBeVisible();
-    if (SETTINGS_SHOT_PHASE === 'after') {
-      // AGT-5022: Increment 3 section tabs; Users, Installation and
-      // Instructions left the row for pages of their own.
-      const rail = page.getByTestId('workspace-settings-rail');
-      const rows = rail.locator('button[data-testid^="workspace-settings-rail-"]');
-      await expect(rows).toHaveCount(15);
-      for (const key of ['access', 'first-run', 'prompts']) {
-        await expect(page.getByTestId(`workspace-settings-rail-${key}`)).toHaveCount(0);
-      }
-      await expect(page.getByTestId('workspace-settings-rail-overview')).toHaveAttribute('aria-current', 'page');
-      const railText = await rail.innerText();
-      expect(railText).not.toMatch(/\p{Extended_Pictographic}/u);
-    }
-
-    for (const theme of ['light', 'dark'] as const) {
-      await setTheme(page, theme);
-      await settingsHome(page).screenshot({
-        path: join(SHOT_DIR, `workspace-settings-${SETTINGS_SHOT_PHASE}-${theme}.png`),
-      });
-    }
-  });
-
-  test('phone settings use a section picker above the checklist', async ({ page }) => {
+  test('phone settings keep the settings picker and Installation checklist reachable', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openSidebarItem(page, 'settings');
     const picker = page.getByTestId('workspace-settings-picker');
@@ -229,8 +167,9 @@ test.describe('Workspace settings home (Dach)', () => {
     await picker.locator('select').selectOption('updates');
     await expect(page.getByTestId('updates-settings')).toBeVisible();
     expect((await page.getByTestId('updates-settings').boundingBox())?.y).toBeLessThan(844);
-    // AGT-5022: the checklist is the Installation page, without a picker.
+    // Installation has its own overview and setup route.
     await openSidebarItem(page, 'installation');
+    await page.getByRole('button', { name: 'First-run checklist' }).click();
     await expect(page.getByTestId('first-run-checklist')).toBeVisible();
     await expect(picker).toHaveCount(0);
     expect((await page.getByTestId('first-run-checklist').boundingBox())?.y).toBeLessThan(844);
@@ -263,8 +202,7 @@ test.describe('Workspace settings home (Dach)', () => {
       backups: [], generatedAt: '2026-11-10T12:00:00Z',
     }));
     await openSidebarItem(page, 'settings');
-    await expect(page.getByTestId('workspace-settings-card-operations')).toBeVisible();
-    await page.getByTestId('workspace-settings-card-operations').click();
+    await selectWorkspaceSettingsSection(page, 'automation', 'operations');
     await expect(page).toHaveURL(/#\/workspace\/settings\/operations$/);
     await expect(page.getByTestId('operations-security')).toBeVisible();
     await expect(page.getByTestId('operations-backups')).toBeVisible();
@@ -283,24 +221,28 @@ test.describe('Workspace settings home (Dach)', () => {
     await openSidebarItem(page, 'settings');
     await expect(settingsHome(page)).toBeVisible();
 
-    for (const { key, overlayTestid, innerTestid } of SECTIONS) {
+    for (const { key, group, overlayTestid, innerTestid } of SECTIONS) {
       // A dev-only global error dialog (NG0919 under `ng serve`) can paint over
       // the rail and intercept the click; brush it aside before navigating.
       await dismissDevErrorDialog(page);
       await page.evaluate(() => document.querySelectorAll('[data-testid="error-dialog-overlay"]').forEach((n) => n.remove()));
-      await page.getByTestId(`workspace-settings-rail-${key}`).click();
+      await selectWorkspaceSettingsSection(page, group, key);
       await expect(page.getByTestId(overlayTestid)).toBeVisible();
-      await expect(page.getByTestId(innerTestid)).toBeVisible({ timeout: 5_000 });
+      if (innerTestid) {
+        await expect(page.getByTestId(innerTestid)).toBeVisible({ timeout: 5_000 });
+      } else {
+        await expect(page.getByTestId(overlayTestid)).toContainText('Retention management is available on a networked installation.');
+      }
       await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
     }
 
-    await page.getByTestId('workspace-settings-rail-caps').click();
+    await selectWorkspaceSettingsSection(page, 'models', 'caps');
     await page.screenshot({ path: join(SHOT_DIR, 'workspace-settings-cli-management--mocked.png'), fullPage: false });
   });
 
-  test('overview card jumps straight into its section', async ({ page }) => {
+  test('Quota and Guardrails retains the Token usage section', async ({ page }) => {
     await openSidebarItem(page, 'settings');
-    await page.getByTestId('workspace-settings-card-tokens').click();
+    await selectWorkspaceSettingsSection(page, 'guardrails', 'tokens');
     await expect(page.getByTestId('workspace-tokens-overlay')).toBeVisible();
     await expect(page.getByTestId('workspace-token-timeline')).toBeVisible({ timeout: 5_000 });
   });
@@ -348,10 +290,10 @@ test.describe('Workspace settings home (Dach)', () => {
   test('overlay routes forward to the Users, Installation and Instructions pages (AGT-5022)', async ({ page }) => {
     const forwards = [
       ['/workspace/settings/access?section=people', '#/users?section=people', 'users', 'Users', 'workspace-access-overlay'],
-      ['/workspace/settings/first-run', '#/installation', 'installation', 'Installation', 'workspace-first-run-overlay'],
+      ['/workspace/settings/first-run', '#/installation/setup', 'installation', 'Installation', 'workspace-first-run-overlay'],
       ['/workspace/settings/prompts', '#/instructions', 'instructions', 'Instructions', 'prompt-admin-overlay'],
       ['/workspace/prompts', '#/instructions', 'instructions', 'Instructions', 'prompt-admin-overlay'],
-      ['/settings', '#/workspace/settings', 'settings', 'Workspace settings', 'workspace-settings-overview-panel'],
+      ['/settings', '#/workspace/settings', 'settings', 'Workspace settings', 'workspace-settings-models-panel'],
     ] as const;
     for (const [route, target, item, title, panel] of forwards) {
       await page.goto(`/#${route}`);
@@ -362,16 +304,15 @@ test.describe('Workspace settings home (Dach)', () => {
       // The pages split off the settings carry no settings section tabs.
       await expect(page.getByTestId('workspace-settings-rail')).toHaveCount(item === 'settings' ? 1 : 0);
     }
-    // The overview cards still reach every page.
-    await page.getByTestId('workspace-settings-card-access').click();
+    await openSidebarItem(page, 'users');
     await expect.poll(() => new URL(page.url()).hash).toBe('#/users');
   });
 
-  test('deep-link #/workspace/settings opens the home on the overview', async ({ page }) => {
+  test('deep-link #/workspace/settings opens the Models and CLIs landing', async ({ page }) => {
     await page.goto('/#/workspace/settings');
     await page.waitForLoadState('domcontentloaded');
     await expect(settingsHome(page)).toBeVisible({ timeout: 5_000 });
-    await expect(page.getByTestId('workspace-settings-overview')).toBeVisible();
+    await expect(page.getByTestId('workspace-settings-models-panel')).toBeVisible();
   });
 
   test('CLI-management deep-link opens the consolidated Settings section', async ({ page }) => {

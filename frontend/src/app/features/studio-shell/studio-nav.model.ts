@@ -155,7 +155,7 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
   {
     id: 'administration', label: 'Administration', items: [
       operatorItem('users', 'Users', view('access', 'Users', { kind: 'settings', section: 'access' })),
-      operatorItem('installation', 'Installation', view('first-run', 'Installation', { kind: 'settings', section: 'first-run' })),
+      operatorItem('installation', 'Installation', view('installation', 'Installation', { kind: 'settings', section: 'installation' })),
       operatorItem('settings', 'Workspace settings', view('settings', 'Workspace settings', { kind: 'settings', section: 'overview' })),
       { ...operatorItem('style-system', 'Style system'), href: COMPONENT_CATALOGUE_HREF },
     ],
@@ -206,7 +206,8 @@ const HUB_RAIL_LOCATIONS: Readonly<Record<string, StudioNavLocation>> = {
 
 const SETTINGS_LOCATIONS: Readonly<Partial<Record<string, StudioNavLocation>>> = {
   access: { item: 'users', view: 'access' },
-  'first-run': { item: 'installation', view: 'first-run' },
+  installation: { item: 'installation', view: 'installation' },
+  'first-run': { item: 'installation', view: 'installation' },
   prompts: { item: 'instructions', view: 'prompts' },
   'remote-hosts': { item: 'operations', view: 'hosts' },
 };

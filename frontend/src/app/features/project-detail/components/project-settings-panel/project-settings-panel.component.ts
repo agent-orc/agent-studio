@@ -373,10 +373,14 @@ export class ProjectSettingsPanelComponent implements OnInit {
   }
 
   /** Open the global Workspace-settings home (where the default agent lives). */
-  openWorkspaceSettings(): void { this.overlays.openSettings(); }
+  openWorkspaceSettings(): void {
+    this.overlays.openSettings();
+    this.tabs.open({ kind: 'workspace-settings' });
+  }
 
   /** Open the global Workspace-settings usage-caps section directly. */
   openUsageCaps(): void {
     this.overlays.openCliAdmin();
+    this.tabs.open({ kind: 'workspace-settings' });
   }
 }

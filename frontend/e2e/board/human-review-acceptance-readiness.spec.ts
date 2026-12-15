@@ -1,7 +1,7 @@
 import * as path from 'node:path';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
-import { openProjectDirectory, openWorkspaceSettings } from '../helpers/studio-nav';
+import { selectWorkspaceSettingsSection, openProjectDirectory, openWorkspaceSettings } from '../helpers/studio-nav';
 import { openPaneTab } from '../helpers/task-panes';
 
 // AGT-3564: on 9 November 2026 the Human Review lane held 41 cards and the
@@ -431,7 +431,7 @@ test.describe('Human Review acceptance readiness', () => {
     await expect(page.getByTestId('studio-task')).toBeVisible();
 
     await openWorkspaceSettings(page);
-    await page.getByTestId('workspace-settings-rail-workspaces').click();
+    await selectWorkspaceSettingsSection(page, 'security', 'workspaces');
     const projectRow = page.getByTestId('settings-project-row').filter({ hasText: PROJECT });
     await expect(projectRow).toBeVisible();
     await projectRow.getByTestId('settings-project-archive').click();

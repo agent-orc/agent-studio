@@ -6,7 +6,7 @@ import { isTaskDetailPane, taskPaneForLegacyView, taskPanePath, type TaskDetailP
 
 const SETTINGS_PAGE_SECTIONS: Readonly<Record<string, string>> = {
   users: 'access',
-  installation: 'first-run',
+  installation: 'installation',
   instructions: 'prompts',
   settings: 'overview',
 };
@@ -127,6 +127,9 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   // the section and forwards the old overlay routes here.
   if (segments.length === 1 && Object.hasOwn(SETTINGS_PAGE_SECTIONS, segments[0])) {
     return { kind: 'workspace-settings', section: SETTINGS_PAGE_SECTIONS[segments[0]], detail: null };
+  }
+  if (path === '/installation/setup') {
+    return { kind: 'workspace-settings', section: 'first-run', detail: null };
   }
   if (segments[0] === 'workspace' && segments[1] === 'settings') {
     if (segments.length === 2) {

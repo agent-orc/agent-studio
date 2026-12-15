@@ -49,7 +49,7 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     expect(first('operations')).toEqual({ kind: 'run', tab: { kind: 'welcome', page: 'operations', view: 'overview' } });
     expect(first('insights')).toEqual({ kind: 'hub', section: 'cycle-time' });
     expect(first('users')).toEqual({ kind: 'settings', section: 'access' });
-    expect(first('installation')).toEqual({ kind: 'settings', section: 'first-run' });
+    expect(first('installation')).toEqual({ kind: 'settings', section: 'installation' });
     expect(first('settings')).toEqual({ kind: 'settings', section: 'overview' });
   });
 
@@ -71,7 +71,7 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
 
   it('opens Users, Installation and Instructions on their own pages (AGT-5022)', () => {
     expect(studioNavItem('users').views[0].target).toEqual({ kind: 'settings', section: 'access' });
-    expect(studioNavItem('installation').views[0].target).toEqual({ kind: 'settings', section: 'first-run' });
+    expect(studioNavItem('installation').views[0].target).toEqual({ kind: 'settings', section: 'installation' });
     expect(studioNavItem('instructions').views[0].target).toEqual({ kind: 'instructions' });
   });
 
@@ -100,7 +100,7 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     ['graph', { kind: 'graph', projectName: null, options: {} }, 'overview', null, { item: 'insights', view: 'graph' }],
     ['access settings', { kind: 'workspace-settings' }, 'access', null, { item: 'users', view: 'access' }],
     ['remote hosts', { kind: 'workspace-settings' }, 'remote-hosts', null, { item: 'operations', view: 'hosts' }],
-    ['first run', { kind: 'workspace-settings' }, 'first-run', null, { item: 'installation', view: 'first-run' }],
+    ['first run', { kind: 'workspace-settings' }, 'first-run', null, { item: 'installation', view: 'installation' }],
     ['instructions page', { kind: 'workspace-settings' }, 'prompts', null, { item: 'instructions', view: 'prompts' }],
     ['project instructions', { kind: 'hub', projectName: 'A', section: 'prompts' }, 'overview', 'prompts', { item: 'instructions', view: 'prompts' }],
     ['project wiki', { kind: 'hub', projectName: 'A', section: 'wiki' }, 'overview', 'wiki', { item: 'wiki', view: 'wiki' }],

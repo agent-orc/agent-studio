@@ -1577,17 +1577,20 @@ occur. It is not a claim about tunnel transfer time.
   project a repo-relative path belongs to. Unresolved paths stay plain text.
 - `frontend/src/app/features/polling/`: bounded polling services for detail
   panes and runtime data.
-- `frontend/src/app/features/shell/components/workspace-overlays/`: the
-  Workspace settings page and the pages split off it (AGT-5022). Access, First
-  run and Prompts are the Users (`#/users`), Installation (`#/installation`) and
-  Instructions (`#/instructions?project=<slug>`, the project chosen with the
-  header picker) pages; `WorkspaceOverlaysService` forwards their former
-  `#/workspace/settings/<section>` routes there, query kept. The other sections
-  are tabs of the Workspace settings page, the single navigation surface for CLI
-  Management, token usage, visual evidence, and the workspace
-  summary. It does not own project onboarding or a project-source catalogue.
-  Legacy CLI-admin and usage links resolve to the CLI Management section at
-  `#/workspace/settings/caps`.
+- `frontend/src/app/features/shell/components/workspace-overlays/` owns
+  Workspace settings and the page routes for Users, Installation and
+  Instructions. `#/workspace/settings` opens Models and CLIs. The Quota and
+  Guardrails tab at `#/workspace/settings/guardrails` shows provider windows,
+  usage caps and pacing. `#/workspace/settings/notifications` links to the
+  Operator feed. The remaining groups are Review and Automation, Security and
+  T2, and Appearance and Shortcuts. Existing
+  section URLs, including `#/workspace/settings/caps` for the full CLI
+  Management panel, continue to open their original content.
+  `#/installation` opens the installation overview. Its First-run checklist
+  opens at `#/installation/setup`, where
+  `WorkspaceOverlaysService` forwards `#/workspace/settings/first-run`.
+  The former Access and Prompts routes still forward to `#/users` and
+  `#/instructions?project=<slug>` with their query state preserved.
 - The Access destination, the Users page at `#/users` (formerly `#/workspace/settings/access`, which forwards)
   (`frontend/src/app/features/access/`) is the one Access area. It shows users
   with their role bindings, groups, service accounts (API tokens included, as
