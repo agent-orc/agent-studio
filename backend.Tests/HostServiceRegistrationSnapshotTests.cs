@@ -42,8 +42,16 @@ public sealed class HostServiceRegistrationSnapshotTests
             Assert.IsType<HostCapturedException>(failure.InnerException);
             var expected = Path.Combine(RepositoryRoot.Find(), "backend.Tests", "Fixtures",
                 "host-registrations", securityProfile + ".txt");
-            var baseline = File.ReadAllLines(expected);
             Assert.NotNull(observer.Registrations);
+            // To refresh after an intentional registration change, run this class with
+            // HOST_REGISTRATION_SNAPSHOT_CAPTURE=1 and review both fixture diffs.
+            if (Environment.GetEnvironmentVariable("HOST_REGISTRATION_SNAPSHOT_CAPTURE") == "1")
+            {
+                File.WriteAllLines(expected, observer.Registrations);
+                return;
+            }
+
+            var baseline = File.ReadAllLines(expected);
             Assert.Equal(baseline.Length, observer.Registrations.Length);
             for (var index = 0; index < baseline.Length; index++)
             {

@@ -1,5 +1,5 @@
 @let item = goal();
-<article class="goal" [class.goal--breached]="item.state === 'breached'" [attr.data-testid]="'goal-' + item.key" [attr.aria-labelledby]="'goal-title-' + item.key">
+<article class="goal" [class.goal--inspector]="inspector()" [class.goal--breached]="item.state === 'breached'" [attr.data-testid]="'goal-' + item.key" [attr.aria-labelledby]="'goal-title-' + item.key">
   <header class="goal__head">
     @if (guardrail() && item.rank !== null) {
       <span class="goal__rank" data-testid="goal-rank"><span class="studio-label">Rank</span> <strong>{{ item.rank }}</strong></span>
@@ -10,12 +10,15 @@
     </div>
     <app-status-indicator class="goal__state" [tone]="stateTone()" [label]="stateLabel()" [testId]="'goal-state-' + item.key" />
   </header>
-  @if (showOpenGoal()) {
-    <button type="button" class="studio-button studio-button--ghost" (click)="openGoal.emit(item.key)">Open goal</button>
+  @if (!inspector()) {
+    <div class="goal__actions">
+      @if (showOpenGoal()) {
+        <button type="button" class="studio-button studio-button--ghost" (click)="openGoal.emit(item.key)">Open goal</button>
+      }
+      <button type="button" class="studio-button studio-button--ghost" (click)="showInGraph.emit(item.key)">Show in graph</button>
+    </div>
   }
-  <button type="button" class="studio-button studio-button--ghost" (click)="showInGraph.emit(item.key)">
-    Show in graph
-  </button>
+
 
   @if (item.hardLimit || (item.state === 'active' && item.health)) {
     <div class="goal__marks">
@@ -29,15 +32,18 @@
   <dl class="goal__facts">
     <div><dt>{{ item.state === 'draft' || item.state === 'rejected' ? 'Proposed owner' : 'Owner' }}</dt><dd data-testid="goal-owner">{{ item.ownerName || teamMemberLabel(item.owner) }}</dd></div>
     <div><dt>Contributors</dt><dd data-testid="goal-contributors">{{ contributors() || 'None' }}</dd></div>
-    @if (item.stale || item.lastReport) {
+    @if (inspector() || item.stale || item.lastReport) {
       <div class="goal__wide">
-        <dt>Owner report</dt>
+        <dt>{{ inspector() ? 'Measured trend' : 'Owner report' }}</dt>
         <dd class="goal__marks">
           @if (item.stale) {
             <app-status-indicator tone="neutral" label="Stale" [compact]="true" [testId]="'goal-stale-' + item.key" />
           }
           @if (item.lastReport; as report) {
-            <span data-testid="goal-report-summary">{{ report.state }} · {{ report.trend }} · {{ report.atUtc | date: 'mediumDate' }}</span>
+            <span data-testid="goal-report-summary">
+              @if (inspector()) { {{ report.trend | titlecase }} · {{ report.atUtc | date: 'mediumDate' }} }
+              @else { {{ report.state }} · {{ report.trend }} · {{ report.atUtc | date: 'mediumDate' }} }
+            </span>
           } @else { No report yet }
         </dd>
       </div>
@@ -59,6 +65,7 @@
     }
   </dl>
 
+  <ng-content select="[goalRelations]" />
   <p class="goal__change" data-testid="goal-last-change">
     @if (lastChange(); as change) {
       <span class="goal__num">{{ change.at | date: 'yyyy-MM-dd' }}</span> · {{ transitionLabel(change) }} by {{ change.actor }}<span class="goal__reason">{{ change.reason }}</span>

@@ -524,6 +524,8 @@ AgentStudio.Runner.BuildProfileValidationService | Singleton | AgentStudio.Runne
 AgentStudio.Runner.CardWritingGuide | Singleton | AgentStudio.Runner.CardWritingGuide
 AgentStudio.Runner.CauseBreakerHostedService | Singleton | AgentStudio.Runner.CauseBreakerHostedService
 AgentStudio.Runner.CauseBreakerService | Singleton | AgentStudio.Runner.CauseBreakerService
+AgentStudio.Runner.ChatActionService | Singleton | AgentStudio.Runner.ChatActionService
+AgentStudio.Runner.ChatActionStore | Singleton | AgentStudio.Runner.ChatActionStore
 AgentStudio.Runner.CodingYieldAdvisor | Singleton | AgentStudio.Runner.CodingYieldAdvisor
 AgentStudio.Runner.CompletedPushQueue | Singleton | AgentStudio.Runner.CompletedPushQueue
 AgentStudio.Runner.CompletionPendingWatchdog | Singleton | AgentStudio.Runner.CompletionPendingWatchdog
@@ -828,6 +830,7 @@ AgentStudio.TeamMembers.LineGuardianStore | Singleton | factory -> AgentStudio.T
 AgentStudio.TeamMembers.ModelWatchInventory | Singleton | AgentStudio.TeamMembers.ModelWatchInventory
 AgentStudio.TeamMembers.ModelWatchSources | Singleton | AgentStudio.TeamMembers.ModelWatchSources
 AgentStudio.TeamMembers.OpsPostureSnapshotStore | Singleton | AgentStudio.TeamMembers.OpsPostureSnapshotStore
+AgentStudio.TeamMembers.OrganisationChangeWatch | Singleton | AgentStudio.TeamMembers.OrganisationChangeWatch
 AgentStudio.TeamMembers.OrganisationDepartment | Singleton | AgentStudio.TeamMembers.OrganisationDepartment
 AgentStudio.TeamMembers.PeoplePartner | Singleton | AgentStudio.TeamMembers.PeoplePartner
 AgentStudio.TeamMembers.PeoplePartnerReviews | Singleton | AgentStudio.TeamMembers.PeoplePartnerReviews
