@@ -318,6 +318,8 @@ The old Studio-local `WindowsHandleScrubSpawner` no longer exists. CAR owns npm-
 | Availability | `agentapi --version`, accepting its usage response when that flag is not implemented |
 | Context mode | Shared only |
 
+On the local Windows installation, set `AntigravityCli:Path` to the `agentapi` executable if it is outside PATH. The default executable name is `agentapi`. Studio ignores the retired `GeminiCli:Path` setting and logs one warning at startup when it is configured. To migrate a custom path, set `AntigravityCli:Path` to your `agentapi` executable and remove `GeminiCli:Path`. The API image no longer includes the npm Gemini CLI.
+
 **Quirks.**
 - The public CLI type is still `gemini`; changing the persisted value is a separate compatibility migration.
 - CAR 0.7.0 registers `agentapi` as its `antigravity` descriptor and keeps `gemini` for the deprecated Gemini CLI. [`BackendCarExecution.CarCliTypeFor`](../../../backend/Features/Cli/Execution/BackendCarExecution.cs) maps the persisted `gemini` type to `antigravity` and passes the configured `agentapi` path, so a card run never reaches CAR's Gemini descriptor. The descriptor builds the same argv, adds no permission flags, and decodes stdout with the same `GeminiEventAdapter` as the removed Studio adapter. [`AntigravityCarLaunchTests`](../../../backend.Tests/AntigravityCarLaunchTests.cs) pins the executable, argv, and model tiers. See ADR-0077.

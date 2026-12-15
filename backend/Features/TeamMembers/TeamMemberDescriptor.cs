@@ -45,6 +45,9 @@ public sealed record TeamMemberDescriptorV1(
     [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Alarms { get; init; }
 
+    [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<RoleSkillDeclaration>? Skills { get; init; }
+
     public bool AllowsPlace(string kind) => Places?.Contains(kind, StringComparer.Ordinal) ?? kind == TeamMemberPlaces.Workspace;
 
     [DisallowNull, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -117,7 +120,11 @@ public static class TeamMemberAutonomy
     public const string Decide = "A2";
 
     private static readonly string[] ObserveOperations = ["observe", "team-member.item.publish", "team-member.report.publish", OperatorOperationIds.GoalDraft];
-    private static readonly string[] ProposeOperations = ["team-member.proposal.draft", "team-member.decision.request"];
+    private static readonly string[] ProposeOperations =
+    [
+        "team-member.proposal.draft", "team-member.decision.request",
+        OperatorOperationIds.DesignRuleChange, OperatorOperationIds.DesignReviewUi,
+    ];
 
     /// <summary>Operations only a manager at A2 may hold (PT-D6).</summary>
     public static readonly IReadOnlyList<string> ManagerOperations =
@@ -129,7 +136,7 @@ public static class TeamMemberAutonomy
 
     /// <summary>
     /// The named effect of the autonomy attribute: A0 publishes findings and
-    /// reports, A1 adds drafts and decision requests, A2 adds the manager
+    /// reports, A1 adds drafts and role-specific decision operations, A2 adds the manager
     /// operations. The result keeps the descriptor's order.
     /// </summary>
     public static IReadOnlyList<string> Grantable(TeamMemberDescriptorV1 descriptor, string autonomy)
@@ -248,6 +255,7 @@ public static partial class TeamMemberDescriptorValidator
                 && places.All(place => place is TeamMemberPlaces.Installation or TeamMemberPlaces.Workspace or TeamMemberPlaces.Project),
                 "places must be a non-empty list of distinct installation, workspace, or project values.");
         Check(d.MaxPerPlace is null or >= 1, "maxPerPlace must be a positive integer.");
+        RoleSkillValidator.Validate(d.Skills, errors);
         ValidateScope(d.Scope, errors);
         ValidateAttributes(d.Kind, d.Attributes, errors);
         Check(d.Operations is { Count: > 0 } && d.Operations.Distinct().Count() == d.Operations.Count

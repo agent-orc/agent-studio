@@ -110,6 +110,39 @@ The Owner can publish or revoke two additional rights, `team.hire` and `team.edi
 
 Hand edits and Studio changes use the same validator. Incoming errors keep the last validated snapshot active and produce an Activity item. Studio writes are held while the branch tip is invalid. The resolution query rechecks the relevant files against current member settings so a later role change can make a previously published right unavailable. A file’s version is the full commit SHA of its latest path change in the validated snapshot. An unrelated commit advances the snapshot SHA and preserves the file version.
 
+## Design decision rights
+
+The Design lead descriptor includes both operations starting at revision
+`2026.12.7`. A member can hold either right as `alone` or
+`with-second-opinion` when their adopted descriptor lists the operation and
+their effective autonomy is A1 or higher. Existing activations can adopt the
+new role revision before a team grants either right.
+
+| Decision kind | Paths or trigger | Allowed outcomes |
+|---|---|---|
+| `design.rule.change` | Changes to files matching `docs/quality/design/**`, including nested files | `accept`, `changes-required` |
+| `design.review.ui` | A visual-review verdict of `concerns` citing a DR id | `accept`, `changes-required`, `waive`. A waiver requires the rule id and a reason. |
+
+Example entries in the `rights` array for a project team whose Design lead
+member has the handle `@design-agt`.
+
+```json
+[
+  {
+    "decisionKind": "design.rule.change",
+    "right": "alone",
+    "holder": "@design-agt",
+    "team": { "workspaceId": "ws-default", "projectId": "PROJ-001" }
+  },
+  {
+    "decisionKind": "design.review.ui",
+    "right": "alone",
+    "holder": "@design-agt",
+    "team": { "workspaceId": "ws-default", "projectId": "PROJ-001" }
+  }
+]
+```
+
 ## Resolution API
 
 | Method and route | Permission |
@@ -122,6 +155,17 @@ The project route accepts a project registry ID, display name or short code. The
 HTTP 200 returns the requested `memberId`, `teamVersion` and `snapshotVersion`. `workspaceTeamVersion` is the workspace file’s SHA when a project path enters that team. `reportsTo`, `secondOpinionGiver` and `disputeDecider` contain instance IDs or null. `escalationPath` starts with the first configured `escalates-to` destination and follows the first such relation at each step. Each step has `id` and `team`. The last step has `id` set to `owner` and a null `team`. The first matching second-opinion or dispute relation supplies the corresponding ID. The returned `right` uses the file entry shape. A missing member-specific right resolves to `owner-only` with `holder` set to `owner`. `warnings` lists validation issues with `severity`, `code` and `message`.
 
 HTTP 400 covers missing or malformed lookup fields. HTTP 404 covers an unknown scope or member or a team whose file is absent. HTTP 409 with `team-definition-invalid` reports a published definition that fails against current member settings. HTTP 503 reports a data repository read failure. The project and workspace queries share the Studio server’s resolution service. In-process runtime callers can resolve against the locally observed branch with the same versioned result.
+
+The in-process `TeamDefinitionReader.ResolvePathOwner` query takes a team scope
+and a repository-relative file path with forward slashes. It uses the locally
+observed snapshot by default and revalidates the team against current member
+settings. It matches paths case-sensitively against the operation catalogue
+and returns the stable instance ID of the member with an `alone` or
+`with-second-opinion` right in that team. The query accepts current and
+previous handles from the team file. No matching grant returns null. Multiple
+distinct holders produce `team-path-owner-ambiguous` (409). A malformed path
+produces `invalid-repository-path` (400). Missing or invalid team definitions
+use the same errors as member resolution.
 
 ## Decision flow
 

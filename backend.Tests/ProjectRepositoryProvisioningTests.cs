@@ -50,9 +50,11 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
             var definition = ProjectDefinitionReader.ReadWorkspace(path);
             Assert.True(definition.IsValid,
                 string.Join(Environment.NewLine, definition.Issues.Select(issue => issue.Message)));
-            await RunNpm(path, "ci");
-            await RunNpm(path, "test");
-            await RunNpm(path, "run", "build");
+            // npm ci is the templates' prepare step. Allow the same budget as
+            // a coding checkout, including registry downloads on a cold cache.
+            await RunNpm(path, ProjectPreparationTimeout.For(definition.Definition), "ci");
+            await RunNpm(path, TimeSpan.FromMinutes(1), "test");
+            await RunNpm(path, TimeSpan.FromMinutes(1), "run", "build");
         }
         finally
         {
@@ -436,7 +438,7 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
             NullLogger<GitHubProjectRepositoryProvisioner>.Instance);
     }
 
-    private static async Task RunNpm(string path, params string[] args)
+    private static async Task RunNpm(string path, TimeSpan budget, params string[] args)
     {
         var start = new System.Diagnostics.ProcessStartInfo("npm")
         {
@@ -448,11 +450,24 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
         };
         foreach (var arg in args) start.ArgumentList.Add(arg);
         using var process = System.Diagnostics.Process.Start(start)!;
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-        await process.WaitForExitAsync(timeout.Token);
-        Assert.True(process.ExitCode == 0, (await stdout) + (await stderr));
+        using var timeout = new CancellationTokenSource(budget);
+        var stdout = process.StandardOutput.ReadToEndAsync(timeout.Token);
+        var stderr = process.StandardError.ReadToEndAsync(timeout.Token);
+        var command = $"npm {string.Join(' ', args)}";
+        try
+        {
+            await Task.WhenAll(stdout, stderr, process.WaitForExitAsync(timeout.Token));
+        }
+        catch (OperationCanceledException ex) when (timeout.IsCancellationRequested)
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync();
+            }
+            throw new TimeoutException($"{command} exceeded its {budget} budget.", ex);
+        }
+        Assert.True(process.ExitCode == 0, $"{command} exited with code {process.ExitCode}.\n{await stdout}\n{await stderr}");
     }
 
     private sealed class FakeCredential(string token) : IProvisioningCredentialSource

@@ -2,6 +2,14 @@ namespace AgentStudio.Cli;
 
 internal static class CliRegistration
 {
+    internal static void WarnIfLegacyGeminiPathConfigured(IConfiguration configuration, ILogger logger)
+    {
+        if (configuration["GeminiCli:Path"] is not null)
+        {
+            logger.LogWarning("GeminiCli:Path is retired and ignored. Use AntigravityCli:Path to configure agentapi.");
+        }
+    }
+
     internal static void AddCli(
         this IServiceCollection registrations,
         IHostEnvironment hostEnvironment,

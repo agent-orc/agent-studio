@@ -15,6 +15,7 @@ app-status-bar {
   --statusbar-icon-size: 12px;
 
   container: statusbar / inline-size;
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--studio-spacing-1);
@@ -192,39 +193,113 @@ app-status-bar {
   .statusbar__item { padding-inline: var(--studio-spacing-1); }
 }
 
-@media (max-width: 600px) {
-  .statusbar { height: var(--studio-target-coarse-min); }
-  .statusbar__usage-entry, .statusbar__host-problem, .statusbar__item {
-    min-height: var(--studio-target-coarse-min);
-  }
+.statusbar__details { display: contents; }
+
+.statusbar .statusbar__summary,
+.statusbar .statusbar__stale[hidden] { display: none; }
+
+.statusbar .statusbar__dismiss {
+  display: none;
+  position: absolute;
+  inset: auto 0 100%;
+  z-index: 41;
+  height: 100dvh;
+  width: 100%;
+  cursor: default;
 }
 
-@media (max-width: 460px) {
-  .statusbar {
-    height: auto;
-    flex-wrap: wrap;
-    padding-block: var(--studio-spacing-1);
-  }
-  .statusbar__group--left {
-    flex: 1 1 100%;
-    max-width: none;
-    height: var(--studio-target-coarse-min);
-  }
-  .statusbar__group--right {
-    flex: 1 1 100%;
-    max-width: none;
-    margin-inline-start: var(--studio-spacing-0);
+.statusbar:has(.statusbar__stale-details) .statusbar__dismiss { display: block; }
+
+.statusbar__stale-details {
+  position: absolute;
+  z-index: 42;
+  inset: auto var(--studio-spacing-2) 100% auto;
+  width: max-content;
+  max-width: min(440px, calc(100% - var(--studio-spacing-4)));
+  max-height: 60dvh;
+  overflow: auto;
+  padding: var(--studio-spacing-3);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-action-radius-sm);
+  background: var(--studio-bg-surface);
+  box-shadow: var(--studio-shadow-pop);
+  white-space: normal;
+  line-height: 1.4;
+
+  h2 { margin: 0 0 var(--studio-spacing-2); font-size: var(--studio-font-size-sm); }
+  ul { display: grid; gap: var(--studio-spacing-2); margin: 0; padding: 0; list-style: none; }
+  strong { color: var(--studio-text-primary); }
+}
+
+@media (width < 768px) {
+  .statusbar { height: calc(var(--studio-footer-h) - 1px); border-top: 0; }
+
+  .statusbar .statusbar__summary {
+    display: flex;
     justify-content: space-between;
-    flex-wrap: wrap;
+    gap: var(--studio-spacing-1);
+    width: 100%;
+    height: 100%;
+    text-align: start;
   }
-  .statusbar__usage-entry {
-    flex: 1 1 100%;
-    max-width: 100%;
+
+  .statusbar__summary span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .statusbar__summary-caret { flex: 0 0 auto; }
+
+  .statusbar .statusbar__dismiss { display: block; }
+
+  .statusbar .statusbar__stale,
+  .statusbar__details,
+  .statusbar__details .statusbar__sep { display: none; }
+
+  .statusbar__details--open {
+    display: grid;
+    gap: var(--studio-spacing-2);
+    position: absolute;
+    z-index: 42;
+    inset: auto var(--studio-spacing-2) 100%;
+    max-height: 65dvh;
+    overflow: auto;
+    padding: var(--studio-spacing-2);
+    border: 1px solid var(--studio-border);
+    border-radius: var(--studio-action-radius-sm);
+    background: var(--studio-bg-surface);
+    box-shadow: var(--studio-shadow-pop);
+  }
+
+  .statusbar__details .statusbar__group {
+    display: flex;
+    flex-wrap: wrap;
+    max-width: none;
     height: auto;
+    margin: 0;
+    overflow: visible;
+  }
+
+  .statusbar__details .statusbar__group > app-statusbar-item { display: inline-flex; }
+
+  .statusbar__details .statusbar__usage-entry,
+  .statusbar__details .statusbar__host-problem {
+    flex: 1 1 100%;
     flex-wrap: wrap;
     justify-content: flex-start;
-    white-space: normal;
-    line-height: 1.3;
+    height: auto;
+    min-height: var(--studio-target-coarse-min);
     padding-block: var(--studio-spacing-1);
+    white-space: normal;
+    line-height: 1.4;
+  }
+
+  .statusbar__stale-details {
+    position: static;
+    width: auto;
+    max-width: none;
+    max-height: none;
+    overflow: visible;
+    box-shadow: none;
   }
 }
