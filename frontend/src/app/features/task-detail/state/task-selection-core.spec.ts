@@ -12,6 +12,8 @@ import { TaskSelectionService } from './task-selection.service';
 import { TaskDetailPrefetchService } from './task-detail-prefetch.service';
 import { CardDeploymentService } from '../../deployments/services/card-deployment.service';
 import type { TaskCore } from '../../../models/task-core.model';
+import { LayoutPanesService } from '../services/layout-panes.service';
+import { TaskResourceStatusComponent } from '../components/task-resource-status/task-resource-status.component';
 
 const projectNames: Record<string, string> = { 'PROJ-A': 'Alpha', 'PROJ-B': 'Beta' };
 
@@ -102,6 +104,7 @@ describe('TaskSelectionService · board record reuse', () => {
         provideRouter([]),
         { provide: JobsHubClient, useClass: JobsHubClientStub },
         { provide: CardDeploymentService, useValue: { observe: () => undefined, badges: () => [] } },
+        LayoutPanesService,
       ],
     }).compileComponents();
     selection = TestBed.inject(TaskSelectionService);
@@ -240,6 +243,38 @@ describe('TaskSelectionService · board record reuse', () => {
     (await nextRequest(reviewRead, 4_000)).flush(reviewReply('ready', gradedProjection));
     expect(selection.resourceStates().review.phase).toBe('ready');
     expect(latestNotice()).toBe(gradedNotice);
+    answerLookahead();
+  });
+
+  it('AGT-5127: the review banner stays steady while repeated re-reads answer the same stale state', async () => {
+    TestBed.inject(LayoutPanesService).activePane.set('brief');
+    const banner = TestBed.createComponent(TaskResourceStatusComponent);
+    const shown = () => {
+      banner.detectChanges();
+      return (banner.nativeElement as HTMLElement).querySelector('[data-resource="review"]')?.textContent ?? null;
+    };
+    open(lane[0]);
+    http.expectOne(core('PROJ-A', 'a')).flush(makeCore('PROJ-A', 'a'));
+    http.expectOne(freshDetail).flush({ info: { ...lane[0] } });
+    await paintDocuments();
+    const reviewRead = (r: HttpRequest<unknown>) => r.url.endsWith('/a/details/review');
+    for (let poll = 0; poll < 4; poll++) {
+      const read = await nextRequest(reviewRead, 20_000);
+      // The re-read is in flight: the banner keeps the last answered state.
+      if (poll > 0) {
+        expect(shown()).toContain('Review information unavailable');
+        expect(shown()).toContain('The review projection is still warming.');
+      }
+      read.flush(reviewReply('stale', null));
+      expect(shown()).toContain('Review information unavailable');
+      expect(shown()).toContain('The review projection is still warming.');
+    }
+
+    // In flight once more, then ready: the banner disappears.
+    const last = await nextRequest(reviewRead, 20_000);
+    expect(shown()).toContain('Review information unavailable');
+    last.flush(reviewReply('ready', gradedProjection));
+    expect(shown()).toBeNull();
     answerLookahead();
   });
 

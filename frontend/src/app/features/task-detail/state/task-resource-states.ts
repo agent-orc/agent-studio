@@ -6,7 +6,29 @@ import type { ResourceName, TaskCore } from '../../../models/task-core.model';
  * section stays hidden and is not retried; the rest of the card stays open.
  */
 export type ResourcePhase = 'idle' | 'loading' | 'warming' | 'ready' | 'stale' | 'unavailable' | 'restricted' | 'error';
-export type ResourceStates = Record<ResourceName, { phase: ResourcePhase; reason: string | null }>;
+export interface ResourceAnswer { phase: ResourcePhase; reason: string | null }
+/**
+ * `answered`: while a resource reloads (`loading`), the last state the server
+ * answered for it, so a re-read of an unchanged stale or unavailable section
+ * does not clear and repaint its banner (AGT-5127). Absent on a first read.
+ */
+export type ResourceState = ResourceAnswer & { answered?: ResourceAnswer };
+export type ResourceStates = Record<ResourceName, ResourceState>;
+
+/** The resource state to show: the last answer while a reload is in flight. */
+export const shownResourceState = (state: ResourceState): ResourceAnswer =>
+  state.phase === 'loading' && state.answered ? state.answered : state;
+
+/**
+ * The next state of a resource. A reload remembers the last answered state;
+ * a first read after a reset to idle has none to remember.
+ */
+export function nextResourceState(previous: ResourceState, phase: ResourcePhase, reason: string | null): ResourceState {
+  if (phase !== 'loading') return { phase, reason };
+  const answered = previous.phase === 'loading' ? previous.answered
+    : previous.phase === 'idle' ? undefined : { phase: previous.phase, reason: previous.reason };
+  return answered ? { phase, reason, answered } : { phase, reason };
+}
 
 export const idleResources = (): ResourceStates => ({
   git: { phase: 'idle', reason: null }, usage: { phase: 'idle', reason: null },

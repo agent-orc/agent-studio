@@ -24,7 +24,7 @@ import { ConceptReviewTabComponent } from '../concept-review-tab/concept-review-
 export { buildPromptTabs, nextPromptPaneTabForJobSwitch } from './prompt-tabs.model';
 export type { PromptPaneTabId } from './prompt-tabs.model';
 import type { ResourceName } from '../../../../models/task-core.model';
-import { idleResources, resourceReasonLabel, type ResourceStates } from '../../state/task-resource-states';
+import { idleResources, resourceReasonLabel, shownResourceState, type ResourceStates } from '../../state/task-resource-states';
 
 /** Display-grouping for the Evidence tab, modeled after the reference layout. */
 interface EvidenceSection {
@@ -142,7 +142,7 @@ export class PromptPaneComponent {
   });
 
   tabProblem(name: ResourceName): string | null {
-    const state = this.resourceStates()[name];
+    const state = shownResourceState(this.resourceStates()[name]);
     return ['error', 'stale', 'unavailable'].includes(state.phase)
       ? resourceReasonLabel(state.reason) : null;
   }

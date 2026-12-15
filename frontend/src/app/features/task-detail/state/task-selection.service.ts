@@ -22,7 +22,7 @@ import { subTabsOfPane } from '../../../core/navigation/task-detail-pane';
 import { taskCoreKey, type TaskCore, type TaskCoreResult, type TaskDocumentData, type TaskResource,
   type ResourceName, type TaskUsageData, type TaskReviewData, type TaskHistoryData,
   type TaskGitData, type TaskOverviewData } from '../../../models/task-core.model';
-import { emptyDetail, idleResources, type ResourcePhase, type ResourceStates } from './task-resource-states';
+import { emptyDetail, idleResources, nextResourceState, type ResourcePhase, type ResourceStates } from './task-resource-states';
 
 export interface TaskDetailLoadError {
   taskLabel: string;
@@ -777,7 +777,7 @@ export class TaskSelectionService {
   }
 
   private setResourceState(name: ResourceName, phase: ResourcePhase, reason: string | null): void {
-    this.resourceStates.update(states => ({ ...states, [name]: { phase, reason } }));
+    this.resourceStates.update(states => ({ ...states, [name]: nextResourceState(states[name], phase, reason) }));
   }
 
   private loadInitialDocuments(token: number): void {
