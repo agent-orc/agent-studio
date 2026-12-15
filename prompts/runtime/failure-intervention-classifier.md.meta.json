@@ -1,7 +1,7 @@
 {
   "owner": "reliability-engineer",
-  "lastReviewedAt": "2026-09-11T00:00:00+00:00",
-  "reviewedBy": "AGT-2765",
+  "lastReviewedAt": "2026-12-15T00:17:26.0712383+00:00",
+  "reviewedBy": "runtime-prompt-audit",
   "status": "current",
   "findings": []
 }
