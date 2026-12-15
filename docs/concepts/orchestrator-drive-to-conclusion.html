@@ -4134,6 +4134,13 @@
           <td>The runner merged develop <code>e1e7ddbd1b</code> into delivery <code>dd3206576b</code>. The <code>continue-round-result</code> claim bypassed conflict handoff and restore read conflict markers in the solution file.</td>
           <td>Any active coding continuation merge conflict now skips repository preparation and reaches the agent launch boundary. The agent edits the conflicted files and the runner stages and commits the resolution through normal fenced teardown.</td>
         </tr>
+        <tr id="case-agt-5119-deleted-cwd-preview-processes">
+          <td>2026-12-15</td>
+          <td><code>AGT-5119</code><br><span class="small">deleted-cwd-preview-processes</span></td>
+          <td>The AGT-5021 attempt ended, but two Node preview servers survived for about a day. Deploy 84 left kori-coding on its previous image for three hours while it waited for the host to become idle.</td>
+          <td>The coding daemon lacked the orphan sweep and the review daemon only scanned its own work root. The preview servers ran from a deleted copy under <code>/tmp</code>.</td>
+          <td>The coding daemon runs the sweep after reconciliation and hourly. Both daemons can reap same-user processes reparented to init or the daemon with deleted working directories outside their roots after two hours. Reconciled attempt paths and the Codex app-server are protected.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>

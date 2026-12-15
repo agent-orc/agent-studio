@@ -2600,10 +2600,15 @@ unreported claim expires with its lease and is queued again.
   review workspace, detached coding worker, and backend gate environments). A
   reused node outlives the build that created it and is reparented to init when
   its worker dies; one host carried 26 such orphans, the oldest idle for eight
-  days, holding 2963 MB. `CliOrphanSweep` additionally reaps any process under a
-  review work root whose workspace directory has already been removed, plus
-  orphaned MSBuild worker nodes, while never touching a workspace the daemon
-  still owns.
+  days, holding 2963 MB.
+- On Linux, coding and review daemons run `CliOrphanSweep` after startup
+  reconciliation and hourly in their poll loops. The sweep checks for deleted
+  working directories and stale CLI or MSBuild processes under the role work
+  root. It also checks deleted working directories outside that root when a
+  process belongs to the runner user, has init or the daemon as its parent, and
+  is at least two hours old. Active attempt paths and commands containing
+  `app-server` are excluded. Each successful signal logs the PID, age, command
+  and reason.
 - A review command that produces no output at all for
   `RUNNER_COMMAND_SILENCE_WATCHDOG_SECONDS` (default 600, engaged only when it
   is strictly tighter than that command's budget) is killed and typed
