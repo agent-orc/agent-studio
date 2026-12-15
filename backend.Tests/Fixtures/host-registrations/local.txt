@@ -815,6 +815,7 @@ AgentStudio.TeamMembers.ChangeImpactService | Singleton | AgentStudio.TeamMember
 AgentStudio.TeamMembers.Chronicler | Singleton | AgentStudio.TeamMembers.Chronicler
 AgentStudio.TeamMembers.DepartmentSources | Singleton | AgentStudio.TeamMembers.DepartmentSources
 AgentStudio.TeamMembers.DesignWalkCapture | Singleton | AgentStudio.TeamMembers.DesignWalkCapture
+AgentStudio.TeamMembers.DesignWalkHistory | Singleton | AgentStudio.TeamMembers.DesignWalkHistory
 AgentStudio.TeamMembers.FleetDiagnosisGrounds | Singleton | AgentStudio.TeamMembers.FleetDiagnosisGrounds
 AgentStudio.TeamMembers.FleetOperatorJournal | Singleton | AgentStudio.TeamMembers.FleetOperatorJournal
 AgentStudio.TeamMembers.FleetOperatorScope | Singleton | AgentStudio.TeamMembers.FleetOperatorScope

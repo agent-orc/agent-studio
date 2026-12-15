@@ -810,6 +810,7 @@ AgentStudio.TeamMembers.ChangeEffectService | Singleton | AgentStudio.TeamMember
 AgentStudio.TeamMembers.ChangeImpactService | Singleton | AgentStudio.TeamMembers.ChangeImpactService
 AgentStudio.TeamMembers.Chronicler | Singleton | AgentStudio.TeamMembers.Chronicler
 AgentStudio.TeamMembers.DepartmentSources | Singleton | AgentStudio.TeamMembers.DepartmentSources
+AgentStudio.TeamMembers.DesignWalkHistory | Singleton | AgentStudio.TeamMembers.DesignWalkHistory
 AgentStudio.TeamMembers.FleetDiagnosisGrounds | Singleton | AgentStudio.TeamMembers.FleetDiagnosisGrounds
 AgentStudio.TeamMembers.HiringStore | Singleton | AgentStudio.TeamMembers.HiringStore
 AgentStudio.TeamMembers.HiringTrials | Singleton | AgentStudio.TeamMembers.HiringTrials

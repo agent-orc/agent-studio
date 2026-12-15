@@ -288,3 +288,28 @@ member's project scope. Its optional `designWalk` evidence holds `triggeredBy`
 (the walk id), rule ids, and screenshot paths relative to the artifact root.
 The normal proposal decision promotes the approved draft into Preparation,
 carrying the walk id into the card's `triggeredBy` field.
+
+### Design walks in Progress & Story
+
+`GET /api/projects/{project}/design-walks` (permission `project.read`, 404
+`project-not-found` for an unknown project id or name) lists the walks of the
+project's workspace newest first, since a walk reviews the whole Studio. It
+reads the completed Design lead reports with a `designWalk` field and the
+proposal items whose `designWalk.triggeredBy` names the walk; it starts no
+capture. Each walk has `id`, `date` (the Friday), `week` (ISO, `2026-W50`),
+`publishedAt`, `previousWalkId`, `findingCount`, `countsByRule`, `rules`
+(`ruleId`, `kind`, `statement` from the bundle's rules, `count`, `change` to
+the previous walk or null), `findings` and `proposals`. A finding carries
+`view`, `theme`, `ruleId`, `region`, `before` (last walk's capture of the same
+view and theme) and `after` (this walk's capture); each capture is
+`{ walkId, path, url }` with `path` relative to the artifact root, or null on
+the first walk or when the bundle is no longer kept. A proposal carries
+`itemId`, `title`, `state` (the team member item state), `project`,
+`ruleIds`, `cardKey` once the team lead accepted it, and the card's
+`cardTitle` and `lane` while it is on the board.
+
+`GET /api/projects/{project}/design-walks/{walkId}/captures/<view>-<theme>.png`
+serves a capture of a listed walk from `DesignWalk__ArtifactRoot` and answers
+404 for any other walk, file name or missing capture. The Progress & Story
+view (`#/progress`) shows one entry per walk below the milestones; with All
+projects it reads every project of the workspace and keeps each walk once.

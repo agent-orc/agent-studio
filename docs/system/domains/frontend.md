@@ -159,7 +159,7 @@ every scope. A new view with workspace-wide data reads through the same service.
 With All projects, Progress & Story (`#/progress`), Wiki (`#/wiki`), Goals
 (`#/workspace/team/goals`) and Insights (`#/insights`) open their
 workspace-wide form instead of the first project (AGT-5116). They read the
-per-project endpoints (`.../milestones`, `.../wiki/recent`, `.../goals`,
+per-project endpoints (`.../milestones` and `.../design-walks`, `.../wiki/recent`, `.../goals`,
 `.../cycle-time?detail=transitions`) for every project in
 `WorkspaceScopeService.projects()` through `readEachProject`
 (`core/workspace/per-project-reads.ts`, four reads at a time; a project that

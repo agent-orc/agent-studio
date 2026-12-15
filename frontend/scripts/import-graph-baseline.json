@@ -39,8 +39,8 @@
     ],
     "projectedSccs": [
       {
-        "size": 52,
-        "edges": 291,
+        "size": 53,
+        "edges": 293,
         "members": [
           "components",
           "features/acceptance-readiness",
@@ -61,6 +61,7 @@
           "features/orchestrator",
           "features/plan-strip",
           "features/polling",
+          "features/progress-story",
           "features/project-cycle-time",
           "features/project-detail",
           "features/project-token-usage",
@@ -95,7 +96,7 @@
           "pipes",
           "services"
         ],
-        "features": 48
+        "features": 49
       }
     ]
   },

@@ -6,9 +6,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MilestoneFilter } from '../models/milestone';
 import { FIXTURE_CALLER, fixtureMilestoneList, fixtureMilestones } from '../testing/milestone-fixtures';
 import { MilestoneDigestStore } from '../state/milestone-digest.store';
+import { fixtureDesignWalkList } from '../testing/design-walk-fixtures';
 import { ProgressStoryComponent } from './progress-story';
 
 const PATH = '/api/projects/demo-app/milestones';
+const WALKS_PATH = '/api/projects/demo-app/design-walks';
 
 describe('ProgressStoryComponent (AGT-5026)', () => {
   let fixture: ComponentFixture<ProgressStoryComponent>;
@@ -26,6 +28,8 @@ describe('ProgressStoryComponent (AGT-5026)', () => {
     TestBed.inject(MilestoneDigestStore).setProject('demo-app');
     fixture = TestBed.createComponent(ProgressStoryComponent);
     root = fixture.nativeElement as HTMLElement;
+    // The first change detection starts the design walk read (AGT-5057).
+    await settle();
     serve();
     await settle();
   });
@@ -37,6 +41,9 @@ describe('ProgressStoryComponent (AGT-5026)', () => {
     for (const request of http.match(candidate => candidate.url === PATH && candidate.method === 'GET')) {
       if (request.cancelled) continue;
       request.flush(fixtureMilestoneList(milestones, (request.request.params.get('filter') ?? 'all') as MilestoneFilter));
+    }
+    for (const request of http.match(candidate => candidate.url === WALKS_PATH && candidate.method === 'GET')) {
+      if (!request.cancelled) request.flush(fixtureDesignWalkList('demo-app'));
     }
   }
 
@@ -62,6 +69,15 @@ describe('ProgressStoryComponent (AGT-5026)', () => {
     ]);
     const added = byTestId('progress-area-added').map(cell => Number(cell.textContent!.replace(/[^0-9]/g, '')));
     expect(text('progress-areas-total')).toContain(`+${added.reduce((sum, value) => sum + value, 0).toLocaleString('en-US')}`);
+  });
+
+  it('lists one entry per design walk of the project below the milestones (AGT-5057)', () => {
+    const section = byTestId('design-walks')[0];
+    expect(section).toBeDefined();
+    expect(byTestId('design-walk', section).map(walk => walk.getAttribute('data-walk')))
+      .toEqual(['design-walk-2026-12-11', 'design-walk-2026-12-04']);
+    expect(text('design-walk-week', section)).toBe('2026-W50');
+    expect(byTestId('design-walk-card', section).map(card => card.getAttribute('data-card'))).toEqual(['DEMO-118', null, 'DEMO-112']);
   });
 
   it('groups the milestones into day chapters, newest first, with the day numbers', () => {

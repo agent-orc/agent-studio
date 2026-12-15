@@ -1,9 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input } from '@angular/core';
 import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
 import {
   MILESTONE_FILTERS, chaptersOf, dayTitle, formatCost, formatCount, formatTokens, modelsLabel, type MilestoneFilter,
 } from '../models/milestone';
 import { MilestoneDigestStore } from '../state/milestone-digest.store';
+import { DesignWalkStore } from '../state/design-walk.store';
+import { DesignWalkEntryComponent } from '../design-walk-entry/design-walk-entry';
 import { ProgressDigestHeaderComponent } from '../progress-digest-header/progress-digest-header';
 import { MilestoneCardComponent } from '../milestone-card/milestone-card';
 
@@ -16,10 +18,12 @@ import { MilestoneCardComponent } from '../milestone-card/milestone-card';
  * With All projects it shows the digest of every project in the header
  * workspace (AGT-5116); the shell projects its Project filter into the header
  * (`[progressFilter]`), which switches to one project and back.
+ * Below the milestones it lists the weekly Design walks of the same scope
+ * (AGT-5057), one entry per walk.
  */
 @Component({
   selector: 'app-progress-story',
-  imports: [MilestoneCardComponent, ProgressDigestHeaderComponent, SegmentedControlComponent],
+  imports: [DesignWalkEntryComponent, MilestoneCardComponent, ProgressDigestHeaderComponent, SegmentedControlComponent],
   templateUrl: './progress-story.html',
   styleUrl: './progress-story.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -30,6 +34,7 @@ export class ProgressStoryComponent {
   /** The header workspace the workspace-wide digest covers. */
   readonly scopeLabel = input('all workspaces');
   protected readonly store = inject(MilestoneDigestStore);
+  protected readonly walks = inject(DesignWalkStore);
 
   protected readonly chapters = computed(() => {
     const list = this.store.list();
@@ -51,6 +56,14 @@ export class ProgressStoryComponent {
   constructor() {
     // Opening the view reads the digest again, so a milestone proposed meanwhile shows.
     this.store.reload();
+    // The walks follow the digest's scope; opening the view reads them again too.
+    let opened = false;
+    effect(() => {
+      const project = this.store.project();
+      const projects = this.allowed() ? (project ? [project] : this.store.projects()) : [];
+      this.walks.load(projects, !opened);
+      opened = true;
+    });
   }
 
   protected setFilter(filter: MilestoneFilter): void {
