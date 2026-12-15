@@ -16,10 +16,7 @@
 
 /*
  * Tab strip styles moved to `<app-pane-tabs>` (Wave: F38). The prompt
- * pane projects `<app-pane-tabs variant="header">` into the
- * `<app-pane-header>` `tabs` slot; visual look stays identical because
- * the new component preserves the `.pane-tab` / `.pane-tab--active` /
- * `.pane-tab__badge` class names so existing tests continue to match.
+ * pane projects the shared tab strip into the pane header's tabs slot.
  */
 
 .evidence-empty {

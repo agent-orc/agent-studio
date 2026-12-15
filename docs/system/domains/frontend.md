@@ -28,8 +28,7 @@ position.
 A concept card with a Dossier has a Concept tab (AGT-5018) and opens on it
 while it waits for its concept review: the workbench decisions as blocks, the
 delivered document with a comment per paragraph, and the approval that creates
-the implementation cards. The decision desk lists such a card under Concept
-review. The rules and routes are in
+the implementation cards. Decisions lists such a card in the Concept review group under Human review. The rules and routes are in
 [tasks.md](tasks.md); `e2e/task-detail/concept-review-on-card.spec.ts` covers
 them on the demo stack.
 
@@ -46,6 +45,28 @@ demo stack.
 Use this when a change touches Angular code, visual design, task-detail,
 kanban, project pages, frontend polling, model selectors, menus, or Playwright
 coverage.
+
+## Decisions
+
+`#/decisions` opens Needs decision. The same page owns Decision log
+(`#/decisions/log`), Changes (`#/decisions/changes`), and Activity
+(`#/decisions/activity`). Existing `#/decision-desk` links open Needs decision.
+A link carrying both the decision project and receipt identifier opens the
+Decision log, including links that still use the old desk path. Decision record
+links under `#/decisions/<id>` still open their individual trail.
+
+Needs decision groups Escalated by the recorded blocker cause, then shows
+Human review and other open decisions. It joins lane cards and attention
+occurrences by project and card. Older parks with an unrecognised cause appear
+under Other escalations. The Needs decision count covers the visible queue.
+Log and Changes badges count records returned by their respective reads.
+
+Open card follows the task reference. Continue round and Retry open a
+confirmation. Continue round uses the existing steer follow-up of the same
+card. Retry uses the recorded recovery route where available. Host and agent
+blocker retries requeue the card with Escalated as the expected source lane.
+Decision choices and acceptance still use the decision evidence, preview, and
+receipt flow.
 
 ## Studio UI library and Components catalogue
 

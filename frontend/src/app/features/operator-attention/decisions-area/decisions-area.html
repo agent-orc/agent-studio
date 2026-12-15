@@ -2,27 +2,14 @@
   @if (view() === 'activity') {
     <app-decision-activity [allowed]="allowed()" />
   } @else {
-    @if (view() === 'needs' && allowed()) {
-      <div class="decisions-area__sums" data-testid="decisions-needs-sums">
-        <p class="decisions-area__sum" data-testid="decisions-lane-sum">{{ laneSum() }}</p>
-        @if (groups().length) {
-          <p class="decisions-area__sum" data-testid="decisions-queue-sum">Decision queue: {{ queueSum() }}</p>
-          <ul class="decisions-area__groups" aria-label="Decision queue by group">
-            @for (group of groups(); track group.key) {
-              <li class="decisions-area__group" data-testid="decisions-queue-group" [attr.data-group]="group.key">
-                {{ group.label }} <b>{{ group.count }}</b>
-              </li>
-            }
-          </ul>
-        }
-      </div>
-    }
     @if (view() === 'changes') {
       <p class="decisions-area__note" data-testid="decisions-changes-note">
         Change records list what changed, who changed it and why. They carry no effect window yet, so no verdict after the window is shown.
       </p>
     }
-    <app-decision-desk [allowed]="allowed()" [fixedView]="deskView()" [heading]="heading()"
+    <app-decision-desk [allowed]="allowed()" [view]="deskView()" [heading]="heading()"
+                       [queue]="queue()" [panels]="panels()"
+                       (showLog)="showLog.emit()"
                        (openShortcuts)="openShortcuts.emit()"
                        (openOwner)="openOwner.emit($event)"
                        (openLinkedTask)="openLinkedTask.emit($event)"

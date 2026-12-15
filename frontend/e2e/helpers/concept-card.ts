@@ -22,15 +22,11 @@ export interface Planted { jobId: string; key: string; watchPath: string; slug: 
 export async function openCard(page: Page, concept: Planted, theme: Theme): Promise<void> {
   await page.addInitScript(value => localStorage.setItem('atp.studio.theme', value), theme);
   await page.emulateMedia({ colorScheme: theme });
-  await page.goto(`/#/tasks/${encodeURIComponent(concept.key)}`);
+  await page.goto(`/#/tasks/${encodeURIComponent(concept.key)}/concept`);
   await setTheme(page, theme);
   const dismiss = page.getByTestId('crash-recovery-dismiss').first();
   if (await dismiss.isVisible().catch(() => false)) await dismiss.click({ force: true });
-  // AGT-5021: the concept review is the task detail's Concept pane.
-  const conceptPane = page.getByTestId('task-pane-tab-concept');
-  await expect(conceptPane).toBeVisible({ timeout: 30_000 });
-  if (await conceptPane.getAttribute('aria-selected') !== 'true') await conceptPane.click();
-  await expect(page.getByTestId('prompt-tab-concept')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('concept-review-tab')).toBeVisible({ timeout: 30_000 });
 }
 
 /** A delivered concept card in Human review with its own placed, reviewed Dossier. */

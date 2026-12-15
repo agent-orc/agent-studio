@@ -77,11 +77,18 @@ for (const kind of ['accept', 'send-back'] as const) {
       await common(reopenedContext);
       await reopenedContext.route('**' + receiptPath(id), route => route.fulfill({ json: receipt }));
       const path = await displayed.getByRole('link', { name: 'Reopen receipt' }).getAttribute('href');
-      await openDesk(await reopenedContext.newPage(), path!);
-      const reopened = reopenedContext.pages()[0].getByTestId('decision-action-receipt');
+      expect(path).toContain('#/decisions/log');
+      // Keep old receipt bookmarks working through the same Decision log.
+      const reopenedPage = await reopenedContext.newPage();
+      await openDesk(reopenedPage, queued ? path!.replace('#/decisions/log', '#/decision-desk') : path!);
+      const reopened = reopenedPage.getByTestId('decision-action-receipt');
       await expect(reopened).toContainText(reason);
       await expect(reopened.getByRole('link', { name: 'Task timeline' })).toHaveAttribute('href', TIMELINE);
       await expect(reopened.getByRole('link', { name: 'Review evidence' })).toBeVisible();
+      if (!queued) {
+        await openDesk(reopenedPage, path!.replace('#/decisions/log', '#/decisions'));
+        await expect(reopened).toContainText(reason);
+      }
     } finally {
       await reopenedContext.close();
     }

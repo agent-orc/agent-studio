@@ -92,7 +92,7 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
       item('projects', 'Projects', view('projects', 'Projects', { kind: 'projects' })),
       operatorItem('decisions', 'Decisions',
         view('needs', 'Needs decision', { kind: 'decisions', view: 'needs' }),
-        view('log', 'Log', { kind: 'decisions', view: 'log' }),
+        view('log', 'Decision log', { kind: 'decisions', view: 'log' }),
         view('changes', 'Changes', { kind: 'decisions', view: 'changes' }),
         view('activity', 'Activity', { kind: 'decisions', view: 'activity' })),
       operatorItem('progress', 'Progress & Story', view('progress', 'Progress & Story', { kind: 'progress' })),

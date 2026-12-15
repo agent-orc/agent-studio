@@ -1,0 +1,61 @@
+import { ChangeDetectionStrategy, Component, inject, input, output, viewChildren, type ElementRef } from '@angular/core';
+import { TaskState } from '../../../../models/task.model';
+import { ProjectLookupService } from '../../../../services/project-lookup.service';
+import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
+import { attentionAge } from '../../models/operator-attention.model';
+import type { DecisionQueueRow } from '../decision-queue';
+import type { decisionWaitingGroups, WaitingRow } from '../decision-waiting';
+
+@Component({
+  selector: 'app-decision-waiting-list',
+  templateUrl: './decision-waiting-list.html',
+  styleUrl: './decision-waiting-list.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class DecisionWaitingListComponent {
+  readonly panels = input.required<ReturnType<typeof decisionWaitingGroups>>();
+  readonly selectedId = input<string | null>(null);
+  readonly inspectRequested = output<string>();
+  readonly selectionRequested = output<string>();
+  readonly roundRequested = output<WaitingRow>();
+  protected readonly humanReview = TaskState.HumanReview;
+  readonly decisions = input.required<readonly DecisionQueueRow[]>();
+  private readonly buttons = viewChildren<ElementRef<HTMLButtonElement>>('decisionRow');
+  private readonly references = inject(TaskReferenceNavigationService);
+  private readonly projects = inject(ProjectLookupService);
+
+  protected age(at: string): string {
+    return attentionAge(at, Date.now());
+  }
+
+  protected openCard(row: WaitingRow): void {
+    if (!row.key) return;
+    if (row.task?.watchPath) {
+      this.references.openCreatedTask(row.task.watchPath, row.task.id);
+      return;
+    }
+    const project = this.projects.allProjects().find(entry => entry.id === row.project || entry.displayName === row.project);
+    if (project) {
+      this.references.openCreatedTask(project.storageLocation, row.key);
+      return;
+    }
+    this.references.openReferenceOrNotify(row.key);
+  }
+
+  protected onQueueKey(event: KeyboardEvent): void {
+    const buttons = this.buttons();
+    const index = buttons.findIndex(button => button.nativeElement === event.currentTarget);
+    const offsets: Record<string, number> = {
+      ArrowDown: (index + 1) % buttons.length,
+      ArrowUp: (index + buttons.length - 1) % buttons.length,
+      Home: 0,
+      End: buttons.length - 1,
+    };
+    const position = offsets[event.key];
+    const next = this.decisions()[position];
+    if (!next) return;
+    event.preventDefault();
+    this.selectionRequested.emit(next.item.id);
+    buttons[position]?.nativeElement.focus();
+  }
+}

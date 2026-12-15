@@ -433,9 +433,9 @@ keeps the existing head. Late evidence appends a dated correction and
 preserves the prior snapshots at their revision URLs. Only the scheduled
 publisher can write issue content for the reserved installation slugs.
 
-## Decision Desk citations
+## Decision log citations
 
-The Answered view reads `GET /api/operator/log?kind=decided`. Confirmed
+The Decision log reads `GET /api/operator/log?kind=decided`. Confirmed
 card commands enter the scoped journal once per receipt. Their journal rows
 show the applied effect and the authenticated actor. Delegated rows carry the
 delegating owner and the grant or approval recorded by the decision receipt.

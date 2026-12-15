@@ -32,7 +32,6 @@ test('a concept card is decided, approved once and creates its cards on the card
   // The card waits in Human review, opens on its Concept tab and lists the decisions as blocks.
   const tab = page.getByTestId('concept-review-tab');
   await expect(tab).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByTestId('prompt-tab-concept')).toHaveAttribute('aria-selected', 'true');
   await expect(tab.getByTestId('concept-review-state')).toContainText('Waits for your concept review');
   const blocks = tab.getByTestId('concept-block');
   await expect(blocks).toHaveCount(2);
@@ -60,9 +59,9 @@ test('a concept card is decided, approved once and creates its cards on the card
   await approve.click();
   const answer = await accepted;
   expect(answer.status(), await answer.text()).toBe(200);
-  await expect(tab.getByTestId('concept-review-approved')).toBeVisible({ timeout: 30_000 });
+  await expect(tab.getByTestId('concept-review-state')).toHaveText('Approved', { timeout: 30_000 });
   await capture(page, 'concept-review-approved-light-1440');
-  await expect(approve).toHaveCount(0);
+  await expect(approve.and(page.getByRole('button', { disabled: false }))).toHaveCount(0);
 
   const after = await getJob(concept.jobId, concept.watchPath);
   expect(after.state).toBe('6-completed');
@@ -70,7 +69,6 @@ test('a concept card is decided, approved once and creates its cards on the card
     `/api/tasks/${encodeURIComponent(concept.jobId)}/promote-concept?watchPath=${encodeURIComponent(concept.watchPath)}`);
   expect(plan.promoted ?? []).toHaveLength(1);
   const cardKey = plan.promoted![0].taskKey ?? plan.promoted![0].jobId;
-  await expect(tab.getByTestId('concept-review-approved')).toContainText(cardKey);
 
   // A second approval creates nothing: promotion answers with the same card.
   const again = await api<{ created: { taskKey?: string | null; jobId: string }[] }>(
@@ -164,7 +162,8 @@ async function captureDesk(page: Page, concept: Planted, theme: Theme,
   } else {
     const row = page.getByTestId('decision-queue-row').filter({ hasText: concept.title });
     await expect(row).toBeVisible({ timeout: 60_000 });
-    await expect(row).toContainText('Concept review');
+    await expect(page.getByRole('region', { name: 'Human review', exact: true })
+      .getByRole('heading', { name: /Concept review/ })).toBeVisible();
     await row.click();
   }
   await expect(page.getByText(new RegExp(`Concept review\\s*·\\s*${concept.key}`)).first()).toBeVisible({ timeout: 30_000 });

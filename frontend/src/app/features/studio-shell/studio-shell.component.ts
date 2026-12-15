@@ -81,7 +81,7 @@ import { OrchestratorFeedStore } from '../orchestrator';
 import { ChatSessionsPanelComponent, ChatViewComponent } from '../orchestrator/lazy';
 import { OperatorAttentionService } from '../operator-attention';
 import { DecisionRecordViewComponent } from '../decision-records/decision-record-view/decision-record-view.component';
-import { DecisionDeskComponent, DecisionsAreaComponent } from '../operator-attention/lazy';
+import { DecisionsAreaComponent } from '../operator-attention/lazy';
 import { WorkOverviewComponent, WorkProjectsComponent } from '../work-area';
 import { RunAreaComponent } from '../run-area';
 import { MilestoneDigestStore, ProgressStoryComponent } from '../progress-story';
@@ -119,7 +119,7 @@ import { buildExplorerWorkspaceGroups } from './components/explorer-workspace-tr
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, RunAreaComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
+  imports: [NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, RunAreaComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -170,10 +170,8 @@ export class StudioShellComponent {
   private readonly operatorAttention = inject(OperatorAttentionService);
   private readonly milestoneDigest = inject(MilestoneDigestStore);
   readonly attentionControl = viewChild<AttentionControlComponent>('attentionControl');
-  readonly decisionDesk = viewChild<DecisionDeskComponent>('decisionDesk');
   private readonly decisionsArea = viewChild<DecisionsAreaComponent>('decisionsArea');
-  /** The desk on screen: the old Decision Desk, or the one a Decisions tab embeds. */
-  readonly activeDesk = computed(() => this.decisionDesk() ?? this.decisionsArea()?.desk() ?? null);
+  readonly activeDesk = computed(() => this.decisionsArea()?.desk() ?? null);
   protected readonly allProjectsBoardName = ALL_PROJECTS_BOARD_NAME;
   private readonly themeService = inject(ThemeService);
   readonly orchestratorFeed = inject(OrchestratorFeedStore);
@@ -849,7 +847,9 @@ export class StudioShellComponent {
   readonly activeNavItem = computed(() => studioNavItem(this.navLocation().item));
   readonly areaViews = computed<readonly PaneTabDef[]>(() => this.activeNavItem().operatorOnly && !this.headerCockpit.shellAccess.operator()
     ? []
-    : this.activeNavItem().views.map(view => ({ id: view.id, label: view.label, testid: `studio-view-tab-${view.id}` })));
+    : this.activeNavItem().views.map(view => ({ id: view.id, label: view.label, testid: `studio-view-tab-${view.id}`,
+      badge: this.activeNavItem().id === 'decisions'
+        ? this.decisionsArea()?.tabCounts()[view.id as keyof ReturnType<DecisionsAreaComponent['tabCounts']>] : undefined })));
   readonly styleSystemVisible = computed(() => this.navLocation().item === 'style-system'
     && this.headerCockpit.shellAccess.operator());
   private readonly catalogueCounts = sidebarCounts({
@@ -1101,7 +1101,7 @@ export class StudioShellComponent {
       case 'board':
         return tab.projectName === '__all__' ? 'All projects · Board' : `${this.projectShortLabel(tab.projectName)} · Board`;
       case 'decision-record': return tab.id;
-      case 'decision-desk': return tab.view ? 'Decisions' : 'Decision Desk';
+      case 'decision-desk': return 'Decisions';
       case 'feed':
         return 'Activity across projects';
       case 'magazine':

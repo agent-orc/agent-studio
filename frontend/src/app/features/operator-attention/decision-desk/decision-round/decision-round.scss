@@ -1,0 +1,21 @@
+@use '../../../../../styles/mixins' as m;
+
+:host { @include m.action-buttons; }
+
+form, .round-actions {
+  display: grid;
+  gap: var(--studio-spacing-2);
+}
+
+.round-actions {
+  grid-auto-flow: column;
+  justify-content: end;
+}
+
+p { margin: 0; }
+
+textarea {
+  @include m.form-control;
+
+  resize: vertical;
+}

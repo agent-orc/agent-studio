@@ -548,7 +548,7 @@ test.describe('Operator attention list', () => {
       await expect(page.getByTestId('attention-group-escalation')).toHaveCount(0);
       await expect(page.getByTestId('attention-row')).toHaveCount(1);
       await page.keyboard.press('Escape');
-      await page.getByRole('button', { name: 'Answered', exact: true }).click();
+      await page.getByTestId('studio-view-tab-log').click();
       await expect(page.getByText('No recorded answers available.')).toBeVisible();
     } finally {
       for (const card of cards) await moveJob(card.id, watch.path, '7-archive');

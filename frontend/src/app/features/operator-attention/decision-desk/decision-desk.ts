@@ -7,7 +7,6 @@ import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { catchError, from, map, mergeMap, of, toArray } from 'rxjs';
 import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
-import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import type { TeamDecisionEntry } from '../../decision-records/decision-record';
 import { TeamDecisionListComponent } from './team-decision-list/team-decision-list';
@@ -28,8 +27,15 @@ import {
   type DecisionDetail, type DecisionDetailQuery, type DecisionLink, type DecisionTaskLink,
 } from './decision-detail';
 
+import { TaskService } from '../../../services/task.service';
+import { sumSentence } from '../../../models/work-lanes';
+import { DecisionListReads } from '../decisions-area/decision-list-reads';
+import { DecisionWaitingListComponent } from './decision-waiting-list/decision-waiting-list';
+import { DecisionRoundComponent } from './decision-round/decision-round';
+import type { decisionWaitingGroups, WaitingRow } from './decision-waiting';
+
 const DETAIL_PATH = '/api/operator/attention/detail';
-type DeskView = 'open' | 'answered' | 'team-changes' | 'changes';
+type DeskView = 'open' | 'answered' | 'changes';
 type DetailRead =
   | { state: 'ready'; detail: DecisionDetail }
   | { state: 'denied' | 'unavailable' };
@@ -86,7 +92,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent, TeamDecisionListComponent, ChangeDecisionListComponent],
+  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, DecisionRoundComponent, DecisionWaitingListComponent, StudioIconComponent, TeamDecisionListComponent, ChangeDecisionListComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -94,11 +100,14 @@ class DecisionDeskReads {
 export class DecisionDeskComponent {
   readonly allowed = input.required<boolean>();
   readonly openShortcuts = output<void>();
+  readonly showLog = output<void>();
   readonly openOwner = output<Pick<DecisionQueueRow, 'item' | 'spec'> & { task?: DecisionTaskLink }>();
   readonly openLinkedTask = output<{ task: DecisionTaskLink; event: MouseEvent }>();
   readonly openStandingGrants = output<void>();
   readonly attention = inject(OperatorAttentionService);
   private readonly reads = inject(DecisionDeskReads);
+  protected readonly lists = inject(DecisionListReads);
+  private readonly tasks = inject(TaskService);
   private readonly http = inject(HttpClient);
   readonly actions = inject(DecisionActionService);
   readonly journalEmpty = signal(false);
@@ -112,9 +121,21 @@ export class DecisionDeskComponent {
   private readonly pointPicker = viewChild<ElementRef<HTMLSelectElement>>('pointPicker');
   private readonly evidenceHeading = viewChild<ElementRef<HTMLElement>>('evidenceHeading');
 
-  readonly fixedView = input<DeskView | null>(null); // AGT-5020: a Decisions tab pins one view; #/decision-desk keeps the switch.
-  readonly heading = input('Decision Desk');
-  readonly view = linkedSignal<DeskView>(() => this.fixedView() ?? 'open');
+  readonly view = input.required<DeskView>();
+  readonly heading = input.required<string>();
+  readonly queue = input.required<readonly DecisionQueueRow[]>();
+  readonly panels = input.required<ReturnType<typeof decisionWaitingGroups>>();
+  protected readonly laneSum = computed(() => sumSentence(this.panels().slice(0, 2)
+    .map(panel => ({ label: panel.title, value: panel.count }))));
+  protected readonly visibleDecisions = computed(() => this.panels().flatMap(panel =>
+    panel.groups.flatMap(group => group.rows.flatMap(row => row.decision ? [row.decision] : []))));
+  protected readonly round = signal<WaitingRow | null>(null);
+  protected readonly roundCurrent = computed(() => {
+    const round = this.round();
+    return !!round && this.panels().some(panel => panel.groups.some(group => group.rows.some(row =>
+      row.id === round.id && row.since === round.since && row.action === round.action)));
+  });
+  protected readonly teamOpen = signal(false);
   protected readonly teamEntries = signal<readonly TeamDecisionEntry[]>([]);
   protected readonly pinnedTeamEntries = computed(() => this.teamEntries().filter(entry => entry.pinned));
   protected readonly teamEntriesError = signal(false);
@@ -123,20 +144,13 @@ export class DecisionDeskComponent {
     const detail = this.detail();
     return detail ? JSON.stringify([detail.project, detail.occurrenceId, detail.decisionId]) : null;
   });
-  readonly views = computed<readonly SegmentedOption<DeskView>[]>(() => [
-    { value: 'open', label: `Open ${this.queue().length}`, testid: 'decision-open-count' },
-    { value: 'answered', label: 'Answered' },
-    { value: 'team-changes', label: 'Team changes' },
-    { value: 'changes', label: 'Changes' },
-  ]);
-  readonly queue = computed(() => decisionQueue(this.allowed() ? this.attention.decisions() : []));
   readonly notices = computed(() => decisionQueue(this.allowed() ? this.attention.notices() : []));
   /** AGT-4309: two or more Human Review occurrences can be answered as a group. */
   readonly batchable = computed(() => decisionBatchCandidates(this.queue()).length >= 2);
   /** A submitted group reconnects after a reload even when its occurrences have cleared. */
   readonly batchPending = signal(hasStoredDecisionBatch());
   readonly selectedId = linkedSignal({
-    source: this.queue,
+    source: this.visibleDecisions,
     computation: reconcileDecision,
   });
   readonly selected = computed(() => this.queue().find(row => row.item.id === this.selectedId()));
@@ -207,13 +221,12 @@ export class DecisionDeskComponent {
       onCleanup(() => request.unsubscribe());
     });
     effect(onCleanup => {
-      if (!this.allowed()) return;
+      if (!this.allowed() || this.view() !== 'answered') return;
       const params = new URLSearchParams(location.search);
       const id = params.get('decisionReceipt');
       const project = params.get('decisionProject');
       if (!id || !project) return;
       this.openedReceipt.set(id);
-      if (!untracked(this.fixedView)) this.view.set('answered');
       this.receiptError.set(null);
       this.receiptLoading.set(true);
       const subscription = untracked(() => this.actions.read(project, id).subscribe({
@@ -298,7 +311,7 @@ export class DecisionDeskComponent {
   }
 
   focusSelection(): void {
-    (this.questionHeading() ?? this.pageHeading())?.nativeElement.focus();
+    (this.questionHeading() ?? this.pageHeading())?.nativeElement.focus({ preventScroll: true });
   }
 
   select(id: string): void {
@@ -307,31 +320,21 @@ export class DecisionDeskComponent {
     this.selectedId.set(id);
   }
 
-  onQueueKey(event: KeyboardEvent, id: string): void {
-    const rows = this.queue();
-    const index = rows.findIndex(row => row.item.id === id);
-    const offsets: Record<string, number> = {
-      ArrowDown: (index + 1) % rows.length,
-      ArrowUp: (index + rows.length - 1) % rows.length,
-      Home: 0,
-      End: rows.length - 1,
-    };
-    const next = rows[offsets[event.key]];
-    if (!next) return;
-    event.preventDefault();
-    this.select(next.item.id);
-    const buttons = this.host.nativeElement.querySelectorAll<HTMLButtonElement>('[data-testid="decision-queue-row"]');
-    buttons[offsets[event.key]]?.focus();
+  inspect(id: string): void {
+    this.select(id);
+    afterNextRender(() => this.questionHeading()?.nativeElement.focus(), { injector: this.injector });
   }
 
   refresh(): void {
     this.attention.refresh(true);
+    this.tasks.refresh(true);
+    this.lists.refresh();
     this.retry.update(version => version + 1);
   }
 
   actionFinished(detail?: DecisionDetail): void {
     if (detail) this.reads.rememberOutcome(detail);
-    if (!this.fixedView()) this.view.set('answered');
+    this.showLog.emit();
     this.refresh();
     this.focusAfterRender();
   }
