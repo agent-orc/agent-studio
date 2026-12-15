@@ -79,15 +79,15 @@ test('Documents opens the board by state with kind filters and search; a card op
   await kinds.first().click();
 
   const title = (await board.locator('.document-title').first().innerText()).trim();
-  await board.getByRole('searchbox', { name: 'Search title or key' }).fill(title);
+  await board.getByRole('searchbox', { name: 'Search documents' }).fill(title);
   await expect(cards.first()).toContainText(title);
   expect(await cards.count()).toBeLessThanOrEqual(all);
   await board.locator('.document-title').first().click();
   await expect(page.getByTestId('workbench-viewer')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId('studio-nav-documents')).toHaveAttribute('aria-current', 'page');
 
-  // The old route keeps the list view.
-  await page.goto('/#/workbenches');
+  // List remains available through its direct link.
+  await page.goto('/#/workbenches?view=list');
   await expect(page.getByTestId('workbench-overview')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId('document-board')).toHaveCount(0);
 });

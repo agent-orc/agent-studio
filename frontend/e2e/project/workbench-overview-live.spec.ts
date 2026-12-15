@@ -230,7 +230,7 @@ test('captures the Dossier overview at wide and narrow widths in both themes', a
     }),
   }));
 
-  await page.goto('/#/workbenches');
+  await page.goto('/#/workbenches?view=list');
   await expect(page.getByTestId('workbench-overview')).toBeVisible();
   await expect(page.getByTestId('workbench-overview-item-Agent Studio-admin-design-language'))
     .toBeVisible();
@@ -320,6 +320,7 @@ test('project and central overviews receive a newly created item without reloadi
     await expect(sectionRow).toBeVisible();
     await sectionRow.click();
     await expect(page).toHaveURL(/\/workbenches(?:&|$)/);
+    await page.getByRole('group', { name: 'Documents view' }).getByRole('button', { name: 'List' }).click();
     await expect(page.getByTestId('workbench-overview-scope')).toContainText(projectName!);
 
     fs.mkdirSync(probeDir, { recursive: true });
@@ -365,9 +366,9 @@ test('project and central overviews receive a newly created item without reloadi
     await expect(page.getByTestId('workbench-viewer')).toBeVisible();
     await expect(page.frameLocator('[data-testid="workbench-viewer-frame"]')
       .locator('[data-studio-decision-control]')).toHaveCount(2);
-    // Documents opens the overview of the open Dossier's project.
+    // Documents opens the workspace board from an open Dossier.
     await openSidebarItem(page, 'documents');
-    await expect(page.getByTestId('workbench-overview-scope')).toContainText(projectName!);
+    await expect(page.getByTestId('document-board')).toBeVisible();
 
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
@@ -378,8 +379,8 @@ test('project and central overviews receive a newly created item without reloadi
     }
 
     // The workspace-wide overview keeps its own route.
-    await page.evaluate(() => { location.hash = '#/workbenches'; });
-    await expect(page).toHaveURL(/#\/workbenches(?:&|$)/);
+    await page.evaluate(() => { location.hash = '#/workbenches?view=list'; });
+    await expect(page).toHaveURL(/#\/workbenches\?view=list/);
     await expect(page.getByTestId('workbench-overview-scope')).toHaveCount(0);
     await expect(page.getByTestId(`workbench-overview-item-${projectName}-${id}`)).toBeVisible();
     for (const theme of ['light', 'dark'] as const) {

@@ -142,6 +142,7 @@ for (const theme of ['light', 'dark'] as const satisfies readonly Theme[]) {
       await captureState(page, `escalated-${theme}-${width}`);
 
       await openSidebarItem(page, 'documents');
+      await page.getByRole('group', { name: 'Documents view' }).getByRole('button', { name: 'List' }).click();
       const open = page.locator('[data-testid^="workbench-overview-open-"]').first();
       await expect(open).toBeVisible();
       await open.click();

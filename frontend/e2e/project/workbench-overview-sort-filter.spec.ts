@@ -175,6 +175,12 @@ async function installMocks(page: Page): Promise<void> {
     models: [], source: 'dossier-overview-evidence',
   }));
   await page.route('**/api/crash-recovery/pending**', route => json(route, { pending: [] }));
+  await page.route('**/api/projects/*/milestones**', route => json(route, {
+    milestones: [], days: [], summary: {
+      unreadCount: 0, openCourseCorrections: [], autonomyShare: null,
+      teamMemberDecisions: 0, ownerDecisions: 0, codeChangeByArea: [],
+    },
+  }));
   await page.route('**/api/tasks/archive**', route => json(route, {
     items: [], total: 0, offset: 0, limit: 50,
   }));
@@ -292,11 +298,12 @@ test('Dossier sort and live filter share URL and session state across both overv
   await expect(page.getByTestId('workbench-overview-filter')).toHaveValue('Proposed');
   await expect(decisionSort).toHaveValue('openDecisions');
 
-  const projectRoute = `/#/projects/${PROJECT_ID}/workbenches`;
+  const projectRoute = `/#/projects/${PROJECT_ID}/workbenches?view=list`;
   await openProjectDirectory(page);
   const projectRow = page.getByTestId(`studio-explorer-project-${PROJECT}`);
   if (await projectRow.getAttribute('aria-expanded') === 'false') await projectRow.click();
   await page.getByTestId(`studio-explorer-project-workbenches-${PROJECT}`).click();
+  await page.getByRole('group', { name: 'Documents view' }).getByRole('button', { name: 'List' }).click();
   await expect(page.getByTestId('workbench-overview-scope')).toHaveText(PROJECT);
   const orchestratorClose = page.locator(
     'app-orchestrator-side-sheet.is-open [data-testid="sidesheet-close"]',
@@ -357,7 +364,7 @@ test('Dossier sort and live filter share URL and session state across both overv
 
   await page.getByTestId('workbench-overview-reset').click();
   await expect(page.getByTestId('workbench-overview-filter')).toHaveValue('');
-  await expect(page).toHaveURL(new RegExp(`${PROJECT_ID}/workbenches$`));
+  await expect(page).toHaveURL(new RegExp(`${PROJECT_ID}/workbenches[?]view=list$`, 'i'));
   await expect(pending.nth(0)).toHaveAttribute('data-testid', `workbench-overview-item-${PROJECT}-decision-four`);
 });
 
@@ -391,6 +398,7 @@ test('collapsing pending decisions brings the active Dossiers into the first vie
   await expect(projectRow).toBeVisible();
   if (await projectRow.getAttribute('aria-expanded') === 'false') await projectRow.click();
   await page.getByTestId(`studio-explorer-project-workbenches-${PROJECT}`).click();
+  await page.getByRole('group', { name: 'Documents view' }).getByRole('button', { name: 'List' }).click();
   await expect(page.getByTestId('workbench-overview-scope')).toHaveText(PROJECT);
 
   const decisionHeader = page.getByTestId('workbench-overview-decision-toggle');

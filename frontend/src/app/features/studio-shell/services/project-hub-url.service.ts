@@ -189,7 +189,9 @@ export class ProjectHubUrlService {
     if (tab?.kind === 'workbenches' && tab.projectName) {
       const project = this.projects().find(candidate => candidate.displayName === tab.projectName);
       if (!project) return;
-      this.writeHash(withRouteSegment(window.location.hash, projectDossierRoute(project.id, null)), 'push');
+      const sameOverview = current?.project.id === project.id && current.section === 'workbenches' && !current.workbenchId;
+      const route = projectDossierRoute(project.id, null) + (sameOverview ? current.query : '');
+      this.writeHash(withRouteSegment(window.location.hash, route), sameOverview ? 'replace' : 'push');
       return;
     }
 

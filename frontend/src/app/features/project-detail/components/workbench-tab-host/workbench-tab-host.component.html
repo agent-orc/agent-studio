@@ -3,6 +3,7 @@
     <app-workbench-overview
       [projectName]="projectName()"
       [projectId]="projectId()"
+      [projectNames]="projectNames()"
       (openWorkbench)="openWorkbench.emit($event)" />
   } @placeholder {
     <app-loading-surface kind="list" label="Loading overview…" />

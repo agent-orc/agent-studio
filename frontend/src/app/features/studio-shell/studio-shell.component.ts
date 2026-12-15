@@ -956,7 +956,7 @@ export class StudioShellComponent {
       case 'progress': this.openProgress(this.navProject()); return;
       case 'run': this.tabState.open(target.tab); return;
       case 'chat': this.tabState.open({ kind: 'welcome', page: 'chat' }); return;
-      case 'documents': this.openDocumentBoard(this.activeProjectName()); return;
+      case 'documents': this.openDocumentBoard(); return;
       case 'wiki': {
         const project = this.navProject();
         this.tabState.open(project ? { kind: 'hub', projectName: project, section: 'wiki' } : { kind: 'welcome', page: 'projects' });
@@ -983,16 +983,10 @@ export class StudioShellComponent {
     }
   }
 
-  /**
-   * AGT-5022: Documents opens as the board by state. The board view is route
-   * state (`?board=`) of the Documents route, so the item navigates there and
-   * the route sync opens the view; `#/workbenches` without it stays the list.
-   */
-  private openDocumentBoard(projectName: string | null): void {
-    const path = projectName ? `/projects/${studioProjectSlug(projectName)}/workbenches` : '/workbenches';
-    const target = withRouteSegment(window.location.hash, `${path}?board=1`);
+  private openDocumentBoard(): void {
+    const target = withRouteSegment(window.location.hash, '/workbenches?board=1');
     if (window.location.hash !== target) window.location.hash = target;
-    else this.openWorkbenches(projectName);
+    else this.openWorkbenches(null);
   }
 
   /** AGT-5022: the Instructions page for the picked project, or for the whole workspace with All projects. */

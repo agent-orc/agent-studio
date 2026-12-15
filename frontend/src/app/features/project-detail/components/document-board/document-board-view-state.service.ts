@@ -4,6 +4,7 @@ import { overviewRouteQuery } from '../../state/document-overview-route';
 
 export const DOCUMENT_FILTER_GROUPS = ['kind', 'area', 'facet', 'owner'] as const;
 export type DocumentFilterGroup = typeof DOCUMENT_FILTER_GROUPS[number];
+export type DocumentOverviewView = 'board' | 'list' | 'wiki';
 export type DocumentBoardRows = 'one' | 'kind';
 
 const EMPTY_SELECTION: Readonly<Record<DocumentFilterGroup, readonly string[]>> = {
@@ -12,9 +13,10 @@ const EMPTY_SELECTION: Readonly<Record<DocumentFilterGroup, readonly string[]>> 
 
 @Injectable()
 export class DocumentBoardViewStateService {
-  readonly visible = signal(false);
+  readonly activeView = signal<DocumentOverviewView>('board');
   readonly query = signal('');
   readonly onlyCheck = signal(false);
+  readonly onlyDecisions = signal(false);
   readonly rows = signal<DocumentBoardRows>('one');
   readonly selection = signal(EMPTY_SELECTION);
 
@@ -32,9 +34,12 @@ export class DocumentBoardViewStateService {
     const route = overviewRouteQuery();
     const board = route?.get('board');
     const params = new URLSearchParams(board ?? '');
-    this.visible.set(board != null);
+    const view = route?.get('view');
+    this.activeView.set(view === 'wiki' || view === 'list' ? view
+      : board == null && route?.has('dossier') ? 'list' : 'board');
     this.query.set(params.get('q') ?? '');
     this.onlyCheck.set(params.get('check') === '1');
+    this.onlyDecisions.set(params.get('decisions') === '1');
     this.rows.set(params.get('rows') === 'kind' ? 'kind' : 'one');
     this.selection.set({
       kind: selected(params, 'kind'), area: selected(params, 'area'),
@@ -42,8 +47,8 @@ export class DocumentBoardViewStateService {
     });
   }
 
-  setView(view: 'list' | 'board'): void {
-    this.visible.set(view === 'board');
+  setView(view: DocumentOverviewView): void {
+    this.activeView.set(view);
     this.commit();
   }
 
@@ -54,6 +59,16 @@ export class DocumentBoardViewStateService {
 
   setOnlyCheck(active: boolean): void {
     this.onlyCheck.set(active);
+    this.commit();
+  }
+
+  setOnlyDecisions(active: boolean): void {
+    this.onlyDecisions.set(active);
+    this.commit();
+  }
+
+  clearKind(): void {
+    this.selection.update(selection => ({ ...selection, kind: [] }));
     this.commit();
   }
 
@@ -74,20 +89,27 @@ export class DocumentBoardViewStateService {
   clearFilters(): void {
     this.query.set('');
     this.onlyCheck.set(false);
+    this.onlyDecisions.set(false);
     this.selection.set(EMPTY_SELECTION);
     this.commit();
   }
 
   private commit(): void {
-    if (!overviewRouteQuery()) return;
+    const route = overviewRouteQuery();
+    if (!route) return;
     const params = new URLSearchParams();
     if (this.query().trim()) params.set('q', this.query().trim());
     if (this.onlyCheck()) params.set('check', '1');
+    if (this.onlyDecisions()) params.set('decisions', '1');
     if (this.rows() === 'kind') params.set('rows', 'kind');
     for (const group of DOCUMENT_FILTER_GROUPS) {
       for (const id of this.selection()[group]) params.append(group, id);
     }
-    replaceStudioRouteQuery({ board: this.visible() ? params.toString() || '1' : null });
+    const view = this.activeView();
+    replaceStudioRouteQuery({
+      board: params.toString() || (view === 'board' && route.has('dossier') ? '1' : null),
+      view: view === 'board' ? null : view,
+    });
   }
 }
 
