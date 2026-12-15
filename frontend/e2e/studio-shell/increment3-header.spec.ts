@@ -39,7 +39,13 @@ test('scopes project choices by workspace and uses the sidebar Decisions route f
   const workspace = page.getByTestId('studio-workspace-picker-trigger');
   const project = page.getByTestId('studio-project-picker-trigger');
   const projects = page.getByRole('menu', { name: 'Project picker' });
+  const scopes = page.getByRole('menu', { name: 'Workspace picker' });
 
+  // AGT-5115: without a stored choice the default is the workspace with the most running cards;
+  // the renamed project leaves Engineering without cards here, so choose it explicitly.
+  await expect(workspace).not.toContainText('All workspaces');
+  await workspace.click();
+  await scopes.getByRole('menuitem', { name: ENGINEERING }).click();
   await expect(workspace).toContainText(ENGINEERING);
   await project.click();
   await expect(projects.getByRole('menuitem')).toHaveCount(2);
@@ -49,7 +55,6 @@ test('scopes project choices by workspace and uses the sidebar Decisions route f
   await expect(project).toBeFocused();
 
   await workspace.press('Enter');
-  const scopes = page.getByRole('menu', { name: 'Workspace picker' });
   await expect(scopes.getByRole('menuitem')).toHaveText([ENGINEERING, OPERATIONS, 'All workspaces']);
   await scopes.getByRole('menuitem', { name: OPERATIONS }).click();
   await expect(workspace).toContainText(OPERATIONS);
@@ -103,6 +108,10 @@ test('keeps the complete workspace name clear of the header tools and offline ba
     await checkLayout(page);
     const projectName = (await page.getByTestId('studio-titlebar-project-name').boundingBox())!;
     expect(projectName.width).toBeGreaterThan(70);
+    // AGT-5115: with a project selected the pickers and the tools share one row at 1440 px.
+    const scope = (await page.getByTestId('studio-project-picker-trigger').boundingBox())!;
+    const tools = (await page.getByTestId('studio-global-search-trigger').boundingBox())!;
+    expect(Math.abs((scope.y + scope.height / 2) - (tools.y + tools.height / 2))).toBeLessThan(8);
     await page.screenshot({ path: resolve(results, `header-taskboard-${theme}.png`) });
     await page.getByTestId('studio-workspace-picker-trigger').click();
     await expect(page.getByRole('menu', { name: 'Workspace picker' })).toBeVisible();

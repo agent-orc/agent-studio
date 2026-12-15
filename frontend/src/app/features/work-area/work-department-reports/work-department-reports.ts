@@ -14,5 +14,7 @@ import { DEPARTMENT_STATUS, type OverviewDepartment } from '../models/department
 export class WorkDepartmentReportsComponent {
   readonly reports = input.required<{ rows: readonly OverviewDepartment[]; unavailable: readonly string[] } | null>();
   readonly loading = input.required<boolean>();
+  /** The header's workspace scope the reports come from (AGT-5115). */
+  readonly scope = input('All workspaces');
   protected readonly status = DEPARTMENT_STATUS;
 }

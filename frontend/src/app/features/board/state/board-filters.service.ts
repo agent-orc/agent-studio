@@ -4,6 +4,7 @@ import { TaskService } from '../../../services/task.service';
 import { shortModelName } from '../../../services/format.util';
 import { ClientService } from '../../../services/client.service';
 import { TagRegistryStore } from '../../../services/tag-registry.store';
+import { WorkspaceScopeService } from '../../../services/workspace-scope.service';
 import { projectIdentity } from '../../../services/project-identity.util';
 import { kvValueOf, routeSegmentOf, withKvSegment } from '../../../core/navigation/url-hash.util';
 import { CardDeploymentService } from '../../deployments/services/card-deployment.service';
@@ -49,6 +50,7 @@ export class BoardFiltersService {
   private readonly tagRegistryStore = inject(TagRegistryStore);
   private readonly destroyRef = inject(DestroyRef);
   private readonly deployCards = inject(CardDeploymentService);
+  private readonly workspaceScope = inject(WorkspaceScopeService);
   constructor() {
     if (typeof window === 'undefined') return;
     const syncHashFilters = () => this.readFilterHash();
@@ -140,7 +142,14 @@ export class BoardFiltersService {
   // ---------- filtered grouped feed ----------
 
   readonly boardActive = signal(false);
-  readonly hasBoardFilter = computed(() => this.activeProjects().size > 0 || this.hasActiveFiltersOrSearch());
+  /**
+   * AGT-5115: without a project scope the board shows the projects of the
+   * header's workspace; null when All workspaces is chosen.
+   */
+  private readonly workspaceProjects = computed(() =>
+    this.activeProjects().size > 0 ? null : this.workspaceScope.projectNames());
+  readonly hasBoardFilter = computed(() =>
+    this.activeProjects().size > 0 || this.workspaceProjects() !== null || this.hasActiveFiltersOrSearch());
   private readonly fullBoard = signal<GroupedJobs | null>(null);
   readonly loadingFilterMatches = signal(false);
   readonly filterLoadFailed = signal(false);
@@ -209,7 +218,8 @@ export class BoardFiltersService {
       ? collectPendingReleaseTargets(grouped)
       : EMPTY_TASK_REFS;
     const query = this.searchQuery().trim().toLowerCase();
-    const noFilters = active.size === 0 && !ownerId && !dependsOnKey && types.size === 0
+    const workspace = active.size === 0 ? this.workspaceScope.projectNames() : null;
+    const noFilters = active.size === 0 && !workspace && !ownerId && !dependsOnKey && types.size === 0
       && tagIds.size === 0 && !stalledIntegrationOnly && !waitingForReleaseOnly
       && environmentFilter === 'all' && !query;
     if (noFilters) return grouped;
@@ -230,6 +240,7 @@ export class BoardFiltersService {
     };
     const filterJobs = (jobs: TaskInfo[]) => jobs.filter(j => {
       if (active.size > 0 && !active.has(j.projectName)) return false;
+      if (workspace && !workspace.has(j.projectName)) return false;
       if (ownerId && j.ownerClientId !== ownerId) return false;
       if (dependsOnKey) {
         const refs = j.references;

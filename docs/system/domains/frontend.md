@@ -145,6 +145,17 @@ existing security read permission. The Runbooks tab reads definitions for the
 selected project and links to the existing project Deploy Runbooks view.
 See [Run area data sources](../../design/README.md#run-area).
 
+The header's workspace select scopes the views (AGT-5115).
+`WorkspaceScopeService` (`services/workspace-scope.service.ts`) holds the
+choice, keeps it per browser and defaults to the workspace with the most
+running cards, then the most open cards, then the registry default. Overview,
+Taskboard (All projects), Projects, Decisions, Development, Delivery,
+Operations and the sidebar Taskboard and Decisions counts read cards and
+projects through it; All workspaces, or a workspace that holds every active
+project, applies no filter. Opening a project makes its workspace the scope.
+Facts without a project (installation, hosts, quota, change records) stay in
+every scope. A new view with workspace-wide data reads through the same service.
+
 ## Runtime token sets and foreground roles
 
 `ThemeService` owns two independent choices. `atp.studio.theme` remains the
@@ -345,6 +356,7 @@ stylesheet. Angular counts 1 kB as 1,000 bytes.
 | 11 November 2026 (AGT-3745), before | `develop` at `3c3f72609` | 2,100,405 B | 2,050 kB | 2,102 kB |
 | 11 November 2026 (AGT-3745), after | AGT-3745 delivery | 1,922,039 B | 1,980 kB | 2,114 kB |
 | 28 November 2026 (AGT-4272) | Direction 4 synthesis | 1,998,675 B | 2,060 kB | 2,114 kB |
+| 15 December 2026 (AGT-5115) | Projects page Work area deferred | 2,041,394 B | 2,060 kB | 2,116 kB |
 
 The rule: `maximumWarning` sits about 3 % and `maximumError` about 10 %
 above the last measured initial total. Ordinary growth from several

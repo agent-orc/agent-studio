@@ -27,7 +27,7 @@
     <section class="desk-history" aria-labelledby="desk-answered">
       <h2 id="desk-answered">Answered decisions</h2>
       @if (receiptLoading()) { <p role="status">Loading receipt…</p> } @if (receiptError(); as message) { <p role="alert">{{ message }}</p> }
-      @defer (on immediate) { <app-decision-history [entries]="lists.log.hasValue() ? lists.log.value() : null" [error]="!!lists.log.error()" [opened]="openedReceipt()" [linkTemplate]="evidenceLink" (emptyChange)="journalEmpty.set($event)" /> }
+      @defer (on immediate) { <app-decision-history [entries]="lists.logEntries()" [error]="!!lists.log.error()" [opened]="openedReceipt()" [linkTemplate]="evidenceLink" (emptyChange)="journalEmpty.set($event)" /> }
       @if (history(); as entries) {
         @for (entry of entries; track entry.project + ':' + entry.occurrenceId) {
           @if (value(entry.recordedChoice); as choice) {

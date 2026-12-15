@@ -5,7 +5,7 @@ import { map, timer } from 'rxjs';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import type { TaskInfo } from '../../../../models/task.model';
 import { laneAge } from '../../../../models/work-lanes';
-import { TaskService } from '../../../../services/task.service';
+import { WorkspaceScopeService } from '../../../../services/workspace-scope.service';
 import { BackupStatusPanelComponent, isBackupOverview, overviewLabel, overviewTone, type BackupOverview } from '../../../backups';
 import { EnvironmentHealthOverviewComponent } from '../../../environment-health';
 import { ServerReadinessPanelComponent } from '../../../server-readiness';
@@ -34,7 +34,8 @@ export class RunOperationsComponent {
   /** The usage snapshot the shell reads (`GET /api/usage/cockpit`). */
   readonly usage = input<RunUsageSnapshot | null>(null);
 
-  private readonly tasks = inject(TaskService);
+  /** AGT-5115: escalations of the header's workspace; production, backups and slots are shared. */
+  private readonly scope = inject(WorkspaceScopeService);
   private readonly http = inject(HttpClient);
   private readonly clock = toSignal(timer(0, 60_000).pipe(map(() => Date.now())), { initialValue: Date.now() });
 
@@ -48,8 +49,8 @@ export class RunOperationsComponent {
     const value = readValue(this.backupRead());
     return isBackupOverview(value) ? value : null;
   });
-  protected readonly escalated = computed(() => this.tasks.grouped().escalated ?? []);
-  protected readonly infrastructure = computed(() => infrastructureEscalations(this.tasks.grouped()));
+  protected readonly escalated = computed(() => this.scope.grouped().escalated ?? []);
+  protected readonly infrastructure = computed(() => infrastructureEscalations(this.scope.grouped()));
   protected readonly coding = computed(() => this.usage()?.slots.find(pool => pool.name === 'remote') ?? null);
 
   protected readonly backupInactive = computed(() => {

@@ -4,8 +4,10 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { GroupedJobs, TaskInfo } from '../../../models/task.model';
+import type { GroupedJobs, RegistryWorkspaceListItem, TaskInfo } from '../../../models/task.model';
+import { ProjectLookupService } from '../../../services/project-lookup.service';
 import { TaskService } from '../../../services/task.service';
+import { WorkspaceScopeService } from '../../../services/workspace-scope.service';
 import { WorkOverviewComponent } from './work-overview';
 
 function card(projectName: string, state: string, id: string, enteredLaneAt = new Date().toISOString()): TaskInfo {
@@ -32,12 +34,13 @@ function numbers(root: HTMLElement, selector: string): number[] {
 describe('WorkOverviewComponent (AGT-5020)', () => {
   afterEach(() => TestBed.inject(HttpTestingController).verify({ ignoreCancelled: true }));
 
-  async function render(): Promise<HTMLElement> {
+  async function render(prepare?: () => void): Promise<HTMLElement> {
     await TestBed.configureTestingModule({
       imports: [WorkOverviewComponent],
       providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     }).compileComponents();
     TestBed.inject(TaskService).grouped.set(GROUPED);
+    prepare?.();
     const fixture = TestBed.createComponent(WorkOverviewComponent);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -76,6 +79,31 @@ describe('WorkOverviewComponent (AGT-5020)', () => {
       const cells = numbers(root, `[data-testid="work-project-group"][data-group="${group}"]`);
       const total = root.querySelector(`[data-testid="work-project-total-group"][data-group="${group}"]`);
       expect(Number(total?.textContent)).toBe(cells.reduce((sum, value) => sum + value, 0));
+    }
+  });
+
+  it('shows only the cards and projects of the workspace chosen in the header (AGT-5115)', async () => {
+    const stored = localStorage.getItem('studio.workspaceScope');
+    try {
+      const workspace = (id: string, name: string): RegistryWorkspaceListItem => ({
+        id, displayName: id.toUpperCase(), sortOrder: 0, isDefault: false, color: null, createdAt: '',
+        projects: [{ id: name.toLowerCase(), displayName: name, workspaceId: id, archived: false } as RegistryWorkspaceListItem['projects'][number]],
+      });
+      const root = await render(() => {
+        TestBed.inject(ProjectLookupService).setWorkspaces([workspace('ws-a', 'Alpha'), workspace('ws-b', 'Beta')]);
+        TestBed.inject(WorkspaceScopeService).select('ws-a');
+      });
+
+      expect(text(root, 'work-overview-scope')).toBe('WS-A');
+      expect(text(root, 'work-overview-meta')).toContain('4 open cards');
+      expect(text(root, 'work-tile-escalated-value')).toBe('0');
+      expect([...root.querySelectorAll('[data-testid="work-overview-running-row"]')].map(row => row.textContent))
+        .toEqual([expect.stringContaining('A-3')]);
+      expect([...root.querySelectorAll('[data-testid="work-project-row"]')].map(row => row.getAttribute('data-project')))
+        .toEqual(['Alpha']);
+    } finally {
+      if (stored === null) localStorage.removeItem('studio.workspaceScope');
+      else localStorage.setItem('studio.workspaceScope', stored);
     }
   });
 });

@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, signal } f
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { EMPTY, catchError, of, startWith, switchMap } from 'rxjs';
 import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
+import { WorkspaceScopeService } from '../../../../services/workspace-scope.service';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import {
   buildToHostSeconds, deployNumber, environmentRows, formatSeconds, formatUtc, installationEnvironments,
@@ -42,11 +43,14 @@ export class RunDeliveryComponent {
   readonly view = input.required<'environments' | 'flow' | 'history' | 'runbooks'>();
 
   private readonly http = inject(HttpClient);
+  /** AGT-5115: project environments and runbooks of the header's workspace; the deploy history is the Studio's own. */
+  private readonly scope = inject(WorkspaceScopeService);
   protected readonly matrix = runRead(this.http.get<RunMatrix>('/api/deploy/matrix'));
   protected readonly recordPage = runRead(recentDeployRecords(this.http));
 
   protected readonly production = computed(() => studioInstallation(readValue(this.matrix())));
-  protected readonly environments = computed(() => environmentRows(readValue(this.matrix())));
+  protected readonly environments = computed(() => environmentRows(readValue(this.matrix()))
+    .filter(row => this.scope.includes(row.project)));
   protected readonly installationRows = computed(() => installationEnvironments(this.production()?.installation));
   protected readonly productionNumber = computed(() => deployNumber(liveDeploy(this.production()?.installation, this.records())));
   private readonly windowPage = computed(() => this.view() === 'environments' ? readValue(this.recordPage()) : null);
@@ -54,10 +58,13 @@ export class RunDeliveryComponent {
     switchMap(page => page ? deployRecordsInWindow(this.http, page) : EMPTY),
   ));
 
-  protected readonly projects = computed(() => readValue(this.matrix())?.projects ?? []);
+  protected readonly projects = computed(() => (readValue(this.matrix())?.projects ?? [])
+    .filter(row => this.scope.includes(row.projectId)));
   protected readonly selectedProject = signal('');
   protected readonly runbookProject = computed(() => this.view() === 'runbooks'
-    ? this.selectedProject() || this.production()?.project || this.projects()[0]?.projectId || '' : '');
+    ? this.projects().find(row => row.projectId === this.selectedProject())?.projectId
+      || this.projects().find(row => row.projectId === this.production()?.project)?.projectId
+      || this.projects()[0]?.projectId || '' : '');
   protected readonly runbookList = toSignal(toObservable(this.runbookProject).pipe(
     switchMap(project => project
       ? this.http.get<DeliveryRunbook[]>(`/api/projects/${encodeURIComponent(project)}/deploy/runbooks`).pipe(

@@ -243,6 +243,20 @@
   }
 }
 
+// AGT-5115: from 1280 px the header keeps the prototype's single row. The
+// scope gives way first: the project label ellipsizes and a long workspace
+// name wraps inside its button; the tools keep their size.
+@media (width >= 1280px) {
+  .studio-topbar {
+    flex-wrap: nowrap;
+
+    &__scope { flex: 1 1 0; }
+    &__actions { flex: 0 0 auto; }
+    .studio &__workspace { flex: 0 4 auto; min-width: 12ch; }
+    .studio-titlebar__picker { flex: 0 1 auto; }
+  }
+}
+
 // -------------------------------------------------------------------------
 // View bar: view name, the area's view tabs, and the view's own actions.
 // -------------------------------------------------------------------------

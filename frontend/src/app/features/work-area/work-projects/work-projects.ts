@@ -10,6 +10,7 @@ import { isTerminalTaskState, TaskState, type RegistryWorkspaceListItem } from '
 import { RECENT_COMPLETED_DAYS, projectWorkTable, sum, type ProjectWorkRow, type ProjectWorkTable } from '../../../models/work-lanes';
 import { ProjectLookupService } from '../../../services/project-lookup.service';
 import { TaskService } from '../../../services/task.service';
+import { WorkspaceScopeService } from '../../../services/workspace-scope.service';
 import { WorkProjectTableComponent } from '../work-project-table/work-project-table';
 
 const PROJECTS_PER_WORKSPACE = 5;
@@ -33,28 +34,35 @@ export class WorkProjectsComponent {
 
   private readonly tasks = inject(TaskService);
   private readonly lookup = inject(ProjectLookupService);
+  /** The header's workspace scope (AGT-5115): only the projects of that workspace. */
+  private readonly scope = inject(WorkspaceScopeService);
+  private readonly scopedWorkspaces = computed(() => {
+    const id = this.scope.workspaceId();
+    return id ? this.workspaces().filter(workspace => workspace.id === id) : this.workspaces();
+  });
   protected readonly query = signal('');
   protected readonly showLanes = signal(false);
   protected readonly recentDays = RECENT_COMPLETED_DAYS;
   private readonly expanded = signal<ReadonlySet<string>>(new Set());
 
   private readonly all = computed(() => projectWorkTable(
-    this.tasks.grouped(),
-    this.lookup.allProjects().filter(project => !project.archived).map(project => project.displayName),
+    this.scope.grouped(),
+    this.lookup.allProjects().filter(project => !project.archived && this.scope.includes(project.displayName))
+      .map(project => project.displayName),
     Date.now(),
   ));
   protected readonly projectCount = computed(() => this.all().rows.length);
   protected readonly openCount = computed(() => this.all().totals.open);
   protected readonly completedCount = computed(() => this.all().totals.completedRecent);
   protected readonly workspaceName = computed(() => {
-    const workspaces = this.workspaces();
+    const workspaces = this.scopedWorkspaces();
     return workspaces.length === 1 && this.all().rows.every(row =>
       workspaces[0].projects.some(project => project.displayName === row.project))
       ? workspaces[0].displayName : null;
   });
   private readonly decisions = computed(() => {
     const counts = new Map<string, number>();
-    for (const card of openDecisionCards(this.tasks.jobs())) {
+    for (const card of openDecisionCards(this.scope.jobs())) {
       if (isTerminalTaskState(card.state)) continue;
       counts.set(card.projectName, (counts.get(card.projectName) ?? 0) + 1);
     }
@@ -90,7 +98,7 @@ export class WorkProjectsComponent {
   });
   protected readonly portfolio = computed(() => {
     const rows = new Map(this.table().rows.map(row => [row.project, row]));
-    const workspaces = this.workspaces().map(workspace => {
+    const workspaces = this.scopedWorkspaces().map(workspace => {
       const projects = workspace.projects.flatMap(project => {
         const row = rows.get(project.displayName);
         if (!row) return [];
