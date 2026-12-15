@@ -1193,7 +1193,6 @@
     "src/mockups/usage-chips/app/usage-chips.fixtures.ts#COST_STALE",
     "src/mockups/usage-chips/app/usage-chips.fixtures.ts#COST_UNKNOWN",
     "src/mockups/usage-chips/app/usage-chips.fixtures.ts#COST_ZERO",
-    "src/mockups/usage-chips/app/usage-chips.fixtures.ts#SLOTS_PARTIAL",
-    "src/testing/dossier-references.ts#DOSSIER_FIXTURE"
+    "src/mockups/usage-chips/app/usage-chips.fixtures.ts#SLOTS_PARTIAL"
   ]
 }

@@ -1,7 +1,7 @@
-import { effect, inject, signal, untracked, type Signal } from '@angular/core';
+import { computed, effect, inject, signal, untracked, type Signal } from '@angular/core';
 import { defer, map, type Observable } from 'rxjs';
+import { DossierCatalogueService } from '../../../services/dossier-catalogue.service';
 import { InstructionCatalogService, instructionsInProject } from '../../../services/instruction-catalog.service';
-import { ProjectDocsService } from '../../../services/project-docs.service';
 import { ProjectGoalsService } from '../../../services/project-goals.service';
 import type { StudioNavItemId } from '../studio-nav.model';
 
@@ -13,12 +13,14 @@ export function sidebarCounts(scope: {
   goalsProject: Signal<string | null>;
   item: Signal<StudioNavItemId>;
 }) {
-  const docs = inject(ProjectDocsService);
+  const dossiers = inject(DossierCatalogueService);
   const goals = inject(ProjectGoalsService);
   const instructions = inject(InstructionCatalogService);
-  const documents = inventory('documents', () => scope.available()
-    ? docs.getWorkbenchOverview().pipe(map(overview => overview.items?.length))
-    : undefined);
+  effect(() => {
+    if (!scope.available()) return;
+    untracked(() => dossiers.ensureLoaded().subscribe());
+  });
+  const documents = computed(() => scope.available() ? dossiers.overview()?.items?.length : undefined);
   const goalList = inventory('goals', () => {
     const project = scope.available() ? scope.goalsProject() : null;
     return project ? goals.list(project).pipe(map(list => list.items?.length)) : undefined;

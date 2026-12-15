@@ -90,7 +90,7 @@ export class WorkbenchOverviewComponent {
     .reduce((count, item) => count + (item.workbench.assumedDecisionCount ?? 0), 0));
 
   refreshDecisions(): void {
-    this.load(this.catalogueProject(), false);
+    this.load(this.catalogueProject(), false, true);
   }
 
   readonly overview = signal<WorkbenchOverview | null>(null);
@@ -192,7 +192,7 @@ export class WorkbenchOverviewComponent {
     if (item.workbench.valid) this.openWorkbench.emit(item);
   }
   refresh(): void {
-    this.scheduleRefresh();
+    this.load(this.catalogueProject(), false, true);
   }
   resetView(): void {
     this.viewState.reset();
@@ -248,7 +248,7 @@ export class WorkbenchOverviewComponent {
       this.load(this.catalogueProject(), false);
     }, 80);
   }
-  private load(projectName: string | null, clear: boolean): void {
+  private load(projectName: string | null, clear: boolean, refresh = false): void {
     const generation = ++this.requestGeneration;
     this.loading.set(true);
     this.error.set(false);
@@ -258,7 +258,7 @@ export class WorkbenchOverviewComponent {
       this.referenceStatusesLoading.set(false);
       this.productStatesByItem.set(new Map());
     }
-    this.docs.getWorkbenchOverview(projectName).subscribe({
+    this.docs.getWorkbenchOverview(projectName, { refresh }).subscribe({
       next: overview => {
         if (generation !== this.requestGeneration) return;
         this.overview.set(overview);

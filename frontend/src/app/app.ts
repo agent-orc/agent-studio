@@ -834,6 +834,11 @@ export class App implements OnInit, OnDestroy {
       else if (statusKnown && !allowed && this.studioInitialized) untracked(() => this.teardownStudio());
     });
     effect(() => {
+      if (!this.auth.studioAllowed() || !this.shellAccess.operator()) return;
+      const needsFeed = this.studioTabState.activeTab()?.kind !== 'board' || this.projectOverlays.orchFeedProject() !== null;
+      untracked(() => this.orchestratorFeedStore.start(needsFeed));
+    });
+    effect(() => {
       if (this.projectHubUrls.appliedRevision() === 0) return;
       // Project Hub resolves the stable-ID Document routes as well as hub pages.
       const route = parseStudioRoute(window.location.hash);
@@ -1142,7 +1147,6 @@ export class App implements OnInit, OnDestroy {
   ngOnInit() { this.auth.initialize(); }
   private initializeStudio(): void {
     if (this.studioInitialized) return; this.studioInitialized = true;
-    if (this.shellAccess.operator()) this.orchestratorFeedStore.start();
     // Backlog-lane spec: hydrate the filter bar from the URL hash before
     // rendering so a bookmark or copy-paste lands on the same view.
     this.boardFilters.hydrateFromUrl();

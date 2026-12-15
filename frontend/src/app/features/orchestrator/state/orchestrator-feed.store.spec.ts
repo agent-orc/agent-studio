@@ -48,4 +48,28 @@ describe('OrchestratorFeedStore', () => {
     store.markAlertsSeen();
     expect(store.freshAlertCount()).toBe(0);
   });
+
+  it('polls lane stalls on the board and resumes the feed immediately when leaving it', () => {
+    vi.useFakeTimers();
+    const store = TestBed.inject(OrchestratorFeedStore);
+    const http = TestBed.inject(HttpTestingController);
+    const stalls = (request: { url: string }) => request.url === '/api/watcher/stalls';
+    const feed = (request: { url: string }) => request.url === '/api/runner/orchestrator-feed';
+    try {
+      store.start(false);
+      http.expectOne(stalls).flush({ cases: [] });
+      vi.advanceTimersByTime(10_000);
+      http.expectOne(stalls).flush({ cases: [] });
+      http.expectNone(feed);
+      store.start(true);
+      http.expectOne(feed).flush({ entries: [] });
+      store.start(false);
+      vi.advanceTimersByTime(10_000);
+      http.expectOne(stalls).flush({ cases: [] });
+      http.expectNone(feed);
+    } finally {
+      store.stop();
+      vi.useRealTimers();
+    }
+  });
 });
