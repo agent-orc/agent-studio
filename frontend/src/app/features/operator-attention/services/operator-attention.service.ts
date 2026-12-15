@@ -163,9 +163,10 @@ export class OperatorAttentionService {
 
   refresh(forceDossiers = false): void {
     if (!this.dossierInFlight && (forceDossiers || Date.now() - this.lastDossierRead >= 30_000)) {
+      const refreshOverview = forceDossiers || (this.readinessActive && this.lastDossierRead > 0);
       this.dossierInFlight = true;
       this.lastDossierRead = Date.now();
-      this.docs.getWorkbenchOverview().subscribe({
+      this.docs.getWorkbenchOverview(null, { refresh: refreshOverview }).subscribe({
         next: overview => {
           this.dossierInFlight = false;
           if (!Array.isArray(overview?.items)) {

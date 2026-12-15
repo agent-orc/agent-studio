@@ -74,6 +74,7 @@ export class JobsHubClient {
   readonly connectionChangedAtUtc = signal<string | null>(null);
   /** Latest Dossier change on the same shared hub connection. */
   readonly workbenchEvent = signal<WorkbenchHubEvent | null>(null);
+  readonly workbenchCatalogueRevision = signal(0);
   /** Monotonic refresh hint for the central Task Server Chat History view. */
   readonly orchestratorContextsRevision = signal(0);
   /** Latest native agent-plan update, delivered on the shared jobs hub. */
@@ -86,6 +87,7 @@ export class JobsHubClient {
   private handlers: JobsHubHandlers | null = null;
   private coldRetryHandle: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
+  private hasConnected = false;
 
   // Matches the task spec's auto-reconnect schedule (0s, 2s, 5s, 10s, 30s).
   private static readonly RECONNECT_DELAYS_MS = [0, 2000, 5000, 10000, 30000];
@@ -122,7 +124,10 @@ export class JobsHubClient {
     if (handlers.runnerStatusChanged) conn.on('runnerStatusChanged', handlers.runnerStatusChanged);
     if (handlers.cliStarted) conn.on('cliStarted', handlers.cliStarted);
     if (handlers.cliFinished) conn.on('cliFinished', handlers.cliFinished);
-    const workbenchEvent = (event: WorkbenchHubEvent) => this.workbenchEvent.set(event);
+    const workbenchEvent = (event: WorkbenchHubEvent) => {
+      this.workbenchEvent.set(event);
+      this.workbenchCatalogueRevision.update(revision => revision + 1);
+    };
     conn.on('workbenchCreated', workbenchEvent);
     conn.on('workbenchUpdated', workbenchEvent);
     conn.on('workbenchDecisionRecorded', workbenchEvent);
@@ -255,6 +260,10 @@ export class JobsHubClient {
   }
 
   private publishWorkbenchReconnect(): void {
+    // The first connection is part of startup. Later connections may have
+    // missed Dossier changes while the socket was down.
+    if (this.hasConnected) this.workbenchCatalogueRevision.update(revision => revision + 1);
+    this.hasConnected = true;
     this.workbenchEvent.set({
       type: 'reconnected',
       projectName: null,

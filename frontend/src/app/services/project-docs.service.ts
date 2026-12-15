@@ -6,6 +6,7 @@ import {
   HttpParams,
 } from '@angular/common/http';
 import { catchError, map, of, throwError } from 'rxjs';
+import { DossierCatalogueService } from './dossier-catalogue.service';
 import {
   ArchitectureOverview,
   CardWritingGuide,
@@ -69,6 +70,7 @@ export function sanitizeWikiSearchSnippet(snippet: string): string {
 @Injectable({ providedIn: 'root' })
 export class ProjectDocsService {
   private readonly http = inject(HttpClient);
+  private readonly dossierCatalogue = inject(DossierCatalogueService);
   private readonly baseUrl = '/api';
 
   getSecurityOverview(projectName: string) {
@@ -218,9 +220,13 @@ export class ProjectDocsService {
     );
   }
 
-  getWorkbenchOverview(projectName: string | null = null) {
+  getWorkbenchOverview(projectName: string | null = null, options?: { refresh?: boolean }) {
+    if (!projectName) {
+      if (options?.refresh) this.dossierCatalogue.invalidate();
+      return this.dossierCatalogue.getOverview();
+    }
     return this.http.get<WorkbenchOverview>(`${this.baseUrl}/workbenches`, {
-      params: projectName ? { project: projectName } : {},
+      params: { project: projectName },
     });
   }
 
