@@ -1,18 +1,22 @@
-<section class="progress" data-testid="progress-story" [attr.data-project]="store.project()" [attr.data-filter]="store.filter()"
+<section class="progress" data-testid="progress-story" [attr.data-project]="store.project()" [attr.data-workspace]="store.workspace() ? 'true' : null" [attr.data-filter]="store.filter()"
          aria-labelledby="progress-title">
   <header class="progress__head">
     <div>
       <h1 class="progress__title" id="progress-title">Progress &amp; Story</h1>
       <p class="progress__meta" data-testid="progress-meta">
         @if (store.project(); as project) { Milestones of <strong>{{ project }}</strong> · }
+        @else if (store.workspace()) {
+          Milestones of <strong>{{ store.projects().length }} {{ store.projects().length === 1 ? 'project' : 'projects' }}</strong> in {{ scopeLabel() }} ·
+        }
         The Chronicler proposes milestones, the team lead confirms them. Nothing here blocks the team.
       </p>
     </div>
+    @if (allowed()) { <ng-content select="[progressFilter]" /> }
   </header>
 
   @if (!allowed()) {
     <p class="progress__empty" data-testid="progress-not-allowed">Progress &amp; Story is for owner and operator sessions.</p>
-  } @else if (!store.project()) {
+  } @else if (!store.project() && !store.workspace()) {
     <p class="progress__empty" data-testid="progress-no-project">Choose a project in the project picker to see its milestones.</p>
   } @else if (store.list(); as list) {
     <app-progress-digest-header [summary]="list.summary" [listed]="listed()" />
@@ -23,6 +27,9 @@
     </div>
 
     @if (store.error(); as error) { <p class="progress__error" role="alert" data-testid="progress-error">{{ error }}</p> }
+    @if (store.failedProjects().length) {
+      <p class="progress__error" role="alert" data-testid="progress-failed-projects">Could not read the milestones of {{ store.failedProjects().join(', ') }}.</p>
+    }
 
     @for (chapter of chapters(); track chapter.day.date) {
       <section class="chapter" data-testid="progress-day" [attr.data-date]="chapter.day.date" [attr.aria-label]="dayTitle(chapter.day.date, now)">
@@ -39,7 +46,7 @@
         </header>
         <div class="chapter__rail">
           @for (milestone of chapter.milestones; track milestone.id) {
-            <app-milestone-card [milestone]="milestone" />
+            <app-milestone-card [milestone]="milestone" [showProject]="store.workspace()" />
           }
         </div>
       </section>

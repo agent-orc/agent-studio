@@ -1,5 +1,9 @@
 <section aria-label="Task journey analytics" class="journeys">
-  <div class="journeys__filters">
+  <div class="journeys__filters" data-testid="journey-filters">
+    <app-filter-select label="Project" allLabel="All projects" testid="journey-project-filter"
+                       [options]="projectOptions()" [value]="activeProject()" (valueChange)="project.set($event)" />
+    <app-filter-select label="Model" allLabel="All models" testid="journey-model-filter"
+                       [options]="modelOptions()" [value]="activeModel()" (valueChange)="model.set($event)" />
     <div class="journeys__control">
       <span class="studio-label">Metric</span>
       <sui-segmented-control ariaLabel="Metric" [options]="metrics" [value]="metric()" (valueChange)="metric.set($event)" />
@@ -31,7 +35,7 @@
     <div class="studio-metric">
       <span class="studio-metric__label">Completed journeys</span>
       <strong class="studio-metric__value">{{ stats.count }}</strong>
-      <small>{{ data().tasks.length }} in the project window</small>
+      <small>{{ data().tasks.length }} in the window</small>
     </div>
     <div class="studio-metric">
       <span class="studio-metric__label">{{ metricLabel() }} median</span>

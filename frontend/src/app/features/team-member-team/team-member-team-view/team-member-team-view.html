@@ -13,7 +13,7 @@
 <ng-template #verification>
   @if (showVerification()) { <app-owner-step-up [disabled]="!!busy()" (verified)="verificationCompleted()" /> }
 </ng-template>
-  @if (teamMemberId()) {
+  @if (teamMemberId() && !workspaceGoals()) {
   <header class="team-header" [class.team-header--goals]="goalsProject()">
     <div>
       <button type="button" class="team-link" (click)="open(null)">← Team</button>
@@ -61,6 +61,7 @@
   } @else if (dispatchProject(); as project) {
     <app-dispatch-review [workspaces]="workspaces()" [projectId]="project" />
   } @else if (goalsProject(); as project) { <app-goals-view [workspaces]="workspaces()" [projectId]="project" [goalKey]="goalKey()" />
+  } @else if (workspaceGoals()) { <app-workspace-goals />
   } @else if (teamMemberId() === 'magazine') {
     @if (selectedWorkspaces().length) {
       <app-weekly-issue-view [workspaceId]="workspaceId()" [issueId]="issueId()" />

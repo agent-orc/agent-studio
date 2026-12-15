@@ -40,6 +40,7 @@ export function teamTabLabel(tab: TeamTab, projects: readonly { id: string; disp
   if (!id) return 'Team';
   if (id === 'departments') return 'Departments';
   if (id === 'magazine') return 'Magazine';
+  if (id === 'goals') return 'Goals';
   if (id === 'catalog') return 'Team catalog';
   if (id === 'editor') return 'Workspace team editor';
   if (id === 'evaluation') return 'Workspace team evaluation';

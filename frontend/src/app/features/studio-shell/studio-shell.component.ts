@@ -50,6 +50,7 @@ import { WorkspaceManagerService } from '../../core/workspace/workspace-manager.
 import { WorkspaceOverlaysService } from '../../core/workspace/workspace-overlays.service';
 import { ProjectLookupService } from '../../services/project-lookup.service';
 import { WorkspaceScopeService } from '../../services/workspace-scope.service';
+import { sameProjects } from '../../core/workspace/per-project-reads';
 import { ThemeService } from './services/theme.service';
 import { ExplorerWorkspaceTreeComponent } from './components/explorer-workspace-tree/explorer-workspace-tree.component';
 import {
@@ -69,7 +70,6 @@ import { ExplorerWorkbenchStateService } from './services/explorer-workbench-sta
 import type { ProjectSidebarRow } from './studio-shell.project-rows';
 import { activeRegistryWorkspaces, archivedTabProject, visibleProjectRows } from './studio-shell.archive-state';
 import type { MagazineTab, RunPageTab, StudioTab } from '../../core/navigation/studio-tab';
-import { replaceStudioRoute } from '../../core/navigation/studio-route';
 import { studioProjectSlug } from '../../core/navigation/studio-project-slug.util';
 import { teamTabLabel } from './studio-shell.tab-labels';
 import { taskIdFromKey, titleFromDocumentPath, truncateTabTitle } from './studio-shell.tab-labels';
@@ -85,6 +85,9 @@ import { DecisionsAreaComponent } from '../operator-attention/lazy';
 import { WorkOverviewComponent, WorkProjectsComponent } from '../work-area';
 import { RunAreaComponent } from '../run-area';
 import { MilestoneDigestStore, ProgressStoryComponent } from '../progress-story';
+import { WorkspaceJourneysComponent } from '../project-cycle-time';
+import { WorkspaceWikiComponent } from './components/workspace-wiki/workspace-wiki.component';
+import { FilterSelectComponent } from '../../components/filter-select/filter-select.component';
 import { UsageDetailSurfaceComponent } from '../usage-cockpit/lazy';
 import { WorkspaceQuotaBannerComponent } from '../quota';
 import { AccountControlComponent, ProjectDragDropService } from '../shell';
@@ -119,7 +122,7 @@ import { buildExplorerWorkspaceGroups } from './components/explorer-workspace-tr
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, RunAreaComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
+  imports: [NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, WorkspaceJourneysComponent, WorkspaceWikiComponent, FilterSelectComponent, RunAreaComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -199,9 +202,10 @@ export class StudioShellComponent {
   readonly activeTab = this.tabState.activeTab;
   readonly goalsViewActive = computed(() => {
     const tab = this.activeTab();
-    return tab?.kind === 'team' && /^goals:.+/.test(tab.teamMemberId ?? '');
+    return tab?.kind === 'team' && /^goals(?::.+)?$/.test(tab.teamMemberId ?? '');
   });
   readonly structureComponent = signal<Type<unknown> | null>(null);
+
   readonly magazineComponent = signal<Type<unknown> | null>(null);
   readonly teamComponent = signal<Type<unknown> | null>(null);
   private readonly teamLoader = effect(() => { if (this.activeTab()?.kind === 'team' && !this.teamComponent()) void import('../team-member-team/team-member-team-view/team-member-team-view').then(m => this.teamComponent.set(m.TeamMemberTeamViewComponent)); });
@@ -329,14 +333,31 @@ export class StudioShellComponent {
       this.openInstructions(name);
       return;
     }
+    if (!openHub && this.openProjectView(active, name)) return;
     if (name === null) { this.openBoard('__all__'); return; }
     if (openHub) { this.openHub(name); return; }
     if (active?.kind === 'hub') {
       this.tabState.open({ kind: 'hub', projectName: name, section: active.section });
       return;
     }
-    if (active?.kind === 'welcome' && active.page === 'progress') { this.openProgress(name); return; }
     this.openBoard(name);
+  }
+
+  /**
+   * AGT-5116: on Goals, Insights, Wiki and Progress & Story the picker keeps
+   * the view; All projects opens its workspace-wide form. False on other views.
+   */
+  private openProjectView(active: StudioTab | null, name: string | null): boolean {
+    const view = active?.kind === 'team' && /^goals(?::.+)?$/.test(active.teamMemberId ?? '') ? 'goals'
+      : active?.kind === 'welcome' && (active.page === 'progress' || active.page === 'insights' || active.page === 'wiki') ? active.page
+      : active?.kind === 'hub' && (active.section === 'cycle-time' || active.section === 'wiki') ? (active.section === 'wiki' ? 'wiki' : 'insights')
+      : null;
+    if (!view) return false;
+    if (view === 'progress') this.openProgress(name);
+    else if (view === 'goals') this.openGoals(name);
+    else if (view === 'wiki') this.tabState.open(name ? { kind: 'hub', projectName: name, section: 'wiki' } : { kind: 'welcome', page: 'wiki' });
+    else this.tabState.open(name ? { kind: 'hub', projectName: name, section: 'cycle-time' } : { kind: 'welcome', page: 'insights' });
+    return true;
   }
 
   /** Closes the picker when the user clicks anywhere else in the document. */
@@ -625,29 +646,18 @@ export class StudioShellComponent {
 
   /**
    * AGT-5026: the Progress & Story digest and its sidebar badge follow the
-   * scoped project, else the first project. Owner and operator sessions only;
-   * the item is theirs.
+   * scoped project. With All projects (`#/progress`) they cover every project
+   * of the header workspace (AGT-5116). Owner and operator sessions only; the
+   * item is theirs.
    */
   private readonly milestoneProjectFx = effect(() => {
-    const tab = this.activeTab();
-    if (tab?.kind === 'welcome' && tab.page === 'progress' && !tab.projectName) return;
-    const project = this.headerCockpit.shellAccess.operator() ? this.navProject() : null;
-    untracked(() => this.milestoneDigest.setProject(project));
-  });
-
-  /**
-   * `#/progress` names no project: keep the project the digest already shows
-   * (the last scoped one), else the first, and write it into the route
-   * without a history entry so Back does not return to the bare route.
-   */
-  private readonly progressProjectFx = effect(() => {
-    const tab = this.activeTab();
-    if (tab?.kind !== 'welcome' || tab.page !== 'progress' || tab.projectName) return;
-    const project = untracked(() => this.milestoneDigest.project()) ?? this.projectRows()[0]?.name ?? null;
-    if (!project) return;
+    const operator = this.headerCockpit.shellAccess.operator();
+    const project = this.activeProjectName();
+    const projects = this.workspaceScope.projects().map(entry => entry.displayName);
     untracked(() => {
-      replaceStudioRoute(`/progress/${studioProjectSlug(project)}`);
-      this.openProgress(project);
+      if (!operator) this.milestoneDigest.setProject(null);
+      else if (project) this.milestoneDigest.setProject(project);
+      else this.milestoneDigest.setWorkspace(projects);
     });
   });
 
@@ -863,7 +873,7 @@ export class StudioShellComponent {
     available: computed(() => !this.productWithoutProject()),
     operator: this.headerCockpit.shellAccess.operator,
     project: this.activeProjectName,
-    goalsProject: computed(() => this.navGoalsProject()),
+    goalsProjects: computed(() => this.navGoalsProjects(), { equal: sameProjects }),
     item: computed(() => this.navLocation().item),
   });
 
@@ -979,7 +989,14 @@ export class StudioShellComponent {
     if (target) this.openNavTarget(target);
   }
 
-  /** Progress & Story of a project; without one the view takes the scoped or first project. */
+  /** The Progress & Story Project filter: the header workspace's projects, and the shown project should it be elsewhere. */
+  readonly progressProjectOptions = computed(() => {
+    const names = this.workspaceScope.projects().map(project => project.displayName);
+    const shown = this.activeProjectName();
+    return (shown && !names.includes(shown) ? [...names, shown] : names).map(name => ({ value: name, label: name }));
+  });
+
+  /** Progress & Story of a project; without one, of every project in the header workspace (AGT-5116). */
   openProgress(projectName: string | null): void {
     this.tabState.open({ kind: 'welcome', page: 'progress', ...(projectName ? { projectName } : {}) });
   }
@@ -989,9 +1006,16 @@ export class StudioShellComponent {
     return this.activeProjectName() ?? this.projectRows()[0]?.name ?? null;
   }
 
-  private navGoalsProject(): string | null {
-    const project = this.navProject();
-    return project ? this.projectLookup.getProjectDisplay(project).id : null;
+  /** Goals of one project, or with All projects the goals of the workspace (AGT-5116). */
+  private openGoals(projectName: string | null): void {
+    const teamMemberId = projectName ? `goals:${this.projectLookup.getProjectDisplay(projectName).id ?? projectName}` : 'goals';
+    this.tabState.open({ kind: 'team', teamMemberId });
+  }
+
+  /** The projects the Goals badge counts: the scoped project, else every project of the header workspace. */
+  private navGoalsProjects(): readonly string[] {
+    const project = this.activeProjectName();
+    return project ? [this.projectLookup.getProjectDisplay(project).id ?? project] : this.workspaceScope.projects().map(entry => entry.id);
   }
 
   private openNavTarget(target: StudioNavTarget): void {
@@ -1003,27 +1027,29 @@ export class StudioShellComponent {
       case 'board': this.openBoard(this.activeProjectName() ?? ALL_PROJECTS_BOARD_NAME); return;
       case 'projects': this.tabState.open({ kind: 'welcome', page: 'projects' }); return;
       case 'decisions': this.tabState.open({ kind: 'decision-desk', view: target.view }); return;
-      case 'progress': this.openProgress(this.navProject()); return;
+      case 'progress': this.openProgress(this.activeProjectName()); return;
       case 'run': this.tabState.open(target.tab); return;
       case 'chat': this.tabState.open({ kind: 'welcome', page: 'chat' }); return;
       case 'style-system': this.tabState.open({ kind: 'welcome', page: 'style-system' }); return;
       case 'documents': this.openDocumentBoard(); return;
       case 'wiki': {
-        const project = this.navProject();
-        this.tabState.open(project ? { kind: 'hub', projectName: project, section: 'wiki' } : { kind: 'welcome', page: 'projects' });
+        // AGT-5116: All projects opens the Wiki of the workspace.
+        const project = this.activeProjectName();
+        this.tabState.open(project ? { kind: 'hub', projectName: project, section: 'wiki' } : { kind: 'welcome', page: 'wiki' });
         return;
       }
       case 'instructions': this.openInstructions(this.activeProjectName()); return;
       case 'hub': {
+        // AGT-5116: Insights journeys with All projects cover the workspace.
+        if (target.section === 'cycle-time' && !this.activeProjectName()) {
+          this.tabState.open({ kind: 'welcome', page: 'insights' });
+          return;
+        }
         const project = this.navProject();
         this.tabState.open(project ? { kind: 'hub', projectName: project, section: target.section } : { kind: 'welcome', page: 'projects' });
         return;
       }
-      case 'goals': {
-        const projectId = this.navGoalsProject();
-        this.tabState.open({ kind: 'team', teamMemberId: projectId ? `goals:${projectId}` : null });
-        return;
-      }
+      case 'goals': this.openGoals(this.activeProjectName()); return;
       case 'team': this.openTeam(); return;
       case 'settings': this.openWorkspaceSettingsSection(target.section); return;
       case 'deployment-dashboard': this.openDeploymentDashboard(); return;
@@ -1148,7 +1174,7 @@ export class StudioShellComponent {
       case 'structure': return 'Structure';
       case 'welcome': return tab.page === 'projects' ? 'Projects' : tab.page === 'chats' ? 'Chat sessions'
         : tab.page === 'chat' ? 'Chat' : tab.page === 'style-system' ? 'Style system'
-        : tab.page === 'progress' ? 'Progress & Story'
+        : tab.page === 'progress' ? 'Progress & Story' : tab.page === 'insights' ? 'Insights' : tab.page === 'wiki' ? 'Wiki'
         : tab.page === 'development' ? 'Development' : tab.page === 'delivery' ? 'Delivery'
         : tab.page === 'operations' ? 'Operations' : 'Overview';
       default:

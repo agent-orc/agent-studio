@@ -46,6 +46,19 @@ describe('Studio route contract', () => {
     expect(parseStudioRoute('#/style-system')).toEqual(tab);
   });
 
+  it('round-trips the workspace-wide Insights and Wiki routes (AGT-5116)', () => {
+    for (const page of ['insights', 'wiki'] as const) {
+      const tab = { kind: 'welcome', page } as const;
+      expect(studioRouteForTab(tab)).toBe(`/${page}`);
+      expect(parseStudioRoute(`#/${page}`)).toEqual(tab);
+    }
+  });
+
+  it('round-trips the workspace-wide Goals route (AGT-5116)', () => {
+    expect(studioRouteForTab({ kind: 'team', teamMemberId: 'goals' })).toBe('/workspace/team/goals');
+    expect(parseStudioRoute('#/workspace/team/goals')).toEqual({ kind: 'team', teamMemberId: 'goals' });
+  });
+
   it('round-trips the Decision Desk while keeping the board filter segment', () => {
     history.replaceState(null, '', '/#/board&filters=type%3Abug');
     const route = studioRouteForTab({ kind: 'decision-desk' });

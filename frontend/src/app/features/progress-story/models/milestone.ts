@@ -147,6 +147,78 @@ export function apiFilter(filter: MilestoneFilter): string | null {
   return filter === 'all' ? null : filter;
 }
 
+/**
+ * The digests of several projects as one (AGT-5116, Progress & Story with All
+ * projects): milestones and course corrections together, counts summed, the
+ * autonomy share over all counted decisions, areas, days and models merged by
+ * name, so each total equals the sum of the projects' totals.
+ */
+export function mergeMilestoneLists(lists: readonly MilestoneList[]): MilestoneList {
+  const teamMemberDecisions = sum(lists, list => list.summary.teamMemberDecisions);
+  const ownerDecisions = sum(lists, list => list.summary.ownerDecisions);
+  const counted = teamMemberDecisions + ownerDecisions;
+  return {
+    milestones: newestFirst(lists.flatMap(list => list.milestones)),
+    summary: {
+      unreadCount: sum(lists, list => list.summary.unreadCount),
+      openCourseCorrections: lists.flatMap(list => list.summary.openCourseCorrections)
+        .sort((a, b) => Date.parse(b.at) - Date.parse(a.at)),
+      autonomyShare: counted > 0 ? teamMemberDecisions / counted : null,
+      teamMemberDecisions,
+      ownerDecisions,
+      codeChangeByArea: mergeAreas(lists.flatMap(list => list.summary.codeChangeByArea)),
+    },
+    days: mergeDays(lists.flatMap(list => list.days)),
+  };
+}
+
+function sum<T>(items: readonly T[], value: (item: T) => number): number {
+  return items.reduce((total, item) => total + value(item), 0);
+}
+
+function mergeAreas(areas: readonly MilestoneAreaChange[]): MilestoneAreaChange[] {
+  const byArea = new Map<string, MilestoneAreaChange>();
+  for (const area of areas) {
+    const known = byArea.get(area.area);
+    byArea.set(area.area, known ? {
+      area: area.area,
+      filesChanged: known.filesChanged + area.filesChanged,
+      linesAdded: known.linesAdded + area.linesAdded,
+      linesRemoved: known.linesRemoved + area.linesRemoved,
+    } : { ...area });
+  }
+  return [...byArea.values()].sort((a, b) => (b.linesAdded + b.linesRemoved) - (a.linesAdded + a.linesRemoved) || a.area.localeCompare(b.area));
+}
+
+function mergeDays(days: readonly MilestoneDay[]): MilestoneDay[] {
+  const byDate = new Map<string, MilestoneDay>();
+  for (const day of days) {
+    const known = byDate.get(day.date);
+    byDate.set(day.date, known ? {
+      date: day.date,
+      milestoneCount: known.milestoneCount + day.milestoneCount,
+      linesAdded: known.linesAdded + day.linesAdded,
+      linesRemoved: known.linesRemoved + day.linesRemoved,
+      viewsChanged: known.viewsChanged + day.viewsChanged,
+      tokens: known.tokens + day.tokens,
+      cost: known.cost + day.cost,
+      models: mergeModels([...known.models, ...day.models]),
+    } : { ...day, models: mergeModels(day.models) });
+  }
+  return [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date));
+}
+
+function mergeModels(models: readonly MilestoneModelUsage[]): MilestoneModelUsage[] {
+  const byModel = new Map<string, MilestoneModelUsage>();
+  for (const model of models) {
+    const known = byModel.get(model.model);
+    byModel.set(model.model, known
+      ? { model: model.model, tokens: known.tokens + model.tokens, cost: known.cost + model.cost }
+      : { ...model });
+  }
+  return [...byModel.values()];
+}
+
 /** One day chapter: the API day rollup and the listed milestones of that UTC day, newest first. */
 export interface MilestoneChapter { day: MilestoneDay; milestones: Milestone[]; }
 

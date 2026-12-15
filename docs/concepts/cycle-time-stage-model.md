@@ -163,6 +163,10 @@ Counts per task:
 | `integrationAttempts` | `integration_succeeded` / `integration_failed` / `integration_overridden` rows, excluding `delivery-gate-failed` (the review failed, no merge was tried). A row that repeats the previous row's kind and outcome within 120 s without an `integration_started` in between is the same attempt (the acceptance backstop and the recovery path both record one failure; a retry loop repeats one outcome every few seconds: AGT-2575 carries 137 such repeats) |
 | `integrationOutcome` | `details.outcome` of the last integration row (`Merged`, `AlreadyMerged`, `MergedAfterRebase`, `AlreadyIntegrated`, `GateFailed`, `Conflict`, `Error`, `delivery-gate-failed`, ...), also when that row lands after the completion move (acceptance moves the card first and records the outcome a second later), plus `integrationStage` (`pre-human-review` for integrate-on-delivery, `acceptance` for the human accept transaction; derived from the lane that held the task when no explicit stage is recorded) |
 
+Each row also names the card's model as `model` (`task.json` `model`, null when
+the card names none; AGT-5116), so the Insights task journeys filter by model.
+Rows of an older backend omit it.
+
 Lane stays are half-open (`[entered, left)`); a row stamped exactly at a lane
 change is attributed to the lane entered at that instant, never to both stays.
 The final stay owns its end.

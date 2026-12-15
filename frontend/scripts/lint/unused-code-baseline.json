@@ -1028,7 +1028,6 @@
     "src/app/models/project-docs.model.ts#WikiPulseLiveRun",
     "src/app/models/project-docs.model.ts#WikiPulseWarningItem",
     "src/app/models/project-docs.model.ts#WikiPulseWarnings",
-    "src/app/models/project-docs.model.ts#WikiRecentEdit",
     "src/app/models/project-docs.model.ts#WorkbenchDecisionOption",
     "src/app/models/project-docs.model.ts#WorkbenchDecisionStage",
     "src/app/models/project-docs.model.ts#WorkbenchDocumentationProjection",

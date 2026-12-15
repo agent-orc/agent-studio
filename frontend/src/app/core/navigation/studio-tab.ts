@@ -166,7 +166,8 @@ export interface TeamTab {
  * (every workspace with its projects and their destinations) and the
  * orchestrator chat sessions, whose rows open in the orchestrator side sheet.
  */
-export type WorkspacePage = 'projects' | 'chats' | 'chat' | 'style-system';
+/** `insights` and `wiki` are the workspace-wide Insights and Wiki, opened with All projects (AGT-5116). */
+export type WorkspacePage = 'projects' | 'chats' | 'chat' | 'style-system' | 'insights' | 'wiki';
 
 /**
  * Progress & Story (AGT-5026): the milestone digest of one project, a page of

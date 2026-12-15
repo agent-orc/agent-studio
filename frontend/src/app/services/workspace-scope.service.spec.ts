@@ -122,6 +122,15 @@ describe('WorkspaceScopeService (AGT-5115)', () => {
     expect(scope.projectNames()).toBeNull();
   });
 
+  it('lists the active projects of the scope for the workspace-wide views (AGT-5116)', () => {
+    const archived = { ...project('old', 'Old', 'private'), archived: true };
+    const scope = setup([MEMO, STUDIO, { ...PRIVATE, projects: [...PRIVATE.projects, archived] }]);
+    scope.select('private');
+    expect(scope.projects().map(entry => entry.displayName)).toEqual(['Family']);
+    scope.select('');
+    expect(scope.projects().map(entry => entry.displayName)).toEqual(['MemoWikis', 'Agent Studio', 'Family']);
+  });
+
   it('falls back to the default when the stored workspace no longer exists', () => {
     localStorage.setItem(STORAGE_KEY, 'gone');
     const scope = setup();

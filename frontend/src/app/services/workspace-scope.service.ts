@@ -1,5 +1,5 @@
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
-import { TaskState, type GroupedJobs, type RegistryWorkspaceListItem, type TaskInfo } from '../models/task.model';
+import { TaskState, type GroupedJobs, type RegistryProjectSummary, type RegistryWorkspaceListItem, type TaskInfo } from '../models/task.model';
 import { ProjectLookupService } from './project-lookup.service';
 import { TaskService } from './task.service';
 
@@ -56,6 +56,17 @@ export class WorkspaceScopeService {
   readonly projectNames = computed<ReadonlySet<string> | null>(() => {
     const workspace = this.limitingWorkspace();
     return workspace ? new Set(workspace.projects.filter(project => !project.archived).map(project => project.displayName)) : null;
+  });
+  /**
+   * Active projects of the chosen workspace, of every workspace for All
+   * workspaces, in registry order. The workspace-wide Goals, Insights, Wiki
+   * and Progress & Story views read these projects (AGT-5116).
+   */
+  readonly projects = computed<readonly RegistryProjectSummary[]>(() => {
+    const id = this.workspaceId();
+    return this.lookup.workspaceList()
+      .filter(workspace => !id || workspace.id === id)
+      .flatMap(workspace => workspace.projects.filter(project => !project.archived));
   });
   /** The board feed limited to the cards of the chosen workspace. */
   readonly grouped = computed<GroupedJobs>(() => scopeGrouped(this.tasks.grouped(), this.projectNames()));

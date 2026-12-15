@@ -1,5 +1,6 @@
 import { computed, effect, inject, signal, untracked, type Signal } from '@angular/core';
 import { defer, map, type Observable } from 'rxjs';
+import { readEachProject } from '../../../core/workspace/per-project-reads';
 import { DossierCatalogueService } from '../../../services/dossier-catalogue.service';
 import { InstructionCatalogService, instructionsInProject } from '../../../services/instruction-catalog.service';
 import { ProjectGoalsService } from '../../../services/project-goals.service';
@@ -10,7 +11,8 @@ export function sidebarCounts(scope: {
   available: Signal<boolean>;
   operator: Signal<boolean>;
   project: Signal<string | null>;
-  goalsProject: Signal<string | null>;
+  /** One project's id, or every project of the header workspace with All projects (AGT-5116). */
+  goalsProjects: Signal<readonly string[]>;
   item: Signal<StudioNavItemId>;
 }) {
   const dossiers = inject(DossierCatalogueService);
@@ -22,8 +24,12 @@ export function sidebarCounts(scope: {
   });
   const documents = computed(() => scope.available() ? dossiers.overview()?.items?.length : undefined);
   const goalList = inventory('goals', () => {
-    const project = scope.available() ? scope.goalsProject() : null;
-    return project ? goals.list(project).pipe(map(list => list.items?.length)) : undefined;
+    const projects = scope.available() ? scope.goalsProjects() : [];
+    if (!projects.length) return undefined;
+    // A project whose goals cannot be read adds nothing; with none readable the badge stays absent.
+    return readEachProject(projects, project => goals.list(project)).pipe(
+      map(reads => reads.every(read => !read.value) ? undefined
+        : reads.reduce((total, read) => total + (read.value?.items?.length ?? 0), 0)));
   });
   const instructionList = inventory('instructions', () => scope.operator()
     ? defer(() => instructions.catalog()).pipe(map(catalogue => catalogue.items))

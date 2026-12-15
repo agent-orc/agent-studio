@@ -217,6 +217,8 @@ export function resolveStudioNav(tab: StudioTab | null, settingsSection: string,
       if (tab.page === 'chat') return { item: 'chat', view: 'chat' };
       if (tab.page === 'projects') return { item: 'projects', view: 'projects' };
       if (tab.page === 'progress') return { item: 'progress', view: 'progress' };
+      if (tab.page === 'insights') return { item: 'insights', view: 'cycle-time' };
+      if (tab.page === 'wiki') return { item: 'wiki', view: 'wiki' };
       if (tab.page === 'development' || tab.page === 'delivery' || tab.page === 'operations')
         return { item: tab.page, view: tab.view === 'backups' ? 'recovery' : tab.view };
       return { item: 'overview', view: tab.page === 'chats' ? 'chats' : 'overview' };
@@ -233,7 +235,8 @@ export function resolveStudioNav(tab: StudioTab | null, settingsSection: string,
     case 'workbench':
       return { item: 'documents', view: 'documents' };
     case 'team':
-      return tab.teamMemberId?.startsWith('goals:')
+      // `goals` is the workspace-wide Goals (AGT-5116), `goals:<project>` one project's.
+      return tab.teamMemberId === 'goals' || tab.teamMemberId?.startsWith('goals:')
         ? { item: 'goals', view: 'goals' }
         : { item: 'team', view: 'team' };
     case 'url-preview': return { item: 'development', view: 'urls' };

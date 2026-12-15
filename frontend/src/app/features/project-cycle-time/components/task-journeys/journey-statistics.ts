@@ -27,6 +27,14 @@ function escalated(task: TaskCycleTimeRow): boolean {
   return task.transitions?.some(move => move.to === TaskState.Escalated || move.from === TaskState.Escalated) ?? false;
 }
 
+/** Model filter value of a card without a recorded model. */
+export const NO_MODEL = 'none';
+
+/** The model a journey is filtered by: the card's model, or `NO_MODEL`. */
+export function journeyModel(task: TaskCycleTimeRow): string {
+  return task.model?.trim() || NO_MODEL;
+}
+
 export function matchesPath(task: TaskCycleTimeRow, path: JourneyPath): boolean {
   switch (path) {
     case 'all': return true;
