@@ -12,17 +12,17 @@ public static class TeamMemberGroundsPolicy
 
     internal static (IReadOnlyList<TeamMemberGroundDecisionV1>? Decisions, int Bytes) DecisionGrounds(
         IEnumerable<TeamMemberDecisionV1> decisions, int groundsBudget, JsonSerializerOptions json,
-        List<string>? omitted = null)
+        List<string>? omitted = null, int? byteLimit = null, int recentCount = RecentDecisionCount)
     {
         var rows = decisions.ToArray();
         var ordered = rows.Where(row => TeamMemberItemStates.IsDecidable(row.State))
             .OrderByDescending(row => row.CreatedAtUtc)
             .Concat(rows.Where(row => row.OwnerDecision is not null)
-                .OrderByDescending(row => row.OwnerDecision!.AtUtc).Take(RecentDecisionCount));
+                .OrderByDescending(row => row.OwnerDecision!.AtUtc).Take(recentCount));
         var omittedBefore = omitted?.Count ?? 0;
         var selected = new List<TeamMemberGroundDecisionV1>();
         // Include the property name, colon, separator and array brackets in the share.
-        var budget = (long)groundsBudget * DecisionGroundsPercent / 100;
+        var budget = byteLimit ?? (long)groundsBudget * DecisionGroundsPercent / 100;
         var bytes = "\"decisions\":[],"u8.Length;
         foreach (var row in ordered)
         {
@@ -43,11 +43,11 @@ public static class TeamMemberGroundsPolicy
 
     internal static (IReadOnlyList<TeamMemberGroundNoteV1>? Notes, int Bytes) NoteGrounds(
         IEnumerable<TeamMemberNoteView> notes, IReadOnlyList<string> areas, DateOnly today,
-        int groundsBudget, JsonSerializerOptions json, List<string>? omitted = null, string? noteProject = null)
+        int groundsBudget, JsonSerializerOptions json, List<string>? omitted = null, string? noteProject = null, int? byteLimit = null, bool useBareIds = false)
     {
         var omittedBefore = omitted?.Count ?? 0;
         var selected = new List<TeamMemberGroundNoteV1>();
-        var budget = (long)groundsBudget / 5;
+        var budget = byteLimit ?? (long)groundsBudget / 5;
         var bytes = "\"notes\":[],"u8.Length;
         foreach (var row in notes.Where(row => !row.Note.IsExpired(today) &&
                      TeamMemberNotesService.MatchesAreas(row.Note, areas))
@@ -59,7 +59,7 @@ public static class TeamMemberGroundsPolicy
             if (bytes + cost > budget || omitted?.Count > omittedBefore)
             {
                 if (omitted is null) break;
-                omitted.Add($"note:{noteProject}:{row.Note.Id}");
+                omitted.Add(useBareIds ? row.Note.Id : $"note:{noteProject}:{row.Note.Id}");
                 continue;
             }
             selected.Add(entry);

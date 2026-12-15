@@ -2010,6 +2010,7 @@ public sealed class AccessSecurityMiddleware
             return false;
         var tail = segments.Length - chatIndex - 1;
         if (tail == 0) return true;
+        if (tail == 1 && segments[chatIndex + 1].Equals("recipient", StringComparison.OrdinalIgnoreCase)) return true;
         if (!segments[chatIndex + 1].Equals("turns", StringComparison.OrdinalIgnoreCase)) return false;
         return tail == 1
             || tail == 3 && (segments[chatIndex + 3].Equals("events", StringComparison.OrdinalIgnoreCase)

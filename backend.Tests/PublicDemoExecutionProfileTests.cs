@@ -260,7 +260,8 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // task and workbench contexts on Chat; reading turn events stays unmarked.
         // AGT-5008 adds proposal approval for the same three contexts on Start.
         // Draft Dossier deletion also goes through Start before the managed write.
-        Assert.Equal(195, routes.Count);
+        // Recipient previews use the same Chat admission as a streamed turn.
+        Assert.Equal(198, routes.Count);
         foreach (var (method, admissionPath) in new[]
         {
             ("GET", ExecutionAdmissionPath.Preview),
@@ -354,6 +355,9 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/v1/one-shot-jobs", ExecutionAdmissionPath.Start),
             ("/api/v1/one-shot-jobs/claim", ExecutionAdmissionPath.Claim),
             ("/api/v1/one-shot-jobs/complete", ExecutionAdmissionPath.Continue),
+            ("/api/runner/project:{projectId}/orchestrator-chat/recipient", ExecutionAdmissionPath.Chat),
+            ("/api/runner/task:{projectId}/{taskKey}/orchestrator-chat/recipient", ExecutionAdmissionPath.Chat),
+            ("/api/runner/workbench:{projectId}/{workbenchKey}/orchestrator-chat/recipient", ExecutionAdmissionPath.Chat),
             ("/api/runner/project:{projectId}/orchestrator-chat/proposals/{proposalId}/approve", ExecutionAdmissionPath.Start),
             ("/api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/proposals/{proposalId}/approve", ExecutionAdmissionPath.Start),
             ("/api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/proposals/{proposalId}/approve", ExecutionAdmissionPath.Start),
@@ -409,7 +413,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
                 [ExecutionAdmissionPath.Start] = 49,
                 [ExecutionAdmissionPath.Continue] = 44,
                 [ExecutionAdmissionPath.Review] = 11,
-                [ExecutionAdmissionPath.Chat] = 15,
+                [ExecutionAdmissionPath.Chat] = 18,
                 [ExecutionAdmissionPath.Preview] = 34,
                 [ExecutionAdmissionPath.PostStep] = 27,
             },

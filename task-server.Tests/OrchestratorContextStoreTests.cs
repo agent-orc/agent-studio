@@ -232,19 +232,39 @@ public sealed class OrchestratorContextStoreTests
             [new OrchestratorContextSourceReceiptDto(
                 "project:Agent Studio/state", "project-base", "v1", new string('c', 64),
                 "current", 40, 10, "included")]);
-        var replyResponse = await client.PostAsJsonAsync(
-            "/api/v1/orchestrator-contexts/projects/Agent%20Studio/turns",
-            new AppendOrchestratorContextTurnRequest(new OrchestratorContextTurnDto(
-                "http_reply", DateTime.UtcNow, "orchestrator", "The receipt is central.",
-                Receipt: receipt)));
+        var memberReply = new OrchestratorContextTurnDto(
+            "http_reply", DateTime.UtcNow, "orchestrator", "The receipt is central.",
+            Receipt: receipt with
+            {
+                Sources = [.. receipt.Sources,
+                    new("N-12", "note", "rev-1", null, "current", 42, 0, "included"),
+                    new("D-9", "decision", null, null, "current", 0, 0, "omitted-budget")],
+            })
+        {
+            MemberInstanceId = "member-1",
+            MemberHandle = "@avery-agt",
+            MemberName = "Avery",
+            MemberRole = "Reviewer",
+            RecipientReason = "handle",
+            RunId = $"team-member:{workspace.WorkspaceId}:chat:project:Agent Studio:http_user",
+        };
+        var turnsPath = "/api/v1/orchestrator-contexts/projects/Agent%20Studio/turns";
+        using var replyResponse = await client.PostAsJsonAsync(turnsPath, new AppendOrchestratorContextTurnRequest(memberReply));
         replyResponse.EnsureSuccessStatusCode();
+        Assert.Equal(memberReply.RunId, (await replyResponse.Content.ReadFromJsonAsync<OrchestratorContextTurnDto>())!.RunId);
+        using var retry = await client.PostAsJsonAsync(turnsPath, new AppendOrchestratorContextTurnRequest(memberReply));
+        retry.EnsureSuccessStatusCode();
+        using var conflict = await client.PostAsJsonAsync(turnsPath,
+            new AppendOrchestratorContextTurnRequest(memberReply with { RunId = "changed-run-id" }));
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, conflict.StatusCode);
 
-        var transcript = await client.GetFromJsonAsync<OrchestratorContextTranscriptResponse>(
-            "/api/v1/orchestrator-contexts/projects/Agent%20Studio/turns");
+        var transcript = await client.GetFromJsonAsync<OrchestratorContextTranscriptResponse>(turnsPath);
         Assert.Equal(2, transcript!.Turns.Count);
-        Assert.Equal(
-            user.TurnId,
-            Assert.Single(transcript.Turns, turn => turn.Receipt is not null).Receipt!.UserTurnId);
+        Assert.Null(transcript.Turns[0].MemberInstanceId);
+        var saved = Assert.Single(transcript.Turns, turn => turn.Receipt is not null);
+        Assert.Equal(memberReply with { Receipt = null }, saved with { Receipt = null });
+        Assert.Equal(user.TurnId, saved.Receipt!.UserTurnId);
+        Assert.Equal(memberReply.Receipt!.Sources.ToArray(), saved.Receipt.Sources.ToArray());
         var contexts = await client.GetFromJsonAsync<OrchestratorContextListResponse>(
             "/api/v1/orchestrator-contexts");
         Assert.Equal(2, contexts!.Contexts.Count);
@@ -297,7 +317,7 @@ public sealed class OrchestratorContextStoreTests
         var reopened = Store(temp.Path);
         await reopened.InitializeAsync();
 
-        // Seed the reserved fields directly. Appending a turn does not set them.
+        // Simulate a reply whose member fields were added after its original append hash.
         await using (var connection = new SqliteConnection($"Data Source={reopened.DatabasePath};Pooling=False"))
         {
             await connection.OpenAsync();

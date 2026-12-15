@@ -460,7 +460,16 @@ public sealed class TaskServerOrchestratorChatPersistence(
                     metadata.InputTokens, metadata.CachedInputTokens, metadata.OutputTokens,
                     metadata.ReasoningTokens, metadata.Cost, metadata.Currency,
                     metadata.PriceCatalogueVersion) { Status = metadata.Status }
-                : null);
+                : null)
+        {
+            MemberInstanceId = turn.MemberInstanceId,
+            MemberHandle = turn.MemberHandle,
+            MemberName = turn.MemberName,
+            MemberRole = turn.MemberRole,
+            RecipientReason = turn.RecipientReason,
+            RunId = turn.RunId,
+            Handover = turn.Handover,
+        };
     }
 
     private static OrchestratorChatTurn FromDto(OrchestratorContextTurnDto turn)
