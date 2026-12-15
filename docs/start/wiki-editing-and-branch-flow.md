@@ -6,9 +6,11 @@ understand which branch receives the change.
 
 ## Reading a page
 
-A fresh Wiki looks for `START-HERE.md`, then `start/README.md`
-relative to the docs root. An explicit page or folder link takes precedence. The Overview entry opens
-Pulse, which is also the landing view for projects without a root entry page.
+Opening the Wiki shows a page in the reader. An explicit page or folder link
+takes precedence, then the page that was open last. Otherwise the Wiki looks
+for `START-HERE.md`, then `start/README.md` relative to the docs root. The
+Overview entry in the tree opens Pulse, which is also the landing view for
+projects without a root entry page.
 
 The reader shows the selected file, its available owner and Git revision, and
 an outline that jumps to headings in rendered Markdown. The tree and search

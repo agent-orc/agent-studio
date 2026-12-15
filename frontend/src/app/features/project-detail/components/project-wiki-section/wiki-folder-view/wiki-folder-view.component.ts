@@ -108,7 +108,7 @@ export class WikiFolderViewComponent {
           this.loading.set(false);
         },
         error: () => {
-          this.error.set('Ordner-Übersicht konnte nicht geladen werden.');
+          this.error.set('Could not load the folder overview.');
           this.overview.set(null);
           this.loading.set(false);
         },
@@ -223,7 +223,7 @@ export class WikiFolderViewComponent {
   }
 
   typeLabel(child: WikiFolderChild): string {
-    if (child.kind === 'folder') return 'Ordner';
+    if (child.kind === 'folder') return 'Folder';
     return child.fileType ?? 'md';
   }
 
@@ -239,7 +239,7 @@ export class WikiFolderViewComponent {
   sizeLabel(child: WikiFolderChild): string {
     if (child.kind === 'folder') {
       const count = child.childCount ?? 0;
-      return count === 1 ? '1 Eintrag' : `${count} Einträge`;
+      return count === 1 ? '1 entry' : `${count} entries`;
     }
     return this.humanSize(child.size);
   }

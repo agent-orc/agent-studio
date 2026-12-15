@@ -80,9 +80,9 @@ describe('WikiDashboardComponent', () => {
     const root = el(fixture);
 
     expect(root.querySelector('[data-testid="project-wiki-stat-pages"]')?.textContent).toContain('7');
-    expect(root.querySelector('[data-testid="project-wiki-stat-pages"]')?.textContent).toContain('Seiten');
+    expect(root.querySelector('[data-testid="project-wiki-stat-pages"]')?.textContent).toContain('Pages');
     // Newest feed entry is 3h old -> a "vor X h" caption.
-    expect(root.querySelector('[data-testid="project-wiki-stat-edited"]')?.textContent).toContain('vor 3 h');
+    expect(root.querySelector('[data-testid="project-wiki-stat-edited"]')?.textContent).toContain('3h ago');
 
     // Drift counts render as three plain numbers with labels; the overall
     // verdict is a compact status indicator, never a coloured number.

@@ -309,7 +309,7 @@ test('an external page change waits for explicit reload', async ({ page }) => {
 
   wiki.updateFirstPage();
   const banner = page.getByTestId('project-wiki-update-banner');
-  await expect(banner).toContainText('Diese Seite wurde aktualisiert.', { timeout: 20_000 });
+  await expect(banner).toContainText('This page was updated.', { timeout: 20_000 });
   await expect(page.getByTestId('project-wiki-viewer')).not.toContainText('updated on disk');
 
   await page.getByTestId('project-wiki-update-reload').click();

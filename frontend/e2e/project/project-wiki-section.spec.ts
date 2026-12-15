@@ -138,7 +138,7 @@ test.describe('Project detail - Knowledge section', () => {
       await expect(search).toBeVisible({ timeout: 30_000 });
       await search.fill('guide');
       const results = page.getByTestId('wiki-search-results');
-      await expect(results.getByRole('group', { name: 'Darstellung der Suchtreffer' })).toBeVisible();
+      await expect(results.getByRole('group', { name: 'Search results view' })).toBeVisible();
       await results.screenshot({ path: path.join(output, `wiki-search-${theme}--mocked.png`), animations: 'disabled' });
     }
   });
@@ -334,6 +334,86 @@ test.describe('Project detail - Knowledge section', () => {
     await expect(outline).toHaveCount(0);
     await page.getByTestId('project-wiki-tab-doc').click();
     await expect(outline).toBeVisible();
+  });
+
+  test('Wiki opens the reading view with a wide tree, also after a visit to Overview', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const pageErrors: string[] = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    const wiki = `/#/projects/${slugFor(projectName)}/wiki`;
+    // Give every page several tag chips so the row layout carries the load of a tagged Wiki.
+    const tagIds = ['architecture-review', 'operations-runbook', 'design-system', 'needs-owner'];
+    await page.route('**/api/projects/*/wiki/tree', async route => {
+      const response = await route.fetch();
+      const tree = await response.json() as WikiTreeFixture;
+      const tag = (nodes: WikiTreeNodeFixture[] = []): void => nodes.forEach(node => {
+        if (node.type === 'folder') tag(node.children);
+        else (node as WikiTreeNodeFixture & { tags?: string[] }).tags = tagIds;
+      });
+      tag(tree.root);
+      await route.fulfill({ response, json: tree });
+    });
+
+    // Overview shows Pulse with English labels and stores a state without an open page.
+    await page.goto(wiki);
+    await expect(page.getByTestId('project-wiki-viewer-path')).toHaveText('start/README.md');
+    await page.getByTestId('project-wiki-overview-node').click();
+    await expect(page.getByTestId('project-wiki-viewer-empty')).toBeVisible();
+    await expect(page.getByTestId('project-wiki-stat-pages')).toContainText('Pages');
+    await expect(page.getByTestId('project-wiki-stat-edited')).toContainText('Last changed');
+    await expect(page.getByTestId('project-wiki-dash-stats')).not.toContainText(/Seiten|Zuletzt/i);
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await page.screenshot({ path: path.join(SCREENSHOT_DIR, `wiki-overview-1440-${theme}.png`), animations: 'disabled' });
+    }
+    await setTheme(page, 'light');
+
+    // Opening the Wiki again lands in the reader, not in Pulse.
+    await page.goto('/');
+    await page.goto(wiki);
+    const reader = page.getByTestId('project-wiki-reader');
+    await expect(reader).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('project-wiki-viewer-path')).toHaveText('start/README.md');
+    await expect(page.getByTestId('project-wiki-viewer-empty')).toHaveCount(0);
+    await expect(page.getByRole('navigation', { name: 'On this page' })).toBeVisible();
+    await expect(page.getByTestId('project-wiki-meta-panel')).toContainText('Page metadata');
+
+    // The tree is wide enough for full page names, and row details stay inside their row.
+    const tree = page.getByTestId('project-wiki-tree');
+    const treeBox = await tree.boundingBox();
+    expect(treeBox!.width).toBeGreaterThanOrEqual(340);
+    await tree.getByTestId('project-wiki-chevron-concepts').click();
+    const rows = tree.locator('.pwiki__row--doc');
+    await expect(rows.first()).toBeVisible();
+    const layout = await rows.evaluateAll(elements => elements.slice(0, 12).map(row => {
+      const title = row.querySelector<HTMLElement>('.pwiki__label-text');
+      const rowBox = row.getBoundingClientRect();
+      const details = [...row.querySelectorAll<HTMLElement>('.pwiki__row-details > *')]
+        .map(child => child.getBoundingClientRect())
+        .filter(box => box.width > 0);
+      return {
+        name: title?.textContent?.trim() ?? '',
+        truncated: !!title && title.scrollWidth > title.clientWidth + 1,
+        outside: details.some(box => box.bottom > rowBox.bottom + 1 || box.right > rowBox.right + 1),
+      };
+    }));
+    expect(layout.length).toBeGreaterThan(0);
+    expect(layout.filter(row => row.truncated).map(row => row.name)).toEqual([]);
+    expect(layout.filter(row => row.outside).map(row => row.name)).toEqual([]);
+
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);
+      await page.screenshot({ path: path.join(SCREENSHOT_DIR, `wiki-page-view-1440-${theme}.png`), animations: 'disabled' });
+    }
+    await rows.first().scrollIntoViewIfNeeded();
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await tree.screenshot({ path: path.join(SCREENSHOT_DIR, `wiki-tree-tagged-rows-${theme}.png`), animations: 'disabled' });
+    }
+    await setTheme(page, 'light');
+    expect(pageErrors).toEqual([]);
   });
 
   test('Filter narrows the document tree', async ({ page }) => {
