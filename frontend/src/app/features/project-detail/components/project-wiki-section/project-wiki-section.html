@@ -372,8 +372,8 @@
             </div>
             <button class="pwiki__copy-link" type="button"
                     data-testid="project-wiki-copy-link"
-                    cacTooltip="Link zu dieser Seite kopieren"
-                    aria-label="Link zu dieser Seite kopieren"
+                    cacTooltip="Copy a link to this page"
+                    aria-label="Copy a link to this page"
                     (click)="copyOpenedPageLink()">
               <app-studio-icon name="link" [size]="13"></app-studio-icon>
             </button>
@@ -421,16 +421,16 @@
                 <div class="pwiki__update-banner"
                      role="status"
                      data-testid="project-wiki-update-banner">
-                  <span>Diese Seite wurde aktualisiert.</span>
+                  <span>This page was updated.</span>
                   <button type="button"
                           data-testid="project-wiki-update-reload"
                           [disabled]="pageReloading()"
                           (click)="reloadUpdatedPage()">
-                    {{ pageReloading() ? 'Wird neu geladen...' : 'Neu laden' }}
+                    {{ pageReloading() ? 'Reloading...' : 'Reload' }}
                   </button>
                   <button type="button"
                           data-testid="project-wiki-update-dismiss"
-                          (click)="dismissPageUpdate()">Ausblenden</button>
+                          (click)="dismissPageUpdate()">Dismiss</button>
                 </div>
               }
               @if (revisionSha(); as sha) {
@@ -516,8 +516,8 @@
                 <div class="pwiki__doc-frame" [class.pwiki__doc-frame--max]="maximized()">
                   <button type="button" class="pwiki__maximize" data-testid="project-wiki-maximize"
                           (click)="maximized.set(!maximized())"
-                          [appTooltip]="maximized() ? 'Lesemodus schliessen (Esc)' : 'Maximieren - nur den Inhalt lesen'"
-                          [attr.aria-label]="maximized() ? 'Close reading mode' : 'Maximize document'">{{ maximized() ? '✕ Schließen' : '⤢ Lesen' }}</button>
+                          [appTooltip]="maximized() ? 'Close reading mode (Esc)' : 'Maximize to read only the content'"
+                          [attr.aria-label]="maximized() ? 'Close reading mode' : 'Maximize document'">{{ maximized() ? '✕ Close' : '⤢ Read' }}</button>
                   <iframe class="pwiki__html-frame"
                           #wikiHtmlFrame
                           data-testid="project-wiki-html-frame"
@@ -596,7 +596,7 @@
 
               @if (openedClassification(); as cls) {
                 <app-wiki-meta-section class="pwiki__panel" data-testid="project-wiki-classification-panel"
-                    sectionId="classification" title="Klassifikation"
+                    sectionId="classification" title="Classification"
                     toggleTestId="project-wiki-section-toggle-classification"
                     bodyId="project-wiki-section-classification">
                     <dl class="pwiki__info-list">
@@ -609,7 +609,7 @@
                               <button class="pwiki__class-successor"
                                       type="button"
                                       data-testid="project-wiki-classification-superseded-link"
-                                      [cacTooltip]="'Nachfolger-Seite öffnen: ' + successor"
+                                      [cacTooltip]="'Open the successor page: ' + successor"
                                       (click)="openSupersededBy(successor)">{{ successor }}</button>
                             }
                           </dd>
@@ -617,13 +617,13 @@
                       }
                       @if (cls.typeLabel; as typeLabel) {
                         <div data-testid="project-wiki-classification-type">
-                          <dt>Typ</dt>
+                          <dt>Type</dt>
                           <dd>{{ typeLabel }}</dd>
                         </div>
                       }
                       @if (cls.analyzedAt; as analyzedAt) {
                         <div data-testid="project-wiki-classification-analyzed">
-                          <dt>Analyse</dt>
+                          <dt>Analysed</dt>
                           <dd>{{ analyzedAt }}</dd>
                         </div>
                       }

@@ -1,8 +1,8 @@
 <section class="wfolder" data-testid="wiki-folder-view">
-  <nav class="wfolder__crumbs" aria-label="Ordnerpfad" data-testid="wiki-folder-crumbs">
+  <nav class="wfolder__crumbs" aria-label="Folder path" data-testid="wiki-folder-crumbs">
     <button class="wfolder__crumb" type="button"
             data-testid="wiki-folder-crumb-root"
-            cacTooltip="Zur Wiki-Startseite"
+            cacTooltip="Go to wiki home"
             (click)="openRoot.emit()">
       <app-studio-icon name="book" [size]="12"></app-studio-icon>
       <span>Wiki</span>
@@ -21,8 +21,8 @@
     }
     <button class="wfolder__crumb wfolder__crumb-copy" type="button"
             data-testid="wiki-folder-copy-link"
-            cacTooltip="Link zu diesem Ordner kopieren"
-            aria-label="Link zu diesem Ordner kopieren"
+            cacTooltip="Copy link to this folder"
+            aria-label="Copy link to this folder"
             (click)="copyLink.emit(relPath())">
       <app-studio-icon name="link" [size]="12"></app-studio-icon>
     </button>
@@ -34,13 +34,13 @@
     </span>
     <h2 class="wfolder__title" data-testid="wiki-folder-title">{{ title() }}</h2>
     @if (overview(); as o) {
-      <span class="wfolder__count">{{ o.children.length }} Einträge</span>
+      <span class="wfolder__count">{{ o.children.length === 1 ? '1 entry' : o.children.length + ' entries' }}</span>
     }
   </header>
 
   @if (loading()) {
     <p class="wfolder__state">
-      <app-status-indicator tone="running" label="Ordner wird geladen…" testId="wiki-folder-loading" />
+      <app-status-indicator tone="running" label="Loading folder…" testId="wiki-folder-loading" />
     </p>
   } @else if (error(); as message) {
     <p class="wfolder__state">
@@ -48,19 +48,19 @@
     </p>
   } @else if (children().length === 0) {
     <p class="wfolder__state">
-      <app-status-indicator tone="neutral" label="Dieser Ordner ist leer." testId="wiki-folder-empty" />
+      <app-status-indicator tone="neutral" label="This folder is empty." testId="wiki-folder-empty" />
     </p>
   } @else {
     <table class="wfolder__table" data-testid="wiki-folder-table">
       <thead>
         <tr>
-          <th scope="col" class="wfolder__th-title">Titel</th>
-          <th scope="col" class="wfolder__th-file">Datei</th>
-          <th scope="col" class="wfolder__th-type">Typ</th>
+          <th scope="col" class="wfolder__th-title">Title</th>
+          <th scope="col" class="wfolder__th-file">File</th>
+          <th scope="col" class="wfolder__th-type">Type</th>
           <th scope="col" class="wfolder__th-class">Status</th>
           <th scope="col" class="wfolder__th-reads">Reads</th>
-          <th scope="col" class="wfolder__th-when">Geändert</th>
-          <th scope="col" class="wfolder__th-size">Größe</th>
+          <th scope="col" class="wfolder__th-when">Changed</th>
+          <th scope="col" class="wfolder__th-size">Size</th>
         </tr>
       </thead>
       <tbody>
@@ -148,7 +148,7 @@
             </td>
             <td class="wfolder__cell-reads" [attr.data-testid]="'wiki-folder-reads-' + child.relPath">
               @if (child.kind !== 'folder' && child.agentReads; as reads) {
-                <span [cacTooltip]="reads.lastReadAt ? 'Zuletzt gelesen: ' + absoluteTime(reads.lastReadAt) : 'Keine Lesezeit verfügbar'">{{ reads.total }}</span>
+                <span [cacTooltip]="reads.lastReadAt ? 'Last read: ' + absoluteTime(reads.lastReadAt) : 'No read time available'">{{ reads.total }}</span>
               } @else {
                 <span aria-hidden="true">–</span>
               }

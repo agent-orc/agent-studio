@@ -135,9 +135,11 @@ import {
 
 const FILE_DRAG_TYPE = 'application/x-wiki-file';
 const FOLDER_DRAG_TYPE = 'application/x-wiki-folder';
-const WIKI_NAV_MIN_WIDTH = 280;
-const WIKI_NAV_MAX_WIDTH = 420;
-const WIKI_NAV_DEFAULT_WIDTH = 320;
+// Wide enough for full page names beside their chips (AGT-5117); a stored
+// narrower width from an earlier default is raised to the minimum.
+const WIKI_NAV_MIN_WIDTH = 340;
+const WIKI_NAV_MAX_WIDTH = 520;
+const WIKI_NAV_DEFAULT_WIDTH = 360;
 const WIKI_CONTEXT_MIN_WIDTH = 232;
 const WIKI_CONTEXT_MAX_WIDTH = 420;
 const WIKI_CONTEXT_DEFAULT_WIDTH = 252;
@@ -486,7 +488,7 @@ export class ProjectWikiSectionComponent implements OnDestroy {
         { kind: 'row', id: 'open-new-tab', label: 'Open in new tab' },
         { kind: 'row', id: 'new-page', label: 'New page' },
         { kind: 'row', id: 'new-folder', label: 'New category' },
-        { kind: 'row', id: 'copy-link', label: 'Link kopieren' },
+        { kind: 'row', id: 'copy-link', label: 'Copy link' },
         { kind: 'row', id: 'rename', label: 'Rename' },
         { kind: 'separator' },
         { kind: 'row', id: 'delete', label: 'Delete category', danger: true },
@@ -494,7 +496,7 @@ export class ProjectWikiSectionComponent implements OnDestroy {
     }
     return [
       { kind: 'row', id: 'open-new-tab', label: 'Open in new tab' },
-      { kind: 'row', id: 'copy-link', label: 'Link kopieren' },
+      { kind: 'row', id: 'copy-link', label: 'Copy link' },
       { kind: 'row', id: 'rename', label: 'Rename' },
       { kind: 'row', id: 'history', label: 'View history' },
       { kind: 'separator' },
@@ -1584,7 +1586,9 @@ export class ProjectWikiSectionComponent implements OnDestroy {
   private restorePersistedState(projectName: string): void {
     const state = readWikiState(projectName);
     this.pageLoadId++;
-    this.pendingEntryPage = !state;
+    // The Wiki opens as a reading view: the last open page, else the entry page.
+    // Pulse stays one click away on the Overview node.
+    this.pendingEntryPage = true;
     this.navCollapsed.set(state?.navCollapsed === true);
     this.metaPanelState.restore();
     this.navWidth.set(this.clampNavWidth(state?.navWidth ?? WIKI_NAV_DEFAULT_WIDTH));
@@ -1621,7 +1625,10 @@ export class ProjectWikiSectionComponent implements OnDestroy {
       return;
     }
     const pending = this.pendingOpenRestore;
-    if (!pending) {
+    this.pendingOpenRestore = null;
+    const node = pending ? this.findNode(tree.root, pending.rel) : null;
+    if (!pending || !node || node.type === 'folder' || !node.relPath) {
+      if (pending) this.persistState();
       if (openEntryPage && !tree.source?.error) {
         const entry = this.findNode(tree.root, 'START-HERE.md')
           ?? this.findNode(tree.root, 'start/README.md');
@@ -1629,12 +1636,6 @@ export class ProjectWikiSectionComponent implements OnDestroy {
           this.applyDeepLinkTarget(tree, { kind: 'page', relPath: entry.relPath });
         }
       }
-      return;
-    }
-    this.pendingOpenRestore = null;
-    const node = this.findNode(tree.root, pending.rel);
-    if (!node || node.type === 'folder' || !node.relPath) {
-      this.persistState();
       return;
     }
     this.restoringOpen = true;
@@ -1765,7 +1766,7 @@ export class ProjectWikiSectionComponent implements OnDestroy {
     this.deepLinkMissing.set(null);
   }
 
-  /** Context-menu "Link kopieren" for a tree node (page or folder). */
+  /** Context-menu "Copy link" for a tree node (page or folder). */
   copyWikiLinkForNode(node: WikiTreeNode): void {
     if (!node.relPath) return;
     this.copyWikiLink(node.type === 'folder'
@@ -1790,8 +1791,8 @@ export class ProjectWikiSectionComponent implements OnDestroy {
     if (!projectRef) return;
     const url = buildWikiRouteUrl(window.location, projectRef, target);
     void copyTextToClipboard(url).then(ok => {
-      if (ok) this.notifications.success('Link kopiert', 'Wiki');
-      else this.notifications.info('Link konnte nicht kopiert werden', 'Wiki');
+      if (ok) this.notifications.success('Link copied', 'Wiki');
+      else this.notifications.info('The link could not be copied', 'Wiki');
     });
   }
 
