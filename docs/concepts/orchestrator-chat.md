@@ -510,6 +510,15 @@ listed as a first-class registry context, but until a global transcript endpoint
 exists its selected state renders an explicit empty transcript instead of
 silently borrowing a project's conversation.
 
+The sidebar Chat item opens `#/chat`, where the same context
+keys select a transcript beside the thread list. Active threads includes
+the live and recent groups. Archived rooms shows the existing archive
+group. Drafts displays an empty state until the session API supports saved
+chat drafts. Selecting a thread uses the same transcript, send, event replay,
+and readiness contracts. The project chat dock remains accessible
+from the status bar outside Chat, and `#/chats` keeps the archive and restore
+actions.
+
 The side sheet is a host of the canonical `coding-agent-chat` composer. Studio
 derives a location context from the active `StudioTabStateService` tab
 (`buildComposerLocationContext`): the large scope is the project, while the

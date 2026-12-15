@@ -26,7 +26,6 @@ export class StudioSidebarComponent {
   readonly groups = computed(() => visibleNavGroups(this.operator()));
   readonly activeItem = input<StudioNavItemId | null>(null);
   readonly collapsed = input(false);
-  readonly chatOpen = input(false);
   readonly counts = input<Partial<Record<StudioNavItemId, StudioNavCount>>>({});
   readonly itemSelect = output<StudioNavItemId>();
   readonly collapsedChange = output<boolean>();

@@ -53,7 +53,7 @@ AGT-5019 replaced both Studio layouts with the Increment 3 shell: the sidebar (2
 | Work | Projects | Projects list with open cards by lane and a total row (a row opens the project hub), above the project directory: every workspace with its projects; each project opens its hub, board, deploy, operations, URL previews, wiki, Dossiers and settings | none | `#/projects`, `#/projects/<id>` |
 | Work | Decisions | Needs decision (the decision desk queue) | Log (answered decisions), Changes (change records), Activity | `#/decisions`, `#/decisions/log`, `#/decisions/changes`, `#/decisions/activity`; the old `#/decision-desk` (the full desk with its own view switch) and `#/decisions/<id>` |
 | Work | Progress & Story | Milestone digest of the scoped project (AGT-5026); the item's badge is that project's unread milestones | none | `#/progress` (the scoped project, else the first one), `#/progress/<project>` |
-| Work | Chat | Toggles the orchestrator side sheet beside the open view | none | none |
+| Work | Chat | Increment 3 Chat with a thread list and conversation pane. Active threads, Drafts and Archived rooms use the existing orchestrator session inventory. | The status bar's project chat control opens the dock beside other views. | `#/chat` |
 | Context | Documents | Documents board by state of the scoped project, else all projects (AGT-5022) | none | `#/workbenches?board=1`, `#/projects/<id>/workbenches?board=1`; `#/workbenches` without `board` is the list |
 | Context | Wiki | Wiki page of the scoped project, else the first project, without the project hub rail (AGT-5022) | none | `#/projects/<id>/wiki` |
 | Context | Goals | Team page, Goals of the scoped project | none | `#/workspace/team/goals:<id>` |

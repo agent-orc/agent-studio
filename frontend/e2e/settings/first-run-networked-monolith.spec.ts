@@ -70,7 +70,7 @@ test('networked monolith shows Runner setup before chat can send', async ({ page
     await page.goto('/');
     await setTheme(page, theme);
     await dismissDevErrorDialog(page);
-    await page.getByTestId('studio-nav-chat').click();
+    await page.getByTestId('orch-side-sheet-toggle').click();
     await expect(page.locator('app-orchestrator-side-sheet.is-open')).toBeVisible();
     await expect.poll(() => page.getByTestId('orch-side-sheet').evaluate(el => el.getBoundingClientRect().width))
       .toBeGreaterThan(300);
@@ -83,7 +83,7 @@ test('networked monolith shows Runner setup before chat can send', async ({ page
   ready = true;
   await page.reload();
   await dismissDevErrorDialog(page);
-  await page.getByTestId('studio-nav-chat').click();
+  await page.getByTestId('orch-side-sheet-toggle').click();
   await expect(page.locator('app-orchestrator-side-sheet.is-open')).toBeVisible();
   await expect.poll(() => page.getByTestId('orch-side-sheet').evaluate(el => el.getBoundingClientRect().width))
     .toBeGreaterThan(300);

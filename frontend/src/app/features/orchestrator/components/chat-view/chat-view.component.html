@@ -1,0 +1,55 @@
+<sui-pane-tabs variant="header" ariaLabel="Chat threads" panelId="chat-threads-panel"
+               [tabs]="tabs()" [activeTabId]="activeTab()" (tabChange)="selectTab($event)" />
+
+<div class="chat-workspace" id="chat-threads-panel" role="tabpanel"
+     [attr.aria-labelledby]="'chat-threads-panel-tab-' + activeTab()">
+  <section class="chat-list" aria-labelledby="chat-list-title" data-testid="chat-thread-list">
+    <h2 id="chat-list-title">{{ activeTab() === 'active' ? 'Active conversations' : activeTab() === 'archived' ? 'Archived conversations' : 'Saved drafts' }}</h2>
+    <div class="chat-list__scroll">
+      @if (activeTab() === 'drafts') {
+        <p>Saved chat drafts are unavailable.</p>
+      } @else if (error(); as errorMessage) {
+        <p role="status">{{ errorMessage }}</p>
+        <button type="button" class="studio-button studio-button--secondary" (click)="retry()">Retry</button>
+      } @else if (!loaded()) {
+        <p role="status">Loading conversations…</p>
+      } @else if (!rows().length) {
+        <p>{{ activeTab() === 'active' ? 'No active conversations yet.' : 'No archived conversations.' }}</p>
+      }
+      @if (rows().length) {
+        <ul class="chat-list__rows">
+          @for (row of rows(); track row.contextKey) {
+            <li>
+              <button type="button" class="chat-list__thread" [attr.data-testid]="'chat-thread-' + row.contextKey"
+                      [attr.aria-current]="selectedContextKey() === row.contextKey ? 'true' : null"
+                      (click)="selectThread(row.contextKey)">
+                <span class="chat-list__metadata">
+                  <span class="chat-list__scope">{{ row.scopeLabel }}</span>
+                  @if (row.lastActivityAt) {
+                    <time [attr.datetime]="row.lastActivityAt" [attr.title]="row.lastActivityAt | date:'medium'">{{ row.lastActivityAt | date:'MMM d, HH:mm' }}</time>
+                  }
+                </span>
+                <span class="chat-list__title">{{ row.title }}</span>
+                @if (row.excerpt) {
+                  <span class="chat-list__excerpt">{{ row.excerpt }}</span>
+                }
+                @if (row.liveLabel) {
+                  <sui-status-indicator [tone]="row.live === 'running' || row.live === 'waiting' ? 'running' : 'neutral'"
+                                        [label]="row.liveLabel" [compact]="true" />
+                } @else if (row.unread) {
+                  <sui-status-indicator tone="info" label="Unread" [compact]="true" />
+                }
+              </button>
+            </li>
+          }
+        </ul>
+      }
+    </div>
+  </section>
+  <section class="chat-thread" aria-label="Conversation" data-testid="chat-thread">
+    <ng-content />
+    @if (!selectedThread()) {
+      <p class="chat-thread__empty">No conversation selected.</p>
+    }
+  </section>
+</div>

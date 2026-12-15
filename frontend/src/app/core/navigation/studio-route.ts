@@ -75,7 +75,7 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   if (segments.length === 1 && segments[0] === 'chat-history') {
     return { kind: 'chat-history' };
   }
-  if (segments.length === 1 && (segments[0] === 'chats' || segments[0] === 'projects')) {
+  if (segments.length === 1 && (segments[0] === 'chat' || segments[0] === 'chats' || segments[0] === 'projects')) {
     return { kind: 'welcome', page: segments[0] };
   }
   if (segments.length === 1 && segments[0] === 'overview') {
