@@ -52,7 +52,8 @@
     "src/app/features/server-readiness/components/server-readiness-panel/server-readiness-panel.component.html",
     "src/app/features/structure/structure-view/structure-view.component.html",
     "src/app/features/structure/live/live-structure-view/live-structure-view.component.html",
-    "src/app/features/usage-cockpit/components/usage-detail-panel/usage-detail-panel.html"
+    "src/app/features/usage-cockpit/components/usage-detail-panel/usage-detail-panel.html",
+    "src/app/features/work-area/work-projects/work-projects.html"
   ],
   "documented": {
     "src/app/features/studio-shell/studio-shell.component.html": {
