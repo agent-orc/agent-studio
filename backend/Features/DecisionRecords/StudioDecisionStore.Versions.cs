@@ -53,9 +53,11 @@ public sealed partial class StudioDecisionStore
             ON CONFLICT(run) DO NOTHING
             """, ("$run", run), ("$at", at.ToString("O", CultureInfo.InvariantCulture)),
             ("$body", Serialize(StudioVersionIdentity.Union(versions))));
-        insert.ExecuteNonQuery();
-        KeepRules(connection, transaction, versions, at);
-        IndexReads(connection, transaction, run, versions, at);
+        if (insert.ExecuteNonQuery() == 1)
+        {
+            KeepRules(connection, transaction, versions, at);
+            IndexReads(connection, transaction, run, versions, at);
+        }
         transaction.Commit();
         DrainChanges();
     }
@@ -260,8 +262,9 @@ public sealed partial class StudioDecisionStore
         StudioDecisionStep step, IReadOnlyList<StudioDecisionVersion> extra)
     {
         var contributed = new List<StudioDecisionVersion>(extra);
-        var runs = step.Deciders.Where(decider => decider.RunId is { Length: > 0 }).ToArray();
-        if (runs.Length > 0 && _versionsPath is not null)
+        var runs = step.Deciders.Where(decider => decider.RunId is { Length: > 0 } run
+            && !step.RelatedVersionRuns.Contains(run)).ToArray();
+        if ((runs.Length > 0 || step.RelatedVersionRuns.Count > 0) && _versionsPath is not null)
         {
             // The run sets commit first: what a run read and used belongs to the run either way.
             using var versions = OpenVersions();
@@ -275,6 +278,8 @@ public sealed partial class StudioDecisionStore
                     used.Add(model);
                 contributed.AddRange(AddRunVersions(versions, write, decider.RunId!, used));
             }
+            foreach (var run in step.RelatedVersionRuns)
+                contributed.AddRange(RunVersions(versions, write, run) ?? []);
             write.Commit();
         }
         if (contributed.Count == 0) return;

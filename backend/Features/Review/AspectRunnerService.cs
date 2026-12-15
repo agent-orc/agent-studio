@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AgentStudio.DecisionRecords;
 using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Prompts;
 using AgentStudio.TaskServer.Contracts;
@@ -61,6 +62,7 @@ public sealed partial class AspectRunnerService
     private readonly CliOneShotRegistry? _oneShotRegistry;
     private readonly PipelineExecutionLog? _pipelineLog;
     private readonly FileGenerationIndex? _fileGenerationIndex;
+    private readonly StudioVersionCapture? _versions;
 
     public AspectRunnerService(
         RuntimePromptService prompts,
@@ -70,7 +72,8 @@ public sealed partial class AspectRunnerService
         PipelineExecutionLog? pipelineLog = null,
         FileGenerationIndex? fileGenerationIndex = null,
         IConfiguration? configuration = null,
-        DesignReviewDecisions? designDecisions = null)
+        DesignReviewDecisions? designDecisions = null,
+        StudioVersionCapture? versions = null)
     {
         _prompts = prompts;
         _logger = logger;
@@ -80,6 +83,7 @@ public sealed partial class AspectRunnerService
         _fileGenerationIndex = fileGenerationIndex;
         _configuration = configuration;
         DesignDecisions = designDecisions;
+        _versions = versions;
         CliRunner = DefaultRunCliAsync;
 
         // Wire production CLI invocation to the OneShot service so prompts
@@ -461,7 +465,22 @@ public sealed partial class AspectRunnerService
                 pipelineStepId);
             if (def.Id == "visual-review")
             {
-                prompt += LocalVisualScreenshotEvidence.PromptSection(inputs.JobFolderPath, inputs.RepositoryPath);
+                var softRules = DesignReviewReferences.LoadSoftRules(inputs.RepositoryPath);
+                try
+                {
+                    if (softRules.Rules.Count > 0 && _versions?.DesignRuleSource(inputs.RepositoryPath) is { } source
+                        && softRules.Rules.SequenceEqual(DesignReviewReferences.ParseSoftRules(source.Text).Rules))
+                    {
+                        var attempt = inputs.CodingAttemptId ?? inputs.ReviewRoundId ?? Guid.NewGuid().ToString("N");
+                        _versions.StartVisualReview(inputs.Project, inputs.JobId, attempt, def.PromptTemplate,
+                            cliBinary, model, thinkingLevel, source, startedAt);
+                    }
+                }
+                catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
+                {
+                    _logger.LogWarning(ex, "Visual-review versions could not be stored for {JobId}", inputs.JobId);
+                }
+                prompt += LocalVisualScreenshotEvidence.PromptSection(inputs.JobFolderPath, inputs.RepositoryPath, softRules);
                 if (inputs.ChangedPaths is not null)
                     prompt += "\n## Changed files at the reviewed result\n"
                               + (inputs.ChangedPaths.Count == 0
@@ -1087,6 +1106,7 @@ public sealed record AspectRunInputs(
     /// <summary>Exact changed paths when the local reviewer could resolve its Git subject.</summary>
     public IReadOnlyList<string>? ChangedPaths { get; init; }
     public string? ReviewAttemptId { get; init; }
+    internal string? CodingAttemptId { get; init; }
 
     /// <summary>
     /// Project checkout that holds the Studio design rules file and the

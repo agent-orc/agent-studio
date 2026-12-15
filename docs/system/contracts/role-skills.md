@@ -63,8 +63,11 @@ none of these skills.
 Launch preparation combines dispatcher forecast files and files cited in the
 card brief. Match repository-relative paths with normalized separators and
 case-sensitive globs. A missing dispatcher forecast leaves the brief paths
-available for selection. The full selected `SKILL.md` texts follow the platform
-rules and precede the authored task. The first admitted selection is stored in
+available for selection. The full selected `SKILL.md` texts and the files
+declared in `deliveryFiles` follow the platform rules and precede the authored
+task. Each reference is appended in declaration order under a heading naming
+its package-relative path. A missing declared file makes the package source
+unavailable. The first admitted selection is stored in
 `intake/developer-skill-selection-<mode>.json` inside the card folder. Retries
 and review fix rounds in the same mode reuse that selection and its frozen
 content. A card moved to another mode uses that mode's selection.
@@ -96,6 +99,8 @@ Older completion records omit the field and retain their previous outcome.
 
 Studio's `/api/runner/claim` carries the frozen selection and its platform-rule
 preface in the optional `RunSpec.SkillSelection` and `RunSpec.SkillPlatformRules`
-fields. Workers read these alongside mode framing. An absent selection keeps
+fields. A new selection carries the Developer descriptor and, for the design
+package, the source rules path, commit and content when available. Older pins
+can omit this provenance and still supply the original skill text. Workers read these alongside mode framing. An absent selection keeps
 the existing prompt and delivery behavior for an older claim. The worker must
 support both fields to perform a delivery extension.

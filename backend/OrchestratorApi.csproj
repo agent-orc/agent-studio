@@ -161,16 +161,39 @@
     <Using Include="AgentStudio.Watcher" />
   </ItemGroup>
 
+  <Target Name="CaptureDesignRuleCommit" BeforeTargets="GetAssemblyAttributes"
+          Condition="'$(StudioDesignRuleCommit)' == '' And Exists('$(MSBuildProjectDirectory)/../.git')">
+    <Exec Command="git diff --quiet HEAD -- docs/quality/design/studio-design-rules.md"
+          WorkingDirectory="$(MSBuildProjectDirectory)/.." IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="_DesignRuleDiffExitCode" />
+    </Exec>
+    <Exec Command="git log -1 --format=%H HEAD -- docs/quality/design/studio-design-rules.md"
+          WorkingDirectory="$(MSBuildProjectDirectory)/.." ConsoleToMSBuild="true"
+          Condition="'$(_DesignRuleDiffExitCode)' == '0'">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_DesignRuleCommit" />
+    </Exec>
+  </Target>
+
+  <Target Name="EmbedDesignRuleCommit" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="CaptureDesignRuleCommit">
+    <PropertyGroup Condition="'$(_DesignRuleCommit)' == ''">
+      <_DesignRuleCommit>$(StudioDesignRuleCommit)</_DesignRuleCommit>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_DesignRuleCommit)' != ''">
+      <AssemblyMetadata Include="StudioDesignRuleCommit" Value="$(_DesignRuleCommit)" />
+    </ItemGroup>
+  </Target>
+
   <ItemGroup>
     <Content Include="..\prompts\runtime\*.md" Link="prompts\runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\prompts\runtime\*.md.meta.json" Link="prompts\runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\build-manifest.json" Link="build-manifest.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\build-manifest.json')" />
-    <EmbeddedResource Include="../.agents/skills/studio-angular/skill.json;../.agents/skills/studio-angular/SKILL.md"
-                      LogicalName="RoleSkills.studio-angular.%(Filename)%(Extension)" />
-    <EmbeddedResource Include="../.agents/skills/studio-dotnet/skill.json;../.agents/skills/studio-dotnet/SKILL.md"
-                      LogicalName="RoleSkills.studio-dotnet.%(Filename)%(Extension)" />
-    <EmbeddedResource Include="../.agents/skills/studio-design/skill.json;../.agents/skills/studio-design/SKILL.md"
-                      LogicalName="RoleSkills.studio-design.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../.agents/skills/studio-angular/**/*"
+                      LogicalName="RoleSkills.studio-angular.%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../.agents/skills/studio-dotnet/**/*"
+                      LogicalName="RoleSkills.studio-dotnet.%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../.agents/skills/studio-design/**/*"
+                      LogicalName="RoleSkills.studio-design.%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../docs/quality/design/studio-design-rules.md" LogicalName="RoleSkills.DesignRules" />
     <EmbeddedResource Include="Policies/prompt-rules/*.md"
                       LogicalName="backend/Policies/prompt-rules/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\model-routing-policy.v1.json" />

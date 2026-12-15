@@ -2837,6 +2837,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         inputs = inputs with
         {
             ReviewedResultSha = aspectSubject.Sha,
+            CodingAttemptId = aspectSubject.CodingAttemptId,
             ReviewRoundId = aspectSubject.AttemptChainId ?? $"local-review-{pipelineRecord?.Attempt ?? 1}",
         };
         var report = await _aspectRunner.RunAsync(inputs, enabledAspects, cliBinary, aspectModel, perAspectTimeout, ct,
@@ -4725,7 +4726,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
                 remote.AttemptChainId,
                 remote.Executor,
                 remote.ResultRef,
-                IsRemote: true);
+                IsRemote: true) { CodingAttemptId = remote.RunAttemptId };
         }
 
         if (local is null)
@@ -4742,7 +4743,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             attemptChainId,
             $"{Environment.MachineName}:{Environment.ProcessId}",
             null,
-            IsRemote: false);
+            IsRemote: false) { CodingAttemptId = local.AttemptId };
     }
 
     private sealed record BuildTestGateSubject(
@@ -4750,7 +4751,10 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
         string? AttemptChainId,
         string Executor,
         string? SubjectRef,
-        bool IsRemote);
+        bool IsRemote)
+    {
+        public string? CodingAttemptId { get; init; }
+    }
 
     private TaskInfo? FindLiveGateTask(string jobId, WatchPathEntry entry)
     {
@@ -8255,6 +8259,18 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             AttemptEpoch = record.AttemptEpoch
                 ?? OperatorReviewRequeueService.ReadEpoch(epochFolder),
         };
+        if (_decisionRecords is not null && epochFolder is not null
+            && Path.GetDirectoryName(Path.GetDirectoryName(epochFolder)) is { } watchPath
+            && _scanner.FindJob(record.JobId, watchPath) is { } task)
+        {
+            var subject = ResolveBuildTestGateSubject(task with { FolderPath = epochFolder }, task.WatchPath);
+            if (subject.CodingAttemptId is { Length: > 0 } attempt)
+                record = record with
+                {
+                    CodingVersionRun = StudioRunIds.Coding(record.Project, record.JobId, attempt),
+                    VisualVersionRun = StudioRunIds.VisualReview(record.Project, record.JobId, attempt),
+                };
+        }
         ReviewDecisionLog.Append(workspace, record, _decisionRecords);
         var result = _workspaceArtifactCommits?.TryCommitRunBoundary(
             workspace,

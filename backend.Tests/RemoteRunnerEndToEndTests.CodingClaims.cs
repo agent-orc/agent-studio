@@ -291,7 +291,8 @@ public sealed partial class RemoteRunnerEndToEndTests
     {
         const string nextKey = "AGT-READY-NEXT";
         SeedTask(TaskStates.Ready, TaskKey, "Live earlier run", "First prompt.", order: 1);
-        SeedTask(TaskStates.Ready, nextKey, "Next card", "Second prompt.", order: 2);
+        SeedTask(TaskStates.Ready, nextKey, "Next card",
+            "Update frontend/src/app/card.component.scss and backend/Features/Tasks/Card.cs.", order: 2);
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
@@ -312,6 +313,12 @@ public sealed partial class RemoteRunnerEndToEndTests
 
         Assert.Equal(RClaimStatus.Claimed, claimed.Status);
         Assert.Equal(secondKey, claimed.TaskKey);
+        var versionStore = factory.Services.GetRequiredService<AgentStudio.DecisionRecords.StudioDecisionStore>();
+        var run = AgentStudio.DecisionRecords.StudioRunIds.Coding(second.ProjectName!, second.Id, claimed.Lease!.AttemptId!);
+        var versions = versionStore.RunVersions(run);
+        Assert.Equal(3, versions.Count(entry => entry.Kind == "skill"));
+        Assert.Single(versions, entry => entry.Kind == "agent-role" && entry.Id == "developer");
+        Assert.Single(versions, entry => entry.Kind == "rule" && entry.Id == Contract.DesignReviewReferences.RulesPath);
         var rejection = RemoteDispatchRejectionStore.Read(Path.Combine(_watchPath, TaskStates.Ready, TaskKey));
         Assert.Equal("earlier-run-still-leased", rejection?.Code);
         Assert.Contains(earlier.Lease!.AttemptId!, rejection!.Reason);

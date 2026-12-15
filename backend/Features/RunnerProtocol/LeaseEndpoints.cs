@@ -962,6 +962,7 @@ public static partial class LeaseEndpoints
                         {
                             FederatedProviderAuth = UsesProviderFederation(replayedTask.ProjectName, replayRunSpec.CliType)
                         };
+                        CaptureRemoteSkillVersions(context, replayedTask, replayRunSpec, replay.Lease.AttemptId, logger);
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(
                             RunnerClaimStatus.Claimed,
                             replay.Lease.TaskKey,
@@ -2052,6 +2053,7 @@ public static partial class LeaseEndpoints
                             continuationBase.Reason,
                             continuationBase.AttemptId);
                     }
+                    CaptureRemoteSkillVersions(context, candidate, runSpec, acquire.Lease.AttemptId, logger);
                     return Results.Ok(WithCapacity(new RunnerClaimResponse(
                         RunnerClaimStatus.Claimed,
                         taskKey,
@@ -2340,6 +2342,8 @@ public static partial class LeaseEndpoints
                     ? Results.BadRequest(response)
                     : Results.Conflict(response);
             }
+            if (targetState == TaskStates.AutoReview)
+                CaptureRemoteSkillExtension(context, task, attemptId, loggerFactory);
             if (settled.RunAttempt?.CompletionReceipt is { } receipt)
                 return Results.Ok(receipt);
             // AGT-4790: the authority matched this replay to a settlement whose
@@ -4193,6 +4197,41 @@ public static partial class LeaseEndpoints
                     intent.Author,
                     claimId),
             };
+
+    private static void CaptureRemoteSkillVersions(HttpContext context, TaskInfo task, RunSpecDto runSpec,
+        string? attempt, ILogger logger)
+    {
+        if (attempt is null || runSpec.SkillSelection is not { } selection || task.ProjectName is not { } project) return;
+        try
+        {
+            context.RequestServices.GetService<AgentStudio.DecisionRecords.StudioVersionCapture>()?
+                .StartCodingRun(project, task.Id, attempt, null, runSpec.CliType, runSpec.Model, runSpec.ThinkingLevel,
+                    selection, DateTime.UtcNow);
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
+        {
+            logger.LogWarning(ex, "Remote coding run versions could not be stored for {JobId}", task.Id);
+        }
+    }
+
+    private static void CaptureRemoteSkillExtension(HttpContext context, TaskInfo task, string attempt, ILoggerFactory loggerFactory)
+    {
+        try
+        {
+            if (task.ProjectName is not { } project || RunSkillSelector.ReadPin(task) is not { } pin) return;
+            var added = pin.ReadCompletedExtension(TaskPaths.ResultsDir(task.FolderPath), attempt);
+            if (added.Count == 0) return;
+            var bound = pin with { Receipt = pin.Receipt with { AttemptId = attempt } };
+            context.RequestServices.GetService<AgentStudio.DecisionRecords.StudioVersionCapture>()?
+                .ExtendCodingRun(project, task.Id, bound, added);
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException
+            or System.Text.Json.JsonException)
+        {
+            loggerFactory.CreateLogger("AgentStudio.Tasks.RemoteRunnerCompletion")
+                .LogWarning(ex, "Remote extended skill versions could not be stored for {JobId}", task.Id);
+        }
+    }
 
     private static RunSpecDto AddPersistedPromptEnrichment(RunSpecDto runSpec, TaskInfo task, string? attemptId)
     {

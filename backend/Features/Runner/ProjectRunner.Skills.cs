@@ -42,6 +42,14 @@ public partial class ProjectRunner
             if (cli.GetCapturedSessionId(jobKey) is { } captured && captured != skillRun.Session)
                 return (false, "skill-extension-session-changed", execution);
             var revision = selection.Revise(skillRun.Extension!);
+            try
+            {
+                _versions?.Capture?.ExtendCodingRun(task.ProjectName ?? ProjectName, task.Id, selection, skillRun.Extension!);
+            }
+            catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException)
+            {
+                _logger.LogWarning(ex, "Extended skill versions could not be stored for {JobId}", task.Id);
+            }
             selection.WriteReceipt(TaskPaths.ResultsDir(task.FolderPath), revision);
             selection = selection with { Receipt = revision };
         }

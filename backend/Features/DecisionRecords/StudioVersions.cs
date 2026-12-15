@@ -35,6 +35,7 @@ public static class StudioRunIds
     public static string TeamMember(string workspace, string occurrenceKey) => $"team-member:{workspace}:{occurrenceKey}";
     public static string Coding(string project, string job, string run) => $"coding:{project}:{job}:{run}";
     public static string Review(string project, string job, string attempt) => $"review:{project}:{job}:{attempt}";
+    internal static string VisualReview(string project, string job, string attempt) => $"visual-review:{project}:{job}:{attempt}";
     public static string Engine(string occurrence) => "engine:" + occurrence;
     public static string BriefCheck(string project, string card, string revision) => $"brief-check:{project}:{card}:{revision}";
 }
@@ -116,11 +117,11 @@ public static class StudioVersionIdentity
     /// </summary>
     public static IReadOnlyList<StudioDecisionVersion> Union(params IEnumerable<StudioDecisionVersion>?[] sets)
     {
-        var seen = new HashSet<StudioDecisionVersion>();
+        var seen = new HashSet<(string Kind, string Id, string Version)>();
         var result = new List<StudioDecisionVersion>();
         foreach (var set in sets)
             foreach (var entry in set ?? [])
-                if (entry is { Kind.Length: > 0, Id.Length: > 0, Version.Length: > 0 } && seen.Add(entry))
+                if (entry is { Kind.Length: > 0, Id.Length: > 0, Version.Length: > 0 } && seen.Add((entry.Kind, entry.Id, entry.Version)))
                     result.Add(entry);
         return result;
     }

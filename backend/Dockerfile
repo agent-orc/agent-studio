@@ -1,13 +1,15 @@
 # Agent Studio orchestrator API (the current monolith: board API, pipeline,
 # review plane, local project registry).
-# Build context is the repository root: docker build -f backend/Dockerfile .
+# Build context is the repository root. Pass DESIGN_RULE_COMMIT from
+# git log -1 --format=%H -- docs/quality/design/studio-design-rules.md.
 FROM mcr.microsoft.com/dotnet/sdk:10.0.301@sha256:ea8bde36c11b6e7eec2656d0e59101d4462f6bd630730f2c8201ed0572b295d5 AS build
 ARG VERSION=0.0.0-dev
 ARG SHA=unknown
+ARG DESIGN_RULE_COMMIT
 WORKDIR /src
 COPY . ./
 RUN dotnet publish backend/OrchestratorApi.csproj -c Release -o /app /p:UseAppHost=false \
-    -p:Version="$VERSION" -p:SourceRevisionId="$SHA"
+    -p:Version="$VERSION" -p:SourceRevisionId="$SHA" -p:StudioDesignRuleCommit="$DESIGN_RULE_COMMIT"
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:e4f02c02f087efd118ac2d279306df7ef2c686945dd9e42e53a5666564830cd7
 ARG VERSION=0.0.0-dev

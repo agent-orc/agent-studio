@@ -4,6 +4,8 @@ using AgentStudio.Instructions;
 using AgentStudio.Prompts;
 using AgentStudio.Registry;
 using AgentStudio.Runtime;
+using AgentStudio.Runner;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Shared;
 using AgentStudio.StudioData;
 using AgentStudio.TeamMembers;
@@ -49,6 +51,81 @@ public sealed class StudioVersionCapture(IServiceProvider services)
             promptTemplate is null ? null : Prompt(promptTemplate, at) is { } prompt ? [prompt] : null,
             model is { Length: > 0 } ? [StudioVersionIdentity.Model(provider, model, thinking)] : null,
             Platform() is { } platform ? [platform] : null);
+
+    internal void StartCodingRun(string project, string job, string attempt, string? template, string? cli,
+        string? model, string? thinking, RunSkillSelection? selection, DateTime at)
+    {
+        if (Store is not { } store) return;
+        var run = StudioRunIds.Coding(project, job, attempt);
+        if (store.RunVersions(run).Count > 0) return;
+        var entries = new List<StudioDecisionVersion>();
+        if (selection is not null)
+        {
+            var receipt = selection.Receipt;
+            if (selection.RoleDescriptor is { } descriptor)
+                store.KeepVersion(StudioVersionKinds.AgentRole, receipt.RoleId, receipt.RoleRevision, at, descriptor);
+            entries.Add(StudioVersionIdentity.AgentRole(receipt.RoleId, receipt.RoleRevision));
+            entries.AddRange(DeliveredSkills(store, selection, receipt.Candidates
+                .Where(candidate => candidate.Reason == RunSkillSelection.Included), at));
+        }
+        store.StartRun(run, StudioVersionIdentity.Union(Run(project, template, cli, model, thinking, at), entries), at);
+    }
+
+    internal void ExtendCodingRun(string project, string job, RunSkillSelection selection,
+        IEnumerable<RunSkillCandidate> added)
+    {
+        if (Store is not { } store) return;
+        var at = DateTime.UtcNow;
+        store.AddRunVersions(StudioRunIds.Coding(project, job, selection.Receipt.AttemptId),
+            DeliveredSkills(store, selection, added.Where(candidate => candidate.Reason == RunSkillSelection.Extension), at));
+    }
+
+    private static IReadOnlyList<StudioDecisionVersion> DeliveredSkills(StudioDecisionStore store,
+        RunSkillSelection selection, IEnumerable<RunSkillCandidate> delivered, DateTime at)
+    {
+        var entries = new List<StudioDecisionVersion>();
+        foreach (var candidate in delivered)
+        {
+            var package = selection.Packages.Single(item => item.SkillId == candidate.SkillId);
+            if (package.Text is not { } text) continue;
+            var digest = RunSkillSelector.ContentVersion(text);
+            store.KeepVersion(StudioVersionKinds.Skill, package.SkillId, digest, at, text);
+            entries.Add(new(StudioVersionKinds.Skill, package.SkillId, digest) { Number = candidate.Version });
+            if (package.RuleSource is { } source)
+                entries.Add(KeepDesignRule(store, source, at));
+        }
+        return entries;
+    }
+
+    private static StudioDecisionVersion KeepDesignRule(StudioDecisionStore store, RunSkillRuleSource source, DateTime at)
+    {
+        store.KeepVersion(StudioVersionKinds.Rule, source.Path, source.Commit, at, source.Text);
+        return new(StudioVersionKinds.Rule, source.Path, source.Commit);
+    }
+
+    internal RunSkillRuleSource? DesignRuleSource(string? repository, string? revision = null)
+    {
+        if (repository is null || services.GetService<AgentStudio.Git.GitService>() is not { } git
+            || (revision ?? git.ReadHeadShaAt(repository)) is not { } sha) return null;
+        var path = DesignReviewReferences.RulesPath;
+        if (git.ReadFilesAtRevision(repository, sha, [path]).Files.GetValueOrDefault(path) is not { } text)
+            return null;
+        var commit = git.GetFileHistory(repository, path, limit: 1, atRef: sha).FirstOrDefault()?.Sha;
+        if (commit is not null && commit != sha
+            && git.ReadFilesAtRevision(repository, commit, [path]).Files.GetValueOrDefault(path) != text)
+            commit = sha; // A merge can introduce file content outside the non-merge history.
+        return new(path, commit ?? sha, text);
+    }
+
+    internal void StartVisualReview(string project, string job, string attempt, string? template, string? cli,
+        string? model, string? thinking, RunSkillRuleSource source, DateTime at)
+    {
+        if (Store is not { } store) return;
+        var run = StudioRunIds.VisualReview(project, job, attempt);
+        if (store.RunVersions(run).Count > 0) return;
+        var rule = KeepDesignRule(store, source, at);
+        store.StartRun(run, StudioVersionIdentity.Union(Run(project, template, cli, model, thinking, at), [rule]), at);
+    }
 
     internal StudioDecisionVersion? Platform()
     {
@@ -181,8 +258,17 @@ public sealed class StudioVersionCapture(IServiceProvider services)
         if (services.GetService<RuntimePromptService>() is { } prompts)
             foreach (var name in prompts.EnumerateTemplateNames())
                 Prompt(name, at);
+        if (Store is { } store)
+            foreach (var (package, _) in RunSkillSelector.ReadPackages())
+            {
+                if (package.Text is not { } text) continue;
+                var digest = RunSkillSelector.ContentVersion(text);
+                if (!store.IsCurrentVersion(StudioVersionKinds.Skill, package.SkillId, digest))
+                    store.KeepVersion(StudioVersionKinds.Skill, package.SkillId, digest, at, text, current: true);
+            }
         foreach (var path in history?.Paths.Keys ?? [])
             if (path.StartsWith(".agents/skills/", StringComparison.Ordinal) && path.EndsWith("/SKILL.md", StringComparison.Ordinal)
+                && !RunSkillSelector.IsPackagedSkillPath(path)
                 || path.StartsWith("docs/system/cli/skills/", StringComparison.Ordinal))
                 Instruction(StudioVersionKinds.Skill, InstructionIds.File(InstructionTypes.Skill, path), path);
     }

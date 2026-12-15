@@ -1590,6 +1590,8 @@ public static class V1ReviewPlaneEndpoints
             if (!settled.Accepted || settled.ReviewAttempt is null)
                 return AttemptError(settled);
 
+            CaptureRemoteVisualReviewVersions(context, preparedTask, currentReview, attemptId, request, logger);
+
             if (!acceptedReplay
                 && preparedTask.State == TaskStates.AutoReview
                 && MonolithTransitionSwitch.For(configuration, "ReviewReport") == OrchestrationExecutionMode.Shadow)
@@ -2891,6 +2893,42 @@ public static class V1ReviewPlaneEndpoints
             Reason: Contract.ReviewClaimEmptyReasons.PlanReaderIncompatible,
             MissingCapabilities: [capability],
             UnclaimableAttempts: [new(review.AttemptId, review.TaskKey, review.CreatedAt, [capability])]));
+
+    private static void CaptureRemoteVisualReviewVersions(HttpContext context, TaskInfo task,
+        ReviewAttemptDto review, string attempt, Contract.ReviewReportRequest report, ILogger logger)
+    {
+        if (task.ProjectName is not { } project || report.Workspace.DirtyBefore || report.Workspace.DirtyAfter
+            || !string.Equals(report.Workspace.ActualHead, review.Subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
+            || !report.Verdicts.Any(verdict => verdict.Aspect == "visual-review" && verdict.CarriedOverFrom is null))
+            return;
+
+        try
+        {
+            var services = context.RequestServices;
+            var git = services.GetRequiredService<GitService>();
+            if (services.GetService<AgentStudio.DecisionRecords.StudioVersionCapture>() is not { } versions
+                || git.ResolveRepoRoot(task) is not { } repository) return;
+            var sha = review.Subject.ExpectedResultSha;
+            if (!git.HasCommitObject(repository, sha) && review.Subject.ResultRef is { } resultRef)
+            {
+                var branch = resultRef.StartsWith("refs/heads/", StringComparison.Ordinal) ? resultRef[11..] : resultRef;
+                if (git.FetchFencedDeliveryForInspection(repository, branch, sha, context.RequestAborted) is { } error)
+                {
+                    logger.LogWarning("Visual-review rules could not be read for {JobId}: {Error}", task.Id, error);
+                    return;
+                }
+            }
+            if (versions.DesignRuleSource(repository, sha) is not { } source) return;
+            var command = review.Subject.Plan?.Commands.FirstOrDefault(command => command.Aspect == "visual-review");
+            versions.StartVisualReview(project, task.Id, attempt, null, command?.CliType, command?.Model,
+                command?.ThinkingLevel, source, DateTime.UtcNow);
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or InvalidOperationException
+            or OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Remote visual-review versions could not be stored for {JobId}", task.Id);
+        }
+    }
 
     private static Contract.ReviewReportRequest RecordFindingRound(
         Contract.ReviewReportRequest report, TaskInfo task, ReviewAttemptDto review,

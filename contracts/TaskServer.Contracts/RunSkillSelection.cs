@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace AgentStudio.TaskServer.Contracts;
 
@@ -10,11 +11,20 @@ public sealed record RunSkillReceipt(
     int Revision, IReadOnlyList<RunSkillCandidate> Candidates);
 
 public sealed record RunSkillPackage(
-    string SkillId, string? Text, IReadOnlyList<string> Modes, IReadOnlyList<string> Paths);
+    string SkillId, string? Text, IReadOnlyList<string> Modes, IReadOnlyList<string> Paths)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RunSkillRuleSource? RuleSource { get; init; }
+}
+
+public sealed record RunSkillRuleSource(string Path, string Commit, string Text);
 
 /// <summary>Frozen instruction bundle for a single Developer selection and its delivery check.</summary>
 public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<RunSkillPackage> Packages)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RoleDescriptor { get; init; }
+
     public const string Included = "included";
     public const string Extension = "extension";
     public const string OmittedBudget = "omitted-budget";
@@ -28,7 +38,7 @@ public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<Ru
         : (string.IsNullOrWhiteSpace(platformRules) ? "" : platformRules.TrimEnd() + "\n\n")
           + "## Developer skills\n\n" + skillText + "\n\n";
 
-    [System.Text.Json.Serialization.JsonIgnore]
+    [JsonIgnore]
     public string PromptText => Render(Receipt.Candidates.Where(entry => entry.Reason is Included or Extension));
 
     public string Render(IEnumerable<RunSkillCandidate> entries) => string.Join("\n\n",
@@ -57,9 +67,27 @@ public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<Ru
     public void WriteReceipt(string resultsDirectory, RunSkillReceipt? receipt = null)
     {
         receipt ??= Receipt;
+        WriteAtomic(ReceiptPath(resultsDirectory, receipt.AttemptId, receipt.Revision), receipt);
+    }
+
+    private static string ReceiptPath(string resultsDirectory, string attemptId, int revision)
+    {
         var attempt = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
-            System.Text.Encoding.UTF8.GetBytes(receipt.AttemptId)));
-        WriteAtomic(Path.Combine(resultsDirectory, $"skill-selection-{attempt[..24]}-r{receipt.Revision}.json"), receipt);
+            System.Text.Encoding.UTF8.GetBytes(attemptId)));
+        return Path.Combine(resultsDirectory, $"skill-selection-{attempt[..24]}-r{revision}.json");
+    }
+
+    public IReadOnlyList<RunSkillCandidate> ReadCompletedExtension(string resultsDirectory, string attemptId)
+    {
+        var path = ReceiptPath(resultsDirectory, attemptId, 2);
+        if (!File.Exists(path)) return [];
+        var receipt = JsonSerializer.Deserialize<RunSkillReceipt>(File.ReadAllText(path), Json);
+        if (receipt?.AttemptId != attemptId || receipt.SelectionId != Receipt.SelectionId || receipt.Revision != 2)
+            return [];
+        // The worker receipt identifies the added packages. The pin supplies the version and text.
+        return Receipt.Candidates.Where(candidate => candidate.Reason == "excluded-trigger"
+                && receipt.Candidates.Contains(candidate with { Reason = Extension }))
+            .Select(candidate => candidate with { Reason = Extension }).ToArray();
     }
 
     public static void WriteAtomic<T>(string path, T value, bool overwrite = true)

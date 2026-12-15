@@ -1,6 +1,8 @@
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Text.Json;
 using AgentStudio.Dispatch;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TeamMembers;
@@ -43,13 +45,10 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch)
             .Distinct(StringComparer.Ordinal).ToArray();
         var packages = new List<RunSkillPackage>();
         var candidates = new List<RunSkillCandidate>();
-        foreach (var (id, folder) in Sources)
+        foreach (var (package, sidecar) in ReadPackages())
         {
-            var metadata = ReadResource(folder, "skill.json");
-            var sidecar = metadata is null ? null : SkillSidecarValidator.Parse(metadata);
-            var text = ReadResource(folder, "SKILL.md");
-            var package = new RunSkillPackage(id, text, sidecar?.Triggers.Modes ?? [],
-                sidecar?.Triggers.AnyOf.SelectMany(selector => selector.Paths).ToArray() ?? []);
+            var id = package.SkillId;
+            var text = package.Text;
             packages.Add(package);
             var declaration = role.Skills?.SingleOrDefault(skill => skill.Id == id);
             var reason = Reason(role.Id, declaration, id, package, sidecar, mode, paths);
@@ -65,7 +64,10 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch)
             forecast.IntegrationTip, forecast.Confidence, forecast.ForecastFiles, forecast.CitedFiles,
         }));
         return new(new(Guid.NewGuid().ToString("N"), taskKey, "", mode, role.Id, role.Revision,
-            forecastId, forecast?.IntegrationTip, forecast?.Confidence, 1, MonolithTransitionAdapter.BudgetSkills(candidates)), packages);
+            forecastId, forecast?.IntegrationTip, forecast?.Confidence, 1, MonolithTransitionAdapter.BudgetSkills(candidates)), packages)
+        {
+            RoleDescriptor = JsonSerializer.Serialize(role, new JsonSerializerOptions(JsonSerializerDefaults.Web)),
+        };
     }
 
     private static string Reason(string roleId, RoleSkillDeclaration? declaration, string id, RunSkillPackage package,
@@ -95,13 +97,59 @@ internal sealed partial class RunSkillSelector(DispatchStore? dispatch)
 
     internal static RunSkillSelection? ReadPin(TaskInfo task) => RunSkillSelection.Read(PinPath(task.FolderPath, task.Mode));
 
-    private static string? ReadResource(string package, string file)
+    internal static bool IsPackagedSkillPath(string path) =>
+        Sources.Any(source => path == $".agents/skills/{source.Folder}/SKILL.md");
+
+    internal static IEnumerable<(RunSkillPackage Package, SkillSidecarV1? Sidecar)> ReadPackages()
     {
-        using var stream = typeof(RunSkillSelector).Assembly.GetManifestResourceStream($"RoleSkills.{package}.{file}");
+        foreach (var (id, folder) in Sources)
+        {
+            var prefix = $"RoleSkills.{folder}.";
+            var metadata = ReadResource(prefix + "skill.json");
+            var sidecar = metadata is null ? null : SkillSidecarValidator.Parse(metadata);
+            var text = ReadResource(prefix + "SKILL.md");
+            if (text is not null && sidecar is not null)
+                text = AppendDeliveryFiles(text, sidecar.DeliveryFiles, path => ReadResource(prefix + path));
+
+            var package = new RunSkillPackage(id, text, sidecar?.Triggers.Modes ?? [],
+                sidecar?.Triggers.AnyOf.SelectMany(selector => selector.Paths).ToArray() ?? [])
+            {
+                RuleSource = sidecar?.GeneratedFrom == DesignReviewReferences.RulesPath ? ReadDesignRuleSource() : null,
+            };
+            yield return (package, sidecar);
+        }
+    }
+
+    internal static string? AppendDeliveryFiles(string text, IReadOnlyList<string> files, Func<string, string?> read)
+    {
+        var delivered = new StringBuilder(text);
+        foreach (var file in files)
+        {
+            if (read(file) is not { } content) return null;
+            delivered.Append("\n\n## Skill reference: ").Append(file).Append("\n\n").Append(content);
+        }
+        return delivered.ToString();
+    }
+
+    private static RunSkillRuleSource? ReadDesignRuleSource()
+    {
+        var commit = typeof(RunSkillSelector).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .FirstOrDefault(attribute => attribute.Key == "StudioDesignRuleCommit")?.Value;
+        return commit is not null && ReadResource("RoleSkills.DesignRules") is { } text
+            ? new(DesignReviewReferences.RulesPath, commit, text) : null;
+    }
+
+    private static string? ReadResource(string resource)
+    {
+        var assembly = typeof(RunSkillSelector).Assembly;
+        using var stream = assembly.GetManifestResourceStream(resource)
+            ?? assembly.GetManifestResourceStream(resource.Replace('/', '\\'));
         if (stream is null) return null;
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd();
     }
+
+    internal static string ContentVersion(string text) => "sha256:" + Digest(text);
 
     private static string Digest(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 }

@@ -18,7 +18,8 @@ and the data repository are unchanged.
 | `agent-role` | role ID | descriptor revision |
 | `goal` | `<project>:<goal key>` | goal file revision |
 | `prompt` | template name, or `team-member-occurrence:<instance>` for the assembled team member instructions | effective prompt version, or SHA-256 of the instructions |
-| `skill`, `agent-doc`, `charter` | instructions catalog ID | commit the catalog resolves for the file |
+| `skill` | qualified skill ID, for example `studio/design` | `sha256:<lowercase hex>` of the delivered UTF-8 text including declared instructional references |
+| `agent-doc`, `charter` | instructions catalog ID | commit the catalog resolves for the file |
 | `document` | document key or source reference | revision of the read source |
 | `model` | model | `<provider>:<model>:<thinking level>` |
 | `platform` | `studio` | commit of the running Studio build, as in the deploy release record |
@@ -29,8 +30,23 @@ including the team version, under its run ID. It adds the revisions of
 the sources it reads and the model it uses as it proceeds. The set is
 stored, not put into the prompt. A restarted run keeps its first capture.
 
+A Developer attempt captures one `skill` entry for each included package
+and the `agent-role` revision of `developer` from its selection. Each skill
+entry has a `number` string containing its semantic version. A completed
+delivery extension adds the skills from that turn. A run that receives
+`studio/design` also captures the `rule` entry with ID
+`docs/quality/design/studio-design-rules.md` at the source file commit
+pinned with that package. A visual-review run records the commit of the same
+path in the reviewed rules source. Existing instructions catalog skill IDs
+and their commit versions remain readable. A source build derives the packaged
+rule commit from the rules file history. An API container build receives that
+file commit in the `DESIGN_RULE_COMMIT` build argument, because the Docker
+context excludes Git history.
+
 A decider entry with `runId` contributes that run's complete set to the
-record's `versions`. The writer never looks up the team version again, so a
+record's `versions`. A review decision also includes the versions of the
+coding attempt and any linked visual review. The writer never looks up the
+team version again, so a
 team version published after the run started does not enter (E33). A
 decision based on several runs keeps every team version those runs captured.
 The same kind and ID with two versions keep both entries. An Owner decider
@@ -56,7 +72,12 @@ preferences.
 
 - `GET /api/versions/{kind}/{id}/{version}` returns `kind`, `id`, `version`,
   `retained`, `content`, `number`, `atUtc` and `reason`. An `id` can contain
-  slashes, for example an instruction path; the last segment is the version.
+  slashes, for example the qualified ID in
+  `GET /api/versions/skill/studio/design/sha256:<hex>`. The last segment is the
+  version. The response for a kept skill digest contains the exact delivered
+  text and references. The API's `number` field is the sequential history
+  number, while the skill entry in the decision's `versions` carries the
+  semantic version.
   The content is the one kept when the version was captured: the file at
   that commit for repository files and the stored revision for database
   objects. `model` and `platform` answer `retained: false` with

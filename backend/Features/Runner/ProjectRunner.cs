@@ -3621,7 +3621,7 @@ public partial class ProjectRunner
                         plan.PromptTemplate, plan.PromptTemplate is { } template ? _prompts.TryGetEffectiveVersion(template) : null,
                         SelectionId: admissionPlan.SelectionEventId));
                     StartCodingRunVersions(info, jobId, plan.PromptTemplate, cli.CliType, runModel, runThinkingLevel,
-                        consumedIntent?.IntentId ?? activeRunForSpawn?.SelectionEventId);
+                        consumedIntent?.IntentId ?? activeRunForSpawn?.SelectionEventId, preparedPromptEnrichment?.Skills);
                     startResult = await cli.StartAsync(
                         jobId, GetJobKey(jobId), prompt, runWorkingDir,
                         effSessionToResume, effResumeFlag, runModel, runThinkingLevel,
