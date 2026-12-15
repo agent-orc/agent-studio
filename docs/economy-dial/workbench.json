@@ -139,7 +139,10 @@
   ],
   "tags": [
     "token-economy",
-    "decision"
+    "decision",
+    "migration",
+    "operations",
+    "architecture"
   ],
   "taggingStatus": "tagged"
 }
