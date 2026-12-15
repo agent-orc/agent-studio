@@ -1,0 +1,34 @@
+@use '../team-controls' as team;
+@use '../team-editor-controls' as controls;
+
+@include controls.action-buttons;
+
+:host { display: block; min-width: 0; }
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-3);
+  padding: var(--studio-spacing-3) 0;
+}
+h1 {
+  margin: 0;
+  color: var(--studio-text-primary);
+  font-size: var(--studio-font-size-2xl);
+  overflow-wrap: anywhere;
+}
+p { margin: 0; color: var(--studio-text-muted); font-size: var(--studio-font-size-sm); }
+.actions { @include team.actions; }
+.actions label { @include team.action-label; }
+.actions select { @include team.control; }
+.actions .btn { display: inline-flex; gap: var(--studio-spacing-1); align-items: center; }
+.history {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-3) 0;
+  border-block: 1px solid var(--studio-border);
+}
+.history h2 { @include team.section-heading; }
+.history ul { display: grid; gap: var(--studio-spacing-2); margin: 0; padding-inline-start: var(--studio-spacing-4); }
+.notice, .overview-content { margin-top: var(--studio-spacing-2); }
