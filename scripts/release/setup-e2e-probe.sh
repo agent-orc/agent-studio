@@ -20,7 +20,6 @@ release_root="${SETUP_E2E_RELEASE_DIR:-${AGENT_SETUP_E2E_RELEASE_DIR:-$probe_roo
 frontend_root="$probe_root/frontend/browser"
 version="$(tr -d '\r\n' <"$repo_root/VERSION")"
 git_sha="${AGENT_SETUP_E2E_GIT_SHA:-${GITHUB_SHA:-$(git -c safe.directory='*' -C "$repo_root" rev-parse HEAD)}}"
-port=""
 candidate_dir="${SETUP_E2E_RELEASE_DIR:-${AGENT_SETUP_E2E_RELEASE_DIR:-}}"
 
 cleanup() {
@@ -36,17 +35,6 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' HUP INT TERM
-
-for candidate in $(seq 25171 25220); do
-  if ! ss -ltn "sport = :$candidate" | grep -q LISTEN; then
-    port="$candidate"
-    break
-  fi
-done
-[[ -n "$port" ]] || {
-  echo "No free local probe port found." >&2
-  exit 3
-}
 
 common=(
   --configuration Release
@@ -250,7 +238,7 @@ if [[ -z "${SCENARIO_GIT_REMOTE:-}" ]]; then
   git -C "$probe_root/seed" -c user.name=Scenario -c user.email=scenario@localhost commit -qm seed
   git -C "$probe_root/seed" remote add origin "$probe_root/git/scenario.git"
   git -C "$probe_root/seed" push -q origin main
-  git_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+  git_port="$(node "$repo_root/scripts/find-free-port.mjs")"
   git daemon --reuseaddr --listen=127.0.0.1 --port="$git_port" \
     --base-path="$probe_root/git" --export-all --enable=receive-pack \
     "$probe_root/git" >"$runtime_root/git-daemon.log" 2>&1 &
@@ -289,7 +277,11 @@ host_config="$probe_root/etc/host"
 host_state="$probe_root/var/host"
 systemd_root="$probe_root/etc/systemd"
 setup_binary="$release_root/agent-studio-setup"
-http_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+probe_ports="$(node "$repo_root/scripts/find-free-port.mjs" --count 2)" || {
+  echo "No free local probe port found." >&2
+  exit 3
+}
+read -r port http_port <<< "$probe_ports"
 python3 -m http.server "$http_port" --bind 127.0.0.1 --directory "$release_root" \
   >"$runtime_root/release-http.log" 2>&1 &
 echo "$!" >"$runtime_root/release-http.pid"

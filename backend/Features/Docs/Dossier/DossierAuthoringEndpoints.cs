@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.Docs;
 
 /// <summary>
@@ -70,7 +72,8 @@ public static class DossierAuthoringEndpoints
         app.MapDelete(DeleteRoute, (HttpContext context, string projectName, string id, string? expectedRevision,
                 DossierAuthoringService dossiers, ProjectDocsService docs) =>
             Answer(dossiers.DeleteDraft(projectName, id, expectedRevision, Actor(context)), docs, projectName))
-            .RequirePermission(IamPermissions.ProjectDossiersWrite);
+            .RequirePermission(IamPermissions.ProjectDossiersWrite)
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
     }
 
     /// <summary>The answer of <see cref="ReadRoute"/>: the catalogue item, its revision and, on request, its page.</summary>

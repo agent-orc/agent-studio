@@ -11,10 +11,11 @@ docs/backend-cut-plan/analysis/run.sh /tmp/backend-map
 
 `run.sh` captures the compiler inputs of `backend/OrchestratorApi.csproj`,
 `backend.Tests` and `runner.Tests` with MSBuild, builds and runs the
-dependency map, reads four weeks of change coupling from git, and derives the
-data files into `<work-dir>/data`. A rerun at the same commit reproduces every
-file in `../data` outside `recheck/` byte for byte except the run timings in
-`../data/map/summary.json`.
+[dependency map](../../../tools/dependency-map/README.md) in
+`measure-production` mode, reads four weeks of change coupling from git, and
+derives the data files into `<work-dir>/data`. A rerun at the same commit
+reproduces every file in `../data` outside `recheck/` byte for byte except
+the run timings in `../data/map/summary.json`.
 
 The re-check of 8 December 2026 needs no build:
 
@@ -30,7 +31,7 @@ names).
 
 | File | Role |
 |---|---|
-| `DependencyMap.csproj`, `Program.cs` | Roslyn semantic model over the backend compilation, built from the MSBuild compiler inputs with the build's source generators. Every name is bound; a reference counts when its symbol is declared in another area. Test projects compile against the in-memory backend compilation. |
+| [`ProductionMeasurement.cs`](../../../tools/dependency-map/src/ProductionMeasurement.cs) | Roslyn semantic model over the backend compilation, built from the MSBuild compiler inputs with the build's source generators. Every name is bound; a reference counts when its symbol is declared in another area. Test projects compile against the in-memory backend compilation. |
 | `cochange.py` | Card-level change sets of the integration branch: first-parent history, one card per `Integrate AGT-N` merge or task trailer, backend areas per card and an API-change heuristic. |
 | `analyze.py` | Areas, edges, cycles, the Shared to feature list, Host composition, change coupling, the type-level cut planner, the recompile model and the SVG figures. |
 | `recheck.py` | The re-check against a later develop commit and the AGT-4750 test split plan, from git objects and the committed data without a build: drift per area, Shared rows, planned actions, named paths, the AGT-4750 test projects and their recompile column. It recounts the measured commit first and stops unless every file matches `../data/map/files.csv`. |
@@ -54,16 +55,11 @@ names).
   declarations changed. Reference assemblies contain internal members because
   of `InternalsVisibleTo`, so a changed internal signature counts.
 
-## Relation to tools/dependency-map
+## Test planning and production measurement
 
-AGT-4750 added `tools/dependency-map` to develop at `afc2651a9a`, after this
-measurement. It loads `agent-taskboard.sln` with MSBuildWorkspace to place the
-files of `backend.Tests` in area test projects and can export area-to-area
-counts (`--edges`). It records the types a file names (a member counts for its
-containing type), splits Pipeline into its sub-folders, gives
-`backend/Policies` and `backend/Properties` areas of their own, counts the
-backend root files as Host and makes every other project an area; it records
-no DI registrations or route wiring. Its edges therefore differ from
-`../data/edges.csv`. The guard card of the Dossier ports the production
-measurement of `Program.cs` into `tools/dependency-map` and points `run.sh` at
-it, so that one Roslyn dependency tool remains.
+The shared tool's default mode loads `agent-taskboard.sln` with
+MSBuildWorkspace to place the files of `backend.Tests` in area test projects.
+Its optional `--edges` report uses test-planning area definitions and counts
+references by containing type. The `measure-production` command reads the
+compiler inputs captured by `run.sh` and uses the definitions above for the
+cut plan, including DI registrations and route wiring.

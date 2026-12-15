@@ -4,6 +4,9 @@
 .team-view { width: 100%; min-height: 100%; padding: var(--studio-spacing-5) clamp(var(--studio-spacing-4), var(--studio-compat-space-13), var(--studio-compat-space-14)) var(--studio-spacing-7); background: var(--studio-bg-editor, var(--studio-compat-surface-24)); }
 .team-header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--studio-spacing-4); padding-bottom: var(--studio-compat-space-15); border-bottom: 1px solid var(--studio-card-muted-border, var(--studio-compat-border-21)); }
 .team-header h1 { margin: var(--studio-compat-space-4) 0 var(--studio-spacing-1); font-size: clamp(var(--studio-compat-type-48), var(--studio-compat-type-49), var(--studio-compat-type-50)); line-height: 1.1; }
+.team-header--goals { padding-block-end: var(--studio-spacing-3); }
+.team-header--goals > div:first-child { display: flex; align-items: center; gap: var(--studio-spacing-3); }
+.team-header--goals h1 { margin: 0; font-size: var(--studio-font-size-2xl); }
 .team-header p { margin: 0; color: var(--studio-text-muted, var(--studio-compat-ink-22)); }
 .team-actions, .team-filters { @include team.actions; }
 .team-actions button, .team-actions select, .team-filters select, .team-link, .team-charter button { @include team.control; }
