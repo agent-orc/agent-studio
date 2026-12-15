@@ -40,3 +40,18 @@
   display: flex;
   justify-content: flex-end;
 }
+
+// AGT-5128: the in-place override of a refusal and its plain-words answer.
+.error-dialog__override {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-2);
+  margin: var(--studio-spacing-2) 0;
+}
+
+.error-dialog__override-error {
+  margin: 0;
+  font-size: var(--studio-font-size-md);
+  line-height: 1.5;
+  color: var(--studio-error);
+}
