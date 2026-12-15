@@ -274,11 +274,11 @@ public sealed class StudioVersionCapture(IServiceProvider services)
     internal IReadOnlyList<StudioDecisionVersion> TeamMemberRun(string workspace, TeamMemberActivationV1 activation,
         string? provider, string model, string? thinking, string instructions,
         IReadOnlyList<TeamMemberGoalGround>? goals, IEnumerable<StudioDecisionSource> reads, DateTime at,
-        IReadOnlyList<string>? templates = null)
+        IReadOnlyList<string>? templates = null, string promptName = TeamMemberPrompt, string? projectId = null)
     {
         var instance = activation.InstanceId ?? activation.TeamMemberId;
         var role = activation.RoleId ?? activation.Descriptor.Id;
-        var scope = new TeamScope(workspace, activation.Place is { Kind: TeamMemberPlaces.Project } place ? place.Id : null);
+        var scope = new TeamScope(workspace, projectId ?? (activation.Place is { Kind: TeamMemberPlaces.Project } place ? place.Id : null));
         var entries = new List<StudioDecisionVersion>(Teams(scope));
         if (TeamMemberRevision(activation, at) is > 0 and var revision)
             entries.Add(StudioVersionIdentity.TeamMember(instance, revision));
@@ -294,7 +294,7 @@ public sealed class StudioVersionCapture(IServiceProvider services)
                 entries.Add(StudioVersionIdentity.Goal(goal.ProjectId, goal.Key, goalRevision));
                 Keep(StudioVersionKinds.Goal, goal.ProjectId + ":" + goal.Key, goalRevision, at, goal.Content);
             }
-        entries.Add(AssembledPrompt(TeamMemberPrompt + ":" + instance, instructions, at));
+        entries.Add(AssembledPrompt(promptName + ":" + instance, instructions, at));
         // Runtime prompt templates rendered into the instructions, so a change of one finds this run (AGT-4979).
         foreach (var template in templates ?? [])
             if (Prompt(template, at) is { } prompt) entries.Add(prompt);

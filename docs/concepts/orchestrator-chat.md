@@ -156,8 +156,9 @@ ambiguity.
 Transcript reads return these reserved turn fields when present in storage.
 This applies to the monolith GET above, the Task Server's
 `GET /api/v1/orchestrator-contexts/.../turns`, and the project and context
-chat GET routes under `/api/v1/studio/runner`. Current chat writers do not
-populate them.
+chat GET routes under `/api/v1/studio/runner`. Member replies populate the
+identity fields, `recipientReason`, and `runId`. User and Studio chat turns
+continue to omit these optional fields.
 
 - `memberInstanceId`, `memberHandle`, `memberName`, and `memberRole` identify
   the answering team member. A reply without member fields is a Studio chat reply.
@@ -166,6 +167,48 @@ populate them.
   under that id.
 - `handover` is an optional object with `fromInstanceId`, `toInstanceId`,
   `reason`, and `summary`.
+
+### Team member recipient preview (AGT-5098)
+
+`POST /api/runner/{contextKey}/orchestrator-chat/recipient` accepts
+`{ "text": "draft text" }` on the same project, task and workbench route
+shapes as `POST .../turns`. It uses the same project chat write permission,
+project scope and execution-admission checks. Empty or omitted text previews
+ordinary routing. The request creates no turn, run, mention occurrence, or grant.
+
+The response contains `recipient` (a member or null for Studio chat), `reason`,
+and `candidates` (covering members available as suggestions). Member summaries
+contain `instanceId`, `handle`, `name`, and `role`. An explicit current handle
+selects a member with reason `handle`; a former handle gives `alias` and
+`aliasOf` with the current handle. The first recognized handle in the draft
+wins. An explicit paused, inactive or out-of-project member returns
+`paused`, `inactive` or `out-of-scope` with a null recipient and suggestions.
+Sending to that handle fails before transcript writes (HTTP 400 for synchronous
+sends, or a `turn.failed` event after streamed acceptance).
+
+A retired handle yields `retired` with the retired member summary. If a
+project-eligible Active member holds the same role at the same place, the
+response also contains `successor`, selects that member, and gives reason
+`retired-successor`. The answer begins with the retirement notice. Without a
+successor, Studio chat answers with that notice. With no recognized handle,
+an eligible previous answerer gives `conversation`. A single covering
+member gives `coverage`; several give `multiple` with suggestions, and none
+gives `studio`. Card coverage matches area tags. Dossier coverage matches
+area tags or ownership by instance ID of a linked goal. Project coverage
+uses the member's project scope. Send resolves the recipient again against
+the current team and conversation.
+
+Before a member turn invokes the model, Studio stores its version set as
+`{kind, id, version}` entries under
+`team-member:<workspace>:chat:<contextKey>:<turnId>`. The streamed turn uses
+the accepted turn ID. The synchronous route uses the user turn's transcript ID.
+The member prompt includes first-person role instructions, charter and a bounded
+UTF-8 extract of notes, decisions and owned goals (4,000, 2,000 and 2,000 bytes).
+The context receipt's `sources` records each item's ID in `sourceId`, its kind
+(`note`, `decision` or `goal`), and `included` or `omitted-budget` status. The
+existing Task Server receipt carries the same entries. A member can suggest
+what to do through typed proposals. Member proposal admission is delivered
+by AGT-5100. The regular Studio chat continues to use its existing action flow.
 
 When a remote Task Server is configured, Studio reads existing
 `<watchPath>/.orchestrator/orchestrator-chat.jsonl` project history as an

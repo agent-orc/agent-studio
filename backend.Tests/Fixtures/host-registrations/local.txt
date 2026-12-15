@@ -530,6 +530,8 @@ AgentStudio.Runner.CauseBreakerHostedService | Singleton | AgentStudio.Runner.Ca
 AgentStudio.Runner.CauseBreakerService | Singleton | AgentStudio.Runner.CauseBreakerService
 AgentStudio.Runner.ChatActionService | Singleton | AgentStudio.Runner.ChatActionService
 AgentStudio.Runner.ChatActionStore | Singleton | AgentStudio.Runner.ChatActionStore
+AgentStudio.Runner.ChatMemberGrounds | Singleton | AgentStudio.Runner.ChatMemberGrounds
+AgentStudio.Runner.ChatRecipientResolver | Singleton | AgentStudio.Runner.ChatRecipientResolver
 AgentStudio.Runner.CodexAppServerChatRuntime | Singleton | AgentStudio.Runner.CodexAppServerChatRuntime
 AgentStudio.Runner.CodingYieldAdvisor | Singleton | AgentStudio.Runner.CodingYieldAdvisor
 AgentStudio.Runner.CompletedPushQueue | Singleton | AgentStudio.Runner.CompletedPushQueue

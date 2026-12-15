@@ -39,6 +39,8 @@ internal static class RunnerRegistration
             new OrchestratorChatTurnGate(services.GetRequiredService<IConfiguration>()));
         registrations.AddSingleton<ChatActionStore>();
         registrations.AddSingleton<ChatActionService>();
+        registrations.AddSingleton<ChatRecipientResolver>();
+        registrations.AddSingleton<ChatMemberGrounds>();
         registrations.AddSingleton<CodexAppServerChatRuntime>();
         registrations.AddSingleton<OrchestratorChatService>();
         registrations.AddSingleton<OrchestratorChatTurnService>();

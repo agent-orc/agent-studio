@@ -331,20 +331,13 @@ public sealed partial class TaskServerStore
         var context = await EnsureOrchestratorContextAsync(connection, transaction, target, actorId, ct);
         var canonicalTurn = request.Turn with
         {
-            // Keep reserved fields out of append responses and idempotency hashes.
-            MemberInstanceId = null,
-            MemberHandle = null,
-            MemberName = null,
-            MemberRole = null,
-            RecipientReason = null,
-            RunId = null,
-            Handover = null,
             Receipt = request.Turn.Receipt is null
                 ? null
                 : request.Turn.Receipt with { ContextKey = context.ContextKey },
             Attachments = request.Turn.Attachments?.Select(item =>
                 new OrchestratorContextAttachmentDto(item.Alt, item.RelativePath)).ToArray(),
         };
+        var member = MemberTurnFields.FromTurn(canonicalTurn);
         var payloadSha = TurnPayloadSha(canonicalTurn);
         var existingSha = Convert.ToString(await ScalarAsync(
             connection,
@@ -354,7 +347,11 @@ public sealed partial class TaskServerStore
             ("$turn", canonicalTurn.TurnId)), CultureInfo.InvariantCulture);
         if (!string.IsNullOrWhiteSpace(existingSha))
         {
-            if (!string.Equals(existingSha, payloadSha, StringComparison.Ordinal))
+            var existingMemberJson = await ScalarAsync(connection,
+                "SELECT member_turn_json FROM orchestrator_context_turns WHERE turn_id = $turn;",
+                ct, transaction, ("$turn", canonicalTurn.TurnId)) as string;
+            if (!string.Equals(existingSha, payloadSha, StringComparison.Ordinal) ||
+                member != MemberTurnFields.FromJson(existingMemberJson))
                 throw new TaskServerConflictException(
                     "orchestrator-turn-conflict",
                     $"Turn '{canonicalTurn.TurnId}' already exists with different content.");
@@ -383,11 +380,11 @@ public sealed partial class TaskServerStore
             INSERT INTO orchestrator_context_turns(
                 context_key, turn_id, created_at, role, body, model,
                 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                error_message, error_detail, attachments_json, receipt_json, metadata_json, payload_sha256)
+                error_message, error_detail, attachments_json, receipt_json, metadata_json, member_turn_json, payload_sha256)
             VALUES (
                 $context, $turn, $created, $role, $body, $model,
                 $input, $output, $cache_read, $cache_creation,
-                $error, $detail, $attachments, $receipt, $metadata, $sha);
+                $error, $detail, $attachments, $receipt, $metadata, $member, $sha);
             """, ct, transaction,
             ("$context", context.ContextKey),
             ("$turn", canonicalTurn.TurnId),
@@ -407,6 +404,7 @@ public sealed partial class TaskServerStore
                 ? null
                 : JsonSerializer.Serialize(canonicalTurn.Attachments)),
             ("$receipt", receiptJson),
+            ("$member", member is null ? null : JsonSerializer.Serialize(member, JsonSerializerOptions.Web)),
             ("$sha", payloadSha));
 
         var summary = string.Equals(canonicalTurn.Role, "user", StringComparison.Ordinal)
@@ -663,9 +661,7 @@ public sealed partial class TaskServerStore
             : new OrchestratorContextTokenUsageDto(
                 reader.IsDBNull(4) ? null : reader.GetString(4),
                 reader.GetInt64(5), reader.GetInt64(6), reader.GetInt64(7), reader.GetInt64(8));
-        var member = reader.IsDBNull(14)
-            ? null
-            : JsonSerializer.Deserialize<MemberTurnFields>(reader.GetString(14), JsonSerializerOptions.Web);
+        var member = MemberTurnFields.FromJson(reader.IsDBNull(14) ? null : reader.GetString(14));
         return new OrchestratorContextTurnDto(
             reader.GetString(0), Parse(reader.GetString(1)), reader.GetString(2), reader.GetString(3),
             reader.IsDBNull(4) ? null : reader.GetString(4),
@@ -699,7 +695,18 @@ public sealed partial class TaskServerStore
         string? MemberRole,
         string? RecipientReason,
         string? RunId,
-        OrchestratorChatHandoverDto? Handover);
+        OrchestratorChatHandoverDto? Handover)
+    {
+        internal static MemberTurnFields? FromTurn(OrchestratorContextTurnDto turn) =>
+            turn is { MemberInstanceId: null, MemberHandle: null, MemberName: null, MemberRole: null,
+                RecipientReason: null, RunId: null, Handover: null }
+                ? null
+                : new(turn.MemberInstanceId, turn.MemberHandle, turn.MemberName, turn.MemberRole,
+                    turn.RecipientReason, turn.RunId, turn.Handover);
+
+        internal static MemberTurnFields? FromJson(string? json) =>
+            json is null ? null : JsonSerializer.Deserialize<MemberTurnFields>(json, JsonSerializerOptions.Web);
+    }
 
     private static void ValidateOrchestratorContextTurn(OrchestratorContextTurnDto turn)
     {
@@ -733,7 +740,17 @@ public sealed partial class TaskServerStore
             ? new LegacyTurnHashPayload(turn.TurnId, turn.CreatedAt, turn.Role, turn.Body,
                 turn.Model, turn.TokenUsage, turn.ErrorMessage, turn.ErrorDetail,
                 turn.Attachments, turn.Receipt)
-            : turn;
+            // Member fields have their own replay comparison, which preserves pre-upgrade hashes.
+            : turn with
+            {
+                MemberInstanceId = null,
+                MemberHandle = null,
+                MemberName = null,
+                MemberRole = null,
+                RecipientReason = null,
+                RunId = null,
+                Handover = null,
+            };
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             JsonSerializer.Serialize(payload)))).ToLowerInvariant();
     }

@@ -81,6 +81,7 @@ public sealed class OrchestratorChatTurnStream
     private readonly Action<OrchestratorChatTurnEvent>? _publish;
     private long _seq;
     private int _dropped;
+    private string? _replyOpening;
 
     internal OrchestratorChatTurnStream(string contextKey, string turnId, string projectName,
         Action<OrchestratorChatTurnEvent>? publish = null)
@@ -130,6 +131,8 @@ public sealed class OrchestratorChatTurnStream
         public void Dispose() => Ambient.Value = previous;
     }
 
+    internal void SetReplyOpening(string? opening) => _replyOpening = opening;
+
     /// <summary>
     /// Map one <c>codex exec --experimental-json</c> stdout line to step and
     /// text events through the shared <see cref="CodexOutputRenderer.ReadItem"/>
@@ -155,14 +158,17 @@ public sealed class OrchestratorChatTurnStream
 
     internal void ObserveCodexDelta(string itemId, string text)
     {
+        string? opening;
         lock (_gate)
         {
+            opening = _hasDeltas ? null : _replyOpening;
             _hasDeltas = true;
             if (!_drafts.TryGetValue(itemId, out var draft))
                 _drafts[itemId] = draft = new System.Text.StringBuilder();
             draft.Append(text);
         }
-        Append(OrchestratorChatTurnEventTypes.TextDelta, "Answer", itemId, CodexItemKinds.AgentMessage, null, text);
+        Append(OrchestratorChatTurnEventTypes.TextDelta, "Answer", itemId, CodexItemKinds.AgentMessage, null,
+            opening is null ? text : $"{opening}\n\n{text}");
     }
 
     internal void ObserveCodexItem(CodexItem item)
@@ -178,7 +184,11 @@ public sealed class OrchestratorChatTurnStream
             // CH-7: studio-action blocks become proposals on the stored reply.
             var shown = ChatActionParser.StripForDisplay(item.Text);
             if (!string.IsNullOrWhiteSpace(shown))
+            {
+                if (Interlocked.Exchange(ref _replyOpening, null) is { } opening)
+                    shown = $"{opening}\n\n{shown}";
                 Append(OrchestratorChatTurnEventTypes.TextCompleted, "Answer", item.Id, item.Kind, null, shown);
+            }
             return;
         }
 
@@ -281,9 +291,9 @@ public sealed class OrchestratorChatTurnStream
 
 /// <summary>
 /// Runs Studio chat turns asynchronously (CH-1, decision CH-D1 option A): the
-/// same <see cref="OrchestratorChatService.SendAsync(string, string, SendOrchestratorChatRequest, string?, OrchestratorContextKey?, OrchestratorChatTurnStream?, CancellationToken, ChatSessionSender?, ChatSessionMember?)"/>
-/// path as the synchronous route, with the Codex one-shot's JSON lines
-/// published as step and text events over the orchestrator context hub, a
+/// same <see cref="OrchestratorChatService.SendAsync(string, string, SendOrchestratorChatRequest, string?, OrchestratorContextKey?, OrchestratorChatTurnStream?, CancellationToken, ChatSessionSender?)"/>
+/// path as the synchronous route, with runtime output published as step
+/// and text events over the orchestrator context hub, a
 /// bounded in-memory event log for replay, and a stop control. Turn state
 /// lives in memory only: after a restart no earlier turn is known, so none
 /// can be reported as running.
@@ -325,8 +335,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
         SendOrchestratorChatRequest request,
         string? clientId,
         OrchestratorContextKey context,
-        ChatSessionSender? sender = null,
-        ChatSessionMember? member = null)
+        ChatSessionSender? sender = null)
     {
         _chat.ValidateSend(projectName, request, context, DateTime.UtcNow);
         var stream = new OrchestratorChatTurnStream(context.Value, Guid.NewGuid().ToString("N"), projectName,
@@ -337,7 +346,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
             _order.Enqueue(stream.TurnId);
             EvictFinishedLocked();
         }
-        _ = Task.Run(() => RunAsync(stream, projectName, watchPath, request, clientId, context, sender, member));
+        _ = Task.Run(() => RunAsync(stream, projectName, watchPath, request, clientId, context, sender));
         return new OrchestratorChatTurnAccepted(context.Value, stream.TurnId, stream.Status);
     }
 
@@ -377,12 +386,11 @@ public sealed class OrchestratorChatTurnService : IDisposable
         SendOrchestratorChatRequest request,
         string? clientId,
         OrchestratorContextKey context,
-        ChatSessionSender? sender,
-        ChatSessionMember? member)
+        ChatSessionSender? sender)
     {
         try
         {
-            var reply = await _chat.SendAsync(projectName, watchPath, request, clientId, context, stream, stream.Token, sender, member)
+            var reply = await _chat.SendAsync(projectName, watchPath, request, clientId, context, stream, stream.Token, sender)
                 .ConfigureAwait(false);
             if (stream.StoppedReplyStored)
                 stream.Finish(OrchestratorChatTurnStatus.Stopped, reply.Id, null);

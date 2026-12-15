@@ -45,7 +45,7 @@ public sealed partial class TeamMemberActivationStore
         || member.PreviousHandles.Any(handle => handle.Contains(query, StringComparison.OrdinalIgnoreCase))
         || member.NameHistory.Any(change => change.OldName.Contains(query, StringComparison.OrdinalIgnoreCase));
 
-    private static bool MatchesHandle(TeamMemberActivationV1 member, string identifier) => identifier.StartsWith('@')
+    internal static bool MatchesHandle(TeamMemberActivationV1 member, string identifier) => identifier.StartsWith('@')
         && (string.Equals(member.Handle, identifier, StringComparison.OrdinalIgnoreCase)
             || member.PreviousHandles.Contains(identifier, StringComparer.OrdinalIgnoreCase));
 
