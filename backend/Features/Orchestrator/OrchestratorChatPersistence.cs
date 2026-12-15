@@ -511,6 +511,13 @@ public sealed class TaskServerOrchestratorChatPersistence(
             Role = turn.Role,
             Text = turn.Body,
             Model = turn.Model,
+            MemberInstanceId = turn.MemberInstanceId,
+            MemberHandle = turn.MemberHandle,
+            MemberName = turn.MemberName,
+            MemberRole = turn.MemberRole,
+            RecipientReason = turn.RecipientReason,
+            RunId = turn.RunId,
+            Handover = turn.Handover,
             TokenUsage = usage,
             Metadata = turn.Metadata is { } metadata
                 ? new ChatTurnMetadata

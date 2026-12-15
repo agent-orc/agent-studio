@@ -264,11 +264,11 @@ public sealed partial class TaskServerStore
         await using var command = Command(connection, """
             SELECT turn_id, created_at, role, body, model,
                    input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                   error_message, error_detail, attachments_json, receipt_json, metadata_json
+                   error_message, error_detail, attachments_json, receipt_json, metadata_json, member_turn_json
               FROM (
                     SELECT sequence, turn_id, created_at, role, body, model,
                            input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                           error_message, error_detail, attachments_json, receipt_json, metadata_json
+                           error_message, error_detail, attachments_json, receipt_json, metadata_json, member_turn_json
                       FROM orchestrator_context_turns
                      WHERE context_key = $context
                      ORDER BY sequence DESC
@@ -331,6 +331,14 @@ public sealed partial class TaskServerStore
         var context = await EnsureOrchestratorContextAsync(connection, transaction, target, actorId, ct);
         var canonicalTurn = request.Turn with
         {
+            // Keep reserved fields out of append responses and idempotency hashes.
+            MemberInstanceId = null,
+            MemberHandle = null,
+            MemberName = null,
+            MemberRole = null,
+            RecipientReason = null,
+            RunId = null,
+            Handover = null,
             Receipt = request.Turn.Receipt is null
                 ? null
                 : request.Turn.Receipt with { ContextKey = context.ContextKey },
@@ -655,6 +663,9 @@ public sealed partial class TaskServerStore
             : new OrchestratorContextTokenUsageDto(
                 reader.IsDBNull(4) ? null : reader.GetString(4),
                 reader.GetInt64(5), reader.GetInt64(6), reader.GetInt64(7), reader.GetInt64(8));
+        var member = reader.IsDBNull(14)
+            ? null
+            : JsonSerializer.Deserialize<MemberTurnFields>(reader.GetString(14), JsonSerializerOptions.Web);
         return new OrchestratorContextTurnDto(
             reader.GetString(0), Parse(reader.GetString(1)), reader.GetString(2), reader.GetString(3),
             reader.IsDBNull(4) ? null : reader.GetString(4),
@@ -669,8 +680,26 @@ public sealed partial class TaskServerStore
                 : JsonSerializer.Deserialize<OrchestratorContextReceiptDto>(reader.GetString(12)),
             reader.IsDBNull(13)
                 ? null
-                : JsonSerializer.Deserialize<OrchestratorChatMetadataDto>(reader.GetString(13)));
+                : JsonSerializer.Deserialize<OrchestratorChatMetadataDto>(reader.GetString(13)))
+        {
+            MemberInstanceId = member?.MemberInstanceId,
+            MemberHandle = member?.MemberHandle,
+            MemberName = member?.MemberName,
+            MemberRole = member?.MemberRole,
+            RecipientReason = member?.RecipientReason,
+            RunId = member?.RunId,
+            Handover = member?.Handover,
+        };
     }
+
+    private sealed record MemberTurnFields(
+        string? MemberInstanceId,
+        string? MemberHandle,
+        string? MemberName,
+        string? MemberRole,
+        string? RecipientReason,
+        string? RunId,
+        OrchestratorChatHandoverDto? Handover);
 
     private static void ValidateOrchestratorContextTurn(OrchestratorContextTurnDto turn)
     {
