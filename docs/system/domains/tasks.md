@@ -2859,11 +2859,22 @@ prefix `opa_persona_`, reservation and research IDs (`persona-assignment-`,
 Readers already accept the `team-member:` actor prefix. Changing an identity
 would split existing records, so the identities stay as they are.
 
+### Team overview
+
+Team at `#/workspace/team` shows the selected workspace's chart and member
+list. Selecting a member opens their details beside either view. Workspace
+readers see the member roster and activation states. The Owner can see the
+saved structure, decision rights, and session figures, and use the existing
+model settings and hiring workflows. Agent roles opens the role catalogue
+within Team. Team catalog opens the existing template catalogue. Workspace
+administration and reports appear below these views.
+
 ### Departments overview
 
-Open **Departments** from Team at `#/workspace/team/departments` to see the
-projects across the workspaces you can read. Each project lists its department
-team members. The row opens the latest department report and its figure history.
+The **Departments** tab on Team lists department team members by project in
+the selected workspace. The direct route `#/workspace/team/departments` lists
+projects across the workspaces you can read. A row opens the latest department
+report and its figure history.
 The view starts with 90 days of history and offers 30 and 365 days. The view
 reads the existing series API once per figure, with inclusive UTC bounds and
 its default raw granularity. Shadow reports can appear as the latest report.

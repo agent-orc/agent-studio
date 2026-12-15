@@ -1,6 +1,6 @@
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -19,7 +19,7 @@ export interface DepartmentRow {
   nextWake: TeamMemberWake | null;
 }
 
-type WorkspaceRows = DepartmentRow[] | 'error';
+export type WorkspaceRows = DepartmentRow[] | 'error';
 const statusTones: Record<DepartmentStatus, StatusTone> = { good: 'success', watch: 'warning', bad: 'danger' };
 
 @Component({
@@ -32,6 +32,8 @@ const statusTones: Record<DepartmentStatus, StatusTone> = { good: 'success', wat
 })
 export class DepartmentsViewComponent {
   readonly workspaces = input.required<readonly RegistryWorkspaceListItem[]>();
+  readonly workspaceRows = input<Partial<Record<string, WorkspaceRows>> | null>(null);
+  readonly reloadRequested = output<void>();
   protected readonly openRow = signal<string | null>(null);
   protected readonly wakeLabels = teamMemberWakeLabels;
   protected readonly trendArrows = { up: '↑', flat: '→', down: '↓' } as const;
@@ -39,8 +41,9 @@ export class DepartmentsViewComponent {
   protected readonly stubLabel = (reason: string): string => reason === 'workspace-quota-warning'
     ? 'Workspace quota warning' : reason;
   protected readonly rows = signal<Partial<Record<string, WorkspaceRows>>>({});
+  protected readonly displayRows = computed(() => this.workspaceRows() ?? this.rows());
   protected readonly projects = computed(() => this.workspaces().flatMap(workspace => {
-    const rows = this.rows()[workspace.id];
+    const rows = this.displayRows()[workspace.id];
     return workspace.projects.map(project => ({
       workspace, project,
       rows: Array.isArray(rows) ? rows.filter(row => row.projectId === project.id) : rows,
@@ -54,6 +57,7 @@ export class DepartmentsViewComponent {
       const workspaces = this.workspaces();
       this.revision();
       this.rows.set({});
+      if (this.workspaceRows()) return;
       const requests = workspaces.map(workspace => {
         const save = (rows: WorkspaceRows) => this.rows.update(current => ({ ...current, [workspace.id]: rows }));
         return this.http.get<DepartmentRow[]>(`/api/workspaces/${encodeURIComponent(workspace.id)}/team-members/departments`)
@@ -63,7 +67,10 @@ export class DepartmentsViewComponent {
     });
   }
 
-  protected retry(): void { this.revision.update(value => value + 1); }
+  protected retry(): void {
+    if (this.workspaceRows()) this.reloadRequested.emit();
+    else this.revision.update(value => value + 1);
+  }
 
   protected toggle(rowKey: string): void {
     this.openRow.update(open => open === rowKey ? null : rowKey);
