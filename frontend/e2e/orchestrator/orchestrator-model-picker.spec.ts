@@ -170,7 +170,7 @@ test('full live GPT picker persists across Board and Task contexts', async ({ pa
     ].join('\n'),
   });
   await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
-  await page.getByTestId('studio-nav-chat').click();
+  await page.getByTestId('orch-side-sheet-toggle').click();
   await expect(page.getByTestId('orch-side-sheet')).toBeVisible();
   const automaticChip = page.getByTestId('chat-context-attachment-context:automatic');
   await expect(automaticChip).toContainText('Board');

@@ -14,6 +14,19 @@
       dialogs) keep working unchanged.
     -->
       <div class="app-shell" data-testid="app-shell">
+      <ng-template #runSecurity>
+        @defer (on immediate) {
+          <app-operations-security #security (openTask)="onOpenJobDetailFromSheet($event)" />
+          @if (security.hidden()) {
+            <p role="status">Security posture is unavailable for this session.</p>
+          }
+        }
+      </ng-template>
+      <ng-template #runInfrastructure>
+        @defer (on immediate) {
+          <app-remote-hosts-panel [workspaces]="watchPaths()" (openTask)="onOpenJobDetailFromSheet($event)" />
+        }
+      </ng-template>
       <app-studio-shell #studioShell data-testid="studio-shell-root"
                         [knownProjectNames]="projectNames()"
                         [openTaskProjectName]="selectedJob()?.info?.projectName ?? detailPreview()?.projectName ?? null"
@@ -21,6 +34,8 @@
                         [pickupModes]="jobService.projectPickupModes()"
                         [projectWatchPaths]="watchPaths()"
                         (projectDeleted)="loadWatchPaths()"
+                        [runSecurityContent]="runSecurity"
+                        [runInfrastructureContent]="runInfrastructure"
                         (chatToggle)="toggleOrchestratorChat()"
                         (defaultCliChange)="onDefaultCliChange($event)"
                         (defaultModelChange)="onDefaultModelChange($event)"
@@ -33,15 +48,16 @@
         <app-orchestrator-side-sheet-host
           studioOrchestratorRail
           [open]="orchestratorPanelOpen()"
+          [thread]="studioShell.chatVisible() ? studioShell.chatView()?.selectedThread() ?? null : undefined"
           [projects]="projectNames()"
           [preferredProject]="orchSideSheetPreferredProject()"
           [requestedProject]="chatProjectRequest()"
           (projectRequestHandled)="onChatProjectRequestHandled($event)"
           [projectEntryRevision]="studioTabState.emptyProjectEntryRevision()"
-          [watchPaths]="watchPaths()" [pageContext]="pageContext.activePage()"
+          [watchPaths]="watchPaths()" [pageContext]="studioShell.chatVisible() ? null : pageContext.activePage()"
           [activeJobId]="pageContext.activePage() ? null : (selectedJob()?.info?.id ?? null)" [activeJobTitle]="pageContext.activePage() ? null : (selectedJob()?.info?.title ?? null)"
           [activeWatchPath]="pageContext.activePage() ? null : (selectedJob()?.info?.watchPath ?? null)" [activeJobKey]="pageContext.activePage() ? null : (selectedJob()?.info?.displayKey ?? selectedJob()?.info?.taskKey ?? null)" [activeJobState]="pageContext.activePage() ? null : (selectedJob()?.info?.state ?? null)"
-          [activeRun]="orchSideSheetActiveRun()"
+          [activeRun]="studioShell.chatVisible() ? null : orchSideSheetActiveRun()"
           [composerContext]="orchestratorComposerContext()"
           (openVerboseDebug)="onOpenVerboseDebugFromSheet($event)"
           (openJobDetail)="onOpenJobDetailFromSheet($event)"
@@ -141,6 +157,13 @@
               } @else {
               <app-active-board-filters [resultCount]="filteredTaskCount()" /><app-tag-filters [projectName]="boardProjectScope()" />
               <app-server-checkout-board-notice [projectScope]="boardProjectScope()" />
+              @if (loadingFilterMatches()) {
+                <p role="status">Loading matching cards…</p>
+              } @else if (filterLoadFailed()) {
+                <p role="status">Some matching cards could not be loaded.
+                  <button type="button" class="btn" (click)="retryFilterMatches()">Retry</button>
+                </p>
+              }
               <app-board-headline [groups]="laneGroups()" [switchable]="!groupByDossier()" />
               <ng-container [appBoardDocumentFocus]="dossierBoardTasks()" #documentFocus="boardDocumentFocus">
               @if (groupByDossier()) {
@@ -154,7 +177,8 @@
                 </main>
               } @else if (boardView() === 'list') {
                 <main class="dashboard dashboard--studio dashboard--list" data-testid="studio-board-list">
-                  <app-board-task-list [groups]="laneGroups()" [nowMs]="nowMs()" (jobClick)="openDetail($event)" />
+                  <app-board-task-list [groups]="laneGroups()" [nowMs]="nowMs()"
+                    [loadingMore]="jobService.loadingBoardPages()" (showMore)="showMoreBoardLane($event)" (jobClick)="openDetail($event)" />
                 </main>
               } @else {
               @if (singleGroupBoard()) {
@@ -193,13 +217,16 @@
                           [icon]="lane.icon"
                           [state]="lane.state"
                           [jobs]="lane.jobs"
-                          [allBoardJobs]="dossierBoardTasks()"
+                          [total]="lane.total"
+                          [loadingMore]="jobService.loadingBoardPages()"
+                          (showMore)="showMoreBoardLane(lane)"
+                          [allBoardJobs]="deliveryBoardTasks()"
                           [collapsed]="isLaneCollapsed(lane.state)"
                           [compact]="effectiveCompactCards()"
-                          [archiving]="archivingInProgress()"
+                          [archiving]="archivingInProgress() || loadingArchiveSelection()"
                           [highlightJobId]="justCreatedJobId()"
                           [sortStrategy]="laneSortStrategy(lane.state, lane.jobs)"
-                          [reorderDisabled]="laneReorderDisabled(lane.state, lane.jobs)" [mutationsBlocked]="updateClient.mutationsBlocked()"
+                          [reorderDisabled]="(lane.total ?? lane.jobs.length) > lane.jobs.length || laneReorderDisabled(lane.state, lane.jobs)" [mutationsBlocked]="updateClient.mutationsBlocked()"
                           [autoProject]="laneAutoProject(lane.state, lane.jobs)"
                           [projectScope]="boardProjectScope()"
                           [autoMode]="laneAutoMode(lane.state, lane.jobs)"
@@ -221,7 +248,7 @@
                 @defer (on immediate) {
                   <app-delivery-section #deliverySection class="lane-group" data-testid="lane-group-delivery"
                     [mobileColumnId]="singleLaneBoard() ? mobileLane().id : null"
-                    [class.lane-group--hidden-by-focus]="studioBoardFocus() !== null && studioBoardFocus() !== deliveryGroupId" [tasks]="dossierBoardTasks()"
+                    [class.lane-group--hidden-by-focus]="studioBoardFocus() !== null && studioBoardFocus() !== deliveryGroupId" [tasks]="deliveryBoardTasks()" [references]="deliveryBoardReferences()"
                     [projects]="boardProjectScope() ? [boardProjectScope()!] : projectNames()"
                     [mutationsBlocked]="updateClient.mutationsBlocked()" (jobClick)="openDetail($event)" />
                 }

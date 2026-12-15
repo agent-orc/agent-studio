@@ -3,6 +3,8 @@ using System.Diagnostics;
 
 using static AgentStudio.Tasks.TaskEndpointHelpers;
 using AgentStudio.Prompts;
+using AgentStudio.Host;
+using StudioBoardWindow = AgentStudio.TaskServer.Contracts.StudioBoardWindow;
 using TaskSummaryText = AgentStudio.TaskServer.Contracts.TaskSummaryText;
 using MagazineDeliverableContract = AgentStudio.TaskServer.Contracts.MagazineDeliverableContract;
 using MagazineDeliverableDeclaration = AgentStudio.TaskServer.Contracts.MagazineDeliverableDeclaration;
@@ -196,6 +198,30 @@ public static partial class TaskCrudEndpoints
 
         group.MapGet("/grouped", async (bool? includeFixtures, bool? includeLegacyReviewLane, bool? completedSummary, HttpContext context, TaskScannerService scanner, CliRouter router, TaskRunnerService runners, TaskListGitProjectionCache gitProjection, AgentStudio.Registry.ProjectRegistry projects, BoardCardProjector cards, BoardReadSignatureSource boardSignature, BoardReadConcurrencyGate boardReads, BoardSourceSettings boardSource, BoardShadowWorker boardShadow, TaskServerBoardSource taskServerBoard, RestoredBoard restoredBoard, ILoggerFactory loggerFactory) =>
         {
+            StudioBoardWindow? window = null;
+            HashSet<string>? requestedCards = null;
+            if (context.Items.ContainsKey(StudioV1LegacyRouteAlias.OriginalPathItem))
+            {
+                var query = context.Request.Query;
+                var expand = query["expand"].ToString();
+                var full = query["full"].ToString();
+                var references = query["card"];
+                var fullBoard = bool.TryParse(full, out var value) && value;
+                if (!StudioBoardWindow.TryParse(expand, BoardCardSummary.SortedGroupedLanes.Select(lane => lane.Name), out var paging)
+                    || (full.Length > 0 && !bool.TryParse(full, out _))
+                    || references.Count > StudioBoardWindow.PageSize
+                    || (references.Count > 0 && (fullBoard || expand.Length > 0)))
+                    return Results.BadRequest(new { error = "Invalid board paging parameters." });
+
+                if (references.Count > 0)
+                    requestedCards = references.OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+                else if (!fullBoard)
+                    window = paging;
+            }
+            var viewVariant = requestedCards is not null
+                ? "&cards=" + string.Join(',', requestedCards.Order(StringComparer.OrdinalIgnoreCase).Select(Uri.EscapeDataString))
+                : window is not null ? "&window=" + window : "";
+
             using var work = scanner.BeginIndexWork("board-grouped");
             using var gitTelemetry = GitProcessTelemetry.BeginRequest(
                 "tasks/grouped",
@@ -218,8 +244,8 @@ public static partial class TaskCrudEndpoints
                 {
                     if (restoredBoard.Grouped(context, ProjectVisible(context, projects), includeFixtures == true,
                             legacyReviewLane,
-                            $"tasks/grouped?fixtures={includeFixtures == true}&legacyReviewLane={legacyReviewLane}&completedSummary={completedSummary == true}",
-                            completedSummary == true)
+                            $"tasks/grouped?fixtures={includeFixtures == true}&legacyReviewLane={legacyReviewLane}&completedSummary={completedSummary == true}{viewVariant}",
+                            completedSummary == true, window, requestedCards)
                         is { } restored)
                     {
                         context.Response.Headers["X-Board-Source"] = BoardSourceSetting.Format(boardSource.Mode);
@@ -264,6 +290,9 @@ public static partial class TaskCrudEndpoints
                 raw = ProjectAccessAuthorization.FilterTasks(context, boardTasks, projects).ToList();
                 if (includeFixtures != true) raw = raw.Where(j => !j.Fixture).ToList();
             }
+            var scoped = raw;
+            if (requestedCards is not null)
+                raw = scoped.Where(job => requestedCards.Contains(BoardCardSummary.Reference(job).Identity)).ToList();
             GitProjectionFreshness gitFreshness;
             using (TaskSwitchTrace.Span("git-freshness"))
                 gitFreshness = gitProjection.ReadFreshness(raw);
@@ -276,7 +305,7 @@ public static partial class TaskCrudEndpoints
             // lookups, the per-lane sort and the serialisation below run once
             // per signature, and a rebuilt body that matches the client's copy
             // still answers 304 because its tag is derived from its bytes.
-            var variant = $"fixtures={includeFixtures == true}&legacyReviewLane={legacyReviewLane}&completedSummary={completedSummary == true}{sourceVariant}";
+            var variant = $"fixtures={includeFixtures == true}&legacyReviewLane={legacyReviewLane}&completedSummary={completedSummary == true}{sourceVariant}{viewVariant}";
             string signature;
             using (TaskSwitchTrace.Span("compose"))
                 signature = BoardReadValidator.FormatETag(boardSignature.Compose(
@@ -290,20 +319,33 @@ public static partial class TaskCrudEndpoints
 
             byte[] BuildPayload()
             {
-                var jobs = TaskSwitchTrace.Run("body.project", () => completedSummary == true
-                    ? cards.Project(raw.Where(job => job.State != TaskStates.Completed).ToList(), eligibleWaiters: raw)
-                        .Concat(raw.Where(job => job.State == TaskStates.Completed)).ToList()
-                    : cards.Project(raw));
-                // The lane names, their order, the legacy Review alias and the
-                // always-empty Archive key are BoardCardSummary.GroupedLanes,
-                // shared with the persisted board. GitStateAt is the oldest
-                // index timestamp among the repositories represented on the
-                // board (AGT-2726); Stale is true while at least one of them has
-                // never been indexed yet or is mid-refresh.
+                var completed = raw.Where(job => job.State == TaskStates.Completed).ToList();
+                var projectInputs = raw;
+                if (completedSummary == true || (window is not null && completed.Count > 0))
+                {
+                    projectInputs = raw.Where(job => job.State != TaskStates.Completed).ToList();
+                    if (completedSummary != true && window is not null)
+                    {
+                        var limit = window.Limit("completed", completed.Count, done: true);
+                        projectInputs.AddRange(BoardCardSummary.OrderCompleted(completed.Select(job => (job, BoardCardSummary.Reference(job))))
+                            .Take(limit).Select(row => row.Item));
+                    }
+                }
+                var jobs = TaskSwitchTrace.Run("body.project", () => cards.Project(projectInputs, eligibleWaiters: scoped));
+                if (completedSummary == true && window is null) jobs.AddRange(completed);
+
+                // Open lanes use their configured board sort. The completed
+                // window needs every identity and date to compute totals, but
+                // enriches only the cards that will be serialized.
                 var lanes = TaskSwitchTrace.Run("body.sort", () => BoardCardSummary.GroupedLanes(cards.LaneSorter(jobs), legacyReviewLane));
+                if (window is not null)
+                {
+                    var enriched = lanes["completed"].ToDictionary(job => job.TaskKey, StringComparer.Ordinal);
+                    lanes["completed"] = completed.Select(job => enriched.GetValueOrDefault(job.TaskKey, job)).ToList();
+                }
                 return TaskSwitchTrace.Run("body.serialize", () => BoardCardSummary.SerializeGrouped(lanes, gitFreshness.GitStateAt, gitFreshness.Stale,
                     job => completedSummary == true && job.State == TaskStates.Completed
-                        ? BoardCardSummary.SerializeCompleted(job) : BoardCardSummary.Serialize(job)));
+                        ? BoardCardSummary.SerializeCompleted(job) : BoardCardSummary.Serialize(job), window));
             }
             BoardReadBody body;
             using (TaskSwitchTrace.Span("body"))

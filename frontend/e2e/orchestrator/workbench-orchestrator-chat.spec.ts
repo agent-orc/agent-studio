@@ -173,7 +173,7 @@ test('Opening a Dossier starts an empty, isolated orchestrator session that surv
     && /\/api\/runner\/workbench:[^/]+\/[^/]+\/orchestrator-chat$/.test(
       decodeURIComponent(new URL(request.url()).pathname),
     ));
-  await page.getByTestId('studio-nav-chat').click();
+  await page.getByTestId('orch-side-sheet-toggle').click();
   const openedRequest = await transcriptRequest;
   expect(decodeURIComponent(openedRequest.url())).toContain(WORKBENCH_CONTEXT_KEY);
 
@@ -222,7 +222,7 @@ test('Opening a Dossier starts an empty, isolated orchestrator session that surv
   // Reload: the turn is still there, and the project chat never received it.
   await page.reload({ waitUntil: 'commit' });
   await expect(page.getByTestId('workbench-viewer')).toContainText(WORKBENCH_TITLE);
-  await page.getByTestId('studio-nav-chat').click();
+  await page.getByTestId('orch-side-sheet-toggle').click();
   await expect(page.getByTestId('orch-side-sheet')).toContainText('What does this Dossier decide?');
   await expect(page.getByTestId('orch-side-sheet')).toContainText(`This answer is scoped to Dossier ${WORKBENCH_KEY}.`);
 

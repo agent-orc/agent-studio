@@ -22,6 +22,26 @@
 .instructions__head p { margin: var(--studio-spacing-1) 0 0; color: var(--studio-fg-dim); font-size: var(--studio-font-size-sm); }
 .instructions__count { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
+.instructions__content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-3);
+}
+
+.instructions--workspace {
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.instructions--workspace .instructions__head { align-items: center; }
+.instructions--workspace .instructions__head:empty { display: none; }
+.instructions--workspace sui-pane-tabs {
+  flex: 1;
+  min-width: 0;
+  height: var(--studio-row-min-h-interactive);
+}
+
 .instructions__filters {
   display: flex;
   flex-wrap: wrap;
@@ -37,7 +57,8 @@
   font-size: var(--studio-font-size-sm);
 }
 
-.instructions__filter select {
+.instructions__filter select,
+.instructions__query {
   border: 1px solid var(--studio-border);
   border-radius: var(--studio-compat-radius-7);
   background: var(--studio-bg-surface);
@@ -46,6 +67,14 @@
   font: inherit;
 }
 
+.instructions__query {
+  flex: 1 1 12rem;
+  max-width: 20rem;
+  min-width: 0;
+  font-size: var(--studio-font-size-sm);
+}
+
+.instructions__query:focus-visible,
 .instructions__filter select:focus-visible,
 .instructions__link:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
 
@@ -56,6 +85,26 @@
 
 .instructions table { width: 100%; border-collapse: collapse; font-size: var(--studio-font-size-sm); }
 .instructions th:first-child { width: 46%; }
+.instructions--workspace th:first-child { width: 28%; }
+.instructions--workspace thead { background: var(--studio-surface-muted); }
+.instructions th.instructions__number,
+.instructions__number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.instructions__version {
+  display: inline-block;
+  max-width: 10ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: var(--studio-action-radius-sm);
+  background: var(--studio-surface-muted);
+  color: var(--studio-fg);
+  padding-inline: var(--studio-spacing-1);
+  font-family: var(--font-mono);
+}
 .instructions th { color: var(--studio-fg-muted); font-weight: 600; text-align: left; }
 
 .instructions th,

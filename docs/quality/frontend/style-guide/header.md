@@ -53,14 +53,17 @@ conditional rendering of the existing task header slots, not a new slot.
 
 The global top row's child order is menu (phone), workspace picker, project
 picker, elevation, search, deploy state, defaults, theme, Needs you, and
-account. Workspace Settings, Team, Magazine, Environment and Project Chat moved
-to the sidebar and its area view tabs (AGT-5019). The workspace picker uses
-the registry's workspace IDs and membership. A project URL selects its
-workspace. The current workspace filters the project choices and stays
-selected across unscoped views. The All workspaces option exposes legacy
-projects and projects without a registry workspace. All projects opens the
-installation-wide board. Search and the account control are buttons. Theme
-is an icon button.
+account. Workspace Settings, Team, Magazine and Environment moved to the
+sidebar and its area view tabs (AGT-5019). The sidebar Chat item opens the full
+Chat workspace (AGT-5086). The project chat panel toggle sits in the status bar
+outside Chat.
+The workspace picker uses the registry's workspace IDs and membership. A
+project URL selects its workspace. The current workspace filters the project
+choices and stays selected across unscoped views. The All workspaces option
+exposes legacy projects and projects without a registry workspace. The project
+picker is available across Studio views when the user has project access. All
+projects opens the installation-wide board. Search and the account control are
+buttons. Theme is an icon button.
 The Live chip reads the running build's version and commit from
 `GET /api/system/version`, as defined by the
 [Stable release contract](../../../operations/stable-release-contract.md#release-identity).

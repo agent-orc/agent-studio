@@ -168,7 +168,7 @@ export interface TeamTab {
  * (every workspace with its projects and their destinations) and the
  * orchestrator chat sessions, whose rows open in the orchestrator side sheet.
  */
-export type WorkspacePage = 'projects' | 'chats';
+export type WorkspacePage = 'projects' | 'chats' | 'chat';
 
 /**
  * Progress & Story (AGT-5026): the milestone digest of one project, a page of
@@ -184,9 +184,9 @@ interface ProgressPageTab { kind: 'welcome'; page: 'progress'; projectName?: str
  * `view` is the page tab, each with its own hash route `#/<area>[/<view>]`.
  */
 export const RUN_AREA_VIEWS = {
-  development: ['overview', 'completed', 'hosts', 'usage'],
-  delivery: ['environments', 'flow', 'history'],
-  operations: ['overview', 'monitoring', 'backups'],
+  development: ['overview', 'completed', 'hosts', 'usage', 'security'],
+  delivery: ['environments', 'flow', 'history', 'runbooks'],
+  operations: ['overview', 'infrastructure', 'monitoring', 'security', 'incidents', 'recovery', 'backups'],
 } as const;
 export type RunArea = keyof typeof RUN_AREA_VIEWS;
 export type RunAreaView<A extends RunArea = RunArea> = typeof RUN_AREA_VIEWS[A][number];

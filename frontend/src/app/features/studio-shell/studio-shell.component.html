@@ -15,7 +15,6 @@
                       [activeItem]="navLocation().item"
                       [operator]="headerCockpit.shellAccess.operator()"
                       [collapsed]="uiPrefs.sidebarCollapsed()"
-                      [chatOpen]="chatOpen()"
                       [counts]="navCounts()"
                       (itemSelect)="onNavItem($event)"
                       (linkOpened)="closeMobileNav()"
@@ -170,7 +169,7 @@
         @if (!compactHeader()) { <ng-container *ngTemplateOutlet="account" /> }
       </div>
     </header>
-    <app-offline-banner />
+    @if (!goalsViewActive()) { <app-offline-banner /> }
     @if (headerCockpit.shellAccess.operator()) { <app-workspace-quota-banner /> }
 
     <!-- ============ View bar ============ -->
@@ -295,6 +294,13 @@
             }
           </section>
         }
+        @if (chatVisible()) {
+          @defer (on immediate) {
+            <app-chat-view #chatView>
+              <ng-container [ngTemplateOutlet]="orchestratorRail" />
+            </app-chat-view>
+          }
+        }
         @if (tab.kind === 'welcome' && tab.page === 'chats') {
           @defer (on immediate) {
             <app-chat-sessions-panel class="studio-chats" data-testid="studio-chats" [projects]="knownProjectNames()" />
@@ -339,7 +345,8 @@
       }
       @if (runPage(); as run) {
         @defer (on immediate) { <app-run-area [tab]="run" [allowed]="headerCockpit.shellAccess.operator()"
-                                         [usage]="headerCockpit.usage.snapshot()" [usageFailed]="headerCockpit.usage.readFailed()" /> }
+                                         [usage]="headerCockpit.usage.snapshot()" [usageFailed]="headerCockpit.usage.readFailed()"
+                                         [securityContent]="runSecurityContent()" [infrastructureContent]="runInfrastructureContent()" /> }
       }
       @if (progressVisible()) {
         @defer (on immediate) { <app-progress-story [allowed]="headerCockpit.shellAccess.operator()" /> }
@@ -386,10 +393,22 @@
   <!-- Orchestrator rail. Projected from app.html so the parent keeps
        ownership of its inputs. The host animates its own width; the
        trailing `auto` grid track collapses when the rail is closed. -->
-  <ng-content select="[studioOrchestratorRail]"></ng-content>
+  <ng-template #orchestratorRail>
+    <ng-content select="[studioOrchestratorRail]"></ng-content>
+  </ng-template>
+  @if (!chatVisible()) {
+    <ng-container [ngTemplateOutlet]="orchestratorRail" />
+  }
 
   <!-- ============ Footer: weekly quota (<app-status-bar> projected by app.html) ============ -->
   <footer class="studio-statusbar" data-testid="studio-statusbar">
+    @if (!chatVisible() && !productWithoutProject()) {
+      <button type="button" class="studio-statusbar__chat" data-testid="orch-side-sheet-toggle"
+              aria-label="Toggle project chat panel" [attr.aria-pressed]="chatOpen()"
+              cacTooltip="Toggle project chat panel" (click)="chatToggle.emit()">
+        <app-studio-icon name="bot" [size]="15" />
+      </button>
+    }
     <ng-content select="[studioStatusbar]"></ng-content>
   </footer>
 </div>

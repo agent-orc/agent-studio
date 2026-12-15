@@ -7,10 +7,10 @@
     <span class="delivery__rail-count" data-testid="delivery-rail-total">{{ group().count }}</span>
     @for (column of group().columns; track column.id) {
       <span class="delivery__rail-column" [attr.title]="column.title"
-            [attr.aria-label]="column.title + ': ' + (column.landed.length + column.waiting.length)"
+            [attr.aria-label]="column.title + ': ' + column.total"
             [attr.data-testid]="'delivery-rail-column-' + column.id">
         <span class="delivery__rail-column-label" aria-hidden="true">{{ column.integrated ? 'Int' : column.title.replace('Delivery to ', '') }}</span>
-        <span class="delivery__rail-column-count" [attr.data-testid]="'delivery-rail-count-' + column.id">{{ column.landed.length + column.waiting.length }}</span>
+        <span class="delivery__rail-column-count" [attr.data-testid]="'delivery-rail-count-' + column.id">{{ column.total }}</span>
         @if (column.approvalPending) { <span class="delivery__rail-attention" title="Approval pending" aria-label="Approval pending">!</span> }
         @if (failedRun(column)) { <span class="delivery__rail-attention" title="Run failed" aria-label="Run failed">!</span> }
       </span>
@@ -50,7 +50,7 @@
                 [attr.data-testid]="'delivery-column-toggle-' + column.id" (click)="toggle(column)">
           <app-disclosure-marker [open]="!isCollapsed" />
           <span class="delivery-column__title">{{ column.title }}</span>
-          <span class="delivery-column__count" [attr.data-testid]="'delivery-column-count-' + column.id">{{ column.landed.length + column.waiting.length }}</span>
+          <span class="delivery-column__count" [attr.data-testid]="'delivery-column-count-' + column.id">{{ column.total }}</span>
         </button>
         @if (!isCollapsed) {
           @if (column.integrated) {
@@ -83,11 +83,13 @@
               <app-job-card [job]="card.task" [mutationsBlocked]="mutationsBlocked()" (click)="jobClick.emit(card.task)" />
             </div>
           } @empty {
-            <p class="delivery-column__empty">{{ copy.landedEmpty }}</p>
+            @if (column.total === column.waitingTotal) {
+              <p class="delivery-column__empty">{{ copy.landedEmpty }}</p>
+            }
           }
           @if (!column.integrated) {
             <div class="delivery-column__divider" role="separator" data-testid="delivery-waiting-divider">
-              {{ copy.waiting }} · {{ column.waiting.length }}
+              {{ copy.waiting }} · {{ column.waitingTotal }}
             </div>
             @for (card of column.waiting; track card.task.taskKey) {
               <div class="delivery-card" data-testid="delivery-waiting-card" [attr.data-card-key]="card.task.displayKey ?? card.task.taskKey">
@@ -99,6 +101,14 @@
                 <app-job-card [job]="card.task" [mutationsBlocked]="mutationsBlocked()" (click)="jobClick.emit(card.task)" />
               </div>
             }
+          }
+          @if (column.missing.length > 0 && loadCardsFailed()) {
+            <button type="button" class="delivery-column__more" (click)="retryCardLoad()">Retry loading cards</button>
+          } @else if (column.missing.length > 0 && loadingCards()) {
+            <p class="delivery-column__empty" role="status">Loading cards…</p>
+          } @else if (column.total > column.limit) {
+            <button type="button" class="delivery-column__more" [attr.data-testid]="'delivery-show-more-' + column.id"
+                    (click)="showMore(column)">Show more ({{ column.total - column.limit }} remaining)</button>
           }
         </div>
       }

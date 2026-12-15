@@ -106,7 +106,7 @@ async function openSideSheetForProject(page: Page): Promise<string> {
   await page.waitForLoadState('domcontentloaded');
   // Let the watch-paths fetch settle so the project combobox has options.
   await page.waitForTimeout(800);
-  const toggle = page.getByTestId('studio-nav-chat');
+  const toggle = page.getByTestId('orch-side-sheet-toggle');
   await expect(toggle).toBeVisible({ timeout: 10_000 });
   await toggle.click();
   const sheet = page.getByTestId('orch-side-sheet');
@@ -176,7 +176,7 @@ test.describe('Project chat fix - silent drop, sluggishness, parallel use', () =
     });
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await setTheme(page, 'light');
-    await page.getByTestId('studio-nav-chat').click();
+    await page.getByTestId('orch-side-sheet-toggle').click();
     const composer = page.locator('cac-chat textarea');
     await expect(composer).toBeVisible();
     await composer.fill('How is this task progressing?');
@@ -191,7 +191,7 @@ test.describe('Project chat fix - silent drop, sluggishness, parallel use', () =
       await setTheme(page, 'light');
     }
     await expect(waiting).toHaveCount(0, { timeout: 12_000 });
-    await page.getByTestId('studio-nav-chat').click();
+    await page.getByTestId('orch-side-sheet-toggle').click();
     await page.getByTestId('usage-chat-trigger').click();
     const usage = page.getByTestId('usage-chat-panel');
     await expect(usage).toBeVisible();

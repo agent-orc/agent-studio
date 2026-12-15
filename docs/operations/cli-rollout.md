@@ -11,7 +11,8 @@ unavailable.
 1. Stage a reviewed release and build the candidate images. Inventory runner-01
    Coding and Review, KORI `kori-review`, `kori-review-2`, `kori-review-3`, the
    API container, and other runner or work images in use. For each capture
-   versions, launcher paths, and image digests as applicable.
+   versions, launcher paths, and image digests as applicable. Include
+   Antigravity CLI (agy) on the distributed runner, work and KORI review images.
 2. Run the [verification steps](#verify-and-resume) on staging before production
    promotion. Repeat the detached Codex wait measurement when the Codex version
    changes. [CLI domain map](../system/domains/cli.md#waiting-for-commands-in-detached-codex-coding-runs)
@@ -58,14 +59,80 @@ Keep the guard in effect throughout the rollout.
 ## Replace images
 
 The [networked deploy](setup/networked-deploy.md) generates the KORI review
-Dockerfile. It installs both pinned packages on the digest-pinned base and
-checks their exact version output. The generated recipe participates in the
-plan digest. Replace each drained review identity with the returned immutable
-image digest, preserving its mounts, secrets, and identity.
+Dockerfile. It installs the pinned Codex and Claude packages and the
+checksum-verified agy tarball on the digest-pinned base, then checks their
+exact version output. The generated recipe participates in the plan digest.
+Replace each drained review identity with the returned immutable image digest,
+preserving its mounts, secrets, and identity.
 
 Rebuild the API and distributed runner images from their Dockerfiles. Publish
 the work image and promote its digest through the work-container image manifest.
 Existing per-attempt containers keep their original digest until they finish.
+
+## Antigravity release pin
+
+The [agy release pin](../../deploy/agy/agy-release.json) records Google's
+`version` and `buildId`, plus the versioned tarball `url` and hex `sha512` and `sha256`
+under `linux_amd64` (glibc) and `linux_amd64_musl` (musl). The runner, work and
+KORI review image builds select the archive for the base image's libc, verify
+its SHA-512 before extraction, and check `agy --version` against the pin.
+The optional `AGY_CLI_VERSION` build argument must match the pin when set.
+All three images set `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
+
+Run these commands from the repository root on Linux with Bash, curl, jq,
+and SHA-512 and SHA-256 utilities:
+
+```bash
+scripts/agy-release-pin.sh --resolve
+scripts/agy-release-pin.sh --verify
+```
+
+`--resolve` refreshes the pin from Google's two Linux x64 manifests. It
+replaces the file after both manifests describe the same release and build,
+at version 1.5.30 or later, and both downloads match Google's SHA-512 values.
+It computes SHA-256 from the verified archives. `--verify` downloads both
+pinned archives, checks SHA-512 and any recorded SHA-256, and exits nonzero
+on download or checksum failure. To check a candidate pin, pass its path as
+the optional argument to `--verify`.
+
+For a direct probe on an x64 Linux host, run:
+
+```bash
+scripts/agy-linux-probe.sh --host
+```
+
+The host probe detects the host's libc, verifies the matching archive, and
+runs agy from a temporary directory with an empty home and a cleared
+environment. It uses the host network. Leave the sign-in prompt unattended
+so agy can reach its own timeout. The report omits the generated sign-in URL.
+
+On a Docker-capable host, tag the candidate runner and work images and set
+`review_image` to the immutable KORI candidate reference returned by
+`review_build`. Run the probe against each built image:
+
+```bash
+(
+    set -e
+    : "${review_image:?Set the KORI candidate image reference}"
+    docker build -f runner/Dockerfile -t agy-runner:candidate .
+    docker build -f deploy/work-container/Dockerfile -t agy-work:candidate .
+    for image in agy-runner:candidate agy-work:candidate "$review_image"; do
+        docker run --rm --network none --entrypoint /bin/sh "$image" \
+            -ec 'test "$AGY_CLI_DISABLE_AUTO_UPDATE" = true && agy --version'
+        scripts/agy-linux-probe.sh "$image"
+    done
+)
+```
+
+Compare each installed binary's version with the release pin. The probe
+detects the image's libc, verifies the matching
+archive on the host, then streams it into a disposable Linux x64 container.
+It runs agy with an empty home, loopback-only networking, and
+`AGY_CLI_DISABLE_AUTO_UPDATE=true`. The output records the observed version,
+the required print-mode flags, the exit code and stderr of an unauthenticated
+`agy -p ok`, and the updater lock state. A version mismatch, missing flag,
+unexpected authentication result, updater lock, or binary change makes the
+probe exit nonzero.
 
 ## Verify and resume
 

@@ -1,7 +1,7 @@
 <section class="run-page" data-testid="run-operations" [attr.data-view]="view()">
   <header class="run-head">
     <h2 class="run-head__title">
-      @switch (view()) { @case ('monitoring') { Monitoring } @case ('backups') { Backups } @default { Overview } }
+      @switch (view()) { @case ('monitoring') { Monitoring } @case ('recovery') { Recovery } @case ('incidents') { Incidents } @default { Overview } }
     </h2>
     <p class="run-head__meta">Production, hosts and the escalations they cause</p>
   </header>
@@ -13,7 +13,10 @@
         <app-environment-health-overview />
       </div>
     }
-    @case ('backups') {
+    @case ('incidents') {
+      <app-environment-health-overview [incidentsOnly]="true" />
+    }
+    @case ('recovery') {
       <div class="ops-embed" data-testid="run-operations-backups">
         <app-backup-status-panel />
       </div>
@@ -24,7 +27,7 @@
           <span class="run-kpi__top"><span class="run-kpi__label">Production</span>
             @if (production(); as live) { <span class="run-kpi__tag">{{ live.project }}</span> }</span>
           @if (production(); as live) {
-            <span class="run-kpi__value run-kpi__value--mono">{{ live.installation.version || sha(live.installation.commit) || 'Unknown version' }}</span>
+            <span class="run-kpi__value run-kpi__value--mono">{{ productionNumber() ? 'Deploy ' + productionNumber() : live.installation.version || sha(live.installation.commit) || 'Unknown version' }}</span>
             <span class="run-kpi__sub"><span class="run-mono">{{ sha(live.installation.commit) }}</span> @if (live.installation.sinceUtc) { · since {{ utc(live.installation.sinceUtc) }} }</span>
           } @else {
             <span class="run-kpi__value run-kpi__value--missing">{{ matrix().state === 'loading' ? 'Loading…' : 'Not reported' }}</span>
@@ -36,11 +39,17 @@
           <span class="run-kpi__value" [class.run-kpi__value--warn]="infrastructure().length > 0" data-testid="run-tile-escalations-value">{{ infrastructure().length }}</span>
           <span class="run-kpi__sub">of {{ escalated().length }} escalated cards</span>
         </a>
-        <a class="run-kpi run-kpi--link" href="#/operations/backups" data-testid="run-tile-backups">
-          <span class="run-kpi__top"><span class="run-kpi__label">Backups</span>
-            @if (backups(); as overview) { <app-status-indicator [tone]="backupTone(overview.state)" [label]="backupLabel(overview)" [compact]="true" /> }</span>
+        <a class="run-kpi run-kpi--link" href="#/operations/recovery" data-testid="run-tile-backups">
+          <span class="run-kpi__label">Backups</span>
           @if (backups(); as overview) {
-            <span class="run-kpi__value run-kpi__value--mono">{{ overview.lastGood ? utc(overview.lastGood.createdAt) : 'No backup yet' }}</span>
+            @if (backupInactive()) {
+              <span class="run-kpi__value run-kpi__value--mono run-kpi__value--warn">Not active</span>
+            } @else {
+              <app-status-indicator [tone]="backupTone(overview.state)" [label]="backupLabel(overview)" [wrap]="true" />
+            }
+            @if (overview.lastGood) {
+              <span class="run-kpi__sub">Last good {{ utc(overview.lastGood.createdAt) }}</span>
+            }
             <span class="run-kpi__sub">
               @if (overview.nextBackupAt) { Next {{ utc(overview.nextBackupAt) }} } @else { No backup scheduled }
             </span>
@@ -74,7 +83,7 @@
                 @for (task of infrastructure(); track task.taskKey) {
                   <tr data-testid="run-escalation-row">
                     <td><a class="run-key" [href]="'#/tasks/' + reference(task)">{{ reference(task) }}</a><div class="run-dim">{{ task.projectName }}</div></td>
-                    <td class="run-nowrap">{{ blockerLabel(task.parkedBlocker!.blockerType) }}</td>
+                    <td><app-status-indicator tone="warning" [label]="infrastructureKind(task) || 'Infrastructure'" [wrap]="true" /></td>
                     <td>{{ task.parkedBlocker!.reason }}</td>
                     <td class="run-num run-dim">{{ since(task) }}</td>
                   </tr>
@@ -86,7 +95,6 @@
           <p class="run-empty">No escalated card has an infrastructure category.</p>
         }
       </section>
-      <app-run-missing [items]="missing" />
     }
   }
 </section>

@@ -25,6 +25,7 @@ export default defineConfig({
       '**/settings/section-picker-navigation.spec.ts',
       '**/board/remote-pickup-mode.spec.ts',
       '**/board/large-board-window.spec.ts',
+      '**/board/completed-board.spec.ts',
       '**/board/failed-pickup-lane.spec.ts',
       '**/board/stalled-progress-card.spec.ts',
       '**/board/escalation-bursts.spec.ts',

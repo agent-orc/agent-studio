@@ -61,6 +61,20 @@
   color: var(--studio-fg-dim);
 }
 
+.studio .studio-statusbar__chat {
+  @include m.icon-button(var(--studio-footer-h));
+  margin-inline: var(--studio-spacing-1);
+
+  &[aria-pressed='true'] {
+    background: var(--studio-nav-active-bg);
+    color: var(--studio-nav-active-fg);
+  }
+
+  &:focus-visible {
+    outline-offset: -2px;
+  }
+}
+
 // -------------------------------------------------------------------------
 // Header (prototype "Topbar")
 // -------------------------------------------------------------------------

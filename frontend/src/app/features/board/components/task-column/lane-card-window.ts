@@ -16,7 +16,7 @@ export class LaneCardWindow {
   };
 
   readonly enabled = computed(() => this.state() !== '7-archive' && this.state() !== '6-archive'
-    && this.jobs().length > 40);
+    && this.jobs().length > (this.paged() ? 10 : 40));
   private readonly orderedJobs = computed(() => this.isGrouped()
     ? this.groups().flatMap(group => group.jobs)
     : this.jobs());
@@ -41,9 +41,10 @@ export class LaneCardWindow {
       }
       return lo;
     };
-    const start = this.enabled() && viewport.visible ? Math.max(0, lowerBound(viewport.top) - 6) : 0;
+    const overscan = this.paged() ? 2 : 6;
+    const start = this.enabled() && viewport.visible ? Math.max(0, lowerBound(viewport.top) - overscan) : 0;
     const end = this.enabled()
-      ? (viewport.visible ? Math.min(jobs.length, lowerBound(viewport.top + viewport.height) + 7) : 0)
+      ? (viewport.visible ? Math.min(jobs.length, lowerBound(viewport.top + viewport.height) + overscan + 1) : 0)
       : jobs.length;
     return {
       rows: jobs.slice(start, end).map((job, offset) => ({
@@ -69,6 +70,7 @@ export class LaneCardWindow {
     private readonly groups: () => readonly LaneCardGroup[],
     private readonly body: () => HTMLElement | null,
     private readonly highlight: () => string | null,
+    private readonly paged: () => boolean,
   ) {
     this.observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(entries => {
       let changed = false;

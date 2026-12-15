@@ -162,7 +162,7 @@ async function stubGrowingTranscript(page: Page): Promise<TranscriptController> 
 
 async function openChat(page: Page) {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
-  await page.getByTestId('studio-nav-chat').click();
+  await page.getByTestId('orch-side-sheet-toggle').click();
   const conversation = page.getByTestId('orchestrator-conversation');
   await expect(conversation).toBeVisible();
   await expect(page.getByText('Short streamed turn 70')).toBeVisible();

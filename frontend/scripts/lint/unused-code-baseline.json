@@ -1,7 +1,6 @@
 {
   "files": [],
   "exports": [
-    "e2e/board/large-board.fixture.ts#syntheticBoard",
     "e2e/helpers/accessibility.ts#WCAG_TAGS",
     "e2e/helpers/e2e-clients.ts#E2E_CLIENT_PREFIX",
     "e2e/helpers/quota.ts#CliUsageSection",
@@ -418,7 +417,6 @@
     "src/app/features/project-detail/index.ts#AutonomySliderComponent",
     "src/app/features/project-detail/index.ts#DEFAULT_PROJECT_RAIL_KEY",
     "src/app/features/project-detail/index.ts#DEPLOY_STEPS_QUERY",
-    "src/app/features/project-detail/index.ts#OperationsSecurityComponent",
     "src/app/features/project-detail/index.ts#PageActionBarComponent",
     "src/app/features/project-detail/index.ts#ProjectDeploymentPanelComponent",
     "src/app/features/project-detail/index.ts#ProjectExecutionDefinitionComponent",
@@ -1018,7 +1016,6 @@
     "src/app/models/project-docs.model.ts#SecurityFileEntry",
     "src/app/models/project-docs.model.ts#WikiAgentReadRecent",
     "src/app/models/project-docs.model.ts#WikiClassificationStatus",
-    "src/app/models/project-docs.model.ts#WikiCommitInfo",
     "src/app/models/project-docs.model.ts#WikiDocMetadata",
     "src/app/models/project-docs.model.ts#WikiFileEntry",
     "src/app/models/project-docs.model.ts#WikiFolderChildKind",

@@ -1,4 +1,5 @@
 using System.Globalization;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Tasks;
 
@@ -73,11 +74,14 @@ public sealed class RestoredBoard(BoardSummaryStore store, ILogger<RestoredBoard
 
     /// <summary>The restored answer of <c>GET /api/tasks/grouped</c>, or null when nothing was persisted.</summary>
     public IResult? Grouped(HttpContext context, Func<string, bool> projectVisible, bool includeFixtures,
-        bool legacyReviewLane, string scope, bool completedSummary = false)
+        bool legacyReviewLane, string scope, bool completedSummary = false,
+        StudioBoardWindow? window = null, IReadOnlySet<string>? requestedCards = null)
     {
         var projects = Projects;
         if (projects.Count == 0) return null;
         var cards = BoardSummaryPolicy.Select(projects, projectVisible, watchPath: null, includeFixtures);
+        if (requestedCards is not null)
+            cards = cards.Where(card => requestedCards.Contains(BoardCardSummary.Reference(card.Summary).Identity)).ToList();
         if (completedSummary)
             cards = cards.Select(card => card.State == TaskStates.Completed
                 ? card with { Summary = BoardCardSummary.SerializeCompleted(card.Summary) } : card).ToList();
@@ -85,7 +89,7 @@ public sealed class RestoredBoard(BoardSummaryStore store, ILogger<RestoredBoard
         if (gitStateAt is { } at) context.Response.Headers["X-Git-State-At"] = at.ToString("O");
         context.Response.Headers["X-Git-State-Stale"] = "true";
         return Answer(context, projects, cards,
-            BoardSummaryPolicy.ComposeGrouped(cards, legacyReviewLane, gitStateAt), scope);
+            BoardSummaryPolicy.ComposeGrouped(cards, legacyReviewLane, gitStateAt, window), scope);
     }
 
     private static IResult Answer(HttpContext context, IReadOnlyList<BoardSummaryProject> projects,

@@ -10,6 +10,8 @@ ARG VERSION=0.0.0-dev
 ARG SHA=unknown
 ARG CODEX_CLI_VERSION=0.177.4
 ARG CLAUDE_CLI_VERSION=2.1.332
+# An empty build argument uses the version in the checked-in release pin.
+ARG AGY_CLI_VERSION
 LABEL org.opencontainers.image.title="agent-work" \
       org.opencontainers.image.version="$VERSION" \
       org.opencontainers.image.revision="$SHA" \
@@ -36,6 +38,10 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && useradd --uid 10001 --gid runner --no-create-home --home-dir /work/home --shell /bin/sh runner \
  && mkdir -p /work /cache/npm /cache/nuget /cache/playwright /cache/repo \
  && chown -R 10001:10001 /work /cache
+ENV AGY_CLI_DISABLE_AUTO_UPDATE=true
+COPY deploy/agy/ /tmp/agy-install/
+RUN sh /tmp/agy-install/install-image-cli.sh /tmp/agy-install/agy-release.json /usr/local/bin \
+ && rm -rf /tmp/agy-install
 # The host may bind a read-only bare source repository owned by another uid.
 RUN git config --system --add safe.directory /mnt/source
 COPY --from=build /app /opt/agent-work

@@ -1,4 +1,4 @@
-import { DatePipe } from '@angular/common';
+import { DatePipe, DecimalPipe } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -14,7 +14,10 @@ import {
   SegmentedControlComponent,
   type SegmentedOption,
 } from '@studio/ui/components/segmented-control/segmented-control.component';
-import { ProductStateBadgeComponent } from '@studio/ui';
+import { PaneTabsComponent, ProductStateBadgeComponent, type PaneTabDef } from '@studio/ui';
+import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import type { PromptCatalogItem } from '../../../../services/prompt-admin.service';
+import { promptReviewStatus } from '../prompt-review-section/prompt-review-status';
 import {
   INSTRUCTION_TYPE_LABELS,
   InstructionCatalogResponse,
@@ -34,6 +37,13 @@ type TypeFilter = 'all' | InstructionType;
 export const UNOWNED = '__unowned__';
 
 const TYPE_ORDER: readonly InstructionType[] = ['prompt', 'skill', 'agent-doc', 'charter'];
+const KIND_TABS: readonly { id: TypeFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'prompt', label: 'Prompts' },
+  { id: 'charter', label: 'Role charters' },
+  { id: 'skill', label: 'Skills' },
+  { id: 'agent-doc', label: 'Agent docs' },
+];
 const PENDING_RETRY_MS = 3_000;
 const PENDING_RETRIES = 5;
 
@@ -46,7 +56,7 @@ const PENDING_RETRIES = 5;
 @Component({
   selector: 'app-instruction-catalogue',
   standalone: true,
-  imports: [DatePipe, ProductStateBadgeComponent, SegmentedControlComponent],
+  imports: [DatePipe, DecimalPipe, PaneTabsComponent, ProductStateBadgeComponent, SegmentedControlComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './instruction-catalogue.component.html',
   styleUrl: './instruction-catalogue.component.scss',
@@ -57,11 +67,14 @@ export class InstructionCatalogueComponent implements OnInit {
 
   /** Project scope: limits project overrides to this project; null shows every project. */
   readonly projectName = input<string | null>(null);
+  readonly workspaceInstructions = input(false);
+  readonly promptItems = input<readonly PromptCatalogItem[]>([]);
   readonly openInstruction = output<InstructionItem>();
 
   readonly catalog = signal<InstructionCatalogResponse | null>(null);
   readonly error = signal<string | null>(null);
   readonly typeFilter = signal<TypeFilter>('all');
+  readonly query = signal('');
   readonly ownerFilter = signal<string>('all');
   readonly productStateFilter = signal<'all' | InstructionStateFilter>('all');
 
@@ -89,6 +102,17 @@ export class InstructionCatalogueComponent implements OnInit {
     ];
   });
 
+  readonly kindTabs = computed<readonly PaneTabDef[]>(() => {
+    const items = this.scopedItems();
+    return KIND_TABS.map(tab => ({
+      ...tab,
+      badge: String(tab.id === 'all' ? items.length : items.filter(item => item.type === tab.id).length),
+      testid: `instruction-filter-type-${tab.id}`,
+    }));
+  });
+
+  readonly promptByName = computed(() => new Map(this.promptItems().map(item => [item.name, item])));
+
   readonly owners = computed(() => this.catalog()?.owners ?? []);
 
   /** Product states are shown when the installation has a Studio source project to read them from. */
@@ -109,10 +133,14 @@ export class InstructionCatalogueComponent implements OnInit {
     const type = this.typeFilter();
     const owner = this.ownerFilter();
     const state = this.productStateFilter();
+    const query = this.query().trim().toLowerCase();
     return this.scopedItems().filter(item =>
       (type === 'all' || item.type === type)
       && (owner === 'all' || (owner === UNOWNED ? item.owner == null : item.owner === owner))
-      && (state === 'all' || instructionStateFilter(item.productState) === state));
+      && (state === 'all' || instructionStateFilter(item.productState) === state)
+      && (!query || [
+        item.id, item.title, item.name, item.path, item.owner, item.ownerTitle, item.description,
+      ].some(value => value?.toLowerCase().includes(query))));
   });
 
   readonly unownedCount = computed(() => this.scopedItems().filter(item => item.owner == null).length);
@@ -137,6 +165,42 @@ export class InstructionCatalogueComponent implements OnInit {
 
   ngOnInit(): void {
     void this.load(PENDING_RETRIES);
+  }
+
+  selectKind(id: string): void {
+    const tab = KIND_TABS.find(tab => tab.id === id);
+    if (tab) this.typeFilter.set(tab.id);
+  }
+
+  versionLabel(item: InstructionItem): string | null {
+    return item.revision || item.lastChange?.sha.slice(0, 7) || null;
+  }
+
+  renderCount(item: InstructionItem): number | undefined {
+    if (item.type !== 'prompt') return undefined;
+    const prompt = this.promptByName().get(item.name);
+    // Telemetry totals cover the template name across versions and origins.
+    if (item.isOverride && (item.overrideScope !== 'global' || prompt?.hasDefault !== false)) return undefined;
+    return prompt?.calls?.calls7d;
+  }
+
+  reviewState(item: InstructionItem) {
+    if (item.isOverride) {
+      const prompt = this.promptByName().get(item.name);
+      const drift = item.overrideScope === 'global'
+        ? prompt?.globalDefaultChangedSinceOverride ?? (
+          !prompt?.projectOverrides?.length && prompt?.defaultChangedSinceOverride
+        )
+        : prompt?.projectOverrides?.some(origin =>
+          origin.projectName === item.overrideProject && origin.stepId === item.overrideStep
+          && origin.defaultChangedSinceOverride);
+      if (drift) return { label: 'Drift', tone: 'warning' } as const;
+    }
+    if (!item.reviewStatus) return null;
+    const review = promptReviewStatus(item.reviewStatus);
+    return item.reviewStatus === 'current' && item.lastReviewedAt
+      ? { ...review, label: 'Reviewed' }
+      : review;
   }
 
   ownerHint(item: InstructionItem): string {

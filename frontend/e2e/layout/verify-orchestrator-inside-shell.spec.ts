@@ -19,7 +19,7 @@ test('orchestrator side sheet renders inside studio-shell body grid', async ({ p
   const studioRoot = page.locator('[data-studio="root"]');
   await expect(studioRoot).toBeVisible({ timeout: 15_000 });
 
-  await page.getByTestId('studio-nav-chat').click();
+  await page.getByTestId('orch-side-sheet-toggle').click();
   const rail = page.locator('app-orchestrator-side-sheet');
   await expect(rail).toHaveClass(/is-open/, { timeout: 5_000 });
   await page.waitForTimeout(400);

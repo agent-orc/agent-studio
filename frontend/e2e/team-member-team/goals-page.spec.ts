@@ -1,10 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import type { GraphNeighbourhood, GraphNode } from '../../src/app/features/focus-graph/focus-graph.model';
+import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 import { setTheme } from '../helpers/theme';
 
 // Goals in the Team view, including Owner review of team member drafts.
 const resultDir = process.env.JOB_RESULTS_DIR ?? 'test-results/team-member-team';
+test.use({ reducedMotion: 'reduce' });
 const stamp = '2026-12-01T09:00:00Z';
 // AGT-4983: goal files live in the Studio data repository; a revision is the file's last data commit.
 const dataGoals = 'workspaces/ws-goals/projects/PROJ-002/goals';
@@ -44,18 +47,51 @@ const items = [
     lastStateChange: { at: '2026-12-05T14:30:00Z', actor: 'Operator', reason: 'The Goals page work started.', from: 'proposed', to: 'active' },
     documents: [{ id: 'goal-objects', key: 'AGT-W12', title: 'Goal objects', status: 'active', entryPath: 'docs/workbenches/goal-objects/index.html' }] },
 ];
-const goalList = { projectName: project.displayName, folder: 'docs/goals', count: items.length, items, invalid: [] };
+const goalList = { projectName: project.id, folder: 'docs/goals', count: items.length, items, invalid: [] };
 
 const proposed = { at: stamp, actor: '@quality-agt', reason: 'Proposed for Owner review.', from: null, to: 'draft' };
 const draft = { ...base, history: [proposed], lastStateChange: proposed, key: 'AGT-G10', type: 'guardrail', title: 'Keep review churn low', state: 'draft',
   owner: '@quality-agt', ownerName: 'Quality · AGT', contributors: [], measure: 'Review rounds per card',
   threshold: { value: 'At most two', status: 'proposed' }, path: `${dataGoals}/AGT-G10.json` };
 
-async function mockStudio(page: Page, goalRequests: string[], owner = false) {
+function graphNode(id: string, type: GraphNode['type'], title: string, fields: Partial<GraphNode> = {}): GraphNode {
+  return { id, type, title, key: null, state: null, stateLabel: null, kind: null, owner: null, areas: [],
+    activity: null, open: null, section: null, ring: 1, value: null, partial: false, hiddenCards: 0, nextPage: null, ...fields };
+}
+
+function goalGraph(focus: string): GraphNeighbourhood {
+  const goal = [...items, draft].find(item => `goal:${item.key}` === focus) ?? items[0];
+  const center = graphNode(`goal:${goal.key}`, goal.type === 'guardrail' ? 'guardrail' : 'outcome', goal.title,
+    { ring: 0, key: goal.key, state: goal.state, open: goal.key });
+  const doc = graphNode('document:restore', 'document', 'Recovery playbook', { open: 'restore' });
+  const decision = graphNode('decision:restore/verify', 'decision', 'Verify every restore',
+    { key: 'DEC-1', open: 'restore' });
+  const card = graphNode('card:AGT-42', 'card', 'Exercise the recovery drill',
+    { key: 'AGT-42', open: 'AGT-42', state: 'ready', ring: 2 });
+  const report = graphNode('report:quality/week-49', 'report', 'Weekly operating report',
+    { open: 'week-49', reportTeamMember: 'quality-agt' });
+  const hasRelations = goal.key === 'AGT-G1' || goal.key === 'AGT-G2';
+  return { project: project.displayName, focus: center.id, budget: 120, budgetExceeded: false, hasRelations,
+    facets: { kinds: [], areas: [], states: [], owners: [] }, metric: { name: 'none', fromMs: null, untilMs: null },
+    nodes: hasRelations ? [center, doc, decision, card, ...(goal.key === 'AGT-G1' ? [report] : [])] : [center],
+    edges: hasRelations ? [
+      { from: doc.id, to: center.id, label: 'serves' },
+      { from: decision.id, to: center.id, label: 'uses as criterion' },
+      { from: doc.id, to: card.id, label: 'contains' },
+      { from: decision.id, to: card.id, label: 'shapes' },
+      ...(goal.key === 'AGT-G1' ? [{ from: report.id, to: center.id, label: 'measures' }] : []),
+    ] : [] };
+}
+
+async function mockStudio(page: Page, goalRequests: string[], owner = false, connect = true) {
   await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill({ json: {
     negotiateVersion: 1, connectionId: 'goals-mock', connectionToken: 'goals-mock',
     availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }] } }));
   await page.routeWebSocket('**/hubs/v1/studio**', socket => {
+    if (!connect) {
+      socket.close();
+      return;
+    }
     socket.onMessage(message => {
       if (typeof message === 'string' && message.includes('"protocol":"json"')) socket.send('{}\u001e');
     });
@@ -68,6 +104,8 @@ async function mockStudio(page: Page, goalRequests: string[], owner = false) {
       profile: 'local', bootstrapRequired: false, authenticated: true,
       user: owner ? { id: 'owner', role: 'owner', displayName: 'Studio Owner' } : null,
     });
+    if (path === '/api/operator/attention') return json({ items: [], count: 0 });
+    if (path.endsWith('/milestones')) return json(fixtureMilestoneList([]));
     if (path === '/api/usage/cockpit') return json({ workspaceId: workspace.id, clis: [], cost: null });
     if (path === '/api/cli/usage') return json({ at: stamp, sessions: [] });
     if (path.endsWith('/runner/status')) return json({ projects: {} });
@@ -79,6 +117,9 @@ async function mockStudio(page: Page, goalRequests: string[], owner = false) {
     if (path === `/api/projects/${project.id}/goals`) {
       goalRequests.push(path);
       return json(owner ? { ...goalList, items: [draft, ...items], count: items.length + 1 } : goalList);
+    }
+    if (path === `/api/projects/${project.id}/focus-graph`) {
+      return json(goalGraph(url.searchParams.get('focus') ?? ''));
     }
     if (path === `/api/projects/${project.id}/goals/${draft.key}/draft-decision`) {
       const body = route.request().postDataJSON();
@@ -114,14 +155,15 @@ for (const [device, viewport] of [
     await page.getByRole('button', { name: `${project.displayName} · Goals` }).click();
     await expect(page).toHaveURL(/#\/workspace\/team\/goals%3APROJ-002/);
     const goals = page.getByTestId('goals-page');
-    await expect(page.getByRole('heading', { level: 1, name: 'Goals' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Goals', exact: true })).toBeVisible();
     await expect(goals.getByTestId('goals-project')).toHaveText(project.displayName);
 
+    await goals.getByRole('tab', { name: 'Goal board' }).click();
     const guardrailLane = goals.getByTestId('goals-lane-guardrails');
     const outcomeLane = goals.getByTestId('goals-lane-outcomes');
     await expect(guardrailLane.locator('article')).toHaveCount(8);
     await expect(guardrailLane.getByTestId('goals-guardrail-count')).toHaveText('8');
-    await expect(guardrailLane.getByRole('heading', { level: 3 })).toHaveText(guardrails.map(([title]) => title));
+    await expect(guardrailLane.locator('article h3')).toHaveText(guardrails.map(([title]) => title));
     await expect(guardrailLane.getByTestId('goal-rank')).toHaveText(guardrails.map((_, index) => new RegExp(`^Rank\\s*${index + 1}$`)));
     await expect(guardrailLane.getByTestId('goal-hard-limit')).toHaveCount(2);
     await expect(goals.getByTestId('goal-AGT-G1').getByTestId('goal-hard-limit')).toHaveText('Hard limit');
@@ -135,6 +177,8 @@ for (const [device, viewport] of [
     await expect(goals.getByTestId('goal-AGT-G1').getByTestId('goal-report-summary')).toContainText('healthy · steady');
     await expect(goals.getByTestId('goal-stale-AGT-G2')).toHaveCount(0);
 
+    await expect(guardrailLane.getByRole('heading', { name: 'Defined 8' })).toBeVisible();
+    await expect(outcomeLane.getByRole('heading', { name: 'Active 1' })).toBeVisible();
     await expect(outcomeLane.locator('article')).toHaveCount(1);
     await expect(goals.getByTestId('goal-state-AGT-G9')).toContainText('Active');
     await expect(goals.getByTestId('goal-health-AGT-G9')).toContainText('On track');
@@ -153,9 +197,9 @@ for (const [device, viewport] of [
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       await expect(goals.getByTestId('goal-AGT-G1')).toBeVisible();
-      await page.screenshot({ path: join(resultDir, `goals-page-${device}-${theme}.png`) });
+      await page.screenshot({ animations: 'disabled', path: join(resultDir, `goals-page-${device}-${theme}.png`) });
       await outcomeLane.scrollIntoViewIfNeeded();
-      await outcomeLane.screenshot({ path: join(resultDir, `goals-page-${device}-${theme}-outcomes.png`) });
+      await outcomeLane.screenshot({ animations: 'disabled', path: join(resultDir, `goals-page-${device}-${theme}-outcomes.png`) });
       await goals.getByTestId('goals-project').scrollIntoViewIfNeeded();
     }
     expect(goalRequests.length).toBeGreaterThanOrEqual(1);
@@ -173,16 +217,17 @@ for (const [device, viewport] of [
     await page.setViewportSize(viewport);
     await mockStudio(page, [], true);
     await page.goto('/#/workspace/team/goals%3APROJ-002', { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: /Keep review churn low/ }).click();
     const card = page.getByTestId(`goal-${draft.key}`);
     await expect(card.getByTestId('goal-owner')).toHaveText('Quality · AGT');
     await expect(card.getByTestId(`goal-state-${draft.key}`)).toHaveText('Draft');
     await card.getByRole('button', { name: 'Review draft' }).click();
-    await card.getByLabel('Decision').selectOption('rejected');
+    await card.getByRole('combobox', { name: /Decision/ }).selectOption('rejected');
     await card.getByLabel('Reason').fill('The delivery Guardrail already covers this.');
     mkdirSync(resultDir, { recursive: true });
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
-      await card.screenshot({ path: join(resultDir, `goal-draft-review-${device}-${theme}.png`) });
+      await card.screenshot({ animations: 'disabled', path: join(resultDir, `goal-draft-review-${device}-${theme}.png`) });
     }
     const preview = page.waitForRequest(request => request.url().endsWith('/api/changes/preview'));
     await card.getByRole('button', { name: 'Save decision' }).click();
@@ -199,3 +244,77 @@ for (const [device, viewport] of [
     await expect(card.getByTestId('goal-last-change')).toContainText('The delivery Guardrail already covers this.');
   });
 }
+
+
+test('selects a goal and traces it on the System Canvas', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await mockStudio(page, []);
+  await page.goto('/#/workspace/team/goals:PROJ-002');
+  const view = page.getByTestId('goals-page');
+  const table = view.getByRole('table', { name: 'Goals' });
+  await expect(view.getByTestId('goals-project')).toHaveText(project.displayName);
+  await expect(view).not.toContainText(project.id);
+  await expect(table.getByRole('columnheader')).toHaveText(['Goal', 'Team owner', 'Decisions', 'Cards', 'Measured trend', 'Status']);
+  await expect(table.locator('tbody tr')).toHaveCount(items.length);
+  const detail = view.getByRole('complementary', { name: 'Goal details' });
+  const secure = table.getByRole('row', { name: /The software is secure/ });
+  await expect(secure.getByRole('cell')).toHaveText(['Security officer', '1', '1', 'Steady', 'Defined']);
+  await expect(detail.getByText('Measured trend')).toBeVisible();
+  await expect(detail.getByTestId('goal-threshold')).toContainText('To be agreed with the Owner');
+  await expect(detail.getByRole('link', { name: /Verify every restore/ })).toBeVisible();
+  await expect(detail.getByRole('link', { name: /Exercise the recovery drill/ })).toHaveCount(1);
+  await expect(detail.getByRole('link', { name: /Weekly operating report/ })).toBeVisible();
+  mkdirSync(resultDir, { recursive: true });
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await page.screenshot({ animations: 'disabled', path: join(resultDir, `goals-lineage-${theme}.png`) });
+  }
+
+  const recovery = table.getByRole('button', { name: /The installation is recoverable/ });
+  await recovery.focus();
+  await recovery.press('Enter');
+  await expect(recovery).toHaveAttribute('aria-current', 'true');
+  await expect(detail.getByRole('heading', { name: 'The installation is recoverable' })).toBeVisible();
+  await expect(detail.getByRole('link', { name: /Weekly operating report/ })).toHaveCount(0);
+
+  const lookup = page.waitForRequest(request => {
+    const url = new URL(request.url());
+    return url.pathname.endsWith('/focus-graph') && url.searchParams.get('focus') === 'goal:AGT-G2'
+      && !url.searchParams.has('lineage');
+  });
+  await detail.getByRole('button', { name: 'Trace on System Canvas' }).click();
+  await lookup;
+  await expect(view.getByRole('tab', { name: 'System Canvas' })).toHaveAttribute('aria-selected', 'true');
+  const canvas = view.getByTestId('focus-graph');
+  await expect(canvas.getByTestId('graph-current')).toHaveText('The installation is recoverable');
+  await expect(canvas.getByRole('complementary', { name: 'Graph outline' })).toBeVisible();
+  await page.mouse.move(0, 0);
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await page.screenshot({ animations: 'disabled', path: join(resultDir, `goals-canvas-${theme}.png`) });
+  }
+  await canvas.getByRole('group', { name: 'Depth' }).getByRole('button', { name: '3' }).click();
+  await expect(view.getByRole('tab', { name: 'System Canvas' })).toHaveAttribute('aria-selected', 'true');
+  await expect(canvas.getByTestId('graph-current')).toHaveText('The installation is recoverable');
+
+  await view.getByRole('tab', { name: /Goals, decisions and cards/ }).click();
+  await expect(recovery).toHaveAttribute('aria-current', 'true');
+  await page.goto('/#/workspace/team/goals:PROJ-002?focus=AGT-G9');
+  await expect(detail.getByRole('heading', { name: 'Goals are visible in the Studio' })).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
+
+test('keeps the Team breadcrumb above the offline banner on Goals', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockStudio(page, [], false, false);
+  await page.goto('/#/workspace/team/goals:PROJ-002');
+  const breadcrumb = page.getByRole('button', { name: '← Team', exact: true });
+  const banner = page.getByTestId('offline-banner');
+  await expect(banner).toBeVisible();
+  expect((await breadcrumb.boundingBox())!.y).toBeLessThan((await banner.boundingBox())!.y);
+  await breadcrumb.click();
+  await expect(page.getByTestId('team-page')).toBeVisible();
+});

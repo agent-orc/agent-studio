@@ -1,6 +1,6 @@
 <section class="departments" aria-label="Departments by project" data-testid="departments-view">
   @for (workspace of workspaces(); track workspace.id) {
-    @if (rows()[workspace.id] === 'error') {
+    @if (displayRows()[workspace.id] === 'error') {
       <p class="workspace-error" role="alert">Departments could not be loaded for {{ workspace.displayName }}.
         <button type="button" (click)="retry()">Retry</button>
       </p>

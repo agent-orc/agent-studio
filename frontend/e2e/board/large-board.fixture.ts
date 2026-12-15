@@ -102,6 +102,9 @@ export async function installSyntheticBoard(page: Page, size: number, crossLaneS
       claimableNow: 0, dependencyWidth: size, cause: 'Synthetic board fixture' },
     projects: [], subscriptions: [],
   } }));
+  await page.route(/\/api\/projects\/[^/]+\/milestones(?:\?|$)/, route => route.fulfill({ json: {
+    milestones: [], summary: { unreadCount: 0 }, days: [],
+  } }));
   await page.route('**/api/operator/attention', route => route.fulfill({ json: { count: 0, items: [] } }));
   await page.route('**/api/operator/backups', route => route.fulfill({ json: {
     state: 'disabled', stale: false, warnings: [], backups: [], offHost: {},

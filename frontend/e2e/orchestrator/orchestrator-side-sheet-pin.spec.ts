@@ -185,7 +185,7 @@ async function openSideSheet(page: Page) {
   if (process.env.PW_BASE_URL) await expect(page).toHaveURL(new RegExp(process.env.PW_BASE_URL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   await page.waitForLoadState('domcontentloaded');
   await dismissErrorDialogs(page);
-  const toggle = page.getByTestId('studio-nav-chat');
+  const toggle = page.getByTestId('orch-side-sheet-toggle');
   await expect(toggle).toBeVisible({ timeout: 10_000 });
   await toggle.click();
   await expect(page.getByTestId('orch-side-sheet')).toBeVisible();

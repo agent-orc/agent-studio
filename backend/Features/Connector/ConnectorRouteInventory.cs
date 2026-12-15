@@ -16,7 +16,7 @@ public sealed record ConnectorRouteOperation(
 public sealed class ConnectorRouteInventory
 {
     public const string ResourceName = "AgentStudio.Connector.Routes";
-    public const string ExpectedInventorySha256 = "00142FADA1820815BA5610992BADED0D1F9F71DDEB88B64423B9D8F635B8ED02";
+    public const string ExpectedInventorySha256 = "3507E0BE0F11883095F56935FDCDB1F7C340B35E2386B1DA7AF26A1411EE4F51";
     public const string DevSeatClassification = "dev-seat";
     public const string TaskServerClassification = "task-server";
 

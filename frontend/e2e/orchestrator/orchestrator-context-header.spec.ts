@@ -404,7 +404,7 @@ async function openSideSheet(page: Page, openContextMenu = true) {
 }
 
 async function showSideSheet(page: Page, openContextMenu = true) {
-  const toggle = page.getByTestId('studio-nav-chat');
+  const toggle = page.getByTestId('orch-side-sheet-toggle');
   await expect(toggle).toBeVisible({ timeout: 10_000 });
   await toggle.click();
   await expect(page.getByTestId('orch-side-sheet')).toBeVisible();
@@ -584,7 +584,7 @@ test.describe('Orchestrator context header · where am I', () => {
         `studio-explorer-workbench-${LONG_CONTEXT_PROJECT}-${LONG_CONTEXT_WORKBENCH}`,
       );
       if (await page.locator('app-orchestrator-side-sheet.is-open').count()) {
-        await page.getByTestId('studio-nav-chat').click();
+        await page.getByTestId('orch-side-sheet-toggle').click();
       }
       if (!await workbench.isVisible()) await workbenchSection.click();
       await expect(workbench).toBeVisible();
@@ -714,7 +714,7 @@ test.describe('Orchestrator context header · where am I', () => {
       const ensureSideSheetOpen = async () => {
         const width = (await sheetHost.boundingBox())?.width ?? 0;
         if (width < variant.panelWidth - 2) {
-          await page.getByTestId('studio-nav-chat').click();
+          await page.getByTestId('orch-side-sheet-toggle').click();
         }
         await expect
           .poll(async () => (await sheetHost.boundingBox())?.width ?? 0)

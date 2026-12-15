@@ -1,6 +1,6 @@
 import { toSignal } from '@angular/core/rxjs-interop';
 import { BreakpointObserver } from '@angular/cdk/layout';
-import { FocusGraphComponent } from '../focus-graph/focus-graph.component';
+import { FocusGraphComponent } from '../focus-graph';
 import { UpdateVersionBadgeComponent } from '../update';
 import { UpdateClientService } from '../../services/update.service';
 import {
@@ -18,6 +18,7 @@ import {
   linkedSignal,
   output,
   signal,
+  type TemplateRef,
   Type,
   untracked,
   viewChild,
@@ -77,7 +78,7 @@ import { ALL_PROJECTS_BOARD_NAME, taskTabProjectScope } from '../../core/navigat
 import { GlobalSearchComponent } from './components/global-search/global-search.component';
 import { StudioKeyboardEntryComponent } from './components/studio-keyboard-entry/studio-keyboard-entry.component';
 import { OrchestratorFeedStore } from '../orchestrator';
-import { ChatSessionsPanelComponent } from '../orchestrator/lazy';
+import { ChatSessionsPanelComponent, ChatViewComponent } from '../orchestrator/lazy';
 import { OperatorAttentionService } from '../operator-attention';
 import { DecisionRecordViewComponent } from '../decision-records/decision-record-view/decision-record-view.component';
 import { DecisionDeskComponent, DecisionsAreaComponent } from '../operator-attention/lazy';
@@ -115,7 +116,7 @@ import { buildExplorerWorkspaceGroups } from './components/explorer-workspace-tr
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [NgComponentOutlet, NgTemplateOutlet, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, RunAreaComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
+  imports: [NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionDeskComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, RunAreaComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -133,6 +134,8 @@ export class StudioShellComponent {
    * it keep their job-derived behaviour.
    */
   readonly knownProjectNames = input<readonly string[]>([]);
+  readonly runSecurityContent = input<TemplateRef<unknown> | null>(null);
+  readonly runInfrastructureContent = input<TemplateRef<unknown> | null>(null);
   readonly openTaskProjectName = input<string | null>(null);
   /**
    * AGT-5021: the open task renders its own header (key, title, way back).
@@ -193,6 +196,10 @@ export class StudioShellComponent {
     return [];
   }
   readonly activeTab = this.tabState.activeTab;
+  readonly goalsViewActive = computed(() => {
+    const tab = this.activeTab();
+    return tab?.kind === 'team' && /^goals:.+/.test(tab.teamMemberId ?? '');
+  });
   readonly structureComponent = signal<Type<unknown> | null>(null);
   readonly magazineComponent = signal<Type<unknown> | null>(null);
   readonly teamComponent = signal<Type<unknown> | null>(null);
@@ -815,6 +822,11 @@ export class StudioShellComponent {
   // ---- Increment 3 sidebar navigation (AGT-5019) ----------------------
 
   readonly chatOpen = this.chatPanel.open;
+  readonly chatView = viewChild<ChatViewComponent>('chatView');
+  readonly chatVisible = computed(() => {
+    const tab = this.activeTab();
+    return tab?.kind === 'welcome' && tab.page === 'chat' && !this.productWithoutProject();
+  });
   /** Sidebar item and view tab that own the active view. */
   readonly navLocation = computed(() => {
     const tab = this.activeTab();
@@ -942,7 +954,7 @@ export class StudioShellComponent {
       case 'decisions': this.tabState.open({ kind: 'decision-desk', view: target.view }); return;
       case 'progress': this.openProgress(this.navProject()); return;
       case 'run': this.tabState.open(target.tab); return;
-      case 'chat': this.chatToggle.emit(); return;
+      case 'chat': this.tabState.open({ kind: 'welcome', page: 'chat' }); return;
       case 'documents': this.openDocumentBoard(this.activeProjectName()); return;
       case 'wiki': {
         const project = this.navProject();
@@ -1090,7 +1102,7 @@ export class StudioShellComponent {
       case 'deployment-dashboard': return 'Deployment dashboard';
       case 'structure': return 'Structure';
       case 'welcome': return tab.page === 'projects' ? 'Projects' : tab.page === 'chats' ? 'Chat sessions'
-        : tab.page === 'progress' ? 'Progress & Story'
+        : tab.page === 'chat' ? 'Chat' : tab.page === 'progress' ? 'Progress & Story'
         : tab.page === 'development' ? 'Development' : tab.page === 'delivery' ? 'Delivery'
         : tab.page === 'operations' ? 'Operations' : 'Overview';
       default:
