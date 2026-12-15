@@ -485,6 +485,8 @@ AgentStudio.Review.CheckReviewProtocolCompatibilityHandler | Transient | AgentSt
 AgentStudio.Review.ClaimHostQuotaHandler | Transient | AgentStudio.Review.ClaimHostQuotaHandler
 AgentStudio.Review.CleanupReviewAttemptHandler | Transient | AgentStudio.Review.CleanupReviewAttemptHandler
 AgentStudio.Review.CodeReviewStepService | Singleton | AgentStudio.Review.CodeReviewStepService
+AgentStudio.Review.DesignReviewDecisions | Singleton | factory -> AgentStudio.Review.DesignReviewDecisions
+AgentStudio.Review.DesignVerdictRunner | Singleton | AgentStudio.Review.DesignVerdictRunner
 AgentStudio.Review.GetReviewAttemptHandler | Transient | AgentStudio.Review.GetReviewAttemptHandler
 AgentStudio.Review.GetReviewProtocolHandler | Transient | AgentStudio.Review.GetReviewProtocolHandler
 AgentStudio.Review.GetRunResultHandoffHandler | Transient | AgentStudio.Review.GetRunResultHandoffHandler
@@ -526,6 +528,8 @@ AgentStudio.Runner.CauseBreakerHostedService | Singleton | AgentStudio.Runner.Ca
 AgentStudio.Runner.CauseBreakerService | Singleton | AgentStudio.Runner.CauseBreakerService
 AgentStudio.Runner.ChatActionService | Singleton | AgentStudio.Runner.ChatActionService
 AgentStudio.Runner.ChatActionStore | Singleton | AgentStudio.Runner.ChatActionStore
+AgentStudio.Runner.ChatMemberGrounds | Singleton | AgentStudio.Runner.ChatMemberGrounds
+AgentStudio.Runner.ChatRecipientResolver | Singleton | AgentStudio.Runner.ChatRecipientResolver
 AgentStudio.Runner.CodingYieldAdvisor | Singleton | AgentStudio.Runner.CodingYieldAdvisor
 AgentStudio.Runner.CompletedPushQueue | Singleton | AgentStudio.Runner.CompletedPushQueue
 AgentStudio.Runner.CompletionPendingWatchdog | Singleton | AgentStudio.Runner.CompletionPendingWatchdog

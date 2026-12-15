@@ -80,6 +80,7 @@ public sealed class OrchestratorChatTurnStream
     private readonly Action<OrchestratorChatTurnEvent>? _publish;
     private long _seq;
     private int _dropped;
+    private string? _replyOpening;
 
     internal OrchestratorChatTurnStream(string contextKey, string turnId, string projectName,
         Action<OrchestratorChatTurnEvent>? publish = null)
@@ -122,6 +123,8 @@ public sealed class OrchestratorChatTurnStream
         public void Dispose() => Ambient.Value = previous;
     }
 
+    internal void SetReplyOpening(string? opening) => _replyOpening = opening;
+
     /// <summary>
     /// Map one <c>codex exec --experimental-json</c> stdout line to step and
     /// text events through the shared <see cref="CodexOutputRenderer.ReadItem"/>
@@ -152,7 +155,11 @@ public sealed class OrchestratorChatTurnStream
             // never streamed text.
             var shown = ChatActionParser.StripForDisplay(item.Text);
             if (shown.Length > 0)
+            {
+                if (Interlocked.Exchange(ref _replyOpening, null) is { } opening)
+                    shown = $"{opening}\n\n{shown}";
                 Append(OrchestratorChatTurnEventTypes.TextCompleted, "Answer", item.Id, item.Kind, null, shown);
+            }
             return;
         }
 

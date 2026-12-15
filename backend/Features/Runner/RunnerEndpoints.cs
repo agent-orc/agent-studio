@@ -600,6 +600,30 @@ public static class RunnerEndpoints
                 StartContextTurn($"task:{projectId}/{taskKey}", req, ctx, scanner, turns))
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
 
+        static async Task<IResult> PreviewContextRecipient(
+            string rawContextKey, PreviewChatRecipientRequest request, TaskScannerService scanner,
+            OrchestratorChatService chat, CancellationToken ct)
+        {
+            if (!OrchestratorContextKey.TryParse(rawContextKey, out var key))
+                return Results.BadRequest(new { error = "Invalid orchestrator context key." });
+            var entry = scanner.GetWatchPaths().FirstOrDefault(e => e.Name == key.ProjectId);
+            if (entry == null) return Results.NotFound(new { error = $"Unknown project '{key.ProjectId}'" });
+            return Results.Ok(await chat.PreviewRecipientAsync(key.ProjectId!, entry.Path, key, request.Text ?? "", ct));
+        }
+
+        runnerGroup.MapPost("/project:{projectId}/orchestrator-chat/recipient",
+            (string projectId, PreviewChatRecipientRequest request, TaskScannerService scanner, OrchestratorChatService chat, CancellationToken ct) =>
+                PreviewContextRecipient($"project:{projectId}", request, scanner, chat, ct))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+        runnerGroup.MapPost("/workbench:{projectId}/{workbenchKey}/orchestrator-chat/recipient",
+            (string projectId, string workbenchKey, PreviewChatRecipientRequest request, TaskScannerService scanner, OrchestratorChatService chat, CancellationToken ct) =>
+                PreviewContextRecipient($"workbench:{projectId}/{workbenchKey}", request, scanner, chat, ct))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+        runnerGroup.MapPost("/task:{projectId}/{taskKey}/orchestrator-chat/recipient",
+            (string projectId, string taskKey, PreviewChatRecipientRequest request, TaskScannerService scanner, OrchestratorChatService chat, CancellationToken ct) =>
+                PreviewContextRecipient($"task:{projectId}/{taskKey}", request, scanner, chat, ct))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
+
         runnerGroup.MapGet("/project:{projectId}/orchestrator-chat/turns/{turnId}/events",
             (string projectId, string turnId, long? after, OrchestratorChatTurnService turns) =>
                 ReadContextTurnEvents($"project:{projectId}", turnId, after, turns));
