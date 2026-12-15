@@ -1,6 +1,10 @@
 <section class="pane pane--prompt"
          [appTaskArtifactLinks]="artifactLinkContext()"
          data-testid="pane-prompt">
+  @if (sectionHeading(); as heading) {
+    <h2 class="detail__section-title">{{ heading }}</h2>
+  }
+  @if (!sectionHeading() || tabIds().length > 1) {
   <app-pane-header
     testid="pane-prompt-header"
     [maximizable]="false"
@@ -8,19 +12,20 @@
     <ng-container tabs>
       <app-pane-tabs variant="header"
                      [ariaLabel]="ariaLabel()"
-                     panelId="pane-prompt-panel"
+                     [panelId]="panelId()"
                      [minimumTabWidth]="64"
                      [tabs]="promptTabs()"
                      [activeTabId]="activeTab()"
                      (tabChange)="onPromptTabChange($event)" />
     </ng-container>
   </app-pane-header>
+  }
   <div class="pane__body"
-       id="pane-prompt-panel"
-       role="tabpanel"
-       [attr.aria-labelledby]="'pane-prompt-panel-tab-' + activeTab()"
+       [id]="panelId()"
+       [attr.role]="!sectionHeading() || tabIds().length > 1 ? 'tabpanel' : null"
+       [attr.aria-labelledby]="!sectionHeading() || tabIds().length > 1 ? panelId() + '-tab-' + activeTab() : null"
        appDetailKeyboardSurface
-       [detailKeyboardInitialFocus]="true"
+       [detailKeyboardInitialFocus]="!sectionHeading()"
        data-testid="pane-prompt-body"
        [attr.data-active-tab]="activeTab()"
        [attr.aria-label]="activeTab() + ' task detail tab'">
@@ -33,6 +38,7 @@
       @defer (on immediate) {
         @if (job(); as info) {
           <app-overview-pane
+            [inlinePipeline]="!!sectionHeading()"
             [section]="activeTab() === 'pipeline' ? 'runs' : 'brief'"
             [job]="info"
             [promptMarkdown]="markdown()"
@@ -156,7 +162,7 @@
           </div>
         }
         <app-docs-tab [job]="job()" [markdown]="markdown()" [history]="history()" [titleHistory]="titleHistory()"
-                      [artifacts]="artifacts()" [active]="activeTab() === 'description'" [jobId]="jobId()" [archived]="archived()"
+                      [artifacts]="artifacts()" [briefFirst]="!!sectionHeading()" [active]="activeTab() === 'description'" [jobId]="jobId()" [archived]="archived()"
                       [watchPath]="watchPath()" [isRunning]="isRunning()" [focusRequest]="docFocusRequest()"
                       (documentRequested)="openDocument($event)" (save)="save.emit($event)" />
       </div>

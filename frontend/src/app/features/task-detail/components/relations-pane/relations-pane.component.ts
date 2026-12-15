@@ -16,6 +16,7 @@ import { ReferencesSectionComponent } from '../references-section/references-sec
   styleUrl: './relations-pane.component.scss',
 })
 export class RelationsPaneComponent {
+  readonly versionPins = input<readonly { id: string; version: string; sourcePath: string }[] | null>(null);
   readonly info = input.required<TaskInfo>();
   readonly changed = output<void>();
 }

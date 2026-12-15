@@ -121,6 +121,7 @@ export class OverviewPaneComponent {
    * block and status in the Brief pane, `runs` the pipeline, token usage,
    * agent work, runs and regression radar in the Runs pane.
    */
+  readonly inlinePipeline = input(false);
   readonly section = input<'brief' | 'runs'>('brief');
   /** Raw task prompt markdown (`promptMarkdown`), surfaced via the Prompt
    *  popover next to the title. Empty/absent hides the trigger. */
@@ -443,7 +444,9 @@ export class OverviewPaneComponent {
   readonly routeStep = computed(() => this.evidenceRoute.task(this.job(), 'step'));
   isGroupCollapsed(group: PipelineGroupVm<PipelineRowVm>): boolean {
     return this.groupCollapseOverrides().get(group.key)
-      ?? (group.defaultCollapsed && !group.rows.some(row => row.id === this.routeStep()));
+      ?? (group.defaultCollapsed
+        && (!this.inlinePipeline() || this.visiblePipelineRows().length > 5)
+        && !group.rows.some(row => row.id === this.routeStep()));
   }
 
   toggleGroup(group: PipelineGroupVm<PipelineRowVm>): void {

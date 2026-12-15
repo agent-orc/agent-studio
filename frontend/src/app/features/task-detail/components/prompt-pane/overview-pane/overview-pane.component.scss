@@ -43,6 +43,16 @@
   margin: var(--studio-spacing-0);
 }
 
+.overview--inline-pipeline {
+  --ov-pipeline-name-col: minmax(0, 3fr);
+  --ov-pipeline-meta-col: minmax(0, 1fr);
+
+  .ov-pl-step__name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 .ov-consumption {
   display: flex;
   flex-direction: column;
@@ -863,6 +873,15 @@
       var(--ov-pipeline-kind-col)
       minmax(0, 2fr)
       minmax(0, 3fr)
+      var(--ov-pipeline-time-col);
+  }
+
+  .overview--inline-pipeline :is(.ov-pl-header, .ov-pl-step, .ov-pl-total, .ov-agent-work__row) {
+    --ov-pl-grid-cols:
+      var(--ov-expander-col)
+      var(--ov-pipeline-kind-col)
+      var(--ov-pipeline-name-col)
+      var(--ov-pipeline-meta-col)
       var(--ov-pipeline-time-col);
   }
 

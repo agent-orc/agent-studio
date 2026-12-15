@@ -1,5 +1,6 @@
 <section class="pane pane--protocol"
          [appTaskArtifactLinks]="artifactLinkContext()"
+         [class.detail__feed]="pageSection() && activeInspectorTab() === 'activity'"
          data-testid="pane-protocol">
   <!--
     F38: Protocol / Activity tabs are lifted into the pane-header's
@@ -16,13 +17,22 @@
     [maximizable]="false"
     [hideable]="false">
     <ng-container tabs>
+      @if (pageSection()) {
+        <h2 class="detail__section-title">{{ activeInspectorTab() === 'activity' ? 'Live protocol & steer' : 'Result' }}</h2>
+      } @else {
       <app-pane-tabs variant="header"
                      [ariaLabel]="activeInspectorTab() === 'activity' ? 'Activity' : 'Result'"
                      panelId="pane-protocol-panel"
                      [tabs]="protocolTabs()"
                      [activeTabId]="activeInspectorTab()" />
+      }
     </ng-container>
     <ng-container trailing>
+      @if (pageSection() && activeInspectorTab() === 'activity') {
+        <button type="button" class="studio-button studio-button--ghost"
+          (click)="openLogOverlay.emit()">CLI log</button>
+      }
+      @if (!pageSection() || activeInspectorTab() === 'activity') {
       @if (sessionChip(); as chip) {
         <app-status-indicator
           class="pane__telemetry pane__session-chip"
@@ -92,14 +102,15 @@
               aria-label="Toggle telemetry chips">
         i
       </button>
+      }
     </ng-container>
   </app-pane-header>
   <div class="pane__body"
-       id="pane-protocol-panel"
-       role="tabpanel"
-       [attr.aria-labelledby]="'pane-protocol-panel-tab-' + activeInspectorTab()"
+       [id]="pageSection() ? 'task-' + activeInspectorTab() + '-panel' : 'pane-protocol-panel'"
+       [attr.role]="pageSection() ? null : 'tabpanel'"
+       [attr.aria-labelledby]="pageSection() ? null : 'pane-protocol-panel-tab-' + activeInspectorTab()"
        appDetailKeyboardSurface
-       [detailKeyboardInitialFocus]="true"
+       [detailKeyboardInitialFocus]="!pageSection()"
        detailKeyboardScrollTarget="[data-detail-tab-scroll-owner]"
        data-testid="pane-protocol-body"
        [attr.data-active-tab]="activeInspectorTab()"
@@ -198,7 +209,7 @@
                     <span class="btn-regen__icon" aria-hidden="true">✨</span>
                     <span>{{ regenerating() ? 'Generating…' : 'Try again' }}</span>
                   </button>
-                  <span class="summary-error__hint">See the Activity tab for the raw log.</span>
+                  <span class="summary-error__hint">See the activity feed for the raw log.</span>
                 </div>
               </div>
             }
@@ -505,6 +516,7 @@
                               data-testid="activity-chat-input" [appGraphMentions]="detail().info.projectName" [mentionDraft]="followupPrompt()"
                               rows="2"
                               aria-label="Message this task"
+                              [disabled]="mutationsBlocked()" [readOnly]="sending()"
                               [placeholder]="composePlaceholder()"
                               [value]="followupPrompt()"
                               (input)="followupPromptChange.emit($any($event.target).value)"
@@ -524,7 +536,7 @@
                             class="btn-sm btn-sm--primary chat-compose__send"
                             data-testid="activity-chat-send"
                             aria-keyshortcuts="Control+Enter Meta+Enter"
-                            [attr.title]="isRunning() ? 'Pause the current run and send this message' : 'Send message'"
+                            [attr.title]="pauseBeforeSend() ? 'Pause the current run and send this message' : 'Send message'"
                             [disabled]="!canSendChat()"
                             (click)="sendChat.emit()">
                       {{ chatSendLabel() }}
@@ -534,12 +546,16 @@
                 @if (chatError()) {
                   <p class="chat-compose__status chat-compose__status--error"
                      data-testid="activity-chat-error" role="alert">
-                    {{ chatError() }} Your draft was restored. Edit it or Send again to retry.
+                    {{ chatError() }} Your draft is still here. Edit it or Send again to retry.
                   </p>
                 } @else if (pendingFollowUp()) {
                   <p class="chat-compose__status"
                      data-testid="activity-chat-pending-followup" role="status">
-                    Follow-up waits for the next run.
+                    @if (savedFollowUp()) {
+                      Follow-up saved. Move this task to Ready to run it.
+                    } @else {
+                      Follow-up waits for the next run.
+                    }
                   </p>
                 } @else if (queuedFollowUp()) {
                   <p class="chat-compose__status"

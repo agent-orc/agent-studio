@@ -292,6 +292,7 @@ export class TaskSelectionService {
   /** The full detail read is the acceptance authority for the current core. */
   private acceptanceDetail: { taskKey: string; integration: TaskInfo['integration'] } | null = null;
   private acceptanceReadVersion = 0;
+  private pageEvidenceVisible = false;
   private expandedTab: string | null = null;
 
   /** Monotonic event consumed by the studio shell when Back returns to a non-task URL. */
@@ -710,7 +711,7 @@ export class TaskSelectionService {
     for (const name of Object.keys(states) as ResourceName[]) {
       if (states[name].phase !== 'stale' || states[name].reason !== 'core-generation-changed') continue;
       if (name === 'documents') this.loadInitialDocuments(token);
-      else this.loadResource(name, name === 'review' && this.expandedTab === 'evidence');
+      else this.loadResource(name, name === 'review' && (this.pageEvidenceVisible || this.expandedTab === 'evidence'));
     }
   }
 
@@ -823,7 +824,8 @@ export class TaskSelectionService {
         // and the delivery-claim panel, which show without opening a tab on
         // cards in review, escalated, completed or waiting for input. Other
         // lanes load review only when its tab opens.
-        if (reviewFactsShownUpfront(info, core)) this.loadResource('review');
+        if (this.pageEvidenceVisible) this.loadResource('review', true);
+        else if (reviewFactsShownUpfront(info, core)) this.loadResource('review');
         // AGT-3704: the Human Review Accept reads its integration verdict from
         // the Git resource, and the Git pane is closed by default.
         if (core.lane === TaskState.HumanReview) this.loadResource('git');
@@ -988,6 +990,12 @@ export class TaskSelectionService {
     }, TaskSelectionService.WARMING_RETRY_MS);
   }
 
+  /** The desktop page shows its evidence alongside the brief. */
+  setPageEvidenceVisible(visible: boolean): void {
+    this.pageEvidenceVisible = visible;
+    if (visible && this.selected() && this.selectedCore()) this.loadResource('review', true);
+  }
+
   /**
    * History and review evidence load only when their tab is expanded. The
    * expanded tab is remembered, so a task switch, a new core generation or a
@@ -1014,7 +1022,7 @@ export class TaskSelectionService {
       this.conflictReloads = 0;
       if (core) this.refreshCore(this.openDetailToken, core);
     } else if (name === 'documents') this.retryDocuments();
-    else this.loadResource(name, name === 'review' && this.expandedTab === 'evidence');
+    else this.loadResource(name, name === 'review' && (this.pageEvidenceVisible || this.expandedTab === 'evidence'));
   }
 
   /**

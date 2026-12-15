@@ -1,6 +1,6 @@
 /**
  * Ordered children of the Increment 3 task header zone (AGT-5021), from the
- * phone's lane primary through the pane tabs that end it.
+ * phone's lane primary through the summary and phone pane tabs.
  */
 export const TASK_HEADER_SLOTS = [
   'app-mobile-lane-primary',

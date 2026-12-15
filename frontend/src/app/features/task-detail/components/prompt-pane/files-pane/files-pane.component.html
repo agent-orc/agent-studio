@@ -1,7 +1,7 @@
 <div class="files-pane" data-testid="files-pane">
   <app-archived-files-manifest [jobId]="jobId()" [archived]="archived()" />
 
-  @if (orderedArtifacts().length > 0) {
+  @if (orderedArtifacts().length > (briefFirst() ? 1 : 0)) {
     <nav class="docs-index" aria-label="Documents in this task" data-testid="docs-index">
       <span class="docs-index__label">On this page</span>
       <div class="docs-index__links">
@@ -65,7 +65,7 @@
                     data-testid="file-card-prompt-edit"
                     [disabled]="isRunning()"
                     [cacTooltip]="isRunning() ? 'Stop the CLI first to edit prompt.md' : 'Edit prompt.md'"
-                    (click)="beginEditPrompt($event)">Edit</button>
+                    (click)="beginEditPrompt($event)">{{ briefFirst() ? 'Edit prompt.md' : 'Edit' }}</button>
           }
           @if (isPromptFile(file.name) && isExpanded(file.name) && isEditing()) {
             <button type="button"
@@ -164,7 +164,7 @@
     }
   }
 
-  @if (onlyPrompt()) {
+  @if (onlyPrompt() && !briefFirst()) {
     <aside class="files-pane__hint" data-testid="files-pane-hint">
       <span class="files-pane__hint-icon" aria-hidden="true">💡</span>
       <span>

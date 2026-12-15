@@ -19,7 +19,8 @@ export class LayoutPanesService {
   /** The pane the detail shows; set by the task detail from route and lane. */
   readonly activePane = signal<TaskDetailPane>('brief');
   /** The Git resource and polling wait for the Changes pane (AGT-3625). */
-  readonly gitVisible = computed(() => this.activePane() === 'changes');
+  readonly pageGitVisible = signal(false);
+  readonly gitVisible = computed(() => this.pageGitVisible() || this.activePane() === 'changes');
 
   /**
    * A pane another control asks for. The task detail consumes it (clearing it

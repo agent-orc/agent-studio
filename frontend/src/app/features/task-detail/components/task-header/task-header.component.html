@@ -169,6 +169,12 @@
             [watchPath]="info().watchPath" [pinMode]="info().pinMode" testId="detail-model-migration" />
         </span>
       }
+      @if (pipelineAttempt(); as attempt) {
+        <span class="td-chip td-chip--numeric" data-testid="task-header-attempt">Attempt {{ attempt }}</span>
+      }
+      @if (runDuration(); as duration) {
+        <span class="td-chip td-chip--numeric" data-testid="task-header-duration">Run {{ duration }}</span>
+      }
       @if (reviewRound(); as budget) {
         <span class="td-chip td-chip--numeric" data-testid="task-detail-review-round-budget">
           Review round {{ budget.delivered }} of {{ budget.maximum }}@if (budget.spentBy) { · {{ budget.spentBy }} spent the budget }

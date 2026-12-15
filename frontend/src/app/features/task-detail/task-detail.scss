@@ -215,10 +215,7 @@
       font-size: var(--studio-compat-type-12);
     }
     /* Command-bar styles moved to ./job-detail/command-deck/command-deck.component.scss */
-    /* Increment 3 task detail (AGT-5021): one scrolling page with the
-       header, notices, deck, summary tiles and pane tabs above one pane at
-       a time. The pane keeps a viewport-high frame so the Activity
-       transcript and the diff scroll inside it. */
+    /* The detail owns page scroll. The live feed bounds its transcript independently. */
     .detail {
       background: var(--studio-bg-editor);
       border: 0;
@@ -261,7 +258,53 @@
       }
     }
 
-    /* === Pane frame: one pane, or Runs with its Activity beside it ===== */
+    .detail__page {
+      display: grid;
+      grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+      gap: var(--studio-spacing-3);
+      align-items: start;
+    }
+    .detail__reading,
+    .detail__operations {
+      display: grid;
+      min-width: 0;
+      gap: var(--studio-spacing-3);
+      align-content: start;
+    }
+    .detail__page [data-task-section] {
+      min-width: 0;
+      scroll-margin-block-start: var(--studio-spacing-3);
+    }
+    .detail__section-title {
+      margin: var(--studio-spacing-0);
+      padding: var(--studio-spacing-3) var(--studio-spacing-4);
+      color: var(--studio-fg-strong);
+      font-size: var(--studio-font-size-md);
+      font-weight: 650;
+    }
+    .detail__page .pane:not(.detail__feed) > .pane__body {
+      overflow-y: visible;
+    }
+    .detail__feed > .pane__body {
+      max-height: min(300px, 42vh);
+      min-height: 100px;
+    }
+    .detail__feed .chat-compose {
+      margin: var(--studio-spacing-2);
+    }
+    @container task-detail (max-width: 700px) {
+      .detail__page {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .detail__reading, .detail__operations {
+        display: contents;
+      }
+      .detail__page [data-task-section='concept'] { order: -3; }
+      .detail__page [data-task-section='brief'] { order: -2; }
+      .detail__page [data-task-section='runs'] { order: -1; }
+    }
+
+    /* Phone panes and the health incident record use the existing frame. */
     .detail__panes {
       display: grid;
       grid-template-columns: minmax(0, 1fr);
@@ -910,3 +953,12 @@
     }
 
 .detail-relations { block-size: 100%; }
+
+@media (width >= 600px) {
+  .detail-relations .related-layout--scoped:not(:has(.related-panel)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .detail-relations .related-layout--scoped:not(:has(.related-panel)) > .rail {
+    display: none;
+  }
+}
