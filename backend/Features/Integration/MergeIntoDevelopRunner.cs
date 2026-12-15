@@ -269,7 +269,8 @@ public sealed partial class MergeIntoDevelopRunner
         string project, string jobId, string jobFolderPath, string? watchPath, string integrationBranch,
         CancellationToken ct, string integrationStrategy, string pipelineType, Func<Action, bool>? publicationFence,
         string? reviewedResultSha, StackedIntegrationCandidate? candidate,
-        RemoteDeliveryIntegrationRequest? handoffDelivery = null, IntegrationLookAhead? lookAhead = null)
+        RemoteDeliveryIntegrationRequest? handoffDelivery = null, IntegrationLookAhead? lookAhead = null,
+        DeliveryRefResolution? managedDelivery = null)
     {
         var conflictSubject = ReviewSubjectStore.Read(jobFolderPath);
         using var conflictCapture = IntegrationConflictCapture.Begin(project,
@@ -333,7 +334,7 @@ public sealed partial class MergeIntoDevelopRunner
                     var outcome = await RunSerializedAsync(
                         project, jobId, jobFolderPath, watchPath,
                         integrationBranch, integrationStrategy, pipelineType, publicationFence,
-                        reviewedResultSha, ct, replay, candidate, handoffDelivery, lookAhead).ConfigureAwait(false);
+                        reviewedResultSha, ct, replay, candidate, handoffDelivery, lookAhead, managedDelivery).ConfigureAwait(false);
                     if (replay > 0 || outcome.FailureCode != AcceptedIntegrationFailureCodes.IntegrationPushBlocked
                         || outcome.Error?.Contains("replay on origin", StringComparison.Ordinal) != true)
                         return outcome;
@@ -407,7 +408,8 @@ public sealed partial class MergeIntoDevelopRunner
         CancellationToken ct,
         int replay,
         StackedIntegrationCandidate? candidate,
-        RemoteDeliveryIntegrationRequest? handoffDelivery, IntegrationLookAhead? lookAhead)
+        RemoteDeliveryIntegrationRequest? handoffDelivery, IntegrationLookAhead? lookAhead,
+        DeliveryRefResolution? managedDelivery)
     {
         var cancellationSubject = CaptureCancellationSubject(jobId, watchPath, jobFolderPath, reviewedResultSha);
         var cancellationAttempt = _pipelineLog.Read(jobFolderPath)?.Attempt;
@@ -481,7 +483,7 @@ public sealed partial class MergeIntoDevelopRunner
                     MergeIntoIntegrationResult.Failed(staleCode, subjectError),
                     null, null, startedAt, ct).ConfigureAwait(false);
             }
-            var delivery = DeliveryRefResolver.Resolve(jobId, jobFolderPath);
+            var delivery = managedDelivery ?? DeliveryRefResolver.Resolve(jobId, jobFolderPath);
             // AGT-3091: a review-driven integration merges exactly what the
             // review passed. The subject check above runs only while a subject
             // exists and compares it with the current RunAttempt, not with the
@@ -875,7 +877,8 @@ public sealed partial class MergeIntoDevelopRunner
                 throw new IOException("Integration publication lost its ref handoff grant.");
             var originalOrigin = custody?.Handoff?.OriginSha;
             var reviewedPublication = handoffDelivery is { ReviewAttemptId: not null, ReviewedResultSha: not null };
-            bool PublishInline(string target) => candidateParent is not null || originalOrigin is not null
+            bool PublishInline(string target) => managedDelivery is not null
+                || candidateParent is not null || originalOrigin is not null
                 || PublishWithinGate(project, pipelineType, repoRoot, target,
                     includeRelease: reviewedPublication);
             var pushDecidedByFence = false;
@@ -1135,6 +1138,15 @@ public sealed partial class MergeIntoDevelopRunner
                     var repair = candidateParent is null && inlinePush.Status == "remote-rejected"
                         ? _git.RestartRejectedIntegrationLane(repoRoot, pushBranch!, approvedPushSha!, ct)
                         : null;
+                    if (managedDelivery is not null && repair is not { Success: true })
+                    {
+                        // The outbox retries the delivery. Keep a candidate that
+                        // origin accepted even if the local push result was lost.
+                        var rollback = RollBackSupersededPublication(repoRoot, fenceAnchors, out var restored,
+                            preservePublishedCommits: true);
+                        if (!restored)
+                            inlinePush = inlinePush with { Error = $"{inlinePush.Error} {rollback?.Error}" };
+                    }
                     var replayCovered = false;
                     if (repair is { Success: true })
                     {

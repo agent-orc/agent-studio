@@ -44,6 +44,7 @@ public sealed class InterruptedIntegrationGateRecoveryService
     private readonly RemoteGateTransport? _remoteGate;
     private readonly AttemptAuthorityService? _attempts;
     private readonly IConfiguration? _configuration;
+    private readonly WorkspaceArtifactPushQueue? _workspacePushes;
     internal Action? AfterRollbackForTesting { get; set; }
     internal Action<string, RefMutationLeaseService.Lease>? AfterJournalsReadForTesting { get; set; }
     private readonly object _admissionLock = new();
@@ -67,12 +68,13 @@ public sealed class InterruptedIntegrationGateRecoveryService
         ILogger<InterruptedIntegrationGateRecoveryService> logger,
         RefMutationLeaseService? refMutationLeases = null,
         RemoteGateTransport? remoteGate = null, AttemptAuthorityService? attempts = null,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null, WorkspaceArtifactPushQueue? workspacePushes = null)
     {
         _refMutationLeases = refMutationLeases ?? new RefMutationLeaseService();
         _remoteGate = remoteGate;
         _attempts = attempts;
         _configuration = configuration;
+        _workspacePushes = workspacePushes;
         _scanner = scanner;
         _git = git;
         _worktrees = worktrees;
@@ -692,12 +694,14 @@ public sealed class InterruptedIntegrationGateRecoveryService
     private List<OpenJournal> ReadOpenJournals()
     {
         var open = new List<OpenJournal>();
-        foreach (var job in _scanner.ScanAllJobsWithArchive())
+        var folders = _scanner.ScanAllJobsWithArchive().Select(job => job.FolderPath)
+            .Concat(_workspacePushes?.IntegrationFolders() ?? []);
+        foreach (var folder in folders)
         {
-            if (string.IsNullOrWhiteSpace(job.FolderPath)) continue;
-            if (IntegrationGateJournal.Read(job.FolderPath) is not { } journal) continue;
+            if (string.IsNullOrWhiteSpace(folder)) continue;
+            if (IntegrationGateJournal.Read(folder) is not { } journal) continue;
             if (string.IsNullOrWhiteSpace(journal.IntegrationBranch)) continue;
-            open.Add(new OpenJournal(job.FolderPath, journal));
+            open.Add(new OpenJournal(folder, journal));
         }
         return open;
     }

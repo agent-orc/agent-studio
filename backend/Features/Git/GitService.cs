@@ -1791,6 +1791,17 @@ public partial class GitService : IApiBudgetedCache
         if (!IsLikelyShaOrRef(publishedSha))
             return DeveloperCheckoutRelease.Failed($"Invalid published commit '{publishedSha}'.");
 
+        // A Dossier writer holds this gate through its exact-path commit.
+        // Integration already holds the ref lease, so it must never wait here.
+        var gate = ManagedRepositoryMutationService.RepositoryGate(repoRoot);
+        if (!Monitor.TryEnter(gate))
+            return DeveloperCheckoutRelease.Failed("A managed repository write is in progress.");
+        try { return ReleasePublishedCheckout(repoRoot, branch, publishedSha); }
+        finally { Monitor.Exit(gate); }
+    }
+
+    private DeveloperCheckoutRelease ReleasePublishedCheckout(string repoRoot, string branch, string publishedSha)
+    {
         var localTip = GetBranchTip(repoRoot, $"refs/heads/{branch}");
         var originTip = HasRemote(repoRoot, "origin")
             ? GetBranchTip(repoRoot, $"refs/remotes/origin/{branch}")
@@ -3716,7 +3727,9 @@ public partial class GitService : IApiBudgetedCache
             expectedResultSha,
             integrationBranch,
             mergeSubject,
-            cancellationToken);
+            cancellationToken,
+            deliveryBranch.StartsWith(DossierDeliveryBranchPrefix, StringComparison.Ordinal)
+                ? _studioCommitIdentity.GitEnvironment() : null);
     }
 
     /// <summary>
@@ -4102,9 +4115,18 @@ public partial class GitService : IApiBudgetedCache
         var status = GetDeveloperCheckoutStatus(repoRoot, branch);
         if (status.Status != "behind")
             return status;
+        return AdvanceObservedCheckout(repoRoot, branch, status, equivalent: false);
+    }
+
+    private DeveloperCheckoutSyncResult AdvanceObservedCheckout(
+        string repoRoot, string branch, DeveloperCheckoutSyncResult status, bool equivalent, bool allowDirtyFastForward = false)
+    {
         if (status.LockFile is not null) return status with { Status = "locked" };
-        if (status.DirtyFiles.Count > 0) return status with { Status = "dirty" };
-        var (_, error, code) = RunGitArgs(status.Checkout, "merge", "--ff-only", status.PublishedSha!);
+        if (status.DirtyFiles.Count > 0 && (equivalent || !allowDirtyFastForward))
+            return status with { Status = "dirty" };
+        var (_, error, code) = equivalent
+            ? RunGitArgs(status.Checkout, "reset", "--keep", status.PublishedSha!)
+            : RunGitArgs(status.Checkout, "merge", "--ff-only", status.PublishedSha!);
         if (code != 0)
             return GetDeveloperCheckoutStatus(repoRoot, branch) with
             {
@@ -4387,14 +4409,16 @@ public partial class GitService : IApiBudgetedCache
         string sourceRef,
         string integrationBranch,
         string? mergeSubject,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyDictionary<string, string?>? environment = null)
     {
         var tipBeforeMerge = GetBranchTip(repoRoot, IntegrationLineAt(repoRoot, integrationBranch));
         var deliveryBeforeMerge = GetBranchTip(repoRoot, sourceRef);
         MergeIntoIntegrationResult merged;
         try
         {
-            merged = MergeRefIntoIntegrationCore(repoRoot, sourceRef, integrationBranch, mergeSubject, ct);
+            merged = MergeRefIntoIntegrationCore(repoRoot, sourceRef, integrationBranch, mergeSubject, ct,
+                environment: environment);
         }
         catch (IntegrationGitTimeoutException ex)
         {
@@ -4426,7 +4450,8 @@ public partial class GitService : IApiBudgetedCache
         string integrationBranch,
         string? mergeSubject,
         CancellationToken ct,
-        string? detachedBase = null)
+        string? detachedBase = null,
+        IReadOnlyDictionary<string, string?>? environment = null)
     {
         // AGT-4784: every merge commit below, the fallbacks included, uses this message.
         mergeSubject = CoAuthoredMergeSubject(repoRoot, mergeSubject, sourceRef);
@@ -4524,7 +4549,7 @@ public partial class GitService : IApiBudgetedCache
             .Concat(mergeSubject is null ? ["--no-edit"] : new[] { "-m", mergeSubject })
             .Append(sourceRef).ToArray();
         var (directMergeCode, directMergeOutput, directMergeError, _) = RunIntegrationMerge(
-            repoRoot, integrationTip, deliveryTip, directMergeArgs, ct);
+            repoRoot, integrationTip, deliveryTip, directMergeArgs, ct, environment);
         IReadOnlyList<string> directConflicts = directMergeCode == 0 ? [] : ListUnmergedFiles(repoRoot);
         TryCaptureIntegrationConflict(repoRoot, directConflicts);
         var reportOnlyConflict = directMergeCode != 0
@@ -4543,9 +4568,10 @@ public partial class GitService : IApiBudgetedCache
                     return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error,
                         error: $"Could not retain integration report paths: {restoreError.Trim()}");
                 }
-                var (_, commitError, commitCode) = mergeSubject is null
-                    ? RunGitArgs(repoRoot, "commit", "--no-edit", "--no-verify")
-                    : RunGitArgs(repoRoot, "commit", "-m", mergeSubject, "--no-verify");
+                var args = mergeSubject is null
+                    ? new[] { "commit", "--no-edit", "--no-verify" }
+                    : ["commit", "-m", mergeSubject, "--no-verify"];
+                var (_, commitError, commitCode) = RunGitArgs(repoRoot, args, stdin: null, environment);
                 if (commitCode != 0)
                 {
                     RunGitArgs(repoRoot, "merge", "--abort");
@@ -4574,7 +4600,7 @@ public partial class GitService : IApiBudgetedCache
                 error: $"Direct merge failed before conflict recovery: {directMergeError.Trim()}");
         }
 
-        var mechanicalMerge = TryMechanicalMerge(repoRoot, sourceRef, mergeSubject, integrationTip, deliveryTip, ct);
+        var mechanicalMerge = TryMechanicalMerge(repoRoot, sourceRef, mergeSubject, integrationTip, deliveryTip, ct, environment);
         if (mechanicalMerge.Success)
         {
             _logger.LogInformation(
@@ -4635,7 +4661,7 @@ public partial class GitService : IApiBudgetedCache
                 ? ["-c", "rerere.enabled=false", "merge", "--no-ff", "--no-edit", recovery.RebasedTip!]
                 : ["-c", "rerere.enabled=false", "merge", "--no-ff", "-m", mergeSubject, recovery.RebasedTip!];
         var (mergeCode, _, mergeErr, _) = RunIntegrationMerge(
-            repoRoot, integrationTip, recovery.RebasedTip!, finalMergeArgs, ct);
+            repoRoot, integrationTip, recovery.RebasedTip!, finalMergeArgs, ct, environment);
         if (mergeCode != 0)
         {
             var conflicted = ListUnmergedFiles(repoRoot);
@@ -4696,18 +4722,20 @@ public partial class GitService : IApiBudgetedCache
         string? mergeSubject,
         string integrationTip,
         string deliveryTip,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyDictionary<string, string?>? environment)
     {
         var mergeArgs = new[] { "-c", "rerere.enabled=true", "-c", "rerere.autoupdate=true",
                 "merge", "--strategy=ort", "--no-ff" }
             .Concat(mergeSubject is null ? ["--no-edit"] : new[] { "-m", mergeSubject })
             .Append(sourceRef).ToArray();
-        var (mergeCode, _, mergeError, _) = RunIntegrationMerge(repoRoot, integrationTip, deliveryTip, mergeArgs, ct);
+        var (mergeCode, _, mergeError, _) = RunIntegrationMerge(repoRoot, integrationTip, deliveryTip, mergeArgs, ct, environment);
         if (mergeCode == 0)
             return MechanicalMergeAttempt.Applied(ReadHeadShaAt(repoRoot)!);
 
         var conflicted = ListUnmergedFiles(repoRoot);
         TryCaptureIntegrationConflict(repoRoot, conflicted);
+        var commitArgs = mergeSubject is null ? new[] { "commit", "--no-edit" } : ["commit", "-m", mergeSubject];
         if (conflicted.Count > 0)
         {
             // Per-feature registrations bound the individual merge fallback.
@@ -4715,9 +4743,7 @@ public partial class GitService : IApiBudgetedCache
             var union = TryResolveAddAddConflicts(repoRoot, conflicted, registeredOnly: true);
             if (union.Resolved)
             {
-                var (_, unionError, unionCode) = mergeSubject is null
-                    ? RunGitArgs(repoRoot, "commit", "--no-edit")
-                    : RunGitArgs(repoRoot, "commit", "-m", mergeSubject);
+                var (_, unionError, unionCode) = RunGitArgs(repoRoot, commitArgs, stdin: null, environment);
                 if (unionCode == 0)
                     return MechanicalMergeAttempt.Applied(ReadHeadShaAt(repoRoot)!);
                 mergeError = unionError;
@@ -4728,9 +4754,7 @@ public partial class GitService : IApiBudgetedCache
                 $"Mechanical three-way merge remained conflicted: {mergeError.Trim()}");
         }
 
-        var (_, commitError, commitCode) = mergeSubject is null
-            ? RunGitArgs(repoRoot, "commit", "--no-edit")
-            : RunGitArgs(repoRoot, "commit", "-m", mergeSubject);
+        var (_, commitError, commitCode) = RunGitArgs(repoRoot, commitArgs, stdin: null, environment);
         if (commitCode == 0)
             return MechanicalMergeAttempt.Applied(ReadHeadShaAt(repoRoot)!);
 

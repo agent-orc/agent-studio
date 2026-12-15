@@ -8,6 +8,7 @@ public enum DeliveryRefSource
     AttributedCommit,
     RunnerConvention,
     LocalTaskFallback,
+    ManagedRepository,
 }
 
 /// <summary>
