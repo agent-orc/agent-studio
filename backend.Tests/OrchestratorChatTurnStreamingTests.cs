@@ -323,13 +323,18 @@ public sealed class OrchestratorChatTurnStreamingTests : IDisposable
     public async Task Default_runtime_and_unapproved_session_setting_use_one_shot()
     {
         Skip.If(OperatingSystem.IsWindows(), "The fake codex is a POSIX script.");
-        var codex = WriteFakeCodex("test \"$1\" = exec && printf '%s\\n' '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"One-shot answer.\"}}'");
+        // Codex exec reads the prompt from stdin before replying.
+        var codex = WriteFakeCodex("""
+            test "$1" = exec &&
+                cat > /dev/null &&
+                printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"One-shot answer."}}'
+            """);
         var admission = new SessionAdmission(new ChatSessionSignIn("test-sender", Path.Combine(_root, "codex")));
         using var defaults = CreateFactory(codex, null, admission);
         using var client = CreateClient(defaults);
         var turn = await StartSessionTurnAsync(client, "Default");
         var page = await WaitForTerminalAsync(client, turn);
-        Assert.Equal("completed", page.Status);
+        Assert.True(page.Status == OrchestratorChatTurnStatus.Completed, JsonSerializer.Serialize(page));
         Assert.Equal("One-shot answer.", Assert.Single(page.Events, item => item.Type == "text.completed").Text);
         Assert.Empty(admission.Requests);
 
@@ -337,7 +342,7 @@ public sealed class OrchestratorChatTurnStreamingTests : IDisposable
         using var deniedClient = CreateClient(denied);
         turn = await StartSessionTurnAsync(deniedClient, "Terms are unrecorded");
         page = await WaitForTerminalAsync(deniedClient, turn);
-        Assert.Equal("completed", page.Status);
+        Assert.True(page.Status == OrchestratorChatTurnStatus.Completed, JsonSerializer.Serialize(page));
         Assert.Equal("One-shot answer.", Assert.Single(page.Events, item => item.Type == "text.completed").Text);
     }
 
