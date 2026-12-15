@@ -7,14 +7,15 @@ import { ModelLevelIndicatorComponent } from '../../../../components/model-level
 import { TaskState, type TaskInfo } from '../../../../models/task.model';
 import { laneName, laneTone } from '../../../../models/lane-presentation';
 import { laneAge, openTasksIn } from '../../../../models/work-lanes';
+import { cliTypeLabel } from '../../../../services/format.util';
 import { TaskService } from '../../../../services/task.service';
 import { taskReference } from '../../../work-area';
 import {
-  completedOnDay, completedSince, formatUtc, readyOldestFirst, recentlyCompleted, shortSha, studioInstallation,
+  completedOnDay, completedSince, deployNumber, formatUtc, liveDeploy, readyOldestFirst, recentlyCompleted, shortSha, studioInstallation,
 } from '../../models/run-figures';
 import { readValue, runRead } from '../../models/run-read';
 import type { RunMatrix } from '../../models/run-sources';
-import { RunMissingComponent, type RunMissingSource } from '../run-missing/run-missing';
+import { recentDeployRecords } from '../../models/run-deploy-records';
 
 /** The fields of `GET /api/develop-states` the page reads. */
 interface DevelopStateRow {
@@ -28,11 +29,6 @@ interface DevelopStateRow {
 const DEVELOP_TONE: Record<string, StatusTone> = { green: 'success', running: 'running', red: 'danger' };
 const DEVELOP_LABEL: Record<string, string> = { green: 'Green', running: 'Verifying', red: 'Red' };
 
-const MISSING: readonly RunMissingSource[] = [
-  { part: 'Security', missing: 'No Studio API reports dependency, secret or image scans.' },
-  { part: 'Verification counts', missing: 'Develop states carry the state and the last green commit, not test totals per run.' },
-];
-
 /**
  * Increment 3 Development page (AGT-5023), Overview and Completed tabs: what
  * runs on the board now, what waits in Ready, what production runs and the
@@ -42,7 +38,7 @@ const MISSING: readonly RunMissingSource[] = [
  */
 @Component({
   selector: 'app-run-development',
-  imports: [ModelLevelIndicatorComponent, RunMissingComponent, StatusIndicatorComponent],
+  imports: [ModelLevelIndicatorComponent, StatusIndicatorComponent],
   templateUrl: './run-development.html',
   styleUrl: './run-development.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -58,6 +54,14 @@ export class RunDevelopmentComponent {
   protected readonly developStates = runRead(this.http.get<DevelopStateRow[]>('/api/develop-states'));
   protected readonly developRows = computed(() => readValue(this.developStates()) ?? []);
   protected readonly production = computed(() => studioInstallation(readValue(this.matrix())));
+  protected readonly deployRecords = runRead(recentDeployRecords(this.http));
+  protected readonly currentDeploy = computed(() =>
+    liveDeploy(this.production()?.installation, readValue(this.deployRecords())?.items ?? []));
+  protected readonly productionNumber = computed(() => deployNumber(this.currentDeploy()));
+  protected readonly verificationStep = computed(() => this.currentDeploy()?.steps?.find(
+    step => /^(?:full[ _-]+)?verification$/i.test(step.name) || step.name.toLowerCase() === 'gate_verify'));
+  protected readonly decisionStep = computed(() => this.currentDeploy()?.steps?.find(
+    step => step.name.toLowerCase() === 'decision'));
 
   protected readonly inProgress = computed(() => this.tasks.grouped().progress ?? []);
   protected readonly autoReview = computed(() => this.tasks.grouped().autoReview ?? []);
@@ -70,7 +74,7 @@ export class RunDevelopmentComponent {
   protected readonly sinceProduction = computed(() =>
     completedSince(this.completed(), this.production()?.installation.sinceUtc ?? null));
 
-  protected readonly missing = MISSING;
+  protected readonly cliLabel = cliTypeLabel;
   protected readonly laneName = laneName;
   protected readonly laneTone = laneTone;
   protected readonly reference = taskReference;
@@ -81,15 +85,22 @@ export class RunDevelopmentComponent {
     return laneAge(task, this.clock());
   }
 
-  protected developTone(state: DevelopStateRow['developState']): StatusTone {
+  protected developTone(state: string | null | undefined): StatusTone {
     return (state && DEVELOP_TONE[state]) || 'neutral';
   }
 
-  protected developLabel(state: DevelopStateRow['developState']): string {
+  protected developLabel(state: string | null | undefined): string {
     return (state && DEVELOP_LABEL[state]) || 'Not verified';
   }
 
-  protected trackTask(task: TaskInfo): string {
-    return task.taskKey;
+  protected stepTone(outcome: string | null): StatusTone {
+    if (outcome === 'succeeded') return 'success';
+    if (outcome === 'failed') return 'danger';
+    if (outcome === 'running') return 'running';
+    return 'neutral';
+  }
+
+  protected stepLabel(outcome: string | null): string {
+    return outcome ? outcome[0].toUpperCase() + outcome.slice(1) : 'Recorded';
   }
 }

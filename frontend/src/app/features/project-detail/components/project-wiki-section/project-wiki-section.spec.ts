@@ -1287,24 +1287,24 @@ describe('ProjectWikiSectionComponent', () => {
     cmp.startPanelResize(fakePointer(100), 'nav');
     cmp.resizePanel(fakePointer(150));
     cmp.finishPanelResize(fakePointer(150));
-    expect(cmp.navWidth()).toBe(336);
+    expect(cmp.navWidth()).toBe(370);
 
     cmp.startPanelResize(fakePointer(300), 'context');
     cmp.resizePanel(fakePointer(250));
     cmp.finishPanelResize(fakePointer(250));
-    expect(cmp.contextWidth()).toBe(334);
+    expect(cmp.contextWidth()).toBe(302);
 
     const stored = JSON.parse(localStorage.getItem(wikiStorageKey()) ?? '{}') as {
       navWidth?: number;
       contextWidth?: number;
     };
-    expect(stored.navWidth).toBe(336);
-    expect(stored.contextWidth).toBe(334);
+    expect(stored.navWidth).toBe(370);
+    expect(stored.contextWidth).toBe(302);
 
     cmp.onPanelSplitterKeydown(new KeyboardEvent('keydown', { key: 'ArrowRight' }), 'nav');
-    expect(cmp.navWidth()).toBe(352);
+    expect(cmp.navWidth()).toBe(386);
     cmp.onPanelSplitterKeydown(new KeyboardEvent('keydown', { key: 'ArrowLeft' }), 'context');
-    expect(cmp.contextWidth()).toBe(350);
+    expect(cmp.contextWidth()).toBe(318);
     http.verify();
   });
 

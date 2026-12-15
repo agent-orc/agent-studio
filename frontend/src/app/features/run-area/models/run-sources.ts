@@ -35,10 +35,20 @@ export interface RunInstallation {
   readonly version: string | null;
   readonly commit: string | null;
   readonly sinceUtc: string | null;
-  readonly components: readonly {
-    readonly id: string; readonly name: string; readonly machine: string; readonly version: string | null;
-    readonly commit: string | null; readonly health: string;
-  }[];
+  readonly components: readonly InstalledPart[];
+  readonly branch?: string | null;
+  readonly tip?: string | null;
+  readonly verification?: { readonly state: string; readonly source: string; readonly atUtc: string | null };
+}
+
+interface InstalledPart {
+  readonly id: string;
+  readonly name: string;
+  readonly machine: string;
+  readonly version: string | null;
+  readonly commit: string | null;
+  readonly health: string;
+  readonly seenAtUtc?: string | null;
 }
 
 /** One item of `GET /api/operations/deploy-records` (`DeployRecord` in backend/Features/Deploy/Records). */
@@ -60,11 +70,13 @@ interface RunDeployStep {
   readonly startedAtUtc: string | null;
   readonly endedAtUtc: string | null;
   readonly outcome: string | null;
+  readonly note?: string | null;
 }
 
 export interface RunDeployRecordPage {
   readonly items: readonly RunDeployRecord[];
   readonly total: number;
+  readonly offset: number;
 }
 
 /** `GET /api/v1/operations/structure/execution` (`ExecutionSnapshot` in features/shell). */

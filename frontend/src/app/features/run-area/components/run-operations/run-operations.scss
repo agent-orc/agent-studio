@@ -11,3 +11,6 @@
 }
 
 .ops-embed { display: flex; flex-direction: column; gap: var(--studio-spacing-4); min-width: 0; }
+
+.run-kpi__top { flex-wrap: wrap; }
+.run-kpi__value { white-space: normal; overflow-wrap: anywhere; }

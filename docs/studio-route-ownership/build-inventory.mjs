@@ -113,7 +113,7 @@ const queryKeys = new Map(Object.entries({
   'GET /api/tasks/archive': ['project', 'watchPath', 'offset', 'limit', 'search'],
   'GET /api/tasks/{taskId}': ['project', 'watchPath'],
   'GET /api/v1/projects/{projectId}/tasks/{taskId}': ['project', 'watchPath'],
-  'GET /api/v1/studio/board': ['includeLegacyReviewLane'],
+  'GET /api/v1/studio/board': ['includeLegacyReviewLane', 'expand', 'full', 'card'],
   'GET /api/epics': ['includeFixtures', 'status', 'project'],
   'GET /api/epics/completed/count': ['includeFixtures', 'project'],
   'GET /api/projects/pipeline-catalogue': ['projectName', 'pipelineType'],
@@ -460,7 +460,23 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     [path.join(dossier, 'extract-taskserver-routes.mjs')],
     { cwd: root, encoding: 'utf8' },
   ));
-  const output = `${JSON.stringify(buildInventory(candidatePayload, { taskServerPayload }), null, 2)}\n`;
-  if (process.argv.includes('--write')) fs.writeFileSync(path.join(dossier, 'routes.json'), output);
-  else process.stdout.write(output);
+  const generated = buildInventory(candidatePayload, { taskServerPayload });
+  const inventoryPath = path.join(dossier, 'routes.json');
+  const routeOption = process.argv.indexOf('--write-route');
+  if (routeOption >= 0) {
+    // Update an existing operation in the baseline without rebasing unrelated
+    // routes and their source locations.
+    const route = process.argv[routeOption + 1];
+    const matches = item => `${item.method} ${item.path}` === route;
+    const baseline = JSON.parse(fs.readFileSync(inventoryPath, 'utf8'));
+    const index = baseline.frontendRoutes.findIndex(matches);
+    const current = generated.frontendRoutes.find(matches);
+    if (index < 0 || !current) throw new Error(`Cannot regenerate existing route: ${route}`);
+    baseline.frontendRoutes[index] = { ...current, id: baseline.frontendRoutes[index].id };
+    fs.writeFileSync(inventoryPath, `${JSON.stringify(baseline, null, 2)}\n`);
+  } else {
+    const output = `${JSON.stringify(generated, null, 2)}\n`;
+    if (process.argv.includes('--write')) fs.writeFileSync(inventoryPath, output);
+    else process.stdout.write(output);
+  }
 }
