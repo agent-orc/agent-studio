@@ -485,6 +485,8 @@ AgentStudio.Review.CheckReviewProtocolCompatibilityHandler | Transient | AgentSt
 AgentStudio.Review.ClaimHostQuotaHandler | Transient | AgentStudio.Review.ClaimHostQuotaHandler
 AgentStudio.Review.CleanupReviewAttemptHandler | Transient | AgentStudio.Review.CleanupReviewAttemptHandler
 AgentStudio.Review.CodeReviewStepService | Singleton | AgentStudio.Review.CodeReviewStepService
+AgentStudio.Review.DesignReviewDecisions | Singleton | factory -> AgentStudio.Review.DesignReviewDecisions
+AgentStudio.Review.DesignVerdictRunner | Singleton | AgentStudio.Review.DesignVerdictRunner
 AgentStudio.Review.GetReviewAttemptHandler | Transient | AgentStudio.Review.GetReviewAttemptHandler
 AgentStudio.Review.GetReviewProtocolHandler | Transient | AgentStudio.Review.GetReviewProtocolHandler
 AgentStudio.Review.GetRunResultHandoffHandler | Transient | AgentStudio.Review.GetRunResultHandoffHandler

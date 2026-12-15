@@ -137,7 +137,8 @@ public sealed class TeamMemberProposalLifecycle
 
                 {(item.DraftPrompt ?? item.Body).Trim()}
                 """,
-        }, "persona-proposal:" + item.Id);
+        }, item.DesignWalk?.TriggeredBy,
+            "persona-proposal:" + item.Id);
         return created.TaskKey ?? created.JobId;
     }
 }

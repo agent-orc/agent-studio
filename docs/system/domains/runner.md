@@ -379,6 +379,17 @@ Provider-aware hosts advertise `executor:persona-routed` and send
 Older runners remain eligible for their original provider, and newer runners
 can read leases from an older server without `cliType`.
 
+Runners with image-enabled team member turns send `designWalkSupported: true`
+in the same claim request. Its default is false. The designated Friday Design
+lead occurrence is claimable only by a runner advertising this capability.
+Its lease carries `images` as ordered `{base64, mediaType}` PNG entries, with
+product and reference pairs in light then dark for each view. Other leases
+omit `images`. The runner passes these images to the existing isolated
+one-shot provider input. The completion uses the existing lease key and claim
+token and returns `designWalkFindings` with `view`, `theme`, `ruleId` and
+`region`. Studio validates these against the claimed capture and soft rules
+before publishing. See [weekly Design walk](../../operations/setup/presentation-capture.md#weekly-design-walk).
+
 [Owner decision E21](../../persona-team/index.html#department-owner-decisions)
 gives a due occurrence priority for the next free coding slot, including
 run-now occurrences. The runner offers locally admitted capacity through
