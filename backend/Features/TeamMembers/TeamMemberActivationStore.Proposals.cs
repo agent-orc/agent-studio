@@ -24,7 +24,7 @@ public sealed partial class TeamMemberActivationStore
             if (current.State is TeamMemberStates.Inactive or TeamMemberStates.Retired) throw NotActive();
             var settings = Proposed(current.Settings, proposal);
             if (settings == current.Settings) return current;
-            var (attributes, allowance, scope) = Effective(current.Descriptor, settings, "invalid-member-proposal");
+            var (attributes, allowance, scope) = Effective(current.Descriptor, settings, "invalid-member-proposal", ProjectId(current.Place));
             var now = Now;
             var revision = current.ActivationRevision + 1;
             var changed = current with

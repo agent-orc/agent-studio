@@ -53,6 +53,8 @@ internal sealed class ActiveRun
     /// </summary>
     public string? WorkerHeadShaBefore { get; set; }
 
+    public LocalSkillRun? SkillRun { get; set; }
+
     /// <summary>
     /// Local branch checked out in the worker directory before process start.
     /// The post-run check reads this ref directly so a harmless checkout of

@@ -86,7 +86,8 @@ public sealed partial class TeamMemberOccurrenceTests
         var catalogue = new TeamMemberCatalogue();
         var store = new TeamMemberReportStore(_root);
         foreach (var descriptor in catalogue.Entries.Select(e => e.Descriptor)
-                     .Where(d => (d.Kind is TeamMemberKinds.TeamMember or TeamMemberKinds.Presenter) && d.Id is not ("operations-warden" or SteeringPolicy.Id or CardStewardRole.Id)))
+                     .Where(d => (d.Kind is TeamMemberKinds.TeamMember or TeamMemberKinds.Presenter)
+                         && d.Operations.Contains("team-member.report.publish") && d.Id != "operations-warden"))
         {
             var template = TeamMemberReportTemplates.Find(descriptor.Report.Template)!;
             var activation = Warden() with { TeamMemberId = "prs_" + descriptor.Id,

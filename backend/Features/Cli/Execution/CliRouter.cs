@@ -14,6 +14,7 @@ public sealed class CliRouter
     public event Action<string, string, CliExecution>?  OnStarted;
     public event Action<string, string, CliExecution>?  OnFinished;
     public event Action<string, string, CliRunEvent>?   OnRunEvent;        // (cliType, jobKey, event)
+    internal event Func<string, string, CliExecution, Task>? OnPostRun;
 
     public CliRouter(params ICliExecutionService[] services)
     {
@@ -28,10 +29,22 @@ public sealed class CliRouter
         {
             svc.OnOutput   += (jobKey, line) => OnOutput?.Invoke(type, jobKey, line);
             svc.OnStarted  += (jobKey, exec) => OnStarted?.Invoke(type, jobKey, exec);
-            svc.OnFinished += (jobKey, exec) => OnFinished?.Invoke(type, jobKey, exec);
+            svc.OnFinished += (jobKey, exec) =>
+            {
+                OnFinished?.Invoke(type, jobKey, exec);
+                if (svc is not GenericCliExecutionService) _ = DispatchPostRunAsync(type, jobKey, exec);
+            };
+            if (svc is GenericCliExecutionService car)
+                car.OnPostRun += (jobKey, exec) => DispatchPostRunAsync(type, jobKey, exec);
             svc.OnRunEvent += (jobKey, evt)  => OnRunEvent?.Invoke(type, jobKey, evt);
         }
     }
+
+    private Task DispatchPostRunAsync(string cliType, string jobKey, CliExecution execution) =>
+        OnPostRun is { } handlers
+            ? Task.WhenAll(handlers.GetInvocationList().Cast<Func<string, string, CliExecution, Task>>()
+                .Select(handler => handler(cliType, jobKey, execution)))
+            : Task.CompletedTask;
 
     public IEnumerable<ICliExecutionService> All => _byType.Values;
 

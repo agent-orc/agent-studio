@@ -86,8 +86,7 @@ compatibility scales preserve legacy values and do not imply a new design.
 `npm run ui:catalogue:build` builds the separate Components app. `npm run build`
 also builds it with base href `/catalogue/` into `dist/frontend/browser/catalogue`
 (the container image does the same), so the Studio serves it at
-`/catalogue/index.html`; the sidebar item Style system links there in a new
-browser tab (AGT-5022). Each component
+`/catalogue/index.html`. The in-shell Style system page at `#/style-system` offers the catalogue in a new browser tab and previews both themes. Each component
 has a README and adjacent `*.catalogue.ts` state data. `npm run ui:test`,
 `npm run ui:lint` and `npm run ui:catalogue:check` run without a backend.
 Catalogue screenshots cover recorded states at 1440 and 390 px in both themes.
@@ -109,13 +108,16 @@ their `vsCodeLayout` flag) with the shell of prototype Increment 3
   It is 212 px wide or a 56 px icon rail; `UiPreferencesService.sidebarCollapsed`
   stores the choice and the Appearance settings offer it too. Below 820 px the
   sidebar is a drawer opened from the header menu button. Product and approver
-  sessions see only the Work and Context items they could reach before;
+  sessions see only their Work and Context items. Taskboard counts open cards
+  in scope. Documents counts the workspace Dossier inventory, Goals counts
+  the destination project's goal inventory, and Instructions counts the
+  catalogue in scope. The footer links to the Handbook;
 - the header: project picker, elevation, global search (Ctrl K), deploy state
   (Studio deploy identity and develop state), new-task defaults, theme, Needs
   you and account;
 - a view bar that names the open view, shows the view tabs of the active area
   and hosts the board and task toolbars (`studio-tab-actions`);
-- one view at a time, and the `<app-status-bar>` footer with the weekly quota.
+- one view at a time, and the `<app-status-bar>` footer with compact weekly quota readings on desktop.
 
 `StudioTabStateService` keeps the 20 most recently used views for Back-on-close;
 there is no tab strip. The retired sidebar panels became pages or panels: the
@@ -1881,7 +1883,9 @@ header chip, and Result header agree on word and resolved colour, both themes).
   archived groups from `OrchestratorChatSessionsStore` and embeds the existing
   orchestrator conversation for the selected context. It lists project, card,
   and Dossier sessions and excludes unused onboarding seeds. The Drafts tab
-  has an empty state while saved chat drafts have no session API.
+  has an empty state while saved chat drafts have no session API. Explicit
+  contextual chat controls can dock a conversation for the current view.
+  Navigating away or reloading closes the dock. Its preferred width is saved.
 - Overview's Chat sessions page (`#/chats`) retains the Active, Recent, and
   collapsed Archived groups, archive and restore actions, and the ability
   to open a session in the project chat dock. `#/chat-history` redirects to

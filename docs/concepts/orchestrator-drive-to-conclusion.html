@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-5105-chat-app-server-disconnect">
+          <td>2026-12-15</td>
+          <td><code>AGT-5105</code><br><span class="small">chat-app-server-disconnect</span></td>
+          <td>The scripted Codex app-server exited during an active Studio chat turn. The turn reached <code>turn.failed</code>.</td>
+          <td>Several chat threads can share a process and lose their transport when it exits.</td>
+          <td>The next send starts a new process and resumes the thread from its durable pointer. The interrupt timeout also retires the process, and the stopped turn persists its partial reply.</td>
+        </tr>
         <tr id="case-agt-5044-required-test-evidence-merge-conflict">
           <td>2026-12-14</td>
           <td><code>AGT-4978</code>, <code>AGT-4984</code>, <code>AGT-5024</code><br><span class="small">required-test-evidence-merge-conflict (fix <code>AGT-5044</code>)</span></td>
@@ -4603,6 +4610,13 @@
        checks for an accepted stop before it writes the Human Review marker or moves
        the card. An accepted stop settles the attempt as <code>Stopped</code>, while a
        released lease cannot accept a new stop.</p>
+
+    <h3>Developer skill extension</h3>
+    <p>Studio checks the delivery diff before releasing the run for review. A missed Developer
+       skill opens one turn on the existing session and lease. An unavailable session, a required
+       skill over budget, or a new missing skill after that turn blocks delivery with a reason.
+       The <a href="../system/contracts/role-skills.md#run-selection-and-receipts">role skills contract</a>
+       defines the receipt and budget.</p>
 
     <h3>Configured spend admission</h3>
     <p>Workspace and project weekly USD or token limits and lifetime card spend limits are checked at new execution admission. A refused local aspect or grade records a Pending step with the named budget reason. The owner can raise or clear a card limit; weekly limits also resume on their documented UTC reset. Already admitted work keeps its current unit. The <a href="../system/domains/tokens.md#spend-and-admission-budgets">token domain contract</a> defines the accounting and settings.</p>

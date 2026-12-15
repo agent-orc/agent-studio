@@ -310,9 +310,10 @@ describe('StatusBarComponent usage chip name (AGT-3835)', () => {
     fixture.detectChanges();
 
     const chip = (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>('[data-testid="footer-usage-claude"]')!;
-    const visible = chip.textContent!.replace(/\s+/g, ' ').trim();
-    expect(visible).toBe('Claude Weekly (Sonnet) 60% resets Friday 14:00 UTC WK 7% reset unknown Session 24% reset unknown');
-    expect(chip.getAttribute('aria-label')!.startsWith(`${visible}, Claude, weekly 7 percent used`)).toBe(true);
+    const detail = chip.querySelector('.statusbar__account-detail')!.textContent!.replace(/\s+/g, ' ').trim();
+    expect(chip.querySelector('.statusbar__weekly-value')!.textContent).toBe('7%');
+    expect(detail).toBe('Weekly (Sonnet) 60% resets Friday 14:00 UTC WK 7% reset unknown Session 24% reset unknown');
+    expect(chip.getAttribute('aria-label')!.startsWith(`Claude ${detail}, Claude, weekly 7 percent used`)).toBe(true);
     const [sonnet, weekly, session] = cli.windows;
     snapshot.set({ ...snapshot(), clis: [
       { ...cli, windows: [sonnet, { ...weekly, resetAtUtc: new Date(Date.now() + 23 * 3_600_000).toISOString() }, session] },

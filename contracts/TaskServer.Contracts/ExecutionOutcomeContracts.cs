@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace AgentStudio.TaskServer.Contracts;
@@ -120,7 +121,9 @@ public sealed record ExecutionRawFacts(
     string? EffectiveModel = null,
     string? EffectiveThinkingLevel = null,
     IReadOnlyList<string>? ObservedModels = null,
-    int ModelCapacityRetryAttempts = 0);
+    int ModelCapacityRetryAttempts = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? SkillDeliveryFailure = null);
 
 /// <summary>
 /// Safe provider refusal evidence. The request and raw response are deliberately
@@ -296,6 +299,10 @@ public static class ExecutionOutcomeAdapter
             return Decide(facts, ExecutionOutcomeKind.InvalidModelOrConfiguration, OutcomeConfidence.High, null, infrastructure: true);
         if (facts.LaunchFailed)
             return Decide(facts, ExecutionOutcomeKind.LaunchFailure, OutcomeConfidence.High, null, infrastructure: true);
+
+        if (facts.AttemptKind == ExecutionAttemptKind.Coding && facts.SkillDeliveryFailure is { } skillFailure)
+            return Decide(facts, ExecutionOutcomeKind.ExplicitAgentBlocker, OutcomeConfidence.High,
+                null, infrastructure: false, detail: skillFailure);
 
         if (sentinel?.Keyword is "BLOCKED" or "NEEDS_INPUT")
             return Decide(

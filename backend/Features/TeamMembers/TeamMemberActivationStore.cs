@@ -373,7 +373,7 @@ public sealed partial class TeamMemberActivationStore
             steering is not null ? new([steering.ProjectId], [steering.Area])
                 : place.Kind == TeamMemberPlaces.Project ? BindProject(descriptor, request.Scope, place.Id, project?.DisplayName)
                 : request.Scope);
-        var (attributes, allowance, scope) = Effective(descriptor, settings, "invalid-activation");
+        var (attributes, allowance, scope) = Effective(descriptor, settings, "invalid-activation", ProjectId(place));
         if (place.Kind == TeamMemberPlaces.Project && steering is null)
             scope = scope with { Projects = [place.Id] };
         if (!preview) ValidatePool(state, existing?.TeamMemberId ?? "", allowance);
@@ -474,7 +474,7 @@ public sealed partial class TeamMemberActivationStore
                 && changes == new TeamMemberAttributesOverrideV1())
                 changes = saved ?? changes;
             var settings = current.Settings with { Attributes = changes with { ModelCategory = modelCategory } };
-            var (attributes, _, _) = Effective(current.Descriptor, settings, "invalid-team-member-attributes");
+            var (attributes, _, _) = Effective(current.Descriptor, settings, "invalid-team-member-attributes", ProjectId(current.Place));
             stepUp?.Invoke();
             var now = Now;
             var revision = current.ActivationRevision + 1;
@@ -715,7 +715,7 @@ public sealed partial class TeamMemberActivationStore
                 if (place.Kind == TeamMemberPlaces.Project)
                     settings = settings with { Scope = BindProject(descriptor, settings.Scope is { } saved
                         ? saved with { Projects = null } : null, place.Id, _findProject(place.Id)?.DisplayName) };
-                var (attributes, allowance, scope) = Effective(descriptor, settings, "adopt-conflict");
+                var (attributes, allowance, scope) = Effective(descriptor, settings, "adopt-conflict", ProjectId(place));
                 if (place.Kind == TeamMemberPlaces.Project)
                     scope = scope with { Projects = [place.Id] };
                 ValidatePool(state, activation.TeamMemberId, allowance);
@@ -819,7 +819,7 @@ public sealed partial class TeamMemberActivationStore
     /// descriptor names, A2 stays with managers, and scope only narrows.
     /// </summary>
     private static (TeamMemberAttributesV1, TeamMemberBudgetV1, TeamMemberScopeV1) Effective(
-        TeamMemberDescriptorV1 descriptor, TeamMemberActivationSettingsV1 settings, string code)
+        TeamMemberDescriptorV1 descriptor, TeamMemberActivationSettingsV1 settings, string code, string? projectId = null)
     {
         var focus = settings.Attributes?.Focus;
         if (focus is not null && (descriptor.Attributes.Focus is null
@@ -827,7 +827,7 @@ public sealed partial class TeamMemberActivationStore
             throw new SecurityOperationException(400, code, "Focus weights may only name the descriptor's focus areas.");
         var attributes = ApplyAttributes(descriptor.Attributes, settings.Attributes);
         var allowance = ApplyBudget(descriptor.Budget, settings.Allowance);
-        var scope = Narrow(descriptor.Scope, settings.Scope, code);
+        var scope = Narrow(ProjectScope(descriptor, projectId), settings.Scope, code);
         var errors = new List<string>();
         TeamMemberDescriptorValidator.ValidateAttributes(descriptor.Kind, attributes, errors);
         if (settings.Attributes?.ModelCategory is { } category && !TeamMemberModelCategory.IsValid(category))

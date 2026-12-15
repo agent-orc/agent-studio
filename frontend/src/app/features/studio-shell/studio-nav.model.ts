@@ -34,6 +34,7 @@ export type StudioNavTarget =
   | { kind: 'progress' }
   | { kind: 'run'; tab: RunPageTab }
   | { kind: 'chat' }
+  | { kind: 'style-system' }
   | { kind: 'documents' }
   | { kind: 'wiki' }
   | { kind: 'instructions' }
@@ -57,8 +58,6 @@ export interface StudioNavItem {
   readonly label: string;
   /** The first view is what the sidebar item opens. */
   readonly views: readonly StudioNavView[];
-  /** A separate page the item links to in a new browser tab instead of opening a view. */
-  readonly href?: string;
   /** Shown only to owner and operator sessions; product and approver sessions never reached these views. */
   readonly operatorOnly?: true;
 }
@@ -80,13 +79,6 @@ function operatorItem(id: StudioNavItemId, label: string, ...views: StudioNavVie
 function view(id: string, label: string, target: StudioNavTarget): StudioNavView {
   return { id, label, target };
 }
-
-/**
- * The component catalogue (`frontend/projects/studio-ui-catalogue`), built
- * into the Studio bundle under `/catalogue/` by `npm run build` (AGT-5022).
- */
-const COMPONENT_CATALOGUE_HREF = '/catalogue/index.html';
-
 
 export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
   {
@@ -157,7 +149,7 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
       operatorItem('users', 'Users', view('access', 'Users', { kind: 'settings', section: 'access' })),
       operatorItem('installation', 'Installation', view('installation', 'Installation', { kind: 'settings', section: 'installation' })),
       operatorItem('settings', 'Workspace settings', view('settings', 'Workspace settings', { kind: 'settings', section: 'overview' })),
-      { ...operatorItem('style-system', 'Style system'), href: COMPONENT_CATALOGUE_HREF },
+      operatorItem('style-system', 'Style system', view('style-system', 'Style system', { kind: 'style-system' })),
     ],
   },
 ];
@@ -221,6 +213,7 @@ export function resolveStudioNav(tab: StudioTab | null, settingsSection: string,
   if (!tab) return { item: 'overview', view: 'overview' };
   switch (tab.kind) {
     case 'welcome':
+      if (tab.page === 'style-system') return { item: 'style-system', view: 'style-system' };
       if (tab.page === 'chat') return { item: 'chat', view: 'chat' };
       if (tab.page === 'projects') return { item: 'projects', view: 'projects' };
       if (tab.page === 'progress') return { item: 'progress', view: 'progress' };

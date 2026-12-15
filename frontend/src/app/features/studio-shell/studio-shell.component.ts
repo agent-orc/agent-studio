@@ -96,6 +96,9 @@ import { DevelopStateIndicatorComponent } from './components/develop-state-indic
 import { ElevationControlComponent } from './components/elevation-control/elevation-control';
 import { AttentionControlComponent } from './components/attention-control/attention-control';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { summarizeOpenWork } from '../../models/work-lanes';
+import { sidebarCounts } from './services/sidebar-counts';
+import { StyleSystemComponent } from './components/style-system/style-system.component';
 import { StudioSidebarComponent, type StudioNavCount } from './components/studio-sidebar/studio-sidebar';
 import { resolveStudioNav, studioNavItem, workspaceSettingsPageTitle, type StudioNavItemId, type StudioNavTarget } from './studio-nav.model';
 import { withRouteSegment } from '../../core/navigation/url-hash.util';
@@ -116,7 +119,7 @@ import { buildExplorerWorkspaceGroups } from './components/explorer-workspace-tr
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, RunAreaComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
+  imports: [NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, ExplorerWorkspaceTreeComponent, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, TaskDefaultsControlComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, RunAreaComponent, DecisionRecordViewComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -820,6 +823,16 @@ export class StudioShellComponent {
   // ---- Increment 3 sidebar navigation (AGT-5019) ----------------------
 
   readonly chatOpen = this.chatPanel.open;
+  private readonly chatDockView = computed(() => {
+    const key = this.tabState.activeKey();
+    return this.activeTab()?.kind === 'workspace-settings' ? `${key}:${this.workspaceOverlays.section()}` : key;
+  });
+  private readonly closeChatDockOnNavigation = effect(() => {
+    this.chatDockView();
+    untracked(() => {
+      if (this.chatOpen()) this.chatPanel.setOpen(false);
+    });
+  });
   readonly chatView = viewChild<ChatViewComponent>('chatView');
   readonly chatVisible = computed(() => {
     const tab = this.activeTab();
@@ -837,13 +850,35 @@ export class StudioShellComponent {
     : this.activeNavItem().views.map(view => ({ id: view.id, label: view.label, testid: `studio-view-tab-${view.id}`,
       badge: this.activeNavItem().id === 'decisions'
         ? this.decisionsArea()?.tabCounts()[view.id as keyof ReturnType<DecisionsAreaComponent['tabCounts']>] : undefined })));
+  readonly styleSystemVisible = computed(() => this.navLocation().item === 'style-system'
+    && this.headerCockpit.shellAccess.operator());
+  private readonly catalogueCounts = sidebarCounts({
+    available: computed(() => !this.productWithoutProject()),
+    operator: this.headerCockpit.shellAccess.operator,
+    project: this.activeProjectName,
+    goalsProject: computed(() => this.navGoalsProject()),
+    item: computed(() => this.navLocation().item),
+  });
+
   /**
    * Decisions shows the Needs you count: the same rows as the Decision desk (R3), tinted only when nonzero (R4).
    * Progress & Story shows the scoped project's unread milestones, never tinted: reading them blocks nothing.
    */
   readonly navCounts = computed<Partial<Record<StudioNavItemId, StudioNavCount>>>(() => {
-    if (!this.headerCockpit.shellAccess.operator()) return {};
     const counts: Partial<Record<StudioNavItemId, StudioNavCount>> = {};
+    if (!this.productWithoutProject()) {
+      counts.taskboard = { value: summarizeOpenWork(this.grouped(), this.activeProjectName()).total, acute: false };
+      const catalogues = {
+        documents: this.catalogueCounts.documents(),
+        goals: this.catalogueCounts.goals(),
+        instructions: this.catalogueCounts.instructions(),
+      } as const;
+      for (const id of ['documents', 'goals', 'instructions'] as const) {
+        const value = catalogues[id];
+        if (value !== undefined) counts[id] = { value, acute: false };
+      }
+    }
+    if (!this.headerCockpit.shellAccess.operator()) return counts;
     const count = this.operatorAttention.count();
     if (count > 0) counts.decisions = { value: count, acute: true };
     const unread = this.milestoneDigest.unreadCount();
@@ -925,6 +960,7 @@ export class StudioShellComponent {
 
   onNavItem(id: StudioNavItemId): void {
     this.panelState.setMobileNavOpen(false);
+    if (this.chatOpen()) this.chatPanel.setOpen(false);
     const target = studioNavItem(id).views[0]?.target;
     if (target) this.openNavTarget(target);
   }
@@ -944,6 +980,11 @@ export class StudioShellComponent {
     return this.activeProjectName() ?? this.projectRows()[0]?.name ?? null;
   }
 
+  private navGoalsProject(): string | null {
+    const project = this.navProject();
+    return project ? this.projectLookup.getProjectDisplay(project).id : null;
+  }
+
   private openNavTarget(target: StudioNavTarget): void {
     switch (target.kind) {
       case 'overview': this.tabState.open({ kind: 'welcome' }); return;
@@ -956,6 +997,7 @@ export class StudioShellComponent {
       case 'progress': this.openProgress(this.navProject()); return;
       case 'run': this.tabState.open(target.tab); return;
       case 'chat': this.tabState.open({ kind: 'welcome', page: 'chat' }); return;
+      case 'style-system': this.tabState.open({ kind: 'welcome', page: 'style-system' }); return;
       case 'documents': this.openDocumentBoard(); return;
       case 'wiki': {
         const project = this.navProject();
@@ -969,8 +1011,7 @@ export class StudioShellComponent {
         return;
       }
       case 'goals': {
-        const project = this.navProject();
-        const projectId = project ? this.projectLookup.getProjectDisplay(project).id : null;
+        const projectId = this.navGoalsProject();
         this.tabState.open({ kind: 'team', teamMemberId: projectId ? `goals:${projectId}` : null });
         return;
       }
@@ -1097,7 +1138,8 @@ export class StudioShellComponent {
       case 'deployment-dashboard': return 'Deployment dashboard';
       case 'structure': return 'Structure';
       case 'welcome': return tab.page === 'projects' ? 'Projects' : tab.page === 'chats' ? 'Chat sessions'
-        : tab.page === 'chat' ? 'Chat' : tab.page === 'progress' ? 'Progress & Story'
+        : tab.page === 'chat' ? 'Chat' : tab.page === 'style-system' ? 'Style system'
+        : tab.page === 'progress' ? 'Progress & Story'
         : tab.page === 'development' ? 'Development' : tab.page === 'delivery' ? 'Delivery'
         : tab.page === 'operations' ? 'Operations' : 'Overview';
       default:

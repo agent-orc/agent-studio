@@ -5,7 +5,7 @@ import { HttpClient } from '@angular/common/http';
 import { DialogComponent } from '@studio/ui/components/dialog/dialog.component';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { ProjectBasicsFormComponent } from '../../../../components/project-basics-form';
-import type { CliType, RegistryWorkspaceListItem } from '../../../../models/task.model';
+import type { CliType, RegistryProjectSummary, RegistryWorkspaceListItem } from '../../../../models/task.model';
 import {
   PROJECT_COLOR_SWATCHES,
   projectBasicsAreValid,
@@ -19,11 +19,18 @@ import { WorkspaceManagerService } from '../../../../core/workspace/workspace-ma
 import { RemoteHostsService, codingLocationUnavailableReason, type RemoteHost } from '../../../remote-hosts';
 import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { ServerCheckoutStore } from '../../../server-checkout';
+import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
+import { AuthSessionState } from '../../../../services/auth.service';
+import { stepUpErrorCode } from '../../../../services/step-up-error';
+import { TeamTemplateApi } from '../../../../services/team-template-api';
+import { templateLabel, versionKey, type TemplateEntry } from '../../../../models/team-template.model';
+
+type CreatedProject = Pick<RegistryProjectSummary, 'id' | 'displayName' | 'repositoryPath'>;
 
 @Component({
   selector: 'app-onboard-project-dialog',
   standalone: true,
-  imports: [FormsModule, DialogComponent, ProjectBasicsFormComponent, PendingButtonDirective],
+  imports: [FormsModule, DialogComponent, ProjectBasicsFormComponent, PendingButtonDirective, OwnerStepUpComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './onboard-project-dialog.component.html',
   styleUrl: './onboard-project-dialog.component.scss',
@@ -37,6 +44,8 @@ export class OnboardProjectDialogComponent {
   private readonly catalog = inject(CliCatalogStore);
   readonly hostRegistry = inject(RemoteHostsService);
   private readonly serverCheckout = inject(ServerCheckoutStore);
+  private readonly auth = inject(AuthSessionState);
+  private readonly teamCatalog = inject(TeamTemplateApi);
 
   readonly standaloneRegistry = this.tasks.standaloneRegistry;
   readonly integrationRef = signal('main');
@@ -69,6 +78,18 @@ export class OnboardProjectDialogComponent {
   readonly submitting = signal(false);
   readonly errorMsg = signal<string | null>(null);
   readonly registryWorkspaces = signal<readonly RegistryWorkspaceListItem[]>([]);
+  protected readonly canPlaceTeam = computed(() => !this.standaloneRegistry() && this.auth.status()?.user?.role === 'owner');
+  protected readonly teamTemplates = signal<TemplateEntry[]>([]);
+  protected readonly templateKey = signal('');
+  protected readonly templateLoad = signal<'loading' | 'failed' | null>(null);
+  private readonly templateReload = signal(0);
+  protected readonly selectedTemplate = computed(() => this.teamTemplates().find(entry => versionKey(entry) === this.templateKey()));
+  protected readonly templateLabel = templateLabel;
+  protected readonly versionKey = versionKey;
+  protected readonly pendingTeam = signal<{
+    project: CreatedProject; workspaceId: string; entry: TemplateEntry; placementId: string;
+  } | null>(null);
+  protected readonly teamStepUp = signal(false);
   /** AGT-3809: a local URL project gets its server checkout in the create flow. */
   readonly createCheckout = signal(true);
   readonly offerCheckout = computed(() => !this.standaloneRegistry() && this.serverCheckout.enabled() && this.repositoryMode() === 'existing'
@@ -102,6 +123,7 @@ export class OnboardProjectDialogComponent {
   }));
   readonly canSubmit = computed(() =>
     !this.submitting()
+    && !this.pendingTeam()
     && this.executionCapabilityLoaded()
     && (!this.standaloneRegistry() || !!this.integrationRef().trim())
     && (this.executionRunner() === 'local'
@@ -134,6 +156,22 @@ export class OnboardProjectDialogComponent {
       this.catalog.ensure(cli).subscribe({ error: () => void 0 });
       const first = this.catalog.modelsFor(cli)[0]?.id ?? '';
       if (!this.modelDefault()) this.modelDefault.set(first);
+    });
+    effect(onCleanup => {
+      const workspace = this.workspaceId();
+      if (!this.manager.onboardProjectOpen() || !this.canPlaceTeam() || !workspace) return;
+      this.templateReload();
+      this.templateKey.set('');
+      this.teamTemplates.set([]);
+      this.templateLoad.set('loading');
+      const request = this.teamCatalog.list(workspace).subscribe({
+        next: result => {
+          this.teamTemplates.set(result.templates);
+          this.templateLoad.set(null);
+        },
+        error: () => this.templateLoad.set('failed'),
+      });
+      onCleanup(() => request.unsubscribe());
     });
   }
 
@@ -172,7 +210,10 @@ export class OnboardProjectDialogComponent {
   }
 
   onCancel(): void {
-    if (!this.submitting()) this.manager.closeProjectOnboard();
+    if (this.submitting()) return;
+    const pending = this.pendingTeam();
+    if (pending) this.finishProject(pending.project);
+    else this.manager.closeProjectOnboard();
   }
 
   runnerUnavailable(host: RemoteHost): boolean {
@@ -200,6 +241,7 @@ export class OnboardProjectDialogComponent {
   onSubmit(): void {
     if (!this.canSubmit()) return;
     const value = this.formValue();
+    const team = this.canPlaceTeam() ? this.selectedTemplate() : undefined;
     const checkout = this.offerCheckout() && this.createCheckout();
     this.submitting.set(true);
     this.errorMsg.set(null);
@@ -223,14 +265,15 @@ export class OnboardProjectDialogComponent {
     }, this.standaloneRegistry() ? { projectId: this.registrationId, integrationRef: this.integrationRef().trim() } : undefined).subscribe({
       next: (project) => {
         this.submitting.set(false);
-        this.notifications.success(this.standaloneRegistry()
-          ? `Project "${project.displayName}" created (${project.id}).`
-          : `Project "${project.displayName}" created.`);
         if (checkout && !project.repositoryPath) {
           this.serverCheckout.startForNewProject(project.id);
         }
-        this.manager.refreshAfterProjectCreate();
-        this.tabs.open({ kind: 'hub', projectName: project.displayName, section: 'settings' });
+        if (team) {
+          this.pendingTeam.set({ project, workspaceId: value.workspaceId.trim(), entry: team, placementId: crypto.randomUUID() });
+          this.placeTeam();
+        } else {
+          this.finishProject(project);
+        }
       },
       error: (error) => {
         this.submitting.set(false);
@@ -239,6 +282,40 @@ export class OnboardProjectDialogComponent {
         this.notifications.error(`Could not create project: ${message}`);
       },
     });
+  }
+
+  protected placeTeam(): void {
+    const pending = this.pendingTeam();
+    if (!pending || this.submitting()) return;
+    this.errorMsg.set(null);
+    this.submitting.set(true);
+    this.teamCatalog.place(pending.workspaceId, pending.entry.template, pending.project.id, pending.placementId).subscribe({
+      next: () => {
+        this.submitting.set(false);
+        this.finishProject(pending.project, pending.entry.name);
+      },
+      error: (failure: HttpErrorResponse) => {
+        this.submitting.set(false);
+        const verification = stepUpErrorCode(failure) === 'step-up-required';
+        this.teamStepUp.set(verification);
+        if (!verification) {
+          const issue = failure.error?.issues?.find((item: { severity: string }) => item.severity === 'error');
+          this.errorMsg.set(issue?.message ?? failure.error?.message ?? failure.error?.detail ?? 'The team could not be placed. Try again.');
+        }
+      },
+    });
+  }
+
+  protected reloadTemplates(): void {
+    this.templateReload.update(count => count + 1);
+  }
+
+  private finishProject(project: CreatedProject, teamName?: string): void {
+    this.pendingTeam.set(null);
+    const label = this.standaloneRegistry() ? `"${project.displayName}" (${project.id})` : `"${project.displayName}"`;
+    this.notifications.success(teamName ? `Project ${label} created with ${teamName}.` : `Project ${label} created.`);
+    this.manager.refreshAfterProjectCreate();
+    this.tabs.open({ kind: 'hub', projectName: project.displayName, section: 'settings' });
   }
 
   private reset(workspaceId: string): void {
@@ -262,6 +339,11 @@ export class OnboardProjectDialogComponent {
     this.repositoryVisibility.set('private');
     this.repositoryTemplate.set('static-web');
     this.errorMsg.set(null);
+    this.pendingTeam.set(null);
+    this.teamStepUp.set(false);
+    this.templateKey.set('');
+    this.teamTemplates.set([]);
+    this.templateLoad.set(null);
     this.createCheckout.set(true);
   }
 }

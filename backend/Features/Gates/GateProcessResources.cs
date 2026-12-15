@@ -274,6 +274,41 @@ internal sealed class GateProcessResources : IGateProcessResources
         return Snapshot(now);
     }
 
+    internal static long? ReadTreeWorkingSet(IReadOnlyCollection<int> roots)
+    {
+        if (roots.Count == 0) return 0;
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows()) return null;
+
+        try
+        {
+            var children = GateProcessResourcePlatform.Current.ReadParents().ToLookup(pair => pair.Value, pair => pair.Key);
+            var pending = new Queue<int>(roots);
+            var visited = new HashSet<int>();
+            long bytes = 0;
+            while (pending.TryDequeue(out var pid))
+            {
+                if (!visited.Add(pid)) continue;
+                try
+                {
+                    using var process = Process.GetProcessById(pid);
+                    bytes += process.WorkingSet64;
+                }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException
+                                           or System.ComponentModel.Win32Exception)
+                {
+                    SilentCatch.Note(ex, "Process exited or its working set was unavailable");
+                }
+                foreach (var child in children[pid]) pending.Enqueue(child);
+            }
+            return bytes;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            SilentCatch.Note(ex, "Process tree working set unavailable");
+            return null;
+        }
+    }
+
     private GateResourceEvidence Snapshot(long now)
         => new(now, _cpu, _measuredMs > 0 ? _hostWeighted / _measuredMs : null,
             _samples > 0 ? _peak : null, _externalMs, _recentExternalMs, _recentCpu, _samples, _available, _hostProcessorCount,

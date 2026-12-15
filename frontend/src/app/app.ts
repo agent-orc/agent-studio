@@ -2000,6 +2000,11 @@ export class App implements OnInit, OnDestroy {
         this.studioTabState.open({ kind: 'welcome', page: 'chats' });
         break;
       case 'welcome':
+        if (route.page === 'style-system' && !this.shellAccess.operator()) {
+          replaceStudioRoute('/overview');
+          this.studioTabState.open({ kind: 'welcome' });
+          break;
+        }
         if (route.page === 'development' || route.page === 'delivery' || route.page === 'operations') {
           // AGT-5023: `#/<area>` names the first tab; write it without a history entry.
           const canonical = studioRouteForTab(route);

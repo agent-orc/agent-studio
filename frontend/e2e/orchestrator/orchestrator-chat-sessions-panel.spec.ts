@@ -442,7 +442,7 @@ test('opens the Chat route, keeps scoped replies with their threads, and switche
   await expect(page.getByTestId('chat-tab-active')).toHaveAttribute('aria-selected', 'true');
 });
 
-test('keeps the dock attached to the original view when returning from Chat', async ({ page }) => {
+test('closes the contextual dock when moving through Chat', async ({ page }) => {
   await stubWorkspace(page);
   await page.goto('/#/board');
   const dockToggle = page.getByTestId('orch-side-sheet-toggle');
@@ -452,11 +452,9 @@ test('keeps the dock attached to the original view when returning from Chat', as
   await expect(page.getByTestId('chat-thread').getByTestId('orchestrator-conversation')).toBeVisible();
   await expect(page.getByTestId('orch-side-sheet')).toHaveCount(0);
   await page.getByTestId('studio-nav-taskboard').click();
-  await expect(dockToggle).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByTestId('orch-side-sheet')).toBeVisible();
-  await expect(page.getByTestId('chat-view')).toHaveCount(0);
-  await dockToggle.click();
+  await expect(dockToggle).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByTestId('orch-side-sheet')).not.toBeVisible();
+  await expect(page.getByTestId('chat-view')).toHaveCount(0);
 });
 
 for (const theme of ['light', 'dark'] as const) {

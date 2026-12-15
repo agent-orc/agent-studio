@@ -5,6 +5,19 @@ namespace AgentRunner.Tests;
 
 public sealed class ExecutionOutcomeAdapterTests
 {
+    [Fact]
+    public void Skill_budget_failure_blocks_delivery_without_rewriting_provider_output()
+    {
+        var facts = new ExecutionRawFacts("attempt", ExecutionAttemptKind.Coding,
+            StdOut: "[[TASK_DONE]]", ExitCode: 0, SkillDeliveryFailure: RunSkillSelection.Overflow);
+
+        var decision = ExecutionOutcomeAdapter.Classify(facts);
+
+        Assert.Equal(ExecutionOutcomeKind.ExplicitAgentBlocker, decision.Outcome);
+        Assert.Equal(RunSkillSelection.Overflow, decision.Detail);
+        Assert.Equal("[[TASK_DONE]]", decision.RawFacts.StdOut);
+    }
+
     [Theory]
     [InlineData(true, ExecutionOutcomeKind.ProviderSignInExpired)]
     [InlineData(false, ExecutionOutcomeKind.InvalidSession)]

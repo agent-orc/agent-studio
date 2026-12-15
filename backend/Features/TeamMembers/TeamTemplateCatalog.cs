@@ -15,6 +15,9 @@ internal sealed record TeamTemplateCompare(TeamTemplateRef Before, TeamTemplateR
 internal sealed record TeamTemplatePlace(string? ProjectId, string Name, string? Version);
 internal sealed record TeamTemplateEntry(TeamTemplateRef Template, string Name, IReadOnlyList<string> Roles, IReadOnlyList<TeamTemplatePlace> Runs)
 {
+    public bool Shipped { get; init; }
+    public string? Purpose { get; init; }
+
     /// <summary>Stored figures of the current versions of the teams placed from this template (AGT-4965).</summary>
     public IReadOnlyList<TeamFigureValue> Figures { get; init; } = [];
 }
@@ -33,10 +36,14 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
         var runs = places.Select(place => (Place: place, Origin: Origin(snapshot, new(workspace, place.ProjectId))))
             .Where(item => item.Place.Version is not null && item.Origin is not null).ToLookup(item => item.Origin!.Template);
         var templates = snapshot.Files.Where(pair => pair.Key.StartsWith(TeamTemplate.Root, StringComparison.Ordinal))
-            .Select(pair => TeamTemplate.Parse(pair.Value)).OrderBy(template => template.Name, StringComparer.OrdinalIgnoreCase)
-            .ThenByDescending(template => template.Version).Select(template => new TeamTemplateEntry(template.Reference, template.Name,
+            .Select(pair => TeamTemplate.Parse(pair.Value)).Concat(ShippedTeamTemplates.Versions)
+            .OrderBy(template => template.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenByDescending(template => template.Version).ThenBy(template => template.Id, StringComparer.Ordinal)
+            .Select(template => new TeamTemplateEntry(template.Reference, template.Name,
                 template.Shape.Members.Select(member => member.Role).ToArray(), runs[template.Reference].Select(item => item.Place).ToArray())
             {
+                Shipped = ShippedTeamTemplates.Find(template.Reference) is not null,
+                Purpose = template.Purpose,
                 Figures = TeamFigures.Combine(runs[template.Reference].Select(item => StoredFigures(workspace, item.Place))),
             }).ToArray();
         return new(templates, places);
@@ -53,11 +60,14 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
             .Select(pair => TeamTemplate.Parse(pair.Value)).ToArray();
         if (versions.FirstOrDefault(template => template.SaveId == request.SaveId) is { } saved) return saved.Reference;
         var source = request.Source is { } reference ? Read(snapshot, reference) : null;
+        var origin = Origin(snapshot, scope);
         var shape = source is null
-            ? Capture(scope, request.Definition, snapshot, [], Origin(snapshot, scope))
+            ? Capture(scope, request.Definition, snapshot, [], origin)
             : WithDraftPlan(scope, source, owner, request.PlanToken, plan =>
                 Capture(scope, request.Definition, snapshot, plan.Values.ToArray(), PlanOrigin(source, plan, request.Definition)));
-        var template = new TeamTemplate(1, id, versions.Select(item => item.Version).DefaultIfEmpty().Max() + 1, name, request.SaveId, shape);
+        var basis = source ?? (origin is null ? null : Read(snapshot, origin.Template));
+        var template = new TeamTemplate(1, id, versions.Select(item => item.Version).DefaultIfEmpty().Max() + 1,
+            name, request.SaveId, shape, basis?.Purpose);
         data.Write(snapshot.CommitSha, new Dictionary<string, string?>
         {
             [TeamTemplate.PathFor(template.Reference)] = JsonSerializer.Serialize(template, TeamDefinition.Json),
@@ -346,9 +356,10 @@ internal sealed class TeamTemplateCatalog(StudioDataRepository data, TeamMemberA
         snapshot.Files.TryGetValue(TeamTemplateOrigin.PathFor(scope), out var content) ? TeamTemplateOrigin.Parse(content) : null;
 
     private static TeamTemplate Read(StudioDataSnapshot snapshot, TeamTemplateRef reference) =>
-        reference.Id.Length == 24 && reference.Id.All(Uri.IsHexDigit) && reference.Version > 0 &&
+        ShippedTeamTemplates.Find(reference) ??
+        (reference.Id.Length == 24 && reference.Id.All(Uri.IsHexDigit) && reference.Version > 0 &&
         snapshot.Files.TryGetValue(TeamTemplate.PathFor(reference), out var content) ? TeamTemplate.Parse(content)
-            : throw Refusal(404, "team-template-not-found", "The template version was not found.");
+            : throw Refusal(404, "team-template-not-found", "The template version was not found."));
 
     private static SecurityOperationException Refusal(int status, string code, string message) => new(status, code, message);
 }

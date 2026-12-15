@@ -224,10 +224,11 @@ public sealed class ConceptPromotionService
     /// The reason keys the ledger, so a repeated accept returns the same card.
     /// </summary>
     public PromotedConceptTask PromoteProposal(
-        TaskInfo source, PromoteConceptResponse plan, ConceptImplementationTask item, string reason)
+        TaskInfo source, PromoteConceptResponse plan, ConceptImplementationTask item, string? triggeredBy, string reason)
     {
         var request = CodingRequest(plan.Source, item) with
         {
+            TriggeredBy = triggeredBy,
             Dossier = TaskDossierProvenance.FromImplementation(plan.Source.RepoRelativePath, item, 0)
                 with { ImplementationIndex = null },
         };

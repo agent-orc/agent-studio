@@ -129,7 +129,7 @@ public sealed class OrchestratorContextStoreTests
             Metadata: new OrchestratorChatMetadataDto(
                 "gpt-5.5", "medium", "thread-1", "runner-01",
                 user.CreatedAt, user.CreatedAt.AddSeconds(2), user.CreatedAt.AddSeconds(9),
-                700, 10, 90, 20, 0.01m, "USD", "TokenEconomy/0.3.5"));
+                700, 10, 90, 20, 0.01m, "USD", "TokenEconomy/0.3.5") { Status = "stopped" });
         await store.AppendOrchestratorContextTurnAsync(
             project.ProjectId,
             null,

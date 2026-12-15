@@ -12,5 +12,5 @@ import type { StudioNavItemId } from '../../studio-nav.model';
   host: { 'aria-hidden': 'true' },
 })
 export class StudioNavIconComponent {
-  readonly name = input.required<StudioNavItemId | 'brand' | 'rail'>();
+  readonly name = input.required<StudioNavItemId | 'brand' | 'rail' | 'handbook'>();
 }

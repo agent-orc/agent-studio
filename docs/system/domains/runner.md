@@ -379,6 +379,17 @@ Provider-aware hosts advertise `executor:persona-routed` and send
 Older runners remain eligible for their original provider, and newer runners
 can read leases from an older server without `cliType`.
 
+Runners with image-enabled team member turns send `designWalkSupported: true`
+in the same claim request. Its default is false. The designated Friday Design
+lead occurrence is claimable only by a runner advertising this capability.
+Its lease carries `images` as ordered `{base64, mediaType}` PNG entries, with
+product and reference pairs in light then dark for each view. Other leases
+omit `images`. The runner passes these images to the existing isolated
+one-shot provider input. The completion uses the existing lease key and claim
+token and returns `designWalkFindings` with `view`, `theme`, `ruleId` and
+`region`. Studio validates these against the claimed capture and soft rules
+before publishing. See [weekly Design walk](../../operations/setup/presentation-capture.md#weekly-design-walk).
+
 [Owner decision E21](../../persona-team/index.html#department-owner-decisions)
 gives a due occurrence priority for the next free coding slot, including
 run-now occurrences. The runner offers locally admitted capacity through
@@ -1713,7 +1724,7 @@ unreported claim expires with its lease and is queued again.
   published salvage ref as its next starting point. A real usage limit or HTTP
   429 with a reset continues to hold the provider until recovery.
 - `backend/Features/Runner/PromptEnrichmentService.cs`,
-  `backend/Features/Tasks/LeaseEndpoints.cs`, and
+  `backend/Features/RunnerProtocol/LeaseEndpoints.cs`, and
   `runner/RemoteRunPrompt.cs`: shared pre-spawn prompt materialization. Local
   fresh runs call the service before the pickup lock and in-memory run claim.
   Remote claims materialize the same report before lease acquisition and lane
@@ -1723,7 +1734,10 @@ unreported claim expires with its lease and is queued again.
   deterministic prompt path. The authored `prompt.md` is never rewritten. A
   missing or unwritable report is an admission failure, while selector failure
   may use the authored prompt only after a `fallback-unenriched` report has been
-  persisted.
+  persisted. Developer skill selection uses dispatcher and brief paths and
+  records a per-attempt receipt. The delivery path checks the completed diff
+  before review and resumes the same session once for missing skills. See
+  the [role skills contract](../contracts/role-skills.md#run-selection-and-receipts).
 - An applied operator Raise or Cut answer on a decision receipt supplies the
   card's `RunSpec.RunTimeoutSeconds` for later remote rounds. The runner passes
   it to the detached process; a mechanical resume keeps its shorter ceiling.

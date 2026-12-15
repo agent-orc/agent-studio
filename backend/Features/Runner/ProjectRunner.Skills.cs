@@ -1,0 +1,104 @@
+using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
+
+namespace AgentStudio.Runner;
+
+internal sealed record LocalSkillRun(RunSkillSelection Selection, string? BaseSha,
+    CliExecution? InitialTurn = null, IReadOnlyList<RunSkillCandidate>? Extension = null, string? Session = null);
+
+public partial class ProjectRunner
+{
+    private const string LocalSkillRunPath = "intake/local-skill-run.json";
+    private static readonly JsonSerializerOptions SkillJson = new(JsonSerializerDefaults.Web);
+
+    private static void SaveSkillRun(TaskInfo task, LocalSkillRun run) =>
+        RunSkillSelection.WriteAtomic(Path.Combine(task.FolderPath, LocalSkillRunPath), run);
+
+    private static LocalSkillRun? ReadSkillRun(TaskInfo task)
+    {
+        var path = Path.Combine(task.FolderPath, LocalSkillRunPath);
+        return File.Exists(path) ? JsonSerializer.Deserialize<LocalSkillRun>(File.ReadAllText(path), SkillJson) : null;
+    }
+
+    private async Task<(bool Started, string? Failure, CliExecution Execution)> CheckSkillDeliveryAsync(
+        TaskInfo task, string jobKey, ActiveRun run, LocalSkillRun skillRun, CliExecution execution)
+    {
+        if (skillRun.BaseSha is null || !run.IsWorktreeRun || LocalStopRequested(task.Id)
+            || execution.Status != RunStatuses.Completed)
+            return (false, null, execution);
+
+        var cli = _router.Get(run.CliType);
+        var directory = run.WorktreePath!;
+        var selection = skillRun.Selection;
+        var completingExtension = skillRun.InitialTurn is { } initial && initial.StartedAt != execution.StartedAt;
+        if (completingExtension)
+        {
+            execution = execution with
+            {
+                StartedAt = skillRun.InitialTurn!.StartedAt,
+                DurationSeconds = (execution.StartedAt - skillRun.InitialTurn.StartedAt).TotalSeconds
+                    + (execution.DurationSeconds ?? 0),
+            };
+            if (cli.GetCapturedSessionId(jobKey) is { } captured && captured != skillRun.Session)
+                return (false, "skill-extension-session-changed", execution);
+            var revision = selection.Revise(skillRun.Extension!);
+            selection.WriteReceipt(TaskPaths.ResultsDir(task.FolderPath), revision);
+            selection = selection with { Receipt = revision };
+        }
+
+        if (!selection.Receipt.Candidates.Any(candidate => candidate.Reason == "excluded-trigger"))
+            return (false, null, execution);
+
+        IReadOnlyList<string> paths;
+        try { paths = _git.ReadSkillDeliveryPaths(directory, skillRun.BaseSha); }
+        catch (IOException ex)
+        {
+            _logger.LogWarning(ex, "Developer skill delivery diff could not be read for {JobId}", task.Id);
+            return (false, "skill-delivery-diff-unavailable", execution);
+        }
+        var entries = MonolithTransitionAdapter.CheckSkillDelivery(selection, paths);
+        if (entries.Count == 0) return (false, null, execution);
+
+        var failure = AiOperatorDecisionGateway.AdmitSkillContext(entries);
+        if (failure is not null)
+        {
+            if (!completingExtension) selection.WriteReceipt(TaskPaths.ResultsDir(task.FolderPath), selection.Revise(entries));
+            return (false, failure, execution);
+        }
+        if (completingExtension) return (false, "The skill extension changed paths requiring another skill.", execution);
+
+        var session = cli.GetCapturedSessionId(jobKey) ?? run.Plan?.SessionToResume;
+        if (!cli.IsCompatibleSessionName(session))
+            return (false, "The skill extension requires the original CLI session.", execution);
+
+        var stopGate = _localAuthorityTaskKeys.TryGetValue(task.Id, out var authorityKey)
+            ? _localRunClaims?.StopGate(authorityKey) : null;
+        if (stopGate is not null) await stopGate.WaitAsync();
+        try
+        {
+            if (LocalStopRequested(task.Id)) return (false, null, execution);
+            var prompt = selection.ExtensionPrompt(entries);
+            WriteCliLog(task, cli);
+
+            var extending = skillRun with { InitialTurn = execution, Extension = entries, Session = session };
+            SaveSkillRun(task, extending);
+            run.SkillRun = extending;
+            var (started, error) = await cli.StartAsync(task.Id, jobKey, prompt, run.WorkingDirectory ?? directory,
+                session, true, execution.Model, execution.ThinkingLevel, jobFolderPath: task.FolderPath,
+                permissionMode: _projectSettings.ResolveCliMode(ProjectName, cli.CliType).Mode,
+                contextMode: _projectSettings.ResolveContextMode(ProjectName, cli.CliType, task.ContextMode).Mode,
+                environment: run.Preparation?.Environment, ct: CancellationToken.None);
+            return started is null
+                ? (false, $"Could not start the skill extension. {error}", execution)
+                : (true, null, execution);
+        }
+        finally { stopGate?.Release(); }
+    }
+
+    private async Task FailSkillRunAsync(TaskInfo task, string reason)
+    {
+        _logger.LogWarning("Developer skill check blocked {JobId}: {Reason}", task.Id, reason);
+        await _humanReviewEscalation.EscalateAsync(task.Id, task.WatchPath, ProjectName,
+            HumanReviewEscalationCategories.AgentBlocked, reason, CancellationToken.None, expectedSourceState: task.State);
+    }
+}

@@ -53,7 +53,7 @@ AGT-5019 replaced both Studio layouts with the Increment 3 shell: the sidebar (2
 | Work | Projects | Workspace-grouped portfolio with completed and open work, pending decision cards, seven-day token usage, environment health and human-attention counts. Project names open the hub. Lane counts expand below the portfolio, followed by the workspace directory: every workspace with its projects; each project opens its hub, board, deploy, operations, URL previews, wiki, Dossiers and settings | none | `#/projects`, `#/projects/<id>` |
 | Work | Decisions | Needs decision (the decision desk queue) | Log (answered decisions), Changes (change records), Activity | `#/decisions`, `#/decisions/log`, `#/decisions/changes`, `#/decisions/activity`; the old `#/decision-desk` (the full desk with its own view switch) and `#/decisions/<id>` |
 | Work | Progress & Story | Milestone digest of the scoped project (AGT-5026); the item's badge is that project's unread milestones | none | `#/progress` (the scoped project, else the first one), `#/progress/<project>` |
-| Work | Chat | Increment 3 Chat with a thread list and conversation pane. Active threads, Drafts and Archived rooms use the existing orchestrator session inventory. | The status bar's project chat control opens the dock beside other views. | `#/chat` |
+| Work | Chat | Increment 3 Chat with a thread list and conversation pane. Active threads, Drafts and Archived rooms use the existing orchestrator session inventory. | The status bar opens a contextual dock for the current view. Navigation closes it. | `#/chat` |
 | Context | Documents | Workspace-wide board by document state | List, Wiki | `#/workbenches`, `#/projects/<id>/workbenches`; use `?view=list` or `?view=wiki` for the other views |
 | Context | Wiki | Wiki page of the scoped project, else the first project, without the project hub rail (AGT-5022) | none | `#/projects/<id>/wiki` |
 | Context | Goals | Team page, Goals of the scoped project | none | `#/workspace/team/goals:<id>` |
@@ -66,13 +66,13 @@ AGT-5019 replaced both Studio layouts with the Increment 3 shell: the sidebar (2
 | Administration | Users | Users page (AGT-5022) | none | `#/users`; the old `#/workspace/settings/access` forwards |
 | Administration | Installation | Installation page with the first-run checklist (AGT-5022) | none | `#/installation`; the old `#/workspace/settings/first-run` forwards |
 | Administration | Workspace settings | Workspace settings page: Overview and a tab per remaining section (AGT-5022); the System tools menu (tag manager, update center, E2E cleanup) sits in its view bar | none | `#/workspace/settings`, `#/workspace/settings/<section>`; `#/settings` forwards |
-| Administration | Style system | The component catalogue in a new browser tab (AGT-5022) | none | `/catalogue/index.html` |
+| Administration | Style system | In-shell token, badge and hard rule reference with a theme preview | Component catalogue | `#/style-system` |
 
 The per-project CLI permission modes of the retired Agents / CLI panel sit in the project hub's Settings section (`#/projects/<id>/settings`).
 
 Product and approver sessions see Overview, Taskboard, Projects, Chat, Documents, Wiki, Goals and Team; the other items were operator surfaces before. Progress & Story is an owner and operator item like Decisions.
 
-AGT-5022 serves the component catalogue from the Studio: `npm run build` and the container image build it with base href `/catalogue/` next to the app, and Style system links to it. Appearance (theme, token set, sidebar) is a tab of Workspace settings.
+AGT-5022 serves the component catalogue from the Studio: `npm run build` and the container image build it with base href `/catalogue/` next to the app, and the Style system page links to it. The sidebar footer links to the Handbook. Appearance (theme, token set, sidebar) is a tab of Workspace settings.
 
 The header carries, in order: the phone menu button, the workspace name and project picker (with the auto-pickup toggle), the elevation control, global search (Ctrl K), the deploy state (the Studio deploy identity chip and the develop state), the new-task defaults, the theme switch, Needs you and the account control. The connection warning follows the top bar in the main column. Below 768 px the top bar keeps the brand mark, project picker and Needs you visible and groups the secondary controls under More. The footer shows subscription usage on desktop and a tappable one-line summary on phones. Expired subscriptions with readings older than seven days appear under the stale count. See [Studio header zones](../quality/frontend/style-guide/header.md) for the disclosure and reset rules.
 

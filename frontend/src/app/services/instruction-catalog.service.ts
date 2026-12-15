@@ -101,6 +101,14 @@ export const INSTRUCTION_TYPE_LABELS: Readonly<Record<InstructionType, string>> 
   charter: 'Charter',
 };
 
+/** Global instructions and overrides for the same scope as the Instructions view. */
+export function instructionsInProject(items: readonly InstructionItem[], project: string | null): readonly InstructionItem[] {
+  return project
+    ? items.filter(item => item.overrideScope !== 'project'
+      || item.overrideProject?.localeCompare(project, undefined, { sensitivity: 'accent' }) === 0)
+    : items;
+}
+
 /** Read client for `/api/admin/instructions` (AGT-4787). */
 @Injectable({ providedIn: 'root' })
 export class InstructionCatalogService {

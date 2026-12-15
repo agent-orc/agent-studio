@@ -832,7 +832,8 @@ public sealed partial class TeamMemberEndpointsTests : IDisposable
         await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
         var activation = await ReadOk(owner.PostAsJsonAsync($"{teamMembers}/operations-warden/activate",
             new { allowance = new { tokensPerWeek = 120_000 }, reason = "Start in shadow" }));
-        Assert.Equal(("shadow", "2026.12.4", 120_000), (activation.GetProperty("state").GetString(),
+        var currentRevision = factory.Services.GetRequiredService<TeamMemberCatalogue>().Find("operations-warden")!.Descriptor.Revision;
+        Assert.Equal(("shadow", currentRevision, 120_000), (activation.GetProperty("state").GetString(),
             activation.GetProperty("descriptorRevision").GetString(), activation.GetProperty("allowance").GetProperty("tokensPerWeek").GetInt32()));
         Assert.StartsWith("sha256:", activation.GetProperty("descriptorDigest").GetString());
 

@@ -178,7 +178,7 @@
          projected from app.html). A loaded task view names itself in its own
          Increment 3 task header (AGT-5021), so it has no view bar; a task
          that is loading or failed to load keeps it. -->
-    @if (activeTab()?.kind !== 'task' || !taskHeaderShown()) {
+    @if (!chatVisible() && !styleSystemVisible() && (activeTab()?.kind !== 'task' || !taskHeaderShown())) {
     <div class="studio-viewbar" data-testid="studio-viewbar">
       <h1 class="studio-viewbar__title" data-testid="studio-view-title">
         @if (viewPrefix(); as prefix) {
@@ -293,6 +293,11 @@
               <div class="studio-explorer__move-error" role="alert" data-testid="studio-explorer-move-error">{{ msg }}</div>
             }
           </section>
+        }
+        @if (styleSystemVisible()) {
+          @defer (on immediate) {
+            <app-style-system [theme]="theme()" (previewTheme)="toggleTheme()" />
+          }
         }
         @if (chatVisible()) {
           @defer (on immediate) {

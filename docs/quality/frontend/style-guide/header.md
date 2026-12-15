@@ -57,7 +57,9 @@ picker, elevation, search, deploy state, defaults, theme, Needs you, and
 account. Workspace Settings, Team, Magazine and Environment moved to the
 sidebar and its area view tabs (AGT-5019). The sidebar Chat item opens the full
 Chat workspace (AGT-5086). The project chat panel toggle sits in the status bar
-outside Chat.
+outside Chat. Navigating away closes the project chat dock. The Chat view
+places its thread tabs above the page title. Style system places its theme
+preview action beside the page title and uses the same theme preference.
 The workspace picker uses the registry's workspace IDs and membership. A
 project URL selects its workspace. The current workspace filters the project
 choices and stays selected across unscoped views. The All workspaces option
@@ -86,7 +88,9 @@ The connection warning sits in flow immediately below the top bar in the
 main column, followed by the workspace quota banner when the cap has an
 actionable finding (`a98537a193`).
 
-Usage totals belong in the footer (AGT-3356). Below 768 px, a single line
+Usage totals belong in the footer (AGT-3356). On desktop each provider link
+shows its weekly usage and keeps detailed window readings in its tooltip
+and accessible name. Below 768 px, a single line
 shows pending recoveries, review state and the lowest remaining quota and
 opens the full status details. At every width the footer gives a stale
 subscription count when a reading is older than seven days and all known

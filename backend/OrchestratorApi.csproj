@@ -165,6 +165,12 @@
     <Content Include="..\prompts\runtime\*.md" Link="prompts\runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\prompts\runtime\*.md.meta.json" Link="prompts\runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\build-manifest.json" Link="build-manifest.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\build-manifest.json')" />
+    <EmbeddedResource Include="../.agents/skills/studio-angular/skill.json;../.agents/skills/studio-angular/SKILL.md"
+                      LogicalName="RoleSkills.studio-angular.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../.agents/skills/studio-dotnet/skill.json;../.agents/skills/studio-dotnet/SKILL.md"
+                      LogicalName="RoleSkills.studio-dotnet.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../.agents/skills/studio-design/skill.json;../.agents/skills/studio-design/SKILL.md"
+                      LogicalName="RoleSkills.studio-design.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies/prompt-rules/*.md"
                       LogicalName="backend/Policies/prompt-rules/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\model-routing-policy.v1.json" />
@@ -177,6 +183,7 @@
     <EmbeddedResource Include="Policies\team-members\dispatcher.*.v1.json" LogicalName="Policies.team-members.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\team-members\developer.role.v1.json" LogicalName="Policies.team-members.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\team-members\*.team-member.json" LogicalName="Policies.team-members.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Policies\team-templates\*.json" LogicalName="Policies.team-templates.%(Filename)%(Extension)" />
     <!-- Instructions family (AGT-4787): owner team members of skills, agent docs and charters. -->
     <EmbeddedResource Include="Policies\instructions\instruction-owners.v1.json" LogicalName="Policies.instructions.instruction-owners.v1.json" />
     <EmbeddedResource Include="..\docs\app\templates\article-document-v3.html"

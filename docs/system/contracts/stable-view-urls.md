@@ -81,11 +81,17 @@ project-name slug for local projects without a registry ID.
 
 ### Project Chat
 
-Opening a project also opens the existing Orchestrator Chat push-side-sheet by
-default, after the project route resolves. This does not create a `/chat` route:
-the URL continues to name the visible Board or Project Hub surface. A saved
-per-user opt-out, sheet visibility, pin, width, transcript scroll, and composer
-draft are transient browser state and do not belong in a shared URL.
+The Chat workspace opens at `/#/chat`. The contextual project dock keeps
+the URL of the visible Board or Project Hub. The standard project-entry
+preference can open the dock on initial project entry. Navigating away or
+reloading closes it. Dock width, pin, transcript scroll and composer draft
+are browser state and stay outside shared URLs.
+
+### Style system
+
+Owner and operator sessions can open the in-shell token and design-rule
+reference at `/#/style-system`. Other sessions are routed to `/#/overview`.
+The component catalogue remains served at `/catalogue/index.html`.
 
 ## How an agent forms a link
 

@@ -161,6 +161,15 @@ internal static class CarWorkerExecution
             }
         }
 
+        if (spec.RequireSessionResume
+            && (string.IsNullOrWhiteSpace(spec.ResumeSessionId) || cleanContext is { Reused: false }))
+        {
+            if (borrowedCleanContext is null) cleanContext?.Dispose();
+            const string reason = "The Developer skill extension requires the original CLI session.";
+            append("system", reason);
+            return (new ProcessResult(125, string.Empty, reason), false, true);
+        }
+
         if (spec.ResumeSessionId is not null && (spec.MechanicalResume is not null || spec.TokenCeiling is not null))
         {
             // The sweep may have won before Acquire. Check the session under the
